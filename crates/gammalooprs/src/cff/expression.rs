@@ -1,3 +1,6 @@
+use super::CutCFFIndex;
+use super::esurface;
+use super::surface::{HybridSurfaceID, HybridSurfaceRef, LinearEnergyExpr};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use three_dimensional_reps::expression::{
@@ -9,28 +12,20 @@ pub use three_dimensional_reps::expression::{
 use color_eyre::Result;
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeIndex;
-use spenso::structure::{
-    abstract_index::AIND_SYMBOLS,
-    representation::{LibraryRep, Minkowski, RepName},
-};
-use symbolica::{
-    atom::{Atom, AtomCore, FunctionBuilder},
-    function,
-    id::Replacement,
-};
+use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
+use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
+use symbolica::function;
+use symbolica::id::Replacement;
 use three_dimensional_reps::MediumMode;
 
-use super::{
-    CutCFFIndex,
-    esurface::{self, Esurface},
-    hsurface::Hsurface,
-    orientations::GraphOrientation,
-    surface::{self, GammaLoopLinearEnergyExpr, LinearEnergyExpr},
-};
-use crate::{
-    graph::{Graph, cuts::CutSet},
-    utils::{GS, W_, ose_atom_from_index},
-};
+use super::esurface::Esurface;
+use super::hsurface::Hsurface;
+use super::orientations::GraphOrientation;
+use super::surface::GammaLoopLinearEnergyExpr;
+use crate::graph::Graph;
+use crate::graph::cuts::CutSet;
+use crate::utils::{GS, W_, ose_atom_from_index};
 
 pub type ThreeDExpression<O> =
     three_dimensional_reps::expression::ThreeDExpression<O, Esurface, Hsurface>;
@@ -172,7 +167,6 @@ pub(super) fn select_indexed_cff_residues(
         }
     }
     if representation == three_dimensional_reps::RepresentationMode::Ltd {
-        use surface::{HybridSurfaceID, HybridSurfaceRef};
         // Raised physical edges share one OSE even when the common surface
         // catalogue names a different occurrence first. Remap energy values
         // only: numerator-map slots still name their original propagators.
@@ -563,22 +557,28 @@ mod tests {
     use three_dimensional_reps::thermal::OCCUPATION_FORM;
 
     use super::*;
-    use crate::{
-        cff::surface::LinearEnergyExpr, dot, graph::parse::from_dot::IntoGraph,
-        initialisation::test_initialise, utils::external_energy_atom_from_index,
-    };
+    use crate::cff::surface::LinearEnergyExpr;
+    use crate::dot;
+    use crate::initialisation::test_initialise;
+    use crate::utils::external_energy_atom_from_index;
 
     #[test]
     fn vacuum_subtraction_reaches_root_and_unit_cographs() -> color_eyre::Result<()> {
-        use crate::{
-            graph::cuts::CutSet, integrands::process::param_builder::ParamBuilderGraph,
-            settings::global::OrientationPattern,
-        };
+        use crate::graph::cuts::CutSet;
+        use crate::integrands::process::param_builder::ParamBuilderGraph;
+        use crate::settings::global::OrientationPattern;
         test_initialise()?;
-        let mut graph: Graph = dot!(digraph G {
-            edge [particle="scalar_1"]; node [num=1];
-            v1 -> v2; v1 -> v2; v1 -> v2;
-        }, "scalars")?;
+        let mut graph: Graph = crate::graph::Graph::unit_numerator_fixtures(
+            stringify!(digraph G {
+                edge [particle="scalar_1"]; node [num=1];
+                v1 -> v2; v1 -> v2; v1 -> v2;
+            }),
+            &crate::utils::load_generic_model("scalars"),
+        )
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1);
+            graphs.remove(0)
+        })?;
         for medium in [
             MediumMode::ThermodynamicEquilibrium,
             MediumMode::ZeroTemperatureEquilibrium,
@@ -594,12 +594,13 @@ mod tests {
                 .expression_with_selectors();
             let actual = graph
                 .cff_from_production_expression(&production, &cutset, &pattern)?
-                .with_vacuum_subtraction(true)
+                .with_medium_projection(true, None)?
                 .expression_with_selectors();
             assert_eq!(raw.iter().count(), actual.iter().count());
             for ((raw_key, raw), (actual_key, actual)) in raw.iter().zip(actual.iter()) {
                 assert_eq!(raw_key, actual_key);
                 let vacuum = graph.make_thermal_distributions_explicit(
+                    &graph.model,
                     raw,
                     MediumMode::Vacuum,
                     graph.iter_edges().map(|(_, edge, _)| edge),
@@ -616,7 +617,7 @@ mod tests {
             let full = graph.full_filter();
             let unit = graph
                 .cff(&full, &cutset, &pattern, &options, None)?
-                .with_vacuum_subtraction(true)
+                .with_medium_projection(true, None)?
                 .expression_with_selectors();
             assert!(
                 unit.iter().all(|(_, atom)| atom.is_zero()),
@@ -636,16 +637,23 @@ mod tests {
     #[test]
     fn thermal_surface_conversion_preserves_distribution_atoms() -> color_eyre::Result<()> {
         test_initialise()?;
-        let graph: Graph = dot!(digraph thermal_triangle {
-            edge [num=1 mass=0]
-            node [num=1]
-            ext [style=invis]
-            ext -> a [id=3]
-            ext -> b [id=4]
-            c -> ext [id=5]
-            c -> a [id=0 lmb_id=0]
-            a -> b [id=1]
-            b -> c [id=2]
+        let graph: Graph = crate::graph::Graph::unit_numerator_fixtures(
+            stringify!(digraph thermal_triangle {
+                edge [particle=H num=1 mass=0]
+                node [num=1]
+                ext [style=invis]
+                ext -> a [id=3]
+                ext -> b [id=4]
+                c -> ext [id=5]
+                c -> a [id=0 lmb_id=0]
+                a -> b [id=1]
+                b -> c [id=2]
+            }),
+            &crate::utils::load_generic_model("sm"),
+        )
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1);
+            graphs.remove(0)
         })?;
         for medium_mode in [
             MediumMode::ThermodynamicEquilibrium,
@@ -680,10 +688,11 @@ mod tests {
         test_initialise()?;
         let graph: Graph = dot!(
             digraph affine_map {
+                graph [projector="1"]
                 edge [num=1 mass=0]
                 node [num=1]
-                A -> B [id=0]
-                A -> B [id=1]
+                A -> B [particle=H id=0 lmb_id=0]
+                A -> B [particle=H id=1]
             }
         )?;
         let energy_map = LinearEnergyExpr {
@@ -727,18 +736,19 @@ mod tests {
     -> color_eyre::Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph padded_external_energy_slots {
+            graph [projector="1"]
             edge [num=1 mass=0]
             node [num=1]
             ext [style=invis]
             v0;
             v1;
             v2;
-            ext -> v0 [id=0]
-            ext -> v1 [id=1]
-            v2 -> ext [id=2]
-            v0 -> v2 [id=3 lmb_id=0]
-            v1 -> v0 [id=4]
-            v2 -> v1 [id=5]
+            ext -> v0 [particle=H id=0]
+            ext -> v1 [particle=H id=1]
+            v2 -> ext [particle=H id=2]
+            v0 -> v2 [particle=H id=3 lmb_id=0]
+            v1 -> v0 [particle=H id=4]
+            v2 -> v1 [particle=H id=5]
         })?;
         let mapped_internal_energy = LinearEnergyExpr {
             internal_terms: vec![(EdgeIndex(3), 2.into())],

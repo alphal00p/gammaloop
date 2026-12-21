@@ -27,14 +27,27 @@ jobs:
     name: Detect relevant changes
     runs-on: ubuntu-latest
     outputs:
-      rust: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.rust == 'true' }}
-      tydenso: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.tydenso == 'true' }}
+      rust: ${{ steps.before.outputs.available != 'true' || steps.filter.outputs.rust == 'true' }}
+      tydenso: ${{ steps.before.outputs.available != 'true' || steps.filter.outputs.tydenso == 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      - id: before
+        if: github.event_name == 'push'
+        name: Check availability of the previous main revision
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Previous main revision is unavailable. Running all checks.'
+          fi
+
       - id: filter
+        if: steps.before.outputs.available == 'true'
         uses: dorny/paths-filter@v3
         with:
           filters: |
@@ -42,16 +55,26 @@ jobs:
               - 'crates/**'
               - 'tydenso/**'
               - 'tests/**'
+              - 'vendor/**'
+              - 'assets/**'
+              - 'examples/**'
+              - 'docs/api/python/*.pyi'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'rust-toolchain*'
               - 'build.rs'
               - '.cargo/**'
               - '.config/**'
               - 'flake.nix'
+              - 'flake.lock'
               - 'nix-ci.nix'
               - 'nix/**'
               - 'justfile'
               - 'just/**'
+              - 'scripts/**'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - '.github/actions/**'
               - '.github/scripts/**'
               - '.github/workflows/**'
             tydenso:
@@ -80,7 +103,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: symbolica-dev/symbolica-typst-plugin
-          ref: b96c1f3ebd1c2563bf91079a0dd6dc5ec82191c0
+          ref: 57b7455b37c30f4f87353c0073e49f5225e937ab
           path: tymbolica-pinned
 
       - uses: NixOS/nix-installer-action@main
@@ -114,6 +137,7 @@ jobs:
           workspaces: |
             tydenso -> target
           cache-directories: ${{ github.workspace }}/target/tymbolica
+          cache-on-failure: true
           key: tydenso-wasm
 
       - name: Build and validate Tydenso
@@ -160,15 +184,19 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.rust == 'true' && (github.event_name != 'workflow_dispatch' || inputs.run_native_tests)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
+    # A cold macOS build alone can take two hours before Nextest starts.
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     env:
       SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED }}
-      # Hosted runners have fewer CPUs than the local CI profile's 16-test cap.
-      NEXTEST_TEST_THREADS: num-cpus
+      # Concurrent symbolic tests also start their own Rayon workers.
+      NEXTEST_TEST_THREADS: 2
+      RAYON_NUM_THREADS: 2
+      NEXTEST_STATUS_LEVEL: slow
+      TYPST_PACKAGE_PATH: ${{ github.workspace }}/vendor/typst-packages
     steps:
       - uses: actions/checkout@v4
         with:
@@ -214,6 +242,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           key: cargo-${{ matrix.os }}
 
       - name: Clear previous nextest report
@@ -241,13 +270,16 @@ jobs:
           command -v python3
           python3 --version
 
-      - name: Run fast tests
-        if: ${{ !startsWith(matrix.os, 'macos-') }}
-        run: just --unstable test-ci
+      - name: Prepare native rendering assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/symbolica-data/render"
+          ln -s "$GITHUB_WORKSPACE/crates/linnet-render-py/fonts" "$RUNNER_TEMP/symbolica-data/render/fonts"
+          bash scripts/render-docs-svg-assets.sh "$RUNNER_TEMP/docs-svg-assets"
+          echo "SYMBOLICA_DATA_DIRECTORY=$RUNNER_TEMP/symbolica-data" >> "$GITHUB_ENV"
+          echo "ALPHAL00P_DOCS_SVG_ROOT=$RUNNER_TEMP/docs-svg-assets" >> "$GITHUB_ENV"
 
       - name: Run fast tests
-        if: startsWith(matrix.os, 'macos-')
-        run: just --unstable test-ci-mac
+        run: just --unstable test-ci-hosted
 
       - name: Export nextest timing metadata
         if: always()
@@ -290,7 +322,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [clippy, fmt, doc]
+        check: [clippy, fmt, doc, stubs]
     steps:
       - uses: actions/checkout@v4
 
@@ -319,6 +351,7 @@ jobs:
         if: matrix.check != 'fmt'
         with:
           # Cache entries are immutable; each compilation mode must save its own artifacts.
+          cache-on-failure: true
           key: cargo-ubuntu-latest-${{ matrix.check }}
 
       - name: Run clippy
@@ -332,6 +365,12 @@ jobs:
       - name: Run doc
         if: matrix.check == 'doc'
         run: just --unstable doc
+
+      - name: Check FeynKit Python stubs
+        if: matrix.check == 'stubs'
+        run: |
+          cargo run --locked -p feynkit-py --features python-stubs --bin feynkit-stubgen
+          test -z "$(git status --porcelain -- crates/feynkit-py/python/symbolica)"
 
   checks:
     name: Checks

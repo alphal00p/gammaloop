@@ -446,7 +446,7 @@ max = 4
             .process_list
             .get_integrand_mut(process_id, &integrand_name)?
             .new_observable_accumulator()?
-            .snapshot_bundle()
+            .snapshot_bundle()?
             .histograms
             .is_empty()
     );
@@ -531,7 +531,7 @@ domain = { type = "explicit_range", min = 0, max = 64 }
         .get_integrand_mut(process_id, &integrand_name)?
         .new_observable_accumulator()?;
     accumulator.accumulate_sample(&evaluation.event_groups, &evaluation.integrator_weight)?;
-    let observables = accumulator.snapshot_bundle();
+    let observables = accumulator.snapshot_bundle()?;
     let metadata = evaluation
         .evaluation_metadata
         .as_ref()

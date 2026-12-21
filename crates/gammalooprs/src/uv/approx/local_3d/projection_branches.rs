@@ -79,17 +79,19 @@ impl OrientationIntegrands {
     }
 
     pub(crate) fn zip_mul_unmapped(&self, other: &Integrands) -> Result<Self> {
-        self.0
-            .iter()
-            .map(|branch| {
-                Ok(OrientationIntegrandBranch {
+        let products =
+            Integrands::zip_mul_rows(self.0.iter().map(|branch| &branch.integrands), other)?;
+        Ok(Self(
+            self.0
+                .iter()
+                .zip(products)
+                .map(|(branch, integrands)| OrientationIntegrandBranch {
                     selector_id: branch.selector_id,
                     source_edge_energy_map: branch.source_edge_energy_map.clone(),
-                    integrands: branch.integrands.zip_mul(other)?,
+                    integrands,
                 })
-            })
-            .collect::<Result<Vec<_>>>()
-            .map(Self)
+                .collect(),
+        ))
     }
 
     #[cfg(test)]

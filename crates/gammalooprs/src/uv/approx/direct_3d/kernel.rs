@@ -4,6 +4,10 @@ use std::sync::LazyLock;
 
 use color_eyre::Result;
 use eyre::{WrapErr, ensure, eyre};
+use idenso::{
+    color::ColorSimplifySettings,
+    tensor::{AlgebraContraction, AlgebraSettings},
+};
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeIndex;
 use linnet::half_edge::subgraph::{Inclusion, InternalSubGraph, SuBitGraph, SubSetLike, SubSetOps};
@@ -21,7 +25,7 @@ use crate::{
     numerator::symbolica_ext::NumeratorAtomExt,
     utils::{GS, W_},
     uv::{
-        ApproximationType, Integrands,
+        ApproximationType, Integrands, PrivateIndexOwner, UltravioletGraph,
         approx::{ForestNodeLike, OrientationProjection, UVCtx},
         uv_graph::UVE,
     },
@@ -438,7 +442,7 @@ impl OrdinaryEnergyMasses {
 /// component leaves it untouched.  Final-integrand construction replaces the
 /// tag by one before numerical compilation.
 pub(crate) static LOCAL_3D_MASS_SCOPE: LazyLock<Symbol> =
-    LazyLock::new(|| symbol!("gammalooprs::local_3d_mass_scope"));
+    LazyLock::new(|| symbol!("gammalooprs::local_3d_mass_scope"; Scalar));
 
 /// Unit-valued mass scope of a completed finite-temperature soft branch.
 ///
@@ -531,6 +535,8 @@ enum NodeOperation<'r> {
     /// The zero-mode operation `S0` of a finite-temperature host, followed
     /// by `U - U S0` on a connected host.
     ZeroMode(&'r ThermalZeroModeRegion),
+    /// The on-shell source of the component, with U on its remainder.
+    OnShell,
 }
 
 impl<'r> NodeOperation<'r> {
@@ -545,8 +551,7 @@ impl<'r> NodeOperation<'r> {
     ///
     /// # Panics
     ///
-    /// For the deferred local on-shell scheme and for unsubtracted nodes,
-    /// which never enter the wood.
+    /// For unsubtracted nodes, which never enter the wood.
     fn of<S: ForestNodeLike>(current: &'r S, medium_mode: MediumMode) -> Result<Self> {
         let finite_temperature = medium_mode.is_finite_temperature();
         if let Some(region) = current.thermal_zero_mode() {
@@ -570,9 +575,7 @@ impl<'r> NodeOperation<'r> {
                 current.dod(),
             )),
             ApproximationType::IR => Ok(Self::Soft),
-            ApproximationType::OS => unimplemented!(
-                "local on-shell counterterms are deferred until local counterterms can be derived from the 4D expanded representation"
-            ),
+            ApproximationType::OS => Ok(Self::OnShell),
             ApproximationType::Unsubtracted => panic!("should have been kept out of the wood"),
         }
     }
@@ -597,6 +600,7 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
     active_subgraph: Option<SuBitGraph>,
     lmb: &LoopMomentumBasis,
     integrands: &DirectResidueBranches,
+    on_shell: Option<&DirectResidueBranches>,
 ) -> Result<DirectResidueBranches> {
     let active_subgraph = active_subgraph
         .as_ref()
@@ -635,7 +639,7 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
                 return Ok(integrands.clone());
             }
         }
-        NodeOperation::Ordinary | NodeOperation::Soft => {}
+        NodeOperation::Ordinary | NodeOperation::Soft | NodeOperation::OnShell => {}
     }
     let started = start_family(
         ctx,
@@ -669,6 +673,17 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
             let soft_remainder = started.branches.zip_add(&-soft.clone())?;
             let uv_remainder = ordinary(Local3DDeformation::Ordinary, &soft_remainder)?;
             soft.zip_add(&uv_remainder)
+        }
+        NodeOperation::OnShell => {
+            let on_shell = on_shell.ok_or_else(|| {
+                eyre!(
+                    "direct OS requires its component-owned on-shell source before the Taylor \
+                     operation"
+                )
+            })?;
+            let remainder = started.branches.zip_add(&-on_shell.clone())?;
+            let ultraviolet = ordinary(Local3DDeformation::Ordinary, &remainder)?;
+            on_shell.zip_add(&ultraviolet)
         }
         NodeOperation::ZeroMode(region) => {
             let terms = ZeroModeTerm::expand(
@@ -774,16 +789,20 @@ fn start_family<S: ForestNodeLike>(
 ) -> Result<StartedFamily> {
     let medium_mode = orientation.cff_options()?.medium_mode;
     let reduced = current.reduced_subgraph(given);
-    let mut numerator = ctx
-        .graph
-        .color_reduced_numerator(&reduced, given.subgraph())
-        .wrap_err_with(|| {
-            format!(
-                "the numerator of {} relative to {} is not available",
-                reduced.string_label(),
-                given.subgraph().string_label(),
-            )
-        })?;
+    let numerator = ctx.graph.numerator(&reduced, given.subgraph())?.state.expr;
+    let numerator = numerator.simplify_algebra(&AlgebraSettings {
+        color: Some(ColorSimplifySettings::default()),
+        // Match numerator and cograph preparation: color prerequisites only.
+        // Keep momentum and Dirac factors opaque until Taylor/residue mapping.
+        contract: AlgebraContraction::None,
+        ..Default::default()
+    })?;
+    // The color dummies allocated above are private to this Taylor factor.
+    let mut numerator = PrivateIndexOwner::Numerator {
+        reduced: &reduced,
+        without: given.subgraph(),
+    }
+    .own(&numerator)?;
     let lmb_id = lmb
         .loop_edges
         .first()
@@ -795,7 +814,7 @@ fn start_family<S: ForestNodeLike>(
         if !pair.is_paired() {
             continue;
         }
-        let mass = edge.data.mass_atom();
+        let mass = edge.data.mass_atom(ctx.model);
         if !mass.is_zero() && !physical_masses.contains(&mass) {
             physical_masses.push(mass);
         }
@@ -803,8 +822,19 @@ fn start_family<S: ForestNodeLike>(
     // Tag only the numerator introduced by this component.  Replacing the
     // same model mass in the accumulated CFF atom would also tag a disjoint
     // sibling that happens to use the same particle species.
-    for mass in physical_masses {
-        numerator = numerator.replace(mass.clone()).with(mass * &mass_scope);
+    for mass in &physical_masses {
+        let tagged = numerator
+            .expression()
+            .replace(mass.clone())
+            .with(mass * &mass_scope);
+        debug_tags!(#uv, #local, #trace;
+            stage = "direct_3d_numerator_mass_scope",
+            mass = %mass,
+            file.source = %numerator.expression().to_plain_string(),
+            file.tagged = %tagged.to_plain_string(),
+            "Scoped a physical numerator mass before its Taylor operation"
+        );
+        numerator = numerator.with_produced_expression(tagged)?;
     }
     // At finite temperature the zero-mode operation S0 reads the occupations
     // of the completed CFF, and U projects the unfrozen ones to vacuum
@@ -816,6 +846,7 @@ fn start_family<S: ForestNodeLike>(
     } else {
         vacuum_integrands = integrands.map_expressions(|atom| {
             ctx.graph.make_thermal_distributions_explicit(
+                ctx.model,
                 atom,
                 MediumMode::Vacuum,
                 ctx.graph.iter_edges_of(&reduced).map(|(_, edge, _)| edge),
@@ -1074,7 +1105,7 @@ impl ZeroModeTerm {
     }
 }
 
-fn start<S: ForestNodeLike>(
+pub(super) fn start<S: ForestNodeLike>(
     ctx: &UVCtx<'_>,
     current: &S,
     cff: &Atom,
@@ -1096,7 +1127,7 @@ fn start<S: ForestNodeLike>(
         if !pair.is_paired() {
             continue;
         }
-        let mass = edge.data.mass_atom();
+        let mass = edge.data.mass_atom(ctx.model);
         if !mass.is_zero() && !physical_masses.contains(&mass) {
             physical_masses.push(mass);
         }
@@ -1123,7 +1154,7 @@ fn start<S: ForestNodeLike>(
             // set energies from inner_t on-shell
             atomarg = atomarg.replace(function!(GS.energy, eid)).with(GS.ose(ei));
 
-            let e_mass = e.data.mass_atom() * &mass_scope;
+            let e_mass = e.data.mass_atom(ctx.model) * &mass_scope;
             atomarg = atomarg
                 .replace(GS.ose(ei))
                 .with(GS.ose_full(ei, lmb_id, e_mass, None));
@@ -1140,7 +1171,7 @@ fn start<S: ForestNodeLike>(
     let mut reps = Vec::new();
     for (p, eid, e) in graph.iter_edges_of(rescaled_subgraph) {
         if p.is_paired() {
-            let e_mass = e.data.mass_atom() * &mass_scope;
+            let e_mass = e.data.mass_atom(ctx.model) * &mass_scope;
             let rep = GS.split_mom_pattern(eid, lmb_id, e_mass);
             debug_tags!(#uv, #local, #momentum, #trace;
                 stage = "local_3d_start_split_mom_pattern",
@@ -1618,16 +1649,17 @@ impl Direct3dApproximation<'_> {
                 )
             })?
             .map_numerators(|entry| {
-                Self::t_rescale(
+                let rescaled = Self::t_rescale(
                     deformation,
                     ctx,
                     current,
                     given,
-                    &entry.rhs,
+                    entry.rhs.expression(),
                     active_subgraph,
                     lmb,
                     false,
-                )
+                )?;
+                Ok(entry.rhs.with_produced_expression(rescaled)?)
             })?;
         let endpoint = deformation.series_endpoint();
         let scope = DirectResidueBranches::numerator_scope().1;
@@ -1667,11 +1699,10 @@ impl Direct3dApproximation<'_> {
                 else {
                     return Ok(atom.clone());
                 };
-                let result =
-                    Atom::add_many(coefficients.into_iter().map(|(power, coefficient)| {
-                        let keys = numerator_family_calls(coefficient.as_view());
-                        power * coefficient.cancel_scalar_poles(&keys)
-                    }));
+                let result = Atom::sum(coefficients.into_iter().map(|(power, coefficient)| {
+                    let keys = numerator_family_calls(coefficient.as_view());
+                    power * coefficient.cancel_scalar_poles(&keys)
+                }));
                 let result = if result.as_view().get_byte_size() < atom.as_view().get_byte_size() {
                     #[cfg(test)]
                     pole_audit::record(
@@ -1728,6 +1759,14 @@ mod thermal_soft;
 
 #[path = "zero_mode.rs"]
 mod zero_mode;
+
+#[cfg(test)]
+#[path = "on_shell_tests.rs"]
+mod on_shell_tests;
+
+#[cfg(test)]
+#[path = "on_shell_soft_tests.rs"]
+mod on_shell_soft_tests;
 
 #[cfg(test)]
 #[path = "pole_audit.rs"]

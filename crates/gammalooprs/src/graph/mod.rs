@@ -1,48 +1,58 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Index,
-};
+use feynkit_graph::expressions::evaluate_overall_factor;
+use feynkit_graph::{DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, EdgeId};
+use idenso::tensor::SymbolicTensor;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Index;
+use std::sync::Arc;
 
 use ahash::AHashSet;
+use bincode::Decode as BincodeDecode;
+use bincode::Encode as BincodeEncode;
+use bincode::de::Decoder;
+use bincode::enc::Encoder;
+use bincode::error::{DecodeError, EncodeError};
 use bincode_trait_derive::{Decode, Encode};
+use color_eyre::Result;
+use eyre::ensure;
 use gammaloop_tracing_filter::LogMessage;
 use itertools::Itertools;
-use linnet::{
-    half_edge::{
-        HedgeGraph,
-        involution::{EdgeData, EdgeIndex, Hedge, HedgePair},
-        subgraph::{
-            HedgeNode, Inclusion, ModifySubSet, OrientedCut, SuBitGraph, SubGraphLike, SubSetLike,
-            SubSetOps,
-        },
-    },
-    parser::DotGraph,
+use linnet::half_edge::HedgeGraph;
+use linnet::half_edge::involution::{EdgeData, EdgeIndex, Hedge, HedgePair};
+use linnet::half_edge::subgraph::{
+    HedgeNode, ModifySubSet, OrientedCut, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps,
 };
 use tracing::debug;
 
-use rand::{Rng, SeedableRng, rngs::SmallRng};
+use rand::rngs::SmallRng;
+use rand::{Rng, SeedableRng};
 // use petgraph::Direction::Outgoing;
 use spenso::shadowing::symbolica_utils::LogPrint;
+use spenso::structure::IndexedStructure;
 use symbolica::atom::{Atom, AtomCore};
 use tracing::warn;
 use typed_index_collections::TiVec;
 
-use crate::{
-    cff::surface::SurfaceCache,
-    define_index,
-    feyngen::diagram_generator::evaluate_overall_factor,
-    integrands::process::{LmbMultiChannelingSetup, ParamBuilder, SamplingChannelId},
-    momentum::{Dep, ExternalMomenta, PolDef, sample::ExternalIndex},
-    numerator::GlobalPrefactor,
-    processes::DotExportSettings,
-    settings::runtime::kinematic::{Externals, improvement::PhaseSpaceImprovementSettings},
-    utils::{F, Length, ose_atom_from_index},
-    uv::{UltravioletGraph, uv_graph::UVE},
-};
+use self::edge::EdgeMass;
+use crate::GammaLoopContext;
+use crate::cff::surface::SurfaceCache;
+use crate::define_index;
+use crate::integrands::process::{LmbMultiChannelingSetup, ParamBuilder, SamplingChannelId};
+use crate::model::Model;
+use crate::model::ModelFingerprint;
+use crate::momentum::sample::ExternalIndex;
+use crate::momentum::{Dep, ExternalMomenta, PolDef};
+use crate::numerator::{GetSingleAtom, GlobalPrefactor};
+use crate::processes::DotExportSettings;
+use crate::settings::runtime::kinematic::Externals;
+use crate::settings::runtime::kinematic::improvement::PhaseSpaceImprovementSettings;
+use crate::utils::{F, Length, ose_atom_from_index};
+use crate::uv::UltravioletGraph;
+use crate::uv::uv_graph::UVE;
 
 pub(crate) mod attribute_warnings;
 pub mod autogen;
 pub mod cuts;
+pub(crate) mod dot_keys;
 pub mod global;
 pub mod threshold_counterterms;
 
@@ -51,9 +61,32 @@ pub struct VertexOrder(pub u8);
 
 define_index! {pub struct GroupId;}
 
+/// Canonical physical cut metadata translated mechanically from FeynKit.
 #[derive(Clone, bincode_trait_derive::Encode, bincode_trait_derive::Decode)]
-#[trait_decode(trait = crate::GammaLoopContext)]
+pub struct FinalizedCut {
+    pub cut: OrientedCut,
+    pub left: SuBitGraph,
+    pub right: SuBitGraph,
+}
+
+/// Topology-only threshold candidate translated from finalized FeynKit metadata.
+///
+/// This is deliberately distinct from [`FinalizedCut`]: it is the complete
+/// s-channel topology inventory and is not a process-selected physical cut.
+#[derive(Clone, bincode_trait_derive::Encode, bincode_trait_derive::Decode)]
+pub struct FinalizedTopologyThresholdCandidate {
+    pub cut: OrientedCut,
+    pub left: SuBitGraph,
+    pub right: SuBitGraph,
+}
+
+#[derive(Clone)]
 pub struct Graph {
+    /// Canonical model records bound to the graph's stable particle IDs. Numerical
+    /// evaluation still uses the current runtime parameter card. Graphs of one
+    /// import or state share this handle; persistence stores only the model's
+    /// structural fingerprint and rebinds to the decode context's model.
+    pub model: Arc<Model>,
     pub overall_factor: Atom,
     pub name: String,
     pub group_id: Option<GroupId>,
@@ -68,6 +101,15 @@ pub struct Graph {
     /// Only relevant for cross sections, but stored here for the parsing
     pub initial_state_cut: OrientedCut,
     pub polarizations: Vec<(PolDef, Atom)>,
+    /// Physical cuts selected and filtered by canonical FeynKit generation.
+    pub finalized_cuts: Vec<FinalizedCut>,
+    /// Complete topology-only threshold inventory finalized by FeynKit.
+    pub finalized_topology_threshold_candidates: Vec<FinalizedTopologyThresholdCandidate>,
+    /// Spectator cuts of a selection-only cross-section graph, which a spectator cut alone
+    /// selected: in FeynKit's edge frame, with each spectator named by the edge-order rank of
+    /// its initial-state edge, the connection the canonical DOT export assigns. Such a graph
+    /// has no finalized cuts, so no Cutkosky cut of it is integrated.
+    pub finalized_spectator_cuts: Vec<DiagramSpectatorCut>,
     /// Compact graph-local threshold-counterterm directives from the DOT input.
     pub threshold_counterterms: autogen::Autogen<threshold_counterterms::ThresholdCountertermSpec>,
     /// Whether the generated integrand subtracts a thermal zero mode, set by
@@ -75,6 +117,137 @@ pub struct Graph {
     /// such integrands need the zero-mode precision escalation
     /// ([`Graph::soft_line_energies`]).
     pub(crate) zero_mode_subtracted: bool,
+}
+
+impl BincodeEncode for Graph {
+    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        let Self {
+            model,
+            overall_factor,
+            name,
+            group_id,
+            is_group_master,
+            tree_edges,
+            underlying,
+            loop_momentum_basis,
+            param_builder,
+            global_prefactor,
+            surface_cache,
+            initial_state_cut,
+            polarizations,
+            finalized_cuts,
+            finalized_topology_threshold_candidates,
+            finalized_spectator_cuts,
+            threshold_counterterms,
+            zero_mode_subtracted,
+        } = self;
+        // Identity prefix: decoding checks it before any model-dependent field.
+        BincodeEncode::encode(name, encoder)?;
+        BincodeEncode::encode(&model.structure_fingerprint(), encoder)?;
+        BincodeEncode::encode(overall_factor, encoder)?;
+        BincodeEncode::encode(group_id, encoder)?;
+        BincodeEncode::encode(is_group_master, encoder)?;
+        BincodeEncode::encode(tree_edges, encoder)?;
+        BincodeEncode::encode(underlying, encoder)?;
+        BincodeEncode::encode(loop_momentum_basis, encoder)?;
+        BincodeEncode::encode(param_builder, encoder)?;
+        BincodeEncode::encode(global_prefactor, encoder)?;
+        BincodeEncode::encode(surface_cache, encoder)?;
+        BincodeEncode::encode(initial_state_cut, encoder)?;
+        BincodeEncode::encode(polarizations, encoder)?;
+        BincodeEncode::encode(finalized_cuts, encoder)?;
+        BincodeEncode::encode(finalized_topology_threshold_candidates, encoder)?;
+        BincodeEncode::encode(&encode_spectator_cuts(finalized_spectator_cuts), encoder)?;
+        BincodeEncode::encode(threshold_counterterms, encoder)?;
+        BincodeEncode::encode(zero_mode_subtracted, encoder)
+    }
+}
+
+impl<C: GammaLoopContext> BincodeDecode<C> for Graph {
+    fn decode<D: Decoder<Context = C>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        let name: String = BincodeDecode::decode(decoder)?;
+        let fingerprint: ModelFingerprint = BincodeDecode::decode(decoder)?;
+        let model = Arc::clone(decoder.context().get_model());
+        if model.structure_fingerprint() != fingerprint {
+            return Err(DecodeError::OtherString(format!(
+                "graph '{name}' was saved for model structure {fingerprint}, but model '{}' has \
+                 structure {}; its particle and vertex identifiers would resolve to different \
+                 records. Load it with the model it was generated with, or regenerate it",
+                model.name(),
+                model.structure_fingerprint(),
+            )));
+        }
+        let graph = Self {
+            model,
+            name,
+            overall_factor: BincodeDecode::decode(decoder)?,
+            group_id: BincodeDecode::decode(decoder)?,
+            is_group_master: BincodeDecode::decode(decoder)?,
+            tree_edges: BincodeDecode::decode(decoder)?,
+            underlying: BincodeDecode::decode(decoder)?,
+            loop_momentum_basis: BincodeDecode::decode(decoder)?,
+            param_builder: BincodeDecode::decode(decoder)?,
+            global_prefactor: BincodeDecode::decode(decoder)?,
+            surface_cache: BincodeDecode::decode(decoder)?,
+            initial_state_cut: BincodeDecode::decode(decoder)?,
+            polarizations: BincodeDecode::decode(decoder)?,
+            finalized_cuts: BincodeDecode::decode(decoder)?,
+            finalized_topology_threshold_candidates: BincodeDecode::decode(decoder)?,
+            finalized_spectator_cuts: decode_spectator_cuts(BincodeDecode::decode(decoder)?),
+            threshold_counterterms: BincodeDecode::decode(decoder)?,
+            zero_mode_subtracted: BincodeDecode::decode(decoder)?,
+        };
+        graph.validate_external_order().map_err(|error| {
+            DecodeError::OtherString(format!("{error}; regenerate the saved state"))
+        })?;
+        Ok(graph)
+    }
+}
+
+/// A spectator cut as plain data: its crossed `(edge, at source)` half-edges and its left and
+/// right spectators.
+type EncodedSpectatorCut = (Vec<(usize, bool)>, Vec<usize>, Vec<usize>);
+
+fn encode_spectator_cuts(cuts: &[DiagramSpectatorCut]) -> Vec<EncodedSpectatorCut> {
+    cuts.iter()
+        .map(|cut| {
+            (
+                cut.cut
+                    .iter()
+                    .map(|half_edge| {
+                        (
+                            half_edge.edge.0,
+                            half_edge.endpoint == DiagramEndpoint::Source,
+                        )
+                    })
+                    .collect(),
+                cut.left_spectators.clone(),
+                cut.right_spectators.clone(),
+            )
+        })
+        .collect()
+}
+
+fn decode_spectator_cuts(cuts: Vec<EncodedSpectatorCut>) -> Vec<DiagramSpectatorCut> {
+    cuts.into_iter()
+        .map(
+            |(cut, left_spectators, right_spectators)| DiagramSpectatorCut {
+                cut: cut
+                    .into_iter()
+                    .map(|(edge, at_source)| DiagramHalfEdge {
+                        edge: EdgeId(edge),
+                        endpoint: if at_source {
+                            DiagramEndpoint::Source
+                        } else {
+                            DiagramEndpoint::Target
+                        },
+                    })
+                    .collect(),
+                left_spectators,
+                right_spectators,
+            },
+        )
+        .collect()
 }
 
 impl LogMessage for Graph {
@@ -105,23 +278,69 @@ pub(crate) enum ThresholdPinchStatus {
 }
 
 impl Graph {
-    pub(crate) fn with_global_numerator_only(&self, name: String, numerator: Atom) -> Self {
+    /// Check that `model` resolves this graph's typed identifiers to the same
+    /// records as the graph's own model. Parameter values may differ.
+    pub fn ensure_bound_to(&self, model: &Model) -> Result<()> {
+        ensure!(
+            self.model.structure_fingerprint() == model.structure_fingerprint(),
+            "graph '{}' is bound to model '{}', whose particle and vertex records differ \
+             from model '{}'",
+            self.name,
+            self.model.name(),
+            model.name(),
+        );
+        Ok(())
+    }
+
+    /// Point this graph at `model`, which must have the same records. Callers
+    /// validate every graph with [`Self::ensure_bound_to`] first, so that a
+    /// replacement rebinds either all graphs or none.
+    pub fn rebind_model(&mut self, model: &Arc<Model>) {
+        debug_assert_eq!(
+            self.model.structure_fingerprint(),
+            model.structure_fingerprint()
+        );
+        self.model = Arc::clone(model);
+    }
+
+    pub(crate) fn with_global_numerator_only(
+        &self,
+        name: String,
+        numerator: SymbolicTensor<IndexedStructure>,
+    ) -> Self {
         let mut graph = self.clone();
         graph.name = name;
         graph.overall_factor = Atom::one();
         graph.global_prefactor.num = numerator;
-        graph.global_prefactor.projector = Atom::one();
         graph.polarizations.clear();
+        let unit = crate::numerator::AppliedFeynmanRule::new(Atom::one())
+            .expect("literal one is a scalar tensor")
+            .expr;
+        graph.global_prefactor.projector = unit.clone();
+        // A generated `dod` follows the numerator it was generated from, so it is
+        // generated again for the unit numerators, as import would; a given one stays.
         graph.underlying = self.underlying.map_data_ref(
             |_, _, vertex| {
                 let mut vertex = vertex.clone();
-                vertex.num = autogen::Autogen::explicit(Atom::one());
+                vertex.num = autogen::Autogen::explicit(unit.clone());
+                if vertex.dod.autogenerated {
+                    vertex.dod = autogen::Autogen::generated(
+                        Vertex::generated_dod(&unit)
+                            .expect("a unit numerator has a degree of divergence"),
+                    );
+                }
                 vertex
             },
-            |_, _, _, edge| {
+            |_, eid, _, edge| {
                 edge.map(|edge| {
                     let mut edge = edge.clone();
-                    edge.num = autogen::Autogen::explicit(Atom::one());
+                    edge.num = autogen::Autogen::explicit(unit.clone());
+                    if edge.dod.autogenerated {
+                        edge.dod = autogen::Autogen::generated(
+                            Edge::generated_dod(eid, &unit)
+                                .expect("a unit numerator has a degree of divergence"),
+                        );
+                    }
                     edge
                 })
             },
@@ -130,12 +349,20 @@ impl Graph {
         graph
     }
 
+    /// The short-level DOT that `save dot` writes by default, for logs, error messages
+    /// and tests; see [`Self::to_dot_graph_with_settings`].
+    ///
+    /// Every caller only displays the text, so a graph without a DOT export yields the
+    /// export error as a DOT comment above linnet's structural view of the graph,
+    /// whose node and edge names are their indices.
     pub fn debug_dot(&self) -> String {
-        DotGraph::from(self).debug_dot()
-    }
-
-    pub fn debug_dot_with_settings(&self, settings: &DotExportSettings) -> String {
-        self.to_dot_graph_with_settings(settings).debug_dot()
+        match self.to_dot_graph_with_settings(&DotExportSettings::default()) {
+            Ok(dot) => dot.debug_dot(),
+            Err(error) => format!(
+                "// no DOT export: {error:#}\n{}",
+                self.underlying.base_dot()
+            ),
+        }
     }
 
     pub fn pretty_dot(&self) -> String {
@@ -143,44 +370,108 @@ impl Graph {
             &self.full_filter(),
             "",
             &|_a| None,
-            &|e| Some(format!("label=\"{}\"", e.num.log_print(None))),
-            &|v| Some(format!("label=\"{}\"", v.num.log_print(None))),
+            &|e| {
+                Some(format!(
+                    "label=\"{}\"",
+                    parse::NumeratorInterface::export(&e.num.value)
+                        .0
+                        .log_print(None)
+                ))
+            },
+            &|v| {
+                Some(format!(
+                    "label=\"{}\"",
+                    parse::NumeratorInterface::export(&v.num.value)
+                        .0
+                        .log_print(None)
+                ))
+            },
         )
     }
 
-    pub(crate) fn global_atom(&self) -> Atom {
-        &self.global_prefactor.num
-            * &self.global_prefactor.projector
-            * evaluate_overall_factor(self.overall_factor.as_view())
+    pub(crate) fn global_numerator(&self) -> color_eyre::Result<SymbolicTensor<IndexedStructure>> {
+        let factor =
+            SymbolicTensor::infer_indexed(evaluate_overall_factor(self.overall_factor.as_view()))?;
+        eyre::ensure!(
+            factor.is_scalar(),
+            "the overall graph factor must be scalar"
+        );
+        Ok(self.global_prefactor.scoped_product()?.multiply(factor)?)
+    }
+
+    pub(crate) fn production_numerator_tensor_for_full_3d_expression(
+        &self,
+    ) -> idenso::tensor::SymbolicTensor<spenso::structure::IndexedStructure> {
+        let reduced = self.full_filter().subtract(&self.initial_state_cut);
+        self.numerator(&reduced, &self.empty_subgraph())
+            .expect("validated graph numerator must have a compatible tensor interface")
+            .state
+            .expr
+            .multiply(
+                self.global_numerator()
+                    .expect("validated global numerator must be a tensor"),
+            )
+            .expect("the complete production numerator must have compatible ports")
     }
 
     pub(crate) fn production_numerator_atom_for_full_3d_expression(&self) -> Atom {
-        let reduced = self.full_filter().subtract(&self.initial_state_cut);
-        self.numerator(&reduced, &self.empty_subgraph())
-            .get_single_atom()
-            .expect("Graph numerator should be available")
-            * self.global_atom()
+        crate::numerator::AppliedFeynmanRule::from_tensor(
+            self.production_numerator_tensor_for_full_3d_expression(),
+        )
+        .get_single_atom()
+        .expect("Graph numerator should be available")
     }
 
     pub(crate) fn external_momentum_edge_order(&self) -> Vec<EdgeIndex> {
-        if self.initial_state_cut.nedges(&self.underlying) == 0 {
-            let external_filter: SuBitGraph = self.external_filter();
+        Self::external_momentum_edge_order_of(&self.underlying, &self.initial_state_cut)
+    }
+
+    /// GammaLoop's external momentum order: amplitude legs by dangling half-edge, and
+    /// cross-section initial states by their incoming half-edge.
+    pub(crate) fn external_momentum_edge_order_of<E, V, H>(
+        graph: &HedgeGraph<E, V, H>,
+        initial_state_cut: &OrientedCut,
+    ) -> Vec<EdgeIndex> {
+        if initial_state_cut.nedges(graph) == 0 {
+            let external_filter: SuBitGraph = graph.external_filter();
             external_filter
                 .included_iter()
                 .sorted()
-                .map(|hedge| self.underlying[&hedge])
+                .map(|hedge| graph[&hedge])
                 .collect_vec()
         } else {
-            self.initial_state_cut
+            initial_state_cut
                 .iter_left_hedges()
                 .sorted()
-                .map(|hedge| self.underlying[&hedge])
+                .map(|hedge| graph[&hedge])
                 .collect_vec()
         }
     }
 
     pub(crate) fn canonicalize_lmb_external_order(&self, lmb: &mut LoopMomentumBasis) {
         lmb.canonicalize_external_order(&self.external_momentum_edge_order());
+    }
+
+    /// Check that the graph's basis indexes externals in runtime order.
+    ///
+    /// Sample momenta, helicities and external states are indexed in
+    /// [`Self::external_momentum_edge_order`], and consumers address them
+    /// through positions in `loop_momentum_basis.ext_edges`. A basis in any
+    /// other order silently pairs a leg with another leg's momentum.
+    pub(crate) fn validate_external_order(&self) -> Result<()> {
+        let runtime_order = self.external_momentum_edge_order();
+        ensure!(
+            self.loop_momentum_basis
+                .ext_edges
+                .raw
+                .starts_with(&runtime_order),
+            "graph '{}' has loop-momentum basis externals {:?}, but runtime externals are \
+             ordered {:?}",
+            self.name,
+            self.loop_momentum_basis.ext_edges.raw,
+            runtime_order
+        );
+        Ok(())
     }
 
     pub(crate) fn dummy_stripped_external_flows_of<S: SubGraphLike>(&self, subgraph: &S) -> S::Base
@@ -196,7 +487,7 @@ impl Graph {
         externals
     }
 
-    pub(crate) fn random_externals(&self, seed: u64) -> Externals {
+    pub(crate) fn random_externals(&self, model: &Model, seed: u64) -> Externals {
         let mut rng = SmallRng::seed_from_u64(seed);
         let mom_range = -10.0..10.0;
 
@@ -205,7 +496,7 @@ impl Graph {
         let ext: SuBitGraph = self.external_filter();
 
         for (_, _, d) in self.iter_edges_of(&ext) {
-            let hel = d.data.random_helicity(seed);
+            let hel = d.data.random_helicity(model, seed);
             helicities.push(hel);
             if helicities.len() == 2 {
                 continue;
@@ -250,11 +541,13 @@ impl Graph {
         &self,
         lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
         override_lmb_heuristics: bool,
+        os_soft_carrier_edges: BTreeSet<EdgeIndex>,
     ) -> LmbMultiChannelingSetup {
         let channels = self.select_amplitude_lmb_channel_indices(
             lmbs,
             override_lmb_heuristics,
             LmbChannelFallback::CurrentGraphBasis,
+            &os_soft_carrier_edges,
         );
 
         debug!(
@@ -273,6 +566,7 @@ impl Graph {
             sampling_catalogue: Default::default(),
             sampling_programs: Default::default(),
             lmb_basis_ids: channels,
+            os_soft_carrier_edges,
             graph: self.clone(),
             all_bases: lmbs.clone(),
         }
@@ -283,6 +577,7 @@ impl Graph {
         lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
         override_lmb_heuristics: bool,
         fallback: LmbChannelFallback,
+        os_soft_carrier_edges: &BTreeSet<EdgeIndex>,
     ) -> TiVec<SamplingChannelId, LmbIndex> {
         if override_lmb_heuristics {
             return lmbs
@@ -303,14 +598,17 @@ impl Graph {
         let mut candidate_covers = Vec::<(LmbIndex, BTreeSet<usize>)>::new();
         for (lmb_index, lmb) in lmbs.iter_enumerated() {
             let mut cover = BTreeSet::<usize>::new();
-            let massless_loop_edges = lmb
+            let soft_loop_edges = lmb
                 .loop_edges
                 .iter()
                 .copied()
-                .filter(|edge_id| self.underlying[*edge_id].particle.is_massless())
+                .filter(|edge_id| {
+                    matches!(self.underlying[*edge_id].mass, EdgeMass::Zero)
+                        || os_soft_carrier_edges.contains(edge_id)
+                })
                 .collect_vec();
 
-            for mut combination in massless_loop_edges.into_iter().combinations(num_loops) {
+            for mut combination in soft_loop_edges.into_iter().combinations(num_loops) {
                 combination.sort();
                 let next_universe_id = universe.len();
                 let universe_id = *universe.entry(combination).or_insert(next_universe_id);
@@ -322,16 +620,40 @@ impl Graph {
             }
         }
 
-        if universe.is_empty() {
-            return self.fallback_lmb_channel_indices(lmbs, fallback);
+        let mut channels = if universe.is_empty() {
+            self.fallback_lmb_channel_indices(lmbs, fallback)
+                .into_iter()
+                .collect_vec()
+        } else {
+            let cover = Self::minimum_lmb_set_cover(universe.len(), &candidate_covers);
+            if cover.is_empty() {
+                self.fallback_lmb_channel_indices(lmbs, fallback)
+                    .into_iter()
+                    .collect_vec()
+            } else {
+                cover
+            }
+        };
+
+        // Ensure every massive OS soft-carrier edge present in `lmbs` is
+        // exposed by at least one selected channel, even when another loop on
+        // the same side is purely massive so full-rank soft tuples do not exist.
+        for &carrier in os_soft_carrier_edges {
+            if channels
+                .iter()
+                .any(|&basis_id| lmbs[basis_id].loop_edges.contains(&carrier))
+            {
+                continue;
+            }
+            if let Some((basis_id, _)) = lmbs
+                .iter_enumerated()
+                .find(|(_, lmb)| lmb.loop_edges.contains(&carrier))
+            {
+                channels.push(basis_id);
+            }
         }
 
-        let channels = Self::minimum_lmb_set_cover(universe.len(), &candidate_covers);
-        if channels.is_empty() {
-            self.fallback_lmb_channel_indices(lmbs, fallback)
-        } else {
-            channels.into_iter().sorted().collect()
-        }
+        channels.into_iter().sorted().dedup().collect()
     }
 
     fn fallback_lmb_channel_indices(
@@ -478,9 +800,9 @@ impl Graph {
             })
     }
 
-    pub(crate) fn iter_loop_edges(
-        &self,
-    ) -> impl Iterator<Item = (HedgePair, EdgeIndex, EdgeData<&Edge>)> {
+    /// Edges carrying at least one loop-momentum component in the stored routing.
+    /// Saved-state domain metadata uses this same tropical edge count as evaluation.
+    pub fn iter_loop_edges(&self) -> impl Iterator<Item = (HedgePair, EdgeIndex, EdgeData<&Edge>)> {
         self.underlying.iter_edges().filter(|(_, edge_index, _)| {
             self.loop_momentum_basis.edge_signatures[*edge_index]
                 .internal
@@ -556,41 +878,6 @@ impl Graph {
         None
     }
 
-    pub(crate) fn get_initial_state_tree(&self) -> SuBitGraph {
-        let full_is_cut = self.initial_state_cut.as_subgraph();
-        let full_graph_without_initial_state_cut =
-            self.underlying.full_filter().subtract(&full_is_cut);
-        let mut result: SuBitGraph = self.underlying.empty_subgraph();
-
-        for (pair, edge_id, _) in self
-            .underlying
-            .iter_edges_of(&full_graph_without_initial_state_cut)
-        {
-            if let HedgePair::Paired { source, sink } = pair {
-                let loop_signature = &self.loop_momentum_basis.edge_signatures[edge_id];
-                if loop_signature.internal.iter().all(|sign| sign.is_zero()) {
-                    // A fixed-momentum bridge can also join two internal loop components.
-                    // Amputate only an endpoint attached to the initial-state cut.
-                    let initial_state_node = [source, sink]
-                        .into_iter()
-                        .map(|hedge| self.underlying.node_id(hedge))
-                        .find(|node| {
-                            self.underlying
-                                .iter_crown(*node)
-                                .any(|hedge| full_is_cut.includes(&hedge))
-                        });
-                    if let Some(node) = initial_state_node {
-                        for hedge in self.underlying.iter_crown(node) {
-                            result.add(hedge);
-                        }
-                    }
-                }
-            }
-        }
-
-        result
-    }
-
     pub(crate) fn get_raised_edge_groups(&self) -> Vec<Vec<EdgeIndex>> {
         let mut result = Vec::<Vec<EdgeIndex>>::new();
 
@@ -598,7 +885,8 @@ impl Graph {
             let group_position = result.iter().position(|group| {
                 group.iter().all(|e| {
                     self.loop_momentum_basis.edges_are_raised(*e, edge_index)
-                        && self[edge_index].particle.mass_atom() == self[*e].particle.mass_atom()
+                        && self[edge_index].particle.mass_atom(&self.model)
+                            == self[*e].particle.mass_atom(&self.model)
                 })
             });
 
@@ -622,6 +910,7 @@ impl Graph {
     }
     pub(crate) fn classify_threshold_pinch(
         &self,
+        model: &Model,
         cut_boundary_edges: &[EdgeIndex],
         threshold_boundary_edges: &[EdgeIndex],
     ) -> ThresholdPinchStatus {
@@ -633,7 +922,7 @@ impl Graph {
         let boundary_mass_sum = |edges: &[EdgeIndex]| {
             edges
                 .iter()
-                .map(|edge_id| self[*edge_id].mass_atom())
+                .map(|edge_id| self[*edge_id].mass_atom(model))
                 .fold(Atom::new(), |sum, mass| sum + mass)
         };
 
@@ -690,6 +979,14 @@ impl GraphGroup {
             .position(|id| id == graph_id)
             .map(GraphGroupPosition)
     }
+
+    /// Renumber the graphs `new_id` retains; `None` when the master is not retained.
+    pub(crate) fn project(&self, new_id: impl Fn(usize) -> Option<usize>) -> Option<Self> {
+        Some(Self {
+            master: new_id(self.master)?,
+            remaining: self.remaining.iter().filter_map(|&id| new_id(id)).collect(),
+        })
+    }
 }
 
 impl<'a> IntoIterator for &'a GraphGroup {
@@ -740,31 +1037,24 @@ pub fn get_cff_inverse_energy_product_impl<E, V, H, S: SubSetLike>(
     subgraph: &S,
     contract_edges: &[EdgeIndex],
 ) -> Atom {
-    Atom::num(1)
-        / graph
-            .iter_edges_of(subgraph)
-            .filter_map(|(pair, edge_index, _)| match pair {
-                HedgePair::Paired { .. } => {
-                    if contract_edges.contains(&edge_index) {
-                        None
-                    } else {
-                        Some(-Atom::num(2) * ose_atom_from_index(edge_index))
-                    }
-                }
-                _ => None,
-            })
-            .reduce(|acc, x| acc * x)
-            .unwrap_or_else(|| Atom::num(1))
+    feynkit_cff::CffExpression::inverse_energy_product(graph.iter_edges_of(subgraph).filter_map(
+        |(pair, edge, _)| {
+            (matches!(pair, HedgePair::Paired { .. }) && !contract_edges.contains(&edge))
+                .then(|| ose_atom_from_index(edge))
+        },
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        dot, graph::parse::from_dot::IntoGraph, initialisation::test_initialise,
-        momentum::signature::LoopExtSignature,
-    };
+    use crate::GammaLoopContextContainer;
+    use crate::dot;
+    use crate::initialisation::test_initialise;
+    use crate::momentum::signature::LoopExtSignature;
+    use std::io::Cursor;
     use std::sync::OnceLock;
+    use symbolica::state::State;
 
     fn test_lmb(graph: &Graph, loop_edges: &[usize]) -> LoopMomentumBasis {
         LoopMomentumBasis {
@@ -784,13 +1074,14 @@ mod tests {
                 test_initialise().unwrap();
                 dot!(
                     digraph lmb_selector {
+                        graph [projector=1]
                         edge [num=1 mass=0]
                         node [num=1]
-                        A -> B [id=0]
-                        A -> B [id=1]
-                        A -> B [id=2]
-                        A -> B [id=3]
-                        A -> B [id=4 mass=1]
+                        A -> B [particle=H id=0 lmb_id=0]
+                        A -> B [particle=H id=1 lmb_id=1]
+                        A -> B [particle=H id=2 lmb_id=2]
+                        A -> B [particle=H id=3 lmb_id=3]
+                        A -> B [particle=H id=4 mass=1]
                     }
                 )
                 .unwrap()
@@ -826,10 +1117,39 @@ mod tests {
         ]
         .into();
 
+        let empty = BTreeSet::new();
         let selected = graph.select_amplitude_lmb_channel_indices(
             &lmbs,
             false,
             LmbChannelFallback::CurrentGraphBasis,
+            &empty,
+        );
+
+        assert_eq!(
+            selected.into_iter().collect_vec(),
+            vec![LmbIndex::from(0), LmbIndex::from(1), LmbIndex::from(2)]
+        );
+    }
+
+    #[test]
+    fn amplitude_lmb_selector_covers_massive_os_soft_carrier_edges() {
+        let mut graph = selector_test_graph();
+        graph.loop_momentum_basis = test_lmb(&graph, &[0, 4]);
+        // Edge 4 is massive; treating it as an OS soft-carrier edge adds the
+        // channels exposing edge 4 alongside the massless ones.
+        let lmbs: TiVec<LmbIndex, LoopMomentumBasis> = vec![
+            test_lmb(&graph, &[0, 1]),
+            test_lmb(&graph, &[0, 4]),
+            test_lmb(&graph, &[2, 3]),
+        ]
+        .into();
+        let os_carriers = BTreeSet::from([EdgeIndex::from(4)]);
+
+        let selected = graph.select_amplitude_lmb_channel_indices(
+            &lmbs,
+            false,
+            LmbChannelFallback::CurrentGraphBasis,
+            &os_carriers,
         );
 
         assert_eq!(
@@ -848,10 +1168,12 @@ mod tests {
         ]
         .into();
 
+        let empty = BTreeSet::new();
         let selected = graph.select_amplitude_lmb_channel_indices(
             &lmbs,
             true,
             LmbChannelFallback::CurrentGraphBasis,
+            &empty,
         );
 
         assert_eq!(
@@ -867,15 +1189,18 @@ mod tests {
         let lmbs: TiVec<LmbIndex, LoopMomentumBasis> =
             vec![test_lmb(&graph, &[1, 4]), test_lmb(&graph, &[0, 4])].into();
 
+        let empty = BTreeSet::new();
         let selected_current = graph.select_amplitude_lmb_channel_indices(
             &lmbs,
             false,
             LmbChannelFallback::CurrentGraphBasis,
+            &empty,
         );
         let selected_first = graph.select_amplitude_lmb_channel_indices(
             &lmbs,
             false,
             LmbChannelFallback::FirstBasis,
+            &empty,
         );
 
         assert_eq!(
@@ -891,21 +1216,138 @@ mod tests {
     #[test]
     fn threshold_pinch_classification_distinguishes_fixed_and_multiparticle_boundaries() {
         let graph = selector_test_graph();
+        let model = crate::utils::load_generic_model("sm");
 
         assert_eq!(
-            graph.classify_threshold_pinch(&[EdgeIndex::from(0)], &[EdgeIndex::from(1)],),
+            graph.classify_threshold_pinch(&model, &[EdgeIndex::from(0)], &[EdgeIndex::from(1)],),
             ThresholdPinchStatus::Always,
         );
         assert_eq!(
             graph.classify_threshold_pinch(
+                &model,
                 &[EdgeIndex::from(0), EdgeIndex::from(1)],
                 &[EdgeIndex::from(2), EdgeIndex::from(3)],
             ),
             ThresholdPinchStatus::CanBecome,
         );
         assert_eq!(
-            graph.classify_threshold_pinch(&[EdgeIndex::from(0)], &[EdgeIndex::from(4)],),
+            graph.classify_threshold_pinch(&model, &[EdgeIndex::from(0)], &[EdgeIndex::from(4)],),
             ThresholdPinchStatus::NotProven,
+        );
+    }
+
+    fn count_occurrences(haystack: &[u8], needle: &[u8]) -> usize {
+        haystack
+            .windows(needle.len())
+            .filter(|window| *window == needle)
+            .count()
+    }
+
+    #[test]
+    fn graphs_of_one_import_share_one_model_and_persist_only_its_identity() {
+        test_initialise().unwrap();
+        let model = crate::utils::load_generic_model("sm");
+        let graphs = Graph::from_dot(
+            stringify!(
+                digraph tree_a {
+                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1,1))), spenso::cof(3, hedge(2,1)))/3"
+                    ext [style=invis]
+                    ext -> v1:1 [particle="d" id=1];
+                    ext -> v3:2 [particle="d~" id=2];
+                    v1:3 -> ext [particle="a" id=3];
+                    v2:4 -> ext [particle="a" id=4];
+                    v3:0 -> ext [particle="a" id=0];
+                    v1 -> v2 [particle="d" id=5];
+                    v2 -> v3 [particle="d" id=6];
+                }
+                digraph tree_b {
+                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1,1))), spenso::cof(3, hedge(2,1)))/3"
+                    ext [style=invis]
+                    ext -> v1:1 [particle="d" id=1];
+                    ext -> v3:2 [particle="d~" id=2];
+                    v1:3 -> ext [particle="a" id=3];
+                    v2:4 -> ext [particle="a" id=4];
+                    v3:0 -> ext [particle="a" id=0];
+                    v1 -> v2 [particle="d" id=5];
+                    v2 -> v3 [particle="d" id=6];
+                }
+            ),
+            &model,
+        )
+        .unwrap();
+        assert_eq!(graphs.len(), 2);
+
+        let json = model.to_json().unwrap();
+        let encoded = bincode::encode_to_vec(&graphs, bincode::config::standard()).unwrap();
+        let model_copies = count_occurrences(&encoded, json.as_bytes());
+        assert!(
+            Arc::ptr_eq(&graphs[0].model, &graphs[1].model),
+            "graphs of one import must share one model"
+        );
+        assert_eq!(model_copies, 0, "graphs must not persist the model itself");
+
+        let mut symbolica_state = Vec::new();
+        State::export(&mut symbolica_state).unwrap();
+        let state_map = State::import(&mut Cursor::new(symbolica_state), None).unwrap();
+        let session_model = Arc::new(model.clone());
+        let (decoded, consumed): (Vec<Graph>, _) = bincode::decode_from_slice_with_context(
+            &encoded,
+            bincode::config::standard(),
+            GammaLoopContextContainer {
+                state_map: &state_map,
+                model: &session_model,
+            },
+        )
+        .unwrap();
+        assert_eq!(consumed, encoded.len());
+        assert!(
+            decoded
+                .iter()
+                .all(|graph| Arc::ptr_eq(&graph.model, &session_model)),
+            "decoded graphs must bind to the state's model"
+        );
+
+        let other_model = Arc::new(crate::utils::load_generic_model("scalars"));
+        let decoded: Result<(Vec<Graph>, usize), _> = bincode::decode_from_slice_with_context(
+            &encoded,
+            bincode::config::standard(),
+            GammaLoopContextContainer {
+                state_map: &state_map,
+                model: &other_model,
+            },
+        );
+        let error = decoded
+            .err()
+            .expect("graphs must not bind to a structurally different model")
+            .to_string();
+        assert!(error.contains("tree_a"), "{error}");
+
+        // The identity prefix is checked before any model-dependent field, so
+        // a wrong model is reported even when the remaining bytes are invalid.
+        let mut truncated = bincode::encode_to_vec(
+            (&graphs[0].name, graphs[0].model.structure_fingerprint()),
+            bincode::config::standard(),
+        )
+        .unwrap();
+        assert!(encoded[..].windows(truncated.len()).any(|w| w == truncated));
+        truncated.extend([0xff; 64]);
+        let decoded: Result<(Graph, usize), _> = bincode::decode_from_slice_with_context(
+            &truncated,
+            bincode::config::standard(),
+            GammaLoopContextContainer {
+                state_map: &state_map,
+                model: &other_model,
+            },
+        );
+        let error = decoded
+            .err()
+            .expect("a wrong model must be rejected from the prefix")
+            .to_string();
+        assert!(error.contains("graph 'tree_a'"), "{error}");
+        assert!(error.contains("saved for model structure"), "{error}");
+        assert!(
+            error.contains(&other_model.structure_fingerprint().to_string()),
+            "{error}"
         );
     }
 }

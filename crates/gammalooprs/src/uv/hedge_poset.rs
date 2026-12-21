@@ -1,16 +1,15 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Display,
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use symbolica::printer::RenderExt;
 
+#[cfg(test)]
+use crate::cff::expression::OrientationID;
 #[cfg(test)]
 use crate::uv::Integrands;
 #[cfg(test)]
-use crate::{
-    cff::expression::OrientationID,
-    uv::approx::direct_3d::{DirectCoordinateFrame, DirectResidueBranches, DirectSector},
-};
+use crate::uv::approx::direct_3d::{DirectCoordinateFrame, DirectResidueBranches, DirectSector};
 #[cfg(test)]
 use std::cmp::Reverse;
 
@@ -19,54 +18,53 @@ use std::collections::btree_map::Entry;
 use ahash::AHashMap;
 use eyre::{WrapErr, ensure, eyre};
 use gammaloop_tracing_filter::LogMessage;
-use idenso::{color::ColorSimplifier, shorthands::schoonschip::Schoonschip};
+use idenso::color::ColorSimplifySettings;
+use idenso::representations::{ColorAdjoint, ColorFundamental, ColorSextet};
+use idenso::tensor::SymbolicTensor;
+use idenso::{CookMode, CookSettings};
 use itertools::Itertools;
-use linnet::half_edge::{
-    HedgeGraph, NoData, NodeIndex,
-    algorithms::{
-        DirectionBasis,
-        trace_unfold::{HiddenData, Independence, TraceKey, TraceUnfold, UnfoldedTraceGraph},
-    },
-    involution::{EdgeIndex, Flow, HedgePair},
-    nodestore::{NodeStorageOps, NodeStorageVec},
-    subgraph::{Inclusion, InternalSubGraph, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps},
+use linnet::half_edge::algorithms::DirectionBasis;
+use linnet::half_edge::algorithms::trace_unfold::{
+    HiddenData, Independence, TraceKey, TraceUnfold, UnfoldedTraceGraph,
 };
-use symbolica::{
-    atom::{Atom, AtomCore, FunctionBuilder},
-    function,
+use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair};
+use linnet::half_edge::nodestore::NodeForest;
+use linnet::half_edge::subgraph::{
+    Inclusion, InternalSubGraph, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps,
 };
+use linnet::half_edge::{HedgeGraph, NoData, NodeIndex};
+use spenso::shadowing::TensorCollectFilter;
+use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
+use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
+use symbolica::function;
 use tracing::debug;
 use vakint::Vakint;
 
+use crate::debug_tags;
+use crate::graph::cuts::CutSet;
+use crate::graph::parse::string_utils::{ToOrderedSimple, dot_attr_value};
+use crate::graph::{Graph, LMBext, LoopMomentumBasis};
+use crate::model::Model;
+use crate::settings::global::GenerationSettings;
+use crate::utils::{GS, W_};
+use crate::uv::approx::direct_3d::{Direct3dApproximation, Direct3dCts};
+use crate::uv::approx::final_integrand::{FinalIntegrandBuilder, FinalIntegrands};
+use crate::uv::approx::integrated::{Integrated, IntegratedCts};
+use crate::uv::approx::local_3d::{Local3DCts, Localizer};
+use crate::uv::approx::local_4d::{Full4dCts, Local4dCts};
+use crate::uv::approx::projected_4d::{Local4dProjectionContext, Projected4dApproximation};
+use crate::uv::approx::{
+    CutStructure, ForestNodeLike, OrientationProjection, Rooted, UVCtx, local_4d,
+};
+use crate::uv::export::{
+    UVForestLocalProvenance, UVForestNodeExpression, UVForestNodeProvenance, UVForestProvenance,
+};
+use crate::uv::forest::ParametricIntegrands;
+use crate::uv::marker::UvMarker;
 use crate::uv::spinney::WoodRole;
 use crate::uv::thermal_zero_mode::{ThermalZeroModeRegion, ZeroModeHostError, ZeroModeHostKind};
-use crate::{
-    debug_tags,
-    graph::{
-        Graph, LMBext, LoopMomentumBasis,
-        cuts::CutSet,
-        parse::string_utils::{ToOrderedSimple, dot_attr_value},
-    },
-    settings::global::GenerationSettings,
-    utils::{GS, W_},
-    uv::{
-        ApproximationType, RenormalizationPart, Spinney, UVgenerationSettings, UltravioletGraph,
-        approx::{
-            CutStructure, ForestNodeLike, OrientationProjection, Rooted, UVCtx,
-            direct_3d::{Direct3dApproximation, Direct3dCts},
-            final_integrand::{FinalIntegrandBuilder, FinalIntegrands},
-            integrated::{Integrated, IntegratedCts},
-            local_3d::{Local3DCts, Localizer},
-            local_4d::{self, Full4dCts, Local4dCts},
-            projected_4d::{Local4dProjectionContext, Projected4dApproximation},
-        },
-        export::{
-            UVForestLocalProvenance, UVForestNodeExpression, UVForestNodeProvenance,
-            UVForestProvenance,
-        },
-        forest::ParametricIntegrands,
-        marker::UvMarker,
-    },
+use crate::uv::{
+    ApproximationType, RenormalizationPart, Spinney, UVgenerationSettings, UltravioletGraph,
 };
 use color_eyre::Result;
 use spenso::shadowing::symbolica_utils::{LogPrint, SpensoPrintSettings};
@@ -92,11 +90,11 @@ impl TraceUnfold<SuBitGraph> for Wood {
     type EdgeData = SuBitGraph;
     type HedgeData = NoData;
     type NodeData = Spinney;
-    type NodeStorage = NodeStorageVec<Spinney>;
+    type NodeTopology = NodeForest;
 
     fn graph(
         &self,
-    ) -> &HedgeGraph<Self::EdgeData, Self::NodeData, Self::HedgeData, Self::NodeStorage> {
+    ) -> &HedgeGraph<Self::EdgeData, Self::NodeData, Self::HedgeData, Self::NodeTopology> {
         &self.graph
     }
 
@@ -180,10 +178,13 @@ impl Wood {
     pub(crate) fn new(
         cuts: CutStructure,
         graph: &Graph,
+        model: &Model,
         settings: &GenerationSettings,
     ) -> Result<Self> {
         let mut spinneys = Vec::new();
-        for cut_spinneys in graph.classified_cut_spinneys(&cuts, &settings.uv, &settings.medium) {
+        for cut_spinneys in
+            graph.classified_cut_spinneys(&cuts, model, &settings.uv, &settings.medium)
+        {
             spinneys.extend(cut_spinneys?);
         }
 
@@ -231,11 +232,11 @@ impl Wood {
                 let HedgePair::Paired { source, sink } = pair else {
                     return e.map(|_| graph.as_ref().empty_subgraph());
                 };
-                let nsource = n.node_id_ref(source);
-                let nsink = n.node_id_ref(sink);
+                let nsource = n.node_id(source);
+                let nsink = n.node_id(sink);
 
-                let source_subgraph = &n.get_node_data(nsource).subgraph;
-                let sink_subgraph = &n.get_node_data(nsink).subgraph;
+                let source_subgraph = &n.get(nsource).subgraph;
+                let sink_subgraph = &n.get(nsink).subgraph;
                 let reduced_subgraph = sink_subgraph.subtract(source_subgraph).filter;
                 let hairy_source = graph.as_ref().full_crown(source_subgraph);
 
@@ -317,7 +318,9 @@ impl Wood {
 
         Self::check_union_host_scopes(&poset, &unions, &factorized_scopes, graph)?;
 
-        poset.delete_hedges(&to_remove);
+        poset
+            .delete_hedges(&to_remove)
+            .expect("the poset has no pending identifications");
         let root = poset
             .iter_nodes()
             .find(|(_, _, s)| s.subgraph.is_empty())
@@ -404,7 +407,7 @@ impl Wood {
     }
 
     fn unfold_with_cached_node_label_atoms(self, cache_node_label_atoms: bool) -> Forests {
-        let unfolded = self.trace_unfold::<NodeStorageVec<_>>(self.root);
+        let unfolded = self.trace_unfold::<NodeForest>(self.root);
         let graph = unfolded.map(|_, _, key| OperationNode { key });
 
         let mut cuts: Vec<(SuBitGraph, CutSet)> = Vec::new();
@@ -440,7 +443,7 @@ impl Wood {
             forests
         };
         debug_tags!(#uv, #generation, #wood;
-            trace_nodes = forests.graph.n_nodes(),
+            trace_nodes = forests.graph.n_live(),
             file.wood = %forests.wood,
             file.forest = %forests,
             "Unfolded the hedge-poset wood"
@@ -516,7 +519,7 @@ impl ComputeStore {
 }
 
 pub struct Forests {
-    pub graph: UnfoldedTraceGraph<Wood, OperationNode, NodeStorageVec<OperationNode>>,
+    pub graph: UnfoldedTraceGraph<Wood, OperationNode, NodeForest>,
     pub root: NodeIndex,
     /// Wood subgraph that has compatible
     cuts: Vec<(SuBitGraph, CutSet)>,
@@ -971,7 +974,8 @@ impl Forests {
         let key = &self.graph[node];
         let label = self
             .dot_serialize_node_atom(node)
-            .printer(SpensoPrintSettings::typst_options())
+            .render()
+            .with(&SpensoPrintSettings::typst_options())
             .to_string();
         let cover = key
             .covers()
@@ -1313,6 +1317,7 @@ impl Forests {
         &self,
         node: NodeIndex,
         graph: &Graph,
+        model: &Model,
         vakint: &Vakint,
         settings: &UVgenerationSettings,
         vacuum_subtraction: bool,
@@ -1321,13 +1326,23 @@ impl Forests {
         if operation.key.is_empty() {
             return Ok((Local4dCts::root(), IntegratedCts::root()));
         }
-        if !self.has_zero_temperature_counterpart(node, graph, vacuum_subtraction) {
-            return Ok((Local4dCts::zero(), IntegratedCts::root()));
-        }
         let source = self.source_spinney(node);
         let cover = operation
             .covers()
             .expect("a non-root operation has a cover");
+        if !self.has_zero_temperature_counterpart(node, graph, vacuum_subtraction) {
+            // Its zeros keep the tensor interface of the covered integrand,
+            // like the zero integrated lane of `Self::prepare_four_d`.
+            let carrier = graph
+                .numerator(&cover, &graph.empty_subgraph())?
+                .to_d_dim(GS.dim)?
+                .state
+                .expr;
+            return Ok((
+                Local4dCts::zero_like(&carrier)?,
+                IntegratedCts::zero_like(&carrier)?,
+            ));
+        }
 
         if self.graph.is_disjoint_union(node) {
             let components = self.disconnected_component_nodes(node)?;
@@ -1347,7 +1362,7 @@ impl Forests {
 
             let depth = graph.n_loops(&cover) + 1;
             return Ok((
-                Local4dCts::from_full_product(full_components),
+                Local4dCts::from_full_product(full_components)?,
                 IntegratedCts::factorized_product(integrated_components, depth)?,
             ));
         }
@@ -1372,13 +1387,13 @@ impl Forests {
         } else {
             current
         };
-        let ctx = UVCtx::new(graph, settings);
+        let ctx = UVCtx::new(graph, model, settings);
         let integrated_approximation = Integrated::new(vakint, &self.wood.vakint_settings);
         let local = local_4d::uv_limit(&full, &ctx, &current, &given, &current, &given)?;
         let integrated = if settings.generate_integrated {
             integrated_approximation.run(&local, &ctx, &current, &given, &current, &given)?
         } else {
-            IntegratedCts::root()
+            IntegratedCts::zero_like(local.atom())?
         };
 
         Ok((local, integrated))
@@ -1465,7 +1480,7 @@ impl Forests {
                                         .require(operation)?
                                         .integrated(operation)?;
                                     Ok((
-                                        integrated.physical_finite_counterterm_atom(),
+                                        integrated.physical_finite_counterterm()?,
                                         ForestNode {
                                             spinney: self.source_spinney(component),
                                             topo_order: operation.key.op_count(),
@@ -1575,6 +1590,7 @@ impl Forests {
     pub fn integrate(
         &mut self,
         graph: &Graph,
+        model: &Model,
         vakint: &Vakint,
         settings: &UVgenerationSettings,
         vacuum_subtraction: bool,
@@ -1587,24 +1603,34 @@ impl Forests {
         {
             debug!(order, nidx=%nidx, key=%self.graph[nidx], "Computing hedge-poset 4D term");
             let operation = self.graph[nidx].clone();
+            let node_started = std::time::Instant::now();
             let (local_4d, integrated) =
-                self.compute_4d_for_node(nidx, graph, vakint, settings, vacuum_subtraction)?;
+                self.compute_4d_for_node(nidx, graph, model, vakint, settings, vacuum_subtraction)?;
+            let node_elapsed = node_started.elapsed();
             let cover = operation
                 .covers()
                 .unwrap_or_else(|| self.graph.empty_subgraph())
                 .string_label();
             let source = self.source_spinney(nidx).filter().string_label();
-            debug_tags!(#generation, #uv, #integrated, #graph, #term, #inspect;
+            debug_tags!(#generation, #uv, #integrated, #graph, #term, #inspect, #profile, #summary;
                 stage = "hedge_poset_4d_node_done",
+                graph_name = %graph.name,
+                empty_history = operation.key.is_empty(),
+                elapsed_ms = node_elapsed.as_secs_f64() * 1000.0,
+                finished_unix_milliseconds = u64::try_from(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_millis(),
+                )?,
                 order,
                 node_index = %nidx,
                 forest_term = %operation,
                 cover = %cover,
                 source = %source,
                 is_union = self.graph.is_disjoint_union(nidx),
-                log.local_4d = local_4d.atom(),
-                log.integrated_pole = integrated.physical_pole_atom(),
-                log.integrated_finite = integrated.physical_finite_counterterm_atom(),
+                log.local_4d = local_4d.atom().expression(),
+                log.integrated_pole = integrated.physical_pole()?.expression(),
+                log.integrated_finite = integrated.physical_finite_counterterm()?.expression(),
                 "Computed hedge-poset 4D node"
             );
             let computed = self.compute_store.entry(operation).or_default();
@@ -1615,36 +1641,63 @@ impl Forests {
         Ok(())
     }
 
+    /// Prepare the representation-independent 4D lane once, at the first
+    /// selected orientation. The requested model remains the source of rules.
+    /// `vacuum_subtraction` is that of the local 3D lane ([`Self::integrate`]).
+    pub(crate) fn prepare_four_d(
+        &mut self,
+        graph: &Graph,
+        model: &Model,
+        vakint: &Vakint,
+        settings: &UVgenerationSettings,
+        vacuum_subtraction: bool,
+        projection_context: &mut Local4dProjectionContext,
+    ) -> Result<()> {
+        let started = Instant::now();
+        if settings.generate_integrated || settings.local_uv_cts_from_expanded_4d_integrands {
+            // Local-4D projection also needs these coefficients when analytic addbacks are off.
+            self.integrate(graph, model, vakint, settings, vacuum_subtraction)?;
+        } else {
+            // Direct local-3D consumes only the zero integrated lane. Seed every
+            // operation because a disconnected replay can visit a prefix first.
+            let mut zero_by_cover: BTreeMap<SuBitGraph, IntegratedCts> = BTreeMap::new();
+            for (_, _, operation) in self.graph.iter_nodes() {
+                let zero = match operation.covers() {
+                    Some(cover) => {
+                        if let Some(cached) = zero_by_cover.get(&cover) {
+                            cached.clone()
+                        } else {
+                            let carrier = graph
+                                .numerator(&cover, &graph.empty_subgraph())?
+                                .to_d_dim(GS.dim)?
+                                .state
+                                .expr;
+                            let zero = IntegratedCts::zero_like(&carrier)?;
+                            zero_by_cover.insert(cover, zero.clone());
+                            zero
+                        }
+                    }
+                    None => IntegratedCts::root(),
+                };
+                self.compute_store
+                    .entry(operation.clone())
+                    .or_default()
+                    .integrated = Some(zero);
+            }
+        }
+        projection_context.shared_preparation_time += started.elapsed();
+        Ok(())
+    }
+
     /// Return the measured representation-independent part of this computation.
     pub(crate) fn compute(
         &mut self,
         graph: &mut Graph,
-        vakint: &Vakint,
         orientation: OrientationProjection<'_>,
         settings: &UVgenerationSettings,
-        compute_four_d: bool,
         projection_context: &mut Local4dProjectionContext,
-    ) -> Result<std::time::Duration> {
+    ) -> Result<Duration> {
         let shared_before = projection_context.shared_preparation_time;
-        if compute_four_d {
-            let started = std::time::Instant::now();
-            if settings.generate_integrated || settings.local_uv_cts_from_expanded_4d_integrands {
-                // Local-4D projection also needs these coefficients when analytic addbacks are off.
-                self.integrate(graph, vakint, settings, orientation.vacuum_subtraction)?;
-            } else {
-                // Direct local-3D consumes only the zero integrated lane. Seed every
-                // operation because a disconnected replay can visit a prefix first.
-                let zero = IntegratedCts::root();
-                for (_, _, operation) in self.graph.iter_nodes() {
-                    self.compute_store
-                        .entry(operation.clone())
-                        .or_default()
-                        .integrated = Some(zero.clone());
-                }
-            }
-            projection_context.shared_preparation_time += started.elapsed();
-        }
-
         for (compatible_subset, cutset) in self.cuts.clone() {
             let localizer = Localizer::new(&cutset, orientation);
             for (order, nidx) in self
@@ -1704,7 +1757,11 @@ impl Forests {
                     .require(operation)?
                     .cut(operation, cutset)?
                     .final_integrands
-                    .map_expressions(|integrand| Ok(integrand.clone().collect_color()))?;
+                    .collect(TensorCollectFilter::Reps([
+                        ColorAdjoint {}.into(),
+                        ColorFundamental {}.into(),
+                        ColorSextet {}.into(),
+                    ]))?;
                 sum = Some(match sum {
                     Some(sum) => sum.zip_add([terms]).wrap_err_with(|| {
                         format!("while aggregating hedge-poset term {operation} for cut {cutset:?}")
@@ -1793,7 +1850,7 @@ impl Forests {
                     node_key: operation.to_string(),
                     term_index: 0,
                     residue_index: crate::cff::CutCFFIndex::new_all_none(),
-                    numerator: local_4d.atom().clone(),
+                    numerator: local_4d.atom().expression().clone(),
                     forest_provenance: Some(self.node_export_4d_provenance(nidx, local_4d)),
                 })
             })
@@ -1847,13 +1904,14 @@ impl Forests {
         graph: &Graph,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
-        let mut sum = Atom::Zero;
+        let mut sum: Option<SymbolicTensor<IndexedStructure>> = None;
         let marker = UvMarker::new(settings);
 
         let wild = Atom::var(W_.x___);
 
         let replacements =
             graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
+        let mut retained_prefactor = None;
         for (node, mut crown, key) in self.graph.iter_nodes() {
             if crown.any(|r| self.graph.flow(r).is_source()) {
                 continue;
@@ -1870,50 +1928,94 @@ impl Forests {
                 vec![node]
             };
             let physical = components.into_iter().try_fold(
-                Atom::one(),
-                |product, component| -> Result<Atom> {
+                SymbolicTensor::from_produced_indexed_parts(
+                    Atom::one(),
+                    IndexedStructure::identity(OrderedStructure::scalar_structure()),
+                )?,
+                |product, component| -> Result<_> {
                     let component_key = &self.graph[component];
                     let integrated = self
                         .compute_store
                         .require(component_key)?
                         .integrated(component_key)?;
                     let projection = match self.source_spinney(component).renormalization_scheme {
-                        ApproximationType::MUV | ApproximationType::IR => {
-                            integrated.physical_finite_counterterm_atom()
+                        // The OS integral owns the vacuum scheme correction;
+                        // its physical mass term stays in the local operator.
+                        ApproximationType::MUV | ApproximationType::IR | ApproximationType::OS => {
+                            integrated.physical_finite_counterterm()?
                         }
-                        ApproximationType::PolePart => integrated.physical_pole_atom(),
+                        ApproximationType::PolePart => integrated.physical_pole()?,
                         scheme => {
                             return Err(eyre!("No terminal counterterm projection for {scheme}"));
                         }
                     };
-                    Ok(product * projection)
+                    Ok(product.multiply(projection)?)
                 },
             )?;
-            let atom = marker.prefix(&graph.full_filter(), forest_node.subgraph(), &physical);
+            let marked = marker.prefix(
+                &graph.full_filter(),
+                forest_node.subgraph(),
+                physical.expression(),
+            );
+            let physical = physical.with_produced_expression(marked)?;
             debug!(
                 key=%key,
-               expr = % atom.expand_num().log_print(None),"Term before simplification"
+               expr = % physical.expression().log_print(None),"Term before simplification"
             );
-            let atom = (&atom
-                * &graph.global_prefactor.projector
-                * &graph.global_prefactor.num
-                * &graph.overall_factor)
-                .simplify_color()
-                .expand_num()
-                .to_dots();
+            if retained_prefactor.is_none() {
+                let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
+                retained_prefactor =
+                    Some(graph.global_prefactor.scoped_product()?.multiply(overall)?);
+            }
+            let prefactor = retained_prefactor
+                .as_ref()
+                .expect("initialized user prefactor")
+                .clone();
+            let cooking = CookSettings::indices()
+                .with_mode(CookMode::ReversibleEncoding)
+                .with_representation_payloads(true, true);
+            let reduced = physical
+                .multiply(prefactor)?
+                .simplify_algebra(&idenso::tensor::AlgebraSettings {
+                    color: Some(ColorSimplifySettings::default()),
+                    ..Default::default()
+                })?
+                .contract(idenso::tensor::ContractSettings {
+                    collect_chains: false,
+                    collect_traces: false,
+                    ..Default::default()
+                })?
+                .to_dots()?;
+            let atom = cooking.uncook(reduced.expression().as_view());
 
             debug!(
                 key=%key,
                expr = % atom.log_print(None),"Term"
             );
-            sum += atom;
+            sum = Some(match sum {
+                Some(sum) => sum.try_add(&reduced)?,
+                None => reduced,
+            });
         }
 
+        let sum = match sum {
+            Some(sum) => sum,
+            None => SymbolicTensor::from_produced_indexed_parts(
+                Atom::Zero,
+                IndexedStructure::identity(OrderedStructure::scalar_structure()),
+            )?,
+        };
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
         Ok(RenormalizationPart::new(
-            sum.replace_multiple(&replacements)
+            cooking
+                .uncook(sum.expression().as_view())
+                .replace_multiple(&replacements)
                 .replace(GS.m_uv_expansion)
                 .with(GS.m_uv_vacuum),
-            self.graph.n_nodes(),
+            sum.structure().clone(),
+            self.graph.n_live(),
         ))
     }
 
@@ -1969,24 +2071,24 @@ impl Display for Forests {
 }
 
 #[cfg(test)]
+#[path = "native_mass_inventory_tests.rs"]
+mod native_mass_inventory_tests;
+
+#[cfg(test)]
 mod tests {
-    use crate::initialisation;
-    use crate::numerator::aind::Aind;
-    use crate::utils;
+    use crate::dot;
+    use crate::graph::{FeynmanGraph, Graph};
+    use crate::initialisation::test_initialise;
+    use crate::processes::DotExportSettings;
+    use crate::uv::approx::integrated::native_mass_tests::QcdMassReference;
+    use crate::uv::approx::local_4d::Local4dBranch;
+    use crate::uv::settings::RenormalizationPrescriptionSettings;
     use crate::uv::uv_graph::UVE;
-    use crate::{
-        dot,
-        graph::{FeynmanGraph, Graph, parse::IntoGraph},
-        initialisation::test_initialise,
-        processes::DotExportSettings,
-        uv::{
-            UltravioletGraph, Wood as OldWood, approx::local_4d::Local4dBranch,
-            settings::RenormalizationPrescriptionSettings,
-        },
-    };
-    use idenso::IndexTooling;
-    use idenso::color::ColorSimplifySettings;
-    use idenso::shorthands::metric::MetricSimplifier;
+    use crate::uv::{UltravioletGraph, Wood as OldWood};
+    use crate::{initialisation, utils};
+    use idenso::tensor::ContractSettings;
+    use idenso::tensor::{AlgebraContraction, AlgebraSettings};
+    use symbolica::printer::RenderExt;
 
     use super::*;
     use crate::uv::approx::local_3d::{Local3DConceptualBranch, Local3DLoopRescaling};
@@ -2008,7 +2110,7 @@ mod tests {
             medium: thermal_medium(true),
             ..Default::default()
         };
-        Ok(Wood::new(CutStructure::empty(graph), graph, &settings)?.unfold())
+        Ok(Wood::new(CutStructure::empty(graph), graph, &graph.model, &settings)?.unfold())
     }
 
     /// The Foata levels of the trace at `node`, in order of application, each
@@ -2032,6 +2134,14 @@ mod tests {
                     .then_some(node)
             })
             .expect("the ring has the factorized join of its two bubbles")
+    }
+
+    fn scalar_model() -> Model {
+        crate::utils::load_generic_model("scalars")
+    }
+
+    fn standard_model() -> Model {
+        crate::utils::load_generic_model("sm")
     }
 
     impl Forests {
@@ -2321,8 +2431,8 @@ mod tests {
     fn three_d_compute_skips_unused_four_d_atoms_when_integration_is_disabled() -> Result<()> {
         test_initialise().unwrap();
         for project_local_4d in [false, true] {
-            let mut graph: Graph = dot!(
-                digraph scalar_self_energy {
+            let mut graph: Graph = Graph::from_dot(
+                stringify!(digraph scalar_self_energy {
                     edge [particle="scalar_1"];
                     node [num=1];
                     ext [style=invis];
@@ -2330,9 +2440,13 @@ mod tests {
                     b -> ext;
                     a -> b;
                     a -> b;
-                },
-                "scalars"
-            )?;
+                }),
+                &crate::utils::load_generic_model("scalars"),
+            )
+            .map(|mut graphs| {
+                assert_eq!(graphs.len(), 1, "one fixture graph expected");
+                graphs.remove(0)
+            })?;
             let settings = GenerationSettings {
                 uv: UVgenerationSettings {
                     generate_integrated: false,
@@ -2349,12 +2463,21 @@ mod tests {
                 &options,
                 Some(&Atom::one()),
             )?;
-            let mut forests = Wood::new(CutStructure::empty(&graph), &graph, &settings)?.unfold();
+            let mut forests =
+                Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?.unfold();
 
+            let model = graph.model.clone();
             let mut context = Local4dProjectionContext::default();
+            forests.prepare_four_d(
+                &graph,
+                &model,
+                crate::utils::vakint()?,
+                &settings.uv,
+                false,
+                &mut context,
+            )?;
             forests.compute(
                 &mut graph,
-                crate::utils::vakint()?,
                 OrientationProjection::exact_expression(
                     &production,
                     &options,
@@ -2362,14 +2485,17 @@ mod tests {
                     true,
                 ),
                 &settings.uv,
-                true,
                 &mut context,
             )?;
 
             if project_local_4d {
-                let mut legacy =
-                    crate::uv::wood::CutWoods::new(CutStructure::empty(&graph), &graph, &settings)?
-                        .unfold(&graph);
+                let mut legacy = crate::uv::wood::CutWoods::new(
+                    CutStructure::empty(&graph),
+                    &graph,
+                    &model,
+                    &settings,
+                )?
+                .unfold(&graph);
                 let mut legacy_context = Local4dProjectionContext::default();
                 legacy.compute(
                     &mut graph,
@@ -2419,14 +2545,7 @@ mod tests {
                         )
                     });
                     let shared = [
-                        forests.compute(
-                            &mut graph,
-                            crate::utils::vakint()?,
-                            orientation,
-                            &settings.uv,
-                            false,
-                            &mut context,
-                        )?,
+                        forests.compute(&mut graph, orientation, &settings.uv, &mut context)?,
                         legacy.compute(
                             &mut graph,
                             crate::utils::vakint()?,
@@ -2460,7 +2579,7 @@ mod tests {
                 }
             }
 
-            assert_eq!(forests.compute_store.entries.len(), forests.graph.n_nodes());
+            assert_eq!(forests.compute_store.entries.len(), forests.graph.n_live());
             for (_, _, operation) in forests.graph.iter_nodes() {
                 let computed = forests.compute_store.require(operation)?;
                 assert_eq!(
@@ -2469,8 +2588,8 @@ mod tests {
                     "4D coefficients must be constructed exactly when the projected route needs them for {operation}"
                 );
                 let integrated = computed.integrated(operation)?;
-                assert!(integrated.physical_pole_atom().is_zero());
-                assert!(integrated.physical_finite_counterterm_atom().is_zero());
+                assert!(integrated.physical_pole()?.is_zero());
+                assert!(integrated.physical_finite_counterterm()?.is_zero());
                 assert!(
                     !computed.cuts.is_empty(),
                     "both routes must compute a cut for {operation}"
@@ -2489,11 +2608,277 @@ mod tests {
     }
 
     #[test]
+    fn integrated_os_rainbow_retains_nonzero_owned_scheme_coefficients() -> Result<()> {
+        use crate::numerator::symbolica_ext::NumeratorAtomExt;
+        use crate::uv::{
+            CTIdentifier, CTRenormalizationRule, orchestrator::validate_local_counterterm_schemes,
+        };
+
+        test_initialise()?;
+        // Exactly the public run-card graph, before external on-shell spinors
+        // can annihilate its field-like finite scheme correction.
+        let mut graphs = Graph::from_dot(
+            include_str!(
+                "../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
+            ),
+            &standard_model(),
+        )?;
+        assert_eq!(graphs.len(), 1);
+        let graph = graphs.remove(0);
+        let identifier = CTIdentifier::new(BTreeSet::from([-6, 6]), Some(BTreeSet::from([6, 21])));
+        let settings = GenerationSettings {
+            explicit_orientation_sum_only: true,
+            uv: UVgenerationSettings {
+                generate_integrated: true,
+                local_uv_cts_from_expanded_4d_integrands: true,
+                orchestrator: crate::uv::UVOrchestrator::HedgePoset,
+                add_marker: false,
+                renormalization_prescription: RenormalizationPrescriptionSettings {
+                    overrides: vec![CTRenormalizationRule::new(
+                        identifier.clone(),
+                        ApproximationType::OS,
+                    )],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let cuts = CutStructure::empty(&graph);
+        assert!(validate_local_counterterm_schemes(
+            &graph,
+            &cuts,
+            &settings.uv,
+            &settings.medium
+        )?);
+        let mut forests = Wood::new(cuts, &graph, &graph.model, &settings)?.unfold();
+        assert_eq!(
+            forests
+                .wood
+                .vakint_settings
+                .number_of_terms_in_epsilon_expansion,
+            3
+        );
+        // [], [child], [parent], [child,parent]; no disjoint or extra history.
+        assert_eq!(forests.graph.n_live(), 4);
+        let mut histories = BTreeSet::new();
+        let mut child_node = None;
+        let mut nested_parent_node = None;
+        for (node, _, operation) in forests.graph.iter_nodes() {
+            assert!(!forests.graph.is_disjoint_union(node));
+            let source = forests.source_spinney(node);
+            let edges = graph
+                .paired_edges(source.filter())
+                .into_iter()
+                .map(|edge| edge.0)
+                .collect::<Vec<_>>();
+            histories.insert((edges.clone(), operation.key.op_count()));
+            if edges == [3, 4] {
+                child_node = Some(node);
+            } else if edges == [2, 3, 4, 5, 6] && operation.key.op_count() == 2 {
+                nested_parent_node = Some(node);
+            }
+            if !operation.key.is_empty() {
+                assert_eq!(source.renormalization_scheme, ApproximationType::OS);
+                assert_eq!(source.dod, 1);
+                assert_eq!(
+                    graph.ct_identifier(source.filter(), &graph.model),
+                    identifier
+                );
+            }
+        }
+        assert_eq!(
+            histories,
+            BTreeSet::from([
+                (vec![], 0),
+                (vec![3, 4], 1),
+                (vec![2, 3, 4, 5, 6], 1),
+                (vec![2, 3, 4, 5, 6], 2),
+            ])
+        );
+        forests.integrate(
+            &graph,
+            &graph.model,
+            crate::utils::vakint()?,
+            &settings.uv,
+            settings.medium.vacuum_subtraction,
+        )?;
+
+        let scale_log = function!(
+            symbolica::atom::Symbol::LOG,
+            Atom::var(GS.m_uv_vacuum).pow(2) / Atom::var(GS.mu_r_sq)
+        );
+        let mut nonzero = BTreeSet::new();
+        for (node, _, operation) in forests.graph.iter_nodes() {
+            if operation.key.is_empty() {
+                continue;
+            }
+            let computed = forests.compute_store.require(operation)?;
+            let local = computed.local_4d(operation)?;
+            let finite = computed
+                .integrated(operation)?
+                .physical_finite_counterterm()?;
+            assert_eq!(
+                finite.structure().logical_slots(),
+                local.atom().structure().logical_slots()
+            );
+            assert!(
+                !finite.is_zero(),
+                "{operation}: integrated finite payload disappeared"
+            );
+            let source = forests.source_spinney(node);
+            let loops = graph.n_loops(source.filter());
+            // The source has already completed its actual operators and analytic
+            // integration. Keep the original positive-epsilon payload unchanged;
+            // inspect a separate constant-epsilon, generic-scale coefficient.
+            let constant = finite.with_checked_expression(
+                finite.expression().replace(GS.dim_epsilon).with(Atom::Zero),
+            )?;
+            let normalized = constant.simplify_algebra(&idenso::tensor::AlgebraSettings {
+                color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+                ..Default::default()
+            })?;
+            let rows = normalized
+                .expression()
+                .coefficient_list_exact(std::slice::from_ref(&scale_log))
+                .ok_or_else(|| eyre!("{operation}: finite scale-log polynomial was refused"))?;
+            assert_eq!(
+                rows.iter()
+                    .map(|(monomial, _)| monomial.clone())
+                    .collect::<BTreeSet<_>>(),
+                (0..=loops)
+                    .map(|power| scale_log.pow(power as i64))
+                    .collect::<BTreeSet<_>>(),
+                "{operation}: complete finite scale-log degree follows the source loop count",
+            );
+            let recomposed = Atom::sum(
+                rows.iter()
+                    .map(|(monomial, coefficient)| monomial * coefficient),
+            );
+            let difference =
+                normalized.with_checked_expression(normalized.expression() - &recomposed)?;
+            // Check the complete finite tensor, including equivalent factored
+            // scalar forms that generic coefficient collection cannot certify.
+            let wrong = normalized
+                .with_checked_expression(difference.expression() + normalized.expression())?;
+            QcdMassReference::certify_finite_tagged_rows_zero(
+                &format!(
+                    "{operation}: scale-log rows exactly reconstruct the original finite tensor"
+                ),
+                difference,
+            )?;
+            assert!(
+                QcdMassReference::certify_finite_tagged_rows_zero(
+                    &format!(
+                        "{operation}: nonzero finite tensor perturbation of scale-log recomposition"
+                    ),
+                    wrong,
+                )
+                .is_err()
+            );
+            let coefficient = rows
+                .iter()
+                .find(|(monomial, _)| *monomial == scale_log.pow(loops as i64))
+                .expect("the independently bounded highest scale-log row exists")
+                .1
+                .clone();
+            let mut exact = true;
+            coefficient.visitor(&mut |view| {
+                if let symbolica::atom::AtomView::Num(number) = view {
+                    exact &= matches!(
+                        number.get_coeff_view(),
+                        symbolica::coefficient::CoefficientView::Natural(..)
+                            | symbolica::coefficient::CoefficientView::Large(..)
+                    );
+                }
+                true
+            });
+            assert!(
+                exact,
+                "{operation}: the nonzero witness must have exact rational coefficients"
+            );
+            // A nonzero retained coefficient at generic auxiliary scale, not
+            // completeness of an independent open tensor basis. Numerical
+            // master constants stay untouched in the unselected constant row.
+            assert!(
+                normalized
+                    .with_checked_expression(coefficient)?
+                    .coefficients_are_zero(TensorCollectFilter::<0>::Tensors)?
+                    .is_false(),
+                "{operation}: need an exactly nonzero highest scale-log coefficient",
+            );
+            nonzero.insert((loops, operation.key.op_count()));
+        }
+        assert_eq!(nonzero, BTreeSet::from([(1, 1), (2, 1), (2, 2)]));
+
+        let child = child_node.expect("the physical one-loop OS child exists");
+        let operation = &forests.graph[child];
+        let integrated = forests
+            .compute_store
+            .require(operation)?
+            .integrated(operation)?;
+        let expected = integrated.finite_counterterm()?;
+        assert!(
+            expected.expression().contains_symbol(GS.dim_epsilon),
+            "the finite child retains positive epsilon orders for the parent pole"
+        );
+        let complete_child = forests.recursion_input_4d(child)?;
+        let frozen = complete_child
+            .sectors()
+            .filter(|sector| !sector.frozen_lmbs().is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(frozen.len(), 1);
+        assert!(frozen[0].active_components.is_empty());
+        assert_eq!(
+            frozen[0].frozen_lmbs(),
+            std::slice::from_ref(&forests.source_spinney(child).lmb)
+        );
+        assert_eq!(
+            frozen[0].atom, expected,
+            "recursion carries the actual positive-epsilon coefficient exactly once"
+        );
+
+        let parent = nested_parent_node.expect("the completed-child parent history exists");
+        let operation = &forests.graph[parent];
+        let local = forests
+            .compute_store
+            .require(operation)?
+            .local_4d(operation)?;
+        let sectors = local.active_sectors();
+        assert_eq!(
+            sectors.len(),
+            2,
+            "the parent acts on both local-child and finite-child sectors"
+        );
+        assert_eq!(
+            sectors
+                .iter()
+                .filter(|sector| sector.frozen_lmbs().is_empty())
+                .count(),
+            1
+        );
+        let frozen_parent = sectors
+            .iter()
+            .filter(|sector| !sector.frozen_lmbs().is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(frozen_parent.len(), 1);
+        assert_eq!(frozen_parent[0].active_components.len(), 1);
+        assert_eq!(frozen_parent[0].frozen_lmbs(), frozen[0].frozen_lmbs());
+        assert_ne!(
+            frozen_parent[0].integration_atom().expression(),
+            frozen_parent[0].atom.expression(),
+            "the OS mass branch stays local while the vacuum remainder is integrated"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn vacuum_subtraction_prunes_only_full_observable_spinneys() -> Result<()> {
         use crate::settings::global::MediumMode;
 
         test_initialise()?;
-        let graphs: Vec<Graph> = dot!(
+        let graphs: Vec<Graph> = Graph::unit_numerator_fixtures(
+            stringify!(
             digraph sunrise {
                 edge [particle="scalar_1"];
                 v1 -> v2; v1 -> v2; v1 -> v2;
@@ -2510,7 +2895,8 @@ mod tests {
                 v1 -> v2; v1 -> v2; v1 -> v2;
                 v2 -> v3;
                 ext -> v3; v3 -> ext;
-            }, "scalars"
+            }),
+            &crate::utils::load_generic_model("scalars"),
         )?;
         for graph in graphs {
             // The counterterm covers the loop part, leaving any bridge untouched.
@@ -2521,7 +2907,8 @@ mod tests {
             for subtract_uv in [false, true] {
                 let mut settings = GenerationSettings::default();
                 settings.uv.subtract_uv = subtract_uv;
-                let ordinary = Wood::new(CutStructure::empty(&graph), &graph, &settings)?;
+                let ordinary =
+                    Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?;
                 let all = ordinary
                     .graph
                     .iter_nodes()
@@ -2549,7 +2936,12 @@ mod tests {
                         }
                         settings.medium.vacuum_subtraction = vacuum_subtraction;
                         let expected = if vacuum_subtraction { &proper } else { &all };
-                        let wood = Wood::new(CutStructure::empty(&graph), &graph, &settings)?;
+                        let wood = Wood::new(
+                            CutStructure::empty(&graph),
+                            &graph,
+                            &graph.model,
+                            &settings,
+                        )?;
                         assert_eq!(
                             &wood
                                 .graph
@@ -2563,6 +2955,7 @@ mod tests {
                         // The shared filter also supplies the legacy executor.
                         let mut spinneys = graph.classified_spinneys(
                             &graph.full_filter(),
+                            &graph.model,
                             &settings.uv,
                             &graph.loop_momentum_basis,
                         )?;
@@ -2585,18 +2978,15 @@ mod tests {
 
     #[test]
     fn vacuum_subtraction_commutes_with_local_and_integrated_forests() -> Result<()> {
-        use crate::{
-            integrands::process::param_builder::ParamBuilderGraph,
-            numerator::{
-                soft_energy_certificate::{EnergyZeroOutcome, SoftEnergyAlgebra},
-                symbolica_ext::NumeratorAtomExt,
-            },
-            settings::global::MediumMode,
-        };
+        use crate::integrands::process::param_builder::ParamBuilderGraph;
+        use crate::numerator::soft_energy_certificate::{EnergyZeroOutcome, SoftEnergyAlgebra};
+        use crate::numerator::symbolica_ext::NumeratorAtomExt;
+        use crate::settings::global::MediumMode;
         use symbolica::atom::AtomView;
         use three_dimensional_reps::thermal::OCCUPATION_FORM;
         test_initialise()?;
-        let graphs: Vec<Graph> = dot!(
+        let graphs: Vec<Graph> = Graph::unit_numerator_fixtures(
+            stringify!(
             digraph nested {
                 edge [particle="scalar_1"]; node [num=1];
                 v1 -> v2; v1 -> v2; v1 -> v2;
@@ -2607,7 +2997,8 @@ mod tests {
                 v1 -> v2; v1 -> v2;
                 v3 -> v4; v3 -> v4;
                 v2 -> v3; v1 -> v4;
-            }, "scalars"
+            }),
+            &crate::utils::load_generic_model("scalars"),
         )?;
         for graph in graphs {
             for medium in [
@@ -2640,16 +3031,25 @@ mod tests {
                         .with_vacuum_subtraction(early_subtraction);
                         // Both routes use precisely the same proper forests. Only the
                         // boundary where the full vacuum projection acts is different.
-                        let mut forests =
-                            Wood::new(CutStructure::empty(&graph), &graph, &settings)?.unfold();
-                        forests.compute(
-                            &mut graph,
+                        let mut forests = Wood::new(
+                            CutStructure::empty(&graph),
+                            &graph,
+                            &graph.model,
+                            &settings,
+                        )?
+                        .unfold();
+                        let model = graph.model.clone();
+                        let mut context = Local4dProjectionContext::default();
+                        forests.prepare_four_d(
+                            &graph,
+                            &model,
                             crate::utils::vakint()?,
-                            projection,
                             &settings.uv,
-                            true,
-                            &mut Local4dProjectionContext::default(),
+                            projection.vacuum_subtraction,
+                            &mut context,
                         )?;
+                        forests.compute(&mut graph, projection, &settings.uv, &mut context)?;
+                        drop(context);
                         results.push(forests.orientation_parametric_exprs(&graph, &settings.uv)?);
                     }
                     assert_eq!(results[0].len(), results[1].len());
@@ -2661,6 +3061,7 @@ mod tests {
                         {
                             assert_eq!(late_key, early_key);
                             let vacuum = graph.make_thermal_distributions_explicit(
+                                &graph.model,
                                 raw,
                                 MediumMode::Vacuum,
                                 graph.iter_edges().map(|(_, edge, _)| edge),
@@ -2761,7 +3162,7 @@ mod tests {
             }
             // The ordinary forests and the 8 chains that end on, or pass, the
             // host.
-            assert_eq!(forests.graph.n_nodes(), trace_nodes, "{ring:?}: {forests}");
+            assert_eq!(forests.graph.n_live(), trace_nodes, "{ring:?}: {forests}");
             let host_steps = forests
                 .graph
                 .iter_nodes()
@@ -3135,14 +3536,13 @@ mod tests {
             true,
         )
         .with_vacuum_subtraction(vacuum_subtraction);
-        let mut forests = Wood::new(CutStructure::empty(&graph), &graph, &settings)?.unfold();
+        let mut forests =
+            Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?.unfold();
         forests.seed_symbolic_integrated(&graph, vacuum_subtraction)?;
         forests.compute(
             &mut graph,
-            utils::vakint()?,
             projection,
             &settings.uv,
-            false,
             &mut Local4dProjectionContext::default(),
         )?;
         let names = forests.subgraph_names(&graph);
@@ -3181,8 +3581,8 @@ mod tests {
             let mut reference =
                 Wood::from_spinneys(plain, &graph, CutStructure::empty(&graph), &settings.uv)?
                     .unfold();
-            forests.integrate(&graph, vakint, &settings.uv, true)?;
-            reference.integrate(&graph, vakint, &settings.uv, true)?;
+            forests.integrate(&graph, &graph.model, vakint, &settings.uv, true)?;
+            reference.integrate(&graph, &graph.model, vakint, &settings.uv, true)?;
 
             let union =
                 graph.edge_subgraph(&[[2, 3].as_slice(), ring.second_loop_edges()].concat());
@@ -3195,7 +3595,7 @@ mod tests {
                 let levels = trace_levels(&forests, node);
                 let context = format!("{ring:?}: {}", forests.node_label(node));
                 let computed = forests.compute_store.require(operation)?;
-                let local = computed.local_4d(operation)?.atom().clone();
+                let local = computed.local_4d(operation)?.atom().expression().clone();
                 let integrated = computed.integrated(operation)?;
                 let above_union_host = levels.iter().any(|level| level.contains(&union));
                 let covers_every_loop = graph.n_loops(&operation.covers().expect("a proper cover"))
@@ -3208,8 +3608,8 @@ mod tests {
                 if above_union_host || covers_every_loop {
                     assert!(local.is_zero(), "{context}: {local}");
                     assert!(
-                        integrated.physical_finite_counterterm_atom().is_zero()
-                            && integrated.physical_pole_atom().is_zero(),
+                        integrated.physical_finite_counterterm()?.is_zero()
+                            && integrated.physical_pole()?.is_zero(),
                         "{context}"
                     );
                     continue;
@@ -3223,21 +3623,33 @@ mod tests {
                 let twin_integrated = twin_computed.integrated(twin_operation)?;
                 assert_eq!(
                     &local,
-                    twin_computed.local_4d(twin_operation)?.atom(),
+                    twin_computed.local_4d(twin_operation)?.atom().expression(),
                     "{context}: local, against {}",
                     reference.node_label(twin)
                 );
                 assert_eq!(
-                    integrated.physical_finite_counterterm_atom(),
-                    twin_integrated.physical_finite_counterterm_atom(),
+                    integrated
+                        .physical_finite_counterterm()?
+                        .expression()
+                        .clone(),
+                    twin_integrated
+                        .physical_finite_counterterm()?
+                        .expression()
+                        .clone(),
                     "{context}: finite counterterm"
                 );
                 assert_eq!(
-                    integrated.physical_pole_atom(),
-                    twin_integrated.physical_pole_atom(),
+                    integrated.physical_pole()?.expression().clone(),
+                    twin_integrated.physical_pole()?.expression().clone(),
                     "{context}: pole"
                 );
-                compared.insert(levels, integrated.physical_finite_counterterm_atom());
+                compared.insert(
+                    levels,
+                    integrated
+                        .physical_finite_counterterm()?
+                        .expression()
+                        .clone(),
+                );
             }
             // The host itself, its bubble partner and their join integrate to
             // nonzero counterterms.
@@ -3610,16 +4022,20 @@ mod tests {
         test_initialise().unwrap();
         let dumbell: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
-                v2 -> v2;
-                v1 -> v1;v1 -> v1;
+                v2 -> v2 [lmb_id=0];
+                v1 -> v1 [lmb_id=1];
+                v1 -> v1 [lmb_id=2];
             },"scalars"
         )?;
 
         let forests = Wood::new(
             CutStructure::empty(&dumbell),
             &dumbell,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?
         .unfold();
@@ -3672,7 +4088,8 @@ mod tests {
                 }
                 join_markers.push(
                     UvMarker::subgraph(current.subgraph(), given.subgraph())
-                        .printer(SpensoPrintSettings::typst_options())
+                        .render()
+                        .with(&SpensoPrintSettings::typst_options())
                         .to_string(),
                 );
             }
@@ -3720,14 +4137,21 @@ mod tests {
     #[test]
     fn union_terms_project_factorized_typed_4d_values() -> Result<()> {
         test_initialise().unwrap();
-        let graph: Graph = dot!(
-            digraph G{
-                edge [particle="scalar_1"];
-                v1 -> v2;
-                v2 -> v2;
-                v1 -> v1;v1 -> v1;
-            },"scalars"
-        )?;
+        let graph: Graph = dot!(digraph G {
+          projector = "1";
+          edge	 [
+        num = "1𝑖", particle = "scalar_1"]
+          node	 [
+        num = "UFO::SCALAR_COUPLING"]
+          v1;
+          v2;
+
+          v1:0	-> v1:1	 [id=0  lmb_id="0"];
+          v1:2	-> v1:3	 [id=1  lmb_id="1"];
+          v1:4	-> v2:5	 [id=2 ];
+          v2:6	-> v2:7	 [id=3  lmb_id="2"];
+        },"scalars"
+                )?;
         // Disable integrated terms so each union equality isolates factorized
         // local 4D composition.
         let settings = GenerationSettings {
@@ -3739,9 +4163,10 @@ mod tests {
             ..Default::default()
         };
         let cut_structure = CutStructure::empty(&graph);
-        let mut forests = Wood::new(cut_structure, &graph, &settings)?.unfold();
+        let mut forests = Wood::new(cut_structure, &graph, &graph.model, &settings)?.unfold();
         forests.integrate(
             &graph,
+            &graph.model,
             crate::utils::vakint()?,
             &settings.uv,
             settings.medium.vacuum_subtraction,
@@ -3763,7 +4188,7 @@ mod tests {
                     .into_iter()
                     .map(|component| forests.recursion_input_4d(component))
                     .collect::<Result<Vec<_>>>()?,
-            );
+            )?;
             let operation = &forests.graph[union];
             let local = forests
                 .compute_store
@@ -3772,7 +4197,11 @@ mod tests {
 
             // Compare the complete typed union expression; no per-cut parent cache
             // or component-path replay participates.
-            assert!((local.atom().collect_factors() - expected.atom().collect_factors()).is_zero());
+            assert!(
+                (local.atom().expression().collect_factors()
+                    - expected.atom().expression().collect_factors())
+                .is_zero()
+            );
         }
         Ok(())
     }
@@ -3784,10 +4213,13 @@ mod tests {
         test_initialise().unwrap();
         let mut graph: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
-                v2 -> v2;
-                v1 -> v1;v1 -> v1;
+                v2 -> v2 [lmb_id=0];
+                v1 -> v1 [lmb_id=1];
+                v1 -> v1 [lmb_id=2];
             },"scalars"
         )?;
         let settings = GenerationSettings::default();
@@ -3797,7 +4229,7 @@ mod tests {
             .first()
             .expect("empty cut structure has one cut")
             .clone();
-        let mut forests = Wood::new(cut_structure, &graph, &settings)?.unfold();
+        let mut forests = Wood::new(cut_structure, &graph, &scalar_model(), &settings)?.unfold();
 
         let root_disconnected = forests
             .graph
@@ -3988,9 +4420,14 @@ mod tests {
     #[test]
     fn disconnected_soft_union_is_the_product_of_completed_component_atoms() -> Result<()> {
         test_initialise().unwrap();
-        let mut graph: Graph =
-            include_str!("../../../../tests/resources/graphs/local_ir_dod2_scalar_spectacles.dot")
-                .into_graph(&crate::utils::load_generic_model("scalars"))?;
+        let mut graph: Graph = Graph::from_dot(
+            include_str!("../../../../tests/resources/graphs/local_ir_dod2_scalar_spectacles.dot"),
+            &crate::utils::load_generic_model("scalars"),
+        )
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1, "one fixture graph expected");
+            graphs.remove(0)
+        })?;
         let settings = GenerationSettings {
             uv: UVgenerationSettings {
                 generate_integrated: false,
@@ -4004,9 +4441,11 @@ mod tests {
             },
             ..Default::default()
         };
-        let mut forests = Wood::new(CutStructure::empty(&graph), &graph, &settings)?.unfold();
+        let mut forests =
+            Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?.unfold();
         forests.integrate(
             &graph,
+            &graph.model,
             crate::utils::vakint()?,
             &settings.uv,
             settings.medium.vacuum_subtraction,
@@ -4037,14 +4476,14 @@ mod tests {
                         !completed.atom().is_zero(),
                         "each disconnected soft component must be completed before the join"
                     );
-                    Ok(product * completed.atom())
+                    Ok(product * completed.atom().expression())
                 })?;
         let operation = &forests.graph[union];
         let actual = forests
             .compute_store
             .require(operation)?
             .local_4d(operation)?;
-        assert_eq!(actual.atom(), &expected);
+        assert_eq!(actual.atom().expression(), &expected);
         let provenance = forests.node_export_4d_provenance(union, actual);
         assert_eq!(provenance.node.parent_keys.len(), 2);
         let UVForestLocalProvenance::FourD {
@@ -4225,14 +4664,17 @@ mod tests {
     fn nested_soft_top_self_energy_preserves_completed_parent_poles() -> Result<()> {
         initialisation::test_initialise()?;
         let model = utils::load_generic_model("sm");
-        let graph: Graph = include_str!(
-            "../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
-        )
-        .into_graph(&model)?;
+        let graph = Graph::from_dot(
+            include_str!(
+                "../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
+            ),
+            &model,
+        )?
+        .remove(0);
         let external: SuBitGraph = graph.external_filter();
         let parent = graph.full_filter().subtract(&external);
         assert_eq!(graph.n_loops(&parent), 2);
-        let physical_mass = graph[EdgeIndex::from(2)].mass_atom();
+        let physical_mass = graph[EdgeIndex::from(2)].mass_atom(&model);
         assert!(!physical_mass.is_zero());
         assert_ne!(physical_mass, Atom::var(GS.m_uv_vacuum));
 
@@ -4251,9 +4693,11 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let mut forests = Wood::new(CutStructure::empty(&graph), &graph, &settings)?.unfold();
+            let mut forests =
+                Wood::new(CutStructure::empty(&graph), &graph, &model, &settings)?.unfold();
             forests.integrate(
                 &graph,
+                &model,
                 utils::vakint()?,
                 &settings.uv,
                 settings.medium.vacuum_subtraction,
@@ -4267,7 +4711,10 @@ mod tests {
                     continue;
                 }
                 let computed = forests.compute_store.require(operation)?;
-                pole += computed.integrated(operation)?.physical_pole_atom();
+                pole += computed
+                    .integrated(operation)?
+                    .physical_pole()?
+                    .into_expression();
                 if operation.key.op_count() == 1 {
                     bare_parent_count += 1;
                 } else {
@@ -4285,18 +4732,21 @@ mod tests {
             // Compare the complete parent forest, keeping its Feynman-rule numerator and
             // finite-prefix epsilon jets. Resolve the model's color representation
             // invariants before comparing; individual nested terms need not agree.
-            let pole = pole
-                .replace(GS.m_uv_expansion)
-                .with(GS.m_uv_vacuum)
-                .replace(GS.dim)
-                .with(4)
-                .simplify_metrics()
-                .to_dots()
-                .simplify_color_with(
-                    ColorSimplifySettings::default().with_cof_dimension_invariants(),
-                )
-                .canonize(Aind::Dummy)?
-                .collect_factors();
+            let pole = SymbolicTensor::infer_indexed(
+                pole.replace(GS.m_uv_expansion)
+                    .with(GS.m_uv_vacuum)
+                    .replace(GS.dim)
+                    .with(4),
+            )?
+            .simplify_algebra(&AlgebraSettings {
+                color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+                contract: AlgebraContraction::Minimal,
+                ..Default::default()
+            })?
+            .to_dots()?
+            .canonize()?
+            .into_expression()
+            .collect_factors();
             assert!(
                 !pole.is_zero(),
                 "the completed {scheme} parent pole must be nonzero"
@@ -4315,18 +4765,31 @@ mod tests {
 
     #[test]
     fn heterogeneous_terminal_projects_components_before_multiplying() -> Result<()> {
+        // Symbolica's exact integrated projection is intentionally recursive and
+        // needs more than libtest's 2 MiB worker stack. GammaLoop's runtime main
+        // thread has the platform stack, so exercise the same operation here.
+        std::thread::Builder::new()
+            .name("heterogeneous-terminal-projection".to_string())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(heterogeneous_terminal_projects_components_before_multiplying_impl)
+            .expect("projection test thread should start")
+            .join()
+            .expect("projection test thread should not panic")
+    }
+
+    fn heterogeneous_terminal_projects_components_before_multiplying_impl() -> Result<()> {
         test_initialise().unwrap();
         let graph: Graph = dot!(
             digraph G {
                 num = "1";
                 projector = "1";
                 overall_factor = "1";
-                edge [particle = "scalar_1"];
+                edge [particle = "scalar_1" num=1];
                 node [num = "1"];
                 v1 -> v2;
-                v1 -> v1;
+                v1 -> v1 [lmb_id=0];
                 v2 -> v3;
-                v2 -> v3;
+                v2 -> v3 [lmb_id=1];
             },
             "scalars"
         )?;
@@ -4343,9 +4806,12 @@ mod tests {
             },
             ..Default::default()
         };
-        let mut forests = Wood::new(CutStructure::empty(&graph), &graph, &settings)?.unfold();
+        let model = scalar_model();
+        let mut forests =
+            Wood::new(CutStructure::empty(&graph), &graph, &model, &settings)?.unfold();
         forests.integrate(
             &graph,
+            &model,
             crate::utils::vakint()?,
             &settings.uv,
             settings.medium.vacuum_subtraction,
@@ -4371,41 +4837,58 @@ mod tests {
         assert!(schemes.contains(&ApproximationType::MUV));
         assert!(schemes.contains(&ApproximationType::PolePart));
 
-        let expected =
-            components
-                .iter()
-                .try_fold(Atom::one(), |product, &component| -> Result<Atom> {
-                    let component_key = &forests.graph[component];
-                    let integrated = forests
-                        .compute_store
-                        .require(component_key)?
-                        .integrated(component_key)?;
-                    let projection = match forests.source_spinney(component).renormalization_scheme
-                    {
-                        ApproximationType::MUV => integrated.physical_finite_counterterm_atom(),
-                        ApproximationType::PolePart => integrated.physical_pole_atom(),
-                        scheme => panic!("unexpected component scheme {scheme}"),
-                    };
-                    Ok(product * projection)
-                })?;
+        let expected = components.iter().try_fold(
+            SymbolicTensor::infer_indexed(Atom::one())?,
+            |product, &component| -> Result<_> {
+                let component_key = &forests.graph[component];
+                let integrated = forests
+                    .compute_store
+                    .require(component_key)?
+                    .integrated(component_key)?;
+                let projection = match forests.source_spinney(component).renormalization_scheme {
+                    ApproximationType::MUV => integrated.physical_finite_counterterm()?,
+                    ApproximationType::PolePart => integrated.physical_pole()?,
+                    scheme => panic!("unexpected component scheme {scheme}"),
+                };
+                Ok(product.multiply(projection)?)
+            },
+        )?;
         let terminal_key = &forests.graph[terminal];
         let aggregate = forests
             .compute_store
             .require(terminal_key)?
             .integrated(terminal_key)?;
         assert_ne!(
-            expected.expand(),
-            aggregate.physical_finite_counterterm_atom().expand()
+            expected.expression().expand(),
+            aggregate
+                .physical_finite_counterterm()?
+                .expression()
+                .expand()
         );
-        assert_ne!(expected.expand(), aggregate.physical_pole_atom().expand());
+        assert_ne!(
+            expected.expression().expand(),
+            aggregate.physical_pole()?.expression().expand()
+        );
 
         let wild = Atom::var(W_.x___);
         let replacements =
             graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
         let expected = expected
-            .simplify_color()
-            .expand_num()
-            .to_dots()
+            .simplify_algebra(&idenso::tensor::AlgebraSettings {
+                color: Some(ColorSimplifySettings::default()),
+                ..Default::default()
+            })?
+            .contract(idenso::tensor::ContractSettings {
+                collect_chains: false,
+                collect_traces: false,
+                ..Default::default()
+            })?
+            .to_dots()?;
+        let expected = cooking
+            .uncook(expected.expression().as_view())
             .replace_multiple(&replacements)
             .replace(GS.m_uv_expansion)
             .with(GS.m_uv_vacuum);
@@ -4422,12 +4905,14 @@ mod tests {
         test_initialise().unwrap();
         let dumbell: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
                 v2 -> v3;
-                v3 -> v3;
-                v2 -> v2;
-                v1 -> v1;
+                v3 -> v3 [lmb_id=0];
+                v2 -> v2 [lmb_id=1];
+                v1 -> v1 [lmb_id=2];
             },"scalars"
         )?;
 
@@ -4439,13 +4924,14 @@ mod tests {
         let f = Wood::new(
             CutStructure::empty(&dumbell),
             &dumbell,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
 
         println!("{}", f);
 
         insta::assert_snapshot!(
-            f.graph.n_nodes(),
+            f.graph.n_live(),
             @"8",
             // format!("Wood does not have correct number of spinneys: \n{}",f)
         );
@@ -4488,7 +4974,7 @@ mod tests {
         let f = f.unfold();
         println!("{}", f);
         insta::assert_snapshot!(
-            f.graph.n_nodes(),
+            f.graph.n_live(),
             @"8");
 
         let three_component_union = f
@@ -4524,35 +5010,82 @@ mod tests {
         test_initialise().unwrap();
         let dt: Graph = dot!(digraph GL16{
 
-        num = "spenso::g(spenso::coad(8,gammalooprs::hedge(8)),spenso::coad(8,gammalooprs::hedge(11)))"
+        num = "1"
+                projector = "1"
+                node [num=1]
                 ext	 [style=invis];
-                ext	-> 0  [dir=none id=0 particle="g"];
-                2	-> ext  [dir=none id=1 particle="g"];
-                0	-> 1 -> 2->3->0  [ particle="d"];
-                      1 ->3 [particle = "g"]
+                ext	-> 0  [dir=none id=0 particle="g" num=1 dod=-2];
+                2	-> ext  [dir=none id=1 particle="g" num=1 dod=-2];
+                0 -> 1 [id=2 particle="d" num="Q(2,spenso::cind(1))" dod=-1];
+                1 -> 2 [id=3 particle="d" num="Q(3,spenso::cind(1))" dod=-1];
+                2 -> 3 [id=4 particle="d" num="Q(4,spenso::cind(1))" dod=-1];
+                3 -> 0 [id=5 particle="d" num="Q(5,spenso::cind(1))" dod=-1 lmb_id=0];
+                1 -> 3 [id=6 particle="g" num=1 dod=-2 lmb_id=1]
                     })?;
 
         let f = Wood::new(
             CutStructure::empty(&dt),
             &dt,
+            &standard_model(),
             &GenerationSettings::default(),
         )?;
 
-        println!("{}", dt.dot_serialize(&DotExportSettings::default()));
+        println!(
+            "{}",
+            dt.dot_serialize(&DotExportSettings::default()).unwrap()
+        );
 
         insta::assert_snapshot!(
-            f.graph.n_nodes(),
+            f.graph.n_live(),
             @"5",
             // format!("Wood does not have correct number of spinneys: \n{}",f)
         );
 
+        // The two triangles, quark box and full two-loop graph are the
+        // four UV subgraphs, independently of their half-edge numbering.
+        let mut physical_spinneys = f
+            .graph
+            .iter_nodes()
+            .map(|(_, _, spinney)| spinney.filter())
+            .filter(|subgraph| !subgraph.is_empty())
+            .map(|subgraph| {
+                let mut quark_edges = 0;
+                let mut gluon_edges = 0;
+                for (_, _, edge) in dt.iter_edges_of(subgraph) {
+                    match edge.data.particle_pdg_code(&dt.model).map(isize::abs) {
+                        Some(1) => quark_edges += 1,
+                        Some(21) => gluon_edges += 1,
+                        other => panic!("unexpected Saclay fixture particle: {other:?}"),
+                    }
+                }
+                (dt.cyclotomatic_number(subgraph), quark_edges, gluon_edges)
+            })
+            .collect::<Vec<_>>();
+        physical_spinneys.sort_unstable();
+        assert_eq!(
+            physical_spinneys,
+            [(1, 2, 1), (1, 2, 1), (1, 4, 0), (2, 4, 1)]
+        );
+
+        // Subgraph labels encode hedge positions, which the model import fixes.
+        let first_order_labels: Vec<_> = f
+            .graph
+            .iter_nodes()
+            .map(|(_, _, spinney)| spinney.filter())
+            .filter(|subgraph| !subgraph.is_empty())
+            .map(|subgraph| format!(r#"label="K[#expr S_{}⊛0]""#, subgraph.string_label()))
+            .collect();
+        assert_eq!(first_order_labels.len(), 4);
+
         let f = f.unfold();
         let structured_dot = f.dot_serialize();
-        assert!(structured_dot.contains(r#"label="K[#expr S_44⊛0]""#));
+        for label in &first_order_labels {
+            assert!(structured_dot.contains(label), "{label}\n{structured_dot}");
+        }
         assert!(!structured_dot.contains("#T("));
         println!("{structured_dot}");
         insta::assert_snapshot!(
-            f.graph.n_nodes(),
+            f.graph.n_live(),
             @"8");
 
         Ok(())
@@ -4563,10 +5096,12 @@ mod tests {
         test_initialise().unwrap();
         let dumbell: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
-                v2 -> v2;
-                v1 -> v1;
+                v2 -> v2 [lmb_id=0];
+                v1 -> v1 [lmb_id=1];
             },"scalars"
         )?;
 
@@ -4578,13 +5113,14 @@ mod tests {
         let f = Wood::new(
             CutStructure::empty(&dumbell),
             &dumbell,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
 
         println!("{}", f);
 
         insta::assert_snapshot!(
-            f.graph.n_nodes(),
+            f.graph.n_live(),
             @"4",
             // format!("Wood does not have correct number of spinneys: \n{}",f)
         );
@@ -4603,7 +5139,7 @@ mod tests {
         let f = f.unfold();
         println!("{}", f);
         insta::assert_snapshot!(
-            f.graph.n_nodes(),
+            f.graph.n_live(),
             @"4");
 
         Ok(())
@@ -4615,15 +5151,17 @@ mod tests {
 
         match dot!(
             digraph G{
-                A1 -> A2 [particle="t"];
-                A2 -> A3 [particle="t"];
-                A3 -> A1 [particle="t"];
-                B1 -> B2 [particle="t"];
-                B2 -> B3 [particle="t"];
-                B3 -> B1 [particle="t"];
-                A1 -> B1 [particle="a"];
-                A2 -> B2 [particle="a"];
-                A3 -> B3 [particle="a"];
+                graph [projector=1]
+                node [num=1]
+                A1 -> A2 [id=0 particle="t" num="Q(0,spenso::cind(1))" dod=-1];
+                A2 -> A3 [id=1 particle="t" num="Q(1,spenso::cind(1))" dod=-1];
+                A3 -> A1 [id=2 particle="t" num="Q(2,spenso::cind(1))" dod=-1 lmb_id=0];
+                B1 -> B2 [id=3 particle="t" num="Q(3,spenso::cind(1))" dod=-1];
+                B2 -> B3 [id=4 particle="t" num="Q(4,spenso::cind(1))" dod=-1];
+                B3 -> B1 [id=5 particle="t" num="Q(5,spenso::cind(1))" dod=-1 lmb_id=1];
+                A1 -> B1 [id=6 particle="a" num=1 dod=-2];
+                A2 -> B2 [id=7 particle="a" num=1 dod=-2 lmb_id=2];
+                A3 -> B3 [id=8 particle="a" num=1 dod=-2 lmb_id=3];
             },"sm"
         ) {
             Ok(g) => {
@@ -4633,13 +5171,18 @@ mod tests {
                     .into_iter()
                     .filter_map(|a| Spinney::new(a, &g, &g.loop_momentum_basis).transpose())
                     .collect::<Result<_>>()?;
-                let f = Wood::new(CutStructure::empty(&g), &g, &GenerationSettings::default())?;
+                let f = Wood::new(
+                    CutStructure::empty(&g),
+                    &g,
+                    &standard_model(),
+                    &GenerationSettings::default(),
+                )?;
 
                 println!("{}", f);
 
                 assert_eq!(
                     20,
-                    f.graph.n_nodes(),
+                    f.graph.n_live(),
                     "Wood does not have correct number of spinneys: \n{}",
                     f
                 );
@@ -4660,7 +5203,7 @@ mod tests {
                 println!("{}", f);
                 assert_eq!(
                     152,
-                    f.graph.n_nodes(),
+                    f.graph.n_live(),
                     "Forest unfolds into the wrong number of terms :\n{}",
                     f
                 );
@@ -4688,30 +5231,33 @@ mod tests {
 
         let mercedes: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
                 v2 -> v3;
-                v3 -> v1;
+                v3 -> v1 [lmb_id=0];
                 v1 -> v4;
-                v2 -> v4;
-                v3 -> v4;
+                v2 -> v4 [lmb_id=1];
+                v3 -> v4 [lmb_id=2];
             },"scalars"
         )?;
 
         let f = Wood::new(
             CutStructure::empty(&mercedes),
             &mercedes,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"2",
         );
         let f = f.unfold();
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"2",
          );
 
@@ -4723,30 +5269,32 @@ mod tests {
         test_initialise().unwrap();
 
         let sunrise: Graph = dot!( digraph sunrise{
+            graph [projector=1]
             node [num = "1"]
-            edge [particle=scalar_1]
+            edge [particle=scalar_1 num=1]
             e        [style=invis]
-            e -> A:0   [ id=3 ]
-            B:1 -> e   [ id=4 ]
-            A -> B    [ id=0 ]
-            A -> B    [ id=1 ]
-            A -> B    [ id=2 ]
+            e -> A:0 [id=3]
+            B:1 -> e [id=4]
+            A -> B [id=0]
+            A -> B [id=1 lmb_id=0]
+            A -> B [id=2 lmb_id=1]
         },"scalars")?;
         // let spinneys = spectacles.spinneys(&spectacles.full_filter());
         let f = Wood::new(
             CutStructure::empty(&sunrise),
             &sunrise,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"5",
         );
         let f = f.unfold();
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"8",
          );
 
@@ -4757,32 +5305,35 @@ mod tests {
         test_initialise().unwrap();
 
         let sunrise: Graph = dot!( digraph sunrise{
-            edge [particle=scalar_1]
+            graph [projector=1]
+            node [num=1]
+            edge [particle=scalar_1 num=1]
             e        [style=invis]
-            e -> A:0   [ id=3]
-            B:1 -> e   [ id=4]
+            e -> A:0 [id=3]
+            B:1 -> e [id=4]
 
-            A -> C    [ id=0]
+            A -> C [id=0]
             C -> e
             C -> B
-            A -> B    [ id=1]
-            A -> B    [ id=2]
+            A -> B [id=1 lmb_id=0]
+            A -> B [id=2 lmb_id=1]
         },"scalars")?;
         // let spinneys = spectacles.spinneys(&spectacles.full_filter());
         let f = Wood::new(
             CutStructure::empty(&sunrise),
             &sunrise,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"3",
         );
         let f = f.unfold();
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"4",
          );
 
@@ -4794,33 +5345,36 @@ mod tests {
         test_initialise().unwrap();
 
         let sunrise: Graph = dot!( digraph sunrise{
-            edge [particle=scalar_1]
+            graph [projector=1]
+            node [num=1]
+            edge [particle=scalar_1 num=1]
             e        [style=invis]
-            e -> A:0   [ id=4]
-            B:1 -> e   [ id=5]
-            C:2 -> e   [ id=6]
+            e -> A:0 [id=4]
+            B:1 -> e [id=5]
+            C:2 -> e [id=6]
 
-            A -> B    [ id=0]
-            B -> C     [ id=1]
-            C -> A   [ id=2]
-            B -> C    [ id=3]
+            A -> B [id=0]
+            B -> C [id=1]
+            C -> A [id=2 lmb_id=0]
+            B -> C [id=3 lmb_id=1]
 
         },"scalars")?;
         // let spinneys = spectacles.spinneys(&spectacles.full_filter());
         let f = Wood::new(
             CutStructure::empty(&sunrise),
             &sunrise,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"3",
         );
         let f = f.unfold();
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"4",
          );
 
@@ -4835,15 +5389,17 @@ mod tests {
 
         let mut spectacles: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
-                v1 -> v2;
+                v1 -> v2 [lmb_id=0];
 
                 v3 -> v4;
-                v3 -> v4;
+                v3 -> v4 [lmb_id=1];
 
                 v2 -> v3;
-                v1 -> v4;
+                v1 -> v4 [lmb_id=2];
             },"scalars"
         )?;
 
@@ -4855,7 +5411,7 @@ mod tests {
             .first()
             .expect("empty cut structure has one cut")
             .clone();
-        let f = Wood::new(cut_structure, &spectacles, &settings)?;
+        let f = Wood::new(cut_structure, &spectacles, &scalar_model(), &settings)?;
         println!("{}", f);
         let mut f = f.unfold();
         println!("{}", f);
@@ -4984,7 +5540,7 @@ mod tests {
         let (current, given) = f.wood.current_given_pair(edge, step_order);
         let reduced = current.reduced_subgraph(&given);
         let numerator = spectacles
-            .numerator(&reduced, given.subgraph())
+            .numerator(&reduced, given.subgraph())?
             .get_single_atom()
             .expect("the scalar reduced numerator is available");
         assert!(!numerator.contains_symbol(GS.emr_mom));
@@ -5135,13 +5691,13 @@ mod tests {
         // power counting, but the triangle is not a UV region on its own.
         // Componentwise classification therefore retains only the bubble.
         let graph: Graph = dot!(
-            digraph G {
+            digraph G { graph [projector=1]
                 node [num = "1"];
-                edge [particle = "scalar_1"];
-                a0 -> a1 [id = 0, dod = "-1", num = "gammalooprs::Q(0,spenso::mink(4,0))"];
+                edge [particle = "scalar_1" num="1𝑖"];
+                a0 -> a1 [id = 0, dod = "-1", num = "gammalooprs::Q(0,spenso::mink(4,0))" lmb_id=0];
                 a0 -> a1 [id = 1, dod = "-1", num = "gammalooprs::Q(1,spenso::mink(4,0))"];
                 a1 -> b0 [id = 2];
-                b0 -> b1 [id = 3];
+                b0 -> b1 [id = 3 lmb_id=1];
                 b1 -> b2 [id = 4];
                 b2 -> b0 [id = 5];
             },
@@ -5155,7 +5711,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let wood = Wood::new(CutStructure::empty(&graph), &graph, &settings)?;
+        let wood = Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?;
         let collective = graph
             .spinneys(&graph.full_filter())
             .into_iter()
@@ -5208,7 +5764,7 @@ mod tests {
             .expect("the collective region has a compatible source chart"),
             topo_order: 1,
         };
-        let ctx = UVCtx::new(&graph, &settings.uv);
+        let ctx = UVCtx::new(&graph, &graph.model, &settings.uv);
         let input = Full4dCts::from_factorized_local(&Local4dCts::root());
         let prefix = local_4d::uv_limit(&input, &ctx, &divergent, &root, &divergent, &root)?;
         // The two physical forests containing U are {U} and {A,U}:
@@ -5230,10 +5786,11 @@ mod tests {
             &collective_source,
             &divergent,
         )?;
-        let expected = atomic.atom() + nested.atom();
+        let expected = atomic.atom().expression() + nested.atom().expression();
         let mut forests = wood.unfold();
         forests.integrate(
             &graph,
+            &graph.model,
             crate::utils::vakint()?,
             &settings.uv,
             settings.medium.vacuum_subtraction,
@@ -5248,7 +5805,8 @@ mod tests {
                         .compute_store
                         .require(operation)?
                         .local_4d(operation)?
-                        .atom())
+                        .atom()
+                        .expression())
             })?;
         // These vacuum components have no nonzero crown shifts. Put both
         // complete coefficients into the same formal K coordinates, retaining
@@ -5258,14 +5816,29 @@ mod tests {
             &graph.loop_momentum_basis,
             &[Atom::var(W_.x___)],
         );
-        let [actual, expected] = [actual, expected].map(|expression| {
-            GS.erase_uv_momentum_provenance(&expression)
+        let [actual, expected] = [actual, expected].map(|expression| -> Result<Atom> {
+            let expression = GS
+                .erase_uv_momentum_provenance(&expression)
                 .replace(GS.den(W_.a_, W_.mom_, W_.mass_, W_.prop_))
                 .with(W_.prop_)
-                .replace_multiple(&replacements)
-                .normalize_dots()
-                .collect_factors()
+                .replace_multiple(&replacements);
+            let cooking = CookSettings::indices()
+                .with_mode(CookMode::ReversibleEncoding)
+                .with_representation_payloads(true, true);
+            let expression = SymbolicTensor::infer_indexed(
+                cooking.try_cook(expression.as_view())?,
+            )?
+            .contract(ContractSettings {
+                rank_one: false,
+                collect_chains: false,
+                collect_traces: false,
+                ..Default::default()
+            })?;
+            Ok(cooking
+                .uncook(expression.expression().as_view())
+                .collect_factors())
         });
+        let (actual, expected) = (actual?, expected?);
         assert!(
             !atomic.atom().is_zero(),
             "the atomic Taylor term must be nonzero"
@@ -5343,16 +5916,16 @@ mod tests {
         // their complete Taylor cancellation permits omitting the collective
         // transition rather than classifying the triangle as a UV factor.
         let graph: Graph = dot!(
-            digraph G {
+            digraph G { graph [projector=1]
                 node [num = "1"];
-                edge [particle = "scalar_1"];
-                a0 -> a1 [id = 0, dod = "-1", num = "gammalooprs::Q(0,spenso::mink(4,0))"];
+                edge [particle = "scalar_1" num="1𝑖"];
+                a0 -> a1 [id = 0, dod = "-1", num = "gammalooprs::Q(0,spenso::mink(4,0))" lmb_id=0];
                 a0 -> a1 [id = 1, dod = "-1", num = "gammalooprs::Q(1,spenso::mink(4,0))"];
                 a1 -> b0 [id = 2];
-                b0 -> b1 [id = 3, dod = "-1", num = "gammalooprs::Q(3,spenso::mink(4,1))"];
+                b0 -> b1 [id = 3, dod = "-1", num = "gammalooprs::Q(3,spenso::mink(4,1))" lmb_id=1];
                 b0 -> b1 [id = 4, dod = "-1", num = "gammalooprs::Q(4,spenso::mink(4,1))"];
                 b1 -> c0 [id = 5];
-                c0 -> c1 [id = 6];
+                c0 -> c1 [id = 6 lmb_id=2];
                 c1 -> c2 [id = 7];
                 c2 -> c0 [id = 8];
             },
@@ -5366,7 +5939,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let wood = Wood::new(CutStructure::empty(&graph), &graph, &settings)?;
+        let wood = Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?;
         let collective = graph
             .spinneys(&graph.full_filter())
             .into_iter()
@@ -5440,7 +6013,7 @@ mod tests {
         };
         let root_local = Local4dCts::root();
         let input = Full4dCts::from_factorized_local(&root_local);
-        let ctx = UVCtx::new(&graph, &settings.uv);
+        let ctx = UVCtx::new(&graph, &graph.model, &settings.uv);
         let convergent = components
             .iter()
             .find(|component| graph.compute_dod(*component) < 0)
@@ -5498,11 +6071,25 @@ mod tests {
             // Their complete contributions therefore cancel even if a forest
             // representation includes or removes zero-quotient outer operations.
             let mixed_remainder = GS
-                .erase_uv_momentum_provenance(&(atomic.atom() + nested.atom()))
+                .erase_uv_momentum_provenance(
+                    &(atomic.atom().expression() + nested.atom().expression()),
+                )
                 .replace(GS.den(W_.a_, W_.mom_, W_.mass_, W_.prop_))
                 .with(W_.prop_)
-                .replace_multiple(&replacements)
-                .normalize_dots()
+                .replace_multiple(&replacements);
+            let cooking = CookSettings::indices()
+                .with_mode(CookMode::ReversibleEncoding)
+                .with_representation_payloads(true, true);
+            let mixed_remainder =
+                SymbolicTensor::infer_indexed(cooking.try_cook(mixed_remainder.as_view())?)?
+                    .contract(ContractSettings {
+                        rank_one: false,
+                        collect_chains: false,
+                        collect_traces: false,
+                        ..Default::default()
+                    })?;
+            let mixed_remainder = cooking
+                .uncook(mixed_remainder.expression().as_view())
                 .collect_factors();
             assert!(
                 mixed_remainder.is_zero(),
@@ -5527,7 +6114,7 @@ mod tests {
             independent
                 .iter()
                 .map(|(_, local)| Full4dCts::from_factorized_local(local)),
-        );
+        )?;
         let collective_source = OwnedForestNode {
             spinney: Spinney::new(
                 InternalSubGraph::cleaned_filter_optimist(
@@ -5557,17 +6144,25 @@ mod tests {
                 &collective_source,
                 given,
             )?;
+            debug_tags!(#uv, #forest, #trace;
+                stage = "collective_three_component_oracle_term",
+                given = %given.subgraph().string_label(),
+                file.prefix = %local.atom().expression().to_plain_string(),
+                file.term = %term.atom().expression().to_plain_string(),
+                "Independent collective Taylor contribution"
+            );
             if given.subgraph().is_empty() {
                 assert!(
                     !term.atom().is_zero(),
                     "the full atomic Taylor term must be nonzero"
                 );
             }
-            expected += term.atom();
+            expected += term.atom().expression();
         }
         let mut forests = wood.unfold();
         forests.integrate(
             &graph,
+            &graph.model,
             crate::utils::vakint()?,
             &settings.uv,
             settings.medium.vacuum_subtraction,
@@ -5577,24 +6172,63 @@ mod tests {
             .iter_nodes()
             .filter(|(_, _, operation)| operation.covers().as_ref() == Some(&collective_filter))
             .try_fold(Atom::Zero, |sum, (_, _, operation)| -> Result<_> {
-                Ok(sum
-                    + forests
-                        .compute_store
-                        .require(operation)?
-                        .local_4d(operation)?
-                        .atom())
+                let term = forests
+                    .compute_store
+                    .require(operation)?
+                    .local_4d(operation)?;
+                debug_tags!(#uv, #forest, #trace;
+                    stage = "collective_three_component_forest_term",
+                    operation = %operation,
+                    file.term = %term.atom().expression().to_plain_string(),
+                    "Scheduled collective Taylor contribution"
+                );
+                Ok(sum + term.atom().expression())
             })?;
-        let [actual, expected] = [actual, expected].map(|expression| {
-            GS.erase_uv_momentum_provenance(&expression)
+        let [actual, expected] = [actual, expected].map(|expression| -> Result<Atom> {
+            let expression = GS
+                .erase_uv_momentum_provenance(&expression)
                 .replace(GS.den(W_.a_, W_.mom_, W_.mass_, W_.prop_))
                 .with(W_.prop_)
-                .replace_multiple(&replacements)
-                .normalize_dots()
+                .replace_multiple(&replacements);
+            let cooking = CookSettings::indices()
+                .with_mode(CookMode::ReversibleEncoding)
+                .with_representation_payloads(true, true);
+            let expression =
+                SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?
+                    .contract(ContractSettings {
+                        rank_one: false,
+                        collect_chains: false,
+                        collect_traces: false,
+                        ..Default::default()
+                    })?
+                    // Typed composition can spell a completed scalar contraction
+                    // as g(p,q). Use the same dot notation before selecting the
+                    // tensor basis; no indexed contraction or finite-D value is added.
+                    .to_dots()?;
+            Ok(cooking.uncook(expression.expression().as_view()))
         });
-        assert!(
-            (actual - expected).collect_factors().cancel().is_zero(),
-            "the complete collective Taylor value must equal -T_U(1-T_A)(1-T_B)I"
-        );
+        let (actual, expected) = (actual?, expected?);
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let actual = SymbolicTensor::infer_indexed(cooking.try_cook(actual.as_view())?)?;
+        let expected = SymbolicTensor::infer_indexed(cooking.try_cook(expected.as_view())?)?;
+        // This independent diagnostic selects tensor factors whose individual
+        // interfaces may be unresolved; it does not store a runtime numerator.
+        let difference = SymbolicTensor::infer(actual.expression() - expected.expression())?;
+        // The fixture's numerator consists of its selected Q tensor factors.
+        // Compare their complete scalar denominator weights in the same formal
+        // dimension; finite-component specialization would narrow the identity.
+        for (tensor, coefficient) in
+            difference.coefficient_list(TensorCollectFilter::<0>::Tensors)?
+        {
+            assert!(coefficient.is_scalar());
+            assert!(
+                tensor.expression().is_zero() || coefficient.expression().together().is_zero(),
+                "the complete collective Taylor value must equal -T_U(1-T_A)(1-T_B)I: {}",
+                coefficient.expression()
+            );
+        }
 
         assert!(
             forests.graph.iter_nodes().all(|(_, _, operation)| {
@@ -5623,19 +6257,25 @@ mod tests {
     fn spectacles_typed_4d_local_construction_matches_uv_limit() -> Result<()> {
         test_initialise().unwrap();
 
-        let spectacles: Graph = dot!(
-            digraph G{
-                edge [particle="scalar_1"];
-                v1 -> v2;
-                v1 -> v2;
+        let spectacles: Graph = dot!(digraph G {
+          projector = "1";
+          edge	 [
+        num = "1𝑖", particle = "scalar_1"]
+          node	 [
+        num = "UFO::SCALAR_COUPLING"]
+          v1;
+          v2;
+          v3;
+          v4;
 
-                v3 -> v4;
-                v3 -> v4;
-
-                v2 -> v3;
-                v1 -> v4;
-            },"scalars"
-        )?;
+          v1:0	-> v2:1	 [id=0  lmb_id="0"];
+          v1:2	-> v2:3	 [id=1  lmb_id="1"];
+          v1:4	-> v4:5	 [id=2 ];
+          v2:6	-> v3:7	 [id=3 ];
+          v3:8	-> v4:9	 [id=4  lmb_id="2"];
+          v3:10	-> v4:11	 [id=5 ];
+        },"scalars"
+                )?;
 
         // let spinneys = spectacles.spinneys(&spectacles.full_filter());
         let settings = GenerationSettings {
@@ -5647,7 +6287,7 @@ mod tests {
             ..Default::default()
         };
         let cut_structure = CutStructure::empty(&spectacles);
-        let f = Wood::new(cut_structure, &spectacles, &settings)?;
+        let f = Wood::new(cut_structure, &spectacles, &spectacles.model, &settings)?;
         println!("{}", f);
         let mut f = f.unfold();
         println!("{}", f);
@@ -5663,6 +6303,7 @@ mod tests {
             .expect("spectacles has a connected child above its disconnected union");
         f.integrate(
             &spectacles,
+            &spectacles.model,
             crate::utils::vakint()?,
             &settings.uv,
             settings.medium.vacuum_subtraction,
@@ -5672,7 +6313,7 @@ mod tests {
         let (current, given) = f.wood.current_given_pair(edge, step_order);
         let expected = local_4d::uv_limit(
             &f.recursion_input_4d(union)?,
-            &UVCtx::new(&spectacles, &settings.uv),
+            &UVCtx::new(&spectacles, &spectacles.model, &settings.uv),
             &current,
             &given,
             &current,
@@ -5680,7 +6321,11 @@ mod tests {
         )?;
         let operation = &f.graph[child];
         let local = f.compute_store.require(operation)?.local_4d(operation)?;
-        assert!((local.atom().collect_factors() - expected.atom().collect_factors()).is_zero());
+        assert!(
+            (local.atom().expression().collect_factors()
+                - expected.atom().expression().collect_factors())
+            .is_zero()
+        );
 
         Ok(())
     }
@@ -5691,28 +6336,31 @@ mod tests {
 
         let basketball: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
-                v1 -> v2;
-                v1 -> v2;
-                v1 -> v2;
+                v1 -> v2 [lmb_id=0];
+                v1 -> v2 [lmb_id=1];
+                v1 -> v2 [lmb_id=2];
             },"scalars"
         )?;
 
         let f = Wood::new(
             CutStructure::empty(&basketball),
             &basketball,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"12",
               );
         let f = f.unfold();
         println!("{}", f.dot_serialize());
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"46");
         Ok(())
     }
@@ -5723,16 +6371,18 @@ mod tests {
 
         let fourloop_b: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
-                v1 -> v2;
+                v1 -> v2 [lmb_id=0];
 
                 v3 -> v4;
-                v3 -> v4;
+                v3 -> v4 [lmb_id=1];
 
                 v2 -> v3;
-                v1 -> v3;
-                v1 -> v4;
+                v1 -> v3 [lmb_id=2];
+                v1 -> v4 [lmb_id=3];
             },"scalars"
         )?;
 
@@ -5740,17 +6390,18 @@ mod tests {
         let f = Wood::new(
             CutStructure::empty(&fourloop_b),
             &fourloop_b,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"14",
         );
         let f = f.unfold();
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"80",
          );
 
@@ -5763,31 +6414,34 @@ mod tests {
 
         let four_loop_a: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
-                v1 -> v2;
+                v1 -> v2 [lmb_id=0];
                 v2 -> v3;
-                v3 -> v1;
+                v3 -> v1 [lmb_id=1];
                 v1 -> v4;
-                v2 -> v4;
-                v3 -> v4;
+                v2 -> v4 [lmb_id=2];
+                v3 -> v4 [lmb_id=3];
             },"scalars"
         )?;
 
         let f = Wood::new(
             CutStructure::empty(&four_loop_a),
             &four_loop_a,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"12",
         );
         let f = f.unfold();
         println!("{}", f);
         insta::assert_snapshot!(
-        f.graph.n_nodes(),
+        f.graph.n_live(),
         @"60",
          );
 
@@ -5799,28 +6453,34 @@ mod tests {
         test_initialise().unwrap();
         let dumbell: Graph = dot!(
             digraph G{
-                edge [particle="scalar_1"];
+                graph [projector=1]
+                node [num=1]
+                edge [particle="scalar_1" num=1];
                 v1 -> v2;
                 v2 -> v3;
-                v3 -> v3;v3 -> v3;
-                v2 -> v2; v2 -> v2;
-                v1 -> v1;v1 -> v1;
+                v3 -> v3 [lmb_id=0];
+                v3 -> v3 [lmb_id=1];
+                v2 -> v2 [lmb_id=2];
+                v2 -> v2 [lmb_id=3];
+                v1 -> v1 [lmb_id=4];
+                v1 -> v1 [lmb_id=5];
             },"scalars"
         )?;
 
         let f = Wood::new(
             CutStructure::empty(&dumbell),
             &dumbell,
+            &scalar_model(),
             &GenerationSettings::default(),
         )?;
 
         insta::assert_snapshot!(
-            f.graph.n_nodes(),
+            f.graph.n_live(),
             @"64");
 
         let f = f.unfold_uncached();
         insta::assert_snapshot!(
-            f.graph.n_nodes(),
+            f.graph.n_live(),
             @"307");
 
         Ok(())
@@ -5834,10 +6494,13 @@ mod tests {
             test_initialise().unwrap();
             let dumbell: Graph = dot!(
                 digraph G{
-                    edge [particle="scalar_1"];
+                    graph [projector=1]
+                    node [num=1]
+                    edge [particle="scalar_1" num=1];
                     v1 -> v2;
-                    v2 -> v2; //v2 -> v2;
-                    v1 -> v1;v1 -> v1;
+                    v2 -> v2 [lmb_id=0];
+                    v1 -> v1 [lmb_id=1];
+                    v1 -> v1 [lmb_id=2];
                 },"scalars"
             )?;
 
@@ -5849,13 +6512,14 @@ mod tests {
             let f = Wood::new(
                 CutStructure::empty(&dumbell),
                 &dumbell,
+                &scalar_model(),
                 &GenerationSettings::default(),
             )?;
 
             println!("{}", f);
 
             insta::assert_snapshot!(
-                f.graph.n_nodes(),
+                f.graph.n_live(),
                 @"8",
                 // format!("Wood does not have correct number of spinneys: \n{}",f)
             );
@@ -5883,12 +6547,13 @@ mod tests {
 "###
             );
             insta::assert_snapshot!(
-                f.graph.n_nodes(),
+                f.graph.n_live(),
                 @"12");
 
             let f = Wood::new(
                 CutStructure::empty(&dumbell),
                 &dumbell,
+                &scalar_model(),
                 &GenerationSettings::default(),
             )?
             .unfold_uncached();
@@ -5910,10 +6575,14 @@ mod tests {
             test_initialise().unwrap();
             let dumbell: Graph = dot!(
                 digraph G{
-                    edge [particle="scalar_1"];
+                    graph [projector=1]
+                    node [num=1]
+                    edge [particle="scalar_1" num=1];
                     v1 -> v2;
-                    v2 -> v2;v2 -> v2; //v2 -> v2;
-                    v1 -> v1;v1 -> v1;
+                    v2 -> v2 [lmb_id=0];
+                    v2 -> v2 [lmb_id=1];
+                    v1 -> v1 [lmb_id=2];
+                    v1 -> v1 [lmb_id=3];
                 },"scalars"
             )?;
 
@@ -5925,13 +6594,14 @@ mod tests {
             let f = Wood::new(
                 CutStructure::empty(&dumbell),
                 &dumbell,
+                &scalar_model(),
                 &GenerationSettings::default(),
             )?;
 
             println!("{}", f);
 
             insta::assert_snapshot!(
-                f.graph.n_nodes(),
+                f.graph.n_live(),
                 @"16",
                 // format!("Wood does not have correct number of spinneys: \n{}",f)
             );
@@ -5939,12 +6609,13 @@ mod tests {
             let f = f.unfold();
 
             insta::assert_snapshot!(
-                f.graph.n_nodes(),
+                f.graph.n_live(),
                 @"36");
 
             let f = Wood::new(
                 CutStructure::empty(&dumbell),
                 &dumbell,
+                &scalar_model(),
                 &GenerationSettings::default(),
             )?
             .unfold_uncached();

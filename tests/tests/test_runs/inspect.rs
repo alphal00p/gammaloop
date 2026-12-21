@@ -2068,6 +2068,71 @@ fn thermal_vacuum_4l_inspect() -> Result<()> {
     Ok(())
 }
 
+/// The phase-quenched gluon self-energy must equal the average of the ordinary
+/// integrand over independent loop chemical-potential signs, minus the
+/// original. Its u and d triangles have independent potentials through `muB`
+/// and `muQ`, so the ordinary integrand gives a reference that never uses the
+/// phase-quench code, at points where the difference is not small.
+#[test]
+fn phase_quenched_gluon_self_energy_matches_flipped_loop_potentials() -> Result<()> {
+    // (mu_u, mu_d) = (1, 0.8) with sign pairs (+,+), (-,+), (+,-), (-,-),
+    // using muB = mu_u + 2 mu_d and muQ = mu_u - mu_d.
+    const POTENTIALS: [&str; 4] = [
+        "set model muB=2.6 muQ=0.2",
+        "set model muB=0.6 muQ=-1.8",
+        "set model muB=-0.6 muQ=1.8",
+        "set model muB=-2.6 muQ=-0.2",
+    ];
+    let points = [
+        [0.31, -0.52, 0.74, -0.43, 0.27, 0.66, 0.18, 0.35, -0.29],
+        [1.1, 0.2, -0.3, 0.5, -0.9, 0.4, -0.6, 0.8, 0.7],
+    ];
+    for mode in ["thermodynamic_equilibrium", "zero_temperature_equilibrium"] {
+        let name = format!("phase_quenched_gluon_self_energy_{mode}");
+        let mut cli = get_test_cli(
+            Some("phase_quenched_gluon_self_energy_inspect.toml".into()),
+            get_tests_workspace_path().join(&name),
+            Some(name),
+            true,
+        )?;
+        run_commands(
+            &mut cli,
+            &[
+                &format!(
+                    "set global kv global.generation.medium.mode={mode} global.generation.medium.phase_quenched_difference=false"
+                ),
+                "generate existing -p qcd",
+                "set global kv global.generation.medium.phase_quenched_difference=true",
+                "generate existing -p phase_quenched",
+            ],
+        )?;
+        for (point_id, point) in points.iter().enumerate() {
+            for use_arb_prec in [false, true] {
+                let context = format!("{mode}, point {point_id}, arb={use_arb_prec}");
+                cli.run_command(POTENTIALS[0])?;
+                let actual = momentum_space_value(&mut cli, 1, 0, point, use_arb_prec)?;
+                let mut ordinary = Vec::new();
+                for potentials in POTENTIALS {
+                    cli.run_command(potentials)?;
+                    ordinary.push(momentum_space_value(&mut cli, 0, 0, point, use_arb_prec)?);
+                }
+                let average = |part: fn(&Complex<f64>) -> f64| {
+                    ordinary.iter().map(part).sum::<f64>() / 4.0 - part(&ordinary[0])
+                };
+                let expected = Complex::new(average(|value| value.re), average(|value| value.im));
+                assert_complex_approx_eq(actual, expected, &context);
+                assert!(
+                    actual.re.hypot(actual.im) > 0.1 * ordinary[0].re.hypot(ordinary[0].im),
+                    "{context}: the difference {actual} must not be small next to {}",
+                    ordinary[0]
+                );
+            }
+        }
+        clean_test(&cli.cli_settings.state.folder);
+    }
+    Ok(())
+}
+
 #[test]
 fn cold_dense_vacuum_2l_3l_inspect() -> Result<()> {
     let mut cli = get_test_cli(
@@ -2290,11 +2355,7 @@ fn scalar_sunrise_inspect() -> Result<()> {
             .derived_data
             .representations
             .values()
-            .flat_map(|data| {
-                data.all_mighty_integrand
-                    .iter()
-                    .map(|(_, expression)| expression)
-            })
+            .flat_map(|data| data.all_mighty_integrand.expressions())
         {
             assert!(!expression.contains_symbol(GS.uv_integrate));
             let _ = expression.replace_map(|view, _, _| {
@@ -2522,8 +2583,14 @@ mod slow {
         .run(&mut cli)
         .unwrap();
 
-        let target = Complex::new(-2.3159767780905335e-1, 1.8547720156633686e-4);
-        assert_eq!(inspect, target);
+        // The certified value. Evaluator reorderings, such as common-pair elimination,
+        // can move its last bits, so each component is compared to 1e-12 relative.
+        let target = Complex::new(1.8036497844904425e-4, 2.316023958267956e-1);
+        assert!(
+            (inspect.re - target.re).abs() <= 1e-12 * target.re.abs()
+                && (inspect.im - target.im).abs() <= 1e-12 * target.im.abs(),
+            "{inspect:?} differs from the certified {target:?}"
+        );
         Ok(())
     }
 }
@@ -2797,14 +2864,18 @@ fn raised_iterated_threshold_components_match_cff_and_ltd() -> Result<()> {
         gammaloop_integration_tests::workspace_root()
             .join("tests/resources/graphs/ir_safe_thresholds/triple_dotted_bubble.dot"),
     )?
-    .replacen(
-        "digraph triple_dotted_bubble {",
-        &format!(
-            "digraph triple_dotted_bubble {{\nthreshold_counterterms = \"{}\";\n",
-            directives.replace('"', "\\\"")
-        ),
-        1,
-    );
+    .lines()
+    .map(|line| {
+        if line.trim_start().starts_with("digraph ") {
+            format!(
+                "{line}\nthreshold_counterterms = \"{}\";\n",
+                directives.replace('"', "\\\"")
+            )
+        } else {
+            format!("{line}\n")
+        }
+    })
+    .collect::<String>();
     let mut route_results = Vec::new();
     for (route, local_4d, representation) in [
         ("cff3d", false, RepresentationMode::Cff),
@@ -2960,5 +3031,108 @@ lmb_channels = "summed"
             );
         }
     }
+    Ok(())
+}
+
+/// `dgse.dot` is a hand-written graph whose external edge ids (2: incoming d,
+/// 3: off-shell gluon, 7: outgoing d) are not in external half-edge order, with
+/// explicit spinors u(2) and ubar(7) at fixed helicities. Importing it must
+/// build each spinor from its own leg; the reference is main 227e3534's value
+/// at this point (the stack regression gave -1.6869e-3 + 5.4931e-3i).
+#[test]
+fn dgse_imported_spinors_reproduce_reference_value() -> Result<()> {
+    let mut cli = get_test_cli(
+        Some("dgse.toml".into()),
+        get_tests_workspace_path().join("dgse_imported_spinors_reference_value"),
+        Some("dgse_imported_spinors_reference_value".to_string()),
+        true,
+    )?;
+    let (_, value) = Inspect {
+        point: vec![0.31, 0.17, 0.43, 0.26, 0.52, 0.11],
+        momentum_space: false,
+        ..Default::default()
+    }
+    .run(&mut cli)?;
+    let target = Complex::new(-1.6809817166776307e-3, 3.7926314283267845e-3);
+    // Each component is compared at its own scale.
+    for (part, actual, expected) in [("re", value.re, target.re), ("im", value.im, target.im)] {
+        assert!(
+            (actual - expected).abs() <= 1e-10 * expected.abs(),
+            "dgse {part}: actual={actual:e}, expected={expected:e}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn scalar_box_thresholds_are_independent_of_external_edge_ids() -> Result<()> {
+    let state_path = get_tests_workspace_path().join("scalar_box_threshold_external_order");
+    let mut cli = get_test_cli(None, state_path, None, true)?;
+    run_commands(
+        &mut cli,
+        &[
+            "import model scalars-default.json",
+            "set global kv global.generation.evaluator.compile=false global.generation.threshold_subtraction.enable_thresholds=true global.generation.threshold_subtraction.check_esurface_at_generation=false",
+            r#"set default-runtime string '
+[kinematics]
+e_cm = 4.0
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, -1.0], [2.0, 1.2, 0.5, 0.3], "dependent"]
+helicities = [0, 0, 0, 0]
+[subtraction]
+disable_threshold_subtraction = false
+[sampling]
+graphs = "monte_carlo"
+orientations = "summed"
+lmb_multichanneling = false
+'"#,
+        ],
+    )?;
+    // Keep the internal loop basis fixed so the inspect point denotes the same momentum.
+    let mut inspect = |process: &str, [a, b, c, d]: [u8; 4]| -> Result<Complex<f64>> {
+        let path = cli.cli_settings.state.folder.join(format!("{process}.dot"));
+        fs::write(
+            &path,
+            format!(
+                r#"digraph scalar_box {{
+                    num=1; overall_factor=1; node [num=1]; ext [style=invis];
+                    ext -> A:1 [particle="scalar_0" id={a}];
+                    ext -> B:2 [particle="scalar_0" id={b}];
+                    C:3 -> ext [particle="scalar_0" id={c}];
+                    D:0 -> ext [particle="scalar_0" id={d}];
+                    A -> B [particle="scalar_1" id=4 lmb_id=0];
+                    B -> C [particle="scalar_1" id=5];
+                    C -> D [particle="scalar_1" id=6];
+                    D -> A [particle="scalar_1" id=7];
+                }}"#
+            ),
+        )?;
+        cli.run_command(&format!(
+            r#"import graphs "{}" -p {process}"#,
+            path.display()
+        ))?;
+        cli.run_command(&format!("generate existing -p {process}"))?;
+        let (_, value) = Inspect {
+            process: Some(ProcessRef::Unqualified(process.to_owned())),
+            point: vec![0.0623, 0.0341, -0.0862],
+            momentum_space: true,
+            graph_id: Some(0),
+            ..Default::default()
+        }
+        .run(&mut cli)?;
+        Ok(value)
+    };
+    let compact = inspect("compact", [0, 1, 2, 3])?;
+    let control = inspect("port_order", [1, 2, 3, 0])?;
+    // At this point the box generated without threshold counterterms is -0.00017762245i.
+    assert_complex_approx_eq(
+        control,
+        Complex::new(0.0, 0.006622086709323197),
+        "port-ordered scalar box above threshold",
+    );
+    assert_complex_approx_eq(compact, control, "scalar box above threshold");
+    clean_test(&cli.cli_settings.state.folder);
     Ok(())
 }

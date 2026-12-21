@@ -16,7 +16,7 @@ pub(crate) struct PythonDeclaration {
 pub(crate) fn python_declarations(source: &str) -> Result<Vec<PythonDeclaration>> {
     let lines = source.lines().collect::<Vec<_>>();
     let exports = python_exports(&lines);
-    let mut declarations = vec![];
+    let mut declarations: Vec<PythonDeclaration> = vec![];
     for (index, line) in lines.iter().enumerate() {
         if indentation(line) != 0 {
             continue;
@@ -37,7 +37,9 @@ pub(crate) fn python_declarations(source: &str) -> Result<Vec<PythonDeclaration>
 
         if let Some((kind, prefix)) = callable {
             let name = declaration_name(trimmed, prefix);
-            if name.is_empty() || (!exports.is_empty() && !exports.iter().any(|item| item == &name))
+            if name.is_empty()
+                || name.starts_with('_')
+                || (!exports.is_empty() && !exports.iter().any(|item| item == &name))
             {
                 continue;
             }
@@ -54,14 +56,47 @@ pub(crate) fn python_declarations(source: &str) -> Result<Vec<PythonDeclaration>
             } else {
                 vec![]
             };
-            declarations.push(PythonDeclaration {
+            let is_overload = lines[..index]
+                .iter()
+                .rev()
+                .take_while(|line| line.trim().starts_with('@') || line.trim().is_empty())
+                .any(|line| matches!(line.trim(), "@overload" | "@typing.overload"));
+            let mut declaration = PythonDeclaration {
                 name,
                 signature: python_display_signature(&signature),
                 docs,
                 kind,
                 line: index as u32 + 1,
                 members,
-            });
+            };
+            if is_overload {
+                let mut overload = DocMember::new(&declaration.name, DocMemberKind::Overload);
+                overload.signature = Some(declaration.signature.clone());
+                overload.members = python_parameters(&signature, &declaration.docs);
+                if !declaration.docs.is_empty() {
+                    overload.docs =
+                        Some(DocText::new(DocFormat::PythonDocstring, &declaration.docs));
+                }
+                declaration.members.push(overload);
+            }
+            if let Some(callable) = declarations.iter_mut().find(|callable| {
+                callable.name == declaration.name
+                    && callable.kind == declaration.kind
+                    && callable
+                        .members
+                        .iter()
+                        .any(|member| member.kind == DocMemberKind::Overload)
+            }) {
+                if !is_overload {
+                    callable.signature = declaration.signature;
+                }
+                if callable.docs.is_empty() || (!is_overload && !declaration.docs.is_empty()) {
+                    callable.docs = declaration.docs;
+                }
+                callable.members.extend(declaration.members);
+            } else {
+                declarations.push(declaration);
+            }
             continue;
         }
 
@@ -460,31 +495,58 @@ fn python_docstring(lines: &[&str], start: usize, parent_indent: usize) -> (Stri
     if index >= lines.len() || indentation(lines[index]) <= parent_indent {
         return (String::new(), start);
     }
+    docstring_at(lines, index).unwrap_or((String::new(), start))
+}
+
+/// Returns the module docstring that precedes a stub's first statement.
+pub(crate) fn python_module_docstring(source: &str) -> Option<String> {
+    let lines = source.lines().collect::<Vec<_>>();
+    let start = lines.iter().position(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    })?;
+    docstring_at(&lines, start)
+        .map(|(docs, _)| docs)
+        .filter(|docs| !docs.is_empty())
+}
+
+/// Parses the triple-quoted docstring opening at `index`, returning its text
+/// and the line after it. An unterminated docstring, or one whose closing
+/// delimiter is followed by anything but whitespace or a comment, yields
+/// `None` so later declarations never leak into prose.
+fn docstring_at(lines: &[&str], mut index: usize) -> Option<(String, usize)> {
     let doc_indent = indentation(lines[index]);
-    let trimmed = lines[index].trim();
-    let Some((delimiter, body)) = triple_quoted_body(trimmed) else {
-        return (String::new(), start);
-    };
-    if let Some(body) = body.strip_suffix(delimiter) {
-        return (deduplicate_adjacent_paragraphs(body.trim()), index + 1);
+    let (delimiter, body) = triple_quoted_body(lines[index].trim())?;
+    if body.contains(delimiter) {
+        let body = docstring_closing_body(body, delimiter)?;
+        return Some((deduplicate_adjacent_paragraphs(body.trim()), index + 1));
     }
     let mut docs = vec![];
-    if !body.is_empty() {
+    if !body.trim().is_empty() {
         docs.push(body.trim().to_owned());
     }
     index += 1;
     while index < lines.len() {
         let line = strip_docstring_indent(lines[index], doc_indent);
-        if let Some(body) = line.trim_end().strip_suffix(delimiter) {
+        if line.contains(delimiter) {
+            let body = docstring_closing_body(line, delimiter)?;
             if !body.trim().is_empty() {
                 docs.push(body.trim_end().to_owned());
             }
-            return (finish_docstring(docs), index + 1);
+            return Some((finish_docstring(docs), index + 1));
         }
         docs.push(line.to_owned());
         index += 1;
     }
-    (finish_docstring(docs), index)
+    None
+}
+
+/// Returns the text before a closing delimiter that ends its statement, that
+/// is, one followed only by whitespace or a `#` comment.
+fn docstring_closing_body<'a>(line: &'a str, delimiter: &str) -> Option<&'a str> {
+    let (body, rest) = line.split_once(delimiter)?;
+    let rest = rest.trim_start();
+    (rest.is_empty() || rest.starts_with('#')).then_some(body)
 }
 
 fn strip_docstring_indent(line: &str, indent: usize) -> &str {
@@ -538,13 +600,15 @@ fn deduplicate_adjacent_paragraphs(docs: &str) -> String {
     rendered.join("\n\n")
 }
 
+/// Splits a line opening a (raw or unicode) triple-quoted string into its
+/// delimiter and the text after it.
 fn triple_quoted_body(line: &str) -> Option<(&'static str, &str)> {
-    for (prefix, delimiter) in [("r\"\"\"", "\"\"\""), ("\"\"\"", "\"\"\"")] {
-        if let Some(body) = line.strip_prefix(prefix) {
-            return Some((delimiter, body));
-        }
-    }
-    None
+    let unprefixed = line.strip_prefix(['r', 'R', 'u', 'U']).unwrap_or(line);
+    ["\"\"\"", "'''"].into_iter().find_map(|delimiter| {
+        unprefixed
+            .strip_prefix(delimiter)
+            .map(|body| (delimiter, body))
+    })
 }
 
 fn declaration_name(line: &str, prefix: &str) -> String {
@@ -659,12 +723,10 @@ fn split_top_level_once(source: &str, delimiter: char) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use alphal00p_docs_schema::{ApiLanguage, DocItemKind, DocMemberKind};
 
     use super::*;
-    use crate::{CatalogRequest, export_catalog, first_sentence};
+    use crate::{CatalogRequest, export_catalog, first_sentence, tests};
 
     #[test]
     fn parses_python_exports_in_declared_order() {
@@ -688,6 +750,56 @@ def run(value: int) -> int:
         assert_eq!(declarations[0].name, "run");
         assert_eq!(declarations[1].name, "Engine");
         assert_eq!(first_sentence(&declarations[1].docs), "Runs work.");
+        assert_eq!(python_module_docstring(stub), None);
+    }
+
+    #[test]
+    fn parses_the_module_docstring_after_header_comments() {
+        let stub = "# generated\n# ruff: noqa\nr\"\"\"\nTensor tools.\n\nMore detail.\n\"\"\"\n\nimport builtins\n";
+        assert_eq!(
+            python_module_docstring(stub).as_deref(),
+            Some("Tensor tools.\n\nMore detail.")
+        );
+    }
+
+    #[test]
+    fn parses_single_quoted_triple_module_docstrings() {
+        let stub = "'''\nTensor tools.\n\nMore detail.\n'''\n\nimport builtins\n";
+        assert_eq!(
+            python_module_docstring(stub).as_deref(),
+            Some("Tensor tools.\n\nMore detail.")
+        );
+        let raw = "r'''Tensor tools.'''\n\ndef run() -> None: ...\n";
+        assert_eq!(
+            python_module_docstring(raw).as_deref(),
+            Some("Tensor tools.")
+        );
+    }
+
+    #[test]
+    fn module_docstring_closing_delimiter_may_carry_a_comment() {
+        for stub in [
+            "\"\"\"\nTensor tools.\n\"\"\"  # module summary\n\ndef run() -> None: ...\nclass Engine: ...\n",
+            "'''\nTensor tools.\n''' # module summary\n\ndef run() -> None: ...\nclass Engine: ...\n",
+            "\"\"\"Tensor tools.\"\"\"   \t# one line\ndef run() -> None: ...\n",
+        ] {
+            assert_eq!(
+                python_module_docstring(stub).as_deref(),
+                Some("Tensor tools."),
+                "{stub}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_module_docstrings_never_leak_declarations() {
+        for stub in [
+            "\"\"\"\nTensor tools.\n\ndef run() -> None: ...\nclass Engine: ...\n",
+            "'''\nTensor tools.\n\"\"\"\ndef run() -> None: ...\n",
+            "\"\"\"\nTensor tools.\n\"\"\" + suffix\ndef run() -> None: ...\n",
+        ] {
+            assert_eq!(python_module_docstring(stub), None, "{stub}");
+        }
     }
 
     #[test]
@@ -937,6 +1049,34 @@ class Engine:
     }
 
     #[test]
+    fn coalesces_module_overloads_with_docs_on_a_later_signature() {
+        let declarations = python_declarations(
+            r#"__all__ = ["run"]
+@typing.overload
+def run(value: int) -> int: ...
+@overload
+def run(value: str, strict: bool = False) -> str:
+    """Run a value."""
+"#,
+        )
+        .unwrap();
+        assert_eq!(declarations.len(), 1);
+        let run = &declarations[0];
+        assert_eq!(run.docs, "Run a value.");
+        assert_eq!(run.members.len(), 2);
+        assert!(
+            run.members
+                .iter()
+                .all(|member| member.kind == DocMemberKind::Overload)
+        );
+        assert_eq!(
+            run.members[0].signature.as_deref(),
+            Some("def run(value: int) -> int:")
+        );
+        assert_eq!(run.members[1].members[1].default.as_deref(), Some("False"));
+    }
+
+    #[test]
     fn display_signatures_hide_stub_generator_qualification() {
         let declarations = python_declarations(
             "class Result:\n    pass\n\nclass Engine:\n    def run(self, values: typing.Sequence[builtins.float]) -> typing.Optional[Result]: ...\n",
@@ -1002,16 +1142,12 @@ class Engine:
 
     #[test]
     fn existing_snapshots_generate_deterministic_nested_catalogs() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .unwrap();
+        let root = tests::workspace_root();
         let components = [
             ("gammaloop-python", "gammaloop._gammaloop"),
-            ("linnet-py", "linnet_py"),
-            ("spynso3", "symbolica.community.spenso"),
-            ("idenso-community", "symbolica.community.idenso"),
-            ("vakint-community", "symbolica.community.vakint"),
+            ("linnet-graph", "symbolica.community.graph"),
+            ("spynso3", "symbolica.community.tensor"),
+            ("vakint-community", "symbolica.community.hepkit.vakint"),
         ];
         let mut catalogs = BTreeMap::new();
         for (component, module) in components {
@@ -1029,8 +1165,8 @@ class Engine:
             let stub = root
                 .join("docs/api/python")
                 .join(format!("{component}.pyi"));
-            let first = export_catalog(&request, root, Some(&stub)).unwrap();
-            let second = export_catalog(&request, root, Some(&stub)).unwrap();
+            let first = export_catalog(&request, &root, Some(&stub)).unwrap();
+            let second = export_catalog(&request, &root, Some(&stub)).unwrap();
             assert_eq!(
                 serde_json::to_vec(&first).unwrap(),
                 serde_json::to_vec(&second).unwrap()
@@ -1057,7 +1193,7 @@ class Engine:
         assert_eq!(canonical.members[1].name, "short_form");
         assert_eq!(canonical.members[1].default.as_deref(), Some("None"));
 
-        let linnet = &catalogs["linnet-py"].root.scopes["exports"].items["Graph"];
+        let linnet = &catalogs["linnet-graph"].root.scopes["exports"].items["Graph"];
         assert!(linnet.members.iter().any(|member| {
             member.name == "global_data" && member.kind == DocMemberKind::Getter
         }));
@@ -1067,7 +1203,7 @@ class Engine:
         assert!(linnet.members.iter().any(|member| {
             member.name == "from_dot" && member.kind == DocMemberKind::AssociatedFunction
         }));
-        let auto = &catalogs["linnet-py"].root.scopes["exports"].items["AUTO"];
+        let auto = &catalogs["linnet-graph"].root.scopes["exports"].items["AUTO"];
         assert_eq!(auto.kind, DocItemKind::PythonConstant);
         assert_eq!(
             auto.docs.as_ref().unwrap().body,
@@ -1127,7 +1263,27 @@ class Engine:
                 .iter()
                 .map(|member| member.name.as_str())
                 .collect::<Vec<_>>(),
-            ["Auto", "Serial", "Parallel"]
+            ["Auto", "Serial", "Parallel", "__int__"]
+        );
+    }
+
+    #[test]
+    fn skips_private_typing_helper_classes() {
+        let source = "\
+class _DiagramExplorer(typing.Protocol):
+    @property
+    def value(self) -> typing.Optional[FeynmanDiagram]: ...
+
+class FeynmanDiagram:
+    \"\"\"Public diagram.\"\"\"
+";
+        let declarations = python_declarations(source).unwrap();
+        assert_eq!(
+            declarations
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            ["FeynmanDiagram"]
         );
     }
 }

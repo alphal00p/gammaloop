@@ -1,3 +1,4 @@
+use std::env;
 use std::path::PathBuf;
 
 #[cfg(feature = "watch")]
@@ -27,8 +28,8 @@ enum Command {
         /// Root of the ready-to-deploy Pages artifact.
         #[arg(long, default_value = "target/alphal00p-docs")]
         output: PathBuf,
-        /// Exact Git tag used when channel is snapshot.
-        #[arg(long, env = "GITHUB_REF_NAME")]
+        /// Exact Git tag for a snapshot (defaults to GITHUB_REF_NAME for snapshots).
+        #[arg(long)]
         snapshot_tag: Option<String>,
         /// Skip exhaustive cargo rustdoc sidecars.
         #[arg(long)]
@@ -89,7 +90,10 @@ fn main() -> eyre::Result<()> {
             product,
             channel,
             output,
-            snapshot_tag,
+            snapshot_tag: match channel {
+                BuildChannel::Latest => snapshot_tag,
+                BuildChannel::Snapshot => snapshot_tag.or_else(|| env::var("GITHUB_REF_NAME").ok()),
+            },
             include_rustdoc: !skip_rustdoc,
             include_typst: !skip_typst,
             rustdoc_target_root,

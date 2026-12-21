@@ -1,4 +1,4 @@
-digraph diagnostic_shifted_double_pole_qsq {
+digraph diagnostic_shifted_double_pole_qsq { graph [projector=1]
     num = 1
     edge [particle="scalar_1" num=1]
     node [num=1]

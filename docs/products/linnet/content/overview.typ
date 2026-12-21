@@ -1,20 +1,17 @@
-#import "../../shared.typ": callout, boundary, developer-link, product-link
+#import "../../shared.typ": boundary, developer-link, product-link
 
 #let overview = [
-= Overview
+#context if target() == "html" {
+  html.elem("span", attrs: (id: "overview"))[]
+} else {
+  heading(level: 1)[Overview]
+}
 
 Linnet is a graph library for tensor networks, Feynman diagrams, and other workflows where
 the boundary of a subgraph matters. Its central representation is a half-edge graph. An
 ordinary internal edge is a pair of half-edges, while an external edge has one dangling
 half-edge. A node owns incident half-edges, and a subgraph is a selection of half-edges rather
 than a detached copy of the graph.
-
-#callout("Why half-edges", [
-  Cutting an internal edge can turn its two halves into boundary edges without changing the
-  degree of either endpoint. This makes operations such as extraction, excision, contraction,
-  sewing, traversal, and cut analysis natural for physics graphs. Linnet algorithms therefore
-  accept subgraph views even when the caller wants to operate on the full graph.
-])
 
 == Choose a task
 
@@ -24,6 +21,9 @@ than a detached copy of the graph.
   reference].
 - To understand DOT endpoints and their numbering, read
   #link("guides/dot-input/")[DOT input and graph indices].
+- To explore half-edge sewing, subgraph surgery, cuts, spanning forests, vertex orbits, and
+  combinatorial diagram generation interactively in Python, open the
+  #link("guides/showcase/")[Linnet live showcase].
 - To parse and inspect a DOT graph from Python, follow the source-built
   #link("quickstart/python/")[Python guide].
 - To select an internal subgraph and compute a cycle basis, continue with the
@@ -50,6 +50,11 @@ The involution is the pairing map for half-edges. A paired entry represents an i
 an identity entry represents a dangling edge and records its flow. Edge orientation and flow
 are related concepts, but they are not interchangeable. Consult the API reference for the exact
 variants and conversion rules in your Linnet release.
+
+Cutting an internal edge can turn its two halves into boundary edges without changing the
+degree of either endpoint. This makes operations such as extraction, excision, contraction,
+sewing, traversal, and cut analysis natural for physics graphs. Linnet algorithms therefore
+accept subgraph views even when the caller wants to operate on the full graph.
 
 #boundary("Indexes belong to one graph", [
   `Hedge`, `NodeIndex`, and `EdgeIndex` are compact typed indexes, not durable object IDs.

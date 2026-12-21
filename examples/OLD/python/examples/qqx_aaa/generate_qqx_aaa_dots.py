@@ -10,15 +10,14 @@
 import os
 ROOT_PATH = os.path.dirname(__file__) 
 
-SYMBOLICA_COMMUNITY_PATH = None # If not installed for the current python intepreter, specified e.g. "/Users/vjhirsch/HEP_programs/symbolica-community/python"
+SYMBOLICA_COMMUNITY_PATH = None # Set to e.g. "/path/to/symbolica-community/python" for a local checkout.
 ROOT_DIR = ROOT_PATH
 
 GAMMALOOP_CLI_PATH = os.path.join('../../../..','target/dev-optim/gammaloop')
 SM_MODEL_PATH = 'sm-default.json'
 
 #ROOT_DIR = os.getcwd()
-import os
-os.environ['SYMBOLICA_LICENSE'] = 'dcec4a5e#6a95649c#7dca8216-8afe-57c8-975e-03eb5e68e4ee'
+# Set SYMBOLICA_LICENSE in the environment before running this example.
 
 # %% [markdown]
 # ## Dependencies
@@ -37,11 +36,11 @@ from IPython.display import Markdown as md # type: ignore
 if SYMBOLICA_COMMUNITY_PATH is not None:
     sys.path.insert(0, SYMBOLICA_COMMUNITY_PATH)
 from symbolica import Expression, S,E, Replacement, PrintMode
-from symbolica.community.spenso import TensorName as \
+from symbolica.community.tensor import TensorName as \
     N,TensorNetwork,Representation,Tensor,Slot,TensorLibrary, ExecutionMode
 from symbolica.community.idenso import *
-from symbolica.community.spenso import Tensor
-#from symbolica.community.spenso import initialize as spenso_initialize
+from symbolica.community.tensor import Tensor
+#from symbolica.community.tensor import initialize as spenso_initialize
 #spenso_initialize()
 
 #print(E("spenso::{spenso::upper}::bis(4,x)").to_canonical_string())
@@ -1115,8 +1114,8 @@ def function_map_for_evaluation(ks, hels, debug_pols=False, loop_mom=None, rotat
     if loop_mom is not None:
         function_map[E('UFO::G')] = complex(1.2177157847767197,0.0)
         function_map[E('UFO::GC_11')] = complex(0.0,1.2177157847767197)
-        function_map[E('spenso::TR')] = complex(0.5,0.0)
-        function_map[E('spenso::CF')] = complex(4./3.,0.0)
+        function_map[E('spenso::idx(2,spenso::cof(3))')] = complex(0.5,0.0)
+        function_map[E('spenso::cas(2,spenso::cof(3))')] = complex(4./3.,0.0)
         function_map[E('vakint::EulerGamma')] = complex(0.577215664901533,0.0)
         function_map[E('𝜋')] = complex(math.pi,0.0)
 
@@ -1342,7 +1341,7 @@ def display_sample_point(kins, hels=None, name=None):
 #display_sample_point(kin_point2_onshell_rotated, helicities2_onshell_rotated, ' "rotated onshell 2"')
 
 # This corresponds then to the ordering (p1,p3,p4,p5,p2) when reading from the quark line from d to d~, which is diagram #2 in MadGraph ordering
-# Targets as obtained from /Users/vjhirsch/MG5/MG5_aMC_v3_5_8/DDX_AAA_from_loops/SubProcesses/P0_ddx_aaa
+# Targets as obtained from MadGraph 3.5.8, SubProcesses/P0_ddx_aaa
 MGTarget_kinpoin1 = complex(1.78588223425167137e-3,-1.16298831119980095e-3)
 MGTarget_kinpoin2 = complex(7.67583136957218854e-4, 6.61541093750165753e-5)
 MGTarget_kinpoin1_onshell = complex(-6.19639559102668088e-4,8.41535549668894736e-4)
@@ -1886,7 +1885,7 @@ P2Proj = E("spenso::g(proj_bis_indices(left), proj_bis_indices(right))") - P1Pro
 
 # %%
 # Include the CF factor modified w.r.t Babis QED example
-tree_amplitude_proj_emr = (simplify_color(E("spenso::CF")*get_color_projector(tree_qqx_aaa_graphs[0])*get_numerator(tree_qqx_aaa_graphs[0]))/get_propagator_denominators(tree_qqx_aaa_graphs[0]))
+tree_amplitude_proj_emr = (simplify_color(E("spenso::cas(2,spenso::cof(3))")*get_color_projector(tree_qqx_aaa_graphs[0])*get_numerator(tree_qqx_aaa_graphs[0]))/get_propagator_denominators(tree_qqx_aaa_graphs[0]))
 tree_amplitude_proj = tree_amplitude_proj_emr.replace_multiple([Replacement(lhs, rhs) for lhs, rhs in get_emr_replacements(tree_qqx_aaa_graphs[0])])
 
 # %% [markdown]
@@ -2185,7 +2184,7 @@ integrated_uv_counterterms = []
 
 # %%
 # For the integrated CT directly proportional to the born
-ct_born_me_bare = tree_amplitude_proj*(1/E("spenso::CF"))
+ct_born_me_bare = tree_amplitude_proj*(1/E("spenso::cas(2,spenso::cof(3))"))
 
 ct_born_me_dressed = ct_born_me_bare.replace_multiple([
     Replacement(E("spenso::bis(4,gammalooprs::hedge(1))"),E("spenso::bis(4,ct_connection_spinor_1)")),
@@ -2588,7 +2587,7 @@ def get_fudge_factor(g_name):
 def preprocess_expression_for_gammaloop(expr):
     expr = expr.replace(E("gammalooprs::P(i_,a___)"),E("gammalooprs::Q(i_,a___)"))
     expr = expr.replace(E("vakint::EulerGamma"),to_complex(complex(0.577215664901533,0.0)))
-    return cook_indices(simplify_metrics(expr)).replace(E('spenso::CF'),E('4/3'))
+    return cook_indices(simplify_metrics(expr)).replace(E('spenso::cas(2,spenso::cof(3))'),E('4/3'))
 
 # %%
 loop_graphs = pydot.graph_from_dot_file(os.path.join(ROOT_DIR, "dot_graphs", "loop_graphs", "qqx_aaa_loops.dot"))

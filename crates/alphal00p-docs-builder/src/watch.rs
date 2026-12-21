@@ -24,8 +24,29 @@ use super::{SiteBuilder, absolute_from, copy_tree, server::LiveServer};
 
 const QUIET_PERIOD: Duration = Duration::from_millis(100);
 const MAX_BATCH: Duration = Duration::from_millis(500);
+const FEYNKIT_PYTHON_CRATES: &[&str] = &[
+    "feynkit-py",
+    "feynkit-cff",
+    "feynkit-generator",
+    "feynkit-graph",
+    "feynkit-kinematics",
+    "feynkit-model",
+    "feynkit-tensor",
+    "feynkit-ufo",
+    "idenso",
+    "linnet",
+    "spenso",
+    "spenso-hep-lib",
+    "spenso-macros",
+];
 const LINNET_PYTHON_CRATES: &[&str] = &["linnet-py", "linnet"];
-const SPENSO_PYTHON_CRATES: &[&str] = &["spynso3", "spenso", "spenso-macros", "spenso-hep-lib"];
+const SPENSO_PYTHON_CRATES: &[&str] = &[
+    "spynso3",
+    "spenso",
+    "spenso-macros",
+    "spenso-hep-lib",
+    "idenso",
+];
 
 #[derive(Clone, Debug)]
 pub struct WatchRequest {
@@ -552,7 +573,23 @@ impl SiteBuilder {
             .tempdir_in(session)?;
         let root = directory.path().join("site");
         let api_root = directory.path().join("api");
-        copy_tree(&self.root.join("docs/api"), &api_root)?;
+        copy_tree(
+            &self.api_root.join("generated"),
+            &api_root.join("generated"),
+        )?;
+        let stubs = api_root.join("python");
+        fs::create_dir_all(&stubs)?;
+        // Copy the registered package stubs into the preview's private API tree.
+        for product in &self.registry.product {
+            for component in &product.python_components {
+                let destination = stubs.join(format!("{}.pyi", component.id));
+                if !destination.exists()
+                    && let Some(stub) = self.python_stub_source(component)
+                {
+                    fs::copy(stub, destination)?;
+                }
+            }
+        }
         if changed.is_empty() {
             // Checked-in `.pyi` files are deliberate normal-watch inputs. Refresh only the
             // source-backed Rust references before the first publication so startup remains
@@ -611,14 +648,20 @@ impl SiteBuilder {
         }
         for (owner, feature, component, crates) in [
             (
+                "feynkit",
+                "feynkit",
+                "feynkit-community",
+                FEYNKIT_PYTHON_CRATES,
+            ),
+            (
                 "gammaloop",
                 "gammaloop",
                 "gammaloop-python",
                 &["gammaloop-api", "gammalooprs"][..],
             ),
-            ("linnet", "linnet", "linnet-py", LINNET_PYTHON_CRATES),
+            ("linnet", "linnet", "linnet-graph", LINNET_PYTHON_CRATES),
             ("spenso", "spenso", "spynso3", SPENSO_PYTHON_CRATES),
-            ("idenso", "idenso", "idenso-community", &["idenso"][..]),
+            ("idenso", "spenso", "spynso3", SPENSO_PYTHON_CRATES),
             ("vakint", "vakint", "vakint-community", &["vakint"][..]),
         ] {
             if exporter_matches_change(product, owner, crates, global, changed) {

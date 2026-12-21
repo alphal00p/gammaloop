@@ -16,6 +16,9 @@ name = "generate_diagrams"
 # Historical --global-prefactor-num "1𝑖" is superseded by the physical LU convention.
 commands = [
   "import model sm-default.json",
+  # check_esurface_at_generation decides at generation which threshold counterterms
+  # exist, and later model changes are refused: set the integration point first.
+  "run set_model_parameters",
   "set global kv global.n_cores.feyngen=10",
 
   "remove processes",
@@ -23,7 +26,7 @@ commands = [
   """generate xs e+ e- > t t~ h | e+ e- g t t~ h d d~ ghG ghG~ a QCD^2==4 QED^2==6 [{{4}} QCD=2]
       --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
       --symmetrize-left-right-states true
-      -p epem_a_tth -i NNLO
+      -p epem_a_tth -i NNLO --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0
       --only-diagrams""",
   #"select -p epem_a_tth -i NNLO --amplitude-graphs --without-raised-propagator-signatures ANY_RAISING --without-raised-cuts-signatures ANY_RAISING",
   "select -p epem_a_tth -i NNLO --with-only-graph-names GL297",

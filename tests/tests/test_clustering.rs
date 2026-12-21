@@ -1,5 +1,5 @@
-use gammalooprs::momentum::{Energy, FourMomentum, ThreeMomentum};
-use gammalooprs::observables::{JetAlgorithm, JetClustering};
+use feynkit_kinematics::{Energy, FourMomentum, ThreeMomentum};
+use feynkit_observables::{JetAlgorithm, JetClustering};
 use gammalooprs::utils::F;
 use rand::{Rng, SeedableRng, rngs::SmallRng};
 use std::cmp::Ordering;
@@ -245,6 +245,29 @@ fn compare_against_fjcore(
             "pz",
         );
     }
+}
+
+#[test]
+fn malformed_input_uses_unrecombined_candidates() {
+    let momenta = [
+        massless_momentum(80.0, 0.2, 0.1),
+        massless_momentum(25.0, 0.25, 0.18),
+        FourMomentum {
+            temporal: Energy { value: F(1.0) },
+            spatial: ThreeMomentum {
+                px: F(f64::NAN),
+                py: F(0.0),
+                pz: F(0.0),
+            },
+        },
+    ];
+
+    let result =
+        JetClustering::new(JetAlgorithm::AntiKt, 0.6, 0.0, Vec::new()).cluster_momenta(&momenta);
+
+    assert_eq!(result.len(), 2);
+    assert_eq!(result.jets[0].constituent_indices(), &[0]);
+    assert_eq!(result.jets[1].constituent_indices(), &[1]);
 }
 
 #[test]

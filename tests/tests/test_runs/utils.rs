@@ -62,14 +62,15 @@ pub(super) fn discrete_histogram_bin_average_and_error(
             histogram.kind
         ));
     }
-    let bin = histogram
+    let (index, bin) = histogram
         .bins
         .iter()
-        .find(|bin| bin.bin_id == Some(bin_id))
+        .enumerate()
+        .find(|(_, bin)| bin.bin_id == Some(bin_id))
         .ok_or_else(|| eyre::eyre!("Discrete histogram bin_id {bin_id} is missing"))?;
     Ok((
         bin.average(histogram.sample_count),
-        bin.error(histogram.sample_count),
+        histogram.variance(index)?.sqrt(),
     ))
 }
 
@@ -197,8 +198,8 @@ pub(super) fn setup_scalar_topologies_cli(
         &[
             "import model scalars-default.json",
             "remove processes",
-            "generate amp scalar_1 > scalar_0 scalar_0 [{1}] --allowed-vertex-interactions V_3_SCALAR_022 V_3_SCALAR_122 -p triangle -i scalar_tri",
-            "generate amp scalar_0 scalar_0 > scalar_0 scalar_0 [{1}] --allowed-vertex-interactions V_3_SCALAR_022 -p box -i scalar_box --select-graphs GL0",
+            "generate amp scalar_1 > scalar_0 scalar_0 [{1}] --allowed-vertex-interactions V_3_SCALAR_022 V_3_SCALAR_122 -p triangle -i scalar_tri --filter-selfenergies true --filter-snails true --filter-tadpoles true --numerator-grouping group_identical_graphs_up_to_scalar_rescaling",
+            "generate amp scalar_0 scalar_0 > scalar_0 scalar_0 [{1}] --allowed-vertex-interactions V_3_SCALAR_022 -p box -i scalar_box --select-graphs GL0 --filter-selfenergies true --filter-snails true --filter-tadpoles true --numerator-grouping group_identical_graphs_up_to_scalar_rescaling",
             "generate",
             "set model mass_scalar_2=2.0",
             "set model mass_scalar_1=1.0",
@@ -291,20 +292,17 @@ disable_threshold_subtraction = false
 '"#
             .replace("ORIENTATION_SAMPLING", orientation_sampling),
             "remove processes",
-            r#"generate amp g g > h h h / u d c s b QED==3 [{1}]
-                --only-diagrams
-                --numerator-grouping only_detect_zeroes
-                --select-graphs GL15
-                --loop-momentum-bases GL15=8
-                --global-prefactor-projector 'gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0)))
-                                                * gammalooprs::ϵ(1,spenso::mink(4,gammalooprs::hedge(1)))
-                                                * (1/8)*spenso::g(spenso::coad(8,gammalooprs::hedge(0)),spenso::coad(8,gammalooprs::hedge(1)))'
-                -p gg_hhh
-                -i 1L"#,
-            "generate",
+            // Threshold existence is checked at generation, so the model point
+            // must be set first; later value changes are refused.
             "set model MT=173.0",
             "set model WT=0.0",
             "set model ymt=173.0",
+            // The original GL15 pentagon, projector and loop routing are frozen
+            // independently of generator numbering (current main uses edge 8).
+            // `gg_hhh_generator_produces_the_fixed_gl15_pentagon` checks that
+            // native generation still produces exactly this diagram.
+            "import graphs ./benchmarks/performance/gg-hhh-gl15.dot --process-spec 'g g > h h h / u d c s b QED==3 [{1}]' -p gg_hhh -i 1L",
+            "generate",
         ],
     )?;
 
@@ -567,7 +565,7 @@ disable_threshold_subtraction = true
     ] {
         set_default_incoming_helicities(&mut cli, helicities)?;
         cli.run_command(&format!(
-            "generate xs e+ e- > t t~ h | e+ e- g t t~ h ghG ghG~ a QCD^2==0 QED^2==6 [{{{{2}}}} QCD=0] --numerator-grouping group_identical_graphs_up_to_scalar_rescaling --symmetrize-left-right-states true -p {process} -i LO"
+            "generate xs e+ e- > t t~ h | e+ e- g t t~ h ghG ghG~ a QCD^2==0 QED^2==6 [{{{{2}}}} QCD=0] --numerator-grouping group_identical_graphs_up_to_scalar_rescaling --symmetrize-left-right-states true -p {process} -i LO --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0"
         ))?;
         cli.run_command("generate")?;
     }
@@ -627,7 +625,7 @@ disable_threshold_subtraction = true
     ] {
         set_default_incoming_helicities(&mut cli, helicities)?;
         cli.run_command(&format!(
-            "generate xs a a > t t~ | a t t~ g ghG ghG~ QED^2==4 [{{{{1}}}} QCD=0] --numerator-grouping group_identical_graphs_up_to_scalar_rescaling --symmetrize-left-right-states true -p {process} -i LO"
+            "generate xs a a > t t~ | a t t~ g ghG ghG~ QED^2==4 [{{{{1}}}} QCD=0] --numerator-grouping group_identical_graphs_up_to_scalar_rescaling --symmetrize-left-right-states true -p {process} -i LO --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0"
         ))?;
         cli.run_command("generate")?;
     }

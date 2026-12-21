@@ -1,3 +1,14 @@
+use linnet::half_edge::remap::{HedgeRemap, NodeRemap};
+use linnet::half_edge::EdgeAccessors;
+use linnet::half_edge::HedgeGraph;
+
+use pyo3::{Borrowed, FromPyObject, IntoPyObject, PyErr, PyRefMut};
+mod algorithms;
+mod generate;
+mod keys;
+pub use generate::{CancelCheck, GenerationCallbacks, PyBridges, PyClasses, PyPlanReport};
+
+pub(crate) const SETTLED: &str = "Python graphs keep no pending identifications";
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -10,22 +21,33 @@ use linnet::half_edge::NodeIndex;
 use linnet::permutation::Permutation;
 use pyo3::class::gc::{PyTraverseError, PyVisit};
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyReferenceError, PyTypeError, PyValueError};
-use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyDict, PyTuple, PyType};
-
-use crate::dot::{self, PyDotCodec, PyEdgeValue, PyGlobalData, PyNodeValue};
-use crate::drawing::{
-    copy_drawing, drawing_dict, PyEdgeDrawing, PyHalfEdgeDrawing, PyNodeDrawing, EDGE_FIELDS,
-    HEDGE_FIELDS, NODE_FIELDS,
+use pyo3::types::{
+    PyAny, PyAnyMethods, PyDict, PyModule, PyModuleMethods, PyTuple, PyTupleMethods, PyType,
 };
-use crate::native_graph::{PyHedgeGraph, PyNodeStore};
+use pyo3::{pyclass, pyfunction, pymethods, wrap_pyfunction, Bound, Py, PyRef, PyResult, Python};
+
+use crate::dot;
+use crate::dot::{PyDotCodec, PyEdgeValue, PyGlobalData, PyNodeValue};
+use crate::drawing::{
+    copy_drawing, drawing_dict, DrawingGuard, PyEdgeDrawing, PyHalfEdgeDrawing, PyNodeDrawing,
+    EDGE_FIELDS, HEDGE_FIELDS, NODE_FIELDS,
+};
+use crate::native_graph::PyHedgeGraph;
 use crate::topology::{PyCutPartition, PyCycle, PyDirectionBasis, PySubgraph, PyTraversalTree};
+
+use crate::{render, PyDiagramView};
 
 static SPEC_ID: AtomicU64 = AtomicU64::new(0);
 
 /// The directed role of a half-edge within its edge.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass_enum)]
-#[pyclass(from_py_object, eq, eq_int, name = "Flow")]
+#[pyclass(
+    module = "symbolica.community.graph",
+    from_py_object,
+    eq,
+    eq_int,
+    name = "Flow"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PyFlow {
     Source,
@@ -52,7 +74,13 @@ impl From<Flow> for PyFlow {
 
 /// How an edge's declared endpoints determine its logical direction.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass_enum)]
-#[pyclass(from_py_object, eq, eq_int, name = "Orientation")]
+#[pyclass(
+    module = "symbolica.community.graph",
+    from_py_object,
+    eq,
+    eq_int,
+    name = "Orientation"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PyOrientation {
     #[default]
@@ -83,7 +111,7 @@ impl From<Orientation> for PyOrientation {
 
 /// A reusable declarative node description accepted by `build()` and `Graph.add_node()`.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
-#[pyclass(unsendable, name = "NodeSpec")]
+#[pyclass(module = "symbolica.community.graph", unsendable, name = "NodeSpec")]
 pub struct PyNodeSpec {
     token: u64,
     name: Option<String>,
@@ -177,7 +205,11 @@ impl EndpointRole {
 
 /// A declarative edge endpoint produced by `source()` or `sink()`.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
-#[pyclass(unsendable, name = "HalfEdgeSpec")]
+#[pyclass(
+    module = "symbolica.community.graph",
+    unsendable,
+    name = "HalfEdgeSpec"
+)]
 pub struct PyHalfEdgeSpec {
     node: Option<Py<PyAny>>,
     role: EndpointRole,
@@ -232,7 +264,7 @@ impl PyHalfEdgeSpec {
 
 /// A reusable declarative edge description accepted by `build()` and `Graph.add_edge()`.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
-#[pyclass(unsendable, name = "EdgeSpec")]
+#[pyclass(module = "symbolica.community.graph", unsendable, name = "EdgeSpec")]
 pub struct PyEdgeSpec {
     name: Option<String>,
     first: Option<Py<PyHalfEdgeSpec>>,
@@ -297,13 +329,16 @@ impl PyEdgeSpec {
 /// Describe a node while preserving its arbitrary Python data by identity.
 #[cfg_attr(
     feature = "python-stubs",
-    pyo3_stub_gen::derive::gen_stub_pyfunction(python = r#"
+    pyo3_stub_gen::derive::gen_stub_pyfunction(
+        module = "symbolica.community.graph",
+        python = r#"
     import typing
 
     def node(name: _OptionalString = None, *, data: typing.Any = None, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., shift: _DrawingPoint = ..., rank: _OptionalInteger = ..., minimum_size: _OptionalNumber = ..., maximum_size: _OptionalNumber = ..., style: _OptionalStyle = ..., label_style: _OptionalStyle = ..., extensions: _NativeDict = ...) -> NodeSpec:
         """Describe a node while preserving its arbitrary Python data by identity."""
         ...
-"#)
+"#
+    )
 )]
 #[pyfunction(signature = (name=None, *, data=None, **drawing))]
 pub fn node(
@@ -348,13 +383,16 @@ fn endpoint(
 /// Attach a source endpoint resolved by `build()` or `Graph.add_edge()`.
 #[cfg_attr(
     feature = "python-stubs",
-    pyo3_stub_gen::derive::gen_stub_pyfunction(python = r#"
+    pyo3_stub_gen::derive::gen_stub_pyfunction(
+        module = "symbolica.community.graph",
+        python = r#"
     import typing
 
     def source(node: _EndpointTarget, *, data: typing.Any = None, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeSpec:
         """Attach a source endpoint. Build resolves specs, names, indices, and live-node keys; incremental insertion resolves current graph references."""
         ...
-"#)
+"#
+    )
 )]
 #[pyfunction(signature = (node, *, data=None, **drawing))]
 pub fn source(
@@ -369,13 +407,16 @@ pub fn source(
 /// Attach a sink endpoint resolved by `build()` or `Graph.add_edge()`.
 #[cfg_attr(
     feature = "python-stubs",
-    pyo3_stub_gen::derive::gen_stub_pyfunction(python = r#"
+    pyo3_stub_gen::derive::gen_stub_pyfunction(
+        module = "symbolica.community.graph",
+        python = r#"
     import typing
 
     def sink(node: _EndpointTarget, *, data: typing.Any = None, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeSpec:
         """Attach a sink endpoint. Build resolves specs, names, indices, and live-node keys; incremental insertion resolves current graph references."""
         ...
-"#)
+"#
+    )
 )]
 #[pyfunction(signature = (node, *, data=None, **drawing))]
 pub fn sink(
@@ -390,13 +431,16 @@ pub fn sink(
 /// Describe an edge from one or two endpoint specs.
 #[cfg_attr(
     feature = "python-stubs",
-    pyo3_stub_gen::derive::gen_stub_pyfunction(python = r#"
+    pyo3_stub_gen::derive::gen_stub_pyfunction(
+        module = "symbolica.community.graph",
+        python = r#"
     import typing
 
     def edge(first: HalfEdgeSpec, name: _OptionalString = None, second: _OptionalHalfEdgeSpec = None, *, data: typing.Any = None, orientation: Orientation = Orientation.Default, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., label_position: _DrawingPoint = ..., label_offset: _OptionalNumber = ..., label_angle: _DrawingAngle = ..., bend: _DrawingAngle = ..., routing: _RoutingValue = ..., minimum_length: _OptionalInteger = ..., same_rank: _OptionalBoolean = ..., style: _OptionalStyleLayers = ..., label_style: _OptionalStyle = ..., decoration: _DrawingDecoration = ..., extensions: _NativeDict = ...) -> EdgeSpec:
         """Describe an edge from one or two endpoint specs."""
         ...
-"#)
+"#
+    )
 )]
 #[pyfunction(signature = (first, name=None, second=None, *, data=None, orientation=PyOrientation::Default, **drawing))]
 pub fn edge(
@@ -487,18 +531,55 @@ pub(crate) struct GraphState {
     pub(crate) codec: Option<Py<PyDotCodec>>,
     pub(crate) render_config: Py<PyAny>,
     pub(crate) revision: u64,
+    pub(crate) element_epoch: u64,
 }
 
 impl GraphState {
     pub(crate) fn copy_graph(&self, py: Python<'_>) -> PyResult<PyHedgeGraph> {
-        self.graph.copy(py)
+        self.graph.map_data_ref_result(
+            |_, _, node| node.copy(py),
+            |_, _, _, edge| edge.map_result(|edge| edge.copy(py)),
+            |(_, half_edge)| half_edge.copy(py),
+        )
     }
 
     pub(crate) fn copy(&self, py: Python<'_>) -> PyResult<Self> {
         let revision = self.revision;
         let mut state = self.derived(py, self.copy_graph(py)?)?;
         state.revision = revision;
+        state.element_epoch = self.element_epoch;
         Ok(state)
+    }
+
+    /// Move node `order[i]` to position `i`, keeping every payload with its element.
+    pub(crate) fn reorder_nodes(&mut self, order: Vec<usize>) -> PyResult<()> {
+        let order = checked_order(order, self.graph.node_bound(), "node")?;
+        (self.graph)
+            .permute_nodes(&NodeRemap::from_permutation(&Permutation::from_inv(order)))
+            .expect(SETTLED);
+        Ok(())
+    }
+
+    /// Move edge `order[i]` to position `i`, and its half-edges along, source first.
+    pub(crate) fn reorder_edges(&mut self, order: Vec<usize>) -> PyResult<()> {
+        let order = checked_order(order, self.graph.n_edges(), "edge")?;
+        let hedge_order = order
+            .iter()
+            .flat_map(|index| match self.graph[&EdgeIndex(*index)].1 {
+                HedgePair::Paired { source, sink } | HedgePair::Split { source, sink, .. } => {
+                    [Some(source.0), Some(sink.0)]
+                }
+                HedgePair::Unpaired { hedge, .. } => [Some(hedge.0), None],
+            })
+            .flatten()
+            .collect();
+        (self.graph)
+            .permute_hedges(&HedgeRemap::from_permutation(&Permutation::from_inv(
+                hedge_order,
+            )))
+            .expect(SETTLED);
+        <PyHedgeGraph as Swap<EdgeIndex>>::permute(&mut self.graph, &Permutation::from_inv(order));
+        Ok(())
     }
 
     pub(crate) fn derived(&self, py: Python<'_>, graph: PyHedgeGraph) -> PyResult<Self> {
@@ -509,18 +590,67 @@ impl GraphState {
             codec: self.codec.as_ref().map(|codec| codec.clone_ref(py)),
             render_config: crate::typst::render_config_copy(py, &self.render_config)?,
             revision: 0,
+            element_epoch: 0,
         })
     }
 }
 
 /// An owned topology with arbitrary element data and typed rendering configuration.
+///
+/// Examples
+/// --------
+/// ```python
+/// from symbolica.community import graph as linnet
+/// graph = linnet.build(linnet.node("source"), linnet.node("sink"))
+/// ```
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
-#[pyclass(unsendable, name = "Graph")]
+#[pyclass(module = "symbolica.community.graph", unsendable, name = "Graph")]
 pub struct PyGraph {
     pub(crate) state: RefCell<Option<GraphState>>,
 }
 
 impl PyGraph {
+    pub fn from_hedge_graph<E, V, H>(
+        py: Python<'_>,
+        graph: &HedgeGraph<E, V, H>,
+        mut node: impl FnMut(&V) -> PyResult<Py<PyAny>>,
+        mut edge: impl FnMut(&E) -> PyResult<Py<PyAny>>,
+        mut hedge: impl FnMut(&H) -> PyResult<Py<PyAny>>,
+    ) -> PyResult<Self> {
+        let graph = graph.map_data_ref_result(
+            |_, _, data| {
+                Ok::<_, PyErr>(NodeRecord {
+                    name: None,
+                    data: node(data)?,
+                    drawing: drawing_dict(py, NODE_FIELDS, None)?,
+                })
+            },
+            |_, _, _, data| {
+                data.map_result(|data| {
+                    Ok(EdgeRecord {
+                        name: None,
+                        data: edge(data)?,
+                        drawing: drawing_dict(py, EDGE_FIELDS, None)?,
+                    })
+                })
+            },
+            |(_, data)| {
+                Ok(HalfEdgeRecord {
+                    data: hedge(data)?,
+                    drawing: drawing_dict(py, HEDGE_FIELDS, None)?,
+                })
+            },
+        )?;
+        Ok(Self::from_state(GraphState {
+            graph,
+            name: None,
+            global_data: PyGlobalData::default(),
+            codec: None,
+            render_config: crate::typst::default_render_config(py)?,
+            revision: 0,
+            element_epoch: 0,
+        }))
+    }
     pub(crate) fn from_state(state: GraphState) -> Self {
         Self {
             state: RefCell::new(Some(state)),
@@ -548,13 +678,28 @@ impl PyGraph {
             .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))
     }
 
+    pub(crate) fn element_epoch(&self) -> PyResult<u64> {
+        self.state
+            .borrow()
+            .as_ref()
+            .map(|state| state.element_epoch)
+            .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))
+    }
+    pub(crate) fn check_element_epoch(&self, epoch: u64) -> PyResult<()> {
+        if self.element_epoch()? != epoch {
+            return Err(PyReferenceError::new_err(
+                "this graph element view is stale after a topology transformation",
+            ));
+        }
+        Ok(())
+    }
     pub(crate) fn resolve_node(&self, key: &Bound<'_, PyAny>) -> PyResult<usize> {
         let state = self.state.borrow();
         let state = state
             .as_ref()
             .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?;
         if let Ok(index) = key.extract::<usize>() {
-            return (index < state.graph.n_nodes())
+            return (index < state.graph.n_live())
                 .then_some(index)
                 .ok_or_else(|| PyIndexError::new_err("node index out of range"));
         }
@@ -598,9 +743,9 @@ impl PyGraph {
         owner: &Py<PyGraph>,
         key: &Bound<'_, PyAny>,
     ) -> PyResult<usize> {
-        let revision = self.revision()?;
+        let epoch = self.element_epoch()?;
         if let Ok(view) = key.extract::<PyRef<'_, PyHalfEdge>>() {
-            return view.index_for_graph(py, owner, revision);
+            return view.index_for_graph(py, owner, epoch);
         }
         let index = key
             .extract::<usize>()
@@ -618,6 +763,21 @@ impl PyGraph {
     }
 }
 
+struct GraphDrawingGuard {
+    graph: Py<PyGraph>,
+    epoch: u64,
+}
+
+impl DrawingGuard for GraphDrawingGuard {
+    fn check(&self, py: Python<'_>) -> PyResult<()> {
+        self.graph.borrow(py).check_element_epoch(self.epoch)
+    }
+
+    fn traverse(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.graph)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ViewIndex {
     Node(usize),
@@ -629,19 +789,19 @@ macro_rules! graph_view {
     ($doc:literal, $rust:ident, $python:literal, $index_variant:ident) => {
         #[doc = $doc]
         #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
-        #[pyclass(unsendable, name = $python)]
+        #[pyclass(module = "symbolica.community.graph", unsendable, name = $python)]
         pub struct $rust {
             graph: Option<Py<PyGraph>>,
             index: usize,
-            revision: u64,
+            epoch: u64,
         }
 
         impl $rust {
-            pub(crate) fn new(graph: Py<PyGraph>, index: usize, revision: u64) -> Self {
+            pub(crate) fn new(graph: Py<PyGraph>, index: usize, epoch: u64) -> Self {
                 Self {
                     graph: Some(graph),
                     index,
-                    revision,
+                    epoch,
                 }
             }
 
@@ -650,7 +810,7 @@ macro_rules! graph_view {
                     .graph
                     .as_ref()
                     .ok_or_else(|| PyReferenceError::new_err("graph view has been cleared"))?;
-                graph.borrow(py).check_revision(self.revision)?;
+                graph.borrow(py).check_element_epoch(self.epoch)?;
                 Ok(graph.bind(py))
             }
 
@@ -686,12 +846,12 @@ impl PyNode {
         &self,
         py: Python<'_>,
         graph: &Py<PyGraph>,
-        revision: u64,
+        epoch: u64,
     ) -> PyResult<usize> {
         let owner = self.owner(py)?;
-        if self.revision != revision || !owner.is(graph.bind(py)) {
+        if self.epoch != epoch || !owner.is(graph.bind(py)) {
             return Err(PyValueError::new_err(
-                "node endpoint belongs to a different graph revision",
+                "node endpoint belongs to a different graph epoch",
             ));
         }
         Ok(self.index)
@@ -703,12 +863,12 @@ impl PyHalfEdge {
         &self,
         py: Python<'_>,
         graph: &Py<PyGraph>,
-        revision: u64,
+        epoch: u64,
     ) -> PyResult<usize> {
         let owner = self.owner(py)?;
-        if self.revision != revision || !owner.is(graph.bind(py)) {
+        if self.epoch != epoch || !owner.is(graph.bind(py)) {
             return Err(PyValueError::new_err(
-                "half-edge belongs to a different graph revision",
+                "half-edge belongs to a different graph epoch",
             ));
         }
         Ok(self.index)
@@ -720,12 +880,12 @@ impl PyEdge {
         &self,
         py: Python<'_>,
         graph: &Py<PyGraph>,
-        revision: u64,
+        epoch: u64,
     ) -> PyResult<usize> {
         let owner = self.owner(py)?;
-        if self.revision != revision || !owner.is(graph.bind(py)) {
+        if self.epoch != epoch || !owner.is(graph.bind(py)) {
             return Err(PyValueError::new_err(
-                "edge belongs to a different graph revision",
+                "edge belongs to a different graph epoch",
             ));
         }
         Ok(self.index)
@@ -766,7 +926,7 @@ impl PyEdge {
             .map(|index| {
                 Py::new(
                     py,
-                    PyHalfEdge::new(graph_obj.clone_ref(py), index.0, self.revision),
+                    PyHalfEdge::new(graph_obj.clone_ref(py), index.0, self.epoch),
                 )
             })
             .transpose()
@@ -823,8 +983,10 @@ impl PyNode {
         Ok(PyNodeDrawing::live(
             py,
             &state.as_ref().expect("checked").graph[NodeIndex(self.index)].drawing,
-            graph_obj.clone_ref(py),
-            self.revision,
+            Box::new(GraphDrawingGuard {
+                graph: graph_obj.clone_ref(py),
+                epoch: self.epoch,
+            }),
         ))
     }
 
@@ -840,7 +1002,7 @@ impl PyNode {
             .map(|hedge| {
                 Py::new(
                     py,
-                    PyHalfEdge::new(graph_obj.clone_ref(py), hedge.0, self.revision),
+                    PyHalfEdge::new(graph_obj.clone_ref(py), hedge.0, self.epoch),
                 )
             })
             .collect()
@@ -914,8 +1076,10 @@ impl PyEdge {
         Ok(PyEdgeDrawing::live(
             py,
             &state.as_ref().expect("checked").graph[EdgeIndex(self.index)].drawing,
-            graph_obj.clone_ref(py),
-            self.revision,
+            Box::new(GraphDrawingGuard {
+                graph: graph_obj.clone_ref(py),
+                epoch: self.epoch,
+            }),
         ))
     }
 
@@ -1007,8 +1171,10 @@ impl PyHalfEdge {
         Ok(PyHalfEdgeDrawing::live(
             py,
             &state.as_ref().expect("checked").graph[Hedge(self.index)].drawing,
-            graph_obj.clone_ref(py),
-            self.revision,
+            Box::new(GraphDrawingGuard {
+                graph: graph_obj.clone_ref(py),
+                epoch: self.epoch,
+            }),
         ))
     }
 
@@ -1022,10 +1188,7 @@ impl PyHalfEdge {
             .expect("checked")
             .graph
             .node_id(Hedge(self.index));
-        Py::new(
-            py,
-            PyNode::new(graph_obj.clone_ref(py), node.0, self.revision),
-        )
+        Py::new(py, PyNode::new(graph_obj.clone_ref(py), node.0, self.epoch))
     }
 
     #[getter]
@@ -1034,10 +1197,7 @@ impl PyHalfEdge {
         let graph = graph_obj.borrow(py);
         let state = graph.state.borrow();
         let edge = state.as_ref().expect("checked").graph[&Hedge(self.index)];
-        Py::new(
-            py,
-            PyEdge::new(graph_obj.clone_ref(py), edge.0, self.revision),
-        )
+        Py::new(py, PyEdge::new(graph_obj.clone_ref(py), edge.0, self.epoch))
     }
 
     #[getter]
@@ -1052,7 +1212,7 @@ impl PyHalfEdge {
             .map(|pair| {
                 Py::new(
                     py,
-                    PyHalfEdge::new(graph_obj.clone_ref(py), pair.0, self.revision),
+                    PyHalfEdge::new(graph_obj.clone_ref(py), pair.0, self.epoch),
                 )
             })
             .transpose()
@@ -1093,18 +1253,18 @@ fn checked_order(order: Vec<usize>, len: usize, kind: &str) -> PyResult<Vec<usiz
 fn view_for(
     py: Python<'_>,
     graph: &Py<PyGraph>,
-    revision: u64,
+    epoch: u64,
     index: ViewIndex,
 ) -> PyResult<Py<PyAny>> {
     Ok(match index {
         ViewIndex::Node(index) => {
-            Py::new(py, PyNode::new(graph.clone_ref(py), index, revision))?.into_any()
+            Py::new(py, PyNode::new(graph.clone_ref(py), index, epoch))?.into_any()
         }
         ViewIndex::Edge(index) => {
-            Py::new(py, PyEdge::new(graph.clone_ref(py), index, revision))?.into_any()
+            Py::new(py, PyEdge::new(graph.clone_ref(py), index, epoch))?.into_any()
         }
         ViewIndex::Hedge(index) => {
-            Py::new(py, PyHalfEdge::new(graph.clone_ref(py), index, revision))?.into_any()
+            Py::new(py, PyHalfEdge::new(graph.clone_ref(py), index, epoch))?.into_any()
         }
     })
 }
@@ -1114,19 +1274,18 @@ fn view_for(
 #[pymethods]
 impl PyGraph {
     #[new]
-    #[pyo3(signature = (*, name=None, global_data=None, codec=None, render_config=None, node_store=PyNodeStore::Vec))]
+    #[pyo3(signature = (*, name=None, global_data=None, codec=None, render_config=None))]
     fn new(
         py: Python<'_>,
         name: Option<String>,
         global_data: Option<PyGlobalData>,
         codec: Option<Py<PyDotCodec>>,
-        #[gen_stub(override_type(type_repr = "RenderConfig | None"))] render_config: Option<
+        #[gen_stub(override_type(type_repr = "RenderSettings | None"))] render_config: Option<
             Py<PyAny>,
         >,
-        node_store: PyNodeStore,
     ) -> PyResult<Self> {
         Ok(Self::from_state(GraphState {
-            graph: PyHedgeGraph::empty(node_store),
+            graph: HedgeGraphBuilder::new().build(),
             name,
             global_data: global_data.unwrap_or_default(),
             codec,
@@ -1138,6 +1297,7 @@ impl PyGraph {
                 None => crate::typst::default_render_config(py)?,
             },
             revision: 0,
+            element_epoch: 0,
         }))
     }
 
@@ -1174,7 +1334,7 @@ impl PyGraph {
     }
 
     #[getter]
-    #[gen_stub(override_return_type(type_repr = "RenderConfig"))]
+    #[gen_stub(override_return_type(type_repr = "RenderSettings"))]
     fn render_config(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         Ok(self
             .state
@@ -1188,7 +1348,7 @@ impl PyGraph {
     #[setter]
     fn set_render_config(
         slf: &Bound<'_, Self>,
-        #[gen_stub(override_type(type_repr = "RenderConfig"))] value: Py<PyAny>,
+        #[gen_stub(override_type(type_repr = "RenderSettings"))] value: Py<PyAny>,
     ) -> PyResult<()> {
         let py = slf.py();
         crate::typst::validate_render_config(py, &value)?;
@@ -1208,7 +1368,7 @@ impl PyGraph {
             .as_ref()
             .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?
             .graph
-            .n_nodes())
+            .n_live())
     }
 
     #[getter]
@@ -1238,32 +1398,6 @@ impl PyGraph {
             .n_hedges())
     }
 
-    /// Return the node-storage strategy used by this graph.
-    #[getter]
-    fn node_store(&self) -> PyResult<PyNodeStore> {
-        Ok(self
-            .state
-            .borrow()
-            .as_ref()
-            .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?
-            .graph
-            .node_store())
-    }
-
-    /// Copy this graph into another node-storage strategy.
-    #[pyo3(signature = (node_store))]
-    fn to_node_store(&self, py: Python<'_>, node_store: PyNodeStore) -> PyResult<Self> {
-        let state = self.state.borrow();
-        let state = state
-            .as_ref()
-            .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?;
-        let graph = state
-            .copy_graph(py)?
-            .into_node_store(node_store)
-            .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        Ok(Self::from_state(state.derived(py, graph)?))
-    }
-
     #[pyo3(signature = (key))]
     fn node(
         slf: Py<PyGraph>,
@@ -1272,8 +1406,8 @@ impl PyGraph {
         py: Python<'_>,
     ) -> PyResult<Py<PyNode>> {
         let index = slf.borrow(py).resolve_node(key)?;
-        let revision = slf.borrow(py).revision()?;
-        Py::new(py, PyNode::new(slf.clone_ref(py), index, revision))
+        let epoch = slf.borrow(py).element_epoch()?;
+        Py::new(py, PyNode::new(slf.clone_ref(py), index, epoch))
     }
 
     #[pyo3(signature = (key))]
@@ -1284,14 +1418,14 @@ impl PyGraph {
         py: Python<'_>,
     ) -> PyResult<Py<PyEdge>> {
         let index = slf.borrow(py).resolve_edge(key)?;
-        let revision = slf.borrow(py).revision()?;
-        Py::new(py, PyEdge::new(slf.clone_ref(py), index, revision))
+        let epoch = slf.borrow(py).element_epoch()?;
+        Py::new(py, PyEdge::new(slf.clone_ref(py), index, epoch))
     }
 
     #[pyo3(signature = (index))]
     fn half_edge(slf: Py<PyGraph>, index: usize, py: Python<'_>) -> PyResult<Py<PyHalfEdge>> {
         let graph = slf.borrow(py);
-        let revision = graph.revision()?;
+        let epoch = graph.element_epoch()?;
         let len = graph
             .state
             .borrow()
@@ -1303,30 +1437,30 @@ impl PyGraph {
             return Err(PyIndexError::new_err("half-edge index out of range"));
         }
         drop(graph);
-        Py::new(py, PyHalfEdge::new(slf.clone_ref(py), index, revision))
+        Py::new(py, PyHalfEdge::new(slf.clone_ref(py), index, epoch))
     }
 
     #[pyo3(signature = ())]
     fn nodes(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<Vec<Py<PyNode>>> {
         let graph = slf.borrow(py);
-        let revision = graph.revision()?;
+        let epoch = graph.element_epoch()?;
         let len = graph
             .state
             .borrow()
             .as_ref()
             .expect("checked")
             .graph
-            .n_nodes();
+            .n_live();
         drop(graph);
         (0..len)
-            .map(|index| Py::new(py, PyNode::new(slf.clone_ref(py), index, revision)))
+            .map(|index| Py::new(py, PyNode::new(slf.clone_ref(py), index, epoch)))
             .collect()
     }
 
     #[pyo3(signature = ())]
     fn edges(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<Vec<Py<PyEdge>>> {
         let graph = slf.borrow(py);
-        let revision = graph.revision()?;
+        let epoch = graph.element_epoch()?;
         let len = graph
             .state
             .borrow()
@@ -1336,14 +1470,14 @@ impl PyGraph {
             .n_edges();
         drop(graph);
         (0..len)
-            .map(|index| Py::new(py, PyEdge::new(slf.clone_ref(py), index, revision)))
+            .map(|index| Py::new(py, PyEdge::new(slf.clone_ref(py), index, epoch)))
             .collect()
     }
 
     #[pyo3(signature = ())]
     fn half_edges(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<Vec<Py<PyHalfEdge>>> {
         let graph = slf.borrow(py);
-        let revision = graph.revision()?;
+        let epoch = graph.element_epoch()?;
         let len = graph
             .state
             .borrow()
@@ -1353,7 +1487,7 @@ impl PyGraph {
             .n_hedges();
         drop(graph);
         (0..len)
-            .map(|index| Py::new(py, PyHalfEdge::new(slf.clone_ref(py), index, revision)))
+            .map(|index| Py::new(py, PyHalfEdge::new(slf.clone_ref(py), index, epoch)))
             .collect()
     }
 
@@ -1362,9 +1496,9 @@ impl PyGraph {
         let state = state
             .as_mut()
             .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?;
-        let order = checked_order(order, state.graph.n_nodes(), "node")?;
-        <PyHedgeGraph as Swap<NodeIndex>>::permute(&mut state.graph, &Permutation::from_inv(order));
+        state.reorder_nodes(order)?;
         state.revision += 1;
+        state.element_epoch += 1;
         Ok(())
     }
 
@@ -1373,22 +1507,25 @@ impl PyGraph {
         let state = state
             .as_mut()
             .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?;
-        let order = checked_order(order, state.graph.n_edges(), "edge")?;
-        let hedge_order = order
-            .iter()
-            .flat_map(|index| match state.graph[&EdgeIndex(*index)].1 {
-                HedgePair::Paired { source, sink } | HedgePair::Split { source, sink, .. } => {
-                    [Some(source.0), Some(sink.0)]
-                }
-                HedgePair::Unpaired { hedge, .. } => [Some(hedge.0), None],
-            })
-            .flatten()
-            .collect();
-        <PyHedgeGraph as Swap<Hedge>>::permute(
-            &mut state.graph,
-            &Permutation::from_inv(hedge_order),
-        );
-        <PyHedgeGraph as Swap<EdgeIndex>>::permute(&mut state.graph, &Permutation::from_inv(order));
+        state.reorder_edges(order)?;
+        state.revision += 1;
+        state.element_epoch += 1;
+        Ok(())
+    }
+
+    /// Change an edge's direction, preserving element identities and invalidating topology views.
+    fn set_orientation(
+        &self,
+        #[gen_stub(override_type(type_repr="builtins.int | builtins.str", imports=("builtins")))]
+        key: &Bound<'_, PyAny>,
+        orientation: PyOrientation,
+    ) -> PyResult<()> {
+        let index = self.resolve_edge(key)?;
+        let mut state = self.state.borrow_mut();
+        let state = state.as_mut().expect("checked");
+        state
+            .graph
+            .set_orientation(EdgeIndex(index), orientation.into());
         state.revision += 1;
         Ok(())
     }
@@ -1428,19 +1565,19 @@ impl PyGraph {
         #[gen_stub(override_type(type_repr="typing.Callable[[HalfEdge], typing.Any] | None", imports=("typing")))]
         sink: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
-        let (revision, mut mapped) = {
+        let (revision, epoch, mut mapped) = {
             let graph = slf.borrow(py);
             let state_ref = graph.state.borrow();
             let state = state_ref
                 .as_ref()
                 .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?;
-            (state.revision, state.copy(py)?)
+            (state.revision, state.element_epoch, state.copy(py)?)
         };
 
-        for index in 0..mapped.graph.n_nodes() {
+        for index in 0..mapped.graph.n_live() {
             if let Some(callback) = &node {
                 mapped.graph[NodeIndex(index)].data =
-                    callback.call1(py, (view_for(py, &slf, revision, ViewIndex::Node(index))?,))?;
+                    callback.call1(py, (view_for(py, &slf, epoch, ViewIndex::Node(index))?,))?;
             }
         }
         let source_callback = source.as_ref();
@@ -1448,7 +1585,7 @@ impl PyGraph {
         for index in 0..mapped.graph.n_edges() {
             if let Some(callback) = &edge {
                 mapped.graph[EdgeIndex(index)].data =
-                    callback.call1(py, (view_for(py, &slf, revision, ViewIndex::Edge(index))?,))?;
+                    callback.call1(py, (view_for(py, &slf, epoch, ViewIndex::Edge(index))?,))?;
             }
             let pair = mapped.graph[&EdgeIndex(index)].1;
             for (hedge, callback) in match pair {
@@ -1461,56 +1598,52 @@ impl PyGraph {
                 },
             } {
                 if let (Some(hedge), Some(callback)) = (hedge, callback) {
-                    mapped.graph[hedge].data = callback.call1(
-                        py,
-                        (view_for(py, &slf, revision, ViewIndex::Hedge(hedge.0))?,),
-                    )?;
+                    mapped.graph[hedge].data = callback
+                        .call1(py, (view_for(py, &slf, epoch, ViewIndex::Hedge(hedge.0))?,))?;
                 }
             }
         }
         slf.borrow(py).check_revision(revision)?;
         mapped.revision = 0;
+        mapped.element_epoch = 0;
         Ok(Self::from_state(mapped))
     }
 
     #[classmethod]
-    #[pyo3(signature = (source, codec, *, node_store=PyNodeStore::Vec))]
+    #[pyo3(signature = (source, codec, *))]
     fn from_dot(
         _cls: &Bound<'_, PyType>,
         py: Python<'_>,
         source: &str,
         codec: Py<PyDotCodec>,
-        node_store: PyNodeStore,
     ) -> PyResult<Self> {
-        dot::decode_dot(py, source, codec, node_store)
+        dot::decode_dot(py, source, codec)
     }
 
     #[classmethod]
-    #[pyo3(signature = (source, codec, *, node_store=PyNodeStore::Vec))]
+    #[pyo3(signature = (source, codec, *))]
     fn from_dot_set(
         _cls: &Bound<'_, PyType>,
         py: Python<'_>,
         source: &str,
         codec: Py<PyDotCodec>,
-        node_store: PyNodeStore,
     ) -> PyResult<Vec<Self>> {
-        dot::decode_dot_set(py, source, codec, node_store)
+        dot::decode_dot_set(py, source, codec)
     }
 
     #[classmethod]
-    #[pyo3(signature = (path, codec, *, node_store=PyNodeStore::Vec))]
+    #[pyo3(signature = (path, codec, *))]
     fn from_dot_file(
         _cls: &Bound<'_, PyType>,
         py: Python<'_>,
         #[gen_stub(override_type(type_repr="builtins.str | os.PathLike[builtins.str]", imports=("builtins", "os")))]
         path: PathBuf,
         codec: Py<PyDotCodec>,
-        node_store: PyNodeStore,
     ) -> PyResult<Self> {
         let source = std::fs::read_to_string(&path).map_err(|error| {
             PyValueError::new_err(format!("failed to read {}: {error}", path.display()))
         })?;
-        dot::decode_dot(py, &source, codec, node_store)
+        dot::decode_dot(py, &source, codec)
     }
 
     #[pyo3(signature = (codec=None))]
@@ -1518,45 +1651,45 @@ impl PyGraph {
         dot::encode_graph(py, self, codec)
     }
 
-    /// Stage one render so its exact Typst source and compiled output stay correlated.
+    /// Snapshot a drawing, using native SVG geometry for ordinary graph settings.
     #[pyo3(signature = (*, config=None))]
-    fn prepare_render(
-        slf: Py<PyGraph>,
-        py: Python<'_>,
-        #[gen_stub(override_type(type_repr = "RenderConfig | None"))] config: Option<
-            &Bound<'_, PyAny>,
-        >,
-    ) -> PyResult<crate::render::PreparedRender> {
-        crate::render::prepare_graph(py, &slf, config)
-    }
-
-    #[pyo3(signature = (output, *, config=None))]
     fn render(
         slf: Py<PyGraph>,
         py: Python<'_>,
-        #[gen_stub(override_type(type_repr="builtins.str | os.PathLike[builtins.str]", imports=("builtins", "os")))]
-        output: PathBuf,
-        #[gen_stub(override_type(type_repr = "RenderConfig | None"))] config: Option<
+        #[gen_stub(override_type(type_repr = "RenderSettings | None"))] config: Option<
             &Bound<'_, PyAny>,
         >,
-    ) -> PyResult<PathBuf> {
-        crate::render::render_graph(py, &slf, output, config)
+    ) -> PyResult<PyDiagramView> {
+        render::render_graph(py, &slf, config, None)
     }
 
-    #[pyo3(signature = (*, config=None))]
+    #[pyo3(signature = (*, config=None, browser=None))]
     fn to_svg(
         slf: Py<PyGraph>,
         py: Python<'_>,
-        #[gen_stub(override_type(type_repr = "RenderConfig | None"))] config: Option<
+        #[gen_stub(override_type(type_repr = "RenderSettings | None"))] config: Option<
             &Bound<'_, PyAny>,
         >,
+        browser: Option<&str>,
     ) -> PyResult<String> {
-        crate::render::graph_to_svg(py, &slf, config)
+        render::render_graph(py, &slf, config, None)?
+            .snapshot(py, browser)?
+            .to_svg()
     }
 
     #[pyo3(signature = ())]
-    fn _repr_svg_(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<String> {
-        crate::render::graph_to_svg(py, &slf, None)
+    fn _mime_(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        render::render_graph(py, &slf, None, None)?._mime_(py)
+    }
+
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        slf: Py<PyGraph>,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        render::render_graph(py, &slf, None, None)?._repr_mimebundle_(py, include, exclude)
     }
 
     #[pyo3(name = "full_subgraph", signature = ())]
@@ -1748,7 +1881,7 @@ impl PyGraph {
     fn py_depth_first_traverse(
         slf: Py<PyGraph>,
         py: Python<'_>,
-        #[gen_stub(override_type(type_repr="builtins.int | builtins.str", imports=("builtins")))]
+        #[gen_stub(override_type(type_repr="Node | builtins.int | builtins.str", imports=("builtins")))]
         root: &Bound<'_, PyAny>,
         subgraph: Option<&PySubgraph>,
         include: Option<usize>,
@@ -1763,7 +1896,7 @@ impl PyGraph {
     fn py_breadth_first_traverse(
         slf: Py<PyGraph>,
         py: Python<'_>,
-        #[gen_stub(override_type(type_repr="builtins.int | builtins.str", imports=("builtins")))]
+        #[gen_stub(override_type(type_repr="Node | builtins.int | builtins.str", imports=("builtins")))]
         root: &Bound<'_, PyAny>,
         subgraph: Option<&PySubgraph>,
         include: Option<usize>,
@@ -1859,6 +1992,10 @@ impl PyGraph {
     }
 
     /// Enumerate all native separating partitions between two disjoint, non-empty node groups.
+    ///
+    /// Returns an empty list if no terminal-rooted partition exists (for example, when the graph
+    /// contains live isolated nodes or components disconnected from both terminal groups).
+    /// Disconnected terminal-rooted components yield a partition with an empty boundary.
     #[pyo3(name = "all_cuts", signature = (source, target))]
     fn py_all_cuts(
         slf: Py<PyGraph>,
@@ -2003,11 +2140,10 @@ impl PyGraph {
             .as_ref()
             .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?;
         Ok(format!(
-            "Graph(nodes={}, edges={}, half_edges={}, node_store={:?})",
-            state.graph.n_nodes(),
+            "Graph(nodes={}, edges={}, half_edges={})",
+            state.graph.n_live(),
             state.graph.n_edges(),
             state.graph.n_hedges(),
-            state.graph.node_store(),
         ))
     }
 
@@ -2115,7 +2251,7 @@ fn endpoint_record_for_graph(
     py: Python<'_>,
     endpoint: &Py<PyHalfEdgeSpec>,
     graph: &Py<PyGraph>,
-    revision: u64,
+    epoch: u64,
 ) -> PyResult<(EndpointRole, HedgeData<HalfEdgeRecord>)> {
     let endpoint = endpoint.borrow(py);
     let target = endpoint
@@ -2124,7 +2260,7 @@ fn endpoint_record_for_graph(
         .ok_or_else(|| PyReferenceError::new_err("half-edge specification has been cleared"))?
         .bind(py);
     let node = if let Ok(view) = target.extract::<PyRef<'_, PyNode>>() {
-        view.index_for_graph(py, graph, revision)?
+        view.index_for_graph(py, graph, epoch)?
     } else if let Ok(spec) = target.extract::<PyRef<'_, PyNodeSpec>>() {
         let name = spec.name.as_deref().ok_or_else(|| {
             PyTypeError::new_err(
@@ -2190,7 +2326,7 @@ impl PyEdgeSpec {
         &self,
         py: Python<'_>,
         graph: &Py<PyGraph>,
-        revision: u64,
+        epoch: u64,
     ) -> PyResult<IncrementalEdgeRecords> {
         let first = endpoint_record_for_graph(
             py,
@@ -2198,12 +2334,12 @@ impl PyEdgeSpec {
                 .as_ref()
                 .ok_or_else(|| PyReferenceError::new_err("edge specification has been cleared"))?,
             graph,
-            revision,
+            epoch,
         )?;
         let second = self
             .second
             .as_ref()
-            .map(|endpoint| endpoint_record_for_graph(py, endpoint, graph, revision))
+            .map(|endpoint| endpoint_record_for_graph(py, endpoint, graph, epoch))
             .transpose()?;
         let (source, sink) = match (first, second) {
             ((EndpointRole::Source, source), Some((EndpointRole::Sink, sink)))
@@ -2230,15 +2366,18 @@ impl PyEdgeSpec {
 /// Build a graph from declarative node and edge specs.
 #[cfg_attr(
     feature = "python-stubs",
-    pyo3_stub_gen::derive::gen_stub_pyfunction(python = r#"
+    pyo3_stub_gen::derive::gen_stub_pyfunction(
+        module = "symbolica.community.graph",
+        python = r#"
     import typing
 
-    def build(*items: _GraphItem, name: _OptionalString = None, global_data: _OptionalGlobalData = None, codec: _OptionalDotCodec = None, render_config: _OptionalRenderConfig = None, node_store: NodeStore = NodeStore.Vec) -> Graph:
+    def build(*items: _GraphItem, name: _OptionalString = None, global_data: _OptionalGlobalData = None, codec: _OptionalDotCodec = None, render_config: _OptionalRenderSettings = None) -> Graph:
         """Build a graph from declarative node and edge specs."""
         ...
-"#)
+"#
+    )
 )]
-#[pyfunction(signature = (*items, name=None, global_data=None, codec=None, render_config=None, node_store=PyNodeStore::Vec))]
+#[pyfunction(signature = (*items, name=None, global_data=None, codec=None, render_config=None))]
 pub fn build(
     py: Python<'_>,
     items: &Bound<'_, PyTuple>,
@@ -2246,7 +2385,6 @@ pub fn build(
     global_data: Option<PyGlobalData>,
     codec: Option<Py<PyDotCodec>>,
     render_config: Option<Py<PyAny>>,
-    node_store: PyNodeStore,
 ) -> PyResult<PyGraph> {
     let mut node_specs = Vec::<Py<PyNodeSpec>>::new();
     let mut edge_specs = Vec::<Py<PyEdgeSpec>>::new();
@@ -2339,7 +2477,7 @@ pub fn build(
     }
 
     Ok(PyGraph::from_state(GraphState {
-        graph: PyHedgeGraph::build(builder, node_store),
+        graph: builder.build(),
         name,
         global_data: global_data.unwrap_or_default(),
         codec,
@@ -2351,17 +2489,19 @@ pub fn build(
             None => crate::typst::default_render_config(py)?,
         },
         revision: 0,
+        element_epoch: 0,
     }))
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyFlow>()?;
     module.add_class::<PyOrientation>()?;
-    module.add_class::<PyNodeStore>()?;
     module.add_class::<PyNodeSpec>()?;
     module.add_class::<PyHalfEdgeSpec>()?;
     module.add_class::<PyEdgeSpec>()?;
     module.add_class::<PyGraph>()?;
+    algorithms::register(module)?;
+    generate::register(module)?;
     module.add_class::<PyNode>()?;
     module.add_class::<PyEdge>()?;
     module.add_class::<PyHalfEdge>()?;

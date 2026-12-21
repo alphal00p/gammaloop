@@ -1,6 +1,7 @@
 use crate::{
     debug_tags,
     graph::{Graph, LoopMomentumBasis},
+    model::Model,
     settings::global::GenerationSettings,
     uv::{Spinney, approx::CutStructure, forest::CutForests},
 };
@@ -31,12 +32,14 @@ impl CutWoods {
     pub(crate) fn new(
         cuts: CutStructure,
         graph: &Graph,
+        model: &Model,
         settings: &GenerationSettings,
     ) -> Result<Self> {
         let mut woods = vec![];
         let mut vakint_settings = vec![];
         // The zero-mode host policy never runs on this route.
-        let classified = graph.classified_cut_spinneys(&cuts, &settings.uv, &settings.medium);
+        let classified =
+            graph.classified_cut_spinneys(&cuts, model, &settings.uv, &settings.medium);
         for (cut, spinneys) in cuts.cuts.iter().zip(classified) {
             let spinneys = spinneys?;
 

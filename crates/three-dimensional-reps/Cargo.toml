@@ -31,6 +31,9 @@ typed-index-collections = { workspace = true, features = [
 ] }
 
 [features]
+default = ["native"]
+native = ["linnet/default", "symbolica/integer-gmp", "symbolica/float-mpfr"]
+wasm = ["linnet/wasm", "symbolica/wasm"]
 # Opt-in instrumentation for process-isolated integration tests, never production.
 generation-audit = []
 display = ["dep:tabled", "dep:nu-ansi-term"]

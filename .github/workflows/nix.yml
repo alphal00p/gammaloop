@@ -4,6 +4,27 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'CONTRIBUTING.typ'
+      - 'README.md'
+      - 'LICENSE*'
+      - 'docs/architecture/**'
+      - 'docs/assets/**'
+      - 'docs/data/**'
+      - 'docs/portal/**'
+      - 'docs/portal.toml'
+      - 'docs/products/**'
+      - 'docs/validation/**'
+      - 'docs/developers.toml'
+      - 'docs/documentation-cell-checks.json'
+      - 'docs/documentation-cells.toml'
+      - 'docs/examples.toml'
+      - 'docs/legacy-prose.toml'
+      - 'docs/README.md'
+      - 'docs/talks.toml'
+      - 'docs/api/generated/**'
+      - 'docs/api/python/README.md'
   workflow_dispatch:
 
 permissions:
@@ -14,16 +35,14 @@ concurrency:
   group: nix-${{ github.workflow }}-${{ github.run_id }}
   cancel-in-progress: false
 
-# Matrix evaluation embeds this value in derivations registered with Hestia, so
-# keep it public. Licensed worker builds re-evaluate their attributes locally.
+# Licenses are supplied only when executing runners, never while preparing
+# derivations registered with Hestia.
 env:
   CARGO_TERM_COLOR: always
-  HESTIA_CACHE_WRITABLE: true
   HESTIA_DRAIN_TIMEOUT: 7200
   # Bump this only for an intentional Hestia cache-format migration.
   HESTIA_CACHE_VERSION_SALT: gammaloop-no-closure-v1
   RUST_BACKTRACE: "1"
-  SYMBOLICA_LICENSE: GAMMALOOP_USER
 
 jobs:
   # Publish shared roots here so consumers wait on their manifest before
@@ -36,6 +55,7 @@ jobs:
       matrix: ${{ steps.filter-matrix.outputs.matrix }}
       any-jobs: ${{ steps.filter-matrix.outputs.any-jobs }}
       manifest-version: ${{ steps.matrix.outputs.manifest-version }}
+      needs-hestia: ${{ steps.publish.outputs.needs-hestia }}
     steps:
       - uses: actions/checkout@v4
       - name: Require the main test license
@@ -71,16 +91,23 @@ jobs:
           drain-timeout: ${{ env.HESTIA_DRAIN_TIMEOUT }}
           no-closure: true
           upstream-cache-filter: true
-      - name: Build and publish shared artifacts
+      - id: publish
+        name: Build and publish shared artifacts
         shell: bash
         run: |
           set -euo pipefail
+          unset SYMBOLICA_LICENSE SYMBOLICA_LICENSE_PATH SYMBOLICA_LICENSE_SIGNED SYMBOLICA_LICENSE_FILE
           # Avoid publishing every large intermediate Crane merge tree.
           test -z "$(nix --option post-build-hook "" config show post-build-hook)"
           # Keep all roots alive through publication and matrix evaluation,
           # including while the daemon collects unneeded build intermediates.
           producer_roots="$RUNNER_TEMP/nix-shared-artifacts"
           mkdir -p "$producer_roots"
+          publication=$(nix eval --impure --json .#lib.x86_64-linux.cachePublication \
+            --apply 'p: { inherit (p) github githubMaxNarBytes; }')
+          producer_attrs=$(jq -er '.github[] | ".#" + .' <<< "$publication")
+          mapfile -t producers <<< "$producer_attrs"
+          max_bytes=$(jq -er '.githubMaxNarBytes' <<< "$publication")
           producer_output_lines=$(
             nix --option post-build-hook "" build \
               --impure \
@@ -88,48 +115,85 @@ jobs:
               --out-link "$producer_roots/result" \
               --print-build-logs \
               --print-out-paths \
-              .#packages.x86_64-linux.alphal00p-docs-cargo-artifacts \
-              .#packages.x86_64-linux.crane-ci-prebuild \
-              .#packages.x86_64-linux.gammaloop \
-              .#packages.x86_64-linux.gammaloop-python-module \
-              .#checks.x86_64-linux.gammaloop-nextest-binaries
+              "${producers[@]}"
           )
           mapfile -t producer_outputs <<< "$producer_output_lines"
-          test "${#producer_outputs[@]}" -eq 5
+          test "${#producer_outputs[@]}" -eq "${#producers[@]}"
           df -h /nix/store "$RUNNER_TEMP"
-          publish_path_lines=$(
-            nix-store --query --requisites "${producer_outputs[@]}" | LC_ALL=C sort -u
-          )
-          mapfile -t publish_paths <<< "$publish_path_lines"
-          test "${#publish_paths[@]}" -gt 0
-          # no-closure makes this explicit, compact path set the upload boundary.
-          closure_bytes=$(nix path-info --json --recursive "${producer_outputs[@]}" |
-            jq '[.[] | .narSize] | add')
-          echo "Selected producer closure: $closure_bytes raw NAR bytes (${#publish_paths[@]} paths)"
-          test "$closure_bytes" -lt $((8 * 1024 * 1024 * 1024))
+          closure=$(nix path-info --json --recursive "${producer_outputs[@]}")
+          jq -e 'type == "object"' <<< "$closure" >/dev/null
+          closure_bytes=$(jq '[.[] | .narSize] | add' <<< "$closure")
+          echo "Realized producer closure: $closure_bytes raw NAR bytes ($(jq length <<< "$closure") paths)"
+
+          # Query NixCI's binary-store narinfos directly: a 404 is a cache
+          # miss, but Nix's substituter can also treat an HTTP 403 as a miss.
+          entries=$(jq -r 'to_entries[] | [.key, .value.narSize,
+            any(.value.signatures[]?; startswith("cache.nixos.org-1:"))] | @tsv' <<< "$closure")
+          declare -A needs_hestia
+          publish_paths=()
+          publish_bytes=0
+          narinfo="$RUNNER_TEMP/nixci-producer.narinfo"
+          trap 'rm -f "$narinfo"' EXIT
+          while IFS=$'\t' read -r path bytes upstream; do
+            if [ "$upstream" = true ]; then
+              continue
+            fi
+            store_hash=${path#/nix/store/}
+            store_hash=${store_hash%%-*}
+            status=$(curl --silent --show-error --retry 3 --max-time 30 \
+              --netrc-file "$RUNNER_TEMP/nixci.netrc" \
+              --output "$narinfo" --write-out '%{http_code}' \
+              "https://cache.nix-ci.com/$store_hash.narinfo")
+            case "$status" in
+              200)
+                if ! grep -Fxq "StorePath: $path" "$narinfo"; then
+                  echo "::error::NixCI narinfo StorePath does not match $path"
+                  exit 1
+                fi
+                ;;
+              404)
+                needs_hestia[$path]=true
+                publish_paths+=("$path")
+                publish_bytes=$((publish_bytes + bytes))
+                ;;
+              *)
+                echo "::error::NixCI narinfo lookup for $path returned HTTP $status"
+                exit 1
+                ;;
+            esac
+          done <<< "$entries"
+          echo "Hestia publication: $publish_bytes raw NAR bytes (${#publish_paths[@]} paths)"
+          if [ "${#publish_paths[@]}" -eq 0 ]; then
+            echo 'needs-hestia=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo 'needs-hestia=true' >> "$GITHUB_OUTPUT"
+          if ((publish_bytes >= max_bytes)); then
+            echo "::error::Shared producer closure exceeds the publication budget (< $max_bytes raw NAR bytes)"
+            exit 1
+          fi
           "$HESTIA_BIN" hook --socket "$HESTIA_SOCKET" "${publish_paths[@]}"
           "$HESTIA_BIN" drain \
             --socket "$HESTIA_SOCKET" \
             --timeout "$HESTIA_DRAIN_TIMEOUT"
-          if [ "$HESTIA_CACHE_WRITABLE" = true ]; then
-            # The hook is deliberately non-fatal, so verify its committed roots.
-            for output in "${producer_outputs[@]}"; do
-              store_hash=${output#/nix/store/}
-              store_hash=${store_hash%%-*}
-              curl -fsS "http://$HESTIA_LISTEN/$store_hash.narinfo" >/dev/null
-            done
-          fi
+          # The hook is non-fatal. Verify producer roots assigned to Hestia.
+          # The upstream filter can also omit fixed-output dependencies.
+          for path in "${producer_outputs[@]}"; do
+            if [[ ! -v needs_hestia[$path] ]]; then
+              continue
+            fi
+            store_hash=${path#/nix/store/}
+            store_hash=${store_hash%%-*}
+            curl -fsS "http://$HESTIA_LISTEN/$store_hash.narinfo" >/dev/null
+          done
       # The composite matrix action treats a drain timeout as non-fatal. Keep
       # the producer barrier enforceable with the CLI's manifest-version output.
       - id: matrix
         name: Create Hestia matrix
         shell: bash
-        # Keep licensed checks uncached in this public evaluation. Workers
-        # re-evaluate them with the secret, which produces distinct drv paths.
-        env:
-          SYMBOLICA_LICENSE: GAMMALOOP_MATRIX_${{ github.run_id }}
         run: |
           set -euo pipefail
+          unset SYMBOLICA_LICENSE SYMBOLICA_LICENSE_PATH SYMBOLICA_LICENSE_SIGNED SYMBOLICA_LICENSE_FILE
           check_collection=hydraJobs.x86_64-linux
           if [ "${{ github.ref }}" = refs/heads/main ]; then
             # Main runs full package checks and fast integration plus four
@@ -137,35 +201,49 @@ jobs:
             # All runtime checks reuse the published archives.
             check_collection=hydraJobsMain.x86_64-linux
           fi
+          echo "check-collection=$check_collection" >> "$GITHUB_OUTPUT"
           "$HESTIA_BIN" matrix \
             --flake ".#$check_collection" \
             --socket "$HESTIA_SOCKET" \
-            --nix-eval-jobs "nix run nixpkgs#nix-eval-jobs -- --impure" \
+            --nix-eval-jobs "nix run --inputs-from . nixpkgs#nix-eval-jobs -- --impure" \
             --attr-prefix "$check_collection" \
             --drain-timeout "$HESTIA_DRAIN_TIMEOUT"
       - id: filter-matrix
-        name: Filter unavailable licensed tests
+        name: Schedule runtime checks and filter unavailable licenses
         env:
           LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED }}
           MATRIX: ${{ steps.matrix.outputs.matrix }}
+          CHECK_COLLECTION: ${{ steps.matrix.outputs.check-collection }}
         run: |
           set -euo pipefail
-          if [ -n "$LICENSE" ]; then
-            filtered="$MATRIX"
-          else
-            echo "::notice::Skipping Nix-sandboxed doctest and nextest rows because the Symbolica secret is unavailable"
-            filtered=$(jq -c '
-              .include |= map(select(
-                (.attr == "hydraJobs.x86_64-linux.gammaloop-doctest"
-                  or (.attr | startswith("hydraJobs.x86_64-linux.gammaloop-nextest-")))
-                | not
-              ))
-            ' <<< "$MATRIX")
+          # Hestia omits cached outputs. A cached runner still needs execution,
+          # so restore all runtime rows from the selected check collection.
+          check_names=$(env -u LICENSE -u SYMBOLICA_LICENSE -u SYMBOLICA_LICENSE_PATH \
+            -u SYMBOLICA_LICENSE_SIGNED -u SYMBOLICA_LICENSE_FILE \
+            nix eval --impure --json ".#$CHECK_COLLECTION" --apply builtins.attrNames)
+          filtered=$(jq -c \
+            --arg collection "$CHECK_COLLECTION" \
+            --argjson names "$check_names" \
+            --argjson licensed "$([ -n "$LICENSE" ] && echo true || echo false)" '
+            def runtime:
+              split(".") | last |
+              . == "alphal00p-docs" or . == "gammaloop-doctest" or . == "gammaloop-nextest"
+              or (startswith("gammaloop-nextest-")
+                and (startswith("gammaloop-nextest-binaries") | not));
+            .include = (
+              [.include[] | select(.attr | runtime | not)] +
+              [$names[] | select(runtime) | select($licensed) |
+                ($collection + "." + .) as $attr |
+                {name: $attr, attr: $attr, system: "x86_64-linux", os: ["ubuntu-24.04"]}]
+            )
+          ' <<< "$MATRIX")
+          if [ -z "$LICENSE" ]; then
+            echo "::notice::Skipping runtime documentation, doctest and nextest rows because the Symbolica secret is unavailable"
           fi
           echo "matrix=$filtered" >> "$GITHUB_OUTPUT"
           echo "any-jobs=$(jq -r '.include | length > 0' <<< "$filtered")" >> "$GITHUB_OUTPUT"
       - name: Confirm producer manifest
-        if: steps.filter-matrix.outputs.any-jobs == 'true' && env.HESTIA_CACHE_WRITABLE == 'true'
+        if: steps.filter-matrix.outputs.any-jobs == 'true' && steps.publish.outputs.needs-hestia == 'true'
         env:
           MANIFEST_VERSION: ${{ steps.matrix.outputs.manifest-version }}
         run: test "$MANIFEST_VERSION" -gt 0
@@ -191,7 +269,9 @@ jobs:
       - uses: ./.github/actions/nix-ci-cache
         with:
           netrc: ${{ secrets.NIXCI_NETRC }}
-      - uses: Mic92/hestia@v3.1.0
+      - name: Wait for shared Hestia manifest
+        if: needs.prepare.outputs.needs-hestia == 'true'
+        uses: Mic92/hestia@v3.1.0
         with:
           version: v3.1.0
           drain-timeout: ${{ env.HESTIA_DRAIN_TIMEOUT }}
@@ -199,69 +279,14 @@ jobs:
           upstream-cache-filter: true
           wait-manifest-version: ${{ needs.prepare.outputs.manifest-version }}
       - id: build-check
-        name: Build checks
+        name: Build static checks and execute runtime checks
         env:
           CHECK_ATTR: ${{ matrix.attr }}
-          SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED || 'GAMMALOOP_USER' }}
+          SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED }}
         run: |
           set -euo pipefail
           df -h /nix/store "$RUNNER_TEMP"
-          result_dir=target/ci-results
-          mkdir -p "$result_dir"
-          rm -f "$result_dir/metrics.csv"
-          artifact_name=${CHECK_ATTR//[^a-zA-Z0-9_.-]/_}
-          echo "artifact-name=nix-metrics-$artifact_name" >> "$GITHUB_OUTPUT"
-          printf 'check=%s\ncommit=%s\nrun=%s/%s/actions/runs/%s\nattempt=%s\n' \
-            "$CHECK_ATTR" "$GITHUB_SHA" "$GITHUB_SERVER_URL" \
-            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
-            > "$result_dir/provenance.txt"
-          nix_options=()
-          case "$CHECK_ATTR" in
-            *.gammaloop-doctest|*.gammaloop-nextest-*)
-              # Keep licensed test results out of the public Hestia cache.
-              nix_options+=(--option post-build-hook "")
-              ;;
-          esac
-          exec 3> >(tee "$result_dir/nix-build.log" >&2)
-          log_pid=$!
-          set +e
-          nix "${nix_options[@]}" build \
-            --impure \
-            --keep-going \
-            --out-link "$RUNNER_TEMP/nix-check-result" \
-            --print-build-logs \
-            --print-out-paths \
-            ".#$CHECK_ATTR" \
-            > "$result_dir/output-paths.txt" 2>&3
-          build_status=$?
-          exec 3>&-
-          wait "$log_pid"
-          log_status=$?
-          set -e
-          printf 'build-exit-code=%s\n' "$build_status" >> "$result_dir/provenance.txt"
-          reports=()
-          while IFS= read -r output; do
-            [[ "$output" == /nix/store/* ]] || continue
-            for report in "$output"/*.xml; do
-              [ -f "$report" ] || continue
-              reports+=("$report")
-            done
-          done < "$result_dir/output-paths.txt"
-          export_status=0
-          if [ "${#reports[@]}" -gt 0 ]; then
-            # Only metadata CSV is uploaded; raw JUnit and licensed output stay local.
-            python3 .github/scripts/export-test-timings.py \
-              --check "$CHECK_ATTR" \
-              --output "$result_dir/metrics.csv" \
-              "${reports[@]}" || export_status=$?
-          fi
-          if [ "$build_status" -ne 0 ]; then
-            exit "$build_status"
-          fi
-          if [ "$log_status" -ne 0 ]; then
-            exit "$log_status"
-          fi
-          exit "$export_status"
+          bash .github/scripts/run-nix-ci-check.sh
       - name: Upload test timing metadata
         if: always()
         uses: actions/upload-artifact@v4

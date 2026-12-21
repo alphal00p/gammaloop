@@ -1,46 +1,40 @@
-use ahash::HashMap;
 use ahash::HashSet;
 use linnet::half_edge::involution::Flow;
 use linnet::half_edge::involution::HedgePair;
 use linnet::half_edge::involution::Orientation;
 use rayon::ThreadPool;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use tracing::warn;
 // use bincode::{Decode, Encode};
 use bincode_trait_derive::{Decode, Encode};
 use color_eyre::{Help, Result};
 use itertools::Itertools;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use tracing::debug;
 
-use crate::graph::FeynmanGraph;
 use crate::graph::edge::PossibleParticle;
 use crate::processes::DotExportSettings;
 
+use crate::integrands::process::ProcessIntegrand;
 use crate::processes::StandaloneExportSettings;
-use crate::{
-    GammaLoopContext, GammaLoopContextContainer,
-    feyngen::NumeratorAwareGraphGroupingOption,
-    integrands::process::ProcessIntegrand,
-    numerator::GlobalPrefactor,
-    settings::{GlobalSettings, RuntimeSettings, runtime::LockedRuntimeSettings},
-    uv::export::{UVForestExportSettings, sanitize_file_component},
-};
+use crate::settings::runtime::LockedRuntimeSettings;
+use crate::settings::{GlobalSettings, RuntimeSettings};
+use crate::uv::export::{UVForestExportSettings, sanitize_file_component};
+use crate::{GammaLoopContext, GammaLoopContextContainer};
 use eyre::{Context, eyre};
-
-use crate::{
-    feyngen::{FeynGenFilters, GenerationType},
-    graph::Graph,
-    model::Model,
-    settings::global::GenerationSettings,
+use feynkit_generator::{
+    GenerationType, Grouping, Loops, Naming, NumeratorOptions, Process as GenerationProcess,
+    Request, Selection,
 };
+
+use crate::graph::Graph;
+use crate::model::Model;
+use crate::settings::global::GenerationSettings;
 
 use super::{
     Amplitude, CrossSection, GeneratedGraphReport, GenerationProcessKind, GenerationProgressPhase,
@@ -48,7 +42,6 @@ use super::{
 };
 
 const SETTINGS_HISTORY_TOML: &str = "settings_history.toml";
-const SETTINGS_HISTORY_YAML: &str = "settings_history.yaml";
 
 pub struct ResolvedIntegrandRef<'a> {
     pub canonical_name: String,
@@ -97,45 +90,6 @@ fn create_overwriting_file(path: &Path, file_kind: &str) -> Result<File> {
     })
 }
 
-fn load_settings_history(path: &Path) -> Result<Option<GlobalSettings>> {
-    let settings_history_toml = path.join(SETTINGS_HISTORY_TOML);
-    if settings_history_toml.exists() {
-        let settings_history_raw =
-            fs::read_to_string(&settings_history_toml).with_context(|| {
-                format!(
-                    "Error reading process settings history file {}",
-                    settings_history_toml.display()
-                )
-            })?;
-        let settings_history = toml::from_str(&settings_history_raw).with_context(|| {
-            format!(
-                "Error parsing process settings history file {}",
-                settings_history_toml.display()
-            )
-        })?;
-        return Ok(Some(settings_history));
-    }
-
-    let settings_history_yaml = path.join(SETTINGS_HISTORY_YAML);
-    if settings_history_yaml.exists() {
-        warn!(
-            "Using legacy process settings history file {}. Re-save state to migrate to {}.",
-            settings_history_yaml.display(),
-            SETTINGS_HISTORY_TOML
-        );
-        let settings_history = serde_yaml::from_reader(File::open(&settings_history_yaml)?)
-            .with_context(|| {
-                format!(
-                    "Error parsing legacy process settings history file {}",
-                    settings_history_yaml.display()
-                )
-            })?;
-        return Ok(Some(settings_history));
-    }
-
-    Ok(None)
-}
-
 pub(crate) fn saved_child_dirs(
     root: &Path,
     expected_binary: &str,
@@ -170,200 +124,109 @@ pub(crate) fn saved_child_dirs(
     Ok(saved_dirs)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Encode, Decode)]
-#[trait_decode(trait = GammaLoopContext)]
+// Version 4 removes the execution-only class policy from the persisted Request.
+// Version 5 adds amplitude left/right symmetrization to the persisted Request.
+const PROCESS_DEFINITION_MAGIC: &[u8] = b"GLPROC\x05\0";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, bincode::Encode, bincode::Decode)]
 pub struct ProcessDefinition {
-    pub generation_type: GenerationType,
-    pub initial_pdgs: Vec<i64>,
-    pub final_pdgs_lists: Vec<Vec<i64>>,
-    pub loop_count_range: (usize, usize),
-    pub symmetrize_initial_states: bool,
-    pub symmetrize_final_states: bool,
-    pub symmetrize_left_right_states: bool,
-    pub allow_symmetrization_of_external_fermions_in_amplitudes: bool,
-    pub max_multiplicity_for_fast_cut_filter: usize,
-    pub amplitude_filters: FeynGenFilters,
-    pub cross_section_filters: FeynGenFilters,
+    pub request: Request,
+    pub numerators: NumeratorOptions,
+    pub selection: Selection,
+    pub grouping: Grouping,
     pub folder_name: String,
     pub process_id: usize,
-    pub numerator_grouping: NumeratorAwareGraphGroupingOption,
-    pub filter_self_loop: bool,
-    pub filter_zero_flow_edges: bool,
-    pub graph_prefix: String,
-    pub selected_graphs: Option<Vec<String>>,
-    pub vetoed_graphs: Option<Vec<String>>,
-    pub loop_momentum_bases: Option<HashMap<String, Vec<usize>>>,
-    pub prefactor: GlobalPrefactor,
 }
 
 impl fmt::Display for ProcessDefinition {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Process #{}: '{}'\nGeneration type: {}{}{}\nInitial PDGs: {:?}{}\nFinal PDGs: {}{}\nLoop count: {}\nAmplitude filters:{}{}\nCross-section filters:{}{}",
+            "Process #{}: '{}'\nGeneration type: {}\nInitial: {:?}\nFinal: {:?}\nLoops: {:?}\nRestrictions: {:?}\nOrders: {:?}\nTopology: {:?}\nCuts: {:?}\nSymmetrization: {:?}\nNumerators: {:?}\nSelection: {:?}\nGrouping: {:?}",
             self.process_id,
             self.folder_name,
-            self.generation_type,
-            if self.symmetrize_left_right_states {
-                " (left-right symmetrized)"
-            } else {
-                ""
-            },
-            if self.allow_symmetrization_of_external_fermions_in_amplitudes
-                && self.generation_type == GenerationType::Amplitude
-                && (self.symmetrize_initial_states
-                    || self.symmetrize_final_states
-                    || self.symmetrize_left_right_states)
-            {
-                " (allowing fermion symmetrization)"
-            } else {
-                ""
-            },
-            self.initial_pdgs,
-            if self.symmetrize_initial_states {
-                " (symmetrized)"
-            } else {
-                ""
-            },
-            if self.final_pdgs_lists.len() == 1 {
-                format!("{:?}", self.final_pdgs_lists[0])
-            } else {
-                format!(
-                    "[ {} ]",
-                    self.final_pdgs_lists
-                        .iter()
-                        .map(|pdgs| format!("{:?}", pdgs))
-                        .join(" | ")
-                )
-            },
-            if self.symmetrize_final_states {
-                " (symmetrized)"
-            } else {
-                ""
-            },
-            if self.loop_count_range.0 == self.loop_count_range.1 {
-                format!("{}", self.loop_count_range.0)
-            } else {
-                format!("{:?}", self.loop_count_range)
-            },
-            if self.amplitude_filters.0.is_empty() {
-                " None"
-            } else {
-                "\n"
-            },
-            if self.amplitude_filters.0.is_empty() {
-                "".into()
-            } else {
-                self.amplitude_filters
-                    .0
-                    .iter()
-                    .map(|f| format!(" > {}", f))
-                    .collect::<Vec<String>>()
-                    .join("\n")
-            },
-            if self.cross_section_filters.0.is_empty() {
-                " None"
-            } else {
-                "\n"
-            },
-            if self.cross_section_filters.0.is_empty() {
-                "".into()
-            } else {
-                self.cross_section_filters
-                    .0
-                    .iter()
-                    .map(|f| format!(" > {}", f))
-                    .collect::<Vec<String>>()
-                    .join("\n")
-            }
+            self.request.kind(),
+            self.request.process().incoming(),
+            self.request.process().outgoing_alternatives(),
+            self.request.loops(),
+            self.request.restrictions(),
+            self.request.orders(),
+            self.request.topology(),
+            self.request.cuts(),
+            self.request.symmetrization(),
+            self.numerators,
+            self.selection,
+            self.grouping
         )
     }
 }
 
-impl Default for ProcessDefinition {
-    fn default() -> Self {
+impl ProcessDefinition {
+    /// Persisted phase settings for an explicit physical request. Runtime controls stay separate.
+    pub fn new(request: Request) -> Self {
         Self {
-            generation_type: GenerationType::Amplitude,
-            initial_pdgs: vec![],
-            final_pdgs_lists: vec![],
-            loop_count_range: (1, 1),
-            symmetrize_initial_states: false,
-            symmetrize_final_states: false,
-            symmetrize_left_right_states: false,
-            allow_symmetrization_of_external_fermions_in_amplitudes: false,
-            max_multiplicity_for_fast_cut_filter: 6,
-            amplitude_filters: FeynGenFilters(vec![]),
-            cross_section_filters: FeynGenFilters(vec![]),
-            folder_name: "undefined_process".to_string(),
+            request,
+            numerators: NumeratorOptions::default().with_naming(Naming::named()),
+            selection: Selection::default(),
+            grouping: Grouping::None,
+            folder_name: "undefined_process".into(),
             process_id: 0,
-            numerator_grouping: NumeratorAwareGraphGroupingOption::NoGrouping,
-            filter_self_loop: true,
-            graph_prefix: "GL".to_string(),
-            selected_graphs: None,
-            vetoed_graphs: None,
-            loop_momentum_bases: None,
-            prefactor: GlobalPrefactor::default(),
-            filter_zero_flow_edges: true,
         }
     }
-}
 
-impl ProcessDefinition {
+    fn load(path: &Path, context: GammaLoopContextContainer) -> Result<Self> {
+        let binary = fs::read(path.join("def.bin"))
+            .with_context(|| format!("Error reading def.bin in {}", path.display()))?;
+        let payload = binary.strip_prefix(PROCESS_DEFINITION_MAGIC).ok_or_else(|| eyre!(
+            "The process saved in {} uses an unsupported generation definition; regenerate it",
+            path.display()))?;
+        let (definition, consumed): (Self, _) =
+            bincode::decode_from_slice_with_context(payload, bincode::config::standard(), context)
+                .context("Error decoding process definition")?;
+        if consumed != payload.len() {
+            return Err(eyre!("Trailing data in saved process definition"));
+        }
+        definition
+            .request
+            .validate_in(context.model)
+            .with_context(|| {
+                format!(
+                    "The process saved in {} has invalid generation settings; regenerate it",
+                    path.display()
+                )
+            })?;
+        Ok(definition)
+    }
+
+    fn save(&self, path: &Path) -> Result<()> {
+        let mut binary = PROCESS_DEFINITION_MAGIC.to_vec();
+        binary.extend(bincode::encode_to_vec(self, bincode::config::standard())?);
+        fs::write(path.join("def.bin"), binary)?;
+        Ok(())
+    }
+
     pub(crate) fn covariant_cut_states(&self, model: &Model) -> Result<Vec<Vec<i64>>> {
-        if self.generation_type != GenerationType::CrossSection {
-            return Ok(self.final_pdgs_lists.clone());
-        }
-        let states = model.covariant_cut_states(&self.final_pdgs_lists)?;
-        let representatives = self.covariant_cut_representatives(model);
-        for &member in self.final_pdgs_lists.iter().flatten() {
-            if let Some(&physical) = representatives.get(&(member as isize))
-                && member != physical as i64
-            {
-                return Err(eyre!(
-                    "Final-state PDG {member} overlaps the covariant cut multiplet of requested physical PDG {physical}; separate physical-vector and unphysical diagnostic final-state requests so their observable labels remain unambiguous. For imported covariant partner graphs, supply the physical channel with --process-spec; raw graph states do not establish that intent"
-                ));
-            }
-        }
-        for filter in [&self.amplitude_filters, &self.cross_section_filters] {
-            if let Some(vetoes) = filter.get_particle_vetos() {
-                for (&member, &physical) in &representatives {
-                    let anti = model
-                        .get_particle_from_pdg(member)
-                        .get_anti_particle(model)
-                        .pdg_code;
-                    if vetoes.contains(&(member as i64)) || vetoes.contains(&(anti as i64)) {
-                        return Err(eyre!(
-                            "Particle veto removes PDG {member} from the covariant cut multiplet of physical PDG {physical}; retain the complete vector/Goldstone/ghost sector for a physical cross section"
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(states)
+        self.request.validate_in(model)?;
+        Ok(self
+            .request
+            .process()
+            .covariant_cut_states(model, self.request.kind())?)
     }
 
     pub(crate) fn covariant_cut_representatives(&self, model: &Model) -> BTreeMap<isize, isize> {
-        if self.generation_type != GenerationType::CrossSection {
-            return BTreeMap::new();
-        }
-        let (_, unresolved) = self.unresolved_cut_content(model);
-        model
-            .covariant_cut_multiplets
-            .iter()
-            .filter(|(physical, _)| {
-                self.final_pdgs_lists
-                    .iter()
-                    .any(|state| state.contains(physical))
-                    || unresolved
-                        .iter()
-                        .any(|particle| particle.pdg_code as i64 == **physical)
-            })
-            .flat_map(|(&physical, members)| {
-                members
-                    .iter()
-                    .map(move |&member| (member as isize, physical as isize))
-            })
+        self.request
+            .process()
+            .covariant_cut_representatives(model, self.request.kind())
+            .expect("process selectors were validated against the graph model")
+            .into_iter()
+            .map(|(member, physical)| (member as isize, physical as isize))
             .collect()
+    }
+
+    pub fn may_filter_covariant_partners(&self, model: &Model) -> bool {
+        !self.covariant_cut_representatives(model).is_empty()
+            && (self.request.may_filter_covariant_partners()
+                || self.selection != Selection::default())
     }
 
     // Best attempt at creating what process definition matches the given graphs
@@ -372,9 +235,39 @@ impl ProcessDefinition {
         generation_type: GenerationType,
         model: &Model,
     ) -> Result<Self> {
+        Self::infer_graph_process(
+            graphs
+                .iter()
+                .map(|graph| (graph, graph.finalized_cuts.as_slice())),
+            generation_type,
+            model,
+        )
+    }
+
+    /// Infer from the runtime cut owner after finalized inventories are consumed.
+    #[cfg(test)]
+    pub(crate) fn from_cross_section_graphs(
+        graphs: &[super::CrossSectionGraph],
+        model: &Model,
+    ) -> Result<Self> {
+        Self::infer_graph_process(
+            graphs
+                .iter()
+                .map(|graph| (&graph.graph, graph.cuts.raw.as_slice())),
+            GenerationType::CrossSection,
+            model,
+        )
+    }
+
+    fn infer_graph_process<'a>(
+        graphs: impl IntoIterator<Item = (&'a Graph, &'a [crate::graph::FinalizedCut])>,
+        generation_type: GenerationType,
+        model: &Model,
+    ) -> Result<Self> {
+        let graphs = graphs.into_iter().collect::<Vec<_>>();
         let mut initial_pdgs = HashSet::default();
 
-        for g in graphs {
+        for &(g, _) in &graphs {
             let mut initial_pdgs_of_graph = vec![];
             match generation_type {
                 GenerationType::Amplitude => {
@@ -387,7 +280,8 @@ impl ProcessDefinition {
                             }
                         ) {
                             if let PossibleParticle::Particle(particle) = &edge.data.particle {
-                                initial_pdgs_of_graph.push(particle.0.pdg_code as i64);
+                                initial_pdgs_of_graph
+                                    .push(model.particle_by_id(*particle)?.pdg_code);
                             } else {
                                 debug!("Edge without particle data in initial state");
                             }
@@ -397,7 +291,7 @@ impl ProcessDefinition {
                 GenerationType::CrossSection => {
                     for (_, _, edge) in g.iter_edges_of(&g.initial_state_cut) {
                         if let PossibleParticle::Particle(particle) = &edge.data.particle {
-                            initial_pdgs_of_graph.push(particle.0.pdg_code as i64);
+                            initial_pdgs_of_graph.push(model.particle_by_id(*particle)?.pdg_code);
                         } else {
                             debug!("Edge without particle data in initial state");
                         }
@@ -409,17 +303,17 @@ impl ProcessDefinition {
             initial_pdgs.insert(initial_pdgs_of_graph);
         }
 
-        let initial_pdgs = if initial_pdgs.len() == 1 {
-            initial_pdgs.into_iter().next().unwrap()
-        } else {
-            warn!("Multiple initial states found in graphs, setting initial state to empty");
-            vec![]
-        };
+        if initial_pdgs.len() > 1 {
+            return Err(eyre!(
+                "Cannot infer a process from graphs with different initial states. Supply --process-spec when importing these graphs."
+            ));
+        }
+        let initial_pdgs = initial_pdgs.into_iter().next().unwrap_or_default();
 
         let mut final_states = HashSet::default();
         match generation_type {
             GenerationType::Amplitude => {
-                for g in graphs {
+                for &(g, _) in &graphs {
                     let mut final_pdgs_of_graph = vec![];
                     for (pair, _, edge) in g.iter_edges() {
                         if matches!(
@@ -430,7 +324,7 @@ impl ProcessDefinition {
                             }
                         ) {
                             if let PossibleParticle::Particle(particle) = &edge.data.particle {
-                                final_pdgs_of_graph.push(particle.0.pdg_code as i64);
+                                final_pdgs_of_graph.push(model.particle_by_id(*particle)?.pdg_code);
                             } else {
                                 debug!("Edge without particle data in final state");
                             }
@@ -441,22 +335,22 @@ impl ProcessDefinition {
                 }
             }
             GenerationType::CrossSection => {
-                for g in graphs {
-                    let (source_nodes, target_nodes) = g.get_source_and_target();
-                    let st_cuts = g.all_st_cuts_for_cs(
-                        source_nodes,
-                        target_nodes,
-                        &g.get_initial_state_tree(),
-                    );
-                    for (_, cut, _) in st_cuts {
+                for &(g, cuts) in &graphs {
+                    for finalized in cuts {
                         let mut final_pdgs_of_cut = vec![];
-                        for (orientaion, edge) in cut.iter_edges(&g.underlying) {
+                        for (orientaion, edge) in finalized.cut.iter_edges(&g.underlying) {
                             if let PossibleParticle::Particle(particle) = &edge.data.particle {
                                 if orientaion == Orientation::Reversed {
-                                    final_pdgs_of_cut
-                                        .push(particle.0.get_anti_particle(model).pdg_code as i64);
+                                    final_pdgs_of_cut.push(
+                                        model
+                                            .particle_by_id(
+                                                model.particle_by_id(*particle)?.antiparticle,
+                                            )?
+                                            .pdg_code,
+                                    );
                                 } else {
-                                    final_pdgs_of_cut.push(particle.0.pdg_code as i64);
+                                    final_pdgs_of_cut
+                                        .push(model.particle_by_id(*particle)?.pdg_code);
                                 }
                             } else {
                                 debug!("Edge without particle data in final state");
@@ -470,10 +364,10 @@ impl ProcessDefinition {
         }
 
         let final_pdgs_lists = final_states.into_iter().sorted().collect_vec();
-        let mut min_loop_count = usize::MAX;
+        let mut min_loop_count = if graphs.is_empty() { 0 } else { usize::MAX };
         let mut max_loop_count = 0usize;
 
-        for g in graphs {
+        for &(g, _) in &graphs {
             // don't know how the looop count is really intended, for now it doesn't matter I think
             let lc = g.underlying.cyclotomatic_number(&g.full_filter());
             if lc < min_loop_count {
@@ -484,15 +378,26 @@ impl ProcessDefinition {
             }
         }
 
-        let loop_count_range = (min_loop_count, max_loop_count);
+        if generation_type == GenerationType::Amplitude && final_pdgs_lists.len() > 1 {
+            return Err(feynkit_generator::ProcessError::MultipleAmplitudeFinalStates.into());
+        }
+        let first_final = final_pdgs_lists.first().cloned().unwrap_or_default();
+        let process = match generation_type {
+            GenerationType::Amplitude => GenerationProcess::new(initial_pdgs, first_final),
+            GenerationType::CrossSection => GenerationProcess::new(initial_pdgs, first_final)
+                .with_final_state_alternatives(final_pdgs_lists)
+                .map_err(|error| eyre!(error))?,
+        };
 
-        Ok(Self {
-            generation_type,
-            initial_pdgs,
-            final_pdgs_lists,
-            loop_count_range,
-            ..Self::default()
-        })
+        let request = match generation_type {
+            GenerationType::Amplitude => {
+                Request::amplitude(process, Loops::total(min_loop_count..=max_loop_count))
+            }
+            GenerationType::CrossSection => {
+                Request::cross_section(process, Loops::forward(min_loop_count..=max_loop_count))
+            }
+        };
+        Ok(Self::new(request))
     }
 }
 
@@ -508,6 +413,31 @@ impl Process {
     pub fn warm_up(&mut self, model: &Model) -> Result<()> {
         self.collection.warm_up(model)
     }
+
+    /// Whether a generated integrand of this process may depend on the
+    /// numeric model values used at generation, so that changing them
+    /// requires regeneration. Generation with
+    /// `generation.threshold_subtraction.check_esurface_at_generation`
+    /// classifies threshold existence with the model masses and omits the
+    /// counterterms proven absent, which warm-up cannot restore. A generated
+    /// process without recorded generation settings is treated as dependent.
+    pub fn generation_depends_on_model_values(&self) -> bool {
+        let generated = match &self.collection {
+            ProcessCollection::Amplitudes(amplitudes) => amplitudes
+                .values()
+                .any(|amplitude| amplitude.integrand.is_some()),
+            ProcessCollection::CrossSections(cross_sections) => cross_sections
+                .values()
+                .any(|cross_section| cross_section.integrand.is_some()),
+        };
+        generated
+            && self.settings_history.as_ref().is_none_or(|settings| {
+                settings
+                    .generation
+                    .threshold_subtraction
+                    .check_esurface_at_generation
+            })
+    }
     pub fn preprocess(
         &mut self,
         model: &Model,
@@ -515,6 +445,12 @@ impl Process {
         locked_runtime_settings: &LockedRuntimeSettings,
         thread_pool: &ThreadPool,
     ) -> Result<Vec<GeneratedGraphReport>> {
+        settings
+            .generation
+            .validate_for_process(self.definition.request.kind())?;
+        settings
+            .generation
+            .validate_for_grouping(&self.definition.grouping)?;
         let reports = self.collection.preprocess(
             model,
             &self.definition,
@@ -543,22 +479,28 @@ impl Process {
 }
 
 impl Process {
+    fn load_settings_history(path: &Path) -> Result<Option<GlobalSettings>> {
+        let path = path.join(SETTINGS_HISTORY_TOML);
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("Error reading process settings history {}", path.display())
+                });
+            }
+        };
+        toml::from_str(&source)
+            .map(Some)
+            .with_context(|| format!("Error parsing process settings history {}", path.display()))
+    }
+
     pub(crate) fn load_amplitude(
         path: impl AsRef<Path>,
         context: GammaLoopContextContainer,
         selected_integrands: Option<&BTreeSet<String>>,
     ) -> Result<Self> {
-        let binary = fs::read(path.as_ref().join("def.bin")).context(format!(
-            "Error reading def.bin in {}",
-            path.as_ref().display()
-        ))?;
-
-        let settings_history = load_settings_history(path.as_ref())?;
-
-        let (definition, _) =
-            bincode::decode_from_slice_with_context(&binary, bincode::config::standard(), context)
-                .context("Error decoding process definition")?;
-
+        let definition = ProcessDefinition::load(path.as_ref(), context)?;
         let mut collection = ProcessCollection::new_amplitude();
         for path in saved_child_dirs(path.as_ref(), "amp.bin", "amplitude")? {
             if selected_integrands.is_some_and(|selected| {
@@ -577,7 +519,7 @@ impl Process {
         Ok(Self {
             definition,
             collection,
-            settings_history,
+            settings_history: Self::load_settings_history(path.as_ref())?,
         })
     }
 
@@ -586,12 +528,8 @@ impl Process {
         context: GammaLoopContextContainer,
         selected_integrands: Option<&BTreeSet<String>>,
     ) -> Result<Self> {
-        let binary = fs::read(path.as_ref().join("def.bin"))?;
-        let (definition, _) =
-            bincode::decode_from_slice_with_context(&binary, bincode::config::standard(), context)?;
-
+        let definition = ProcessDefinition::load(path.as_ref(), context)?;
         let mut collection = ProcessCollection::new_cross_section();
-        let settings_history = load_settings_history(path.as_ref())?;
         for path in saved_child_dirs(path.as_ref(), "cs.bin", "cross section")? {
             if selected_integrands.is_some_and(|selected| {
                 path.file_name()
@@ -609,7 +547,7 @@ impl Process {
         Ok(Self {
             definition,
             collection,
-            settings_history,
+            settings_history: Self::load_settings_history(path.as_ref())?,
         })
     }
 
@@ -630,12 +568,13 @@ impl Process {
                     r?;
                 }
 
-                let binary = bincode::encode_to_vec(&self.definition, bincode::config::standard())?;
-                fs::write(p.join("def.bin"), binary)?;
+                self.definition.save(&p)?;
 
-                if let Some(a) = &self.settings_history {
-                    File::create(p.join(SETTINGS_HISTORY_TOML))?
-                        .write_all(toml::to_string_pretty(a)?.as_bytes())?;
+                if let Some(settings) = &self.settings_history {
+                    fs::write(
+                        p.join(SETTINGS_HISTORY_TOML),
+                        toml::to_string_pretty(settings)?,
+                    )?;
                 }
 
                 for amp in a.values_mut() {
@@ -658,12 +597,13 @@ impl Process {
                     r?;
                 }
 
-                let binary = bincode::encode_to_vec(&self.definition, bincode::config::standard())?;
-                fs::write(p.join("def.bin"), binary)?;
+                self.definition.save(&p)?;
 
-                if let Some(a) = &self.settings_history {
-                    File::create(p.join(SETTINGS_HISTORY_TOML))?
-                        .write_all(toml::to_string_pretty(a)?.as_bytes())?;
+                if let Some(settings) = &self.settings_history {
+                    fs::write(
+                        p.join(SETTINGS_HISTORY_TOML),
+                        toml::to_string_pretty(settings)?,
+                    )?;
                 }
 
                 for cs in cs.values_mut() {
@@ -900,7 +840,7 @@ impl Process {
                         let output_path = cs_path.join(format!("{}_graphs.dot", xs_name.clone()));
                         let mut dot = create_overwriting_file(&output_path, "cross section graph")?;
                         for graph in cs.supergraphs.iter() {
-                            graph.graph.dot_serialize_io(&mut dot, settings)?;
+                            graph.write_dot(&mut dot, settings)?;
                         }
                     } else {
                         // Save each supergraph in its own file
@@ -908,7 +848,7 @@ impl Process {
                             let output_path = cs_path.join(format!("{}.dot", graph.graph.name));
                             let mut dot =
                                 create_overwriting_file(&output_path, "cross section graph")?;
-                            graph.graph.dot_serialize_io(&mut dot, settings)?;
+                            graph.write_dot(&mut dot, settings)?;
                         }
                     }
                 }
@@ -919,6 +859,7 @@ impl Process {
 
     pub(crate) fn export_uv_forests(
         &self,
+        model: &Model,
         path: impl AsRef<Path>,
         integrand_name: &str,
         graph_ids: &[usize],
@@ -946,7 +887,7 @@ impl Process {
         })?;
 
         for &graph_id in graph_ids {
-            let export = self.export_uv_forest_graph(integrand_name, graph_id, settings)?;
+            let export = self.export_uv_forest_graph(model, integrand_name, graph_id, settings)?;
             let graph_name = sanitize_file_component(&export.graph_name);
             let forest_path = integrand_path.join(format!("{graph_name}.forest.dot"));
             let mut forest_file = create_overwriting_file(&forest_path, "UV forest")?;
@@ -982,7 +923,15 @@ impl Process {
         sub_classes: Option<Vec<Vec<String>>>,
         model: &Model,
     ) -> Result<Self> {
-        let mut proc_definition = definition.unwrap_or_default();
+        let mut proc_definition = match definition {
+            Some(definition) => definition,
+            None => ProcessDefinition::from_graph_list(&graphs, generation_type, model)?,
+        };
+        if proc_definition.request.kind() != generation_type {
+            return Err(eyre!(
+                "The process request and graph collection have different generation kinds"
+            ));
+        }
         proc_definition.folder_name = process_name;
         match generation_type {
             GenerationType::Amplitude => {
@@ -993,7 +942,6 @@ impl Process {
                 } else {
                     collection.add_amplitude(Amplitude::from_graph_list(integrand_name, graphs)?);
 
-                    // TODO: construct a better default definition from graph (i.e. at least the external IDs)
                     Ok(Self {
                         settings_history: None,
                         definition: proc_definition,
@@ -1007,12 +955,8 @@ impl Process {
                 if let Some(_sub_classes) = sub_classes {
                     todo!("implement seperation of processes into user defined sub classes");
                 } else {
-                    collection.add_cross_section(CrossSection::from_graph_list(
-                        integrand_name,
-                        graphs,
-                        model,
-                    )?);
-                    // TODO: construct a better default definition from graph (i.e. at least the external IDs)
+                    collection
+                        .add_cross_section(CrossSection::from_graph_list(integrand_name, graphs)?);
                     Ok(Self {
                         settings_history: None,
                         definition: proc_definition,
@@ -1030,6 +974,12 @@ impl Process {
         runtime_default: LockedRuntimeSettings,
         thread_pool: &ThreadPool,
     ) -> Result<Vec<GeneratedGraphReport>> {
+        global_settings
+            .generation
+            .validate_for_process(self.definition.request.kind())?;
+        global_settings
+            .generation
+            .validate_for_grouping(&self.definition.grouping)?;
         let reports = self.collection.generate_integrands(
             model,
             &self.definition,
@@ -1291,13 +1241,20 @@ impl ProcessCollection {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        path::PathBuf,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    use crate::{GammaLoopContextContainer, utils::load_generic_model};
+    use super::ProcessDefinition;
+    use crate::GammaLoopContextContainer;
+    use crate::graph::Graph;
+    use crate::graph::edge::PossibleParticle;
+    use crate::initialisation;
+    use crate::model::Model;
+    use crate::utils::load_generic_model;
+    use color_eyre::Result;
+    use feynkit_generator::{GenerationType, ParticleSelector};
     use symbolica::atom::{Atom, AtomCore};
 
     fn fresh_temp_dir(name: &str) -> PathBuf {
@@ -1329,29 +1286,120 @@ mod tests {
         fs::remove_dir_all(temp).unwrap();
     }
 
+    /// Cross sections saved with final-state symmetrization divided identical-beam graphs by the
+    /// beam permutations, and generation now rejects the option: loading them must fail too.
+    #[test]
+    fn saved_cross_sections_with_final_state_symmetrization_are_rejected() {
+        use super::{Process, ProcessDefinition};
+        use feynkit_generator::{Loops, Process as GenerationProcess, Request, Symmetrize};
+
+        crate::initialisation::test_initialise().unwrap();
+        let model = Arc::new(load_generic_model("sm"));
+        let mut symbols = Vec::new();
+        symbolica::state::State::export(&mut symbols).unwrap();
+        let state_map =
+            symbolica::state::State::import(&mut std::io::Cursor::new(symbols), None).unwrap();
+        let context = GammaLoopContextContainer {
+            model: &model,
+            state_map: &state_map,
+        };
+        let temp = fresh_temp_dir("final-state-symmetrized-definition");
+        let save = |generation_type| {
+            let process = GenerationProcess::new(Vec::<i64>::new(), Vec::<i64>::new());
+            let request = match generation_type {
+                GenerationType::Amplitude => Request::amplitude(process, Loops::total(0..=0)),
+                GenerationType::CrossSection => {
+                    Request::cross_section(process, Loops::forward(0..=0))
+                }
+            }
+            .with_symmetrize(Symmetrize::FINAL);
+            ProcessDefinition::new(request).save(&temp).unwrap();
+        };
+        save(GenerationType::Amplitude);
+        assert!(Process::load_amplitude(&temp, context, None).is_ok());
+        save(GenerationType::CrossSection);
+        let Err(error) = Process::load_cross_section(&temp, context, None) else {
+            panic!("a final-state symmetrized cross section loaded");
+        };
+        let error = format!("{error:?}");
+        assert!(error.contains("regenerate it"), "{error}");
+        assert!(
+            error.contains("symmetrize_final does not apply to cross sections"),
+            "{error}"
+        );
+        // Legacy positional definitions and the v2 to v4 Request layouts must not reach
+        // bincode/model decoding. Keep the invalid payload intact on rejection.
+        for bytes in [
+            vec![0_u8; 128],
+            [b"GLPROC\x02\0".as_slice(), &[0xff; 128]].concat(),
+            [b"GLPROC\x03\0".as_slice(), &[0xff; 128]].concat(),
+            [b"GLPROC\x04\0".as_slice(), &[0xff; 128]].concat(),
+        ] {
+            fs::write(temp.join("def.bin"), &bytes).unwrap();
+            let error = format!("{:?}", ProcessDefinition::load(&temp, context).unwrap_err());
+            assert!(
+                error.contains("unsupported generation definition"),
+                "{error}"
+            );
+            assert!(error.contains("regenerate it"), "{error}");
+            assert_eq!(fs::read(temp.join("def.bin")).unwrap(), bytes);
+        }
+        fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn graph_process_inference_rejects_different_initial_states() -> Result<()> {
+        initialisation::test_initialise()?;
+        let model = Model::from_json(include_str!(
+            "../../../../assets/models/json/scalars/scalars_2p_3p.json"
+        ))?;
+        let mut graphs = Graph::from_dot(
+            include_str!("../../../../tests/resources/graphs/mass_approach_scalar_self_energy.dot"),
+            &model,
+        )?;
+        let definition =
+            ProcessDefinition::from_graph_list(&graphs, GenerationType::CrossSection, &model)?;
+        assert_eq!(
+            definition.request.process().incoming(),
+            &[ParticleSelector::Pdg(1001)]
+        );
+
+        let graph = &mut graphs[1];
+        let (_, incoming, _) = graph
+            .iter_edges_of(&graph.initial_state_cut)
+            .next()
+            .unwrap();
+        let replacement = model.particle_id_by_pdg(1002)?;
+        assert_ne!(graph.underlying[incoming].particle(), replacement);
+        graph.underlying[incoming].particle = PossibleParticle::Particle(replacement);
+        let error =
+            ProcessDefinition::from_graph_list(&graphs, GenerationType::CrossSection, &model)
+                .unwrap_err();
+        assert!(error.to_string().contains("different initial states"));
+        assert!(error.to_string().contains("--process-spec"));
+        Ok(())
+    }
+
     #[test]
     fn computed_uv_forest_process_export_uses_stored_sources_in_all_routes()
     -> color_eyre::Result<()> {
-        use crate::{
-            feyngen::GenerationType,
-            graph::{Graph, GroupId},
-            initialisation::test_initialise,
-            processes::{
-                GraphGroupSelectionSpec, Process, ProcessCollection, ProcessDefinition, ProcessList,
-            },
-            settings::{GlobalSettings, RuntimeSettings},
-            uv::{
-                UVOrchestrator, export::UVForestExportSettings, settings::FinalIntegrandDimension,
-            },
+        use crate::graph::{Graph, GroupId};
+        use crate::initialisation::test_initialise;
+        use crate::model::Model;
+        use crate::processes::{
+            GraphGroupSelectionSpec, Process, ProcessCollection, ProcessDefinition, ProcessList,
         };
+        use crate::settings::{GlobalSettings, RuntimeSettings};
+        use crate::uv::UVOrchestrator;
+        use crate::uv::export::UVForestExportSettings;
+        use crate::uv::settings::FinalIntegrandDimension;
         use std::collections::{BTreeMap, BTreeSet};
 
         test_initialise()?;
-        let model = load_generic_model("scalars");
         let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
         let runtime = RuntimeSettings::default();
         let directory = fresh_temp_dir("computed-uv-process-export");
-        for (kind, folder, source) in [
+        for (kind, folder, source, model) in [
             (
                 GenerationType::Amplitude,
                 "amplitudes",
@@ -1359,6 +1407,7 @@ mod tests {
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../tests/resources/graphs/scalar_bubble.dot"
                 )),
+                load_generic_model("scalars"),
             ),
             (
                 GenerationType::CrossSection,
@@ -1367,6 +1416,9 @@ mod tests {
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../tests/resources/graphs/mass_approach_scalar_self_energy.dot"
                 )),
+                Model::from_json(include_str!(
+                    "../../../../assets/models/json/scalars/scalars_2p_3p.json"
+                ))?,
             ),
         ] {
             for orchestrator in [UVOrchestrator::LegacyDagForest, UVOrchestrator::HedgePoset] {
@@ -1377,7 +1429,7 @@ mod tests {
                 ] {
                     // Keep the fixture's physical graph and all default subtraction
                     // terms; only the three requested CFF/UV routes differ.
-                    let mut graphs = Graph::from_string(source, &model)?;
+                    let mut graphs = Graph::from_dot(source, &model)?;
                     let exercise_selection = kind == GenerationType::CrossSection
                         && orchestrator == UVOrchestrator::HedgePoset
                         && mode == "direct_keyed";
@@ -1512,6 +1564,7 @@ mod tests {
                                 &GraphGroupSelectionSpec::from_master_graph_names(vec![
                                     graph_name.clone(),
                                 ]),
+                                &model,
                             )?;
                             assert_eq!(plan.retained_group_ids(), &[GroupId(1)]);
                             assert_eq!(plan.new_group_id_for_old(GroupId(1)), Some(GroupId(0)));
@@ -1612,6 +1665,7 @@ mod tests {
                         }
                         let export_dir = case_dir.join(phase);
                         processes.export_uv_forests(
+                            &model,
                             &export_dir,
                             0,
                             "default",
@@ -1660,10 +1714,14 @@ mod tests {
                                 actual.insert(residue.clone());
                                 let node_dot = fs::read_to_string(node.path())?;
                                 assert!(node_dot.contains("forest_residue_index"));
-                                for exported in Graph::from_string(&node_dot, &model)? {
+                                for exported in Graph::from_dot(&node_dot, &model)? {
                                     *exported_expressions
                                         .entry((forest_index, residue.clone()))
-                                        .or_insert(Atom::Zero) += exported.global_prefactor.num;
+                                        .or_insert(Atom::Zero) +=
+                                        feynkit_graph::NumeratorInterface::export(
+                                            &exported.global_prefactor.num,
+                                        )
+                                        .0;
                                 }
                             }
                             assert_eq!(&actual, expected, "a physical cut lost a residue order");
@@ -1708,7 +1766,7 @@ mod tests {
                                 None,
                             )?;
                             let context = GammaLoopContextContainer {
-                                model: &model,
+                                model: &Arc::new(model.clone()),
                                 state_map: &state_map,
                             };
                             let path = saved.join(folder).join("export_fixture");
@@ -1735,6 +1793,7 @@ mod tests {
                     source_graph.name.push_str("_mismatch");
                     let error = processes
                         .export_uv_forests(
+                            &model,
                             case_dir.join("mismatch"),
                             0,
                             "default",
@@ -1758,6 +1817,7 @@ mod tests {
                     };
                     let topology_dir = case_dir.join("topology_without_source");
                     processes.export_uv_forests(
+                        &model,
                         &topology_dir,
                         0,
                         "default",
@@ -1780,6 +1840,7 @@ mod tests {
                     );
                     let error = processes
                         .export_uv_forests(
+                            &model,
                             case_dir.join("missing_source"),
                             0,
                             "default",
@@ -1797,7 +1858,10 @@ mod tests {
 
     #[test]
     fn test_proc_definition_encode() {
-        let def = crate::processes::ProcessDefinition::default();
+        let def = crate::processes::ProcessDefinition::new(feynkit_generator::Request::amplitude(
+            feynkit_generator::Process::new(Vec::<i64>::new(), Vec::<i64>::new()),
+            feynkit_generator::Loops::total(1..=1),
+        ));
         let encoded = bincode::encode_to_vec(&def, bincode::config::standard()).unwrap();
         let model_sm = load_generic_model("sm");
 
@@ -1807,7 +1871,7 @@ mod tests {
             symbolica::state::State::import(&mut std::io::Cursor::new(symbols), None).unwrap();
 
         let context = GammaLoopContextContainer {
-            model: &model_sm,
+            model: &Arc::new(model_sm.clone()),
             state_map: &state_map,
         };
 

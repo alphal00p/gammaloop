@@ -1,4 +1,4 @@
-digraph fermi_triple_pole {
+digraph fermi_triple_pole { graph [projector=1]
     // A repeated massive fermion pole, with constant local numerators.
     // The third-order pole produces both a Fermi delta and its derivative.
     node [num=1];

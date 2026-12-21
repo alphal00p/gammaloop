@@ -1,37 +1,34 @@
+use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use std::sync::Arc;
+use symbolica::printer::RenderExt;
 
+use crate::cff::PhaseQuenchedDifference;
 use color_eyre::Result;
 use eyre::{Context, eyre};
 use linnet::half_edge::subgraph::SubSetOps;
 use linnet::parser::DotGraph;
 use serde::{Deserialize, Serialize};
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::Atom;
 
-use crate::{
-    cff::CutCFFIndex,
-    graph::{
-        Graph,
-        cuts::{CutSet, ResidueSelector},
-    },
-    integrands::process::ProcessIntegrand,
-    processes::{DotExportSettings, ProcessCollection, process::Process},
-    settings::global::GenerationSettings,
-    uv::{
-        UVOrchestrator,
-        approx::{
-            CutStructure, OrientationProjection,
-            local_3d::Local3DProjectionPath,
-            local_4d::{Local4dBranchProvenance, Local4dComponentProvenance},
-            projected_4d::Local4dProjectionContext,
-        },
-        forest::CutForests,
-        hedge_poset::Wood as HedgePosetWood,
-        orchestrator::validate_local_counterterm_schemes,
-        settings::FinalIntegrandDimension,
-        wood::CutWoods,
-    },
-};
+use crate::cff::CutCFFIndex;
+use crate::graph::Graph;
+use crate::graph::cuts::{CutSet, ResidueSelector};
+use crate::graph::dot_keys::RuntimeDotKeys;
+use crate::integrands::process::ProcessIntegrand;
+use crate::model::Model;
+use crate::processes::process::Process;
+use crate::processes::{DotExportSettings, ProcessCollection};
+use crate::settings::global::GenerationSettings;
+use crate::uv::UVOrchestrator;
+use crate::uv::approx::local_3d::Local3DProjectionPath;
+use crate::uv::approx::local_4d::{Local4dBranchProvenance, Local4dComponentProvenance};
+use crate::uv::approx::{CutStructure, OrientationProjection};
+use crate::uv::forest::CutForests;
+use crate::uv::hedge_poset::Wood as HedgePosetWood;
+use crate::uv::orchestrator::validate_local_counterterm_schemes;
+use crate::uv::settings::FinalIntegrandDimension;
+use crate::uv::wood::CutWoods;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct UVForestNodeProvenance {
@@ -122,6 +119,7 @@ pub(crate) struct UVForestNodeExpression {
 impl Process {
     pub fn export_uv_forest_graph(
         &self,
+        model: &Model,
         integrand_name: &str,
         graph_id: usize,
         settings: &UVForestExportSettings,
@@ -192,6 +190,10 @@ impl Process {
                 graph.production_3d_expression_options(generation_settings, representation)
             })
             .transpose()?;
+        let phase_quenched_difference = source
+            .filter(|_| generation_settings.medium.phase_quenched_difference)
+            .map(|(graph, _)| PhaseQuenchedDifference::new(graph))
+            .transpose()?;
         let orientation = source
             .zip(cff_options.as_ref())
             .map(|((_, expression), options)| {
@@ -202,6 +204,7 @@ impl Process {
                     generation_settings.requires_complete_orientation_sum(),
                 )
                 .with_vacuum_subtraction(generation_settings.medium.vacuum_subtraction)
+                .with_phase_quenched_difference(phase_quenched_difference.as_ref())
             });
         match integrand {
             ProcessIntegrand::Amplitude(integrand) => {
@@ -215,6 +218,7 @@ impl Process {
                 let cut_structure = CutStructure::empty(&term.graph);
                 export_graph(
                     &term.graph,
+                    model,
                     cut_structure,
                     orientation,
                     generation_settings,
@@ -258,9 +262,15 @@ impl Process {
                     .iter()
                     .map(|group| group.lu_prefactor(&term.graph, &term.cuts))
                     .collect::<Result<Vec<_>>>()?;
+                // The term owns its physical cuts; reattach them in this transient view,
+                // as `save dot` does, so that its forest node graphs have a DOT export.
+                // No UV forest computation reads them.
+                let mut graph = term.graph.clone();
+                graph.finalized_cuts = term.cuts.raw.clone();
 
                 export_graph(
-                    &term.graph,
+                    &graph,
+                    model,
                     cut_structure,
                     orientation,
                     generation_settings,
@@ -274,6 +284,7 @@ impl Process {
 
 fn export_graph(
     graph: &Graph,
+    model: &Model,
     cut_structure: CutStructure,
     orientation: Option<OrientationProjection<'_>>,
     generation_settings: &GenerationSettings,
@@ -306,6 +317,7 @@ fn export_graph(
                 forest_index,
                 &forest_name,
                 &mut graph,
+                model,
                 single_cut,
                 orientation,
                 generation_settings,
@@ -318,6 +330,7 @@ fn export_graph(
                 forest_index,
                 &forest_name,
                 &mut graph,
+                model,
                 single_cut,
                 orientation,
                 generation_settings,
@@ -342,6 +355,7 @@ fn export_legacy_forest(
     forest_index: usize,
     forest_name: &str,
     graph: &mut Graph,
+    model: &Model,
     cut_structure: CutStructure,
     orientation: Option<OrientationProjection<'_>>,
     generation_settings: &GenerationSettings,
@@ -350,7 +364,7 @@ fn export_legacy_forest(
     forest_dot: &mut String,
     node_terms: &mut Vec<UVForestNodeTerm>,
 ) -> Result<()> {
-    let cut_woods = CutWoods::new(cut_structure, graph, generation_settings)?;
+    let cut_woods = CutWoods::new(cut_structure, graph, model, generation_settings)?;
     let mut cut_forests = cut_woods.unfold(graph);
     let Some(forest) = cut_forests.forests.first_mut() else {
         return Err(eyre!("Legacy UV exporter produced no forest"));
@@ -411,6 +425,7 @@ fn export_hedge_poset_forest(
     forest_index: usize,
     forest_name: &str,
     graph: &mut Graph,
+    model: &Model,
     cut_structure: CutStructure,
     orientation: Option<OrientationProjection<'_>>,
     generation_settings: &GenerationSettings,
@@ -419,7 +434,7 @@ fn export_hedge_poset_forest(
     forest_dot: &mut String,
     node_terms: &mut Vec<UVForestNodeTerm>,
 ) -> Result<()> {
-    let wood = HedgePosetWood::new(cut_structure, graph, generation_settings)?;
+    let wood = HedgePosetWood::new(cut_structure, graph, model, generation_settings)?;
     let mut forests = wood.unfold();
     forest_dot.push_str(&name_dot_graph(forests.dot_serialize(), forest_name));
     forest_dot.push('\n');
@@ -432,6 +447,7 @@ fn export_hedge_poset_forest(
         FinalIntegrandDimension::FourD => {
             forests.integrate(
                 graph,
+                model,
                 crate::utils::vakint()?,
                 &generation_settings.uv,
                 generation_settings.medium.vacuum_subtraction,
@@ -442,16 +458,21 @@ fn export_hedge_poset_forest(
             // A computed 3D export carries provenance from the direct
             // orientation-local CFF projections themselves. Do not construct
             // unrelated 4D atoms merely to annotate this diagnostic output.
-            forests.compute(
+            let vakint = crate::utils::vakint()?;
+            let orientation = orientation.ok_or_else(|| {
+                eyre!("Computed UV forest export requires its stored production CFF expression")
+            })?;
+            let mut context = Local4dProjectionContext::default();
+            forests.prepare_four_d(
                 graph,
-                crate::utils::vakint()?,
-                orientation.ok_or_else(|| {
-                    eyre!("Computed UV forest export requires its stored production CFF expression")
-                })?,
+                model,
+                vakint,
                 &generation_settings.uv,
-                true,
-                &mut Local4dProjectionContext::default(),
+                orientation.vacuum_subtraction,
+                &mut context,
             )?;
+            forests.compute(graph, orientation, &generation_settings.uv, &mut context)?;
+            drop(context);
             forests.export_node_expressions(forest_index, post_process)?
         }
     };
@@ -474,12 +495,11 @@ fn node_expression_to_dot(
         forest_name, term.node_index, term.term_index
     );
     let mut dot_graph = graph
-        .with_global_numerator_only(graph_name, term.numerator.clone())
-        .to_dot_graph_with_settings(&DotExportSettings {
-            split_xs_by_initial_states: true,
-            output_full_numerator: false,
-            ..DotExportSettings::default()
-        });
+        .with_global_numerator_only(
+            graph_name,
+            crate::numerator::AppliedFeynmanRule::new(term.numerator.clone())?.expr,
+        )
+        .to_dot_graph_with_settings(&DotExportSettings::default())?;
     dot_graph
         .global_data
         .statements
@@ -514,12 +534,13 @@ fn node_expression_to_dot(
     }
     let full_num = term
         .numerator
-        .printer(SpensoPrintSettings::typst_options())
+        .render()
+        .with(&SpensoPrintSettings::typst_options())
         .to_string();
     dot_graph
         .global_data
         .statements
-        .insert("full_num".into(), full_num);
+        .insert(RuntimeDotKeys::FULL_NUM.into(), full_num);
 
     let mut dot = Vec::new();
     dot_graph
@@ -576,38 +597,32 @@ fn residue_suffix(index: CutCFFIndex) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::graph::FeynmanGraph;
+    use crate::model::ModelGammaLoopExt;
+    use feynkit_generator::GenerationType;
     use std::sync::{Arc, Once, OnceLock};
 
     use linnet::parser::DotGraph;
-    use symbolica::{
-        atom::{Atom, AtomCore},
-        function, symbol,
-    };
+    use symbolica::atom::{Atom, AtomCore};
+    use symbolica::{function, symbol};
 
     use super::{
         UVForestExportSettings, UVForestLocalProvenance, UVForestNodeExpression,
         UVForestNodeProvenance, UVForestNodeTerm, UVForestProvenance, export_graph,
         node_expression_to_dot, sanitize_file_component,
     };
-    use crate::{
-        cff::CutCFFIndex,
-        dot,
-        graph::{FeynmanGraph, Graph, parse::IntoGraph},
-        initialisation::test_initialise,
-        settings::global::GenerationSettings,
-        utils::GS,
-        uv::{
-            ApproximationType, UVOrchestrator, UVgenerationSettings,
-            approx::{
-                CutStructure, OrientationProjection,
-                local_4d::{
-                    Local4dBranch, Local4dBranchProvenance, Local4dComponentProvenance,
-                    Local4dRouteSignature,
-                },
-            },
-            settings::FinalIntegrandDimension,
-        },
+    use crate::cff::CutCFFIndex;
+    use crate::dot;
+    use crate::graph::Graph;
+    use crate::initialisation::test_initialise;
+    use crate::settings::global::GenerationSettings;
+    use crate::utils::GS;
+    use crate::uv::approx::local_4d::{
+        Local4dBranch, Local4dBranchProvenance, Local4dComponentProvenance, Local4dRouteSignature,
     };
+    use crate::uv::approx::{CutStructure, OrientationProjection};
+    use crate::uv::settings::FinalIntegrandDimension;
+    use crate::uv::{ApproximationType, UVOrchestrator, UVgenerationSettings};
 
     static EXPORT_TEST_INIT: Once = Once::new();
     static SM_MODEL: OnceLock<crate::model::Model> = OnceLock::new();
@@ -657,16 +672,18 @@ mod tests {
     fn computed_node_full_numerator_is_a_spenso_aware_typst_fragment() {
         EXPORT_TEST_INIT.call_once(|| test_initialise().unwrap());
         let graph: Graph = dot!(digraph G {
-                ext [style=invis]
-                node [num=1]
-                ext -> A
-                C -> A
-                A -> D
-                D -> B
-                B -> C
-                C -> D
-                B -> ext
-            }, SM_MODEL.get_or_init(|| crate::utils::load_generic_model("sm")))
+            graph [projector=1]
+            ext [style=invis]
+            node [num=1]
+            edge [particle=H mass=0 num=1]
+            ext -> A
+            C -> A [lmb_id=0]
+            A -> D
+            D -> B
+            B -> C
+            C -> D [lmb_id=1]
+            B -> ext
+        })
         .unwrap();
         let term = UVForestNodeExpression {
             forest_index: 0,
@@ -680,20 +697,22 @@ mod tests {
 
         let exported = node_expression_to_dot(&graph, "uv_typst", term).unwrap();
 
-        assert!(exported.dot.contains(r#"full_num = "op(\"Tr\")(1)";"#));
-        assert!(!exported.dot.contains("gammalooprs::Truncate"));
+        let parsed: DotGraph = DotGraph::from_string(&exported.dot).unwrap();
+        let full_num = &parsed.global_data.statements["full_num"];
+        assert_eq!(full_num, r#"op("Tr")(1)"#);
+        assert!(!full_num.contains("gammalooprs::Truncate"));
         assert!(!exported.dot.contains("forest_provenance"));
     }
 
     #[test]
     fn computed_node_full_numerator_distinguishes_physical_and_uv_mass_denominators() {
         EXPORT_TEST_INIT.call_once(|| test_initialise().unwrap());
-        let graph: Graph = dot!(digraph G {
+        let graph: Graph = dot!(digraph G { graph [projector=1]  edge [mass=0 num=1]
                 ext [style=invis]
                 node [num=1]
-                ext -> A
-                A -> A
-                A -> ext
+                ext -> A [particle=H]
+                A -> A [particle=H lmb_id=0]
+                A -> ext [particle=H]
             }, SM_MODEL.get_or_init(|| crate::utils::load_generic_model("sm")))
         .unwrap();
         let momentum_squared = Atom::var(symbol!("inspect_momentum_squared"));
@@ -750,9 +769,11 @@ mod tests {
     #[test]
     fn computed_hedge_4d_export_has_one_all_none_term_per_node() {
         EXPORT_TEST_INIT.call_once(|| test_initialise().unwrap());
-        let graph: Graph = include_str!("../../../../tests/resources/graphs/scalar_bubble.dot")
-            .into_graph(SCALAR_MODEL.get_or_init(|| crate::utils::load_generic_model("scalars")))
-            .unwrap();
+        let graph: Graph = crate::graph::parse::IntoGraph::into_graph(
+            include_str!("../../../../tests/resources/graphs/scalar_bubble.dot"),
+            SCALAR_MODEL.get_or_init(|| crate::utils::load_generic_model("scalars")),
+        )
+        .unwrap();
         let generation_settings = GenerationSettings {
             uv: UVgenerationSettings {
                 generate_integrated: false,
@@ -764,6 +785,7 @@ mod tests {
         };
         let export = export_graph(
             &graph,
+            &graph.model,
             CutStructure::empty(&graph),
             None,
             &generation_settings,
@@ -795,9 +817,11 @@ mod tests {
     #[test]
     fn computed_hedge_3d_export_retains_direct_projection_provenance() {
         EXPORT_TEST_INIT.call_once(|| test_initialise().unwrap());
-        let mut graph: Graph = include_str!("../../../../tests/resources/graphs/scalar_bubble.dot")
-            .into_graph(SCALAR_MODEL.get_or_init(|| crate::utils::load_generic_model("scalars")))
-            .unwrap();
+        let mut graph: Graph = crate::graph::parse::IntoGraph::into_graph(
+            include_str!("../../../../tests/resources/graphs/scalar_bubble.dot"),
+            SCALAR_MODEL.get_or_init(|| crate::utils::load_generic_model("scalars")),
+        )
+        .unwrap();
         let generation_settings = GenerationSettings {
             uv: UVgenerationSettings {
                 generate_integrated: false,
@@ -826,6 +850,7 @@ mod tests {
         );
         let export = export_graph(
             &graph,
+            &graph.model,
             CutStructure::empty(&graph),
             Some(orientation),
             &generation_settings,
@@ -891,9 +916,11 @@ mod tests {
     #[test]
     fn computed_legacy_4d_export_is_rejected_contextually() {
         EXPORT_TEST_INIT.call_once(|| test_initialise().unwrap());
-        let graph: Graph = include_str!("../../../../tests/resources/graphs/scalar_bubble.dot")
-            .into_graph(SCALAR_MODEL.get_or_init(|| crate::utils::load_generic_model("scalars")))
-            .unwrap();
+        let graph: Graph = crate::graph::parse::IntoGraph::into_graph(
+            include_str!("../../../../tests/resources/graphs/scalar_bubble.dot"),
+            SCALAR_MODEL.get_or_init(|| crate::utils::load_generic_model("scalars")),
+        )
+        .unwrap();
         let generation_settings = GenerationSettings {
             uv: UVgenerationSettings {
                 final_integrand: FinalIntegrandDimension::FourD,
@@ -904,6 +931,7 @@ mod tests {
         };
         let error = export_graph(
             &graph,
+            &graph.model,
             CutStructure::empty(&graph),
             None,
             &generation_settings,
@@ -924,12 +952,12 @@ mod tests {
     #[test]
     fn computed_hedge_provenance_survives_json_and_dot_round_trip() {
         EXPORT_TEST_INIT.call_once(|| test_initialise().unwrap());
-        let graph: Graph = dot!(digraph G {
+        let graph: Graph = dot!(digraph G { graph [projector=1]  edge [mass=0 num=1]
                 ext [style=invis]
                 node [num=1]
-                ext -> A
-                A -> A
-                A -> ext
+                ext -> A [particle=H]
+                A -> A [particle=H lmb_id=0]
+                A -> ext [particle=H]
             }, SM_MODEL.get_or_init(|| crate::utils::load_generic_model("sm")))
         .unwrap();
         let provenance = Arc::new(UVForestProvenance {
@@ -1003,14 +1031,12 @@ mod tests {
 
     #[test]
     fn computed_exports_match_physical_production_normalization() -> color_eyre::Result<()> {
-        use crate::{
-            feyngen::GenerationType,
-            processes::{Process, ProcessCollection, ProcessDefinition},
-            settings::{GlobalSettings, RuntimeSettings},
-            utils::{W_, load_generic_model},
-            uv::marker::UvMarker,
-        };
-        use linnet::half_edge::{involution::EdgeIndex, subgraph::SubSetOps};
+        use crate::processes::{Process, ProcessCollection, ProcessDefinition};
+        use crate::settings::{GlobalSettings, RuntimeSettings};
+        use crate::utils::{W_, load_generic_model};
+        use crate::uv::marker::UvMarker;
+        use linnet::half_edge::involution::EdgeIndex;
+        use linnet::half_edge::subgraph::SubSetOps;
         use symbolica::atom::{AtomCore, AtomView};
 
         test_initialise()?;
@@ -1039,10 +1065,13 @@ mod tests {
                     for _ in 0..multiplicity {
                         source.push_str("left -> right [particle=scalar_0];");
                     }
-                    source.push('}');
+                    source.push_str(&format!(
+                        "final_state={:?};}}",
+                        vec!["scalar_0"; multiplicity].join(",")
+                    ));
                     (GenerationType::CrossSection, source)
                 };
-                let graphs = Graph::from_string(&source, &model)?;
+                let graphs = Graph::from_dot(&source, &model)?;
                 let definition = ProcessDefinition::from_graph_list(&graphs, kind, &model)?;
                 let mut process = Process::from_graph_list(
                     "export_phase".into(),
@@ -1089,6 +1118,7 @@ mod tests {
                     }
                 };
                 let exported = process.export_uv_forest_graph(
+                    &model,
                     "default",
                     0,
                     &UVForestExportSettings { computed: true },
@@ -1104,14 +1134,15 @@ mod tests {
                     .collect::<Vec<_>>();
                 let mut actual = Atom::Zero;
                 for term in &exported.node_terms {
-                    for parsed in Graph::from_string(&term.dot, &model)? {
+                    for parsed in Graph::from_dot(&term.dot, &model)? {
                         actual += UvMarker::new(&settings.generation.uv).finish(
-                            &parsed
-                                .global_prefactor
-                                .num
-                                .replace_multiple(&split)
-                                .replace(GS.den(W_.a_, W_.b_, W_.c_, W_.d_))
-                                .with(W_.d_),
+                            &feynkit_graph::NumeratorInterface::export(
+                                &parsed.global_prefactor.num,
+                            )
+                            .0
+                            .replace_multiple(&split)
+                            .replace(GS.den(W_.a_, W_.b_, W_.c_, W_.d_))
+                            .with(W_.d_),
                         );
                     }
                 }
@@ -1146,8 +1177,10 @@ mod tests {
                     }
                 }
                 if multiplicity != 0 {
-                    let [coupling, expression] = model.get_coupling("SCALAR_COUPLING").rep_rule();
-                    let lambda: Atom = model.get_parameter("lam").name.into();
+                    let record = model.get_coupling("SCALAR_COUPLING");
+                    let coupling = Atom::from(crate::model::UFOSymbol::from(record.name.as_str()));
+                    let expression = record.expression.clone();
+                    let lambda = Atom::from(crate::model::UFOSymbol::from("lam"));
                     // The runtime tree-denominator function is the identity;
                     // these contact Born graphs have an empty product inside it.
                     let mut physical = actual
@@ -1184,11 +1217,11 @@ mod tests {
     fn computed_export_retains_nonempty_forests_in_all_routes_and_orchestrators()
     -> color_eyre::Result<()> {
         test_initialise()?;
-        let mut graph: Graph = dot!(digraph computed_direct_forest {
+        let mut graph: Graph = dot!(digraph computed_direct_forest { graph [projector=1]
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
         })?;
         let mut generation = GenerationSettings::default();
         assert!(generation.uv.subtract_uv);
@@ -1223,6 +1256,7 @@ mod tests {
                 );
                 let exported = export_graph(
                     &graph,
+                    &graph.model,
                     CutStructure::empty(&graph),
                     Some(projection),
                     &generation,
@@ -1249,6 +1283,7 @@ mod tests {
 
                 let topology = export_graph(
                     &graph,
+                    &graph.model,
                     CutStructure::empty(&graph),
                     None,
                     &generation,

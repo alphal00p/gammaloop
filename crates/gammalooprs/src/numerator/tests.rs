@@ -1,52 +1,40 @@
 use brotli::CompressorWriter;
-use idenso::{dirac::GammaSimplifier, representations::Bispinor};
+use feynkit_generator::{Loops, Naming, NumeratorOptions, Process, Restrict, Run, TopologyRules, VertexSelector};
+use idenso::dirac::GammaSimplifier;
+use idenso::representations::Bispinor;
 use insta::assert_snapshot;
 use linnet::half_edge::involution::Orientation;
-use spenso::{
-    algebra::{complex::Complex, upgrading_arithmetic::FallibleSub},
-    iterators::IteratableTensor,
-    network::library::symbolic::ETS,
-    structure::{
-        representation::{Minkowski, RepName},
-        slot::IsAbstractSlot,
-        HasStructure,
-    },
-    tensors::{
-        data::{DenseTensor, SparseOrDense, StorageTensor},
-        parametric::{atomcore::TensorAtomMaps, ParamTensor},
-    },
-};
-use std::{
-    fs::File,
-    io::BufWriter,
-    path::{Path, PathBuf},
-};
-use symbolica::{
-    atom::{Atom, AtomCore},
-    domains::rational::Rational,
-    function, parse,
-};
+use spenso::algebra::complex::Complex;
+use spenso::algebra::upgrading_arithmetic::FallibleSub;
+use spenso::iterators::IteratableTensor;
+use spenso::network::library::symbolic::ETS;
+use spenso::structure::representation::{Minkowski, RepName};
+use spenso::structure::slot::IsAbstractSlot;
+use spenso::structure::HasStructure;
+use spenso::tensors::data::{DenseTensor, SparseOrDense, StorageTensor};
+use spenso::tensors::parametric::atomcore::TensorAtomMaps;
+use spenso::tensors::parametric::ParamTensor;
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use symbolica::atom::{Atom, AtomCore};
+use symbolica::domains::rational::Rational;
+use symbolica::{function, parse};
 
-use crate::{
-    cross_section::Amplitude,
-    feyngen::diagram_generator::{EdgeColor, NodeColorWithVertexRule},
-    graph::{BareGraph, Graph},
-    initialize_reps,
-    model::Model,
-    momentum::{Dep, ExternalMomenta, Helicity},
-    momentum::sample::{LoopMomenta, MomentumSample},
-    numerator::{aind::Aind, ContractionSettings, ExtraInfo, GlobalPrefactor, Network},
-    tests_from_pytest::{
-        load_amplitude_output, load_generic_model, sample_generator, test_export_settings,
-    },
-    utils::{self, ApproxEq, F},
-    DependentMomentaConstructor, Externals, RotationSetting, Settings,
-};
+use crate::cross_section::Amplitude;
+use crate::feyngen::feynkit::FeynmanDiagramGammaLoopExt;
+use crate::graph::{BareGraph, Graph};
+use crate::{DependentMomentaConstructor, Externals, RotationSetting, Settings, initialize_reps, utils};
+use crate::model::Model;
+use crate::momentum::{Dep, ExternalMomenta, Helicity};
+use crate::momentum::sample::{LoopMomenta, MomentumSample};
+use crate::numerator::aind::Aind;
+use crate::numerator::{ContractionSettings, ExtraInfo, GlobalPrefactor, Network};
+use crate::tests_from_pytest::{load_amplitude_output, load_generic_model, sample_generator, test_export_settings};
+use crate::utils::{ApproxEq, F};
 
-use super::{
-    Evaluate, EvaluatorOptions, Numerator, NumeratorCompileOptions, NumeratorEvaluatorOptions,
-    UnInit,
-};
+use super::{Evaluate, EvaluatorOptions, Numerator, NumeratorCompileOptions, NumeratorEvaluatorOptions, UnInit};
 
 #[test]
 fn hhgghh() {
@@ -64,7 +52,7 @@ fn hhgghh() {
 fn compare_poly_to_direct(graph: &BareGraph, prefactor: &GlobalPrefactor) -> bool {
     let color_simplified = Numerator::default()
         .from_graph(graph, prefactor)
-        .color_simplify();
+        .color_simplify().unwrap();
 
     let poly = color_simplified
         .clone()
@@ -92,7 +80,7 @@ fn compare_poly_to_direct(graph: &BareGraph, prefactor: &GlobalPrefactor) -> boo
 pub(crate) fn save_expr(graph: &BareGraph, prefactor: &GlobalPrefactor, name: &str) {
     let color_simplified = Numerator::default()
         .from_graph(graph, prefactor)
-        .color_simplify();
+        .color_simplify().unwrap();
     let direct = color_simplified
         .parse()
         .unwrap()
@@ -276,8 +264,8 @@ fn tree_ta_ta_1() {
                 &graph.bare_graph,
                 &test_export_settings.numerator_settings.global_prefactor
             )
-            .color_simplify()
-            .gamma_simplify()
+            .color_simplify().unwrap()
+            .gamma_simplify().unwrap()
             .export()
     );
 }
@@ -298,7 +286,7 @@ pub(crate) fn validate_gamma(g: Graph<UnInit>, model: &Model, path: PathBuf) {
 
     let mut num_nogamma = num
         .clone()
-        .color_simplify()
+        .color_simplify().unwrap()
         // .gamma_symplify()
         .parse()
         .unwrap()
@@ -316,8 +304,8 @@ pub(crate) fn validate_gamma(g: Graph<UnInit>, model: &Model, path: PathBuf) {
         );
     let mut num_gamma = num
         .clone()
-        .color_simplify()
-        .gamma_simplify()
+        .color_simplify().unwrap()
+        .gamma_simplify().unwrap()
         .parse()
         .unwrap()
         .contract::<Rational>(ContractionSettings::<Rational>::Normal)
@@ -607,7 +595,7 @@ fn tree_h_ttxaah_0() {
     };
 
     num.from_global(expr, &prefactor)
-        .color_simplify()
+        .color_simplify().unwrap()
         // .color_project()
         // .gamma_symplify()
         .parse()
@@ -619,7 +607,7 @@ fn tree_h_ttxaah_0() {
 
 #[test]
 fn color() {
-    insta::assert_snapshot!("Single color string",Numerator::default().from_global(parse!("f(coad(8,1),coad(8,11),coad(8,21))*f(coad(8,21),coad(8,2),coad(8,12))*f(coad(8,3),coad(8,12),coad(8,22))*f(coad(8,22),coad(8,4),coad(8,13))*f(coad(8,5),coad(8,13),coad(8,23))*f(coad(8,23),coad(8,6),coad(8,14))*f(coad(8,7),coad(8,14),coad(8,24))*f(coad(8,24),coad(8,8),coad(8,11))*f(coad(8,1),coad(8,2),coad(8,3))*f(coad(8,4),coad(8,5),coad(8,6))*id(coad(8,7),coad(8,8))"), &GlobalPrefactor::default()).color_simplify().export());
+    insta::assert_snapshot!("Single color string",Numerator::default().from_global(parse!("f(coad(8,1),coad(8,11),coad(8,21))*f(coad(8,21),coad(8,2),coad(8,12))*f(coad(8,3),coad(8,12),coad(8,22))*f(coad(8,22),coad(8,4),coad(8,13))*f(coad(8,5),coad(8,13),coad(8,23))*f(coad(8,23),coad(8,6),coad(8,14))*f(coad(8,7),coad(8,14),coad(8,24))*f(coad(8,24),coad(8,8),coad(8,11))*f(coad(8,1),coad(8,2),coad(8,3))*f(coad(8,4),coad(8,5),coad(8,6))*id(coad(8,7),coad(8,8))"), &GlobalPrefactor::default()).color_simplify().unwrap().export());
 }
 
 #[test]
@@ -788,7 +776,7 @@ fn one_loop_lbl() {
 
     println!(
         "canonized with color:{:+}",
-        feyn.color_simplify()
+        feyn.color_simplify().unwrap()
             .canonize_lorentz()
             .unwrap()
             .get_single_atom()
@@ -799,8 +787,8 @@ fn one_loop_lbl() {
 #[test]
 
 fn bug_check() {
-    let a = parse!("-1/9*𝑖*ee^2*G^2*(-TR+TR*Nc^2)*(P(0,mink(4,25))+K(1,mink(4,25)))*Metric(mink(4,0),mink(4,1))*Metric(mink(4,2),mink(4,3))*id(mink(4,2),mink(4,4))*id(mink(4,3),mink(4,5))*γ(mink(4,0),bis(4,9),bis(4,6))*γ(mink(4,1),bis(4,8),bis(4,7))*γ(mink(4,4),bis(4,5),bis(4,4))*γ(mink(4,5),bis(4,3),bis(4,2))*γ(mink(4,25),bis(4,4),bis(4,3))*γ(mink(4,27),bis(4,7),bis(4,9))*γ(mink(4,28),bis(4,6),bis(4,5))*γ(mink(4,29),bis(4,2),bis(4,8))*K(0,mink(4,27))*K(1,mink(4,28))*K(1,mink(4,29))");
-    //let b = parse!("-1/9*𝑖*ee^2*G^2*(-TR+TR*Nc^2)*(P(0,mink(4,25))+K(1,mink(4,25)))*Metric(mink(4,0),mink(4,1))*Metric(mink(4,2),mink(4,3))*id(mink(4,2),mink(4,4))*id(mink(4,3),mink(4,5))*γ(mink(4,0),bis(4,9),bis(4,6))*γ(mink(4,1),bis(4,8),bis(4,7))*γ(mink(4,4),bis(4,5),bis(4,4))*γ(mink(4,5),bis(4,3),bis(4,2))*γ(mink(4,25),bis(4,4),bis(4,3))*γ(mink(4,27),bis(4,7),bis(4,9))*γ(mink(4,28),bis(4,6),bis(4,5))*γ(mink(4,29),bis(4,2),bis(4,8))*K(0,mink(4,27))*K(1,mink(4,28))*K(1,mink(4,29))").unwrap();
+    let a = parse!("-1/9*𝑖*ee^2*G^2*(-spenso::idx(2,spenso::cof(3))+spenso::idx(2,spenso::cof(3))*Nc^2)*(P(0,mink(4,25))+K(1,mink(4,25)))*Metric(mink(4,0),mink(4,1))*Metric(mink(4,2),mink(4,3))*id(mink(4,2),mink(4,4))*id(mink(4,3),mink(4,5))*γ(mink(4,0),bis(4,9),bis(4,6))*γ(mink(4,1),bis(4,8),bis(4,7))*γ(mink(4,4),bis(4,5),bis(4,4))*γ(mink(4,5),bis(4,3),bis(4,2))*γ(mink(4,25),bis(4,4),bis(4,3))*γ(mink(4,27),bis(4,7),bis(4,9))*γ(mink(4,28),bis(4,6),bis(4,5))*γ(mink(4,29),bis(4,2),bis(4,8))*K(0,mink(4,27))*K(1,mink(4,28))*K(1,mink(4,29))");
+    //let b = parse!("-1/9*𝑖*ee^2*G^2*(-spenso::idx(2,spenso::cof(3))+spenso::idx(2,spenso::cof(3))*Nc^2)*(P(0,mink(4,25))+K(1,mink(4,25)))*Metric(mink(4,0),mink(4,1))*Metric(mink(4,2),mink(4,3))*id(mink(4,2),mink(4,4))*id(mink(4,3),mink(4,5))*γ(mink(4,0),bis(4,9),bis(4,6))*γ(mink(4,1),bis(4,8),bis(4,7))*γ(mink(4,4),bis(4,5),bis(4,4))*γ(mink(4,5),bis(4,3),bis(4,2))*γ(mink(4,25),bis(4,4),bis(4,3))*γ(mink(4,27),bis(4,7),bis(4,9))*γ(mink(4,28),bis(4,6),bis(4,5))*γ(mink(4,29),bis(4,2),bis(4,8))*K(0,mink(4,27))*K(1,mink(4,28))*K(1,mink(4,29))").unwrap();
     let b = a.clone() * -1;
     println!("a/b={}  TT", a / b);
 }
@@ -881,7 +869,7 @@ fn one_loop_lbl_concretize() {
 
     let feyn = Numerator::default()
         .from_graph(&graph.bare_graph, &GlobalPrefactor::default())
-        .color_simplify()
+        .color_simplify().unwrap()
         .parse();
 
     // let reps = feyn.random_concretize_reps(None, true);
@@ -915,36 +903,46 @@ fn one_loop_lbl_concretize() {
 #[test]
 fn dumb_four_gluon() {
     let model = load_generic_model("sm");
-
-    let gggg = NodeColorWithVertexRule {
-        external_tag: 0,
-        vertex_rule: model.get_vertex_rule("V_37"),
-    };
-    let mut four_gluon = symbolica::graph::Graph::new();
-    let v = four_gluon.add_node(gggg);
-    let g = EdgeColor::from_particle(model.get_particle("g"));
-
-    four_gluon.add_edge(v, v, false, g).unwrap();
-    four_gluon.add_edge(v, v, false, g).unwrap();
-
-    let graph = BareGraph::from_symbolica_graph(
-        &model,
-        "gggg".into(),
-        &four_gluon,
-        Atom::num(1),
-        vec![],
-        None,
-    )
-    .unwrap();
+    let process = Process::new(Vec::<i64>::new(), Vec::<i64>::new());
+    let request = process
+        .amplitude(Loops::total(2..=2))
+        .with_topology(
+            TopologyRules::new()
+                .with_self_loops(true)
+                .with_max_vertices(1),
+        )
+        .with_restrict(Restrict::new().only_vertices([VertexSelector::Name("V_37".to_owned())]));
+    let generated = request
+        .generate(Arc::new(model.clone()), &Run::default())
+        .unwrap()
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+            &Run::default(),
+        )
+        .unwrap();
+    let diagram = generated
+        .diagrams()
+        .iter()
+        .find(|diagram| {
+            diagram.vertices().count() == 1
+                && diagram.edges().count() == 2
+                && diagram.vertices().all(|(_, vertex)| {
+                    vertex
+                        .interaction
+                        .is_some_and(|rule| model.vertex_rule_by_id(rule).unwrap().name == "V_37")
+                })
+        })
+        .expect("canonical generation should produce the two-loop four-gluon vacuum graph");
+    let graph = diagram.to_gamma_loop_graph(None, true).unwrap();
 
     let num = Numerator::default().from_graph(&graph, &GlobalPrefactor::default());
     // println!("{}", num.state.color);
     // println!("{}", num.state.colorless);
 
-    let colorsimp = num.color_simplify();
+    let colorsimp = num.color_simplify().unwrap();
     // println!("{}", colorsimp.state.color);
 
-    let gamma = colorsimp.clone().gamma_simplify();
+    let gamma = colorsimp.clone().gamma_simplify().unwrap();
     // println!("{}", gamma.state.colorless);
 
     let gammasingle = gamma.get_single_atom().unwrap();
@@ -966,7 +964,6 @@ fn dumb_four_gluon() {
     assert_snapshot!(expanded.to_canonical_string());
 }
 
-
 mod failing {
     use super::*;
 
@@ -981,7 +978,8 @@ mod failing {
             .join("GL_OUTPUT");
 
         let model = Model::from_file(String::from(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/test_resources")
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/test_resources")
                 .join("gammaloop_models/sm.yaml")
                 .to_str()
                 .unwrap(),
@@ -1052,7 +1050,7 @@ mod failing {
                 ExternalMomenta::Independent([F(592.625), F(0.), F(0.), F(566.8116)]), // 1
                 ExternalMomenta::Independent([F(579.375), F(0.), F(0.), F(-566.8116)]), // 2
                 ExternalMomenta::Independent([F(592.625), F(125.7463), F(504.2705), F(-226.2178)]), // 3
-                ExternalMomenta::Dependent(Dep::Dep),                                  // 4
+                ExternalMomenta::Dependent(Dep::Dep), // 4
             ],
             helicities: vec![
                 Helicity::MINUS,

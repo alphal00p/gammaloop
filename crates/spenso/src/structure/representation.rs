@@ -17,6 +17,7 @@ use std::{
     hash::{Hash, Hasher},
     sync::{LazyLock, RwLock},
 };
+use symbolica_notation::{IndexDisplay, IndexDisplayError};
 
 use bincode::{Decode, Encode};
 
@@ -35,9 +36,20 @@ use symbolica::{
     },
     coefficient::CoefficientView,
     function,
-    printer::PrintUserData,
+    printer::{PrintFragment, PrintUserData, RenderExt},
     symbol,
 };
+
+#[cfg(feature = "symbolica")]
+use crate::network::tags::mathml;
+#[cfg(feature = "symbolica")]
+use crate::network::tags::structured::yields_to_scope;
+#[cfg(feature = "symbolica")]
+use crate::shadowing::symbolica_utils::SpensoPrintSettings;
+#[cfg(feature = "symbolica")]
+use crate::structure::abstract_index::AIND_SYMBOLS;
+#[cfg(feature = "symbolica")]
+use nu_ansi_term::Color::DarkGray;
 
 use thiserror::Error;
 
@@ -479,11 +491,7 @@ pub struct Representation<T: RepName> {
 
 impl<T: RepName> Ord for Representation<T> {
     fn cmp(&self, other: &Self) -> Ordering {
-        if self.rep.is_dummy() && other.rep.is_dummy() {
-            Ordering::Equal
-        } else {
-            self.rep.cmp(&other.rep).then(self.dim.cmp(&other.dim))
-        }
+        self.rep.cmp(&other.rep).then(self.dim.cmp(&other.dim))
     }
 }
 
@@ -529,28 +537,32 @@ impl<T: RepName> Representation<T> {
     /// carry a representation or explicit index do not satisfy the precondition;
     /// applying this method to them would append a second structure argument.
     pub fn inner_product<'a, It: Into<AtomOrView<'a>>>(&self, a: It, b: It) -> Atom {
-        fn with_rep(value: AtomView<'_>, rep: &Atom) -> Atom {
-            match value {
-                AtomView::Fun(fun) => {
-                    let mut rebuilt = FunctionBuilder::new(fun.get_symbol());
-                    for arg in fun.iter() {
-                        rebuilt = rebuilt.add_arg(arg);
-                    }
-                    rebuilt.add_arg(rep).finish()
-                }
-                AtomView::Var(var) => FunctionBuilder::new(var.get_symbol()).add_arg(rep).finish(),
-                _ => value.to_owned(),
-            }
-        }
-
         let a: AtomOrView<'a> = a.into();
         let b: AtomOrView<'a> = b.into();
-        let rep = self.to_symbolic([]);
         function!(
             SPENSO_TAG.dot,
-            with_rep(a.as_view(), &rep),
-            with_rep(b.as_view(), &rep)
+            self.vector(a.as_view(), []),
+            self.vector(b.as_view(), [])
         )
+    }
+
+    /// Attach this representation, optionally with an index, to a vector name.
+    ///
+    /// For example, `p` becomes `p(mink(D,mu))`, while `Q(1)` becomes
+    /// `Q(1,mink(D,mu))`. An empty index list produces the compact vector used
+    /// by scalar products and Dirac slashes. Non-function expressions are
+    /// retained, matching the scalar-product convention.
+    #[cfg(feature = "symbolica")]
+    pub fn vector(&self, value: AtomView<'_>, indices: impl IntoIterator<Item = Atom>) -> Atom {
+        let rep = self.to_symbolic(indices);
+        match value {
+            AtomView::Fun(fun) => FunctionBuilder::new(fun.get_symbol())
+                .add_args(fun.iter())
+                .add_arg(rep)
+                .finish(),
+            AtomView::Var(var) => FunctionBuilder::new(var.get_symbol()).add_arg(rep).finish(),
+            _ => value.to_owned(),
+        }
     }
 
     pub fn base(self) -> Representation<T::Base> {
@@ -568,6 +580,34 @@ impl<T: RepName> Representation<T> {
         let b: AtomOrView<'a> = b.into();
         function!(ETS.metric, self.pattern(a), self.pattern(b))
     }
+
+    /// The projection or inclusion `Π` from this space, at `a`, onto
+    /// `target`, at `b`: the identity on their shared coordinates. Like
+    /// [`Self::id`], the first slot is dualized; see
+    /// [`ExplicitTensorSymbols::proj`](crate::network::library::symbolic::ExplicitTensorSymbols::proj)
+    /// for its identities.
+    ///
+    /// ```
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    /// use symbolica::atom::Atom;
+    ///
+    /// let spacetime = Minkowski {}.new_rep(4);
+    /// let time = spacetime.slice(0, 1)?;
+    /// let space = spacetime.slice(1, 3)?;
+    /// assert_eq!(time.proj(1, &space, 2), Atom::Zero);
+    /// assert_eq!(space.proj(1, &space, 2), space.g(1, 2));
+    /// # Ok::<(), spenso::structure::dimension::DimensionError>(())
+    /// ```
+    #[cfg(feature = "symbolica")]
+    pub fn proj<'a, It: Into<AtomOrView<'a>>>(
+        &self,
+        a: It,
+        target: &Representation<T>,
+        b: It,
+    ) -> Atom {
+        ETS.proj(self.dual().pattern(a), target.pattern(b))
+    }
+
     #[cfg(feature = "symbolica")]
     /// An atom representing the musical isomorphism tensor with aind a, and b.
     pub fn flat<'a, It: Into<AtomOrView<'a>>>(&self, a: It, b: It) -> Atom {
@@ -798,503 +838,6 @@ fn representation_typst_body(label: &IndexDisplay) -> String {
     )
 }
 
-/// A safe, printer-neutral description of one mathematical index label.
-///
-/// The tree is deliberately small: plugins may deserialize it from Symbolica
-/// symbol metadata and turn it into Typst source without evaluating arbitrary
-/// source supplied by an Atom payload.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum IndexDisplay {
-    Symbol(String),
-    /// Upright text embedded in a mathematical label.
-    Text(String),
-    Number(i64),
-    Sequence(Vec<IndexDisplay>),
-    /// A nested argument/row list. Unlike `Sequence`, entries retain their
-    /// comma/row boundary when used by a safe mathematical display node.
-    List(Vec<IndexDisplay>),
-    /// A validated mathematical display node.
-    ///
-    /// `head` is never emitted directly. Rendering dispatches through a fixed
-    /// allowlist, so imported symbol metadata cannot inject Typst source.
-    Math {
-        head: String,
-        arguments: Vec<IndexDisplay>,
-    },
-    Attach {
-        base: Box<IndexDisplay>,
-        top: Option<Box<IndexDisplay>>,
-        bottom: Option<Box<IndexDisplay>>,
-    },
-}
-
-impl IndexDisplay {
-    pub fn symbol(name: impl Into<String>) -> Result<Self, RepLibraryError> {
-        let name = name.into();
-        if name.is_empty() {
-            return Err(RepLibraryError::InvalidIndexDisplay(
-                "an index label cannot be empty".to_owned(),
-            ));
-        }
-        if name.chars().count() > 128 || name.chars().any(char::is_control) {
-            return Err(RepLibraryError::InvalidIndexDisplay(
-                "an index label must contain at most 128 non-control characters".to_owned(),
-            ));
-        }
-        Ok(Self::Symbol(name))
-    }
-
-    pub fn with_bottom(self, bottom: IndexDisplay) -> Self {
-        match self {
-            Self::Attach {
-                base,
-                top,
-                bottom: None,
-            } => Self::Attach {
-                base,
-                top,
-                bottom: Some(Box::new(bottom)),
-            },
-            display => Self::Attach {
-                base: Box::new(display),
-                top: None,
-                bottom: Some(Box::new(bottom)),
-            },
-        }
-    }
-
-    pub fn with_top(self, top: IndexDisplay) -> Self {
-        match self {
-            Self::Attach {
-                base,
-                top: None,
-                bottom,
-            } => Self::Attach {
-                base,
-                top: Some(Box::new(top)),
-                bottom,
-            },
-            display => Self::Attach {
-                base: Box::new(display),
-                top: Some(Box::new(top)),
-                bottom: None,
-            },
-        }
-    }
-
-    pub fn text(value: impl Into<String>) -> Result<Self, RepLibraryError> {
-        let value = value.into();
-        if value.chars().count() > 1024 || value.chars().any(char::is_control) {
-            return Err(RepLibraryError::InvalidIndexDisplay(
-                "display text must contain at most 1024 non-control characters".to_owned(),
-            ));
-        }
-        Ok(Self::Text(value))
-    }
-
-    pub fn math(
-        head: impl Into<String>,
-        arguments: Vec<IndexDisplay>,
-    ) -> Result<Self, RepLibraryError> {
-        let head = head.into();
-        if !matches!(
-            head.as_str(),
-            "arg"
-                | "add"
-                | "sub"
-                | "plus"
-                | "neg"
-                | "times"
-                | "dot"
-                | "factorial"
-                | "mul"
-                | "()"
-                | "group"
-                | "lr"
-                | "pow"
-                | "frac"
-                | "root"
-                | "call"
-                | "op-call"
-                | "op"
-                | "accent"
-                | "underline"
-                | "overline"
-                | "underbrace"
-                | "overbrace"
-                | "underbracket"
-                | "overbracket"
-                | "underparen"
-                | "overparen"
-                | "undershell"
-                | "overshell"
-                | "cancel"
-                | "vec"
-                | "mat"
-                | "cases"
-                | "class"
-                | "mid"
-                | "scripts"
-                | "limits"
-                | "stretch"
-        ) {
-            return Err(RepLibraryError::InvalidIndexDisplay(format!(
-                "unsupported mathematical display node {head:?}"
-            )));
-        }
-        if arguments.len() > 64 {
-            return Err(RepLibraryError::InvalidIndexDisplay(
-                "a mathematical display node cannot contain more than 64 arguments".to_owned(),
-            ));
-        }
-        Ok(Self::Math { head, arguments })
-    }
-
-    fn escaped_typst_string(value: &str) -> String {
-        value
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r")
-    }
-
-    fn literal_text(&self) -> Option<&str> {
-        match self {
-            Self::Symbol(value) | Self::Text(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    fn typst_math_source(head: &str, arguments: &[Self]) -> String {
-        let sources = arguments
-            .iter()
-            .map(Self::to_typst_source)
-            .collect::<Vec<_>>();
-        let joined = |separator: &str| sources.join(separator);
-        let unary = |prefix: &str, suffix: &str| {
-            sources
-                .first()
-                .map(|body| format!("{prefix}{body}{suffix}"))
-                .unwrap_or_else(|| r#"upright("?")"#.to_owned())
-        };
-        let call = |name: &str| format!("{name}({})", joined(","));
-
-        match head {
-            "arg" => joined(","),
-            "add" => joined(" + "),
-            "sub" => joined(" - "),
-            "plus" => unary("+", ""),
-            "neg" => unary("-", ""),
-            "times" => joined(" times "),
-            "dot" => joined(" dot "),
-            "factorial" => unary("", "!"),
-            "mul" => joined(" "),
-            "()" | "group" | "lr" => unary("lr((", "))"),
-            "pow" if sources.len() == 2 => {
-                format!("attach({},t:{})", sources[0], sources[1])
-            }
-            "frac" if sources.len() == 2 => format!("frac({},{})", sources[0], sources[1]),
-            "root" if sources.len() == 1 => format!("root({})", sources[0]),
-            "root" if sources.len() == 2 => {
-                format!("root({},{})", sources[0], sources[1])
-            }
-            "call" | "op-call" if !sources.is_empty() => {
-                let body = sources[1..].join(",");
-                format!("{}({body})", sources[0])
-            }
-            "op" if arguments.len() == 1 => {
-                let text = arguments[0].literal_text().unwrap_or("?");
-                format!(r#"op("{}")"#, Self::escaped_typst_string(text))
-            }
-            "accent" if arguments.len() == 2 => {
-                let accent = arguments[1].literal_text().unwrap_or("?");
-                format!(
-                    r#"accent({},"{}")"#,
-                    sources[0],
-                    Self::escaped_typst_string(accent)
-                )
-            }
-            "underline" | "overline" | "cancel" | "mid" | "scripts" | "limits" | "stretch"
-                if sources.len() == 1 =>
-            {
-                call(head)
-            }
-            "underbrace" | "overbrace" | "underbracket" | "overbracket" | "underparen"
-            | "overparen" | "undershell" | "overshell"
-                if (1..=2).contains(&sources.len()) =>
-            {
-                call(head)
-            }
-            "vec" => call("vec"),
-            "mat" => {
-                let rows = arguments
-                    .iter()
-                    .map(|row| match row {
-                        Self::List(entries) => entries
-                            .iter()
-                            .map(Self::to_typst_source)
-                            .collect::<Vec<_>>()
-                            .join(","),
-                        value => value.to_typst_source(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(";");
-                format!("mat({rows})")
-            }
-            "cases" => call("cases"),
-            "class" if arguments.len() == 2 => {
-                let class = arguments[0].literal_text().unwrap_or("normal");
-                format!(
-                    r#"class("{}",{})"#,
-                    Self::escaped_typst_string(class),
-                    sources[1]
-                )
-            }
-            // The constructor rejects unknown nodes. This fixed fallback also
-            // keeps forged/imported user data from becoming executable source.
-            _ => r#"upright("?")"#.to_owned(),
-        }
-    }
-
-    fn is_typst_math_name(name: &str) -> bool {
-        matches!(
-            name,
-            "alpha"
-                | "beta"
-                | "gamma"
-                | "delta"
-                | "epsilon"
-                | "zeta"
-                | "eta"
-                | "theta"
-                | "iota"
-                | "kappa"
-                | "lambda"
-                | "mu"
-                | "nu"
-                | "xi"
-                | "omicron"
-                | "pi"
-                | "rho"
-                | "sigma"
-                | "tau"
-                | "upsilon"
-                | "phi"
-                | "chi"
-                | "psi"
-                | "omega"
-        )
-    }
-
-    pub fn to_typst_source(&self) -> String {
-        match self {
-            Self::Symbol(name)
-                if name.chars().count() == 1
-                    && name
-                        .chars()
-                        .next()
-                        .is_some_and(|character| character.is_alphanumeric()) =>
-            {
-                name.clone()
-            }
-            Self::Symbol(name) if Self::is_typst_math_name(name) => name.clone(),
-            Self::Symbol(name) => {
-                format!(r#"italic("{}")"#, Self::escaped_typst_string(name))
-            }
-            Self::Text(value) => {
-                format!(r#"upright("{}")"#, Self::escaped_typst_string(value))
-            }
-            Self::Number(number) => number.to_string(),
-            Self::Sequence(items) => items
-                .iter()
-                .map(Self::to_typst_source)
-                .collect::<Vec<_>>()
-                .join(" "),
-            Self::List(items) => items
-                .iter()
-                .map(Self::to_typst_source)
-                .collect::<Vec<_>>()
-                .join(","),
-            Self::Math { head, arguments } => Self::typst_math_source(head, arguments),
-            Self::Attach { base, top, bottom } => {
-                let mut source = format!("attach({}", base.to_typst_source());
-                if let Some(top) = top {
-                    source.push_str(",t:");
-                    source.push_str(&top.to_typst_source());
-                }
-                if let Some(bottom) = bottom {
-                    source.push_str(",b:");
-                    source.push_str(&bottom.to_typst_source());
-                }
-                source.push(')');
-                source
-            }
-        }
-    }
-
-    pub fn to_native_string(&self) -> String {
-        match self {
-            Self::Symbol(name) => name.clone(),
-            Self::Text(value) => value.clone(),
-            Self::Number(number) => number.to_string(),
-            Self::Sequence(items) => items
-                .iter()
-                .map(Self::to_native_string)
-                .collect::<Vec<_>>()
-                .join(" "),
-            Self::List(items) => items
-                .iter()
-                .map(Self::to_native_string)
-                .collect::<Vec<_>>()
-                .join(","),
-            Self::Math { .. } => self.to_typst_source(),
-            Self::Attach { base, top, bottom } => {
-                let mut output = base.to_native_string();
-                if let Some(top) = top {
-                    output.push_str("^(");
-                    output.push_str(&top.to_native_string());
-                    output.push(')');
-                }
-                if let Some(bottom) = bottom {
-                    output.push_str("_(");
-                    output.push_str(&bottom.to_native_string());
-                    output.push(')');
-                }
-                output
-            }
-        }
-    }
-
-    #[cfg(feature = "symbolica")]
-    fn node_user_data(&self) -> UserData {
-        match self {
-            Self::Symbol(name) => UserData::List(vec![
-                UserData::String("symbol".to_owned()),
-                UserData::String(name.clone()),
-            ]),
-            Self::Text(value) => UserData::List(vec![
-                UserData::String("text".to_owned()),
-                UserData::String(value.clone()),
-            ]),
-            Self::Number(number) => UserData::List(vec![
-                UserData::String("number".to_owned()),
-                UserData::Integer(*number),
-            ]),
-            Self::Sequence(items) => UserData::List(vec![
-                UserData::String("sequence".to_owned()),
-                UserData::List(items.iter().map(Self::node_user_data).collect()),
-            ]),
-            Self::List(items) => UserData::List(vec![
-                UserData::String("list".to_owned()),
-                UserData::List(items.iter().map(Self::node_user_data).collect()),
-            ]),
-            Self::Math { head, arguments } => UserData::List(vec![
-                UserData::String("math".to_owned()),
-                UserData::String(head.clone()),
-                UserData::List(arguments.iter().map(Self::node_user_data).collect()),
-            ]),
-            Self::Attach { base, top, bottom } => UserData::List(vec![
-                UserData::String("attach".to_owned()),
-                base.node_user_data(),
-                top.as_deref()
-                    .map(Self::node_user_data)
-                    .unwrap_or(UserData::None),
-                bottom
-                    .as_deref()
-                    .map(Self::node_user_data)
-                    .unwrap_or(UserData::None),
-            ]),
-        }
-    }
-
-    #[cfg(feature = "symbolica")]
-    fn from_node_user_data(data: &UserData, depth: usize) -> Option<Self> {
-        if depth > 16 {
-            return None;
-        }
-        let UserData::List(fields) = data else {
-            return None;
-        };
-        match fields.as_slice() {
-            [UserData::String(kind), UserData::String(name)] if kind == "symbol" => {
-                Self::symbol(name.clone()).ok()
-            }
-            [UserData::String(kind), UserData::String(value)] if kind == "text" => {
-                Self::text(value.clone()).ok()
-            }
-            [UserData::String(kind), UserData::Integer(number)] if kind == "number" => {
-                Some(Self::Number(*number))
-            }
-            [UserData::String(kind), UserData::List(items)] if kind == "sequence" => {
-                if items.len() > 64 {
-                    return None;
-                }
-                Some(Self::Sequence(
-                    items
-                        .iter()
-                        .map(|item| Self::from_node_user_data(item, depth + 1))
-                        .collect::<Option<Vec<_>>>()?,
-                ))
-            }
-            [UserData::String(kind), UserData::List(items)] if kind == "list" => {
-                if items.len() > 64 {
-                    return None;
-                }
-                Some(Self::List(
-                    items
-                        .iter()
-                        .map(|item| Self::from_node_user_data(item, depth + 1))
-                        .collect::<Option<Vec<_>>>()?,
-                ))
-            }
-            [
-                UserData::String(kind),
-                UserData::String(head),
-                UserData::List(arguments),
-            ] if kind == "math" => {
-                let arguments = arguments
-                    .iter()
-                    .map(|argument| Self::from_node_user_data(argument, depth + 1))
-                    .collect::<Option<Vec<_>>>()?;
-                Self::math(head.clone(), arguments).ok()
-            }
-            [UserData::String(kind), base, top, bottom] if kind == "attach" => Some(Self::Attach {
-                base: Box::new(Self::from_node_user_data(base, depth + 1)?),
-                top: match top {
-                    UserData::None => None,
-                    value => Some(Box::new(Self::from_node_user_data(value, depth + 1)?)),
-                },
-                bottom: match bottom {
-                    UserData::None => None,
-                    value => Some(Box::new(Self::from_node_user_data(value, depth + 1)?)),
-                },
-            }),
-            _ => None,
-        }
-    }
-
-    #[cfg(feature = "symbolica")]
-    pub fn symbol_user_data(&self) -> UserData {
-        UserData::List(vec![
-            UserData::String("spenso::index-display-v1".to_owned()),
-            self.node_user_data(),
-        ])
-    }
-
-    #[cfg(feature = "symbolica")]
-    pub fn from_symbol(symbol: Symbol) -> Option<Self> {
-        match symbol.get_data() {
-            UserData::List(fields) => match fields.as_slice() {
-                [UserData::String(kind), display] if kind == "spenso::index-display-v1" => {
-                    Self::from_node_user_data(display, 0)
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum IndexPalette {
     #[default]
@@ -1515,10 +1058,6 @@ impl LibraryRep {
         index_palette: IndexPalette,
         index_row: IndexRow,
     ) -> Result<Symbol, RepLibraryError> {
-        use symbolica::{atom::AtomCore, printer::PrintState};
-
-        use crate::shadowing::symbolica_utils::SpensoPrintSettings;
-
         let (class, rep_name, tags) = match self {
             LibraryRep::SelfDual(a) => (
                 RepresentationClass::SelfDual,
@@ -1580,16 +1119,23 @@ impl LibraryRep {
             return Ok(existing);
         }
 
-        let print_name = name.to_owned();
         SymbolBuilder::new(namespaced)
             .with_tags(tags)
             .with_user_data(metadata.to_user_data())
-            .with_print_function(move |a, opt, _state| {
+            .with_print_output(move |a, ctx| {
+                let opt = ctx.options();
+                if yields_to_scope(opt) {
+                    return None;
+                }
+                if opt.mode.is_mathml() {
+                    return mathml::render(a, opt, ctx.role(), &|_, _| None)
+                        .map(PrintFragment::raw);
+                }
                 if matches!(
                     opt.custom_print_mode.get("typst"),
                     Some(PrintUserData::Integer(1))
                 ) {
-                    return Some(body.clone());
+                    return Some(PrintFragment::raw(body.as_str()));
                 }
 
                 if let Some(resolved) = SpensoPrintSettings::resolve(opt) {
@@ -1605,21 +1151,17 @@ impl LibraryRep {
                         return None;
                     };
 
-                    let mut out = if opt.color_builtin_symbols {
-                        nu_ansi_term::Color::DarkGray.paint(&rep_name).to_string()
-                    } else {
-                        rep_name.clone()
-                    };
+                    let mut out = SpensoPrintSettings::highlight(opt, DarkGray, &rep_name);
 
                     let mut arg_iter = f.iter();
                     let dim = arg_iter.next()?;
                     if f.get_nargs() == 1 {
                         if with_dim {
                             out.push('(');
-                            dim.format(&mut out, opt, PrintState::new()).ok()?;
+                            out.push_str(&dim.render().with(opt).to_string());
                             out.push(')');
                         }
-                        return Some(out);
+                        return Some(PrintFragment::raw(out));
                     }
 
                     if f.get_nargs() == 2 {
@@ -1630,7 +1172,7 @@ impl LibraryRep {
                             out.push(script_open);
                         }
                         if with_dim {
-                            dim.format(&mut out, opt, PrintState::new()).ok()?;
+                            out.push_str(&dim.render().with(opt).to_string());
                             if commas {
                                 out.push(',');
                             } else {
@@ -1650,45 +1192,32 @@ impl LibraryRep {
                         };
                         let palette = RepresentationMetadata::from_symbol(f.get_symbol())
                             .map(|metadata| metadata.index_palette);
-                        if let Some(display) =
-                            palette_index.and_then(|index| palette.as_ref()?.resolve(index))
+                        if let Some(display) = palette_index
+                            .and_then(|index| palette.as_ref()?.resolve(index))
+                            .or_else(|| match ind {
+                                AtomView::Var(variable) => {
+                                    IndexDisplay::from_symbol(variable.get_symbol())
+                                }
+                                _ => None,
+                            })
                         {
                             out.push_str(&display.to_native_string());
                         } else {
-                            ind.format(&mut out, opt, PrintState::new()).ok()?;
+                            out.push_str(&ind.render().with(opt).to_string());
                         }
                         if parens && index_subscripts {
                             out.push(script_close);
                         }
 
-                        return Some(out);
+                        return Some(PrintFragment::raw(out));
                     }
 
                     return None;
                 }
 
-                let AtomView::Fun(f) = a else {
-                    return None;
-                };
-
-                let mut out = if opt.color_builtin_symbols {
-                    nu_ansi_term::Color::DarkGray.paint(&print_name).to_string()
-                } else {
-                    return None;
-                };
-
-                out.push('(');
-                let mut first = true;
-                for arg in f.iter() {
-                    if !first {
-                        out.push_str(", ");
-                    } else {
-                        first = false;
-                    }
-                    out.push_str(&arg.to_string());
-                }
-                out.push(')');
-                Some(out)
+                // Ordinary expressions use Symbolica's namespace, bracket,
+                // and color handling, including the position in the parent.
+                None
             })
             .build()
             .map_err(|error| RepLibraryError::SymbolRegistration {
@@ -1724,7 +1253,19 @@ impl LibraryRep {
 
     #[cfg(feature = "symbolica")]
     pub fn symbol(&self) -> Symbol {
-        REPS.read().unwrap()[*self].symbol
+        use std::cell::RefCell;
+        thread_local! {
+            static REP_TO_SYMBOL: RefCell<ahash::AHashMap<LibraryRep, Symbol>> =
+                RefCell::new(ahash::AHashMap::new());
+        }
+        if let Some(symbol) = REP_TO_SYMBOL.with(|cache| cache.borrow().get(self).copied()) {
+            return symbol;
+        }
+        let symbol = REPS.read().unwrap()[*self].symbol;
+        REP_TO_SYMBOL.with(|cache| {
+            cache.borrow_mut().insert(*self, symbol);
+        });
+        symbol
     }
 
     pub fn name(&self) -> String {
@@ -1738,8 +1279,19 @@ impl LibraryRep {
 
     #[cfg(feature = "symbolica")]
     fn from_registered_or_portable_symbol(symbol: Symbol) -> Result<Self, RepresentationError> {
+        use std::cell::RefCell;
+        thread_local! {
+            static SYMBOL_TO_REP: RefCell<ahash::AHashMap<Symbol, LibraryRep>> =
+                RefCell::new(ahash::AHashMap::new());
+        }
+        if let Some(rep) = SYMBOL_TO_REP.with(|cache| cache.borrow().get(&symbol).copied()) {
+            return Ok(rep);
+        }
         let registered = { REPS.read().unwrap().find_symbol(symbol) };
         if let Some(representation) = registered {
+            SYMBOL_TO_REP.with(|cache| {
+                cache.borrow_mut().insert(symbol, representation);
+            });
             return Ok(representation);
         }
 
@@ -1846,12 +1398,12 @@ pub struct ExtendibleReps {
 
 #[derive(Debug, Error)]
 pub enum RepLibraryError {
+    #[error(transparent)]
+    IndexDisplay(#[from] IndexDisplayError),
     #[error("{0} Already exists and is of different type")]
     AlreadyExistsDifferentType(String),
     #[error("{0} Already exists and has different metric function")]
     AlreadyExistsDifferentMetric(String),
-    #[error("invalid index display: {0}")]
-    InvalidIndexDisplay(String),
     #[error("invalid index palette: {0}")]
     InvalidIndexPalette(String),
     #[error("{0} already exists with different representation metadata")]
@@ -2391,10 +1943,12 @@ impl<T: RepName> Representation<T> {
         self.dim == other.dim && self.rep.matches(&other.rep)
     }
 
+    /// Compares representation before dimension, like [`Ord`], so a monotone
+    /// scan over sorted dual slots can meet every matching slot.
     pub fn match_cmp(&self, other: &Representation<T::Dual>) -> Ordering {
-        self.dim
-            .cmp(&other.dim)
-            .then(self.rep.match_cmp(&other.rep))
+        self.rep
+            .match_cmp(&other.rep)
+            .then(self.dim.cmp(&other.dim))
     }
 
     #[cfg(feature = "symbolica")]
@@ -2418,8 +1972,106 @@ impl<T: RepName> Representation<T> {
         }
     }
 
+    /// Whether coordinate `i` of this space carries a negative metric sign.
+    ///
+    /// A slice reads the sign of its root coordinate `offset + i`, so the
+    /// spatial slice `mink(slice(4, 1, 3))` is negative everywhere. See
+    /// [`Self::try_is_neg`] for slices whose offset may be symbolic.
+    ///
+    /// # Panics
+    ///
+    /// Panics where [`Self::try_is_neg`] returns an error.
+    ///
+    /// ```
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    ///
+    /// let spacetime = Minkowski {}.new_rep(4);
+    /// assert!(!spacetime.is_neg(0));
+    /// # #[cfg(feature = "symbolica")]
+    /// assert!(spacetime.slice(1, 3)?.is_neg(0));
+    /// # Ok::<(), spenso::structure::dimension::DimensionError>(())
+    /// ```
     pub fn is_neg(&self, i: usize) -> bool {
-        self.rep.is_neg(i)
+        self.try_is_neg(i)
+            .unwrap_or_else(|error| panic!("cannot read a metric sign of {self}: {error}"))
+    }
+
+    /// Whether coordinate `i` of this space carries a negative metric sign, if
+    /// its root coordinate is known.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DimensionError::UnresolvedSignature`] for a slice with a
+    /// symbolic offset of a representation whose metric sign depends on the
+    /// coordinate, and [`DimensionError::TooLarge`] if the root coordinate
+    /// overflows.
+    ///
+    /// ```
+    /// # #[cfg(feature = "symbolica")]
+    /// # {
+    /// use spenso::structure::dimension::{Dimension, DimensionError};
+    /// use spenso::structure::representation::{Euclidean, Minkowski, RepName};
+    /// use symbolica::symbol;
+    ///
+    /// let d = Dimension::from(symbol!("try_is_neg_doc::d"));
+    /// let offset = symbol!("try_is_neg_doc::x");
+    /// assert!(Minkowski {}.new_rep(d).slice(1, 3)?.try_is_neg(0)?);
+    /// assert!(matches!(
+    ///     Minkowski {}.new_rep(d).slice(offset, 1)?.try_is_neg(0),
+    ///     Err(DimensionError::UnresolvedSignature(_))
+    /// ));
+    /// // Every Euclidean coordinate is positive, wherever the slice starts.
+    /// assert!(!Euclidean {}.new_rep(d).slice(offset, 1)?.try_is_neg(0)?);
+    /// # }
+    /// # Ok::<(), spenso::structure::dimension::DimensionError>(())
+    /// ```
+    pub fn try_is_neg(&self, i: usize) -> Result<bool, DimensionError> {
+        let coordinate = self
+            .signature_offset()?
+            .checked_add(i)
+            .ok_or(DimensionError::TooLarge)?;
+        Ok(self.rep.is_neg(coordinate))
+    }
+
+    /// The root coordinate of local coordinate zero, for metric signs. It is
+    /// irrelevant, and given as zero, if no sign depends on the coordinate.
+    #[allow(unreachable_patterns)]
+    pub(crate) fn signature_offset(&self) -> Result<usize, DimensionError> {
+        match self.dim.offset() {
+            Dimension::Concrete(offset) => Ok(offset),
+            _ if matches!(self.rep.into(), LibraryRep::InlineMetric(_)) => {
+                Err(DimensionError::UnresolvedSignature(self.dim))
+            }
+            _ => Ok(0),
+        }
+    }
+
+    /// The same representation on the `len` coordinates starting at
+    /// `offset`; see [`Dimension::slice`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`DimensionError`] of [`Dimension::slice`].
+    ///
+    /// ```
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    ///
+    /// let spacetime = Minkowski {}.new_rep(4);
+    /// let space = spacetime.slice(1, 3)?;
+    /// assert_eq!(space.negative().unwrap(), [true, true, true]);
+    /// assert_eq!(space.slice(0, 3)?, space);
+    /// # Ok::<(), spenso::structure::dimension::DimensionError>(())
+    /// ```
+    #[cfg(feature = "symbolica")]
+    pub fn slice(
+        &self,
+        offset: impl Into<Dimension>,
+        len: impl Into<Dimension>,
+    ) -> Result<Self, DimensionError> {
+        Ok(Self {
+            rep: self.rep,
+            dim: self.dim.slice(offset, len)?,
+        })
     }
 
     pub fn slot<Aind, A: Into<Aind>>(&self, aind: A) -> Slot<T, Aind> {
@@ -2433,10 +2085,14 @@ impl<T: RepName> Representation<T> {
     // this could be implemented directly in the fiberiterator.
     /// gives the vector of booleans, saying which concrete index along a Dimension/Abstract Index should have a minus sign during contraction.
     ///
+    /// # Errors
+    ///
+    /// Returns an error if the size is not concrete, or where
+    /// [`Self::try_is_neg`] does.
     pub fn negative(&self) -> Result<Vec<bool>> {
         Ok((0..usize::try_from(self.dim)?)
-            .map(|i| self.is_neg(i))
-            .collect())
+            .map(|i| self.try_is_neg(i))
+            .collect::<Result<_, _>>()?)
     }
 }
 
@@ -2457,6 +2113,140 @@ fn test_negative() {
     assert!(agree);
 }
 
+#[cfg(test)]
+#[cfg(feature = "symbolica")]
+mod slice_signature_tests {
+    use symbolica::atom::Atom;
+    use symbolica::{function, symbol};
+
+    use super::{Euclidean, LibraryRep, Lorentz, Minkowski, RepName, Representation};
+    use crate::structure::dimension::{Dimension, DimensionError};
+
+    #[test]
+    fn minkowski_slices_read_the_signs_of_their_root_coordinates() {
+        let spacetime = Minkowski {}.new_rep(4);
+        assert_eq!(spacetime.negative().unwrap(), [false, true, true, true]);
+        assert_eq!(spacetime.slice(0, 1).unwrap().negative().unwrap(), [false]);
+        let space = spacetime.slice(1, 3).unwrap();
+        assert_eq!(space.negative().unwrap(), [true, true, true]);
+        assert_eq!(space.slice(1, 2).unwrap().negative().unwrap(), [true, true]);
+        assert_eq!(
+            spacetime.slice(4, 0).unwrap().negative().unwrap(),
+            Vec::<bool>::new()
+        );
+
+        let d = Dimension::from(symbol!("slice_signature::d"));
+        let regulated = Minkowski {}.new_rep(d);
+        let physical = regulated.slice(0, 4).unwrap();
+        assert_eq!(physical.negative().unwrap(), [false, true, true, true]);
+        let extra = regulated.slice(4, 3).unwrap();
+        assert_eq!(extra.negative().unwrap(), [true, true, true]);
+        for (index, negative) in extra.negative().unwrap().into_iter().enumerate() {
+            assert_eq!(extra.is_neg(index), negative);
+        }
+        // A symbolic length has no numeric signature.
+        assert!(
+            regulated
+                .slice(4, symbol!("slice_signature::dh"))
+                .unwrap()
+                .negative()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn symbolic_offsets_do_not_resolve_inline_metric_signs() {
+        let d = Dimension::from(symbol!("slice_signature::d"));
+        let x = symbol!("slice_signature::x");
+        let unresolved = Minkowski {}.new_rep(d).slice(x, 1).unwrap();
+        assert!(matches!(
+            unresolved.try_is_neg(0),
+            Err(DimensionError::UnresolvedSignature(dimension)) if dimension == unresolved.dim
+        ));
+        assert!(matches!(
+            unresolved.negative().unwrap_err().downcast_ref(),
+            Some(DimensionError::UnresolvedSignature(_))
+        ));
+        assert!(unresolved.cast::<LibraryRep>().negative().is_err());
+        // Other metrics do not depend on the coordinate.
+        for positive in [
+            Euclidean {}.new_rep(d).slice(x, 2).unwrap().negative(),
+            Lorentz {}.new_rep(d).slice(x, 2).unwrap().negative(),
+        ] {
+            assert_eq!(positive.unwrap(), [false, false]);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "need a concrete slice offset")]
+    fn infallible_sign_queries_panic_on_symbolic_offsets() {
+        let d = Dimension::from(symbol!("slice_signature::d"));
+        let unresolved = Minkowski {}
+            .new_rep(d)
+            .slice(symbol!("slice_signature::x"), 1)
+            .unwrap();
+        let _ = unresolved.is_neg(0);
+    }
+
+    #[test]
+    fn compact_sliced_representations_parse() {
+        let d = Dimension::from(symbol!("slice_signature::d"));
+        let n = Dimension::from(symbol!("slice_signature::n"));
+        let fundamental = LibraryRep::new_dual("cof").unwrap();
+        let library = |rep: LibraryRep, dim: Dimension| Representation { rep, dim };
+        for representation in [
+            library(
+                Minkowski {}.into(),
+                Dimension::Concrete(4).slice(1, 3).unwrap(),
+            ),
+            library(Minkowski {}.into(), d.slice(0, 4).unwrap()),
+            library(fundamental, n.slice(0, 3).unwrap()),
+            library(fundamental.dual(), n.slice(0, 3).unwrap()),
+        ] {
+            let compact = representation.to_symbolic([]);
+            assert_eq!(
+                Representation::<LibraryRep>::try_from(compact.as_view()).unwrap(),
+                representation,
+                "{compact}"
+            );
+            // Trailing arguments keep being accepted.
+            let slot = representation.to_symbolic([Atom::num(1)]);
+            assert_eq!(
+                Representation::<LibraryRep>::try_from(slot.as_view()).unwrap(),
+                representation,
+                "{slot}"
+            );
+        }
+        // A function that is neither a dimension nor a wrapper stays rejected.
+        let inner = Minkowski {}.new_rep(4).to_symbolic([]);
+        for rejected in [
+            function!(symbol!("slice_signature::f"), &inner),
+            function!(LibraryRep::from(Minkowski {}).symbol(), &inner),
+        ] {
+            assert!(
+                Representation::<LibraryRep>::try_from(rejected.as_view()).is_err(),
+                "{rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn euclidean_slices_are_positive_and_slicing_keeps_the_representation() {
+        let euclidean = Euclidean {}.new_rep(5);
+        let slice = euclidean.slice(2, 3).unwrap();
+        assert_eq!(slice.rep, euclidean.rep);
+        assert_eq!(slice.dim, Dimension::Concrete(5).slice(2, 3).unwrap());
+        assert_eq!(slice.negative().unwrap(), [false, false, false]);
+        assert!(matches!(
+            euclidean.slice(4, 2),
+            Err(DimensionError::SliceOutOfBounds { .. })
+        ));
+        // Slices are exact identities: only equal subspaces match.
+        assert!(slice.matches(&slice.dual()));
+        assert!(!slice.matches(&Euclidean {}.new_rep(3).dual()));
+    }
+}
+
 #[cfg(feature = "symbolica")]
 /// Can construct a `Representation` from an `AtomView` of the form
 /// `<representation>(<dimension>)`.
@@ -2465,18 +2255,42 @@ impl<'a, T: RepName> TryFrom<AtomView<'a>> for Representation<T> {
     type Error = SlotError;
 
     fn try_from(value: AtomView<'a>) -> Result<Self, Self::Error> {
+        Self::parse_with(value, |head, wrapper| match wrapper {
+            Some(wrapper) => T::try_from_symbol(head, wrapper),
+            None => T::try_from_symbol_coerced(head),
+        })
+    }
+}
+
+#[cfg(feature = "symbolica")]
+impl<T: RepName> Representation<T> {
+    /// Read the existing representation-prefix grammar with a caller-owned
+    /// resolver. Dimension validation and acceptance of trailing arguments stay
+    /// identical for direct conversion and operation-scoped cached recognition.
+    pub(crate) fn parse_with(
+        value: AtomView<'_>,
+        mut resolve: impl FnMut(Symbol, Option<Symbol>) -> Result<T, RepresentationError>,
+    ) -> Result<Self, SlotError> {
         let (rep, mut iter) = if let AtomView::Fun(f) = value {
             let name = f.get_symbol();
 
             let innerf = f.iter().next().ok_or(SlotError::Composite)?;
 
-            if let AtomView::Fun(innerf) = innerf {
-                let rep =
-                    T::try_from_symbol(innerf.get_symbol(), name).map_err(SlotError::RepError)?;
+            // A function argument may also be a slice dimension, so only the
+            // variance wrappers enclose the representation.
+            if let AtomView::Fun(innerf) = innerf
+                && [
+                    AIND_SYMBOLS.uind,
+                    AIND_SYMBOLS.dind,
+                    AIND_SYMBOLS.selfdualind,
+                ]
+                .contains(&name)
+            {
+                let rep = resolve(innerf.get_symbol(), Some(name)).map_err(SlotError::RepError)?;
 
                 (rep, innerf.iter())
             } else {
-                let rep = T::try_from_symbol_coerced(name).map_err(SlotError::RepError)?;
+                let rep = resolve(name, None).map_err(SlotError::RepError)?;
                 (rep, f.iter())
             }
         } else {
@@ -2530,10 +2344,80 @@ impl<'a, T: RepName> FromIterator<&'a Representation<T>> for Vec<Dimension> {
 #[cfg(test)]
 mod test {
     use linnet::permutation::Permutation;
+    use std::cmp::Ordering;
 
+    #[cfg(feature = "symbolica")]
+    use symbolica::symbol;
+
+    use crate::structure::dimension::Dimension;
     use crate::structure::representation::{RepName, Representation};
 
-    use super::{Euclidean, LibraryRep, Lorentz, Minkowski};
+    use super::{Dummy, Euclidean, LibraryRep, Lorentz, Minkowski};
+
+    #[test]
+    fn representation_order_is_total_and_consistent_with_equality() {
+        let dimensions = [
+            Dimension::Concrete(0),
+            Dimension::Concrete(1),
+            Dimension::Concrete(4),
+            #[cfg(feature = "symbolica")]
+            Dimension::from(symbol!("representation_order_a")),
+            #[cfg(feature = "symbolica")]
+            Dimension::from(symbol!("representation_order_b")),
+        ];
+        let kinds = [
+            LibraryRep::Dummy,
+            Euclidean {}.into(),
+            Minkowski {}.into(),
+            Lorentz {}.into(),
+            Lorentz {}.dual().into(),
+        ];
+        let representations: Vec<_> = kinds
+            .into_iter()
+            .flat_map(|rep| dimensions.map(|dim| Representation { rep, dim }))
+            .collect();
+
+        for left in &representations {
+            for right in &representations {
+                assert_eq!(left.cmp(right) == Ordering::Equal, left == right);
+                assert_eq!(left.partial_cmp(right), Some(left.cmp(right)));
+                assert_eq!(left.cmp(right), right.cmp(left).reverse());
+                for third in &representations {
+                    if left <= right && right <= third {
+                        assert!(left <= third, "{left:?} <= {right:?} <= {third:?}");
+                    }
+                }
+            }
+        }
+
+        let small = Dummy {}.new_rep(1);
+        let large = Dummy {}.new_rep(4);
+        assert!(small < large);
+        assert!(small.cast::<LibraryRep>() < large.cast::<LibraryRep>());
+    }
+
+    #[test]
+    fn sorting_respects_kind_orientation_and_dimension_including_dummy() {
+        let expected = [
+            LibraryRep::Dummy.new_rep(0),
+            LibraryRep::Dummy.new_rep(4),
+            Euclidean {}.new_rep(0).cast(),
+            Euclidean {}.new_rep(4).cast(),
+            Minkowski {}.new_rep(2).cast(),
+            Lorentz {}.new_rep(1).cast(),
+            Lorentz {}.new_rep(4).cast(),
+            Lorentz {}.dual().new_rep(1).cast(),
+            Lorentz {}.dual().new_rep(4).cast(),
+        ];
+        assert!(Permutation::sort(expected).is_identity());
+        for rotation in 0..expected.len() {
+            let mut input = expected;
+            input.reverse();
+            input.rotate_left(rotation);
+            input.sort();
+            assert_eq!(input, expected);
+        }
+    }
 
     #[test]
     fn ordering() {
@@ -2559,11 +2443,14 @@ mod test {
 #[cfg(feature = "symbolica")]
 mod shadowing_tests {
     use symbolica::atom::{Atom, AtomView, NamespacedSymbol, Symbol, SymbolBuilder};
+    use symbolica::printer::{ColorMode, RenderExt, RenderOptions};
+    use symbolica_notation::IndexDisplay;
 
     use crate::network::tags::SPENSO_TAG;
+    use crate::shadowing::symbolica_utils::SpensoPrintSettings;
 
     use super::{
-        IndexDisplay, IndexPalette, IndexRow, LibraryRep, Minkowski, RepLibraryError, RepName,
+        IndexPalette, IndexRow, LibraryRep, Minkowski, RepLibraryError, RepName,
         RepresentationClass, RepresentationError, RepresentationMetadata,
         representation_typst_body,
     };
@@ -2821,44 +2708,67 @@ mod shadowing_tests {
     }
 
     #[test]
-    fn mathematical_display_nodes_render_and_round_trip_as_safe_user_data() {
-        let display = IndexDisplay::math(
-            "add",
-            vec![
-                IndexDisplay::math(
-                    "accent",
-                    vec![
-                        IndexDisplay::symbol("p").unwrap(),
-                        IndexDisplay::symbol("⃗").unwrap(),
-                    ],
-                )
-                .unwrap(),
-                IndexDisplay::math(
-                    "frac",
-                    vec![IndexDisplay::symbol("q").unwrap(), IndexDisplay::Number(2)],
-                )
-                .unwrap(),
-                IndexDisplay::text("soft").unwrap(),
-            ],
-        )
-        .unwrap();
+    fn ordinary_representation_calls_reuse_symbolica_namespace_and_color_handling() {
+        use symbolica::{atom::AtomCore, function, symbol};
 
-        assert_eq!(
-            display.to_typst_source(),
-            r#"accent(p,"⃗") + frac(q,2) + upright("soft")"#
+        let dimension = function!(
+            symbol!("representation_print_test::dim"),
+            symbol!("representation_print_test::D")
         );
-        let symbol = SymbolBuilder::new(NamespacedSymbol::parse(
-            "spenso_rep_metadata_tests::MathDisplayRoundTrip",
-        ))
-        .with_user_data(display.symbol_user_data())
-        .build()
-        .unwrap();
-        assert_eq!(IndexDisplay::from_symbol(symbol), Some(display));
+        let representation = LibraryRep::from(Minkowski {}).to_symbolic([dimension.clone()]);
+        let ordinary = function!(symbol!("representation_print_control::mink"), dimension);
+        let outer = symbol!("representation_print_test::P");
+        let actual = function!(outer, representation);
+        let control = function!(outer, ordinary);
+        let canonical = actual.to_canonical_string();
+
+        for brackets in [('(', ')'), ('[', ']')] {
+            let options = RenderOptions::new()
+                .function_brackets(brackets)
+                .hide_all_namespaces(true)
+                .color_mode(ColorMode::Always);
+            let actual_text = actual.render().with(&options).to_string();
+            let expected_text = control.render().with(&options).to_string();
+            assert!(!actual_text.contains("::"));
+            assert!(actual_text.contains("\x1b["));
+            assert_eq!(actual_text, expected_text);
+        }
+        let explicit = actual
+            .render()
+            .with(
+                &RenderOptions::new()
+                    .hide_all_namespaces(false)
+                    .color_mode(ColorMode::Never),
+            )
+            .to_string();
+        assert!(explicit.contains("spenso::mink("));
+        assert!(explicit.contains("representation_print_test::D"));
+        assert_eq!(actual.to_canonical_string(), canonical);
     }
 
     #[test]
-    fn unknown_math_display_heads_cannot_be_constructed() {
-        assert!(IndexDisplay::math("raw-code", vec![]).is_err());
+    fn standalone_representations_follow_the_color_policy() {
+        let representation = LibraryRep::from(Minkowski {});
+        let open = representation.to_symbolic([Atom::num(4)]);
+        let indexed = representation.to_symbolic([Atom::num(4), Atom::num(3)]);
+        let terminal = SpensoPrintSettings::compact().nice_symbolica();
+        assert!(terminal.style.color_builtin_symbols);
+        let latex = RenderOptions::latex()
+            .custom_print_mode(SpensoPrintSettings::compact().print_mode())
+            .color_builtin_symbols(true);
+        for atom in [open, indexed] {
+            let printed = |options: &RenderOptions, color_mode| {
+                atom.render()
+                    .with(&options.clone().color_mode(color_mode))
+                    .to_string()
+            };
+            let plain = printed(&terminal, ColorMode::Never);
+            assert!(!plain.contains('\u{1b}'), "{plain:?}");
+            let colored = printed(&terminal, ColorMode::Always);
+            assert!(colored.starts_with("\u{1b}[90m"), "{colored:?}");
+            let latex = printed(&latex, ColorMode::Always);
+            assert!(!latex.contains('\u{1b}'), "{latex:?}");
+        }
     }
 
     #[test]

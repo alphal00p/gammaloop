@@ -27,15 +27,14 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::half_edge::{
-    builder::HedgeGraphBuilder,
-    involution::Flow,
-    nodestore::NodeStorageOps,
-    subgraph::{ModifySubSet, SuBitGraph, SubSetLike},
-    HedgeGraph, NoData, NodeIndex,
-};
+use crate::half_edge::builder::HedgeGraphBuilder;
+use crate::half_edge::involution::Flow;
+use crate::half_edge::nodestore::Topology;
+use crate::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubSetLike};
+use crate::half_edge::{HedgeGraph, NoData, NodeIndex};
 
-use super::{topological_order::TopoError, DirectionBasis};
+use super::topological_order::TopoError;
+use super::DirectionBasis;
 
 /// Error types for transitive operations on half-edge graphs.
 ///
@@ -57,7 +56,7 @@ pub enum TransitiveError {
     GraphStructure,
 }
 
-impl<V, S: NodeStorageOps<NodeData = V, Base = SuBitGraph>> HedgeGraph<NoData, V, NoData, S> {
+impl<V, S: Topology> HedgeGraph<NoData, V, NoData, S> {
     pub fn poset<I: IntoIterator<Item = V>>(nodes: I) -> Self
     where
         V: PartialOrd,
@@ -123,9 +122,7 @@ impl<V, S: NodeStorageOps<NodeData = V, Base = SuBitGraph>> HedgeGraph<NoData, V
     }
 }
 
-impl<E, V, H, N: NodeStorageOps<NodeData = V, Base = crate::half_edge::subgraph::SuBitGraph>>
-    HedgeGraph<E, V, H, N>
-{
+impl<E, V, H, N: Topology> HedgeGraph<E, V, H, N> {
     /// Computes the transitive closure of the directed acyclic graph.
     ///
     /// The transitive closure adds an edge (u, v) for every pair of nodes u, v
@@ -322,7 +319,7 @@ impl<E, V, H, N: NodeStorageOps<NodeData = V, Base = crate::half_edge::subgraph:
         }
 
         // Build a subgraph with all redundant edges to remove
-        let mut edges_to_remove: crate::half_edge::subgraph::SuBitGraph = self.empty_subgraph();
+        let mut edges_to_remove: SuBitGraph = self.empty_subgraph();
         for hedge in redundant_hedges {
             // CRITICAL: Add both half-edges of the pair to completely remove the edge
             // In HedgeGraph, each directed edge consists of two half-edges:
@@ -337,7 +334,8 @@ impl<E, V, H, N: NodeStorageOps<NodeData = V, Base = crate::half_edge::subgraph:
         }
 
         // Delete all redundant hedges at once
-        self.delete_hedges(&edges_to_remove);
+        self.delete_hedges(&edges_to_remove)
+            .map_err(|_| TransitiveError::GraphStructure)?;
 
         Ok(self)
     }
@@ -465,19 +463,13 @@ impl<E, V, H, N: NodeStorageOps<NodeData = V, Base = crate::half_edge::subgraph:
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        dot,
-        half_edge::{
-            algorithms::DirectionBasis,
-            builder::HedgeGraphBuilder,
-            involution::{Flow, HedgePair, Orientation},
-            nodestore::{NodeStorageOps, NodeStorageVec},
-            subgraph::{ModifySubSet, SuBitGraph, SubSetLike},
-            HedgeGraph, NoData,
-        },
-        parser::{DotGraph, DotVertexData},
-        tree::{child_vec::ChildVecStore, Forest},
-    };
+    use crate::dot;
+    use crate::half_edge::algorithms::DirectionBasis;
+    use crate::half_edge::builder::HedgeGraphBuilder;
+    use crate::half_edge::involution::{Flow, HedgePair, Orientation};
+    use crate::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubSetLike};
+    use crate::half_edge::{HedgeGraph, NoData};
+    use crate::parser::DotGraph;
 
     #[test]
     fn test_transitive_closure_simple() {
@@ -599,7 +591,7 @@ mod tests {
 
     #[test]
     fn test_empty_graph() {
-        let graph: DotGraph<NodeStorageVec<DotVertexData>> = DotGraph::from_string(
+        let graph: DotGraph = DotGraph::from_string(
             r#"
             digraph {
                 A
@@ -615,7 +607,7 @@ mod tests {
             .transitive_closure(DirectionBasis::Underlying)
             .unwrap();
 
-        let graph2: DotGraph<NodeStorageVec<DotVertexData>> = DotGraph::from_string(
+        let graph2: DotGraph = DotGraph::from_string(
             r#"
             digraph {
                 A
@@ -637,23 +629,21 @@ mod tests {
 
     #[test]
     fn test_single_node() {
-        let graph: DotGraph<NodeStorageVec<DotVertexData>> =
-            DotGraph::from_string("digraph { A }").unwrap();
+        let graph: DotGraph = DotGraph::from_string("digraph { A }").unwrap();
 
         let closure = graph
             .graph
             .transitive_closure(DirectionBasis::Underlying)
             .unwrap();
 
-        let graph2: DotGraph<NodeStorageVec<DotVertexData>> =
-            DotGraph::from_string("digraph { A }").unwrap();
+        let graph2: DotGraph = DotGraph::from_string("digraph { A }").unwrap();
         let reduction = graph2
             .graph
             .transitive_reduction(DirectionBasis::Underlying)
             .unwrap();
 
-        assert_eq!(closure.n_nodes(), 1);
-        assert_eq!(reduction.n_nodes(), 1);
+        assert_eq!(closure.n_live(), 1);
+        assert_eq!(reduction.n_live(), 1);
         assert_eq!(closure.n_edges(), 0);
         assert_eq!(reduction.n_edges(), 0);
     }
@@ -683,14 +673,12 @@ mod tests {
     }
 
     #[test]
-    fn direction_basis_controls_reachability_with_forest_storage() {
-        type ForestStore = Forest<(), ChildVecStore<()>>;
-
+    fn direction_basis_controls_reachability() {
         let mut builder = HedgeGraphBuilder::<(), ()>::new();
         let left = builder.add_node(());
         let right = builder.add_node(());
         builder.add_edge(left, right, (), Orientation::Reversed);
-        let graph: HedgeGraph<(), (), NoData, ForestStore> = builder.build();
+        let graph: HedgeGraph<(), (), NoData> = builder.build();
 
         assert!(graph.is_reachable(left, right, DirectionBasis::Underlying));
         assert!(!graph.is_reachable(right, left, DirectionBasis::Underlying));
@@ -705,7 +693,7 @@ mod tests {
         let target = builder.add_node(());
         let source = builder.add_node(());
         builder.add_edge(source, target, (), Orientation::Undirected);
-        let graph: HedgeGraph<(), (), NoData, ForestStore> = builder.build();
+        let graph: HedgeGraph<(), (), NoData> = builder.build();
 
         assert!(graph.is_reachable(source, target, DirectionBasis::Underlying));
         assert!(!graph.is_reachable(source, target, DirectionBasis::Superficial));
@@ -986,12 +974,12 @@ mod tests {
         };
         insta::assert_snapshot!(closure_graph.debug_dot(), @r"
         digraph {
-          a;
-          b;
-          c;
-          center;
-          d;
-          e;
+          a[id=0];
+          b[id=1];
+          c[id=2];
+          center[id=3];
+          d[id=4];
+          e[id=5];
 
           a:0	-> b:1	 [id=0 ];
           b:2	-> c:3	 [id=1 ];
@@ -1015,12 +1003,12 @@ mod tests {
         };
         insta::assert_snapshot!(reduction_graph.debug_dot(), @r"
         digraph {
-          a;
-          e;
-          d;
-          center;
-          c;
-          b;
+          a[id=0];
+          e[id=1];
+          d[id=2];
+          center[id=3];
+          c[id=4];
+          b[id=5];
 
           a:0	-> b:1	 [id=0 ];
           b:2	-> c:3	 [id=1 ];
@@ -1154,17 +1142,17 @@ mod tests {
         };
         insta::assert_snapshot!(closure_graph.debug_dot(), @r"
         digraph {
-          bottom;
-          l2_a;
-          l2_b;
-          l3_a;
-          l3_b;
-          l3_c;
-          l4_a;
-          l4_b;
-          l4_c;
-          l4_d;
-          top;
+          bottom[id=0];
+          l2_a[id=1];
+          l2_b[id=2];
+          l3_a[id=3];
+          l3_b[id=4];
+          l3_c[id=5];
+          l4_a[id=6];
+          l4_b[id=7];
+          l4_c[id=8];
+          l4_d[id=9];
+          top[id=10];
 
           l2_a:0	-> l3_a:1	 [id=0 ];
           l2_a:2	-> l3_b:3	 [id=1 ];
@@ -1214,17 +1202,17 @@ mod tests {
         };
         insta::assert_snapshot!(reduction_graph.debug_dot(), @r"
         digraph {
-          l4_d;
-          l4_c;
-          l2_b;
-          l3_a;
-          l4_a;
-          l3_c;
-          l3_b;
-          l4_b;
-          l2_a;
-          bottom;
-          top;
+          l4_d[id=0];
+          l4_c[id=1];
+          l2_b[id=2];
+          l3_a[id=3];
+          l4_a[id=4];
+          l3_c[id=5];
+          l3_b[id=6];
+          l4_b[id=7];
+          l2_a[id=8];
+          bottom[id=9];
+          top[id=10];
 
           l2_a:0	-> l3_a:1	 [id=0 ];
           l2_a:2	-> l3_b:3	 [id=1 ];
@@ -1248,7 +1236,7 @@ mod tests {
 
     #[test]
     fn test_transitive_closure_with_isolated_components() {
-        let original: DotGraph<NodeStorageVec<DotVertexData>> = DotGraph::from_string(
+        let original: DotGraph = DotGraph::from_string(
             r#"
             digraph {
                 // Component 1: Chain
@@ -1329,7 +1317,7 @@ mod tests {
 
     #[test]
     fn test_comprehensive_reachability() {
-        let graph: DotGraph<NodeStorageVec<DotVertexData>> = DotGraph::from_string(
+        let graph: DotGraph = DotGraph::from_string(
             r#"
             digraph {
                 // Create a graph with known reachability patterns
@@ -1364,7 +1352,7 @@ mod tests {
                 graph
                     .graph
                     .node_store
-                    .get_node_data(idx)
+                    .get(idx)
                     .name
                     .as_ref()
                     .map(|id| (id.clone(), idx))
@@ -1428,7 +1416,7 @@ mod tests {
         // println!("{}", hasse.clone().transitive_closure(DirectionBasis::Underlying).unwrap().base_dot());
 
         // Should have 4 nodes
-        assert_eq!(hasse.n_nodes(), 4);
+        assert_eq!(hasse.n_live(), 4);
 
         // Should have 4 edges in the Hasse diagram (covering relations only)
         assert_eq!(hasse.n_edges(), 3);

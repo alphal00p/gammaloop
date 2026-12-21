@@ -510,6 +510,16 @@ fn approach_cross_section_momentum_space_uses_graph_orientation_selectors() -> R
         .join(test_name)
         .join("approach_momentum.json");
 
+    let (process_id, integrand_name) = cli.state.find_integrand_ref(None, None)?;
+    let expected_graph_name = cli
+        .state
+        .process_list
+        .get_integrand(process_id, &integrand_name)?
+        .require_generated()?
+        .graph_name_by_id(0)
+        .expect("generated graph 0 exists")
+        .to_string();
+
     let result = run_approach_command(
         &mut cli,
         &point,
@@ -523,7 +533,8 @@ fn approach_cross_section_momentum_space_uses_graph_orientation_selectors() -> R
     assert_eq!(result["integrand"]["kind"], "cross_section");
     assert_eq!(result["space"], "momentum");
     assert_eq!(result["command"]["skip_midpoint"], true);
-    assert_eq!(result["command"]["graph_name"], "GL0");
+    assert_eq!(result["command"]["graph_id"], 0);
+    assert_eq!(result["command"]["graph_name"], expected_graph_name);
     assert_eq!(result["parameter_name"], "lambda");
     assert_eq!(result["axes"][0]["label"], "correlated-soft-threshold");
     assert_eq!(result["spacing"]["max_abs_t"], 0.01);
@@ -531,14 +542,19 @@ fn approach_cross_section_momentum_space_uses_graph_orientation_selectors() -> R
     assert_eq!(result["spacing"]["t_values"], json!([-0.01, 0.01]));
     assert_eq!(result["evaluated_points"], 2);
     assert_eq!(result["skipped_points"], 0);
-    assert!(
-        evaluated_points(&result)[0]["evaluation"]["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|event| event["orientation_id"] == 0),
-        "momentum-space approach should honor explicit orientation selectors",
-    );
+    for point in evaluated_points(&result) {
+        let events = point["evaluation"]["events"].as_array().unwrap();
+        assert!(
+            !events.is_empty(),
+            "each evaluated point must retain events"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| event["graph_id"] == 0 && event["orientation_id"] == 0),
+            "momentum-space approach should honor explicit graph and orientation selectors"
+        );
+    }
 
     clean_test(&cli.cli_settings.state.folder);
     Ok(())

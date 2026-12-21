@@ -1,19 +1,17 @@
 use itertools::Itertools;
-use linnet::{
-    half_edge::involution::{Flow, Hedge},
-    parser::DotHedgeData,
-};
-use serde::{Deserialize, Serialize};
-use spenso::structure::{
-    Canonicalized, OrderedStructure, TensorStructure,
-    representation::{LibraryRep, LibrarySlot},
-    slot::IsAbstractSlot,
-};
+use linnet::half_edge::involution::{Flow, Hedge};
+use spenso::structure::representation::{LibraryRep, LibrarySlot, RepName};
+use spenso::structure::slot::IsAbstractSlot;
+use spenso::structure::{Canonicalized, OrderedStructure, TensorStructure};
+use std::collections::BTreeMap;
 use symbolica::atom::{Atom, FunctionBuilder};
 
-use crate::{graph::edge::PossibleParticle, numerator::aind::Aind};
+use crate::graph::edge::PossibleParticle;
+use crate::model::Model;
+use crate::numerator::aind::Aind;
 
-use super::{Autogen, parse::ParseGraph};
+use super::Autogen;
+use super::parse::ParseGraph;
 
 use color_eyre::Result;
 
@@ -41,62 +39,46 @@ pub struct NumIndices {
 }
 
 impl NumIndices {
-    fn from_particle(particle: &PossibleParticle, flow: Flow, h: Hedge) -> Self {
-        let creps = particle.color_reps(flow);
-        let sreps = particle.spin_reps();
-
-        let mut init = 0;
-        let mut last = None;
-        let color_structure: Canonicalized<_> = creps
-            .external_reps_iter()
-            .map(|r| {
-                if let Some(l) = last {
-                    if l != r {
-                        last = Some(r);
-                        init = 0;
-                    } else {
-                        init += 1;
-                    }
-                } else {
-                    last = Some(r);
-                    init = 0;
-                }
-                r.slot(Aind::Hedge(h.0 as u16, init))
-            })
-            .collect();
-
-        let spin_structure: Canonicalized<_> = sreps
-            .external_reps_iter()
-            .map(|r| {
-                if let Some(l) = last {
-                    if l != r {
-                        last = Some(r);
-                        init = 0;
-                    } else {
-                        init += 1;
-                    }
-                } else {
-                    last = Some(r);
-                    init = 0;
-                }
-                r.slot(Aind::Hedge(h.0 as u16, init))
-            })
-            .collect();
-
-        NumIndices {
-            color_indices: HedgeIndices::new(color_structure.into_canonical()),
-            spin_indices: HedgeIndices::new(spin_structure.into_canonical()),
-        }
+    /// The indices of half-edge `h` in FeynKit's frame: the k-th index of each
+    /// representation family is `hedge(h,k)`, counted from one.
+    fn from_particle(
+        particle: &PossibleParticle,
+        model: &Model,
+        flow: Flow,
+        h: Hedge,
+    ) -> Result<Self> {
+        let creps = particle.color_reps(model, flow);
+        let sreps = particle.spin_reps(model);
+        let structure = |representations: Vec<
+            spenso::structure::representation::Representation<LibraryRep>,
+        >|
+         -> Result<OrderedStructure<LibraryRep, Aind>> {
+            let mut ordinals = BTreeMap::new();
+            let mut slots = Vec::new();
+            for representation in representations {
+                let ordinal = ordinals.entry(representation.rep.base()).or_insert(0usize);
+                *ordinal += 1;
+                slots.push(
+                    representation.slot(Aind::Hedge(u16::try_from(h.0)?, u16::try_from(*ordinal)?)),
+                );
+            }
+            let structure: Canonicalized<_> = slots.into_iter().collect();
+            Ok(structure.into_canonical())
+        };
+        Ok(NumIndices {
+            color_indices: HedgeIndices::new(structure(creps.external_reps_iter().collect())?),
+            spin_indices: HedgeIndices::new(structure(sreps.external_reps_iter().collect())?),
+        })
     }
 
     pub(crate) fn parse<'a>(
         graph: &'a ParseGraph,
-    ) -> impl FnMut(Hedge, &'a ParseHedgeData) -> Self {
-        |h, _| {
+        model: &'a Model,
+    ) -> impl FnMut(Hedge, &'a ParseHedgeData) -> Result<Self> {
+        move |h, _| {
             let eid = graph[&h];
             let flow = graph.flow(h);
-
-            Self::from_particle(&graph[eid].particle, flow, h)
+            Self::from_particle(&graph[eid].particle, model, flow, h)
         }
     }
 }
@@ -109,11 +91,24 @@ pub struct HedgeData {
 }
 
 impl HedgeData {
-    pub(crate) fn edge_color_slots<'a>(&'a self) -> impl Iterator<Item = LibrarySlot<Aind>> + 'a {
+    pub(crate) fn edge_color_slots(&self) -> impl Iterator<Item = LibrarySlot<Aind>> + '_ {
         self.num_indices
             .color_indices
             .edge_indices
             .external_structure_iter()
+    }
+
+    pub(crate) fn color_kronekers(&self, other: &Self) -> Atom {
+        self.edge_color_slots()
+            .zip_eq(other.edge_color_slots())
+            .map(|(left, right)| {
+                assert!(
+                    left.rep().matches(&right.rep()),
+                    "color representations must match"
+                );
+                right.rep().id(left.aind, right.aind)
+            })
+            .product()
     }
 
     pub(crate) fn edge_spin_slots<'a>(&'a self) -> impl Iterator<Item = LibrarySlot<Aind>> + 'a {
@@ -129,93 +124,10 @@ impl HedgeData {
         }
         builder.finish()
     }
-
-    pub(crate) fn color_kronekers(&self, other: &Self) -> Atom {
-        let mut color = Atom::num(1);
-        for (i, j) in self.edge_color_slots().zip_eq(other.edge_color_slots()) {
-            if i.rep().matches(&j.rep()) {
-                color *= j.rep().id(i.aind, j.aind);
-            } else {
-                panic!("Should be the same rep found:{} and {}", i, j)
-            }
-        }
-
-        color
-    }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// The interaction slot FeynKit assigned to a half-edge.
+#[derive(Debug, Clone)]
 pub struct ParseHedgeData {
-    pub ufo_order: Option<u8>,
-}
-
-impl ParseHedgeData {
-    pub(crate) fn parse<'a>() -> impl FnMut((Hedge, &'a DotHedgeData)) -> Result<Self> {
-        |(_, h)| {
-            let Some(statement) = h
-                .statement
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
-                return Ok(ParseHedgeData::default());
-            };
-
-            Ok(json5::from_str(statement)?)
-        }
-    }
-}
-
-impl From<&HedgeData> for DotHedgeData {
-    fn from(value: &HedgeData) -> Self {
-        let payload = ParseHedgeData {
-            ufo_order: (!value.ufo_order.autogenerated).then_some(value.ufo_order.value),
-        };
-
-        let statement = if payload.ufo_order.is_none() {
-            None
-        } else {
-            Some(json5::to_string(&payload).expect("serializing hedge payload should not fail"))
-        };
-
-        DotHedgeData::from(statement)
-    }
-}
-
-impl From<&ParseHedgeData> for DotHedgeData {
-    fn from(value: &ParseHedgeData) -> Self {
-        let statement = if value.ufo_order.is_none() {
-            None
-        } else {
-            Some(json5::to_string(value).expect("serializing hedge payload should not fail"))
-        };
-
-        DotHedgeData::from(statement)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use linnet::{half_edge::involution::Hedge, parser::DotHedgeData};
-
-    use super::ParseHedgeData;
-
-    #[test]
-    fn parse_json5_hedge_payload() {
-        let dot = DotHedgeData::from(Some("{ufo_order: 2}".to_string()));
-        let parsed = ParseHedgeData::parse()((Hedge(0), &dot)).unwrap();
-
-        assert_eq!(parsed.ufo_order, Some(2));
-    }
-
-    #[test]
-    fn serialize_parse_hedge_data_to_json5_statement() {
-        let dot = DotHedgeData::from(Some("{ufo_order: 1}".to_string()));
-        let parsed = ParseHedgeData::parse()((Hedge(0), &dot)).unwrap();
-
-        let serialized: DotHedgeData = (&parsed).into();
-        let statement = serialized.statement.expect("statement should be present");
-
-        assert!(statement.contains("ufo_order"));
-    }
+    pub ufo_order: u8,
 }

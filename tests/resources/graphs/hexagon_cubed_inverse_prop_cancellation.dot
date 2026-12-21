@@ -1,4 +1,4 @@
-digraph oracle {
+digraph oracle { graph [projector=1]
     graph [
         num = 1;
         overall_factor = 1;
@@ -18,7 +18,7 @@ digraph oracle {
     v3 -> v1 [id=5]
 }
 
-digraph hexagon_with_cubed_inverse_propagator {
+digraph hexagon_with_cubed_inverse_propagator { graph [projector=1]
     graph [
         num = 1;
         overall_factor = -1;

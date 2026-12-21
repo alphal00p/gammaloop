@@ -26,7 +26,8 @@ use crate::settings::RuntimeSettings;
 use crate::utils::{ArbPrec, F, FloatLike};
 use crate::uv::UltravioletGraph;
 use clap::ValueEnum;
-use color_eyre::{Result, eyre::Context};
+use color_eyre::Result;
+use color_eyre::eyre::Context;
 use colored::Colorize;
 use eyre::eyre;
 use itertools::Itertools;
@@ -35,7 +36,7 @@ use linnet::half_edge::involution::{EdgeIndex, HedgePair, SignOrZero};
 use linnet::half_edge::subgraph::subset::SubSet;
 use linnet::half_edge::subgraph::{Inclusion, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps};
 use rand::Rng;
-use rayon::prelude::*;
+use rayon::prelude::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use spenso::algebra::complex::Complex;
@@ -44,13 +45,12 @@ use symbolica::domains::atom::AtomField;
 use symbolica::numerical_integration::MonteCarloRng;
 use symbolica::poly::series::Series;
 use symbolica::symbol;
-use tabled::{
-    Table, Tabled,
-    builder::Builder,
-    settings::{Modify, Span, Style},
-};
+use tabled::builder::Builder;
+use tabled::settings::{Modify, Span, Style};
+use tabled::{Table, Tabled};
 use tracing::{debug, info_span, instrument};
-use tracing_indicatif::{span_ext::IndicatifSpanExt, style::ProgressStyle};
+use tracing_indicatif::span_ext::IndicatifSpanExt;
+use tracing_indicatif::style::ProgressStyle;
 use typed_index_collections::TiVec;
 
 type LoopMomentumSample = TiVec<LoopIndex, ThreeMomentum<F<f64>>>;
@@ -366,13 +366,12 @@ mod tests {
 
     use itertools::Itertools;
     use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
-    use linnet::half_edge::subgraph::{
-        Inclusion, ModifySubSet, SuBitGraph, SubSetLike, subset::SubSet,
-    };
+    use linnet::half_edge::subgraph::subset::SubSet;
+    use linnet::half_edge::subgraph::{Inclusion, ModifySubSet, SuBitGraph, SubSetLike};
     use typed_index_collections::TiVec;
 
     use crate::dot;
-    use crate::graph::parse::from_dot::IntoGraph;
+
     use crate::graph::{FeynmanGraph, Graph, LMBext, LmbIndex, LoopMomentumBasis};
     use crate::initialisation::test_initialise;
     use crate::integrands::evaluation::{EvaluationMetaData, GenericEvaluationResult};
@@ -435,12 +434,12 @@ mod tests {
         THETA_GRAPH
             .get_or_init(|| {
                 test_initialise().unwrap();
-                let mut graph: Graph = dot!(digraph theta_profile {
+                let mut graph: Graph = dot!(digraph theta_profile { graph [projector=1]
                     edge [num=1 mass=0]
                     node [num=1]
-                    A -> B [id=0]
-                    A -> B [id=1]
-                    A -> B [id=2]
+                    A -> B [particle=H id=0 lmb_id=0]
+                    A -> B [particle=H id=1 lmb_id=1]
+                    A -> B [particle=H id=2]
                 })
                 .unwrap();
                 let lmbs = graph.generate_loop_momentum_bases();
@@ -475,10 +474,10 @@ mod tests {
     #[test]
     fn cycle_union_uses_lmb_signatures_for_a_self_loop() {
         let _ = theta_graph();
-        let graph: Graph = dot!(digraph tadpole_profile {
+        let graph: Graph = dot!(digraph tadpole_profile { graph [projector=1]
             edge [num=1 mass=0]
             node [num=1]
-            A -> A [id=0]
+            A -> A [particle=H id=0 lmb_id=0]
         })
         .unwrap();
         assert_eq!(graph.loop_momentum_basis.loop_edges.len(), 1);
@@ -492,12 +491,12 @@ mod tests {
     #[test]
     fn only_divergent_targets_stay_inside_the_production_uv_domain() {
         let _ = theta_graph();
-        let mut graph: Graph = dot!(digraph theta_profile_domain {
+        let mut graph: Graph = dot!(digraph theta_profile_domain { graph [projector=1]
             edge [num=1 mass=0]
             node [num=1]
-            A -> B [id=0]
-            A -> B [id=1]
-            A -> B [id=2 is_dummy=true]
+            A -> B [particle=H id=0 lmb_id=0]
+            A -> B [particle=H id=1]
+            A -> B [particle=H id=2 is_dummy=true]
         })
         .unwrap();
         let lmbs = graph.generate_loop_momentum_bases();
@@ -640,6 +639,7 @@ mod tests {
                 external_moms: Vec::new().into(),
                 external_mom_cache_id: 0,
                 external_mom_base_cache_id: 0,
+                external_rotations: Vec::new(),
                 jacobian: F(1.0),
                 orientation: None,
                 parameterization_branch: None,
@@ -1584,10 +1584,16 @@ mod tests {
     #[test]
     fn nested_soft_fixed_e3_is_a_direct_candidate_coordinate() {
         test_initialise().unwrap();
-        let graph: Graph = include_str!(
-            "../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
+        let graph: Graph = Graph::from_dot(
+            include_str!(
+                "../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
+            ),
+            &load_generic_model("sm"),
         )
-        .into_graph(&load_generic_model("sm"))
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1, "one fixture graph expected");
+            graphs.remove(0)
+        })
         .unwrap();
         let candidate = graph
             .generate_loop_momentum_bases()
@@ -1619,10 +1625,16 @@ mod tests {
     #[test]
     fn candidate_lmb_affine_shift_is_applied_after_precision_cast() {
         test_initialise().unwrap();
-        let graph: Graph = include_str!(
-            "../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
+        let graph: Graph = Graph::from_dot(
+            include_str!(
+                "../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
+            ),
+            &load_generic_model("sm"),
         )
-        .into_graph(&load_generic_model("sm"))
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1, "one fixture graph expected");
+            graphs.remove(0)
+        })
         .unwrap();
         let candidate = graph
             .generate_loop_momentum_bases()
@@ -2953,7 +2965,13 @@ impl<'a> UVProfileRunner<'a> {
                     .par_iter()
                     .map(|(orientation, integrand)| {
                         g.graph
-                            .all_limits(&g.graph.full_filter(), integrand, symbol!("lambd"), lmb)
+                            .all_limits(
+                                self.model,
+                                &g.graph.full_filter(),
+                                integrand,
+                                symbol!("lambd"),
+                                lmb,
+                            )
                             .into_iter()
                             .map(|(limit, value)| (limit, orientation.clone(), value))
                             .collect::<Vec<_>>()

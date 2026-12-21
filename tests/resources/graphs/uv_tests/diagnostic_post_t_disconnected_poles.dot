@@ -1,4 +1,4 @@
-digraph diagnostic_post_t_disconnected_poles {
+digraph diagnostic_post_t_disconnected_poles { graph [projector=1]
     // Deliberately non-local algebraic input for the diagnostic-only 3Drep CLI:
     // this couples two disconnected components and must never serve as a
     // Feynman-rule or BPHZ-locality oracle.

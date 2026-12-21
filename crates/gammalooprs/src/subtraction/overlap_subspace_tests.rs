@@ -1,11 +1,9 @@
 use super::*;
-use crate::{
-    cff::{VertexSet, esurface::Esurface},
-    dot,
-    graph::parse::from_dot::IntoGraph,
-    initialisation::test_initialise,
-    momentum::{FourMomentum, Rotatable, RotationMethod},
-};
+use crate::cff::VertexSet;
+use crate::cff::esurface::Esurface;
+use crate::dot;
+use crate::initialisation::test_initialise;
+use crate::momentum::{FourMomentum, Rotatable, RotationMethod};
 use linnet::half_edge::involution::EdgeIndex;
 use typed_index_collections::ti_vec;
 
@@ -16,29 +14,24 @@ fn gl638_c7_keeps_a_certified_full_overlap_after_solver_failure() {
     // The paired initial-state halfedges are sewn exactly as in the imported graph.
     // Only routing and masses enter this test; no numerator or integrand is evaluated.
     let graph: Graph = dot!(digraph GL638_C7 {
+            graph [projector=1]
         edge [num=1 mass=0]
         node [num=1]
-        exte0 [style=invis]
-        exte1 [style=invis]
-        exte15 [style=invis]
-        exte16 [style=invis]
-        exte0 -> v9:0 [id=0 is_cut=28]
-        exte1 -> v9:1 [id=1 is_cut=29]
-        v0:2 -> v1:3 [id=2]
-        v0:4 -> v6:5 [id=3]
-        v7:6 -> v0:7 [id=4 lmb_id=0]
-        v3:8 -> v1:9 [id=5]
-        v1:10 -> v7:11 [id=6]
-        v2:12 -> v5:13 [id=7 lmb_id=2]
-        v6:14 -> v2:15 [id=8]
-        v2:16 -> v9:17 [id=9]
-        v4:18 -> v3:19 [id=10 lmb_id=1]
-        v3:20 -> v8:21 [id=11]
-        v5:22 -> v4:23 [id=12 lmb_id=3]
-        v4:24 -> v7:25 [id=13]
-        v5:26 -> v6:27 [id=14]
-        v8:28 -> exte15 [id=15 is_cut=28]
-        v8:29 -> exte16 [id=16 is_cut=29]
+        v8:28 -> v9:0 [particle=H id=0 is_cut=28]
+        v8:29 -> v9:1 [particle=H id=1 is_cut=29]
+        v0:2 -> v1:3 [particle=H id=2]
+        v0:4 -> v6:5 [particle=H id=3]
+        v7:6 -> v0:7 [particle=H id=4 lmb_id=0]
+        v3:8 -> v1:9 [particle=H id=5]
+        v1:10 -> v7:11 [particle=H id=6]
+        v2:12 -> v5:13 [particle=H id=7 lmb_id=2]
+        v6:14 -> v2:15 [particle=H id=8]
+        v2:16 -> v9:17 [particle=H id=9]
+        v4:18 -> v3:19 [particle=H id=10 lmb_id=1]
+        v3:20 -> v8:21 [particle=H id=11]
+        v5:22 -> v4:23 [particle=H id=12 lmb_id=3]
+        v4:24 -> v7:25 [particle=H id=13]
+        v5:26 -> v6:27 [particle=H id=14]
     })
     .unwrap();
     let lmbs = ti_vec![graph.loop_momentum_basis.clone()];

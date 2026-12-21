@@ -1,55 +1,44 @@
-use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    hash::Hash,
-    mem::{size_of, size_of_val},
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::hash::Hash;
+use std::mem::{size_of, size_of_val};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use crate::utils::GS;
-use crate::{
-    cff::{
-        VertexSet,
-        hsurface::{Hsurface, HsurfaceID},
-        surface::{
-            HybridSurfaceID, LinearEnergyExpr, LinearSurface, LinearSurfaceID, LinearSurfaceKind,
-        },
-    },
-    graph::{
-        ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator, Graph, GraphThreeDSource,
-        LoopMomentumBasis,
-    },
-    numerator::energy_degree::EnergyPowerAssignmentPlan,
-    settings::global::{GenerationSettings, UniformNumeratorSamplingScale},
-    uv::approx::{
-        local_4d::{CanonicalUvDenominatorClass, CanonicalUvSector, FourDSector},
-        projected_4d::Local4dProjectionContext,
-    },
+use crate::cff::VertexSet;
+use crate::cff::hsurface::{Hsurface, HsurfaceID};
+use crate::cff::surface::{
+    HybridSurfaceID, LinearEnergyExpr, LinearSurface, LinearSurfaceID, LinearSurfaceKind,
 };
+use crate::graph::{
+    ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator, Graph, GraphThreeDSource, LoopMomentumBasis,
+};
+use crate::numerator::energy_degree::{
+    EnergyPowerAnalyzer, EnergyPowerAssignmentPlan, EnergyReference,
+};
+use crate::settings::global::{GenerationSettings, UniformNumeratorSamplingScale};
+use crate::utils::GS;
+use crate::uv::approx::local_4d::{CanonicalUvDenominatorClass, CanonicalUvSector, FourDSector};
+use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use ahash::{AHashMap, HashSet};
 use color_eyre::Result;
 use itertools::Itertools;
-use linnet::half_edge::{
-    involution::{EdgeIndex, Hedge},
-    subgraph::{SuBitGraph, SubSetLike},
-};
+use linnet::half_edge::involution::{EdgeIndex, Hedge};
+use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 use linnet::num_traits::SignOrZero;
 use symbolica::atom::{Atom, AtomCore, AtomView};
 use symbolica::domains::rational::Rational;
+use three_dimensional_reps::tree::{NodeId, Tree};
 use three_dimensional_reps::{
     CffEnergyFactorOwnership, CffGenerationContext, EnergyEdgeIndexMap,
     Generate3DExpressionOptions, GeneratedThreeDExpression, NumeratorSamplingScaleMode,
     ParsedGraph, RepresentationMode, ThreeDGraphSource, UnlocalizedEnergyContacts,
-    tree::{NodeId, Tree},
 };
 
 use tracing::debug;
 
-use super::{
-    CffEnergyBoundSourceKind, CffEnergyDegreeBoundReport, PlannedExactSourceNumerator,
-    esurface::{Esurface, EsurfaceID, ExternalShift},
-    expression::CFFExpression,
-};
+use super::esurface::{Esurface, EsurfaceID, ExternalShift};
+use super::expression::CFFExpression;
+use super::{CffEnergyBoundSourceKind, CffEnergyDegreeBoundReport, PlannedExactSourceNumerator};
 
 #[derive(Debug, Clone)]
 pub struct ShiftRewrite {
@@ -480,6 +469,7 @@ pub(crate) struct ExactCffPreparationKey {
     pub(super) uv_edges: Vec<EdgeIndex>,
     pub(super) boundary_hedges: Vec<Hedge>,
     pub(super) coordinates: Option<(LoopMomentumBasis, ExactUvSubLmbFrame)>,
+    pub(super) fixed_external_momenta: BTreeMap<EdgeIndex, Atom>,
     pub(super) classes: Vec<CanonicalUvDenominatorClass>,
     pub(super) numerator: Atom,
     pub(super) options: Generate3DExpressionOptions,
@@ -496,6 +486,11 @@ impl ExactCffPreparationKey {
                 .sum::<usize>()
             + self.uv_edges.capacity() * size_of::<EdgeIndex>()
             + self.boundary_hedges.capacity() * size_of::<Hedge>()
+            + self
+                .fixed_external_momenta
+                .values()
+                .map(|momentum| 64 + momentum.as_view().get_byte_size())
+                .sum::<usize>()
             + self
                 .coordinates
                 .as_ref()
@@ -636,12 +631,15 @@ impl Graph {
         let needs_bounds = ltd_source
             .as_ref()
             .is_none_or(|(parsed, _)| !three_dimensional_reps::repeated_groups(parsed).is_empty());
+        // This report lives in the physical parent's namespace. Canonical
+        // classes are expanded only for degree reporting, never for dispatch.
+        // Preserve remote classes through analysis: replacing them by zero or
+        // one can cancel a spectator factor and erase an active owner's rank.
+        // Their reference degrees are discarded only after structural analysis.
         let degree_analysis_started = Instant::now();
         let (prepared_numerator, fixed_affine_blocks) =
             source.prepare_affine_numerator(analysis_numerator)?;
         let analysis_numerator = &prepared_numerator;
-        // CFF capacities and raised-LTD sampling bounds share the existing
-        // analysis. Ordinary LTD evaluates the full physical affine numerator.
         let physical_energy_degree_bounds = if needs_bounds {
             let physical_report_numerator = analysis_numerator.replace_map(|view, _, output| {
                 if let AtomView::Fun(denominator) = view
@@ -662,28 +660,45 @@ impl Graph {
                     let Some(id) = GS.uv_class_data(momentum.get(0)) else {
                         return;
                     };
-                    **output =
-                        classes
-                            .iter()
-                            .find(|class| class.id == id)
-                            .map_or(Atom::Zero, |class| {
-                                class.momentum_with_indices(
-                                    &momentum
-                                        .iter()
-                                        .skip(1)
-                                        .map(|index| index.to_owned())
-                                        .collect::<Vec<_>>(),
-                                )
-                            });
+                    **output = classes.iter().find(|class| class.id == id).map_or_else(
+                        || view.to_owned(),
+                        |class| {
+                            class.momentum_with_indices(
+                                &momentum
+                                    .iter()
+                                    .skip(1)
+                                    .map(|index| index.to_owned())
+                                    .collect::<Vec<_>>(),
+                            )
+                        },
+                    );
                 });
-            self.automatic_numerator_energy_degree_bounds_in_atoms_excluding_with_min_degree(
-                [&physical_report_numerator],
-                excluded_numerator_edges.iter().copied(),
-                1,
-            )
-            .map_err(|error| {
-                eyre::eyre!("could not analyze numerator in physical EMR energy variables: {error}")
-            })?
+            let active_physical_edges =
+                self.underlying
+                    .iter_edges()
+                    .filter_map(|(pair, edge, data)| {
+                        (pair.is_paired()
+                            && !data.data.is_dummy
+                            && !excluded_numerator_edges.contains(&edge))
+                        .then_some(edge)
+                    });
+            let reference_degrees =
+                EnergyPowerAnalyzer::for_physical_emr_edges(active_physical_edges)
+                    .analyze_reference_atom(&physical_report_numerator)
+                    .map_err(|error| {
+                        eyre::eyre!(
+                            "could not analyze numerator in physical EMR energy variables: {error}"
+                        )
+                    })?;
+            reference_degrees
+                .iter()
+                .filter_map(|(reference, degree)| match reference {
+                    EnergyReference::Physical(edge) if degree > 0 => {
+                        Some((usize::from(edge), degree))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
@@ -728,6 +743,16 @@ impl Graph {
                 options.representation == RepresentationMode::Cff,
             )
             .map_err(|error| {
+                crate::debug_tags!(#generation, #uv, #local, #four_d, #cff, #trace;
+                    stage = "exact_numerator_assignment_failure",
+                    graph = %self.name,
+                    error = %error,
+                    physical_bounds = ?physical_energy_degree_bounds,
+                    file.excluded_edges = ?excluded_numerator_edges,
+                    file.candidates = ?candidates,
+                    file.numerator = %analysis_numerator.to_plain_string(),
+                    "Exact numerator assignment failed before CFF generation"
+                );
                 eyre::eyre!(
                     "could not plan exact 4D CFF numerator energies for graph `{}`: {error}",
                     self.name,
@@ -764,8 +789,13 @@ impl Graph {
             active_loop_count: source.active_loop_count(),
             contract_subgraph: source.contract_subgraph(),
         };
-        crate::debug_tags!(#generation, #uv, #local, #four_d, #cff, #profile;
+        crate::debug_tags!(#generation, #uv, #local, #four_d, #cff, #profile, #summary;
             stage = "exact_cff_preparation",
+            finished_unix_milliseconds = u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis(),
+            )?,
             graph = %self.name,
             elapsed_ms = preparation_started.elapsed().as_secs_f64() * 1000.0,
             degree_analysis_ms,
@@ -989,8 +1019,14 @@ impl Graph {
             .unwrap_or_default();
         let template_build_time = template_build_times.values().copied().sum::<Duration>();
         let selection_time = selection_started.elapsed();
-        crate::debug_tags!(#generation, #uv, #local, #four_d, #cff, #profile;
+        crate::debug_tags!(#generation, #uv, #local, #four_d, #cff, #profile, #summary;
             stage = "exact_cff_assignment_selection",
+            elapsed_ms = selection_time.as_secs_f64() * 1000.0,
+            finished_unix_milliseconds = u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis(),
+            )?,
             graph = %self.name,
             admitted_candidates = seen_bounds.len(),
             native_rows = selected_count,
@@ -1217,8 +1253,13 @@ impl Graph {
         }
 
         let elapsed = request_started.elapsed();
-        crate::debug_tags!(#generation, #cff, #profile;
+        crate::debug_tags!(#generation, #uv, #cff, #profile, #summary;
             stage = "raw_cff_generation",
+            finished_unix_milliseconds = u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis(),
+            )?,
             graph = %self.name,
             native_source_maps = generated.expression.orientations.len(),
             elapsed_ms = elapsed.as_secs_f64() * 1000.0,
@@ -1355,6 +1396,7 @@ impl Graph {
         GeneratedThreeDExpression<Esurface, Hsurface>,
         BTreeMap<EsurfaceID, CffEnergyFactorOwnership>,
     )> {
+        let conversion_started = Instant::now();
         let GeneratedThreeDExpression {
             representation,
             mut expression,
@@ -1487,6 +1529,17 @@ impl Graph {
             orientation.variants = remapped_variants;
         }
 
+        crate::debug_tags!(#generation, #uv, #cff, #profile, #summary;
+            stage = "cff_surface_conversion",
+            graph = %self.name,
+            elapsed_ms = conversion_started.elapsed().as_secs_f64() * 1000.0,
+            finished_unix_milliseconds = u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis(),
+            )?,
+            "Converted generated CFF surfaces at their shared production boundary"
+        );
         Ok((
             GeneratedThreeDExpression {
                 representation,
@@ -1851,19 +1904,15 @@ fn numerator_sampling_scale_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        cff::{expression::GammaLoopOrientationExpression, surface::GammaLoopSurfaceCache},
-        dot,
-        graph::{
-            ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator,
-            cuts::{CutSet, LuCutSelection},
-            parse::from_dot::IntoGraph,
-        },
-        initialisation::test_initialise,
-        settings::global::{GenerationSettings, OrientationPattern},
-        utils::GS,
-        uv::uv_graph::UVE,
-    };
+    use crate::cff::expression::GammaLoopOrientationExpression;
+    use crate::cff::surface::GammaLoopSurfaceCache;
+    use crate::dot;
+    use crate::graph::cuts::{CutSet, LuCutSelection};
+    use crate::graph::{ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator};
+    use crate::initialisation::test_initialise;
+    use crate::settings::global::{GenerationSettings, OrientationPattern};
+    use crate::utils::GS;
+    use crate::uv::uv_graph::UVE;
     use linnet::half_edge::subgraph::SubSetOps;
     use symbolica::atom::{AtomCore, FunctionBuilder};
 
@@ -1893,14 +1942,11 @@ mod tests {
 
     #[test]
     fn canonical_sunset_allocator_matches_native_small_oracle() -> Result<()> {
-        use crate::{
-            cff::surface::GammaLoopLinearEnergyExpr,
-            numerator::energy_degree::{EnergyPowerAnalyzer, EquivalentEnergyCandidates},
-            utils::symbols::UvDenominatorClassId,
-        };
-        use three_dimensional_reps::{
-            CffGlobalPrefactorSign, MomentumSignature, graph_io::ParsedGraphInternalEdge,
-        };
+        use crate::cff::surface::GammaLoopLinearEnergyExpr;
+        use crate::numerator::energy_degree::{EnergyPowerAnalyzer, EquivalentEnergyCandidates};
+        use crate::utils::symbols::UvDenominatorClassId;
+        use three_dimensional_reps::graph_io::ParsedGraphInternalEdge;
+        use three_dimensional_reps::{CffGlobalPrefactorSign, MomentumSignature};
 
         test_initialise()?;
         // Fixed source incidence: two short channels and five serial copies of
@@ -2139,7 +2185,8 @@ mod tests {
     fn contracted_ltd_requests_bounds_only_for_surviving_raised_poles() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph contracted_ltd_bounds {
-            edge [num=1 mass=1]
+            graph [projector=1]
+            edge [particle=H num=1 mass=1]
             node [num=1]
             a -> b [id=0 lmb_id=0]
             b -> c [id=1]
@@ -2172,7 +2219,8 @@ mod tests {
     fn ordinary_exact_ltd_keeps_certified_physical_maps_without_capacity_analysis() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph exact_ltd_without_capacity {
-            edge [num=1 mass=1]
+            graph [projector=1]
+            edge [particle=H num=1 mass=1]
             node [num=1]
             a -> b [id=0 lmb_id=0]
             b -> a [id=1 mass=2]
@@ -2231,13 +2279,92 @@ mod tests {
     }
 
     #[test]
+    fn exact_physical_owner_rank_survives_a_foreign_class_factor() -> Result<()> {
+        use crate::utils::symbols::{UvDenominatorClassId, UvMomentumProvenanceRole};
+        test_initialise()?;
+        let graph: Graph = dot!(digraph physical_owner_with_foreign_classes {
+            graph [projector="1"]
+            edge [particle=H num=1 mass=1]
+            node [num=1]
+            a -> b [ id=0 lmb_id=0]
+            b -> a [ id=1]
+        })?;
+        let owners = [EdgeIndex(0), EdgeIndex(1)];
+        let denominators = owners.map(|source_edge| {
+            let momentum = FunctionBuilder::new(GS.emr_mom)
+                .add_arg(usize::from(source_edge))
+                .finish();
+            let full_expr = (0..=3).fold(-Atom::one(), |sum, index| {
+                sum + Atom::num(if index == 0 { 1 } else { -1 })
+                    * GS.emr_mom(source_edge, GS.cind(index)).pow(2)
+            });
+            FourDDenominator {
+                source_edge,
+                momentum,
+                mass_squared: Atom::one(),
+                full_expr,
+            }
+        });
+        let source = GraphThreeDSource::from_exact_denominators_in_uv_sub_lmb(
+            &graph,
+            &denominators,
+            owners,
+            [],
+            &graph.loop_momentum_basis,
+            ExactUvSubLmbFrame::TaylorVacuum,
+        )?;
+        let fixed = symbolica::function!(
+            GS.emr_mom,
+            GS.uv_momentum_provenance_tag(
+                0,
+                UvMomentumProvenanceRole::PhysicalSourceFixed,
+                symbolica::function!(GS.emr_mom, 0)
+            ),
+            GS.cind(0)
+        );
+        let foreign = |class| {
+            symbolica::function!(
+                GS.emr_mom,
+                GS.uv_class_ref(UvDenominatorClassId(class)),
+                GS.cind(0)
+            )
+        };
+        // Neither zero nor one is a valid replacement for a remote factor:
+        // both would annihilate this independent difference of future classes.
+        let spectator = foreign(77) - foreign(78);
+        let numerator = (fixed + Atom::one()) * &spectator;
+        let preparation = graph.prepare_3d_expression_for_4d_term(
+            &source,
+            &graph.denominator_only_cff_3d_expression_options(),
+            &numerator,
+            &[],
+        )?;
+        assert_eq!(preparation.physical_energy_degree_bounds, vec![(0, 1)]);
+        for plan in &preparation.energy_assignment_plans {
+            preparation
+                .exact_source_energy_mapper
+                .certify_assignment(plan)?;
+            preparation
+                .exact_source_energy_mapper
+                .prepare_numerator(plan)?;
+            let unchanged = plan.map_factors(|factor, _| Ok::<_, eyre::Report>(factor.clone()))?;
+            assert_eq!(
+                unchanged, numerator,
+                "degree reporting must not rewrite the factorized production numerator"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn exact_cff_cache_preserves_occurrence_capacities() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph exact_occurrence_cache {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0]
-            b -> a [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            b -> a [particle=H id=1]
         })?;
         let owners = [EdgeIndex(0), EdgeIndex(1)];
         let denominators = owners.map(|source_edge| FourDDenominator {
@@ -2299,18 +2426,19 @@ mod tests {
     fn exact_cff_batch_reuses_owner_relabelled_sub_lmb_topology() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph exact_owner_relabelled_cache {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
         })?;
         let denominators = [EdgeIndex(0), EdgeIndex(1)].map(|source_edge| FourDDenominator {
             source_edge,
             momentum: FunctionBuilder::new(GS.emr_mom)
                 .add_arg(usize::from(source_edge))
                 .finish(),
-            mass_squared: graph.underlying[source_edge].mass_atom().pow(2),
+            mass_squared: graph.underlying[source_edge].mass_atom(&graph.model).pow(2),
             full_expr: Atom::one(),
         });
         let mut relabelled = denominators.clone();
@@ -2333,6 +2461,7 @@ mod tests {
                     &Atom::one(),
                     generation_cache,
                     &[],
+                    &BTreeMap::new(),
                 )?;
                 let mut value = Atom::Zero;
                 for term in cff.terms.values() {
@@ -2384,19 +2513,19 @@ mod tests {
 
     #[test]
     fn bounded_exact_cff_dispatch_preserves_owner_contour() -> Result<()> {
-        use crate::cff::{
-            expression::GammaLoopOrientationExpression, surface::GammaLoopSurfaceCache,
-        };
+        use crate::cff::expression::GammaLoopOrientationExpression;
+        use crate::cff::surface::GammaLoopSurfaceCache;
         use three_dimensional_reps::CffGlobalPrefactorSign;
 
         test_initialise()?;
         let graph: Graph = dot!(digraph bounded_exact_dispatch {
+            graph [projector="1"]
             edge [num=1 mass=2]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            b -> a [id=1]
-            a -> a [id=2 lmb_id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            b -> a [particle=H id=1]
+            a -> a [particle=H id=2 lmb_id=1]
         })?;
         let owners = [EdgeIndex(0), EdgeIndex(1), EdgeIndex(2)];
         let base = owners.map(|source_edge| FourDDenominator {
@@ -2407,7 +2536,7 @@ mod tests {
                 &[],
                 true,
             ),
-            mass_squared: graph.underlying[source_edge].mass_atom().pow(2),
+            mass_squared: graph.underlying[source_edge].mass_atom(&graph.model).pow(2),
             full_expr: Atom::one(),
         });
         let options = Generate3DExpressionOptions {
@@ -2517,7 +2646,7 @@ mod tests {
                     for physical in owners {
                         let on_shell_energy = (1..=3)
                             .fold(
-                                graph.underlying[physical].mass_atom().pow(2),
+                                graph.underlying[physical].mass_atom(&graph.model).pow(2),
                                 |square, spatial_index| {
                                     square
                                         + graph
@@ -2550,11 +2679,12 @@ mod tests {
     fn direct_cff_matches_signed_bubble_and_contracted_unit_contours() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph direct_duplicate_sign {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let cutset = CutSet::empty(graph.n_hedges());
@@ -2613,12 +2743,13 @@ mod tests {
     fn two_loop_cff_matches_signed_theta_contour() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph direct_two_loop_sign {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1 lmb_id=1]
-            b -> a [id=2]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1 lmb_id=1]
+            b -> a [particle=H id=2]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let cutset = CutSet::empty(graph.n_hedges());
@@ -2656,13 +2787,14 @@ mod tests {
         test_initialise()?;
         let graph: Graph = dot!(
             digraph factorized_source_bounds {
+                graph [projector="1"]
                 edge [pdg=1000 num=1 mass=0]
                 node [num=1]
                 ext_in [style=invis]
                 ext_out [style=invis]
                 ext_in -> A [id=4]
                 C -> ext_out [id=5]
-                A -> B [id=0 num="Q(0,spenso::cind(0))+1"]
+                A -> B [id=0 lmb_id=0 num="Q(0,spenso::cind(0))+1"]
                 B -> C [id=1 num="Q(1,spenso::cind(0))+2"]
                 C -> D [id=2]
                 D -> A [id=3]
@@ -2698,11 +2830,12 @@ mod tests {
     fn selected_raw_cff_matches_normal_generation_after_discarding_a_trial() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph selected_raw_cff {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
-            b -> b [id=2 lmb_id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
+            b -> b [particle=H id=2 lmb_id=1]
         })?;
         let mut ordinary_graph = graph.clone();
         let contract = graph.get_edge_subgraph(EdgeIndex(2));
@@ -2780,16 +2913,17 @@ mod tests {
     fn raised_lu_cff_preserves_complete_production_residues() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph raised_lu {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v1 [id=0]
-            v1 -> v2 [id=1 lmb_id=0]
-            v2 -> v3 [id=2]
-            v1 -> v3 [id=3]
-            v3 -> outgoing [id=4]
+            incoming -> v1 [particle=H id=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v2 -> v3 [particle=H id=2]
+            v1 -> v3 [particle=H id=3]
+            v3 -> outgoing [particle=H id=4]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let numerator = GS.emr_mom(EdgeIndex(1), GS.cind(0)).pow(2);
@@ -2876,16 +3010,17 @@ mod tests {
     fn exact_massless_raised_lu_cff_retains_selected_residue() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_massless_raised_lu {
+            graph [projector="1"]
             edge [num=1 mass="UFO::ZERO"]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v1 [id=0]
-            v1 -> v2 [id=1 lmb_id=0]
-            v2 -> v3 [id=2]
-            v1 -> v3 [id=3]
-            v3 -> outgoing [id=4]
+            incoming -> v1 [particle=H id=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v2 -> v3 [particle=H id=2]
+            v1 -> v3 [particle=H id=3]
+            v3 -> outgoing [particle=H id=4]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let numerator = GS.emr_mom(EdgeIndex(1), GS.cind(0)).pow(2);
@@ -2926,7 +3061,7 @@ mod tests {
                 momentum: FunctionBuilder::new(GS.emr_mom)
                     .add_arg(usize::from(edge))
                     .finish(),
-                mass_squared: graph.underlying[edge].mass_atom().pow(2),
+                mass_squared: graph.underlying[edge].mass_atom(&graph.model).pow(2),
                 full_expr: Atom::one(),
             }
         });

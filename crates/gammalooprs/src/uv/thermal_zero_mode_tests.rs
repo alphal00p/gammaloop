@@ -128,7 +128,12 @@ fn uncut(graph: &Graph) -> SuBitGraph {
 }
 
 fn classified(graph: &Graph, settings: &UVgenerationSettings) -> Result<Vec<Spinney>> {
-    graph.classified_spinneys(&uncut(graph), settings, &graph.loop_momentum_basis)
+    graph.classified_spinneys(
+        &uncut(graph),
+        &graph.model,
+        settings,
+        &graph.loop_momentum_basis,
+    )
 }
 
 /// The spinneys of the uncut graph after the zero-mode policy and the
@@ -315,7 +320,7 @@ fn ghost_lines_are_bosonic_zero_mode_classes() -> Result<()> {
     let graph = Ring::Ghost.physical_graph()?;
     for edge in [4, 5].map(EdgeIndex) {
         assert!(
-            !graph[edge].is_fermion(),
+            !graph[edge].is_fermion(&graph.model),
             "the ghost {edge} has a zero mode"
         );
     }
@@ -820,7 +825,7 @@ fn zero_mode_hosts_label_their_projection_provenance() -> Result<()> {
     test_initialise()?;
     let graph = Ring::Mixed.physical_graph()?;
     let settings = ring_uv_settings(ApproximationType::IR);
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let root = Spinney::empty(&graph);
     let provenance = |spinney: &Spinney| {
         let current = ForestNode {
@@ -916,7 +921,7 @@ fn ring_woods_host_a_zero_mode_only_when_subtracting_at_finite_temperature() -> 
                     medium: medium.clone(),
                     ..Default::default()
                 };
-                let wood = Wood::new(CutStructure::empty(&graph), &graph, &settings)?;
+                let wood = Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?;
                 assert_eq!(
                     wood.hosts_zero_mode(),
                     subtract_uv && medium.mode.is_finite_temperature(),

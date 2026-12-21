@@ -1,13 +1,27 @@
 use crate::{
     algebra::algebraic_traits::{IsZero, RefZero},
     algebra::upgrading_arithmetic::{FallibleAddAssign, FallibleSubAssign},
-    structure::{StructureContract, TensorStructure},
+    structure::{HasStructure, SlotIndex, StructureContract, TensorStructure},
     tensors::data::{DataTensor, DenseTensor, SetTensorData, SparseTensor},
 };
 
 use std::iter::Iterator;
 
-use super::{ContractableWith, Trace};
+use super::{ContractableWith, ContractionError, Trace, check_matched_slots};
+
+/// [`Trace::internal_contract`] for tensors from user input: reject traces
+/// whose metric signs are unknown or that have no coordinate to sum over,
+/// where the infallible trait method panics.
+pub(crate) fn checked_internal_contract<T>(tensor: &T) -> Result<T, ContractionError>
+where
+    T: Trace + HasStructure,
+{
+    let structure = tensor.structure();
+    for [position, _] in structure.traces() {
+        check_matched_slots(structure, [SlotIndex(position)])?;
+    }
+    Ok(tensor.internal_contract())
+}
 
 impl<T, I> Trace for DenseTensor<T, I>
 where

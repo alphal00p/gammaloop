@@ -1,13 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
+use symbolica::printer::{RenderExt, RenderOptions};
 
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeIndex, Orientation};
 use nu_ansi_term::{Color, Style as AnsiStyle};
-use symbolica::{
-    atom::{Atom, AtomCore},
-    domains::rational::Rational,
-    printer::PrintOptions,
-};
+use symbolica::{atom::Atom, domains::rational::Rational};
 use tabled::{builder::Builder, settings::Style};
 
 use crate::{
@@ -691,11 +688,12 @@ fn short_origin_label(origin: &str) -> String {
 
 fn coefficient_label(coeff: &Atom, use_color: bool) -> String {
     let label = coeff
-        .printer(PrintOptions {
-            hide_all_namespaces: true,
-            include_attributes: false,
-            ..PrintOptions::file()
-        })
+        .render()
+        .with(
+            &RenderOptions::file()
+                .hide_all_namespaces(true)
+                .include_attributes(false),
+        )
         .to_string();
     c(&label, Color::Yellow, use_color)
 }

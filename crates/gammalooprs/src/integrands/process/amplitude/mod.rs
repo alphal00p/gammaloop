@@ -1,10 +1,12 @@
-use std::{
-    collections::{BTreeMap, HashSet},
-    fs::{self},
-    path::Path,
-    sync::LazyLock,
-    time::Instant,
-};
+use crate::subtraction::amplitude_counterterm::AmplitudeCountertermEvaluator;
+use std::collections::BTreeMap;
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+use std::sync::LazyLock;
+use std::time::Instant;
+use symbolica::printer::RenderExt;
+use three_dimensional_reps::RepresentationMode;
 
 use bincode_trait_derive::{Decode, Encode};
 
@@ -13,98 +15,93 @@ use color_eyre::{Help, Result};
 use colored::Colorize;
 use eyre::{Context, ensure, eyre};
 use itertools::Itertools;
-use linnet::half_edge::{
-    involution::{EdgeIndex, EdgeVec, Orientation},
-    subgraph::{ModifySubSet, SubSetLike, subset::SubSet},
-};
+use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
+use linnet::half_edge::subgraph::subset::SubSet;
+use linnet::half_edge::subgraph::{ModifySubSet, SubSetLike};
 use momtrop::SampleGenerator;
 use rayon::iter::{IntoParallelRefMutIterator, ParallelIterator};
 
 use spenso::algebra::complex::Complex;
-use symbolica::{
-    atom::{Atom, AtomCore},
-    evaluate::OptimizationSettings,
-    numerical_integration::{Grid, Sample},
-};
-use three_dimensional_reps::{RepresentationMode, utils::rank_i64};
+use symbolica::atom::Atom;
+use symbolica::evaluate::OptimizationSettings;
+use symbolica::numerical_integration::{Grid, Sample};
+use three_dimensional_reps::utils::rank_i64;
 use tracing::{debug, info, instrument, warn};
 use typed_index_collections::{TiSlice, TiVec, ti_vec};
 
+use crate::cff::esurface::{
+    Esurface, EsurfaceCollection, EsurfaceRay, ExistingEsurfaces, GroupEsurfaceId,
+    RaisedEsurfaceId, get_representative,
+};
+use crate::cff::expression::OrientationID;
+use crate::cff::orientations::GraphOrientation;
+use crate::cff::surface::{HsurfaceID, HybridSurfaceID};
+use crate::graph::parse::complete_group_parsing;
+use crate::graph::{
+    FeynmanGraph, Graph, GraphGroup, GraphGroupPosition, GroupId, LMBext, LmbIndex,
+    LoopMomentumBasis,
+};
+use crate::integrands::HasIntegrand;
+use crate::integrands::evaluation::{EvaluationResult, GraphEvaluationResult};
+use crate::integrands::process::evaluators::{
+    ActiveF64Backend, EvaluatorStack, SingleOrAllOrientations,
+};
+use crate::integrands::process::fermi_surface::{FermiSurfaceEvaluator, FermiSurfaceSector};
+use crate::integrands::process::threshold_multiplier::ThresholdMultiplierEvaluatorCollection;
+use crate::integrands::process::{
+    CompiledSamplingMap, ParamBuilder, SamplingChannelBridge, SamplingChannelCompileContext,
+    SamplingChannelId, SamplingMapDefinition, SurfaceRadialMap,
+    graph_to_group_id_for_group_structure,
+};
+use crate::model::{Model, ParticleIdGammaLoopExt};
+use crate::momentum::sample::{ExternalFourMomenta, ExternalIndex, LoopMomenta, MomentumSample};
+use crate::momentum::signature::SignatureLike;
+use crate::momentum::{
+    FourMomentum, Helicity, Rotation, RotationMethod, SignOrZero, ThreeMomentum,
+};
+use crate::observables::{
+    AdditionalWeightKey, EventProcessingRuntime, GenericEvent,
+    GenericThresholdCountertermComponentWeight, GenericThresholdCountertermEventInfo,
+    ThresholdCountertermComponentOccurrence,
+};
+use crate::processes::{
+    AmplitudeGraph, GraphGenerationStats, GraphGroupSelectionPlan, GroupDerivedData,
+    ThresholdCountertermMetadataRegistry, ThresholdCountertermVariantStatus,
+};
+use crate::settings::global::{CompilationOptionsSnapshot, FrozenCompilationMode};
+use crate::settings::runtime::{
+    DiscreteGraphSamplingType, ParameterizationSettings, SamplingSettings,
+};
+use crate::settings::{GlobalSettings, RuntimeSettings};
+use crate::subtraction::amplitude_counterterm::{
+    AmplitudeCountertermAtom, AmplitudeCountertermComponentEvaluation, AmplitudeCountertermData,
+    AmplitudeCountertermEvaluation, AmplitudeLocalCountertermEvaluation,
+    OverlapStructureWithKinematics,
+};
+use crate::subtraction::overlap::{OverlapInput, SingleGraphOverlapData, find_maximal_overlap};
+use crate::utils::serde_utils::SmartSerde;
+use crate::utils::symbolica_ext::LOGPRINTOPTS;
+use crate::utils::{
+    ArbPrec, DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, GS, RuntimeCache, W_, compute_shift_part,
+};
 use crate::{
     DependentMomentaConstructor, F, FloatLike, GammaLoopContext, GammaLoopContextContainer,
-    cff::{
-        esurface::{
-            Esurface, EsurfaceCollection, EsurfaceRay, ExistingEsurfaces, GroupEsurfaceId,
-            RaisedEsurfaceId, get_representative,
-        },
-        expression::OrientationID,
-        orientations::GraphOrientation,
-        surface::{HsurfaceID, HybridSurfaceID},
-    },
-    graph::{
-        FeynmanGraph, Graph, GraphGroup, GraphGroupPosition, GroupId, LMBext, LmbIndex,
-        LoopMomentumBasis, parse::complete_group_parsing,
-    },
-    integrands::{
-        HasIntegrand,
-        evaluation::{EvaluationResult, GraphEvaluationResult},
-        process::{
-            CompiledSamplingMap, ParamBuilder, SamplingChannelBridge,
-            SamplingChannelCompileContext, SamplingChannelId, SamplingMapDefinition,
-            SurfaceRadialMap,
-            evaluators::{ActiveF64Backend, EvaluatorStack, SingleOrAllOrientations},
-            fermi_surface::{FermiSurfaceEvaluator, FermiSurfaceSector},
-            graph_to_group_id_for_group_structure,
-            threshold_multiplier::ThresholdMultiplierEvaluatorCollection,
-        },
-    },
-    model::Model,
-    momentum::{
-        FourMomentum, Helicity, Rotation, RotationMethod, SignOrZero, ThreeMomentum,
-        sample::{ExternalFourMomenta, ExternalIndex, LoopMomenta, MomentumSample},
-        signature::SignatureLike,
-    },
-    observables::{
-        AdditionalWeightKey, EventProcessingRuntime, GenericEvent,
-        GenericThresholdCountertermComponentWeight, GenericThresholdCountertermEventInfo,
-        ThresholdCountertermComponentOccurrence,
-    },
-    processes::{
-        AmplitudeGraph, GraphGenerationStats, GraphGroupSelectionPlan, GroupDerivedData,
-        ThresholdCountertermMetadataRegistry, ThresholdCountertermVariantStatus,
-    },
-    settings::{
-        GlobalSettings, RuntimeSettings,
-        global::{CompilationOptionsSnapshot, FrozenCompilationMode},
-        runtime::{DiscreteGraphSamplingType, ParameterizationSettings, SamplingSettings},
-    },
-    subtraction::{
-        amplitude_counterterm::{
-            AmplitudeCountertermAtom, AmplitudeCountertermComponentEvaluation,
-            AmplitudeCountertermData, AmplitudeCountertermEvaluation,
-            AmplitudeCountertermEvaluator, AmplitudeLocalCountertermEvaluation,
-            OverlapStructureWithKinematics,
-        },
-        overlap::{OverlapInput, SingleGraphOverlapData, find_maximal_overlap},
-    },
-    utils::{
-        ArbPrec, DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, GS, RuntimeCache, W_, compute_shift_part,
-        serde_utils::SmartSerde, symbolica_ext::LOGPRINTOPTS,
-    },
 };
 
+use super::sampling::context::SamplingMapContext;
+use super::sampling::selection::SamplingCatalogueEntry;
 use super::{
     GraphTerm, GraphTermEvaluationContext, LmbMultiChannelingSetup, ProcessIntegrandImpl,
     create_grid, evaluate_sample, filtered_orientation_count, format_orientation_label,
     format_sampling_channel_label, histogram_process_info_for_integrand, prepare_buffered_event,
-    resolve_visible_orientation_id, sampling::context::SamplingMapContext,
-    sampling::selection::SamplingCatalogueEntry, validate_group_orientation_catalogs,
+    resolve_visible_orientation_id, validate_group_orientation_catalogs,
     validate_process_runtime_settings,
 };
 
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
 pub struct AmplitudeGraphTerm {
+    pub(crate) fixed_on_shell_spatial_velocity: Option<[String; 3]>,
     pub original_integrand: BTreeMap<RepresentationMode, EvaluatorStack>,
     pub(crate) fermi_surfaces: Vec<(Option<OrientationID>, FermiSurfaceEvaluator)>,
     pub orientations: TiVec<OrientationID, EdgeVec<Orientation>>,
@@ -188,7 +185,7 @@ impl AmplitudeGraphTerm {
         graph: &AmplitudeGraph,
         own_group_position: GraphGroupPosition,
         esurface_map: TiVec<GroupEsurfaceId, TiVec<GraphGroupPosition, Option<RaisedEsurfaceId>>>,
-        _model: &Model,
+        model: &Model,
         settings: &GlobalSettings,
     ) -> Result<(Self, GraphGenerationStats)> {
         let started = std::time::Instant::now();
@@ -308,7 +305,7 @@ impl AmplitudeGraphTerm {
         );
 
         crate::debug_tags!(#generation, #graph, #orientation, #compile, #dump;
-            orientation_parametric_integrand = %source.resolved_integrand()?.printer(LOGPRINTOPTS.clone()),
+            orientation_parametric_integrand = %source.resolved_integrand()?.render().with(&LOGPRINTOPTS),
             "Building evaluator for all orientations \n{}",
             graph.graph.param_builder.table()
         );
@@ -736,6 +733,10 @@ impl AmplitudeGraphTerm {
         let param_builder = runtime_graph.param_builder.clone();
         Ok((
             AmplitudeGraphTerm {
+                fixed_on_shell_spatial_velocity: graph
+                    .derived_data
+                    .fixed_on_shell_spatial_velocity
+                    .clone(),
                 orientation_filter: SubSet::full(orientations.len()),
                 orientations: orientations.clone(),
                 production_orientation_keys,
@@ -756,6 +757,7 @@ impl AmplitudeGraphTerm {
                     sampling_catalogue: Default::default(),
                     sampling_programs: Default::default(),
                     lmb_basis_ids: TiVec::new(),
+                    os_soft_carrier_edges: Default::default(),
                     graph: graph.graph.clone(), // will be overwritten later,
                     all_bases: TiVec::new(),
                 }, // to be taken from froup master
@@ -775,7 +777,13 @@ impl AmplitudeGraphTerm {
                     .graph
                     .get_external_partcles()
                     .into_iter()
-                    .map(|particle| particle.pdg_code)
+                    .map(|particle| {
+                        particle
+                            .resolve(model)
+                            .pdg_code
+                            .try_into()
+                            .expect("PDG code must fit in an isize")
+                    })
                     .collect(),
             },
             stats,
@@ -1303,13 +1311,14 @@ impl GraphTerm for AmplitudeGraphTerm {
         let pols = self.graph.param_builder.pairs.polarizations_values(
             &self.graph,
             &externals,
+            &[],
             settings.kinematics.externals.get_helicities(),
-        );
+        )?;
         self.graph.param_builder.pairs.warn_zero_polarizations(
             &self.graph,
             &externals,
             settings.kinematics.externals.get_helicities(),
-        );
+        )?;
 
         for (value_index, values) in self.graph.param_builder.values.iter_mut().enumerate() {
             let multiplicative_offset = value_index + 1;
@@ -2190,6 +2199,10 @@ impl GraphTerm for AmplitudeGraphTerm {
             .expect("Tropical sampler should be set.")
     }
 
+    fn has_tropical_sampler(&self) -> bool {
+        self.tropical_sampler.is_some()
+    }
+
     fn get_mut_param_builder(&mut self) -> &mut ParamBuilder<f64> {
         &mut self.param_builder
     }
@@ -2456,6 +2469,7 @@ impl AmplitudeIntegrand {
             .zip(helicities.iter())
             .enumerate()
         {
+            let particle = particle.resolve(model);
             if particle.is_scalar() || !matches!(helicity, Helicity::Signed(_)) {
                 continue;
             }
@@ -2496,7 +2510,7 @@ impl AmplitudeIntegrand {
             .unwrap_or(ActiveF64Backend::Eager)
     }
 
-    fn for_each_generic_evaluator_mut(
+    pub(super) fn for_each_generic_evaluator_mut(
         &mut self,
         mut f: impl FnMut(&mut crate::integrands::process::GenericEvaluator) -> Result<()>,
     ) -> Result<()> {
@@ -2785,7 +2799,7 @@ impl AmplitudeIntegrand {
                                 &graph.loop_momentum_basis,
                                 &[W_.x___],
                             );
-                            let atom = esurface.lmb_atom_simplified(graph, &lmb_reps);
+                            let atom = esurface.lmb_atom_simplified(graph, model, &lmb_reps);
                             let raw_atom = esurface.to_atom(&[]);
                             let edge_ids = esurface
                                 .energies
@@ -3039,11 +3053,19 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
           )
     )]
     fn warm_up(&mut self, model: &Model) -> Result<()> {
-        self.invalidate_runtime_caches();
+        for term in &mut self.data.graph_terms {
+            term.multi_channeling_setup.invalidate_sampling();
+        }
         validate_process_runtime_settings(
             &self.settings,
             self.data.explicit_orientation_sum_only,
             &self.data.three_d_representations,
+            &self
+                .data
+                .graph_terms
+                .iter()
+                .filter_map(|term| term.fixed_on_shell_spatial_velocity.as_ref())
+                .collect::<Vec<_>>(),
         )?;
 
         self.data.rotations = Some(
@@ -3212,8 +3234,8 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
                             &graph.loop_momentum_basis,
                             &[W_.x___],
                         );
-                        let atom =
-                            graph_term.esurfaces[esurface_id].lmb_atom_simplified(graph, &lmb_reps);
+                        let atom = graph_term.esurfaces[esurface_id]
+                            .lmb_atom_simplified(graph, model, &lmb_reps);
                         crate::debug_tags!(#integration, #subtraction, #threshold, #inspect, #esurface;
                             stage = "amplitude_threshold_existing_esurface",
                             group_id = group_id.0,
@@ -3326,7 +3348,7 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
                             );
 
                             let esurface = &graph_term.esurfaces[esurface_id];
-                            let atom = esurface.lmb_atom_simplified(graph, &lmb_reps);
+                            let atom = esurface.lmb_atom_simplified(graph, model, &lmb_reps);
                             (esurface_id, atom)
                         })
                         .collect_vec();
@@ -3428,13 +3450,18 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
             }
         }
 
-        self.event_processing_runtime.set(
-            EventProcessingRuntime::from_settings_with_model_and_process_info(
-                &self.settings,
-                model,
-                &histogram_process_info_for_integrand(self)?,
-            )?,
-        );
+        let runtime = EventProcessingRuntime::from_settings_with_model_and_process_info(
+            &self.settings,
+            model,
+            &histogram_process_info_for_integrand(self)?,
+        )?;
+        if !self
+            .event_processing_runtime
+            .as_ref()
+            .is_some_and(|existing| existing.definition() == runtime.definition())
+        {
+            self.event_processing_runtime.set(runtime);
+        }
 
         self.warm_up_sampling()
     }
@@ -3576,26 +3603,24 @@ mod fermi_tests;
 #[cfg(test)]
 mod sampling_tests {
     use super::*;
+    use crate::initialisation::test_initialise;
     use crate::integrands::evaluation::EvaluationMetaData;
-    use crate::{
-        initialisation::test_initialise,
-        integrands::process::{
-            CompiledSamplingMap, ProcessIntegrand, SamplingMapAffine, SamplingSupport,
-        },
-        processes::Amplitude,
-        utils::load_generic_model,
+    use crate::integrands::process::{
+        CompiledSamplingMap, ProcessIntegrand, SamplingMapAffine, SamplingSupport,
     };
+    use crate::processes::Amplitude;
+    use crate::utils::load_generic_model;
+    use crate::utils::test_utils::ModelFixtureExt;
     use linnet::half_edge::involution::EdgeIndex;
 
     #[test]
     fn vacuum_amplitude_default_cube_sampling_handles_empty_externals() -> Result<()> {
-        use crate::integrands::process::{
-            MomentumSpaceEvaluationInput, gammaloop_sample::parameterize,
-        };
+        use crate::integrands::process::MomentumSpaceEvaluationInput;
+        use crate::integrands::process::gammaloop_sample::parameterize;
 
         test_initialise()?;
         let model = load_generic_model("scalars");
-        let graphs = Graph::from_string(
+        let graphs = Graph::unit_numerator_fixtures(
             r#"digraph vacuum_cube {
                 node [num=1]; edge [num=1 particle=scalar_1];
                 A -> B [id=0 lmb_id=0 mass=2];
@@ -3688,7 +3713,7 @@ escalate_if_exact_zero = false
 
         test_initialise()?;
         let model = load_generic_model("scalars");
-        let graphs = Graph::from_string(
+        let graphs = Graph::from_dot(
             r#"digraph representation_stability {
             node [num=1]; edge [particle=scalar_2];
             e [style=invis];
@@ -4032,7 +4057,7 @@ helicities = [0,0]
         use crate::integrands::process::GaussianReferenceFunction;
         test_initialise()?;
         let model = load_generic_model("scalars");
-        let graphs = Graph::from_string(
+        let graphs = crate::graph::Graph::from_dot(
             r#"digraph joint_triangle {
             node [num=1]; edge [num=1];
             incoming_a [style=invis]; incoming_b [style=invis]; outgoing [style=invis];
@@ -4137,18 +4162,12 @@ parent_lmb = [4]
                 .is_empty()
         );
         {
-            use crate::{
-                integrands::{
-                    evaluation::PreciseEvaluationResult,
-                    process::{
-                        EvaluationTarget, evaluate_single,
-                        gammaloop_sample::{GammaLoopSample, parameterize},
-                        sampling::maps::SamplingEvaluationError,
-                    },
-                },
-                settings::runtime::{Precision, StabilityLevelSetting},
-                utils::QuadFloat,
-            };
+            use crate::integrands::evaluation::PreciseEvaluationResult;
+            use crate::integrands::process::gammaloop_sample::{GammaLoopSample, parameterize};
+            use crate::integrands::process::sampling::maps::SamplingEvaluationError;
+            use crate::integrands::process::{EvaluationTarget, evaluate_single};
+            use crate::settings::runtime::{Precision, StabilityLevelSetting};
+            use crate::utils::QuadFloat;
             // The original physical triangle (without threshold CTs) now also
             // exercises normal materialization through the production boundary.
             let mut physical = runtime.clone();
@@ -4302,8 +4321,7 @@ parent_lmb = [4]
             });
             term.warm_up(&tropical, &model)?;
             let mut complex_model = model.clone();
-            complex_model.get_parameter_mut("mass_scalar_1")?.value =
-                Some(Complex::new(F(1.0), F(0.1)));
+            complex_model.set_fixture_values([("mass_scalar_1", Complex::new(F(1.0), F(0.1)))])?;
             let error = term.warm_up(&tropical, &complex_model).unwrap_err();
             assert!(
                 error.to_string().contains("tropical sampling")
@@ -4317,19 +4335,17 @@ parent_lmb = [4]
 
     #[test]
     fn generated_kite_reference_normalizes_unequal_groups_and_orientations() -> Result<()> {
-        use crate::{
-            integrands::process::{
-                EvaluationTarget, GaussianReferenceFunction, evaluate_single,
-                gammaloop_sample::{GammaLoopSample, parameterize},
-            },
-            settings::runtime::{
-                DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, SamplingSettings,
-            },
-            utils::{ArbPrec, QuadFloat},
+        use crate::integrands::process::gammaloop_sample::{GammaLoopSample, parameterize};
+        use crate::integrands::process::{
+            EvaluationTarget, GaussianReferenceFunction, evaluate_single,
         };
+        use crate::settings::runtime::{
+            DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, SamplingSettings,
+        };
+        use crate::utils::{ArbPrec, QuadFloat};
         test_initialise()?;
         let model = load_generic_model("scalars");
-        let graph = Graph::from_string(
+        let graph = crate::graph::Graph::from_dot(
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../tests/resources/graphs/massive_kite.dot"
@@ -4509,7 +4525,7 @@ sampling_multichanneling = false
     fn generated_kite_sampling_uses_physical_six_dimensional_surfaces() -> Result<()> {
         test_initialise()?;
         let mut model = load_generic_model("scalars");
-        let graphs = Graph::from_string(
+        let graphs = crate::graph::Graph::from_dot(
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../tests/resources/graphs/massive_kite.dot"
@@ -4574,12 +4590,11 @@ parent_lmb = [4,6]
         // Exercise the warmed production owner on a clone, leaving the fresh
         // construction/geometry checks below independent of runtime caching.
         {
-            use crate::{
-                integrands::process::GaussianReferenceFunction,
-                momentum::ExternalMomenta,
-                settings::runtime::{SamplingSettings, kinematic::Externals},
-                utils::QuadFloat,
-            };
+            use crate::integrands::process::GaussianReferenceFunction;
+            use crate::momentum::ExternalMomenta;
+            use crate::settings::runtime::SamplingSettings;
+            use crate::settings::runtime::kinematic::Externals;
+            use crate::utils::QuadFloat;
             let mut runtime = integrand.clone();
             let reference = GaussianReferenceFunction::new(2.0, vec![0.0; 6])?;
             let point = Sample::Continuous(
@@ -4696,16 +4711,12 @@ parent_lmb = [4,6]
         // above threshold, but the interior depth is below Double's native
         // cancellation budget. Quad binds the same physical equation.
         {
-            use crate::{
-                integrands::process::{
-                    GaussianReferenceFunction, sampling::maps::SamplingEvaluationError,
-                },
-                momentum::ExternalMomenta,
-                settings::runtime::{
-                    Precision, SamplingSettings, StabilityLevelSetting, kinematic::Externals,
-                },
-                utils::QuadFloat,
-            };
+            use crate::integrands::process::GaussianReferenceFunction;
+            use crate::integrands::process::sampling::maps::SamplingEvaluationError;
+            use crate::momentum::ExternalMomenta;
+            use crate::settings::runtime::kinematic::Externals;
+            use crate::settings::runtime::{Precision, SamplingSettings, StabilityLevelSetting};
+            use crate::utils::QuadFloat;
             let mut runtime = integrand.clone();
             let runtime_settings = runtime.get_mut_settings();
             runtime_settings.stability.rotation_axis.clear();
@@ -5200,13 +5211,10 @@ parent_lmb = [4,6]
         check_joint_matcher::<crate::utils::QuadFloat>(term, joint_program.clone())?;
         check_joint_matcher::<crate::utils::ArbPrec>(term, joint_program)?;
         {
-            use crate::{
-                integrands::process::GaussianReferenceFunction,
-                momentum::ExternalMomenta,
-                settings::runtime::{
-                    SamplingSettingsParser, StabilityLevelSetting, kinematic::Externals,
-                },
-            };
+            use crate::integrands::process::GaussianReferenceFunction;
+            use crate::momentum::ExternalMomenta;
+            use crate::settings::runtime::kinematic::Externals;
+            use crate::settings::runtime::{SamplingSettingsParser, StabilityLevelSetting};
             let mut joint_runtime = runtime_for_rescue.clone();
             let mut parser: SamplingSettingsParser =
                 toml::from_str(&toml::to_string(&settings.sampling)?)?;
@@ -5291,9 +5299,8 @@ parent_lmb = [4,6]
             // The actual physical body is distinct from the reference and
             // controlled replay targets. Retain all 18 orientations and CT terms.
             {
-                use crate::{
-                    integrands::process::MomentumSpaceEvaluationInput, settings::runtime::SumMode,
-                };
+                use crate::integrands::process::MomentumSpaceEvaluationInput;
+                use crate::settings::runtime::SumMode;
                 let mut physical = joint_runtime.clone();
                 let mut selected_settings = parser.clone();
                 selected_settings.graphs = SumMode::MonteCarlo;
@@ -6245,7 +6252,7 @@ parent_lmb = [4,6]
             }
         }
         let externals = [[5.0, 0.0, 0.0, 0.0]; 2];
-        model.get_parameter_mut("mass_scalar_1")?.value = Some(Complex::new_re(F(2.0)));
+        model.set_fixture_values([("mass_scalar_1", Complex::new(F(2.0), F(0.0)))])?;
         term.warm_up(&settings, &model)?;
         let bridge =
             term.compile_sampling_bridge(&parameterization, &settings, &externals, None)?;
@@ -6253,7 +6260,7 @@ parent_lmb = [4,6]
             matches!(bridge.channels()[0].map, CompiledSamplingMap::Surface(_)),
             "rewarming after a mass update must invalidate the old physical surface"
         );
-        model.get_parameter_mut("mass_scalar_1")?.value = Some(Complex::new_re(F(1.0)));
+        model.set_fixture_values([("mass_scalar_1", Complex::new(F(1.0), F(0.0)))])?;
         term.warm_up(&settings, &model)?;
 
         for (momenta, diagnostic) in [
@@ -6384,11 +6391,9 @@ parent_lmb = [4,6]
         // C/D/LMB density and threshold CT. Double physical arithmetic can
         // collapse the focused distance; Quad evaluates the same retained draw.
         {
-            use crate::{
-                integrands::evaluation::{PreciseEvaluationResult, StabilityStatus},
-                settings::runtime::{Precision, StabilityLevelSetting},
-                utils::QuadFloat,
-            };
+            use crate::integrands::evaluation::{PreciseEvaluationResult, StabilityStatus};
+            use crate::settings::runtime::{Precision, StabilityLevelSetting};
+            use crate::utils::QuadFloat;
             use symbolica::prelude::SingleFloat;
             let stability = &mut runtime_for_rescue.get_mut_settings().stability;
             stability.rotation_axis.clear();
@@ -6571,15 +6576,12 @@ parent_lmb = [4,6]
         // Arb retains its nonzero value; complete underflow may round to zero
         // only at the ordinary reporting boundary.
         {
-            use crate::{
-                integrands::evaluation::PreciseEvaluationResult,
-                integrands::process::MomentumSpaceEvaluationInput,
-                settings::runtime::StabilityLevelSetting,
-            };
+            use crate::integrands::evaluation::PreciseEvaluationResult;
+            use crate::integrands::process::MomentumSpaceEvaluationInput;
+            use crate::settings::runtime::StabilityLevelSetting;
             use symbolica::prelude::SingleFloat;
             let mut heavy_model = model.clone();
-            heavy_model.get_parameter_mut("mass_scalar_1")?.value =
-                Some(Complex::new_re(F(1.0e60)));
+            heavy_model.set_fixture_values([("mass_scalar_1", Complex::new(F(1.0e60), F(0.0)))])?;
             runtime_for_rescue.get_mut_settings().stability.levels =
                 vec![StabilityLevelSetting::default_arb()];
             runtime_for_rescue.warm_up(&heavy_model)?;

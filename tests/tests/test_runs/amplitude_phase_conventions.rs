@@ -1,10 +1,10 @@
 use super::utils::*;
 use super::*;
+use feynkit_graph::expressions::evaluate_overall_factor;
 use gammaloop_api::commands::integrate::RendererOption;
-use gammalooprs::{
-    feyngen::diagram_generator::evaluate_overall_factor, graph::FeynmanGraph,
-    processes::ProcessCollection, settings::global::OrientationPattern,
-};
+use gammalooprs::graph::FeynmanGraph;
+use gammalooprs::processes::ProcessCollection;
+use gammalooprs::settings::global::OrientationPattern;
 use std::f64::consts::PI;
 use symbolica::atom::Atom;
 
@@ -54,7 +54,7 @@ momenta = [[0.5,0.0,0.0,0.5],[0.5,0.0,0.0,-0.5],[0.5,0.5,0.0,0.0],"dependent"]
 helicities = [0,0,0,0]
 '"#,
                 &format!(
-                    "generate amp scalar_0 scalar_0 > {final_states} [{{0}}] --allowed-vertex-interactions {vertices} -p tree -i scalar",
+                    "generate amp scalar_0 scalar_0 > {final_states} [{{0}}] --allowed-vertex-interactions {vertices} -p tree -i scalar --filter-selfenergies true --filter-snails true --filter-tadpoles true --numerator-grouping group_identical_graphs_up_to_scalar_rescaling",
                 ),
             ],
         )?;
@@ -111,7 +111,7 @@ fn scalar_unit_amplitudes_match_convergent_mc_integrals_at_one_through_four_loop
         cli.cli_settings.global.generation.orientation_pattern =
             OrientationPattern::from_user_pattern(&format!("({orientation})"))?;
         let mut dot = format!(
-            "digraph vacuum_triangles {{ edge [mass=1 num=1]; node [num=1]; \
+            "digraph vacuum_triangles {{ edge [particle=scalar_1 mass=1 num=1]; node [num=1]; \
              incoming [style=invis]; outgoing [style=invis]; \
              incoming -> a [id={} particle=scalar_0 mass=0]; \
              a -> outgoing [id={} particle=scalar_0 mass=0];",
@@ -327,7 +327,7 @@ min_samples_for_update = 1000
 seed = 7331
 target_relative_accuracy = 0.01
 '"#,
-            "generate amp scalar_2 > scalar_2 [{1}] --allowed-vertex-interactions V_3_SCALAR_112 -p bubble -i causal",
+            "generate amp scalar_2 > scalar_2 [{1}] --allowed-vertex-interactions V_3_SCALAR_112 -p bubble -i causal --filter-selfenergies true --filter-snails true --filter-tadpoles true --numerator-grouping group_identical_graphs_up_to_scalar_rescaling",
         ],
     )?;
     let ProcessCollection::Amplitudes(amplitudes) = &cli.state.process_list.processes[0].collection

@@ -1,17 +1,16 @@
 use super::*;
-use crate::{
-    cff::{VertexSet, esurface::RaisedEsurfaceGroup},
-    dot,
-    graph::{lmb::LMBext, parse::from_dot::IntoGraph},
-    initialisation::test_initialise,
-    momentum::{FourMomentum, RotationMethod, sample::BareMomentumSample},
-    processes::{
-        CrossSectionGraph, ResolvedCutGroupThresholdCounterterms,
-        ResolvedThresholdCountertermVariant, ResolvedThresholdCounterterms,
-        ThresholdCountertermVariantStatus,
-    },
-    subtraction::generate_rstar_t_dependence_evaluator,
+use crate::cff::VertexSet;
+use crate::cff::esurface::RaisedEsurfaceGroup;
+use crate::dot;
+use crate::graph::lmb::LMBext;
+use crate::initialisation::test_initialise;
+use crate::momentum::sample::BareMomentumSample;
+use crate::momentum::{FourMomentum, RotationMethod};
+use crate::processes::{
+    CrossSectionGraph, ResolvedCutGroupThresholdCounterterms, ResolvedThresholdCountertermVariant,
+    ResolvedThresholdCounterterms, ThresholdCountertermVariantStatus,
 };
+use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use linnet::half_edge::involution::EdgeIndex;
 use symbolica::atom::Atom;
 
@@ -19,14 +18,15 @@ use symbolica::atom::Atom;
 fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
     test_initialise().unwrap();
     let graph: Graph = dot!(digraph shared_weights {
+            graph [projector=1]
         ext [style=invis]
         edge [num=1 mass=0]
         node [num=1]
-        ext->a:0 [id=0]
-        a->b [id=1]
-        b->a [id=2]
-        a->b [id=3]
-        ext->b:1 [id=4]
+        ext->a:0 [particle=H id=0]
+        a->b [particle=H id=1 lmb_id=0]
+        b->a [particle=H id=2]
+        a->b [particle=H id=3 lmb_id=1]
+        ext->b:1 [particle=H id=4]
     })
     .unwrap();
     let mut alternate = graph.loop_momentum_basis.clone();
@@ -81,6 +81,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                 .collect(),
                 external_mom_cache_id: 0,
                 external_mom_base_cache_id: 0,
+                external_rotations: Vec::new(),
                 jacobian: F::from_f64(1.0),
                 orientation: None,
                 parameterization_branch: None,

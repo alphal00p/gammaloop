@@ -83,3 +83,7 @@ caller that vacuum-subtracts the completed medium weights may set
 bare medium unit as its weight, which the subtraction maps to zero, so it is
 omitted. Quotients beside surviving denominators are still reported. The error
 records which of the two a quotient is (`EnergyContactRemainder`).
+
+The LTD core and its tests were independently integrated on the feature branch
+from commits `6fac4ffaf4` and `6b35f5a2a4` (published on `ltd_factorized_numerators`); production generation
+uses the shared implementation and the same certified pole maps.

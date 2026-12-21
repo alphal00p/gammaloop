@@ -1,58 +1,50 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Display,
-    hash::{Hash, Hasher},
-    sync::Arc,
-    time::{Duration, Instant},
-};
+#[cfg(test)]
+use crate::model::ModelGammaLoopExt;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bincode_trait_derive::{Decode, Encode};
-use linnet::half_edge::{
-    involution::{EdgeIndex, Hedge},
-    subgraph::{SubGraphLike, SubSetLike, SubSetOps},
-};
+use linnet::half_edge::involution::{EdgeIndex, Hedge};
+use linnet::half_edge::subgraph::{SubGraphLike, SubSetLike, SubSetOps};
 use serde::{Deserialize, Serialize};
-use symbolica::{
-    atom::{Atom, AtomCore, FunctionBuilder},
-    symbol,
-};
+use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
+use symbolica::symbol;
 
-use crate::{
-    cff::{
-        expression::{
-            GammaLoopOrientationExpression, OrientationExpression, OrientationID,
-            OrientationSelector, normalize_cut_edge_support_with_raised_edge_groups,
-            normalize_three_d_expression_cut_support_with_raised_edge_groups,
-            select_indexed_cff_residues,
-        },
-        generation::{ExactCffPreparationKey, PreparationKey, PreparationValue},
-        orientations::GraphOrientation,
-        surface::{GammaLoopLinearEnergyExpr, GammaLoopSurfaceCache, LinearEnergyExpr},
-    },
-    graph::{
-        ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator, Graph, GraphThreeDSource,
-        LoopMomentumBasis,
-        cuts::CutSet,
-        get_cff_inverse_energy_product_impl,
-        three_d_source::{ExactSourceEnergyMapper, ExactSourceMappingContext},
-    },
-    numerator::energy_degree::{
-        EnergyPowerAnalyzer, EnergyPowerAssignmentPlan, PlannedEnergyExpression,
-    },
-    settings::global::OrientationPattern,
-    utils::GS,
-    uv::{
-        Integrands,
-        approx::{local_4d::CanonicalUvDenominatorClass, projected_4d::Local4dProjectionContext},
-    },
+use crate::cff::expression::{
+    GammaLoopOrientationExpression, OrientationExpression, OrientationSelector,
+    normalize_cut_edge_support_with_raised_edge_groups,
+    normalize_three_d_expression_cut_support_with_raised_edge_groups, select_indexed_cff_residues,
 };
+use crate::cff::generation::{ExactCffPreparationKey, PreparationKey, PreparationValue};
+use crate::cff::orientations::GraphOrientation;
+use crate::cff::surface::{GammaLoopSurfaceCache, LinearEnergyExpr};
+use crate::graph::cuts::CutSet;
+use crate::graph::three_d_source::{ExactSourceEnergyMapper, ExactSourceMappingContext};
+use crate::graph::{
+    ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator, Graph, GraphThreeDSource,
+    LoopMomentumBasis, get_cff_inverse_energy_product_impl,
+};
+use crate::numerator::energy_degree::{
+    EnergyPowerAnalyzer, EnergyPowerAssignmentPlan, PlannedEnergyExpression,
+};
+use crate::settings::global::OrientationPattern;
+use crate::utils::GS;
+use crate::uv::Integrands;
+use crate::uv::approx::local_4d::CanonicalUvDenominatorClass;
+use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use color_eyre::Result;
+use three_dimensional_reps::thermal::VACUUM_SUBTRACTION;
 use three_dimensional_reps::{
     CffEnergyFactorOwnership, CffGlobalPrefactorSign, Generate3DExpressionOptions,
-    GeneratedThreeDExpression, thermal::VACUUM_SUBTRACTION,
+    GeneratedThreeDExpression,
 };
 
 pub mod orientations;
+mod phase_quench;
+pub(crate) use phase_quench::PhaseQuenchedDifference;
 //pub mod cut_expression;
 pub mod esurface;
 pub mod expression;
@@ -276,9 +268,7 @@ impl PlannedExactSourceNumerator {
             }
             // The existing source mapper remains the only authority for exact
             // OSE aliases and affine external shifts, including UV class IDs.
-            let basis = unit
-                .to_atom_gs(&[])
-                .replace_multiple(self.mapper.exact_ose_replacements());
+            let basis = self.mapper.source_energy_atom(&unit);
             // The scope is part of the formal itself, so expression-local
             // persistence retains it even after this family is recomposed.
             let parameter = coefficient.call_args([scope.clone(), Atom::num(parameters.len())]);
@@ -498,7 +488,6 @@ impl PlannedExactSourceNumerator {
                 .sum::<usize>())
     }
 
-    #[cfg(test)]
     fn sample(
         &self,
         orientation: &OrientationExpression,
@@ -622,6 +611,36 @@ impl PlannedExactSourceNumerator {
 }
 
 impl CFFTerm {
+    /// Original propagator sources admit physical occurrence maps only when
+    /// those maps reconstruct the complete numerator plan exactly. In
+    /// particular, equal-momentum raised occurrences cannot be identified.
+    pub(crate) fn certified_original_source_energy_rows(
+        &self,
+        numerator: &Atom,
+        edge_count: usize,
+    ) -> Result<Vec<Vec<Atom>>> {
+        let planned = self.exact_source_numerator.as_ref().ok_or_else(|| {
+            eyre::eyre!("an original component source requires its exact numerator plan")
+        })?;
+        self.orientations.iter().map(|orientation| {
+            let source = &orientation.orientation;
+            let sampled = planned.mapper.map_numerator(
+                &source.loop_energy_map, &source.edge_energy_map, numerator,
+            )?;
+            if sampled != planned.sample(source, None)? {
+                return Err(eyre::eyre!(
+                    "original component occurrence maps do not reconstruct the factorized source numerator"
+                ));
+            }
+            (0..edge_count).map(|edge| {
+                planned.mapper.map_numerator(
+                    &source.loop_energy_map, &source.edge_energy_map,
+                    &GS.emr_mom(EdgeIndex(edge), GS.cind(0)),
+                )
+            }).collect()
+        }).collect()
+    }
+
     pub(crate) fn prepare_exact_source_numerator(
         &self,
         scope: &Atom,
@@ -770,19 +789,26 @@ pub struct CutCFF {
 }
 
 impl CutCFF {
-    /// Subtract the vacuum projection only after all thermal factors have been
-    /// combined. Keep the wrapper opaque through subsequent UV operations.
-    pub(crate) fn with_vacuum_subtraction(mut self, enabled: bool) -> Self {
-        if enabled {
-            for term in self.terms.values_mut() {
-                for orientation in &mut term.orientations {
+    /// Transform each completed thermal weight before UV Taylor operations.
+    /// This consumes a freshly converted CFF: the phase-quenched difference
+    /// must act once, and also annihilates the vacuum contribution.
+    pub(crate) fn with_medium_projection(
+        mut self,
+        vacuum_subtraction: bool,
+        phase_quenched_difference: Option<&PhaseQuenchedDifference>,
+    ) -> Result<Self> {
+        for term in self.terms.values_mut() {
+            for orientation in &mut term.orientations {
+                if let Some(projection) = phase_quenched_difference {
+                    orientation.expression = projection.apply(&orientation.expression)?;
+                } else if vacuum_subtraction {
                     orientation.expression = orientation
                         .expression
                         .replace_multiple(&*VACUUM_SUBTRACTION);
                 }
             }
         }
-        self
+        Ok(self)
     }
 
     /// Convert a generated CFF into GammaLoop's scalar-denominator convention.
@@ -1010,6 +1036,7 @@ impl Graph {
             analysis_numerator,
             context,
             &[],
+            &BTreeMap::new(),
         )
     }
 
@@ -1029,6 +1056,7 @@ impl Graph {
         analysis_numerator: &Atom,
         context: Option<&mut Local4dProjectionContext>,
         classes: &[CanonicalUvDenominatorClass],
+        fixed_external_momenta: &BTreeMap<EdgeIndex, Atom>,
     ) -> Result<(CutCFF, linnet::half_edge::subgraph::SuBitGraph)> {
         self.cff_from_4d_denominators_in_uv_coordinates(
             denominators,
@@ -1040,6 +1068,7 @@ impl Graph {
             analysis_numerator,
             context,
             classes,
+            fixed_external_momenta,
         )
     }
 
@@ -1055,6 +1084,7 @@ impl Graph {
         analysis_numerator: &Atom,
         context: Option<&mut Local4dProjectionContext>,
         classes: &[CanonicalUvDenominatorClass],
+        fixed_external_momenta: &BTreeMap<EdgeIndex, Atom>,
     ) -> Result<(CutCFF, linnet::half_edge::subgraph::SuBitGraph)> {
         let (
             generated,
@@ -1084,6 +1114,7 @@ impl Graph {
                     .into_iter()
                     .collect(),
                 coordinates: coordinates.map(|(lmb, frame)| (lmb.clone(), frame)),
+                fixed_external_momenta: fixed_external_momenta.clone(),
                 classes: classes.to_vec(),
                 numerator: analysis_numerator.clone(),
                 options: options.clone(),
@@ -1097,6 +1128,16 @@ impl Graph {
                     _ => unreachable!("preparation key and value kinds agree"),
                 });
             let cache_hit = cached.is_some();
+            #[cfg(test)]
+            if let Some(context) = context.as_deref_mut()
+                && context.certify_denominator_reconstruction
+            {
+                eyre::ensure!(
+                    context.denominator_reconstruction_certificates
+                        == context.source_preparation_builds,
+                    "an opted-in context contains an uncertified source preparation"
+                );
+            }
             let mut source_build_time = Duration::ZERO;
             let mut analysis_preparation_time = Duration::ZERO;
             let preparation = if let Some(preparation) = cached {
@@ -1121,7 +1162,15 @@ impl Graph {
                         key.uv_edges.iter().copied(),
                         key.boundary_hedges.iter().copied(),
                     )?
-                };
+                }
+                .with_fixed_external_momenta(&key.fixed_external_momenta)?;
+                #[cfg(test)]
+                if let Some(context) = context.as_deref_mut()
+                    && context.certify_denominator_reconstruction
+                {
+                    source.certify_denominator_reconstruction(classes)?;
+                    context.denominator_reconstruction_certificates += 1;
+                }
                 source_build_time = reconstruction_started.elapsed();
                 if let Some(context) = context.as_deref_mut() {
                     context.shared_preparation_time += source_build_time;
@@ -1358,12 +1407,15 @@ impl Graph {
                 exact_source_numerator: Some(exact_source_numerator.clone()),
             };
             for orientation in expr.orientations {
-                let expression = orientation
+                let source_expression = orientation
                     .to_atom_gs()
                     .replace_multiple(&replacement_rules)
                     .replace_multiple(exact_source_numerator.mapper.exact_ose_replacements())
                     * &cff_energy_factor
                     * &cff_normalization;
+                let expression = exact_source_numerator
+                    .mapper
+                    .bind_source_externals(&source_expression);
                 // Distinct exact factors remain in `expression`. The
                 // orientation is deliberately source-local: its affine map
                 // evaluates the complete parent numerator directly, rather
@@ -1555,52 +1607,52 @@ impl Graph {
     }
 }
 
+pub use esurface::{
+    Esurface, EsurfaceID, RaisedEsurfaceData, RaisedEsurfaceGroup, RaisedEsurfaceId,
+};
+pub use expression::{OrientationData, OrientationID};
+pub use surface::HybridSurfaceID;
+
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeSet, fmt::Write};
+    use std::collections::BTreeSet;
+    use std::fmt::Write;
 
     use super::expression::{CutCffResidueAxis, ThreeDExpression};
     use super::*;
-    use crate::{
-        dot,
-        graph::{LMBext, parse::IntoGraph},
-        initialisation::test_initialise,
-        integrands::{
-            evaluation::EvaluationMetaData,
-            process::{
-                GenericEvaluatorFloat,
-                evaluators::{EvaluatorStack, SingleOrAllOrientations},
-            },
-        },
-        momentum::{
-            ThreeMomentum,
-            sample::{BareMomentumSample, ExternalFourMomenta, LoopMomenta, MomentumSample},
-        },
-        processes::EvaluatorSettings,
-        settings::RuntimeSettings,
-        utils::{ArbPrec, F, FloatLike, W_, cut_energy},
-        uv::{
-            UltravioletGraph,
-            approx::{OrientationProjection, local_3d::Localizer, local_4d::Full4dCts},
-        },
+    use crate::dot;
+    use crate::graph::LMBext;
+    use crate::graph::parse::IntoGraph;
+    use crate::initialisation::test_initialise;
+    use crate::integrands::evaluation::EvaluationMetaData;
+    use crate::integrands::process::GenericEvaluatorFloat;
+    use crate::integrands::process::evaluators::{EvaluatorStack, SingleOrAllOrientations};
+    use crate::momentum::ThreeMomentum;
+    use crate::momentum::sample::{
+        BareMomentumSample, ExternalFourMomenta, LoopMomenta, MomentumSample,
     };
+    use crate::processes::EvaluatorSettings;
+    use crate::settings::RuntimeSettings;
+    use crate::utils::{ArbPrec, F, FloatLike, W_, cut_energy};
+    use crate::uv::UltravioletGraph;
+    use crate::uv::approx::OrientationProjection;
+    use crate::uv::approx::local_3d::Localizer;
+    use crate::uv::approx::local_4d::Full4dCts;
     use itertools::Itertools;
     use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
+    use linnet::half_edge::subgraph::subset::SubSet;
     use linnet::half_edge::subgraph::{
-        InternalSubGraph, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps, subset::SubSet,
+        InternalSubGraph, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps,
     };
-    use spenso::algebra::{algebraic_traits::IsZero, complex::Complex};
-    use symbolica::{
-        atom::FunctionBuilder,
-        domains::{
-            float::{Complex as SymComplex, Real},
-            integer::IntegerRing,
-            rational::{Fraction, Rational},
-        },
-        evaluate::ExpressionEvaluator,
-        function,
-        id::Replacement,
-    };
+    use spenso::algebra::algebraic_traits::IsZero;
+    use spenso::algebra::complex::Complex;
+    use symbolica::atom::FunctionBuilder;
+    use symbolica::domains::float::{Complex as SymComplex, Real};
+    use symbolica::domains::integer::IntegerRing;
+    use symbolica::domains::rational::{Fraction, Rational};
+    use symbolica::evaluate::ExpressionEvaluator;
+    use symbolica::function;
+    use symbolica::id::Replacement;
     use three_dimensional_reps::{
         OrientationData, OrientationID, ThreeDGraphSource, repeated_groups,
     };
@@ -1610,10 +1662,11 @@ mod tests {
     fn exact_numerator_templates_and_subtrees_are_retention_invariant() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_template_retention {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
         })?;
         let denominators = [EdgeIndex(0), EdgeIndex(1)].map(|source_edge| FourDDenominator {
             source_edge,
@@ -1709,10 +1762,11 @@ mod tests {
     fn exact_source_parametric_family_retains_affine_sampling_rows() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_parametric_rows {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
         })?;
         let denominators = [EdgeIndex(0), EdgeIndex(1)].map(|source_edge| FourDDenominator {
             source_edge,
@@ -1814,10 +1868,11 @@ mod tests {
     fn owned_source_preparation_preserves_assignment_and_coefficient() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph owned_source_retention {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
         })?;
         let denominators = [EdgeIndex(0), EdgeIndex(1)].map(|source_edge| FourDDenominator {
             source_edge,
@@ -1999,18 +2054,19 @@ mod tests {
     fn exact_child_sub_lmb_retains_parent_loop_crown_shift() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_child_sub_lmb {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v3 [id=0]
-            v0 -> v1 [id=1 lmb_id=0]
-            v0 -> v1 [id=2]
-            v3 -> v0 [id=3 lmb_id=1]
-            v1 -> v2 [id=4]
-            v2 -> v3 [id=5]
-            v2 -> outgoing [id=6]
+            incoming -> v3 [particle=H id=0]
+            v0 -> v1 [particle=H id=1 lmb_id=0]
+            v0 -> v1 [particle=H id=2]
+            v3 -> v0 [particle=H id=3 lmb_id=1]
+            v1 -> v2 [particle=H id=4]
+            v2 -> v3 [particle=H id=5]
+            v2 -> outgoing [particle=H id=6]
         })?;
         let uv_edges = [EdgeIndex(1), EdgeIndex(2)];
         let uv_filter = graph
@@ -2029,7 +2085,10 @@ mod tests {
             momentum: FunctionBuilder::new(GS.emr_mom)
                 .add_arg(usize::from(edge))
                 .finish(),
-            mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+            mass_squared: graph.underlying[edge]
+                .particle
+                .mass_atom(&graph.model)
+                .pow(2),
             full_expr: Atom::one(),
         });
         assert!(
@@ -2093,6 +2152,7 @@ mod tests {
             &Atom::one(),
             None,
             &[],
+            &BTreeMap::new(),
         )?;
         let exact_term = exact
             .terms
@@ -2108,15 +2168,16 @@ mod tests {
         )? * Atom::num(exact.production_prefactor_factor());
 
         let mut child: Graph = dot!(digraph ordinary_child {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> a [id=2]
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
-            b -> outgoing [id=3]
+            incoming -> a [particle=H id=2]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
+            b -> outgoing [particle=H id=3]
         })?;
         let child_options = child.denominator_only_cff_3d_expression_options();
         let child_cutset = CutSet::empty(child.n_hedges());
@@ -2166,13 +2227,12 @@ mod tests {
         test_initialise()?;
         let mut graph: Graph = dot!(
             digraph exact_child_lu_aliases {
+                graph [projector="1"]
                 num = 1
                 edge [particle="scalar_1" num=1]
                 node [num=1]
 
-                ext0 [style=invis is_cut=0]
-                v2 -> ext0 [id=0]
-                ext0 -> v3
+                v2 -> v3 [id=0 is_cut=0]
                 v0 -> v1 [id=1 lmb_id=0]
                 v0 -> v1 [id=2]
                 v3 -> v0 [id=3 lmb_id=1]
@@ -2208,7 +2268,10 @@ mod tests {
             momentum: FunctionBuilder::new(GS.emr_mom)
                 .add_arg(usize::from(edge))
                 .finish(),
-            mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+            mass_squared: graph.underlying[edge]
+                .particle
+                .mass_atom(&graph.model)
+                .pow(2),
             full_expr: Atom::one(),
         });
         {
@@ -2289,6 +2352,7 @@ mod tests {
             &Atom::one(),
             None,
             &[],
+            &BTreeMap::new(),
         )?;
         Ok(())
     }
@@ -2297,18 +2361,19 @@ mod tests {
     fn exact_child_signed_maps_keep_owner_invariant_production_hosts() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_child_orientation_projection {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v3 [id=0]
-            v0 -> v1 [id=1 lmb_id=0]
-            v0 -> v1 [id=2]
-            v3 -> v0 [id=3 lmb_id=1]
-            v1 -> v2 [id=4]
-            v2 -> v3 [id=5]
-            v2 -> outgoing [id=6]
+            incoming -> v3 [particle=H id=0]
+            v0 -> v1 [particle=H id=1 lmb_id=0]
+            v0 -> v1 [particle=H id=2]
+            v3 -> v0 [particle=H id=3 lmb_id=1]
+            v1 -> v2 [particle=H id=4]
+            v2 -> v3 [particle=H id=5]
+            v2 -> outgoing [particle=H id=6]
         })?;
         let uv_edges = [EdgeIndex(1), EdgeIndex(2)];
         let uv_filter = graph
@@ -2334,7 +2399,10 @@ mod tests {
             momentum: FunctionBuilder::new(GS.emr_mom)
                 .add_arg(usize::from(edge))
                 .finish(),
-            mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+            mass_squared: graph.underlying[edge]
+                .particle
+                .mass_atom(&graph.model)
+                .pow(2),
             full_expr: Atom::one(),
         };
         let denominators = uv_edges.map(source_denominator);
@@ -2392,13 +2460,12 @@ mod tests {
         test_initialise()?;
         let mut graph: Graph = dot!(
             digraph exact_unexpanded_cross_loop_factorized_energy {
+                graph [projector="1"]
                 num = 1
                 edge [particle="scalar_1" num=1]
                 node [num=1]
 
-                ext0 [style=invis is_cut=0]
-                v2 -> ext0 [id=0]
-                ext0 -> v3
+                v2 -> v3 [id=0 is_cut=0]
                 v0 -> v1 [id=1 lmb_id=0]
                 v0 -> v1 [id=2]
                 v3 -> v0 [id=3 lmb_id=1]
@@ -2494,7 +2561,7 @@ mod tests {
             for edge in 0..graph.underlying.n_edges() {
                 let edge = EdgeIndex(edge);
                 expression = expression
-                    .replace(graph.underlying[edge].particle.mass_atom())
+                    .replace(graph.underlying[edge].particle.mass_atom(&graph.model))
                     .with(mass_squared.clone().sqrt());
                 if external_edges.contains(&edge) {
                     expression = expression
@@ -2575,6 +2642,7 @@ mod tests {
         test_initialise()?;
         let graph: Graph = dot!(
             digraph diagnostic_triangle_affine_energy_identity {
+                graph [projector="1"]
                 num = 1
                 edge [particle="scalar_1" num=1]
                 node [num=1]
@@ -2743,6 +2811,7 @@ mod tests {
                 external_moms,
                 external_mom_cache_id: 0,
                 external_mom_base_cache_id: 0,
+                external_rotations: Vec::new(),
                 jacobian: rational(1, 1),
                 orientation: None,
                 parameterization_branch: None,
@@ -2830,6 +2899,7 @@ mod tests {
     fn cff_raised_coefficients_retain_formal_energy_routing_dependence() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph ltd_dotted_connected_threshold {
+            graph [projector=1]
                 edge [particle="scalar_1" num=1]
                 node [num=1]
                 incoming [style=invis]
@@ -2992,6 +3062,7 @@ mod tests {
     fn ltd_dotted_connected_threshold_residue_matches_cff() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph ltd_dotted_connected_threshold {
+            graph [projector=1]
                 edge [particle="scalar_1" num=1]
                 node [num=1]
                 incoming [style=invis]
@@ -3165,6 +3236,7 @@ mod tests {
     fn ltd_physical_bubble_cut_matches_cff_with_energy_numerator() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph ltd_physical_bubble_cut {
+            graph [projector=1]
                 edge [particle="scalar_1" num=1]
                 node [num=1]
                 incoming [style=invis]
@@ -3288,6 +3360,7 @@ mod tests {
     fn ltd_nested_physical_threshold_and_lu_cuts_match_cff() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph ltd_nested_physical_cuts {
+            graph [projector=1]
                 edge [particle="scalar_1" num=1]
                 node [num=1]
                 incoming [style=invis]
@@ -3363,7 +3436,10 @@ mod tests {
                             momentum: FunctionBuilder::new(GS.emr_mom)
                                 .add_arg(usize::from(edge))
                                 .finish(),
-                            mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+                            mass_squared: graph.underlying[edge]
+                                .particle
+                                .mass_atom(&graph.model)
+                                .pow(2),
                             full_expr: Atom::one(),
                         }
                     })
@@ -3451,6 +3527,7 @@ mod tests {
     fn ltd_overlapping_physical_cuts_cancel_merged_hsurface_poles() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph ltd_overlapping_physical_cuts {
+            graph [projector=1]
                 edge [particle="scalar_1" num=1]
                 node [num=1]
                 incoming [style=invis]
@@ -3744,21 +3821,25 @@ mod tests {
     fn exact_cff_keeps_dotted_same_edge_occurrences() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_dotted {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> a [id=2]
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
-            b -> outgoing [id=3]
+            incoming -> a [particle=H id=2]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
+            b -> outgoing [particle=H id=3]
         })?;
         let edge = EdgeIndex::from(0);
         let momentum = FunctionBuilder::new(GS.emr_mom)
             .add_arg(usize::from(edge))
             .finish();
-        let mass_squared = graph.underlying[edge].particle.mass_atom().pow(2);
+        let mass_squared = graph.underlying[edge]
+            .particle
+            .mass_atom(&graph.model)
+            .pow(2);
         let denominators = [
             FourDDenominator {
                 source_edge: edge,
@@ -3813,17 +3894,21 @@ mod tests {
     fn exact_cff_uncancelled_powered_denominator_matches_lower_source() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_powered_identity {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
         })?;
         let edge = EdgeIndex(0);
         let momentum = FunctionBuilder::new(GS.emr_mom)
             .add_arg(usize::from(edge))
             .finish();
-        let mass_squared = graph.underlying[edge].particle.mass_atom().pow(2);
+        let mass_squared = graph.underlying[edge]
+            .particle
+            .mass_atom(&graph.model)
+            .pow(2);
         let full_expr = GS.emr_mom(edge, GS.cind(0)).pow(2)
             - (1..=3).fold(mass_squared.clone(), |norm_squared, spatial_index| {
                 norm_squared + GS.emr_mom(edge, GS.cind(spatial_index)).pow(2)
@@ -3838,7 +3923,10 @@ mod tests {
         let spectator_momentum = FunctionBuilder::new(GS.emr_mom)
             .add_arg(usize::from(spectator_edge))
             .finish();
-        let spectator_mass_squared = graph.underlying[spectator_edge].particle.mass_atom().pow(2);
+        let spectator_mass_squared = graph.underlying[spectator_edge]
+            .particle
+            .mass_atom(&graph.model)
+            .pow(2);
         let spectator = FourDDenominator {
             source_edge: spectator_edge,
             momentum: spectator_momentum,
@@ -4144,22 +4232,26 @@ mod tests {
     fn exact_cff_uncancelled_powered_denominator_matches_lower_lu_residues() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_powered_lu_identity {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v1 [id=0]
-            v1 -> v2 [id=1 lmb_id=0]
-            v2 -> v3 [id=2]
-            v1 -> v3 [id=3]
-            v3 -> outgoing [id=4]
+            incoming -> v1 [particle=H id=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v2 -> v3 [particle=H id=2]
+            v1 -> v3 [particle=H id=3]
+            v3 -> outgoing [particle=H id=4]
         })?;
         let edge = EdgeIndex(1);
         let momentum = FunctionBuilder::new(GS.emr_mom)
             .add_arg(usize::from(edge))
             .finish();
-        let mass_squared = graph.underlying[edge].particle.mass_atom().pow(2);
+        let mass_squared = graph.underlying[edge]
+            .particle
+            .mass_atom(&graph.model)
+            .pow(2);
         let full_expr = GS.emr_mom(edge, GS.cind(0)).pow(2)
             - (1..=3).fold(mass_squared.clone(), |norm_squared, spatial_index| {
                 norm_squared + GS.emr_mom(edge, GS.cind(spatial_index)).pow(2)
@@ -4171,7 +4263,10 @@ mod tests {
             full_expr: full_expr.clone(),
         };
         let spectator_edge = EdgeIndex(3);
-        let spectator_mass_squared = graph.underlying[spectator_edge].particle.mass_atom().pow(2);
+        let spectator_mass_squared = graph.underlying[spectator_edge]
+            .particle
+            .mass_atom(&graph.model)
+            .pow(2);
         let spectator = FourDDenominator {
             source_edge: spectator_edge,
             momentum: FunctionBuilder::new(GS.emr_mom)
@@ -4365,16 +4460,17 @@ mod tests {
     fn exact_cff_alias_edges_share_physical_numerator_energy() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_alias_energy_identity {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v1 [id=0]
-            v1 -> v2 [id=1 lmb_id=0]
-            v2 -> v3 [id=2]
-            v1 -> v3 [id=3]
-            v3 -> outgoing [id=4]
+            incoming -> v1 [particle=H id=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v2 -> v3 [particle=H id=2]
+            v1 -> v3 [particle=H id=3]
+            v3 -> outgoing [particle=H id=4]
         })?;
         let alias_edges = [EdgeIndex(1), EdgeIndex(2)];
         let spectator_edge = EdgeIndex(3);
@@ -4382,7 +4478,10 @@ mod tests {
             let momentum = FunctionBuilder::new(GS.emr_mom)
                 .add_arg(usize::from(edge))
                 .finish();
-            let mass_squared = graph.underlying[edge].particle.mass_atom().pow(2);
+            let mass_squared = graph.underlying[edge]
+                .particle
+                .mass_atom(&graph.model)
+                .pow(2);
             FourDDenominator {
                 source_edge: edge,
                 momentum,
@@ -4541,20 +4640,21 @@ mod tests {
     fn exact_cff_cubic_uv_rewrite_matches_production_convention() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_cubic_uv_rewrite {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v5 [id=0]
-            v0 -> v2 [id=1 lmb_id=0]
-            v3 -> v0 [id=2]
-            v0 -> v5 [id=3]
-            v2 -> v1 [id=4]
-            v1 -> v3 [id=5 lmb_id=1]
-            v1 -> v4 [id=6]
-            v2 -> v3 [id=7]
-            v4 -> outgoing [id=8]
+            incoming -> v5 [particle=H id=0]
+            v0 -> v2 [particle=H id=1 lmb_id=0]
+            v3 -> v0 [particle=H id=2]
+            v0 -> v5 [particle=H id=3]
+            v2 -> v1 [particle=H id=4]
+            v1 -> v3 [particle=H id=5 lmb_id=1]
+            v1 -> v4 [particle=H id=6]
+            v2 -> v3 [particle=H id=7]
+            v4 -> outgoing [particle=H id=8]
         })?;
         let owner_edges = [EdgeIndex(4), EdgeIndex(5), EdgeIndex(7)];
         assert_eq!(
@@ -4803,14 +4903,15 @@ mod tests {
     fn exact_theta_equal_channel_temporal_numerators_are_owner_invariant() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_theta_equal_channel_numerator {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> c [id=1 lmb_id=1]
-            a -> d [id=2]
-            b -> c [id=3]
-            b -> d [id=4]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> c [particle=H id=1 lmb_id=1]
+            a -> d [particle=H id=2]
+            b -> c [particle=H id=3]
+            b -> d [particle=H id=4]
         })?;
         let q0 = FunctionBuilder::new(GS.emr_mom).add_arg(0).finish();
         let q1 = FunctionBuilder::new(GS.emr_mom).add_arg(1).finish();
@@ -4995,15 +5096,16 @@ mod tests {
     fn exact_lu_cut_matches_ordinary_cff_per_residue() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_lu_cut_identity {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v1 [id=0]
-            v1 -> v2 [id=1 lmb_id=0]
-            v1 -> v2 [id=2]
-            v2 -> outgoing [id=3]
+            incoming -> v1 [particle=H id=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v1 -> v2 [particle=H id=2]
+            v2 -> outgoing [particle=H id=3]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let canonization = graph.get_esurface_canonization(&graph.loop_momentum_basis);
@@ -5014,7 +5116,10 @@ mod tests {
                 momentum: FunctionBuilder::new(GS.emr_mom)
                     .add_arg(usize::from(edge))
                     .finish(),
-                mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+                mass_squared: graph.underlying[edge]
+                    .particle
+                    .mass_atom(&graph.model)
+                    .pow(2),
                 full_expr: Atom::one(),
             }
         });
@@ -5085,7 +5190,10 @@ mod tests {
                 for edge in [EdgeIndex(1), EdgeIndex(2)] {
                     let on_shell_energy = (1..=3)
                         .fold(
-                            graph.underlying[edge].particle.mass_atom().pow(2),
+                            graph.underlying[edge]
+                                .particle
+                                .mass_atom(&graph.model)
+                                .pow(2),
                             |norm_squared, spatial_index| {
                                 norm_squared + GS.emr_mom(edge, GS.cind(spatial_index)).pow(2)
                             },
@@ -5112,7 +5220,10 @@ mod tests {
                 for edge in [EdgeIndex(1), EdgeIndex(2)] {
                     let on_shell_energy = (1..=3)
                         .fold(
-                            graph.underlying[edge].particle.mass_atom().pow(2),
+                            graph.underlying[edge]
+                                .particle
+                                .mass_atom(&graph.model)
+                                .pow(2),
                             |norm_squared, spatial_index| {
                                 norm_squared + GS.emr_mom(edge, GS.cind(spatial_index)).pow(2)
                             },
@@ -5135,12 +5246,13 @@ mod tests {
     fn exact_uncut_cubic_one_loop_source_matches_ordinary_cff() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_uncut_cubic_one_loop {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            b -> c [id=1]
-            c -> a [id=2]
+            a -> b [particle=H id=0 lmb_id=0]
+            b -> c [particle=H id=1]
+            c -> a [particle=H id=2]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let numerator = GS.emr_mom(EdgeIndex(0), GS.cind(0)).pow(2);
@@ -5160,7 +5272,10 @@ mod tests {
             |(source_edge, sign)| FourDDenominator {
                 source_edge,
                 momentum: Atom::num(sign) * &source_momentum,
-                mass_squared: graph.underlying[source_edge].particle.mass_atom().pow(2),
+                mass_squared: graph.underlying[source_edge]
+                    .particle
+                    .mass_atom(&graph.model)
+                    .pow(2),
                 full_expr: Atom::one(),
             },
         );
@@ -5255,16 +5370,17 @@ mod tests {
     fn exact_raised_lu_cut_matches_ordinary_cff_per_residue() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_raised_lu_cut_identity {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v1 [id=0]
-            v1 -> v2 [id=1 lmb_id=0]
-            v2 -> v3 [id=2]
-            v1 -> v3 [id=3]
-            v3 -> outgoing [id=4]
+            incoming -> v1 [particle=H id=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v2 -> v3 [particle=H id=2]
+            v1 -> v3 [particle=H id=3]
+            v3 -> outgoing [particle=H id=4]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let numerator = GS.emr_mom(EdgeIndex(1), GS.cind(0)).pow(2);
@@ -5316,7 +5432,10 @@ mod tests {
                 momentum: FunctionBuilder::new(GS.emr_mom)
                     .add_arg(usize::from(edge))
                     .finish(),
-                mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+                mass_squared: graph.underlying[edge]
+                    .particle
+                    .mass_atom(&graph.model)
+                    .pow(2),
                 full_expr: Atom::one(),
             }
         });
@@ -5341,7 +5460,10 @@ mod tests {
             for edge in [EdgeIndex(1), EdgeIndex(2), EdgeIndex(3)] {
                 let on_shell_energy = (1..=3)
                     .fold(
-                        graph.underlying[edge].particle.mass_atom().pow(2),
+                        graph.underlying[edge]
+                            .particle
+                            .mass_atom(&graph.model)
+                            .pow(2),
                         |norm_squared, spatial_index| {
                             norm_squared + GS.emr_mom(edge, GS.cind(spatial_index)).pow(2)
                         },
@@ -5391,11 +5513,12 @@ mod tests {
     fn exact_cff_keeps_opposite_source_routing_without_a_sign_bridge() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_opposite_routing {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
         })?;
         let momentum = FunctionBuilder::new(GS.emr_mom).add_arg(0).finish();
         let mass_squared = Atom::var(GS.m_uv_expansion).pow(2);
@@ -5452,14 +5575,15 @@ mod tests {
     fn exact_cff_separates_uv_topology_from_the_cograph() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_uv_cograph {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
-            b -> c [id=4]
-            c -> d [id=2 lmb_id=1]
-            c -> d [id=3]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
+            b -> c [particle=H id=4]
+            c -> d [particle=H id=2 lmb_id=1]
+            c -> d [particle=H id=3]
         })?;
         let mut denominators = Vec::new();
         for edge in [EdgeIndex::from(0), EdgeIndex::from(1)] {
@@ -5478,7 +5602,10 @@ mod tests {
                 momentum: FunctionBuilder::new(GS.emr_mom)
                     .add_arg(usize::from(edge))
                     .finish(),
-                mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+                mass_squared: graph.underlying[edge]
+                    .particle
+                    .mass_atom(&graph.model)
+                    .pow(2),
                 full_expr: Atom::var(symbolica::symbol!("exact_cff_test::cograph_full")),
             });
         }
@@ -5495,14 +5622,15 @@ mod tests {
     fn exact_cff_lu_residue_factorizes_from_quadratic_cubic_spectator() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_lu_cubic_product {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
-            b -> c [id=4]
-            c -> d [id=2 lmb_id=1]
-            c -> d [id=3]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
+            b -> c [particle=H id=4]
+            c -> d [particle=H id=2 lmb_id=1]
+            c -> d [particle=H id=3]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let canonization = graph.get_esurface_canonization(&graph.loop_momentum_basis);
@@ -5538,7 +5666,10 @@ mod tests {
             momentum: FunctionBuilder::new(GS.emr_mom)
                 .add_arg(usize::from(edge))
                 .finish(),
-            mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+            mass_squared: graph.underlying[edge]
+                .particle
+                .mass_atom(&graph.model)
+                .pow(2),
             full_expr: Atom::one(),
         });
         let uv_edge = EdgeIndex(2);
@@ -5653,19 +5784,18 @@ mod tests {
     fn selected_highest_pole_commutes_with_factorized_cubic_numerator() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph selected_cubic_repeated_channel {
-                num = 1
-                edge [particle="scalar_1" num=1]
-                node [num=1]
+            graph [projector="1"]
+            num = 1
+            edge [particle="scalar_1" num=1]
+            node [num=1]
 
-                ext0 [style=invis is_cut=0]
-                v2 -> ext0 [id=0]
-                ext0 -> v3
-                v0 -> v1 [id=1 lmb_id=0]
-                v0 -> v1 [id=2]
-                v3 -> v0 [id=3 lmb_id=1]
-                v1 -> v2 [id=4]
-                v2 -> v3 [id=5]
-            }, "scalars")?;
+            v2 -> v3 [id=0 is_cut=0]
+            v0 -> v1 [id=1 lmb_id=0]
+            v0 -> v1 [id=2]
+            v3 -> v0 [id=3 lmb_id=1]
+            v1 -> v2 [id=4]
+            v2 -> v3 [id=5]
+        }, "scalars")?;
         let options = graph.denominator_only_cff_3d_expression_options();
         // Keep the three temporal factors separate. Edges 3 and 4 are the
         // repeated outer channel, so this supplies aggregate degree three
@@ -5758,19 +5888,18 @@ mod tests {
     fn selected_lower_pole_obeys_repeated_channel_polynomial_division() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph selected_cubic_repeated_channel_contact {
-                num = 1
-                edge [particle="scalar_1" num=1]
-                node [num=1]
+            graph [projector="1"]
+            num = 1
+            edge [particle="scalar_1" num=1]
+            node [num=1]
 
-                ext0 [style=invis is_cut=0]
-                v2 -> ext0 [id=0]
-                ext0 -> v3
-                v0 -> v1 [id=1 lmb_id=0]
-                v0 -> v1 [id=2]
-                v3 -> v0 [id=3 lmb_id=1]
-                v1 -> v2 [id=4]
-                v2 -> v3 [id=5]
-            }, "scalars")?;
+            v2 -> v3 [id=0 is_cut=0]
+            v0 -> v1 [id=1 lmb_id=0]
+            v0 -> v1 [id=2]
+            v3 -> v0 [id=3 lmb_id=1]
+            v1 -> v2 [id=4]
+            v2 -> v3 [id=5]
+        }, "scalars")?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let repeated_energy = GS.emr_mom(EdgeIndex(3), GS.cind(0));
         let alias_energy = GS.emr_mom(EdgeIndex(4), GS.cind(0));
@@ -5880,19 +6009,20 @@ mod tests {
     fn exact_raised_lu_residue_factorizes_from_quadratic_cubic_spectator() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_raised_lu_cubic_product {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> v1 [id=0]
-            v1 -> v2 [id=1 lmb_id=0]
-            v2 -> v3 [id=2]
-            v1 -> v3 [id=3]
-            v1 -> u [id=5 lmb_id=1]
-            u -> v1 [id=6]
-            v3 -> outgoing [id=4]
+            incoming -> v1 [particle=H id=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v2 -> v3 [particle=H id=2]
+            v1 -> v3 [particle=H id=3]
+            v1 -> u [particle=H id=5 lmb_id=1]
+            u -> v1 [particle=H id=6]
+            v3 -> outgoing [particle=H id=4]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let cograph_edge = EdgeIndex(1);
@@ -5938,7 +6068,10 @@ mod tests {
                 momentum: FunctionBuilder::new(GS.emr_mom)
                     .add_arg(usize::from(edge))
                     .finish(),
-                mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+                mass_squared: graph.underlying[edge]
+                    .particle
+                    .mass_atom(&graph.model)
+                    .pow(2),
                 full_expr: Atom::one(),
             });
         let uv_edge = EdgeIndex(5);
@@ -6043,7 +6176,7 @@ mod tests {
             .map(|edge| {
                 graph.underlying[EdgeIndex(edge)]
                     .particle
-                    .mass_atom()
+                    .mass_atom(&graph.model)
                     .pow(2)
             })
             .collect::<Vec<_>>();
@@ -6630,13 +6763,15 @@ mod tests {
         test_initialise()?;
         let mut graph: Graph = dot!(
             digraph exact_quartic_lu_muv_product {
+                graph [projector="1"]
+                edge [num=1]
                 node [num=1]
 
                 a -> b [id=0 lmb_id=0 particle=scalar_1]
                 a -> b [id=1 particle=scalar_2]
                 b -> c [id=4 particle=scalar_0]
                 c -> d [id=2 lmb_id=1 particle=scalar_0]
-                c -> d [id=3 particle=scalar_0]
+                c -> d [id=3 lmb_id=2 particle=scalar_0]
                 c -> d [id=5 particle=scalar_0]
             },
             "scalars"
@@ -6675,7 +6810,10 @@ mod tests {
             momentum: FunctionBuilder::new(GS.emr_mom)
                 .add_arg(usize::from(edge))
                 .finish(),
-            mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+            mass_squared: graph.underlying[edge]
+                .particle
+                .mass_atom(&graph.model)
+                .pow(2),
             full_expr: Atom::one(),
         });
         let muv_mass_squared = Atom::var(GS.m_uv_expansion).pow(2);
@@ -6840,6 +6978,7 @@ mod tests {
                 &Atom::one(),
                 None,
                 &[],
+                &BTreeMap::new(),
             )?;
 
             let ordinary_raw_sum = |cff: &CutCFF| {
@@ -7110,17 +7249,18 @@ mod tests {
         check(
             "opposite outer parity",
             dot!(digraph connected_parent_uv_bridge {
+                graph [projector="1"]
                 edge [num=1 mass=1]
                 node [num=1]
                 incoming [style=invis]
                 outgoing [style=invis]
 
-                incoming -> a [id=0]
-                a -> u [id=1 lmb_id=0]
-                a -> u [id=2]
-                u -> b [id=3 lmb_id=1]
-                a -> b [id=4]
-                b -> outgoing [id=5]
+                incoming -> a [particle=H id=0]
+                a -> u [particle=H id=1 lmb_id=0]
+                a -> u [particle=H id=2]
+                u -> b [particle=H id=3 lmb_id=1]
+                a -> b [particle=H id=4]
+                b -> outgoing [particle=H id=5]
             })?,
             2,
             None,
@@ -7128,19 +7268,20 @@ mod tests {
         check(
             "GL24-matching outer parity",
             dot!(digraph connected_parent_uv_bridge_three_loop {
+                graph [projector="1"]
                 edge [num=1 mass=1]
                 node [num=1]
                 incoming [style=invis]
                 outgoing [style=invis]
 
-                incoming -> a [id=0]
-                a -> u [id=1 lmb_id=0]
-                a -> u [id=2]
-                u -> b [id=3 lmb_id=1]
-                a -> b [id=4]
-                b -> c [id=5 lmb_id=2]
-                a -> c [id=6]
-                c -> outgoing [id=7]
+                incoming -> a [particle=H id=0]
+                a -> u [particle=H id=1 lmb_id=0]
+                a -> u [particle=H id=2]
+                u -> b [particle=H id=3 lmb_id=1]
+                a -> b [particle=H id=4]
+                b -> c [particle=H id=5 lmb_id=2]
+                a -> c [particle=H id=6]
+                c -> outgoing [particle=H id=7]
             })?,
             3,
             Some(&[EdgeIndex(5), EdgeIndex(6)]),
@@ -7152,18 +7293,19 @@ mod tests {
     fn gl24_selected_quartic_residue_uses_the_reduced_outer_frame() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph gl24_selected_zero_sample {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            v0 -> v1 [id=0 is_cut=0]
-            v0 -> v3 [id=1 lmb_id=0]
-            v0 -> v5 [id=2]
-            v1 -> v2 [id=3 lmb_id=1]
-            v1 -> v3 [id=4]
-            v2 -> v4 [id=5 lmb_id=2]
-            v2 -> v4 [id=6]
-            v3 -> v5 [id=7]
-            v4 -> v5 [id=8 mass=2]
+            v0 -> v1 [particle=H id=0 is_cut=0]
+            v0 -> v3 [particle=H id=1 lmb_id=0]
+            v0 -> v5 [particle=H id=2]
+            v1 -> v2 [particle=H id=3 lmb_id=1]
+            v1 -> v3 [particle=H id=4]
+            v2 -> v4 [particle=H id=5 lmb_id=2]
+            v2 -> v4 [particle=H id=6]
+            v3 -> v5 [particle=H id=7]
+            v4 -> v5 [particle=H id=8 mass=2]
         })?;
         assert_eq!(graph.get_loop_number(), 3);
         assert_eq!(graph.get_edges_in_initial_state_cut(), [EdgeIndex(0)]);
@@ -7277,6 +7419,7 @@ mod tests {
             &Atom::one(),
             None,
             &[],
+            &BTreeMap::new(),
         )?;
         let exact_raw = |cff: &CutCFF| -> Result<Atom> {
             Ok(cff
@@ -7413,15 +7556,16 @@ mod tests {
     fn exact_original_source_matches_production_cff_after_projection() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_root {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> a [id=2]
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
-            b -> outgoing [id=3]
+            incoming -> a [particle=H id=2]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
+            b -> outgoing [particle=H id=3]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let cutset = CutSet::empty(graph.n_hedges());
@@ -7438,7 +7582,10 @@ mod tests {
             momentum: FunctionBuilder::new(GS.emr_mom)
                 .add_arg(usize::from(edge))
                 .finish(),
-            mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+            mass_squared: graph.underlying[edge]
+                .particle
+                .mass_atom(&graph.model)
+                .pow(2),
             full_expr: Atom::one(),
         });
         let (exact, _) =
@@ -7515,6 +7662,8 @@ mod tests {
         test_initialise()?;
         let mut graph: Graph = dot!(
             digraph exact_nonliteral_physical_mass_alias {
+                graph [projector="1"]
+                edge [num=1]
                 node [num=1]
                 a -> b [id=0 lmb_id=0 particle=scalar_1]
                 a -> b [id=1 particle=scalar_1]
@@ -7525,7 +7674,10 @@ mod tests {
         let momentum = FunctionBuilder::new(GS.emr_mom)
             .add_arg(usize::from(edge))
             .finish();
-        let mass_squared = graph.underlying[edge].particle.mass_atom().pow(2);
+        let mass_squared = graph.underlying[edge]
+            .particle
+            .mass_atom(&graph.model)
+            .pow(2);
         let numerator = GS.emr_mom(edge, GS.cind(0)).pow(2)
             - (1..=3).fold(mass_squared.clone(), |norm_squared, spatial_index| {
                 norm_squared + GS.emr_mom(edge, GS.cind(spatial_index)).pow(2)
@@ -7535,7 +7687,10 @@ mod tests {
             momentum: FunctionBuilder::new(GS.emr_mom)
                 .add_arg(usize::from(source_edge))
                 .finish(),
-            mass_squared: graph.underlying[source_edge].particle.mass_atom().pow(2),
+            mass_squared: graph.underlying[source_edge]
+                .particle
+                .mass_atom(&graph.model)
+                .pow(2),
             full_expr: Atom::one(),
         });
         let mut nonliteral = literal.clone();
@@ -7564,7 +7719,7 @@ mod tests {
         };
         let fixed_point = |mut expression: Atom| {
             expression = expression
-                .replace(graph.underlying[edge].particle.mass_atom())
+                .replace(graph.underlying[edge].particle.mass_atom(&graph.model))
                 .with(Atom::one());
             for (source_edge, spatial) in [
                 (EdgeIndex(0), Atom::num(Rational::from((3, 4)))),
@@ -7620,12 +7775,13 @@ mod tests {
     fn exact_two_loop_source_matches_the_signed_theta_contour() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_two_loop_prefactor {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1 lmb_id=1]
-            b -> a [id=2]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1 lmb_id=1]
+            b -> a [particle=H id=2]
         })?;
         let options = graph.denominator_only_cff_3d_expression_options();
         let cutset = CutSet::empty(graph.n_hedges());
@@ -7644,7 +7800,10 @@ mod tests {
                 momentum: FunctionBuilder::new(GS.emr_mom)
                     .add_arg(usize::from(edge))
                     .finish(),
-                mass_squared: graph.underlying[edge].particle.mass_atom().pow(2),
+                mass_squared: graph.underlying[edge]
+                    .particle
+                    .mass_atom(&graph.model)
+                    .pow(2),
                 full_expr: Atom::one(),
             }
         });
@@ -7680,11 +7839,12 @@ mod tests {
     fn unused_rank_capacity_preserves_complete_one_loop_cff() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph production_rank_capacity_conversion {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
         })?;
         let ordinary_options = graph.denominator_only_cff_3d_expression_options();
         let mut generalized_options = ordinary_options.clone();
@@ -7742,12 +7902,13 @@ mod tests {
     fn unused_rank_capacity_preserves_complete_two_loop_cff() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph two_loop_rank_capacity_conversion {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
 
-            a -> b [id=0 lmb_id=0]
-            a -> b [id=1 lmb_id=1]
-            a -> b [id=2]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1 lmb_id=1]
+            a -> b [particle=H id=2]
         })?;
         let ordinary_options = graph.denominator_only_cff_3d_expression_options();
         let mut generalized_options = ordinary_options.clone();
@@ -7800,17 +7961,18 @@ mod tests {
     fn exact_cff_powered_rational_identities_match_at_arb_precision() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph exact_powered_rational_identities {
+            graph [projector="1"]
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
 
-            incoming -> a [id=0]
-            a -> x [id=1 lmb_id=0]
-            x -> y [id=2]
-            b -> y [id=3]
-            a -> b [id=4]
-            b -> outgoing [id=5]
+            incoming -> a [particle=H id=0]
+            a -> x [particle=H id=1 lmb_id=0]
+            x -> y [particle=H id=2]
+            b -> y [particle=H id=3]
+            a -> b [particle=H id=4]
+            b -> outgoing [particle=H id=5]
         })?;
         let repeated_edges = [EdgeIndex(1), EdgeIndex(2), EdgeIndex(3)];
         let spectator_edge = EdgeIndex(4);
@@ -7818,7 +7980,10 @@ mod tests {
         let carrier_momentum = FunctionBuilder::new(GS.emr_mom)
             .add_arg(usize::from(carrier))
             .finish();
-        let mass_squared = graph.underlying[carrier].particle.mass_atom().pow(2);
+        let mass_squared = graph.underlying[carrier]
+            .particle
+            .mass_atom(&graph.model)
+            .pow(2);
         let full_expr = GS.emr_mom(carrier, GS.cind(0)).pow(2)
             - (1..=3).fold(mass_squared.clone(), |norm_squared, spatial_index| {
                 norm_squared + GS.emr_mom(carrier, GS.cind(spatial_index)).pow(2)
@@ -7833,7 +7998,10 @@ mod tests {
                 full_expr: full_expr.clone(),
             })
             .collect::<Vec<_>>();
-        let spectator_mass_squared = graph.underlying[spectator_edge].particle.mass_atom().pow(2);
+        let spectator_mass_squared = graph.underlying[spectator_edge]
+            .particle
+            .mass_atom(&graph.model)
+            .pow(2);
         let spectator = FourDDenominator {
             source_edge: spectator_edge,
             momentum: FunctionBuilder::new(GS.emr_mom)
@@ -7926,7 +8094,7 @@ mod tests {
             .map(|edge| {
                 graph.underlying[EdgeIndex(edge)]
                     .particle
-                    .mass_atom()
+                    .mass_atom(&graph.model)
                     .pow(2)
             })
             .collect::<Vec<_>>();
@@ -8133,8 +8301,11 @@ mod tests {
         test_initialise()?;
         let model = crate::utils::load_generic_model("scalars");
         let coupling = model.get_coupling("SCALAR_COUPLING");
-        let lambda: Atom = model.get_parameter("lam").name.into();
-        assert_eq!(coupling.value, Some(Complex::new(0.0, -1.0)));
+        let lambda = Atom::from(crate::model::UFOSymbol::from("lam"));
+        assert_eq!(
+            coupling.value,
+            Some(feynkit_model::ComplexValue::new(0.0, -1.0))
+        );
         assert_eq!(
             coupling
                 .expression
@@ -8142,7 +8313,8 @@ mod tests {
                 .with(Atom::one()),
             -Atom::i(),
         );
-        let [coupling_symbol, coupling_expression] = coupling.rep_rule();
+        let coupling_symbol = Atom::from(crate::model::UFOSymbol::from(coupling.name.as_str()));
+        let coupling_expression = coupling.expression.clone();
         // A zero-energy bubble with masses 1 and 2 has poles at 1 and 2.
         // Closing below gives -i times their residue sum:
         // -i * [1/(2*(1-4)) + 1/(4*(4-1))] = i/12.
@@ -8158,21 +8330,29 @@ mod tests {
         ];
         for (loops, unit_phase) in unit_phases.into_iter().enumerate() {
             let mut dot = format!(
-                "digraph scalar_phase_{loops} {{ edge [particle=scalar_1]; \
-                     incoming0 [style=invis]; incoming1 [style=invis]; \
-                     outgoing0 [style=invis]; outgoing1 [style=invis]; \
-                     incoming0 -> a0 [id={}]; incoming1 -> a0 [id={}]; \
-                     a{loops} -> outgoing0 [id={}]; a{loops} -> outgoing1 [id={}];",
+                r#"digraph scalar_phase_{loops} {{
+                    graph [projector="1"];
+                    node [num="{coupling_symbol}"];
+                    edge [particle=scalar_1 num="1𝑖"];
+                    incoming0 [style=invis]; incoming1 [style=invis];
+                    outgoing0 [style=invis]; outgoing1 [style=invis];
+                    incoming0 -> a0 [id={} num=1];
+                    incoming1 -> a0 [id={} num=1];
+                    a{loops} -> outgoing0 [id={} num=1];
+                    a{loops} -> outgoing1 [id={} num=1];
+                "#,
                 2 * loops,
                 2 * loops + 1,
                 2 * loops + 2,
                 2 * loops + 3,
+                coupling_symbol = coupling_symbol.to_canonical_string(),
             );
             for bubble in 0..loops {
                 write!(
                     dot,
-                    "a{bubble} -> a{} [id={} lmb_id={bubble}]; \
-                         a{bubble} -> a{} [id={} particle=scalar_2];",
+                    r#"a{bubble} -> a{} [id={} lmb_id={bubble}];
+                       a{bubble} -> a{} [id={} particle=scalar_2];
+                    "#,
                     bubble + 1,
                     2 * bubble,
                     bubble + 1,
@@ -8182,8 +8362,10 @@ mod tests {
             dot.push('}');
             let physical: Graph = dot.into_graph(&model)?;
             assert_eq!(physical.get_loop_number(), loops);
-            let unit = physical
-                .with_global_numerator_only(format!("scalar_unit_phase_{loops}"), Atom::one());
+            let unit = physical.with_global_numerator_only(
+                format!("scalar_unit_phase_{loops}"),
+                crate::numerator::AppliedFeynmanRule::new(Atom::one())?.expr,
+            );
             let expected_unit = unit_phase / Atom::num(12).pow(loops as i64);
             // V=L+1 quartic vertices and I=2L scalar propagators give
             // physical phases -i,+i,-i,+i,-i for positive lambda.
@@ -8290,9 +8472,15 @@ mod tests {
                 continue;
             }
             let fermion = !particle.is_empty();
+            // The scalar medium uses the massless scalar, whose mass each edge overrides.
+            let edge_particle = if fermion {
+                particle
+            } else {
+                "particle=\"scalar_0\""
+            };
             let mut dot = format!(
                 "digraph thermal_mass_cycle {{ params=\"m1;m2;m3\"; \
-                 edge [num=1 {particle}]; node [num=1];",
+                 edge [num=1 {edge_particle}]; node [num=1];",
             );
             for (edge, mass) in masses.iter().enumerate() {
                 let next = (edge + 1) % masses.len();
@@ -8300,7 +8488,11 @@ mod tests {
                 write!(dot, "v{source} -> v{sink} [id={edge} mass=\"m{mass}\"];")?;
             }
             dot.push('}');
-            let mut graph: Graph = dot.into_graph(model)?;
+            let mut graph: Graph = crate::graph::Graph::unit_numerator_fixtures(&(dot), model)
+                .map(|mut graphs| {
+                    assert_eq!(graphs.len(), 1);
+                    graphs.remove(0)
+                })?;
             let numerator = if odd {
                 // Hold the reference momentum direction fixed when reversing
                 // the DOT arrows: the raw edge energy then changes sign.
@@ -8335,7 +8527,12 @@ mod tests {
             // contour J = integral dq0/(2*pi*i), as in the vacuum test below.
             let sum = sum * (Atom::num(2) * Atom::var(GS.pi)).pow(3) / Atom::i();
             let mut explicit = graph
-                .make_thermal_distributions_explicit(&sum, mode, graph.iter_edge_ids())?
+                .make_thermal_distributions_explicit(
+                    &graph.model,
+                    &sum,
+                    mode,
+                    graph.iter_edge_ids(),
+                )?
                 .replace(function!(GS.thermal_weight_wrapper, W_.a_))
                 .with(W_.a_);
             if fermion {
@@ -8343,9 +8540,13 @@ mod tests {
                 // replacing the edge's chemical-potential symbol would mask it.
                 explicit = model
                     .apply_parameter_replacement_rules(&explicit)
-                    .replace(Atom::from(model.get_parameter("muB").name))
+                    .replace(Atom::from(crate::model::UFOSymbol::from(
+                        model.get_parameter("muB").name.as_str(),
+                    )))
                     .with(Atom::num(3) * Atom::num(mu))
-                    .replace(Atom::from(model.get_parameter("muQ").name))
+                    .replace(Atom::from(crate::model::UFOSymbol::from(
+                        model.get_parameter("muQ").name.as_str(),
+                    )))
                     .with(Atom::zero());
             }
             for (edge, mass) in masses.iter().enumerate() {
@@ -8460,25 +8661,27 @@ mod tests {
     fn ordinary_terminal_sources_match_signed_contours() -> Result<()> {
         test_initialise()?;
         let tadpole: Graph = dot!(digraph ordinary_unit_tadpole {
-                    edge [particle="scalar_1" num=1]
-                    node [num=1]
-                    incoming [style=invis]
-                    outgoing [style=invis]
-                    a -> a [id=0 lmb_id=0]
-                    incoming -> a [id=1]
-                    a -> outgoing [id=2]
-                }, "scalars")?;
+                graph [projector="1"]
+                edge [particle="scalar_1" num=1]
+                node [num=1]
+                incoming [style=invis]
+                outgoing [style=invis]
+                a -> a [id=0 lmb_id=0]
+                incoming -> a [id=1]
+                a -> outgoing [id=2]
+            }, "scalars")?;
         let attached: Graph = dot!(digraph ordinary_attached_tadpole_bubble {
-                    edge [particle="scalar_1" num=1]
-                    node [num=1]
-                    incoming [style=invis]
-                    outgoing [style=invis]
-                    a -> a [id=0 lmb_id=0]
-                    a -> b [id=1 lmb_id=1]
-                    a -> b [id=2 particle="scalar_2"]
-                    incoming -> a [id=3]
-                    a -> outgoing [id=4]
-                }, "scalars")?;
+                graph [projector="1"]
+                edge [particle="scalar_1" num=1]
+                node [num=1]
+                incoming [style=invis]
+                outgoing [style=invis]
+                a -> a [id=0 lmb_id=0]
+                a -> b [id=1 lmb_id=1]
+                a -> b [id=2 particle="scalar_2"]
+                incoming -> a [id=3]
+                a -> outgoing [id=4]
+            }, "scalars")?;
         let mut failures = Vec::new();
         for (label, mut graph, energies) in [
             ("unit tadpole", tadpole, vec![2_i64]),

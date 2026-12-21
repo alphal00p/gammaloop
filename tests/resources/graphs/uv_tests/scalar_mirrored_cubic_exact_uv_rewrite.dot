@@ -1,4 +1,4 @@
-digraph scalar_mirrored_cubic_exact_uv_rewrite {
+digraph scalar_mirrored_cubic_exact_uv_rewrite { graph [projector=1]
     node [num = "1"]
     edge [particle = scalar_1 num = "1" dod = -100]
 
@@ -17,13 +17,11 @@ digraph scalar_mirrored_cubic_exact_uv_rewrite {
         id = 4
         lmb_id = 1
         dod = -1
-        num = "Q(4,spenso::cind(0))+UFO::mass_scalar_1"
-    ]
+        num = "Q(4,spenso::cind(0))+UFO::mass_scalar_1"]
     v3 -> v1 [
         id = 5
         dod = -1
-        num = "Q(5,spenso::cind(0))-2*UFO::mass_scalar_1"
-    ]
+        num = "Q(5,spenso::cind(0))-2*UFO::mass_scalar_1"]
     v1 -> v4 [id = 6]
     v2 -> v3 [id = 7 dod = -2]
     v4 -> outgoing [id = 8]

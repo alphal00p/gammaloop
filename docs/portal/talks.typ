@@ -13,21 +13,22 @@
 
 #let talk-entry(talk, year) = {
   let person = portal.people.find(person => person.id == talk.speaker)
+  let primary-url = talk.at("slides_url", default: talk.at("recording_url", default: talk.event_url))
   talk-card(talk.id, talk.date, date-label(talk.date), year)[
-      #kicker[#link("../people/#" + person.id)[#person.name]]
+      === #link(primary-url)[#talk.title]
 
-      === #talk.title
+      #talk-byline[#link("../people/#" + person.id)[#person.name]]
 
-      #strong(talk.event) \
+      #el("a", class: "talk-card-event", attrs: (href: talk.event_url))[#strong(talk.event)] \
       #talk.location
 
       #navigation("Resources for " + talk.title)[
-        #link(talk.event_url)[Event record #arrow()]
+        #link(talk.event_url)[Event record]
         #if "slides_url" in talk {
-          link(talk.slides_url)[Slides #arrow()]
+          link(talk.slides_url)[Slides]
         }
         #if "recording_url" in talk {
-          link(talk.recording_url)[Recording #arrow()]
+          link(talk.recording_url)[Recording]
         }
       ]
   ]
@@ -42,11 +43,8 @@
 #let talks = [
   #talks-hero[
     = Talks
-
-    Selected presentations on Local Unitarity, numerical perturbation theory, GammaLoop, and the scientific software surrounding them.
-
-    #talks-provenance[#str(sorted-talks.len()) talks · linked to public conference records, slides, and recordings where available.]
   ]
+  #talk-filters(years, sorted-talks.len())
   #talk-timeline[
     #for year in years {
       talk-year(year)[

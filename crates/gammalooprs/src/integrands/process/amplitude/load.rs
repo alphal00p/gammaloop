@@ -2642,7 +2642,6 @@ mod threshold_variant_archive_tests {
 #[cfg(test)]
 mod tests {
     use linnet::half_edge::involution::EdgeIndex;
-    use symbolica::printer::PrintOptions;
 
     use crate::utils::GS;
 
@@ -2655,10 +2654,7 @@ mod tests {
         let global = symbolica::parse!("standalone_policy::global");
         let alias = symbolica::parse!("standalone_policy::alias(0)");
         let function = symbol!("standalone_policy::function");
-        let print = |atom: &Atom| {
-            atom.printer(symbolica::printer::PrintOptions::file())
-                .to_string()
-        };
+        let print = |atom: &Atom| atom.render().file().to_string();
         for tags in [Vec::new(), vec![Atom::num(7)]] {
             let call = |argument: Atom| {
                 FunctionBuilder::new(function)
@@ -2732,7 +2728,7 @@ mod tests {
             ])
         };
         let expression = selector(4, 2) + selector(9, 3);
-        let print = |atom: &Atom| atom.printer(PrintOptions::file()).to_string();
+        let print = |atom: &Atom| atom.render().file().to_string();
         let generic = StandaloneGenericEvaluatorArchive {
             exprs: vec![print(&expression)],
             additional_fn_map_entries: Vec::new(),

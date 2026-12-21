@@ -52,6 +52,7 @@ impl ThermalCff {
             medium: MediumSettings {
                 mode: MediumMode::ThermodynamicEquilibrium,
                 vacuum_subtraction,
+                ..Default::default()
             },
             ..Default::default()
         };

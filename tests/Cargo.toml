@@ -17,19 +17,27 @@ bincode = { workspace = true }
 color-eyre = { workspace = true }
 colored = { workspace = true }
 eyre = { workspace = true }
+feynkit-generator = { workspace = true }
+feynkit-graph = { workspace = true }
+feynkit-kinematics = { workspace = true }
+feynkit-model = { workspace = true }
+feynkit-observables = { workspace = true }
 gammaloop-api = { workspace = true }
 gammalooprs = { workspace = true }
+idenso = { workspace = true }
 insta = { workspace = true, features = ["json", "ron", "serde"] }
 itertools = { workspace = true }
 linnet = { workspace = true }
 momtrop = { workspace = true }
 ndarray = { workspace = true }
 rand = { workspace = true, features = ["small_rng"] }
+rayon = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { version = "0.12", default-features = false }
-spenso = { workspace = true, features = ["native", "symbolica"] }
+spenso = { workspace = true, features = ["default", "symbolica"] }
 tabled = { workspace = true, features = ["ansi"] }
 three-dimensional-reps = { workspace = true, features = ["eval", "generation-audit"] }
+tempfile = "3.8"
 toml = { workspace = true }
 tracing = { workspace = true, features = ["release_max_level_info"] }
 vakint = { workspace = true }

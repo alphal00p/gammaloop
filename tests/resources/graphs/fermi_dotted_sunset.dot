@@ -1,4 +1,4 @@
-digraph fermi_dotted_sunset {
+digraph fermi_dotted_sunset { graph [projector=1]
     // Genuine two-loop sunset: D_b(k0-k1)^2 D_b(k0) D_H(k1)^2.
     // Neither edge of the raised fermion chain belongs to the input LMB.
     // Unit local numerators; all UV subgraphs are convergent.

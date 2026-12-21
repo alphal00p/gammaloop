@@ -10,7 +10,7 @@ if [[ -n ${1-} ]]; then
         *) output_root="$invocation_dir/$1" ;;
     esac
 else
-    output_root=$repo_root
+    output_root="$repo_root/target/docs-svg-assets"
 fi
 
 mkdir -p "$output_root"
@@ -21,12 +21,19 @@ render() {
     local source=$1
     local destination=$2
     local theme=${3-light}
+    local inputs=()
+    local input
+    for input in "${@:4}"; do
+        inputs+=(--input "$input")
+    done
     mkdir -p "$(dirname -- "$destination")"
     typst compile \
         --root "$repo_root" \
         --format svg \
         --creation-timestamp 0 \
         --input "theme=$theme" \
+        --input linnest-identity-targets=true \
+        "${inputs[@]}" \
         "$repo_root/$source" \
         "$destination"
     grep -Fq '<svg' "$destination"
@@ -53,6 +60,9 @@ queue_render() {
 }
 
 pids=()
+queue_render \
+    crates/linnest/typst/examples/play.typ \
+    "$output_root/crates/linnest/typst/examples/play.svg"
 graph_sources=(docs/assets/typst/portal-graphs/graphs/portal-graph-*.typ)
 test "${#graph_sources[@]}" -eq 11
 for source in "${graph_sources[@]}"; do
@@ -74,6 +84,17 @@ for source in \
             "$source" \
             "$output_root/docs/assets/about-$name-$theme.svg" \
             "$theme"
+    done
+done
+
+# One Linnest Cut Explorer frame per Cutkosky cut of the double triangle.
+for cut in 0 1 2 3; do
+    for theme in light dark; do
+        queue_render \
+            docs/assets/typst/about/double-triangle-cut.typ \
+            "$output_root/docs/assets/about-double-triangle-cut-$cut-$theme.svg" \
+            "$theme" \
+            "cut=$cut"
     done
 done
 
@@ -117,4 +138,16 @@ generated=(
     "$output_root"/docs/assets/spensologo.svg
     "$output_root"/assets/gammalooplogo*.svg
 )
-test "${#generated[@]}" -eq 34
+test "${#generated[@]}" -eq 42
+
+if [[ ${2-} == --check ]]; then
+    (
+        cd "$output_root"
+        sha256sum --check "$repo_root/docs/assets/graph-svgs.sha256"
+        for asset in docs/assets/about-local-unitarity-equation-*.svg \
+            docs/assets/local-unitarity-*.svg docs/assets/gammaloop-construction-*.svg \
+            docs/assets/spensologo.svg assets/gammalooplogo*.svg; do
+            cmp "$asset" "$repo_root/$asset"
+        done
+    )
+fi

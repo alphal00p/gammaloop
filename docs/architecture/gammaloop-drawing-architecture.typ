@@ -1,4 +1,4 @@
-= GammaLoop Drawing Architecture
+= GammaLoop drawing architecture
 
 #quote(block: true)[
 #strong[Status:] Current contract; audited against the implementation on 2026-09-10
@@ -30,14 +30,15 @@ rendering run has these steps:
 + The drawing templates are extracted to `drawings/templates/`. GammaLoop owns
    its app templates there (`figure.typ`, `grid.typ`, `layout.typ`, `layout-core.typ`), while the
    shared Linnest/Kurvst package files keep their canonical workspace layout
-   under `drawings/templates/crates/{linnest,kurvst}/typst/`.
+   under `drawings/templates/crates/{linnest,kurvst}/typst/`, including the `linnest.wasm`,
+   `ec-layout.wasm` and `kurvst.wasm` plugins that the extracted `justfile` passes to the renderer.
 + Clinnet stages the input DOT and a generated Typst entrypoint for each graph, then the `linnet`
    CLI compiles it with an external Typst 0.15 executable. Its thin DOT adapter parses that input
    and delegates graph styling, layout, and drawing to Linnest's generic renderer.
 + `linnet-py` owns a separate in-process preparation boundary. It serializes only names, indices,
    incidence, flow, and orientation into a versioned `linnest-graph-spec` CBOR document; arbitrary
    Python `.data` and DOT `GlobalData` never enter it. The wheel embeds Linnest, Kurvst, CeTZ 0.5.1,
-   and oxifmt 1.0.0, stages them with the graph spec, and invokes `typst-py` 0.15.0 directly. It has
+   oxifmt 1.0.0, and MiTeX 0.2.6, stages them with the graph spec, and invokes the embedded Rust Typst compiler. It has
    no Clinnet library dependency and does not discover or launch a Typst executable.
 + Both preparers invoke Typst with constant-sized process arguments. Their generated entrypoints
    statically import the selected template and each referenced user module once, materialize the
@@ -60,6 +61,13 @@ rendering run has these steps:
 + `draw` uses ordinary Linnest node and edge styles for a model-neutral graph. GammaLoop's selected
    template installs the particle and momentum callbacks from `edge-style.typ`. It draws edges and
    labels first, then nodes last so nodes sit on top of edges.
++ FeynKit's Python diagram displays draw natively. `FeynmanDiagram::to_scene` describes the drawing
+   `to_linnest` asks Typst for: the graph spec with external-leg pins, particle strokes, decorations
+   and flow arrows, label sources, and inspection details. `linnest::svg` lays it out with ImPrEd,
+   paints Kurvst geometry, and places labels with the same annotation search; embedded Rust Typst only
+   typesets the label pages. Configurations that need Typst (templates, selectors, graph styles,
+   drawing options, titles) and cross sections, whose initial states open before layout, still
+   compile this Typst renderer.
 
 The rendering contract has no evaluated-string mode. Generated particle styles are ordinary
 Typst dictionaries/functions in `edge-style.typ`, backed by
@@ -150,9 +158,9 @@ digraph demo {
   edge [particle="a"];
 
   ext0 [style=invis];
-  ext0 -> v0:0 [id=0, is_cut=0];
+  ext0 -> v0:0 [id=0, is_cut=0, initial_state_connection=true];
   v0:1 -> v1:2 [id=1, particle="d", lmb_id=0];
-  v1:3 -> ext1 [id=2, particle="a"];
+  v1:3 -> ext1 [id=2, particle="a", is_cut=0, initial_state_connection=true];
   ext1 [style=invis];
 }
 ```
@@ -233,15 +241,15 @@ GraphViz-only presentation fields such as `label`, `shape`, `style`, `pos`,
   reversed, and `none` means undirected. If omitted, GammaLoop derives the
   orientation from the particle.
 
-/ `source`: Half-edge payload for the source half-edge. GammaLoop expects JSON5 when the
-  payload carries structured data, for example `source="{ufo_order:2}"`.
-
-/ `sink`: Half-edge payload for the sink half-edge, with the same JSON5 convention as
-  `source`.
+/ `source`, `sink`: Linnet half-edge payloads, which GammaLoop does not read. The
+  `ufo_order` slot statements of earlier exports are refused: FeynKit assigns slots from
+  the interaction.
 
 / `lmb_id`: Loop-momentum-basis id for a chosen loop edge.
 
-/ `is_cut`: Hedge id used to mark an initial-state cut/external cut.
+/ `is_cut`: The initial-state connection of a sewn internal edge, or the shared key of
+  the two dangling halves of a split one. Drawings open sewn edges into forward
+  scattering.
 
 / `num`: Explicit edge numerator. The parser localizes `edgeid(...)`, `sourceid(...)`,
   and `sinkid(...)` placeholders to the concrete edge and hedge indices.
@@ -259,9 +267,9 @@ GraphViz-only presentation fields such as `label`, `shape`, `style`, `pos`,
 / `vakint_edge_power`: Optional integer controlling the momentum power used by vakint evaluation.
   This does not change the graph topology.
 
-Physics DOT exporters may also write fields such as `lmb_rep`, `dod_autogen`,
-`num_autogen`, and `name_autogen`. These are inspection/export metadata, not
-normal user input.
+Physics DOT exporters may also write `lmb_rep`, a display field that import never
+reads, and the `dod_autogen` marker, which import reads to keep the `dod` beside it
+flagged as generated; that `dod` must equal the generated value. None of these is normal user input.
 
 == Drawing DOT Syntax
 
@@ -301,28 +309,24 @@ GammaLoop styles.
 
 == Typed Render Configuration And Precedence
 
-`Graph.render_config` stores typed `GraphStyleOptions`, ordered `LayoutOptions`, `DrawOptions`,
-generic `DrawingSelectors`, and the selected template's closed native `template_options`. A sparse
-configuration supplied to `render` or `to_svg` overlays the rendering layers in this order:
-
-```text
-selected-template defaults -> graph configuration -> per-call configuration
-```
+`Graph.render_config` stores typed `GraphStyleOptions`, ordered `LayoutSettings`, `DrawOptions`,
+and Python `DrawingSelectors`. A sparse per-call configuration overlays the graph configuration.
+Python renders geometry directly to SVG and uses Typst only for labels and titles. Ordered
+layout passes continue natively from the preceding geometry; unsupported executable styles
+raise an error. Python exposes no custom templates, document-source compiler, or bundled
+Typst plugin assets.
 
 The `Graph.render_config` object itself is live and mutable, while its nested option objects are
-immutable values whose getters reconstruct copies. Replace `style`, `layouts`, `drawing`,
-`selectors`, or `template_options` after changing an option. `RenderConfig.overlay` returns a new
-configuration, and per-call overlays do not mutate the graph configuration. The template-options
-dictionary is open only in its string keys; every value still belongs to the validated native
-Typst model.
+immutable values whose getters reconstruct copies. Replace `style`, `layouts`, `drawing`, or
+`selectors` after changing an option. `RenderSettings.overlay` returns a new configuration, and
+per-call overlays do not mutate the graph configuration.
 
 The shipped Python notebook display is always generic, even when topology has dangling edges. Core
 Linnet has no `RenderMode`, `PhysicsOptions`, or topology-based diagram inference. GammaLoop's CLI
 and generated bundle select GammaLoop's `figure.typ` and provide its mode and particle settings as
-template-owned options. Another application can select another template without teaching Linnet
-its domain vocabulary.
+template-owned options. Those standalone Typst bundles are separate from Python's native renderer.
 
-Attachment correlates node, edge, and half-edge records by topology index before optional domain
+In standalone Typst bundles, attachment correlates node, edge, and half-edge records by topology index before optional domain
 preparation. Linnest composes edge layers once: graph defaults, explicit draw edge styles, record
 edge styles, draw endpoint styles, then endpoint-local styles. Native labels and callbacks remain
 Typst values. Explicit XY placement remains authoritative; GammaLoop's external preparation always
@@ -369,8 +373,10 @@ DOT graphs and graphs built directly in Typst:
 }
 ```
 
-Momentum arrows are opt-in. Their default combined label is the particle-map label followed by
-`$q_(#edge.eid)$`, in 10pt text by default; explicit labels take precedence. `show-momentum: false` and
+Momentum arrows are opt-in. Their default combined label stacks the particle-map label above
+`$q_(#edge.eid)$` or the routed momentum, in 10pt text by default; explicit labels take precedence.
+Routed sums of at least `label-stack-terms` (default `3`) terms split over two lines, and
+`label-stack: false` restores one line joined by `label-separator`. `show-momentum: false` and
 `show-particle: false` suppress the corresponding portion. Neither a cut sewing tag nor a
 momentum expression renumbers the edge ID.
 
@@ -411,6 +417,15 @@ CLI paint overrides accept named colors and hex colors, for example
 Amplitude preparation orders incoming and outgoing edges by edge ID and places their columns.
 Cross-section preparation pairs sides through `is_cut`, places incoming legs in the left column
 and outgoing legs in the right column, and hard-pins each pair to the same Y coordinate.
+A cross section may also arrive as the unsplit forward-scattering graph: each initial-state
+connection is one edge between two vertices, tagged by `is_cut` (compact DOT, FeynKit's native
+drawing) or by the `connection` of a non-null `external` statement (annotated FeynKit DOT).
+Before mode detection, `layout` calls `open-initial-states` from `layout-core.typ`, which opens
+each such edge into a left leg at its sink and a right leg at its source, both carrying the tag.
+Final-state cut edges stay paired. FeynKit's generated document calls the same function. The
+option `split-initial-state=false` (`config.options` or the `layout` argument) keeps the edges
+sewn, and auto mode still lays such a graph out as a cross section; dangling-pair inputs need no
+opening and render unchanged.
 Explicit user XY placements retain precedence over automatic placement; supplying one axis
 does not disable automatic placement of the other.
 Whenever preparation runs, every dangling edge receives `graph.pos(z: graph.pin(0))`, even if

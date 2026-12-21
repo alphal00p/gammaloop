@@ -1,6 +1,5 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
 
 use color_eyre::Result;
 use eyre::eyre;
@@ -11,7 +10,7 @@ use symbolica::function;
 use three_dimensional_reps::{MediumMode, ThermalDistributionCall, ThermalDistributionFactor};
 
 use crate::graph::{Graph, LoopMomentumBasis};
-use crate::integrands::process::param_builder::{FnMapEntry, ParamBuilderGraph};
+use crate::integrands::process::param_builder::ParamBuilderGraph;
 use crate::utils::{GS, W_};
 use crate::uv::approx::UVCtx;
 use crate::uv::uv_graph::UVE;
@@ -163,7 +162,8 @@ impl<'a> SoftBranches<'a> {
         &self,
         family: &DirectResidueBranches,
     ) -> Result<Vec<BTreeSet<SuBitGraph>>> {
-        let mut definition_owners = HashMap::<*const FnMapEntry, BTreeSet<SuBitGraph>>::new();
+        // Rows share their definitions, so the owners of each body are read once.
+        let mut definition_owners = HashMap::<*const Atom, BTreeSet<SuBitGraph>>::new();
         family
             .iter_keys()
             .map(|(_, roots)| {
@@ -171,12 +171,12 @@ impl<'a> SoftBranches<'a> {
                 for (_, root) in roots.iter() {
                     self.collect_owners(root.as_view(), &mut owners)?;
                 }
-                for definition in roots.numerators().iter().chain(roots.scalar_definitions()) {
-                    let shared = match definition_owners.entry(Arc::as_ptr(definition)) {
+                for (_, body) in roots.definitions() {
+                    let shared = match definition_owners.entry(std::ptr::from_ref(body)) {
                         Entry::Occupied(entry) => entry.into_mut(),
                         Entry::Vacant(entry) => {
                             let mut shared = BTreeSet::new();
-                            self.collect_owners(definition.rhs.as_view(), &mut shared)?;
+                            self.collect_owners(body.as_view(), &mut shared)?;
                             entry.insert(shared)
                         }
                     };
@@ -343,6 +343,7 @@ impl Direct3dApproximation<'_> {
             .map(|(_, edge, _)| edge)
             .collect::<BTreeSet<_>>();
         ctx.graph.make_selected_thermal_distributions_explicit(
+            ctx.model,
             integrand,
             MediumMode::Vacuum,
             |call| {
@@ -456,8 +457,8 @@ impl Direct3dApproximation<'_> {
                         return None;
                     }
                     let identity = (
-                        ctx.graph[edge].is_fermion(),
-                        ctx.graph[edge].chemical_potential_atom(),
+                        ctx.graph[edge].is_fermion(ctx.model),
+                        ctx.graph[edge].chemical_potential_atom(ctx.model),
                     );
                     Some((edge, *representatives.entry(identity).or_insert(edge)))
                 })

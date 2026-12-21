@@ -11,17 +11,23 @@
   workspaceRoot,
   workspaceGraph ? builtins.fromJSON (builtins.readFile (workspaceRoot + "/nix/ci-workspace-graph.json")),
   incrementalBaselineRoot ? null,
+  buildCompilerState ? false,
+  testCargoProfile ? (pkgs.lib.removeSuffix "\n" (builtins.readFile (workspaceRoot + "/.config/build-profile"))),
 }: let
   inherit (pkgs) lib;
+  mkCargoRuntime = import ./cargo-runtime.nix {inherit pkgs craneLib;};
+  mkNativeCiRuntime = import ./native-ci-runtime.nix {inherit pkgs;};
 
   documentation = import ./documentation.nix {
-    inherit self pkgs docsPkgs craneLib workspaceRoot cargoSources nonCargoBuildSources
-      ciArgs ciCargoProfile
-      dummyCargoTarget normalizeWorkspaceHackBuildScriptTimestampScript
+    inherit self pkgs docsPkgs craneLib workspaceRoot productionCargoSources ownTestSources localCargoPatchSources nonCargoBuildSources symbolicaRenderData
+      ciArgs ciCargoProfile cargoVendorDir
+      dummyCargoTarget normalizeWorkspaceHackBuildScriptTimestampScript stripSelectedWorkspaceCargoArtifactsScript
       workspacePackageSrcFor workspaceMissingCargoTargetsScript
       workspaceAnchorCargoTomlFor workspacePrebuildDependencyPackages
       workspacePrebuildPackage workspacePrebuildPackageDir craneCiFeaturesFor;
     nativeCargoArtifacts = cranePackageDependencyArtifacts."gammaloop-api";
+    notebookCargoArtifacts = cranePackageDependencyArtifacts."feynkit-py";
+    staticDocs = if useStaticCargoDyndrv then dyndrvStaticDocs else null;
   };
   inherit (documentation) docsTypst docsFontPath documentationDeveloperScopeSources;
 
@@ -47,12 +53,26 @@
   workspacePrebuildPackage = "gammaloop-ci-prebuild";
   workspacePrebuildPackageDir = "crates/${workspacePrebuildPackage}";
 
-  cargoSources = craneLib.fileset.commonCargoSources workspaceRoot;
+  # Cargo path patches are dependencies, not workspace members. Preserve their
+  # manifests and implementation in every filtered dependency/build context.
+  localCargoPatchDirs = [];
+  localCargoPatchSources = lib.fileset.unions (
+    map (name: workspaceRoot + "/vendor/${name}") localCargoPatchDirs
+  );
+  cargoSources = lib.fileset.unions [
+    (craneLib.fileset.commonCargoSources workspaceRoot)
+    localCargoPatchSources
+  ];
 
-  cargoVendorDir = craneLib.vendorCargoDeps {
-    cargoLock = (workspaceRoot + "/Cargo.lock");
+  ownTestSources = lib.fileset.unions (
+    workspacePackageExtraFilesetsForSourcePackages "ownTest" workspaceMemberPackages
+  );
+  productionCargoSources = lib.fileset.difference cargoSources ownTestSources;
+
+  cargoVendorDirForLock = cargoLock: craneLib.vendorCargoDeps {
+    inherit cargoLock;
     overrideVendorGitCheckout = packages: drv:
-      if lib.any (package: package.name == "symbolica-typst-atom-payload") packages
+      if lib.any (package: package.name == "symbolica-typst-plugin") packages
       then
         drv.overrideAttrs (_: {
           # Fetch the exact Cargo.lock revision even if upstream branches move;
@@ -69,8 +89,10 @@
       if package.name == "symbolica" && package.version == "3.0.0"
       then
         drv.overrideAttrs (old: {
-          # Symbolica watches .git/HEAD, which its published crate omits. A stable
-          # file prevents Cargo from rebuilding it whenever Nix restores artifacts.
+          # The pinned incremental baseline still uses registry Symbolica 3.0.0,
+          # whose build script watches the omitted .git/HEAD. Keep its artifacts
+          # reusable. Symbolica 3.0.1 watches only existing metadata and
+          # bypasses this version-specific hook.
           postInstall = (old.postInstall or "") + ''
             mkdir -p "$out/.git"
             printf 'ref: refs/heads/nix-vendor\n' > "$out/.git/HEAD"
@@ -79,21 +101,46 @@
       else drv;
   };
 
+  cargoVendorDir = cargoVendorDirForLock (workspaceRoot + "/Cargo.lock");
+
   nonCargoBuildSources = lib.fileset.unions [
     (workspaceRoot + "/.config")
     (workspaceRoot + "/assets")
     (workspaceRoot + "/crates/clinnet/templates")
+    (workspaceRoot + "/crates/feynkit-model/data/sm.json.zlib")
+    (workspaceRoot + "/crates/feynkit-ufo/src/model_metadata.py")
+    (workspaceRoot + "/crates/feynkit-py/src/collection.css")
+    (workspaceRoot + "/crates/feynkit-py/src/collection.js")
+    (workspaceRoot + "/crates/feynkit-py/src/notebook.js")
+    (workspaceRoot + "/crates/feynkit-py/src/explorer.css")
+    (workspaceRoot + "/crates/feynkit-py/src/explorer.js")
+    (workspaceRoot + "/crates/feynkit-py/src/explorer.py")
+    (workspaceRoot + "/crates/feynkit-py/src/expression.css")
+    (workspaceRoot + "/crates/feynkit-py/src/expression.js")
+    (workspaceRoot + "/crates/feynkit-py/src/cff/display.css")
+    (workspaceRoot + "/crates/feynkit-py/src/cff/display.html")
+    (workspaceRoot + "/crates/feynkit-py/src/cff/display.js")
+    (workspaceRoot + "/crates/feynkit-py/src/ltd/display.css")
+    (workspaceRoot + "/crates/feynkit-py/src/ltd/display.js")
+    (workspaceRoot + "/crates/linnest/src/svg/interactive.css")
+    (workspaceRoot + "/crates/linnest/src/svg/interactive.js")
     (workspaceRoot + "/crates/kurvst/typst/kurvst.wasm")
     (workspaceRoot + "/crates/kurvst/typst/src")
     (workspaceRoot + "/crates/kurvst/typst/typst.toml")
     (workspaceRoot + "/crates/linnest/typst/linnest.wasm")
+    (workspaceRoot + "/crates/linnest/typst/ec-layout.wasm")
+    (workspaceRoot + "/crates/linnest/typst/LICENSE.ec-layout")
     (workspaceRoot + "/crates/linnest/typst/src")
     (workspaceRoot + "/crates/linnest/typst/typst.toml")
     (workspaceRoot + "/crates/linnet-py/README.md")
-    (workspaceRoot + "/crates/linnet-py/vendor")
-    # Reviewed 2026-09-14: Spynso's embedded Typst renderer is also a build input;
-    # adding its source directory does not change the documentation cache boundaries.
+    (workspaceRoot + "/crates/linnet-py/typst/subgraph.css")
+    # Tensor export sources, browser runtime, and fonts are build inputs.
     (workspaceRoot + "/crates/spynso3/typst")
+    (workspaceRoot + "/crates/linnet-render-py/data.json")
+    (workspaceRoot + "/crates/linnet-render-py/fonts")
+    (workspaceRoot + "/crates/linnet-render-py/src/view.py")
+    (workspaceRoot + "/crates/linnet-render-py/src/view.js")
+    (workspaceRoot + "/crates/linnet-render-py/src/iframe.js")
     (workspaceRoot + "/crates/vakint/form_src")
     (workspaceRoot + "/crates/vakint/templates")
   ];
@@ -115,7 +162,7 @@
   workspaceBuildSrc = lib.fileset.toSource {
     root = workspaceRoot;
     fileset = lib.fileset.unions [
-      cargoSources
+      productionCargoSources
       nonCargoBuildSources
     ];
   };
@@ -136,7 +183,7 @@
       (workspaceRoot + "/docs/api/python")
       (workspaceRoot + "/docs/examples.toml")
       (workspaceRoot + "/docs/products")
-      (workspaceRoot + "/crates/linnet-py/linnet_py.pyi")
+      (workspaceRoot + "/crates/linnet-py/python/symbolica/community/graph/__init__.pyi")
     ] ++ workspacePackageExtraFilesetsForSourcePackages "compileTimeTest" workspaceMemberPackages);
   };
 
@@ -155,7 +202,7 @@
     root = workspaceRoot;
     fileset = lib.fileset.unions [
       # Benchmark cards are TOML but do not affect the drawings embedded in the CLI.
-      (lib.fileset.difference cargoSources (lib.fileset.maybeMissing (workspaceRoot + "/benchmarks/performance")))
+      (lib.fileset.difference productionCargoSources (lib.fileset.maybeMissing (workspaceRoot + "/benchmarks/performance")))
       (workspaceRoot + "/crates/clinnet/templates/figure.typ")
       (workspaceRoot + "/crates/clinnet/templates/grid.typ")
       (workspaceRoot + "/crates/clinnet/templates/layout.typ")
@@ -163,6 +210,8 @@
       (workspaceRoot + "/crates/kurvst/typst/typst.toml")
       (workspaceRoot + "/crates/linnest/typst/src")
       (workspaceRoot + "/crates/linnest/typst/typst.toml")
+      (workspaceRoot + "/crates/linnest/typst/LICENSE")
+      (workspaceRoot + "/crates/linnest/typst/LICENSE.ec-layout")
     ];
   };
 
@@ -195,11 +244,12 @@
   # Manifest changes deliberately start a fresh cache; ordinary source edits reuse
   # only the matching package/context's compiler state, never old build outputs.
   incrementalBaseline =
-    if incrementalBaselineRoot == null
+    if incrementalBaselineRoot == null || buildCompilerState
     then null
     else import ./rust-workspace.nix {
-      inherit self pkgs docsPkgs craneLib wasmCraneLib ciToolchain wasmTarget system nixCiArtifactBarrier workspaceGraph;
+      inherit self pkgs docsPkgs craneLib wasmCraneLib ciToolchain wasmTarget system nixCiArtifactBarrier workspaceGraph testCargoProfile;
       workspaceRoot = incrementalBaselineRoot;
+      buildCompilerState = true;
     };
   compatibleIncrementalBaseline =
     incrementalBaseline != null
@@ -296,7 +346,7 @@
 
   workspaceDependencySrc = lib.fileset.toSource {
     root = workspaceRoot;
-    fileset = lib.fileset.unions workspaceDependencyManifestFiles;
+    fileset = lib.fileset.unions (workspaceDependencyManifestFiles ++ [localCargoPatchSources]);
   };
 
   cargoGraphGenerationSrc = lib.fileset.toSource {
@@ -306,6 +356,7 @@
       ++ workspaceDependencyBuildScripts
       ++ workspaceCargoTargetEntrypoints
       ++ [
+        localCargoPatchSources
         (workspaceRoot + "/.config/hakari.toml")
       ]
     );
@@ -385,15 +436,53 @@
     assert builtins.all (match: match != null) sourceMatches;
     sortedUnique (map builtins.head sourceMatches);
 
-  workspacePackageExtraSourceRoots.production = {
-    "alphal00p-docs-catalogs" = documentationCatalogAnnotatedItemSourcePaths;
-    "alphal00p-docs-examples" = [
-      "crates/linnet-py/pyproject.toml"
-      "docs/api/python"
+  documentationExampleInputs = let
+    registry = dyndrvDocsRegistry.product;
+    documentedFiles = lib.concatMap (product:
+      map (page: page.source) (product.pages or [])
+      ++ map (component: component.version_source) ((product.rust_components or []) ++ (product.python_components or []))
+      ++ map (component: "docs/api/python/${component.id}.pyi") (product.python_components or [])
+    ) registry;
+    manualContent = map (product:
+      lib.fileset.fileFilter (file: file.hasExt "typ")
+        (workspaceRoot + "/docs/products/${product.id}/content")
+    ) registry;
+  in manualContent ++ map (path: workspaceRoot + "/${path}") (sortedUnique (
+    [
       "docs/examples.toml"
-      "docs/products"
-      "pyproject.toml"
+      "docs/products/registry.toml"
+      # Published stubs for these products are relative symlinks.
+      "crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi"
+      "crates/linnet-py/python/symbolica/community/graph/__init__.pyi"
+    ]
+    ++ documentedFiles ++ documentationCatalogAnnotatedItemSourcePaths
+  ));
+
+  workspacePackageExtraSourceRoots.production = {
+    linnest = [
+      "crates/linnest/src/svg/interactive.css"
+      "crates/linnest/src/svg/interactive.js"
     ];
+    "feynkit-ufo" = ["crates/feynkit-ufo/src/model_metadata.py"];
+    "feynkit-py" = [
+      "crates/feynkit-py/src/collection.css"
+      "crates/feynkit-py/src/collection.js"
+      "crates/feynkit-py/src/notebook.js"
+      "crates/feynkit-py/src/explorer.css"
+      "crates/feynkit-py/src/explorer.js"
+      "crates/feynkit-py/src/explorer.py"
+      "crates/feynkit-py/src/expression.css"
+      "crates/feynkit-py/src/expression.js"
+      "crates/feynkit-py/src/cff/display.css"
+      "crates/feynkit-py/src/cff/display.html"
+      "crates/feynkit-py/src/cff/display.js"
+      "crates/feynkit-py/src/ltd/display.css"
+      "crates/feynkit-py/src/ltd/display.js"
+      "crates/linnest/src/svg/interactive.js"
+    ];
+    "alphal00p-docs-catalogs" = documentationCatalogAnnotatedItemSourcePaths;
+
+    "feynkit-model" = ["crates/feynkit-model/data/sm.json.zlib"];
     "gammaloop-api" = [
       "crates/linnest/build_assets.rs"
       "assets/embedded"
@@ -402,6 +491,8 @@
       "crates/kurvst/typst/src"
       "crates/kurvst/typst/typst.toml"
       "crates/linnest/typst/linnest.wasm"
+      "crates/linnest/typst/ec-layout.wasm"
+      "crates/linnest/typst/LICENSE.ec-layout"
       "crates/linnest/typst/src"
       "crates/linnest/typst/typst.toml"
     ];
@@ -418,23 +509,25 @@
       "crates/kurvst/typst/src"
       "crates/kurvst/typst/typst.toml"
       "crates/linnest/typst/linnest.wasm"
+      "crates/linnest/typst/ec-layout.wasm"
+      "crates/linnest/typst/LICENSE.ec-layout"
       "crates/linnest/typst/src"
       "crates/linnest/typst/typst.toml"
     ];
     "linnet-py" = [
       "crates/linnet-py/LICENSE"
       "crates/linnet-py/README.md"
-      "crates/kurvst/typst/LICENSE"
-      "crates/kurvst/typst/kurvst.wasm"
-      "crates/kurvst/typst/src"
-      "crates/kurvst/typst/typst.toml"
-      "crates/linnest/typst/linnest.wasm"
-      "crates/linnest/typst/LICENSE"
-      "crates/linnest/typst/src"
-      "crates/linnest/typst/typst.toml"
-      "crates/linnet-py/vendor"
+      "crates/linnet-py/typst/subgraph.css"
     ];
     spynso3 = ["crates/spynso3/typst"];
+    "linnet-render-py" = [
+      "crates/linnet-render-py/fonts"
+      "crates/linnet-render-py/data.json"
+      "crates/linnest/src/svg/interactive.js"
+      "crates/linnet-render-py/src/view.py"
+      "crates/linnet-render-py/src/view.js"
+      "crates/linnet-render-py/src/iframe.js"
+    ];
     vakint = [
       "crates/vakint/form_src"
       "crates/vakint/templates"
@@ -442,42 +535,132 @@
   };
 
   workspacePackageExtraSourceRoots.compileTimeTest = {
+    "feynkit-observables" = ["crates/feynkit-observables/tests/fixtures/v3-legacy-distance.json"];
+    spynso3 = [
+      "crates/spynso3/tests/evaluator_horner.py"
+      "crates/spynso3/tests/installed_symbolic_preview.py"
+      "crates/spynso3/tests/installed_tensor_paging.py"
+    ];
+    idenso = [
+      "crates/idenso/benches/data/fk0032-projected.expr"
+      "crates/idenso/benches/data/massive-fermion-ladder.expr"
+      "crates/idenso/tests/fixtures/aa_aa_2l_gl16_integrated_uv_start_after_simplify_metrics.sym"
+      "crates/idenso/tests/fixtures/aa_aa_2l_gl16_odd_trace_term.sym"
+      "crates/idenso/tests/fixtures/d11_contracted_temporal_chain.sym"
+    ];
+    "linnet-py" = [
+      "crates/linnet-py/tests/test_svg_interaction.py"
+      "crates/linnet-py/tests/rendering_metrics.py"
+    ];
+    "linnet-render-py" = [
+      "crates/linnet-render-py/tests/mathml_view_support.py"
+      "crates/linnet-render-py/tests/mathml_view_collections.py"
+    ];
+    linnet = [
+      "crates/linnet/src/half_edge/layout/impred/fixtures"
+      "crates/linnet/tests/generation_reports"
+    ];
+    linnest = [
+      "crates/linnest/layout/native/fixtures"
+      "crates/linnest/src/ec_seed/fixtures"
+    ];
+    "feynkit-amplitude" = ["crates/feynkit-model/tests/fixtures"];
+    "feynkit-tensor" = ["crates/feynkit-model/tests/fixtures"];
+    "feynkit-cff" = ["crates/feynkit-model/tests/fixtures"];
+    "feynkit-graph" = ["crates/feynkit-model/tests/fixtures"];
+    "feynkit-generator" = [
+      "crates/feynkit-model/tests/fixtures"
+      "crates/feynkit-generator/tests/fixtures"
+    ];
+    "feynkit-model" = [
+      "crates/feynkit-model/tests/fixtures"
+      "assets/models/json/sm/sm.json"
+    ];
+    "feynkit-py" = [
+      "crates/feynkit-model/tests/fixtures"
+      "crates/feynkit-py/python/symbolica/community/hepkit/__init__.py"
+      "crates/feynkit-py/tests/fixtures"
+      "crates/feynkit-py/tests/cff_display.py"
+      "crates/feynkit-py/tests/browser_display_fixtures.py"
+      "crates/feynkit-py/tests/installed_energy_notation.py"
+      "crates/feynkit-py/tests/installed_squared_amplitude_display.py"
+      "crates/feynkit-py/tests/installed_wavefunctions.py"
+      "crates/feynkit-py/tests/installed_offline_rendering.py"
+      "crates/feynkit-py/tests/native_forwarding.py"
+      "crates/feynkit-py/tests/request_decorator_contract.py"
+      "crates/feynkit-py/tests/staged_shorthand_contract.py"
+      "crates/spynso3/tests/installed_tensor_network_display.py"
+      "crates/linnet-py/tests/test_community_rendering.py"
+      "crates/linnet-py/tests/rendering_metrics.py"
+      "crates/linnet-py/python/symbolica/community/graph/__init__.py"
+      "crates/linnet-render-py/python/symbolica/community/graph/__init__.py"
+    ];
     "alphal00p-docs-macros" = ["crates/alphal00p-docs-macros/tests/ui"];
-    "alphal00p-docs-python-exporter" = ["crates/linnet-py/linnet_py.pyi" "docs/api/python"];
+    "alphal00p-docs-python-exporter" = ["crates/linnet-py/python/symbolica/community/graph/__init__.pyi" "docs/api/python"];
+    vakint = ["crates/vakint/python/symbolica/community/hepkit/vakint/__init__.py"];
     clinnet = [
       "assets/embedded/drawing/templates/impl/physics-edge-style.typ"
       "assets/embedded/drawing/templates/layout-core.typ"
       "assets/embedded/drawing/templates/physics-edge-style.typ"
       "crates/clinnet/tests/resources"
+      "crates/kurvst/typst/tests/pattern-split.typ"
+      "crates/kurvst/typst/tests/layer-offset.typ"
       "crates/linnest/typst/examples/map-style.typ"
       "tests/resources/graphs/epemttbar.dot"
     ];
     # Unit and integration tests embed these graph fixtures and snapshots with include_str!.
     "gammaloop-api" = [
+      "benchmarks/performance/gg-hhh-topology.toml"
       "tests/resources/graphs"
       "examples/cli/epem_a_ttxh/NNLO/graphs/GL638.dot"
     ];
     gammalooprs = [
+      "benchmarks/performance/gg-hhh-gl15.dot"
+      "benchmarks/performance/gluon-self-energy-gl1.dot"
       "tests/resources/graphs"
+      "tests/resources/algebra"
+      "crates/feynkit-model/tests/fixtures"
+      "crates/gammalooprs/src/graph/parse/finalized_reference.json"
       "crates/gammalooprs/tests/resources/uv_parametric_numerator"
+      "crates/gammalooprs/tests/resources/uv_fixed_basis"
+      "crates/gammalooprs/tests/resources/os_mass_reference.py"
+      "crates/gammalooprs/tests/resources/os_d09_vector_reference.json"
       "examples/cli/aa_aa/3L/graphs/processes/amplitudes/aa_aa/3L/GL256.dot"
       "examples/cli/aa_aa/3L/graphs/processes/amplitudes/aa_aa/3L/GL262.dot"
     ];
     "gammaloop-integration-tests" = [
-      "tests/resources/graphs"
+      "crates/feynkit-model/tests/fixtures"
       "tests/tests/snapshots/test_evaluation_api__gl20_multichannel_local_inspect_events.snap"
+      "tests/resources/graphs/scalar/dod2_bubble.dot"
+      "tests/resources/graphs/gamma_star_ddbar_top_bubble.dot"
+      "tests/resources/graphs/benchmark_epem_a_tth_NNLO_graph.dot"
     ];
   };
 
   workspacePackageExtraSourceRoots.runtimeTest = {
+    spynso3 = ["crates/spynso3/tests/browser_math_font.py" "crates/spynso3/tests/browser_tensor_explorer.py"];
+    "linnet-render-py" = ["crates/linnet-render-py/tests"];
+    "feynkit-py" = ["crates/feynkit-py/tests"];
+    "feynkit-generator" = ["assets/models/json/sm/restrict_default.json"];
+    linnet = [
+      "crates/linnet/tests/resources/nauty"
+      "crates/linnest/examples"
+      "examples/cli"
+      "examples/notebooks/fixtures"
+      "tests/resources/graphs"
+    ];
+
     "alphal00p-docs-builder" = [
       "assets/embedded/drawing/templates"
       "assets/gammalooplogo-dark.svg"
       "assets/gammalooplogo-light.svg"
       "crates/clinnet/CHANGELOG.typ"
+      "crates/feynkit-py/examples/ufo_generation.py"
+      "crates/feynkit-py/python/symbolica/community/hepkit/__init__.py"
       "crates/idenso/CHANGELOG.typ"
       "crates/kurvst/typst/docs"
       "crates/linnest/typst/docs"
+      "crates/linnet-py/examples/graph_showcase.py"
       "crates/linnet-py/examples/layout_stream.py"
       "crates/linnet-py/examples/physics_render_settings.py"
       "crates/linnet-py/examples/rendering_api.py"
@@ -486,9 +669,12 @@
       "crates/spenso-macros/CHANGELOG.typ"
       "crates/spenso/CHANGELOG.typ"
       "crates/spynso3/CHANGELOG.typ"
+      "crates/linnet-render-py/fonts/STIX-Two-OFL.txt"
+      "crates/linnet-render-py/fonts/STIXTwoMath-Regular.woff2"
       "docs"
       "examples/cli/aa_aa/2L/graphs"
       "examples/cli/gg_hhh/3L/3L_graph.dot"
+      "examples/notebooks"
       "flake.nix"
       "scripts/render-docs-svg-assets.sh"
       "tests/resources/graphs"
@@ -501,6 +687,7 @@
       "docs/assets/typst/theme.typ"
     ];
     "gammaloop-api" = [
+      "benchmarks/performance/gg-hhh-gl15.dot"
       "tests/resources/graphs/scalar_box.dot"
       "tests/resources/graphs/scalar_bubble.dot"
     ];
@@ -513,53 +700,67 @@
     ];
     "gammaloop-integration-tests" = [
       "assets/plot_approach_result.py"
+      "benchmarks/performance/gg-hhh-gl15.dot"
       "examples/api"
       "examples/cli"
       "tests/resources"
     ];
   };
 
-  workspacePackageExtraSourceRoots.ownTest = {
-    gammalooprs = [
-      "crates/gammalooprs/src/feyngen/test.rs"
-      "crates/gammalooprs/src/graph/parse/tests.rs"
-      "crates/gammalooprs/src/model/test_polarization_sums.rs"
-      "crates/gammalooprs/src/numerator/spensotests.rs"
-      "crates/gammalooprs/src/numerator/tests.rs"
-      "crates/gammalooprs/src/utils/test_utils.rs"
-      "crates/gammalooprs/src/uv/tests.rs"
-    ];
-    idenso = [
-      "crates/idenso/src/color/test"
-      "crates/idenso/src/dirac/test"
-      "crates/idenso/src/shorthands/schoonschip/test"
-      "crates/idenso/src/tensor/tests"
-      "crates/idenso/src/test_support.rs"
-    ];
-    linnet = [
-      "crates/linnet/src/half_edge/involution/test.rs"
-      "crates/linnet/src/half_edge/nodestore/test.rs"
-      "crates/linnet/src/half_edge/test_graphs.rs"
-      "crates/linnet/src/half_edge/tests.rs"
-      "crates/linnet/src/union_find/test.rs"
-    ];
-    spenso = [
-      "crates/spenso/src/data/tests.rs"
-      "crates/spenso/src/iterators/tests"
-      "crates/spenso/src/network/parsing/test.rs"
-      "crates/spenso/src/network/shadowing_tests.rs"
-      "crates/spenso/src/network/test.rs"
-      "crates/spenso/src/network/tests.rs"
-      "crates/spenso/src/shadowing/tests.rs"
-      "crates/spenso/src/tests.rs"
-    ];
-  };
+  workspacePackageExtraSourceRoots.ownTest =
+    builtins.fromTOML (builtins.readFile ./own-test-sources.toml);
 
-  workspacePackageExtraSourceRootsForSourcePackages = kind: sourcePackages:
-    sortedUnique (lib.concatMap (sourcePackage: workspacePackageExtraSourceRoots.${kind}.${sourcePackage} or []) sourcePackages);
+  workspacePackageExtraSourceRootsForSourcePackages = kind: sourcePackages: let
+    roots = lib.concatMap (sourcePackage: workspacePackageExtraSourceRoots.${kind}.${sourcePackage} or []) sourcePackages;
+    # The packaged SM fixture is a symlink to the workspace model.
+    fixtureTarget = lib.optional (lib.elem "crates/feynkit-model/tests/fixtures" roots) "assets/models/json/sm/sm.json";
+    # The documentation stubs link to the type declarations shipped by the bindings.
+    stubTargets = lib.optionals (lib.elem "docs" roots || lib.elem "docs/api/python" roots) [
+      "crates/linnet-py/python/symbolica/community/graph/__init__.pyi"
+      "crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi"
+    ];
+  in sortedUnique (roots ++ fixtureTarget ++ stubTargets);
 
   workspacePackageExtraFilesetsForSourcePackages = kind: sourcePackages:
-    map (sourceRoot: workspaceRoot + "/${sourceRoot}") (workspacePackageExtraSourceRootsForSourcePackages kind sourcePackages);
+    map (sourceRoot: let
+      path = workspaceRoot + "/${sourceRoot}";
+    in
+      # A pinned compiler-state source may predate a registered test file.
+      if kind == "ownTest" then lib.fileset.maybeMissing path else path)
+    (workspacePackageExtraSourceRootsForSourcePackages kind sourcePackages);
+
+  # Supply the host-owned assets expected by the native renderers. Keep this
+  # runtime closure separate from compiled producers and notebook resource wheels.
+  symbolicaRenderData = let
+    assets = lib.fileset.toSource {
+      root = workspaceRoot;
+      fileset = lib.fileset.unions
+        (workspacePackageExtraFilesetsForSourcePackages "production" ["linnet-render-py"]);
+    };
+  in pkgs.runCommand "gammaloop-render-data" {
+    nativeBuildInputs = [pkgs.python313];
+  } ''
+    python3 - <<'PY'
+    import json, os, shutil
+    from pathlib import Path
+    destination = Path(os.environ["out"])
+    for consumer in ("linnet-render-py",):
+        root = Path("${assets}") / "crates" / consumer
+        for asset in json.loads((root / "data.json").read_text())["assets"]:
+            name, path = Path(asset["name"]), Path(asset["path"])
+            assert not name.is_absolute() and ".." not in name.parts
+            assert not path.is_absolute() and ".." not in path.parts
+            assert asset.get("package") is None
+            source = root / path
+            output = destination / name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            if output.exists():
+                assert output.read_bytes() == source.read_bytes(), name
+            else:
+                shutil.copyfile(source, output)
+    shutil.copyfile(Path("${assets}") / "crates/linnet-render-py/fonts/STIX-Two-OFL.txt", destination / "STIX-Two-OFL.txt")
+    PY
+  '';
 
   workspacePackageExtraSourceRestoreInDummySrcScriptFor = sourcePackages:
     ''
@@ -581,6 +782,7 @@
     testSourcePackages ? [],
     runtimeTestSourcePackages ? [],
     extraFilesets ? [],
+    includeDocumentationExamples ? true,
   }: let
     packageSources = lib.genAttrs (sourcePackages ++ packageSourcePackages ++ testSourcePackages ++ runtimeTestSourcePackages) (sourcePackage: let
       packageRoot = workspaceRoot + "/${workspaceMemberPackageDirs.${sourcePackage}}";
@@ -609,12 +811,15 @@
       root = workspaceRoot;
       fileset = lib.fileset.unions (
         workspaceDependencyManifestFiles
+        ++ [localCargoPatchSources]
         ++ (workspacePackageBuildScriptsForSourcePackages sourcePackages)
         ++ map (package: packageSources.${package}.production) sourcePackages
         ++ lib.concatMap (package: packageSources.${package}.targets) packageSourcePackages
         ++ lib.concatMap (package: packageSources.${package}.tests) testSourcePackages
         ++ map (package: packageSources.${package}.snapshots) runtimeTestSourcePackages
         ++ (workspacePackageExtraFilesetsForSourcePackages "production" sourcePackages)
+        ++ lib.optionals (includeDocumentationExamples && lib.elem "alphal00p-docs-examples" sourcePackages)
+          documentationExampleInputs
         ++ (workspacePackageExtraFilesetsForSourcePackages "compileTimeTest" testSourcePackages)
         ++ (workspacePackageExtraFilesetsForSourcePackages "runtimeTest" runtimeTestSourcePackages)
         ++ (workspacePackageExtraFilesetsForSourcePackages "ownTest" testSourcePackages)
@@ -688,7 +893,12 @@
       ${normalizeWorkspaceHackBuildScriptTimestampInDummySrcScript}
     '';
 
-  workspacePackageSourceRestoreInDummySrcScriptFor = sourcePackages:
+  workspacePackageSourceRestoreInDummySrcScriptFor = sourcePackages: let
+    exampleSource = lib.fileset.toSource {
+      root = workspaceRoot;
+      fileset = lib.fileset.unions documentationExampleInputs;
+    };
+  in
     ''
       ${lib.concatMapStringsSep "\n" (sourcePackage: let
         packageDir = workspaceMemberPackageDirs.${sourcePackage};
@@ -706,6 +916,10 @@
       sourcePackages}
 
       ${workspacePackageExtraSourceRestoreInDummySrcScriptFor sourcePackages}
+      ${lib.optionalString (lib.elem "alphal00p-docs-examples" sourcePackages) ''
+        cp -R --no-preserve=ownership --remove-destination ${exampleSource}/. "$out/"
+        chmod -R u+w "$out"
+      ''}
     '';
 
   workspaceDependencyDummyCargoTargetsScriptFor = package: let
@@ -1150,6 +1364,13 @@
   cranePythonExtraFeatureSets = {
     "gammaloop-api" = ["abi3" "extension-module"];
   };
+  # Python enables optional workspace packages absent from native closures.
+  cranePythonSourcePackageNames =
+    workspaceDependencyClosureFor workspaceDependencyNamesFor "gammaloop-api";
+  cranePythonSrc = workspacePackageSrcForSourcePackages {
+    sourcePackages = cranePythonSourcePackageNames;
+    packageSourcePackages = ["gammaloop-api"];
+  };
   cranePythonFeaturesFor = package:
     sortedUnique (
       # Stub generation needs the native Python API, not the extension's
@@ -1161,7 +1382,7 @@
       ++ (cranePythonExtraFeatureSets.${package} or [])
     );
   cranePythonCargoArgs = let
-    featurePackages = workspaceNormalSourcePackageNamesFor "gammaloop-api";
+    featurePackages = cranePythonSourcePackageNames;
     selectedFeaturePackages =
       lib.filter (
         featurePackage:
@@ -1202,15 +1423,7 @@
     cargoToml = (workspaceRoot + "/crates/clinnet/Cargo.toml");
   };
 
-  # Host Rust target triple, e.g. x86_64-unknown-linux-gnu
-  rustTarget = pkgs.stdenv.hostPlatform.rust.rustcTarget;
-
-  # Env var name Cargo uses to pick the linker for this target
-  cargoLinkerVar = "CARGO_TARGET_${lib.toUpper (lib.replaceStrings ["-"] ["_"] rustTarget)}_LINKER";
-
-  # Force GCC as both C/C++ compiler and Rust linker.
-  nixCc = "${pkgs.gcc}/bin/gcc";
-  nixCxx = "${pkgs.gcc}/bin/g++";
+  inherit (import ./native-linker.nix {inherit pkgs;}) cargoLinkerVar nixCc nixCxx rustFlags;
 
   # Runtime library search path for locally-built binaries and for maturin/auditwheel
   runtimeLibPath = lib.makeLibraryPath [
@@ -1224,8 +1437,11 @@
   nextestPython = pkgs.python313.withPackages (pythonPackages: [
     pythonPackages.numpy
   ]);
+  browserPython = pkgs.python313.withPackages (p: [p.numpy p.playwright p.anywidget p.marimo p.typst]);
   nextestUfoPython = pkgs.python313.withPackages (pythonPackages: let
-    packages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
+    # UFO tests consume released wheels; notebook development pins the separate
+    # combined Community host in the root Python environment.
+    packages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/nix/ufo-runtime/uv.lock"))).package;
     symbolica = lib.findFirst (package: package.name == "symbolica") null packages;
     loader = lib.findFirst (package: package.name == "ufo-model-loader") null packages;
     wheelTag = ci.ufoWheelTags.${system} or (throw "The locked Symbolica ${symbolica.version} Python package has no wheel for ${system}; UFO import tests require ${builtins.concatStringsSep " or " (builtins.attrNames ci.ufoWheelTags)}.");
@@ -1254,6 +1470,44 @@
       dontUsePythonImportsCheck = true;
     };
   in [ufoModelLoader]);
+
+  # The mandatory two-loop mass reference is the sole automatic PySecDec
+  # consumer. Keep its locked, CPU-only runtime out of ordinary test closures.
+  osMassReferencePython = pkgs.python313.withPackages (pythonPackages: let
+    locked = (builtins.fromTOML (builtins.readFile
+      (workspaceRoot + "/nix/os-mass-reference/uv.lock"))).package;
+    wheelPackage = pname: tag: dependencies: let
+      package = lib.findFirst (package: package.name == pname)
+        (throw "Missing ${pname} in the OS mass-reference runtime lock") locked;
+      wheel = lib.findFirst (wheel: lib.hasInfix tag wheel.url)
+        (throw "Missing ${tag} wheel for ${pname}") package.wheels;
+    in pythonPackages.buildPythonPackage {
+      inherit pname dependencies;
+      inherit (package) version;
+      format = "wheel";
+      src = pkgs.fetchurl {inherit (wheel) url hash;};
+      nativeBuildInputs = [pkgs.autoPatchelfHook];
+      buildInputs = [pkgs.stdenv.cc.cc.lib pkgs.zlib];
+      doCheck = false;
+      pythonImportsCheck = [
+        (if pname == "pysecdec" then "pySecDec" else builtins.replaceStrings ["-"] ["_"] pname)
+      ];
+      meta.platforms = ["x86_64-linux"];
+    };
+    mpmath = wheelPackage "mpmath" "-py3-none-any.whl" [];
+    sympy = wheelPackage "sympy" "-py3-none-any.whl" [mpmath];
+    numpy = wheelPackage "numpy" "-cp313-cp313-manylinux_2_27_x86_64." [];
+    nestAsyncio = wheelPackage "nest-asyncio" "-py3-none-any.whl" [];
+    pysecdec = wheelPackage "pysecdec" "-py3-none-manylinux_2_28_x86_64.whl"
+      [numpy sympy nestAsyncio];
+  in [pysecdec]);
+  osMassReferenceLauncher = pkgs.writeShellApplication {
+    name = "gammaloop-os-mass-reference-python";
+    runtimeInputs = [pkgs.gnumake pkgs.gcc];
+    text = ''
+      exec ${osMassReferencePython}/bin/python3 "$@"
+    '';
+  };
 
   # Common arguments can be set here to avoid repeating them later
   commonArgs = {
@@ -1291,20 +1545,21 @@
     CC = nixCc;
     CXX = nixCxx;
     "${cargoLinkerVar}" = nixCc;
-    RUSTFLAGS = "-C linker=${nixCc}";
+    RUSTFLAGS = rustFlags;
 
     LD_LIBRARY_PATH = runtimeLibPath;
     DYLD_LIBRARY_PATH = runtimeLibPath;
   };
 
-  ciCargoProfile = "ci-optim";
+  ciCargoProfile = testCargoProfile;
 
   ciArgs =
     commonArgs
     // {
       buildType = ciCargoProfile;
       CARGO_PROFILE = ciCargoProfile;
-      CARGO_BUILD_INCREMENTAL = "true";
+      # Artifact producers that restore or export a compiler-state seed opt in.
+      CARGO_BUILD_INCREMENTAL = "false";
       postBuild = ''
         # Query caches have their own output in stateful test producers. Other
         # archives share compiled libraries without retaining those large caches.
@@ -1330,17 +1585,29 @@
     fi
   '';
 
-  gammaloop-cli = pkgs.runCommand "gammaloop-api-${apiMeta.version}" {
+  gammaloopCliBuildReferences = [
+    cargoVendorDir
+    cargoArtifacts
+    cranePackageDependencyArtifacts."gammaloop-api"
+    gammaloopApiPackageArtifacts
+  ];
+  gammaloop-cli =
+    if useStaticCargoDyndrv then dyndrvCiCli else craneGammaloopCli;
+  craneGammaloopCli = pkgs.runCommand "gammaloop-api-${apiMeta.version}" {
     # Compressed artifacts hide native binary references until extraction.
     # Declare both the stdenv and forced GCC linker runtimes so Nix retains them.
     buildInputs = lib.unique (ciArgs.buildInputs ++ [pkgs.stdenv.cc.cc.lib pkgs.gcc.cc.lib]);
+    disallowedReferences = gammaloopCliBuildReferences;
+    disallowedRequisites = gammaloopCliBuildReferences;
+    NIX_NO_SELF_RPATH = 1;
     nativeBuildInputs = [
+      pkgs.removeReferencesTo
       pkgs.coreutils
       pkgs.findutils
       pkgs.gnutar
       pkgs.zstd
       craneLib.inheritCargoArtifactsHook
-    ];
+    ] ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.patchelf;
   } ''
     inheritCargoArtifacts ${gammaloopApiPackageArtifacts} target
     target="target/${ciCargoProfile}"
@@ -1363,21 +1630,29 @@
     fi
 
     install -D -m 0755 "$binary" "$out/bin/gammaloop"
-    install -D -m 0644 "$library" "$out/lib/$(basename "$library")"
+    installed_library="$out/lib/$(basename "$library")"
+    install -D -m 0644 "$library" "$installed_library"
+    ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+      patchelf --shrink-rpath "$out/bin/gammaloop" "$installed_library"
+    ''}
+    remove-references-to ${lib.escapeShellArgs (lib.concatMap
+      (path: ["-t" (toString path)]) gammaloopCliBuildReferences)} "$out/bin/gammaloop" "$installed_library"
   '';
   gammaloop-python-lib = craneLib.buildPackage (ciArgs
     // {
       cargoArtifacts = cranePythonBuildArtifacts;
-      CARGO_BUILD_INCREMENTAL = "true";
+      CARGO_BUILD_INCREMENTAL = cranePythonBuildArtifacts.CARGO_BUILD_INCREMENTAL or "false";
       pname = "gammaloop-api-python";
-      src = workspacePackageSrcFor "gammaloop-api";
+      src = cranePythonSrc;
       cargoExtraArgs = cranePythonCargoArgs;
       doCheck = false;
       postPatch = workspaceMissingCargoTargetsScript;
     });
   gammaloop-python-lib-output = lib.getLib gammaloop-python-lib;
   pythonSitePackages = "${pkgs.python313.sitePackages}";
-  gammaloop-python-module = pkgs.runCommand "gammaloop-python-module" {} ''
+  gammaloop-python-module =
+    if useStaticCargoDyndrv then dyndrvCiPythonModule else craneGammaloopPythonModule;
+  craneGammaloopPythonModule = pkgs.runCommand "gammaloop-python-module" {} ''
     mkdir -p "$out/${pythonSitePackages}/gammaloop"
     cp ${(workspaceRoot + "/crates/gammaloop-api/python/gammaloop/__init__.py")} \
       "$out/${pythonSitePackages}/gammaloop/__init__.py"
@@ -1408,6 +1683,8 @@
     cp -R ${linnest-wasm}/templates/crates/linnest/typst/src/. crates/linnest/typst/src/
     cp ${linnest-wasm}/templates/crates/linnest/typst/typst.toml crates/linnest/typst/typst.toml
     cp ${linnest-wasm}/templates/crates/linnest/typst/linnest.wasm crates/linnest/typst/linnest.wasm
+    cp ${linnest-wasm}/templates/crates/linnest/typst/ec-layout.wasm crates/linnest/typst/ec-layout.wasm
+    cp ${linnest-wasm}/templates/crates/linnest/typst/LICENSE* crates/linnest/typst/
     cp -R ${linnest-wasm}/templates/crates/kurvst/typst/src/. crates/kurvst/typst/src/
     cp ${linnest-wasm}/templates/crates/kurvst/typst/typst.toml crates/kurvst/typst/typst.toml
     cp ${linnest-wasm}/templates/crates/kurvst/typst/kurvst.wasm crates/kurvst/typst/kurvst.wasm
@@ -1810,6 +2087,342 @@
       > "$out"
   '';
 
+  dyndrvCiDriver = (pkgs.extend ((import (self.inputs.cargo-dyndrv + "/flake.nix")).outputs {
+    self = {};
+    nixpkgs = {inherit lib;};
+  }).overlays.default).cargo-dyndrv;
+
+  dyndrvCiProfile = lib.removeSuffix "\n" (builtins.readFile (workspaceRoot + "/.config/build-profile"));
+  dyndrvNextestContextName = target: package: "nextest-${target.name}-${package}";
+  dyndrvNextestContexts = lib.listToAttrs (lib.concatMap (target:
+    map (package: let
+      context = nextestPackageContextFor target package;
+      packageTarget = target // {packages = [package];};
+      anchorPackage = testBinaryFeatureAnchorPackageFor context;
+    in lib.nameValuePair (dyndrvNextestContextName target package) {
+      inherit package target anchorPackage context;
+      prepare = pkgs.writeShellScript "prepare-${anchorPackage}-${package}" ''
+        set -euo pipefail
+        export PATH=${lib.makeBinPath [pkgs.coreutils]}
+        ${testBinaryFeatureAnchorSourceScriptFor context ""}
+        ${testBinaryFeatureAnchorDevDependencyScriptFor context package ""}
+      '';
+      spec = {
+        command = "test";
+        args = "--no-run " + nextestCargoArgsFor packageTarget;
+        rootPackage = package;
+      };
+    }) target.packages)
+    checkedNextestPackageGroups);
+  dyndrvNextestAnchorSources = lib.mapAttrs (_: entry:
+    pkgs.runCommand entry.anchorPackage {} ''
+      ${testBinaryFeatureAnchorSourceScriptFor entry.context "$out/"}
+    '')
+    (lib.mapAttrs' (_: entry: lib.nameValuePair entry.anchorPackage entry) dyndrvNextestContexts);
+  dyndrvCiNotebookDir = "examples/notebooks/symbolica-host";
+  dyndrvCiNotebookLock = workspaceRoot + "/${dyndrvCiNotebookDir}/Cargo.lock";
+  dyndrvCiNotebookVendor = cargoVendorDirForLock dyndrvCiNotebookLock;
+  dyndrvDocsRegistry = builtins.fromTOML (builtins.readFile (workspaceRoot + "/docs/products/registry.toml"));
+  dyndrvDocComponentContext = product: component: "rustdoc-${product.id}-${component.package}";
+  dyndrvDocsProducts = lib.listToAttrs (lib.concatMap (product:
+    map (component: lib.nameValuePair (dyndrvDocComponentContext product component) product)
+      (product.rust_components or [])
+  ) dyndrvDocsRegistry.product);
+  dyndrvDocsContexts = lib.listToAttrs (lib.concatMap (product:
+    map (component: lib.nameValuePair (dyndrvDocComponentContext product component) {
+      command = "doc";
+      args = ["--no-deps" "--no-default-features" "-p" component.package]
+        ++ lib.optionals ((component.features or []) != []) ["--features" (lib.concatStringsSep "," component.features)];
+      action = "rustdoc";
+      rootPackage = component.package;
+    }) (product.rust_components or [])
+  ) dyndrvDocsRegistry.product);
+  dyndrvContext = command: rootPackage: args: {inherit command rootPackage args;};
+  dyndrvExporterContext = feature: command: dyndrvContext command "alphal00p-docs-python-exporter"
+    (["-p" "alphal00p-docs-python-exporter" "--features" feature]
+      ++ lib.optional (command == "test") "--no-run");
+  dyndrvCiContexts = {
+    gammaloop = {
+      command = "build";
+      args = cargoPackageCiArgsFor "gammaloop-api" + " --lib --bins";
+      rootPackage = "gammaloop-api";
+    };
+    gammaloop-python-module = {
+      command = "build";
+      args = cranePythonCargoArgs;
+      rootPackage = "gammaloop-api";
+    };
+    notebook-host-wheel = {
+      command = "build";
+      args = ["--lib"];
+      manifest = "${dyndrvCiNotebookDir}/Cargo.toml";
+      vendorConfig = "${dyndrvCiNotebookVendor}/config.toml";
+      rootPackage = "alphal00p-notebook-host";
+    };
+    docs-catalogs = dyndrvContext "build" "alphal00p-docs-catalogs"
+      "-p alphal00p-docs-catalogs --bin alphal00p-docs-catalogs";
+    docs-reference = dyndrvContext "build" "alphal00p-docs-catalogs"
+      "-p alphal00p-docs-catalogs --features gammaloop-reference,vakint-reference --bin alphal00p-docs-gammaloop-reference --bin alphal00p-docs-vakint-reference";
+    docs-builder = dyndrvContext "build" "alphal00p-docs-builder" "-p alphal00p-docs-builder";
+    docs-examples = dyndrvContext "test" "alphal00p-docs-examples" "--no-run -p alphal00p-docs-examples";
+    notebook-clippy = dyndrvContext "check" "feynkit-py" "-p feynkit-py --features oneloop --lib"
+      // {action = "clippy";};
+    workspace-clippy = {
+      command = "check";
+      args = ciArgs.cargoExtraArgs + " --all-targets";
+      action = "clippy";
+    };
+    workspace-doc = {
+      command = "doc";
+      args = ciArgs.cargoExtraArgs + " --no-deps";
+      action = "rustdoc";
+    };
+    workspace-doctest = {
+      command = "test";
+      args = "--doc " + ciArgs.cargoExtraArgs + " --exclude alphal00p-docs-python-exporter";
+      action = "doctest";
+    };
+  } // dyndrvDocsContexts
+    // lib.listToAttrs (map (feature: lib.nameValuePair "docs-python-${feature}" (dyndrvExporterContext feature "build"))
+      ["gammaloop" "linnet" "spenso" "vakint" "feynkit"])
+    // lib.listToAttrs (map (feature: lib.nameValuePair "docs-python-test-${feature}" (dyndrvExporterContext feature "test"))
+      ["gammaloop" "linnet"])
+    // lib.mapAttrs (_: entry: entry.spec // {inherit (entry) prepare;}) dyndrvNextestContexts;
+  dyndrvCiGraphJson = pkgs.runCommand "gammaloop-dyndrv-ci-graph.json" {
+    nativeBuildInputs = [ciToolchain pkgs.python313];
+  } ''
+    cp -R ${cargoGraphGenerationSrc} source
+    chmod -R u+w source
+    cd source
+    install -D -m 0644 ${workspaceRoot + "/${dyndrvCiNotebookDir}/Cargo.toml"} ${dyndrvCiNotebookDir}/Cargo.toml
+    install -D -m 0644 ${dyndrvCiNotebookLock} ${dyndrvCiNotebookDir}/Cargo.lock
+    install -D -m 0644 ${dummyCargoTarget} ${dyndrvCiNotebookDir}/src/lib.rs
+    mkdir -p .cargo-home
+    cp ${cargoVendorDir}/config.toml .cargo-home/config.toml
+    export CARGO_HOME="$PWD/.cargo-home"
+    python3 ${../scripts/export_dyndrv_ci_graph.py} \
+      "${ciToolchain}/bin/cargo" "${lib.getExe dyndrvCiDriver}" "${nextestTargetTriple}" \
+      "${dyndrvCiProfile}" ${pkgs.writeText "dyndrv-ci-contexts.json" (builtins.toJSON dyndrvCiContexts)} "$out"
+  '';
+  useStaticCargoDyndrv = ci.useStaticCargoDyndrv && !buildCompilerState && ciCargoProfile == dyndrvCiProfile;
+  dyndrvCiGraph = builtins.fromJSON (builtins.readFile (workspaceRoot + "/nix/dyndrv-ci-graph.json"));
+  dyndrvRustdocHtmlSettings = product: {
+    css = workspaceRoot + "/docs/assets/rustdoc.css";
+    header = pkgs.writeText "rustdoc-${product.id}-header.html"
+      ''<nav class="alphal00p-rustdoc-bar" aria-label="αLoop documentation"><span>${lib.escapeXML product.title} · Rust API</span></nav>'';
+  };
+  dyndrvRustdocProductKeys = product: lib.concatMap (component:
+    dyndrvCiGraph.roots.${dyndrvDocComponentContext product component}
+  ) product.rust_components;
+  dyndrvCiEnvironment = {
+    inherit (commonArgs) CC CXX LD_LIBRARY_PATH;
+    inherit (ciArgs) NO_SYMBOLICA_OEM_LICENSE PYO3_PYTHON PYTHONPATH;
+  };
+  clippyConfigFiles = dir: lib.filter builtins.pathExists
+    (map (file: workspaceRoot + "/${dir}${file}") ["clippy.toml" ".clippy.toml"]);
+  dyndrvCiDerivations = import ./dyndrv-ci.nix {
+    inherit pkgs craneLib cargoVendorDir rustFlags;
+    driver = dyndrvCiDriver;
+    toolchain = ciToolchain;
+    cargoLocks = [ (workspaceRoot + "/Cargo.lock") dyndrvCiNotebookLock ];
+    fallbackCargoVendorDir = dyndrvCiNotebookVendor;
+    graph = dyndrvCiGraph;
+    rustdocHtmlFor = context: key: if dyndrvDocsProducts ? ${context} then let
+      product = dyndrvDocsProducts.${context};
+      keys = dyndrvRustdocProductKeys product;
+      previous = lib.take (lib.lists.findFirstIndex (candidate: candidate == key) null keys) keys;
+    in dyndrvRustdocHtmlSettings product // {
+      # Reproduce the local crate roots Cargo's sequential Rustdoc invocations see.
+      crates = map (candidate: lib.replaceStrings ["-"] ["_"] dyndrvCiGraph.units.${candidate}.target) previous;
+    } else null;
+    clippyConfigSources = let files = clippyConfigFiles ""; in
+      if files == [] then null else lib.fileset.toSource {
+        root = workspaceRoot;
+        fileset = lib.fileset.unions files;
+      };
+    inherit (commonArgs) nativeBuildInputs buildInputs;
+    environment = dyndrvCiEnvironment;
+    sourceFor = unit: package: let
+      usesGeneratedDrawingAssets = package.name == "gammaloop-api" && builtins.elem "cli" unit.features;
+      source = if dyndrvNextestAnchorSources ? ${package.name}
+        then dyndrvNextestAnchorSources.${package.name}
+        else if builtins.elem package.name workspaceMemberPackages
+        then workspacePackageSrcForSourcePackages {
+          sourcePackages = [package.name];
+          packageSourcePackages = lib.optional (unit.kind == ["bin"] || unit.mode == "check") package.name;
+          testSourcePackages = lib.optional (
+            unit.mode == "test" || (unit.action or "") == "clippy"
+            || lib.elem unit.kind [["test"] ["example"] ["bench"]]
+          ) package.name;
+          # The example generator validates source locations in the compiled catalog.
+          includeDocumentationExamples = unit.mode == "run-custom-build";
+          extraFilesets = lib.optionals ((unit.action or "") == "clippy")
+            (clippyConfigFiles "${package.directory}/");
+        }
+        else lib.fileset.toSource {
+          root = workspaceRoot;
+          fileset =
+            if package.directory == dyndrvCiNotebookDir
+            then lib.fileset.unions [
+              (workspaceRoot + "/${dyndrvCiNotebookDir}/Cargo.toml")
+              (workspaceRoot + "/${dyndrvCiNotebookDir}/src")
+            ]
+            else workspaceRoot + "/${package.directory}";
+        };
+    in if usesGeneratedDrawingAssets && unit.mode == "run-custom-build"
+      then pkgs.runCommand "gammaloop-api-drawing-build-source" {} ''
+        cp -R ${source} source
+        chmod -R u+w source
+        cd source
+        ${drawingTypstBundleAssets}
+        cd ..
+        mv source "$out"
+      ''
+      else source;
+  };
+  dyndrvCiUnits = dyndrvCiDerivations.roots;
+  dyndrvCiSharedUnits = let
+    archiveRoots = target: lib.concatMap
+      (package: dyndrvCiGraph.roots.${dyndrvNextestContextName target package}) target.packages;
+    archiveRootGroups = map archiveRoots (lib.filter (target: builtins.elem target.name ci.dyndrvNextestGroupNames)
+      checkedNextestPackageGroups);
+    # The snapshot fixture runs before Pages. Count their compilation inputs
+    # once, alongside the other independently scheduled jobs.
+    docsContexts = lib.filter (context:
+      lib.hasPrefix "docs-" context || lib.hasPrefix "rustdoc-" context || context == "notebook-clippy"
+    ) (builtins.attrNames dyndrvCiContexts);
+    scheduled = map (context: dyndrvCiGraph.roots.${context}) [
+      "gammaloop"
+      "gammaloop-python-module"
+      "notebook-host-wheel"
+      "workspace-clippy"
+      "workspace-doctest"
+    ] ++ archiveRootGroups ++ [
+      (lib.concatMap (context: dyndrvCiGraph.roots.${context}) docsContexts)
+    ];
+    reachable = roots: map ({key}: key) (builtins.genericClosure {
+      startSet = map (key: {inherit key;}) roots;
+      operator = {key}: map (edge: {key = builtins.elemAt edge 1;})
+        dyndrvCiGraph.units.${key}.dependencies;
+    });
+    uses = lib.groupBy (key: key) (lib.concatMap reachable scheduled);
+    sharedKeys = builtins.attrNames (lib.filterAttrs (_: keys: builtins.length keys > 1) uses);
+    outputs = lib.concatMap (key: let unit = dyndrvCiDerivations.units.${key}; in
+      map (output: lib.nameValuePair "${key}-${output}" unit.${output}) unit.outputs
+    ) sharedKeys;
+    sharedClosure = pkgs.linkFarm "dyndrv-ci-shared-unit-closure"
+      (map ({name, value}: {inherit name; path = value;}) outputs);
+  in pkgs.runCommand "dyndrv-ci-shared-units" {
+    # A fresh barrier per CI revision realizes the same shared compilation
+    # outputs on one worker before all archive and product consumers start.
+    sourceRevision = self.rev or self.dirtyRev or "worktree";
+  } ''
+    ln -s ${sharedClosure} "$out"
+  '';
+  dyndrvCiArtifactFor = roots: artifactKind: let
+    paths = lib.concatMap (root: map (artifact: "${root}/${artifact.name}")
+      (lib.filter (artifact: artifact.kind == artifactKind) root.artifacts)) roots;
+  in assert lib.assertMsg (builtins.length paths == 1) "Expected one ${artifactKind} artifact for the requested CI target";
+    builtins.head paths;
+  dyndrvDocsExecutable = context: target: dyndrvCiArtifactFor
+    (lib.filter (root: root.target == target) dyndrvCiUnits.${context}) "executable";
+  dyndrvStaticDocs = {
+    catalogs = dyndrvDocsExecutable "docs-catalogs" "alphal00p-docs-catalogs";
+    gammaloopReference = dyndrvDocsExecutable "docs-reference" "alphal00p-docs-gammaloop-reference";
+    vakintReference = dyndrvDocsExecutable "docs-reference" "alphal00p-docs-vakint-reference";
+    builder = dyndrvDocsExecutable "docs-builder" "alphal00p-docs-builder";
+    examples = dyndrvCiArtifactFor dyndrvCiUnits.docs-examples "executable";
+    exporter = feature: dyndrvCiArtifactFor dyndrvCiUnits."docs-python-${feature}" "executable";
+    exporterTest = feature: dyndrvCiArtifactFor dyndrvCiUnits."docs-python-test-${feature}" "executable";
+    notebookClippy = builtins.head dyndrvCiUnits.notebook-clippy;
+    notebookStubs = let
+      kernel = lib.findSingle (package: package.name == "symbolica")
+        (throw "the notebook host lock is missing Symbolica")
+        (throw "the notebook host lock selects multiple Symbolica kernels")
+        (builtins.fromTOML (builtins.readFile dyndrvCiNotebookLock)).package;
+      repository = lib.head (lib.splitString "#" (lib.removePrefix "git+" kernel.source));
+      vendorDirectory = builtins.hashString "sha256" repository;
+      stubs = workspaceRoot + "/${dyndrvCiNotebookDir}/python/symbolica";
+    in pkgs.runCommand "dyndrv-notebook-core-stubs-check" {} ''
+      cmp ${stubs + "/core.pyi"} ${dyndrvCiNotebookVendor}/${vendorDirectory}/symbolica-${kernel.version}/symbolica.pyi
+      test -f ${stubs + "/py.typed"} && test ! -s ${stubs + "/py.typed"}
+      mkdir "$out"
+    '';
+    rustdoc = pkgs.runCommand "dyndrv-product-rustdoc" {
+      disallowedReferences = [cargoVendorDir];
+      disallowedRequisites = [cargoVendorDir];
+    } ''
+      mkdir "$out"
+      ${lib.concatMapStringsSep "\n" (product: ''
+        cp -R ${dyndrvRustdocProduct product} "$out/${product.id}"
+      '') (lib.filter (product: (product.rust_components or []) != []) dyndrvDocsRegistry.product)}
+    '';
+  };
+  dyndrvRustdocProduct = product: let
+    components = lib.concatMap (component:
+      dyndrvCiUnits.${dyndrvDocComponentContext product component}
+    ) product.rust_components;
+    html = dyndrvRustdocHtmlSettings product;
+    lastCrate = lib.replaceStrings ["-"] ["_"] (lib.last components).target;
+    # The finalizer writes the indexes and static assets. Use a stub for
+    # the ordinary writer's theme and top-level help and settings pages.
+    sharedFiles = pkgs.runCommand "dyndrv-rustdoc-shared-${product.id}" {} ''
+      touch empty.rs
+      ${ciToolchain}/bin/rustdoc --crate-name ${lib.escapeShellArg lastCrate} \
+        --extend-css ${html.css} --html-before-content ${html.header} --out-dir doc empty.rs
+      install -D -t "$out" doc/{theme.css,help.html,settings.html}
+    '';
+  in pkgs.runCommand "dyndrv-rustdoc-${product.id}" {
+    disallowedReferences = [cargoVendorDir];
+    disallowedRequisites = [cargoVendorDir];
+  } ''
+    export RUSTC_BOOTSTRAP=1
+    mkdir -p "$out"
+    ${lib.concatMapStringsSep "\n" (component: ''
+      cp -R ${component}/doc/. "$out"
+      chmod -R u+w "$out"
+    '') components}
+    ${ciToolchain}/bin/rustdoc -Z unstable-options --merge=finalize \
+      ${lib.concatMapStringsSep " " (component: "--include-parts-dir ${component}/parts") components} \
+      --out-dir "$out"
+
+    cp ${sharedFiles}/* "$out/"
+  '';
+  dyndrvWorkspaceCheck = name: roots: pkgs.runCommand "dyndrv-workspace-${name}" {
+    inherit roots;
+  } ''mkdir -p "$out"'';
+  dyndrvWorkspaceDoctest = mkNativeCiRuntime {
+    pname = "gammaloop-workspace-doctest";
+    src = workspaceTestSrc;
+    nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ciToolchain];
+    environment = {
+      inherit (commonArgs) CC CXX LD_LIBRARY_PATH;
+      inherit (ciArgs) NO_SYMBOLICA_OEM_LICENSE;
+      SYMBOLICA_DATA_DIRECTORY = symbolicaRenderData;
+    };
+    buildPhaseCargoCommand = lib.concatMapStringsSep "
+" toString dyndrvCiUnits.workspace-doctest;
+  };
+  dyndrvCiCli = pkgs.runCommand "dyndrv-ci-gammaloop" {
+    meta.mainProgram = "gammaloop";
+    nativeBuildInputs = [pkgs.patchelf];
+    disallowedReferences = [cargoVendorDir];
+    disallowedRequisites = [cargoVendorDir];
+  } ''
+    install -D -m 0755 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop "executable"} "$out/bin/gammaloop"
+    install -D -m 0644 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop "dynamic-library"} "$out/lib/libgammaloop_api.so"
+    patchelf --shrink-rpath "$out/bin/gammaloop" "$out/lib/libgammaloop_api.so"
+  '';
+  dyndrvCiPythonModule = pkgs.runCommand "dyndrv-ci-gammaloop-python-module" {
+    disallowedReferences = [cargoVendorDir];
+    disallowedRequisites = [cargoVendorDir];
+  } ''
+    install -D -m 0644 ${workspaceRoot + "/crates/gammaloop-api/python/gammaloop/__init__.py"} \
+      "$out/${pythonSitePackages}/gammaloop/__init__.py"
+    install -D -m 0644 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop-python-module "dynamic-library"} \
+      "$out/${pythonSitePackages}/gammaloop/_gammaloop.so"
+  '';
+  dyndrvCiNotebookLibrary = dyndrvCiArtifactFor dyndrvCiUnits.notebook-host-wheel "dynamic-library";
   guppyWorkspaceGraphCheck = assert checkedNextestPackageGroups != []; pkgs.runCommand "gammaloop-guppy-workspace-graph-check" {
     nativeBuildInputs = [
       pkgs.diffutils
@@ -1817,18 +2430,13 @@
   } ''
     diff -u ${(workspaceRoot + "/nix/ci-workspace-graph.json")} ${guppyWorkspaceGraphJson}
     diff -u ${(workspaceRoot + "/nix-ci.nix")} ${nixCiConfiguration}
+    ${lib.optionalString (system == "x86_64-linux") ''
+      diff -u ${(workspaceRoot + "/nix/dyndrv-ci-graph.json")} ${dyndrvCiGraphJson}
+    ''}
     mkdir -p "$out"
   '';
 
-  mergeCargoArtifacts = name: artifacts: let
-    artifactList = lib.unique (lib.filter (artifact: artifact != null) artifacts);
-  in
-    if builtins.length artifactList == 1
-    then builtins.head artifactList
-    else pkgs.runCommand name {
-      nativeBuildInputs = [pkgs.rsync pkgs.zstd pkgs.gnutar craneLib.installCargoArtifactsHook];
-      doCompressAndInstallFullArchive = true;
-    } ''
+  cargoArtifactMergeScript = artifacts: ''
       mkdir -p target
 
       make_target_writable() {
@@ -1853,7 +2461,7 @@
           make_target_writable
         elif [ -d "$artifact" ]; then
           make_target_writable
-          rsync -a --chmod=u+w "$artifact/" target/
+          rsync -a --chmod=u+w --ignore-times "$artifact/" target/
           make_target_writable
         else
           echo "unsupported cargo artifact path: $artifact" >&2
@@ -1861,16 +2469,27 @@
         fi
       }
 
-      ${lib.concatMapStringsSep "\n" (artifact: "unpack_artifact ${artifact}") artifactList}
+      ${lib.concatMapStringsSep "\n" (artifact: "unpack_artifact ${artifact}") artifacts}
 
       # Crane deletes inherited Cargo locks before using an artifact tree.
       # Remove them here while the merged files are still ordinary files.
       find target -name '.cargo*lock' -delete
 
-      # Keep the merged closure compressed without retaining its input archives.
-      # Crane normalizes archive timestamps to epoch 1 for Cargo freshness.
-      compressAndInstallCargoArtifactsDir "$out" target ""
-    '';
+  '';
+
+  mergeCargoArtifacts = inputs: let
+    artifacts = lib.unique (lib.filter (artifact: artifact != null) inputs);
+  in
+    if builtins.length artifacts == 1
+    then {cargoArtifacts = builtins.head artifacts;}
+    else {
+      # Restore ordered inputs directly and normalize timestamps as Crane
+      # would through a standalone merge archive.
+      mergeCargoArtifactsPostPatch = ''
+        ${cargoArtifactMergeScript artifacts}
+        find target -exec touch -h -d @1 {} +
+      '';
+    };
 
   workspacePackageCargoArtifactNames = package: let
     manifest = workspaceManifestFor workspaceMemberPackageDirs.${package};
@@ -1920,13 +2539,16 @@
   # after constructing the derivation to keep Crane's dummy-source behavior
   # and build per-crate dependency archives incrementally from earlier archives.
   buildDepsOnlyWithArtifacts = {
+    mergeCargoArtifactsPostPatch ? null,
     preBuildWorkspaceArtifactStripPackages ? [],
     preservedWorkspaceArtifactPackages ? [],
     keepIncrementalState ? false,
     previousArtifacts ? null,
     ...
   } @ args: let
+    useIncrementalState = keepIncrementalState || previousArtifacts != null;
     cleanedArgs = builtins.removeAttrs args [
+      "mergeCargoArtifactsPostPatch"
       "keepIncrementalState"
       "previousArtifacts"
       "preBuildWorkspaceArtifactStripPackages"
@@ -1941,20 +2563,31 @@
         });
     unseeded = (craneLib.buildDepsOnly (
       cleanedArgs
-      // lib.optionalAttrs keepIncrementalState {
+      // lib.optionalAttrs useIncrementalState {
         CARGO_BUILD_INCREMENTAL = "true";
       }
       // {
         doNotLinkInheritedArtifacts = args.doNotLinkInheritedArtifacts or true;
+        nativeBuildInputs = (args.nativeBuildInputs or [])
+          ++ lib.optionals (mergeCargoArtifactsPostPatch != null) [pkgs.rsync pkgs.zstd pkgs.gnutar];
         doCheck = false;
         checkPhaseCargoCommand = "";
+
+        # Registry dependencies call these patched crates during prebuilds.
+        # Crane must not replace their implementation with workspace placeholders.
+        extraDummyScript = (args.extraDummyScript or "") + lib.concatMapStringsSep "\n" (name: ''
+          rm -rf "$out/vendor/${name}"
+          mkdir -p "$out/vendor"
+          cp -R --no-preserve=ownership ${workspaceDependencySrc}/vendor/${name} "$out/vendor/${name}"
+          chmod -R u+w "$out/vendor/${name}"
+        '') localCargoPatchDirs;
 
         postPatch =
           (args.postPatch or "")
           + ''
 
             ${normalizeWorkspaceHackBuildScriptTimestampScript}
-          '';
+          '' + lib.optionalString (mergeCargoArtifactsPostPatch != null) mergeCargoArtifactsPostPatch;
 
         preBuild =
           (args.preBuild or "")
@@ -1970,7 +2603,7 @@
 
         postBuild =
           postBuildScriptText
-          + lib.optionalString keepIncrementalState ''
+          + lib.optionalString useIncrementalState ''
             # Consumers need compiled dependencies, not their rustc query caches.
             # Keep compiler state in a separate output so the normal Crane delta
             # archive and downstream merges never inherit ancestors' state.
@@ -1988,7 +2621,7 @@
         # workspace artifacts cannot return through an incremental base link.
         # Match Crane's artifact and Nix source timestamps so Cargo does not
         # treat the compacted target as stale: its install hook uses epoch 1.
-        doCompressAndInstallFullArchive = args.stripWorkspaceArtifacts or false;
+        doCompressAndInstallFullArchive = (args.stripWorkspaceArtifacts or false) || mergeCargoArtifactsPostPatch != null;
 
         # Artifact outputs contain archives, not a lib directory. Embedding their
         # own output paths in helper binaries retains obsolete ancestor archives.
@@ -1996,7 +2629,7 @@
       }
     )).overrideAttrs ({
       cargoArtifacts = args.cargoArtifacts or null;
-    } // lib.optionalAttrs keepIncrementalState {
+    } // lib.optionalAttrs useIncrementalState {
       outputs = ["out" "incremental"];
     });
   in
@@ -2077,12 +2710,12 @@
           lib.filter workspacePackageIsProcMacro dependencySourcePackages;
       in
         buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
-          // {
-            cargoArtifacts = mergeCargoArtifacts "gammaloop-crate-${package}-dependency-deps-inputs" (
+          // (mergeCargoArtifacts (
               [cargoArtifacts]
               ++ rootPackageDependencyArtifactsFor package
               ++ map dependencyArtifactFor dependencySourcePackages
-            );
+            ))
+          // {
             pname = "gammaloop-crate-${package}-dependency-deps";
             src = workspacePackageSrcForSourcePackages {
               sourcePackages = dependencySourcePackages;
@@ -2112,11 +2745,11 @@
         preservedWorkspaceArtifactPackages = sourcePackages;
       in
         buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
-          // {
-            cargoArtifacts = mergeCargoArtifacts "gammaloop-crate-${package}-dependency-inputs" (
+          // (mergeCargoArtifacts (
               [cranePackageDependencyModeDependencyArtifacts.${package}]
               ++ map dependencyArtifactFor (lib.filter (sourcePackage: sourcePackage != package) sourcePackages)
-            );
+            ))
+          // {
             pname = "gammaloop-crate-${package}-dependency";
             src = workspacePackageSrcForSourcePackages {
               inherit sourcePackages;
@@ -2274,15 +2907,15 @@
         '';
       in
         buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
-          // {
-            cargoArtifacts = mergeCargoArtifacts "gammaloop-crate-test-dependencies-${context.key}-inputs" (
+          // (mergeCargoArtifacts (
               (if dependencyFrontier == []
                 then [cargoArtifacts workspaceHackBuildArtifacts]
                 else map (dependencyContext: self.${dependencyContext.key}) dependencyFrontier)
               ++ map (package: cranePackageDependencyArtifacts.${package}) nativeDependencyFrontier
-            );
+            ))
+          // {
             pname = "gammaloop-crate-test-dependencies-${context.key}";
-            keepIncrementalState = true;
+            keepIncrementalState = buildCompilerState;
             previousArtifacts =
               if compatibleIncrementalBaseline
               then incrementalBaseline.craneTestDependencyArtifacts.${context.key} or null
@@ -2316,15 +2949,20 @@
           }))
     workspaceTestContexts);
 
-  craneTestBinaryArtifactFor = context: package:
+  craneTestBinaryArtifactFor = context: package: let
+    cargoArtifacts = craneTestDependencyArtifacts.${context.key};
+    inherit (cargoArtifacts) CARGO_BUILD_INCREMENTAL;
+  in
     buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
       // {
         # The library archive already recursively includes the shared dependencies.
-        cargoArtifacts = craneTestDependencyArtifacts.${context.key};
+        inherit cargoArtifacts CARGO_BUILD_INCREMENTAL;
         pname = "gammaloop-crate-test-binaries-${package}-${context.key}";
-        keepIncrementalState = true;
+        keepIncrementalState = buildCompilerState;
         previousArtifacts =
           if compatibleIncrementalBaseline
+            && incrementalBaseline.craneTestDependencyArtifacts ? ${context.key}
+            && CARGO_BUILD_INCREMENTAL == "true"
           then incrementalBaseline.craneTestBinaryArtifactFor context package
           else null;
         dummySrc = workspacePackageSrcForSourcePackages {
@@ -2365,16 +3003,17 @@
       postPatch = workspaceMissingCargoTargetsScript;
     });
 
-  workspaceChecks = lib.mapAttrs (name: command:
-    craneLib.mkCargoDerivation (ciArgs
+  workspaceChecks = craneWorkspaceChecks // lib.optionalAttrs useStaticCargoDyndrv {
+    clippy = dyndrvWorkspaceCheck "clippy" dyndrvCiUnits.workspace-clippy;
+    doc = dyndrvWorkspaceCheck "doc" dyndrvCiUnits.workspace-doc;
+    doctest = dyndrvWorkspaceDoctest;
+  };
+  craneWorkspaceChecks = lib.mapAttrs (name: command:
+    (if name == "doctest" then mkCargoRuntime else craneLib.mkCargoDerivation) (ciArgs
       // {
-        cargoArtifacts =
-          if name == "doctest"
-          then mergeCargoArtifacts "gammaloop-workspace-doctest-inputs" [
-            cargoCheckArtifacts
-            cranePackageDependencyArtifacts."gammaloop-api"
-          ]
-          else cargoCheckArtifacts;
+        # Keep the workspace feature context coherent: native API artifacts can
+        # overwrite unhashed cdylib outputs such as Clarabel's Rust library.
+        cargoArtifacts = cargoCheckArtifacts;
         pname = "gammaloop-workspace-${name}";
         src = workspaceTestSrc;
         postPatch = workspaceMissingCargoTargetsScript;
@@ -2393,7 +3032,7 @@
       }
       // lib.optionalAttrs (name == "doctest") {
         preBuild = licensePreCheck;
-        SYMBOLICA_LICENSE = builtins.getEnv "SYMBOLICA_LICENSE";
+        SYMBOLICA_DATA_DIRECTORY = symbolicaRenderData;
       })) {
     check = "cargoWithProfile check ${ciArgs.cargoExtraArgs} --all-targets";
     clippy = "cargoWithProfile clippy ${ciArgs.cargoExtraArgs} --all-targets --no-deps -- --deny warnings";
@@ -2408,9 +3047,9 @@
     // {
       cargoArtifacts = cranePythonDependencyArtifacts;
       pname = "gammaloop-api-python-build";
-      dummySrc = workspacePackageSrcFor "gammaloop-api";
+      dummySrc = cranePythonSrc;
       buildPhaseCargoCommand = "cargoWithProfile build ${cranePythonCargoArgs}";
-      keepIncrementalState = true;
+      keepIncrementalState = buildCompilerState;
       previousArtifacts =
         if compatibleIncrementalBaseline
         then incrementalBaseline.cranePythonBuildArtifacts
@@ -2462,6 +3101,44 @@
       cargoExtraArgs = "${cargoPackagesArgsFor (lib.subtractLists ["gammaloop-integration-tests"] workspaceMemberPackages) craneCiFeaturesFor} --tests";
     });
 
+  ecLayoutWasm = pkgs.stdenv.mkDerivation {
+    pname = "linnest-ec-layout-wasm";
+    version = "1a40505ac00677a58ab5ce532e1dcc3bd63116e5";
+    src = lib.fileset.toSource {
+      root = workspaceRoot + "/crates/linnest/layout/native";
+      fileset = lib.fileset.fileFilter (file:
+        file.hasExt "cpp" || file.hasExt "hpp"
+        || file.name == "CMakeLists.txt" || file.name == "build.py")
+      (workspaceRoot + "/crates/linnest/layout/native");
+    };
+    ogdfArchive = pkgs.fetchurl {
+      url = "https://codeload.github.com/ogdf/ogdf/tar.gz/1a40505ac00677a58ab5ce532e1dcc3bd63116e5";
+      sha256 = "f777924563d31813103e4b9df55bb081885a8b65b7c6868d13d162f892c72d84";
+    };
+    jsonHeader = pkgs.fetchurl {
+      url = "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp";
+      sha256 = "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63";
+    };
+    nativeBuildInputs = [pkgs.emscripten pkgs.binaryen pkgs.cmake pkgs.python3];
+    strictDeps = true;
+    dontConfigure = true;
+    dontStrip = true;
+    buildPhase = ''
+      runHook preBuild
+      export EM_CACHE="$TMPDIR/emscripten-cache"
+      mkdir -p "$EM_CACHE" layout-build/json-include/nlohmann
+      tar -xzf "$ogdfArchive" -C layout-build
+      cp "$jsonHeader" layout-build/json-include/nlohmann/json.hpp
+      python3 build.py --wasm --output layout-build --jobs "$NIX_BUILD_CORES"
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      install -Dm644 layout-build/ec-layout.wasm "$out/ec-layout.wasm"
+      runHook postInstall
+    '';
+  };
+
   linnestWasmArgs = {
     inherit cargoVendorDir;
     src = linnestWasmSrc;
@@ -2489,13 +3166,16 @@
           "$out/templates/crates/linnest/typst" \
           "$out/templates/crates/kurvst/typst"
         cp "target/${wasmTarget}/release/linnest.wasm" "$out/linnest.wasm"
+        cp ${ecLayoutWasm}/ec-layout.wasm "$out/ec-layout.wasm"
         cp "target/${wasmTarget}/release/kurvst.wasm" "$out/kurvst.wasm"
         cp crates/clinnet/templates/*.typ "$out/templates/"
         cp -R crates/linnest/typst/src "$out/templates/crates/linnest/typst/"
         cp crates/linnest/typst/typst.toml "$out/templates/crates/linnest/typst/typst.toml"
+        cp crates/linnest/typst/LICENSE* "$out/templates/crates/linnest/typst/"
         cp -R crates/kurvst/typst/src "$out/templates/crates/kurvst/typst/"
         cp crates/kurvst/typst/typst.toml "$out/templates/crates/kurvst/typst/typst.toml"
         cp "$out/linnest.wasm" "$out/templates/crates/linnest/typst/linnest.wasm"
+        cp "$out/ec-layout.wasm" "$out/templates/crates/linnest/typst/ec-layout.wasm"
         cp "$out/kurvst.wasm" "$out/templates/crates/kurvst/typst/kurvst.wasm"
       '';
     });
@@ -2508,6 +3188,9 @@
     // lib.optionalAttrs (target.name == "clinnet") {
       # The Typst behaviour tests fail rather than skip without Typst 0.15.
       runtimeTools = [docsTypst];
+    }
+    // lib.optionalAttrs (target.runtimeBrowser or false) {
+      runtimeTools = [browserPython pkgs.chromium];
     })
   ci.groups;
 
@@ -2586,10 +3269,83 @@
     then craneTestBinaryArtifacts.${package}
     else craneTestBinaryArtifactFor context package;
 
-  nextestPackageArchiveFor = target: package: let
+  dyndrvCiArchiveFor = {target, package, roots, prepare}: let
+    isTest = key: dyndrvCiGraph.units.${key}.mode == "test";
+    isBinary = key: let unit = dyndrvCiGraph.units.${key}; in
+      unit.mode == "build" && unit.kind == ["bin"];
+    testRoots = lib.filter isTest roots;
+    directTestDependencies = lib.concatMap (key:
+      map (edge: builtins.elemAt edge 1) dyndrvCiGraph.units.${key}.dependencies) testRoots;
+    binaryUnits = lib.unique (lib.filter isBinary (roots ++ directTestDependencies));
+    records = lib.concatMap (key: let root = dyndrvCiDerivations.units.${key}; in
+      map (artifact: {
+        package = root.packageName;
+        inherit (root) target kind features;
+        test = isTest key;
+        profile = dyndrvCiProfile;
+        binary = "${root}/${artifact.name}";
+      }) (lib.filter (artifact: artifact.kind == "executable") root.artifacts))
+      (testRoots ++ binaryUnits);
+    cargoAdapter = pkgs.writeShellScript "cargo" ''
+      exec ${pkgs.python313}/bin/python3 ${../scripts/archive_dyndrv_ci_tests.py} "$@"
+    '';
+    archiveTarget = target // {packages = [package];};
+    name = "gammaloop-nextest-binaries-${target.name}-${package}-${apiMeta.version}";
+  in pkgs.runCommand name {
+    nativeBuildInputs = [ciToolchain pkgs.cargo-nextest pkgs.python313];
+    # Cargo's --no-run also links examples. Keep these as build inputs only.
+    unstagedRoots = map (key: dyndrvCiDerivations.units.${key})
+      (lib.subtractLists (testRoots ++ binaryUnits) roots);
+  } ''
+    cp -R ${nextestSrcFor archiveTarget} source
+    chmod -R u+w source
+    cd source
+    ${workspaceMissingCargoTargetsScript}
+    ${prepare}
+    mkdir -p "$out" .cargo-home archive-bin
+    cp ${cargoVendorDir}/config.toml .cargo-home/config.toml
+    export CARGO_HOME="$PWD/.cargo-home" CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD/target"
+    export DYNDRV_REAL_CARGO=${ciToolchain}/bin/cargo
+    export DYNDRV_NEXTEST_MESSAGES="$PWD/compiled-artifacts.json"
+    python3 ${../scripts/archive_dyndrv_ci_tests.py} stage ${pkgs.writeText "nextest-artifact-paths.json" (builtins.toJSON records)}
+    ln -s ${cargoAdapter} archive-bin/cargo
+    PATH="$PWD/archive-bin:$PATH" CARGO="$PWD/archive-bin/cargo" cargo-nextest nextest archive \
+      --cargo-profile ${dyndrvCiProfile} -p ${lib.escapeShellArg package} --offline \
+      ${nextestFilterFor archiveTarget} --profile ${nextestProfile} --archive-file "$out/${nextestArchiveNameFor archiveTarget package}"
+  '';
+
+  dyndrvNextestArchiveFor = target: package: let
+    key = dyndrvNextestContextName target package;
+  in dyndrvCiArchiveFor {
+    inherit target package;
+    inherit (dyndrvNextestContexts.${key}) prepare;
+    roots = dyndrvCiGraph.roots.${key};
+  };
+  dyndrvNextestGroups = lib.listToAttrs (map (target:
+    lib.nameValuePair target.name {
+      archives = pkgs.linkFarm "dyndrv-ci-${target.name}-archives" (map (package: {
+        name = nextestArchiveNameFor target package;
+        path = "${dyndrvNextestArchiveFor target package}/${nextestArchiveNameFor target package}";
+      }) target.packages);
+      runner = nextestRunnerFor {inherit target; archiveFor = dyndrvNextestArchiveFor;};
+    })
+    checkedNextestPackageGroups);
+
+  nextestPackageArchiveFor = target: package:
+    if useStaticCargoDyndrv && builtins.elem target.name ci.dyndrvNextestGroupNames
+    then dyndrvNextestArchiveFor target package
+    else craneNextestPackageArchiveFor target package;
+
+  craneNextestPackageArchiveFor = target: package: let
     packageTarget = target // {packages = [package];};
     context = nextestPackageContextFor target package;
     packageCargoArtifacts = nextestPackageTestBinaryArtifactFor target package;
+    archiveDependencyNames = sortedUnique (
+      lib.remove package context.sourcePackages
+      ++ map (directory:
+        (builtins.fromTOML (builtins.readFile (workspaceRoot + "/vendor/${directory}/Cargo.toml"))).package.name)
+        localCargoPatchDirs
+    );
   in
     craneLib.mkCargoDerivation (ciArgs
       // {
@@ -2604,7 +3360,7 @@
         doInstallCargoArtifacts = false;
         nativeBuildInputs =
           (ciArgs.nativeBuildInputs or [])
-          ++ [pkgs.cargo-nextest pkgs.form]
+          ++ [pkgs.cargo-nextest pkgs.form pkgs.gnugrep]
           ++ lib.optionals context.usesPythonModule [nextestPython];
         postPatch = ''
           ${workspaceMissingCargoTargetsScript}
@@ -2622,12 +3378,27 @@
             find target -name '.cargo*lock' -delete
           fi
           cargo nextest --version
+          export CARGO_TERM_COLOR=never
+          set -o pipefail
           cargo nextest archive \
             --cargo-profile ${ciCargoProfile} \
             ${nextestCargoArgsFor packageTarget} \
             ${nextestFilterFor packageTarget} \
             --profile ${nextestProfile} \
-            --archive-file "$out/${nextestArchiveNameFor target package}"
+            --archive-file "$out/${nextestArchiveNameFor target package}" \
+            2>&1 | tee "$TMPDIR/nextest-archive-build.log"
+          # Libraries were already built for this exact feature context. A
+          # dependency rebuild here signals broken inheritance/freshness.
+          ${lib.optionalString (archiveDependencyNames != []) ''
+          if grep -E ${lib.escapeShellArg (
+            "^[[:space:]]*(Compiling|Checking) ("
+            + lib.concatStringsSep "|" (map lib.escapeRegex archiveDependencyNames)
+            + ")[[:space:]]"
+          )} "$TMPDIR/nextest-archive-build.log"; then
+            echo "Nextest archive rebuilt inherited workspace dependencies" >&2
+            exit 1
+          fi
+          ''}
         '';
         checkPhaseCargoCommand = "";
         installPhaseCommand = "";
@@ -2677,17 +3448,24 @@
   # dependency archives restored by other crates and runtime checks.
   # This optional output can prime the local/post-build-hook cache;
   # ordinary NixCI publication does not eagerly restore every seed.
-  ciCompilerState = pkgs.linkFarm "gammaloop-ci-compiler-state" (
-    lib.mapAttrsToList (name: artifact: {
-      inherit name;
-      path = (artifact.incrementalBase or artifact).incremental;
-    }) (lib.filterAttrs (name: artifact:
-      builtins.elem "packages.${system}.${name}" ci.configuration.onlyBuild
-      && (artifact ? incrementalBase || artifact ? incremental))
-      (lib.mapAttrs (_: value: value.artifact or value)
-        (craneTestDependencyOutputs // craneTestBinaryPackageOutputs // nextestContextualTestOutputs
-          // {gammaloop-python-module = cranePythonBuildArtifacts;})))
-  );
+  ciCompilerState =
+    if buildCompilerState
+    then pkgs.linkFarm "gammaloop-ci-compiler-state" (
+      lib.mapAttrsToList (name: artifact: {
+        inherit name;
+        path = artifact.incremental;
+      }) (lib.filterAttrs (name: artifact:
+        builtins.elem "packages.${system}.${name}" ci.configuration.onlyBuild
+        && artifact ? incremental)
+        (lib.mapAttrs (_: value: value.artifact or value)
+          (craneTestDependencyOutputs // craneTestBinaryPackageOutputs // nextestContextualTestOutputs
+            // {gammaloop-python-module = cranePythonBuildArtifacts;})))
+    )
+    else (import ./rust-workspace.nix {
+      inherit self pkgs docsPkgs craneLib wasmCraneLib ciToolchain wasmTarget system
+        nixCiArtifactBarrier workspaceRoot workspaceGraph testCargoProfile;
+      buildCompilerState = true;
+    }).ciCompilerState;
 
   nextestBinarySetForTarget = target: nextestBinarySets."gammaloop-nextest-binaries-${target.name}";
 
@@ -2697,136 +3475,450 @@
     })
     checkedNextestPackageGroups);
 
+  nextestRuntimeInputsFor = target:
+    [
+      # Archived tests invoke both sh and bash, independently of our shebang.
+      pkgs.bash
+      pkgs.coreutils
+      pkgs.findutils
+      pkgs.gnused
+      pkgs.gnugrep
+      ciToolchain
+      pkgs.cargo-nextest
+      pkgs.form
+      pkgs.gcc
+      nextestFailureSummary
+    ]
+    ++ lib.optionals (nextestUsesPythonModule target) [nextestPython]
+    ++ lib.optionals (nextestUsesUfoSupport target) [nextestUfoPython]
+    ++ (target.runtimeTools or []);
+
+  nextestRunnerFor = {
+    target,
+    runtimeTarget ? target,
+    profile ? nextestProfile,
+    partition ? null,
+    noTests ? "pass",
+    listOnly ? false,
+    archiveFor ? nextestPackageArchiveFor,
+  }:
+    pkgs.writeShellApplication {
+      name = "run-nextest-${target.name}";
+      runtimeInputs = nextestRuntimeInputsFor runtimeTarget;
+      text =
+        ''
+          export CC=${lib.escapeShellArg nixCc}
+          export CXX=${lib.escapeShellArg nixCxx}
+          export ${cargoLinkerVar}=${lib.escapeShellArg nixCc}
+          export LD_LIBRARY_PATH=${lib.escapeShellArg runtimeLibPath}
+          export DYLD_LIBRARY_PATH=${lib.escapeShellArg runtimeLibPath}
+          export NEXTEST_SHOW_PROGRESS=counter RUST_BACKTRACE=1 RUST_LIB_BACKTRACE=1
+
+          if [ -z "''${SYMBOLICA_LICENSE:-}" ] && [ -n "''${SYMBOLICA_LICENSE_SIGNED:-}" ]; then
+            export SYMBOLICA_LICENSE="$SYMBOLICA_LICENSE_SIGNED"
+          fi
+          if [ -z "''${SYMBOLICA_LICENSE:-}" ]; then
+            license_file="''${XDG_CONFIG_HOME:-''${HOME:-}/.config}/symbolica/license"
+            if [ -r "$license_file" ]; then
+              SYMBOLICA_LICENSE=$(cat "$license_file")
+              export SYMBOLICA_LICENSE
+            fi
+          fi
+          if ${if listOnly then "false" else "true"} && [ -z "''${SYMBOLICA_LICENSE:-}" ]; then
+            echo "Missing SYMBOLICA_LICENSE environment variable" >&2
+            exit 1
+          fi
+
+          if [ "$#" -lt 1 ]; then
+            echo "Usage: run-nextest-${target.name} REPORT_DIRECTORY [NEXTEST_ARGS...]" >&2
+            exit 2
+          fi
+          report_dir=$(realpath -m "$1")
+          shift
+          mkdir -p "$report_dir"
+          rm -f "$report_dir/no-tests"
+          umask 077
+          runtime_dir=$(mktemp -d "''${TMPDIR:-/tmp}/gammaloop-nextest.XXXXXXXX")
+          trap 'rm -rf "$runtime_dir"' EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          mkdir -p "$runtime_dir/source" "$runtime_dir/home" "$runtime_dir/tmp"
+          cp -R ${nextestRuntimeSrcFor runtimeTarget}/. "$runtime_dir/source/"
+          chmod -R u+w "$runtime_dir/source"
+          cd "$runtime_dir/source"
+          export HOME="$runtime_dir/home" TMPDIR="$runtime_dir/tmp"
+          export TMP="$TMPDIR" TEMP="$TMPDIR" TEMPDIR="$TMPDIR"
+          export XDG_CACHE_HOME="$runtime_dir/cache" XDG_CONFIG_HOME="$runtime_dir/config"
+          export XDG_DATA_HOME="$runtime_dir/data"
+          export CARGO_HOME="$runtime_dir/cargo-home" CARGO_TARGET_DIR="$PWD/target"
+          export CARGO_BUILD_BUILD_DIR="$PWD/target"
+          export GAMMALOOP_WORKSPACE_ROOT="$PWD" NEXTEST_WORKSPACE_ROOT="$PWD"
+          export INSTA_WORKSPACE_ROOT="$PWD"
+          export GL_TEST_LOG_DIR="$PWD/target/test-logs"
+          unset PYTHONPATH PYTHONHOME VIRTUAL_ENV CONDA_PREFIX
+          mkdir -p "$CARGO_HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+          ${lib.optionalString (runtimeTarget.runtimeRenderData or false) ''
+            export SYMBOLICA_DATA_DIRECTORY="''${SYMBOLICA_DATA_DIRECTORY:-${symbolicaRenderData}}"
+          ''}
+
+          # Nextest unions repeated -E arguments. Intersect user selections with
+          # the platform's runtime exclusions instead of accidentally widening them.
+          nextest_args=()
+          user_filter=""
+          target_scope=""
+          selected_profile=${lib.escapeShellArg profile}
+          no_tests=${lib.escapeShellArg noTests}
+          while [ "$#" -gt 0 ]; do
+            case "$1" in
+            --test|--test=*)
+              if [ "$1" = --test ]; then
+                if [ "$#" -lt 2 ]; then echo "Missing value after --test" >&2; exit 2; fi
+                test_binary="$2"; shift 2
+              else
+                test_binary="''${1#*=}"; shift
+              fi
+              target_scope="''${target_scope:+$target_scope | }binary(=$test_binary)"
+              continue
+              ;;
+            --lib)
+              target_scope="''${target_scope:+$target_scope | }kind(lib)"
+              shift; continue
+              ;;
+            -P|--profile|--no-tests)
+                if [ "$#" -lt 2 ]; then
+                  echo "Missing value after $1" >&2
+                  exit 2
+                fi
+              if [ "$1" = --no-tests ]; then no_tests="$2"; else selected_profile="$2"; fi
+                shift 2
+                continue
+                ;;
+              --profile=*) selected_profile="''${1#*=}"; shift; continue ;;
+            -P=*) selected_profile="''${1#-P=}"; shift; continue ;;
+            -P?*) selected_profile="''${1#-P}"; shift; continue ;;
+              --no-tests=*) no_tests="''${1#*=}"; shift; continue ;;
+              -E|--filterset|--filter-expr)
+                if [ "$#" -lt 2 ]; then
+                  echo "Missing filterset after $1" >&2
+                  exit 2
+                fi
+                filter="$2"
+                shift 2
+                ;;
+            -E=*) filter="''${1#-E=}"; shift ;;
+            -E?*) filter="''${1#-E}"; shift ;;
+              --filterset=*|--filter-expr=*) filter="''${1#*=}"; shift ;;
+            -[^-]*E*|-[^-]*P*)
+              echo "Pass -E and -P separately from other short options: $1" >&2
+              exit 2
+              ;;
+              --) nextest_args+=("$@"); break ;;
+              *) nextest_args+=("$1"); shift; continue ;;
+            esac
+            if [ -n "$user_filter" ]; then
+              user_filter="$user_filter | ($filter)"
+            else
+              user_filter="($filter)"
+            fi
+          done
+          case "$no_tests" in
+            pass|warn|fail) ;;
+            *) echo "Unknown no-tests policy: $no_tests" >&2; exit 2 ;;
+          esac
+          runtime_filter=${lib.escapeShellArg (let
+            filter = if (runtimeTarget.runFilter or null) == null then "all()" else runtimeTarget.runFilter;
+          in
+            # The live MathML producer now shares the native selection, with
+            # its Chromium client coordinated by browser-check.py below.
+            if runtimeTarget.runtimeBrowser or false
+            then "(${filter}) or test(=mathml_view_browser_producer)"
+            else filter)}
+          if [ -n "$user_filter" ]; then
+            runtime_filter="($runtime_filter) & ($user_filter)"
+          fi
+          if [ -n "$target_scope" ]; then
+            runtime_filter="($runtime_filter) & ($target_scope)"
+          fi
+          junit_path="target/nextest/$selected_profile/junit.xml"
+          # Workspace-root discovery checks these directories even for test
+          # targets that do not consume any files from them.
+          mkdir -p tests/resources examples/cli
+          ${workspaceMissingCargoTargetsScript}
+        ''
+        + lib.optionalString (runtimeTarget.name == "docs") ''
+          # Tests such as trybuild invoke Cargo again at runtime. Point
+          # those nested invocations at the same vendored dependency
+          # graph used to compile the archived test binaries.
+          cp ${cargoVendorDir}/config.toml "$CARGO_HOME/config.toml"
+          export CARGO_NET_OFFLINE=true
+          # The remapped Nix test source deliberately has no .git directory.
+          # Give generated test pages stable, explicitly non-publishing
+          # provenance rather than making the runner depend on repository
+          # metadata outside its declared source closure.
+          export ALPHAL00P_DOCS_GIT_COMMIT=0000000000000000000000000000000000000000
+          export ALPHAL00P_DOCS_SVG_ROOT=${documentation.docsSvgAssets}
+          export ALPHAL00P_DOCS_GIT_TIMESTAMP=1
+          # Keep tempfile-based containment tests separate from the staged
+          # source root and the runtime's private caches.
+          export TMPDIR="$PWD/target/nix-ci-tmp"
+          export TMP="$TMPDIR" TEMP="$TMPDIR" TEMPDIR="$TMPDIR"
+          mkdir -p "$TMPDIR"
+        ''
+        + lib.optionalString (nextestUsesPythonModule runtimeTarget) ''
+          export PYO3_PYTHON=${nextestPython}/bin/python3
+          export PYTHON=${nextestPython}/bin/python3
+          export PYTHONPATH=${gammaloop-python-module}/${pythonSitePackages}:${nextestPython}/${pythonSitePackages}
+        ''
+        + lib.optionalString (nextestUsesUfoSupport runtimeTarget) ''
+          # Embedded Python uses the shared compile interpreter and imports its
+          # UFO dependencies from this separately packaged runtime environment.
+          export PYTHONPATH=${nextestUfoPython}/${pythonSitePackages}''${PYTHONPATH:+:$PYTHONPATH}
+        ''
+        + lib.optionalString (runtimeTarget.runtimeBrowser or false) ''
+          export PYTHONPATH=${browserPython}/${pythonSitePackages}''${PYTHONPATH:+:$PYTHONPATH}
+          export LINNET_TEST_CHROMIUM=${pkgs.chromium}/bin/chromium
+          export MATHML_CHROMIUM_EXECUTABLE="$LINNET_TEST_CHROMIUM"
+          export MATHML_CHROMIUM_VERSION=${lib.escapeShellArg pkgs.chromium.version}
+          export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 LINNET_MATHML_BROWSER_ENGINES=chromium
+          # Chromium needs fallback fonts for empty MathML probes and static
+          # snapshots while the widget's bundled math font is unavailable.
+          export FONTCONFIG_FILE=${pkgs.makeFontsConf {fontDirectories = [pkgs.dejavu_fonts];}}
+          export SPENSO_MATHML_BROWSER_FIXTURES="$PWD/tensor-browser.json"
+          export CFF_DISPLAY_TEST_OUTPUT="$PWD/cff-browser"
+          export FEYNKIT_BROWSER_FIXTURES="$PWD/feynkit-browser"
+          export LINNET_MATHML_BROWSER_ROOT="$PWD/.local/graph-mathml-labels/browser"
+          ${lib.optionalString (!listOnly && builtins.elem "linnet-render-py" target.packages) ''
+            rm -rf "$report_dir/browser"
+          ''}
+        ''
+        + ''
+          # Respect the sandbox's CPU budget while retaining the CI profile's
+          # 16-process cap on large hosts. Test-internal worker reservations remain
+          # accounted for by nextest's existing threads-required settings.
+          nextest_threads=$(nproc)
+          if (( ''${NIX_BUILD_CORES:-0} > 0 && ''${NIX_BUILD_CORES:-0} < nextest_threads )); then
+            nextest_threads=$NIX_BUILD_CORES
+          fi
+          export NEXTEST_TEST_THREADS="''${NEXTEST_TEST_THREADS:-$((nextest_threads < 16 ? nextest_threads : 16))}"
+          echo "Nextest worker budget: $NEXTEST_TEST_THREADS" >&2
+        ''
+        + ''
+          case "$selected_profile" in
+          ci_slow | ci_validation | manual_validation)
+          # These archive runners replace the separate soft-CT acceptance jobs;
+          # the long and manual validations run cases moved out of that selection.
+          # Preserve their stack allowance and retain failed generated states in
+          # the build tree, while keeping internal Rayon work within this budget.
+          export RUST_MIN_STACK=134217728
+          export RAYON_NUM_THREADS="$NEXTEST_TEST_THREADS"
+          export GAMMALOOP_TESTS_NO_CLEAN_STATE=1
+            ;;
+          esac
+          mkdir -p target/nextest
+          status=${
+            if noTests == "fail"
+            then "4"
+            else "0"
+          }
+          ${lib.concatMapStringsSep "\n" (package: ''
+              rm -f "$junit_path"
+              rm -f "$report_dir/${package}.xml" "$report_dir/${package}.json"
+              package_status=0
+              native_runner=()
+              ${lib.optionalString (!listOnly && (runtimeTarget.runtimeBrowser or false)) ''
+                ${lib.optionalString (package == "linnet-render-py") ''
+                  rm -rf "$report_dir/browser"
+                ''}
+                native_runner=(${browserPython}/bin/python3 ${./browser-check.py}
+                  --package ${lib.escapeShellArg package} --report "$junit_path"
+                  --browser-report "$report_dir/browser" --)
+              ''}
+              "''${native_runner[@]}" cargo nextest ${if listOnly then "list" else "run"} \
+                --archive-file ${archiveFor target package}/${nextestArchiveNameFor target package} \
+                --extract-to . \
+                --extract-overwrite \
+                --workspace-remap . \
+                --profile "$selected_profile" \
+                -E "$runtime_filter" \
+                ${lib.optionalString (!listOnly && (runtimeTarget.runtimeBrowser or false)) "--run-ignored all"} \
+                ${if listOnly then "--message-format json" else ''--no-tests="$no_tests"''} \
+                ${lib.optionalString (partition != null) "--partition ${lib.escapeShellArg partition}"} \
+                "''${nextest_args[@]}" ${lib.optionalString listOnly ''> "$report_dir/${package}.json"''} || package_status=$?
+              ${lib.optionalString (!listOnly) ''
+              nextest-failure-summary "$junit_path" || true
+              if [ -f "$junit_path" ]; then
+                cp "$junit_path" "$report_dir/${package}.xml"
+              fi
+              ''}
+              if [ "$package_status" -ne 4 ] && { [ "$status" -eq 0 ] || [ "$status" -eq 4 ]; }; then
+                status="$package_status"
+              fi
+            '')
+            target.packages}
+          if [ "$status" -eq 4 ]; then
+            touch "$report_dir/no-tests"
+          fi
+          exit "$status"
+        '';
+    };
+
   nextestCheckFor = {
     target,
+    runtimeTarget ? target,
     profile ? nextestProfile,
     partition ? null,
     name ? "gammaloop-nextest-${target.name}",
+    args ? [],
+    noTests ? "pass",
+    listOnly ? false,
   }: let
-    junitPath = "target/nextest/${profile}/junit.xml";
+    runner = nextestRunnerFor {inherit target runtimeTarget profile partition noTests listOnly;};
   in
-    pkgs.runCommand name {
-      nativeBuildInputs = [
-        ciToolchain
-        pkgs.cargo-nextest
-        pkgs.form
-        pkgs.gcc
-        nextestFailureSummary
-      ] ++ lib.optionals (nextestUsesPythonModule target) [nextestPython]
-      ++ lib.optionals (nextestUsesUfoSupport target) [nextestUfoPython]
-      ++ (target.runtimeTools or []);
-      CC = nixCc;
-      CXX = nixCxx;
-      "${cargoLinkerVar}" = nixCc;
-      LD_LIBRARY_PATH = runtimeLibPath;
-      DYLD_LIBRARY_PATH = runtimeLibPath;
-      NEXTEST_SHOW_PROGRESS = "counter";
-      RUST_BACKTRACE = "1";
-      RUST_LIB_BACKTRACE = "1";
-      SYMBOLICA_LICENSE = builtins.getEnv "SYMBOLICA_LICENSE";
-    } (''
-      if [ -z "''${SYMBOLICA_LICENSE:-}" ]; then
-        echo "Missing SYMBOLICA_LICENSE environment variable" >&2
-        exit 1
-      fi
+    pkgs.writeShellApplication {
+      inherit name;
+      text = ''
+        exec ${lib.getExe runner} "$@" ${lib.escapeShellArgs args}
+      '';
+    };
 
-      mkdir -p /build/source
-      cp -R ${nextestRuntimeSrcFor target}/. /build/source/
-      chmod -R u+w /build/source
-      cd /build/source
-      # Workspace-root discovery checks these directories even for test
-      # targets that do not consume any files from them.
-      mkdir -p tests/resources examples/cli
-      ${workspaceMissingCargoTargetsScript}
-    '' + lib.optionalString (target.name == "docs") ''
-      # Tests such as trybuild invoke Cargo again at runtime. Point
-      # those nested invocations at the same vendored dependency
-      # graph used to compile the archived test binaries.
-      export CARGO_HOME="$PWD/.cargo-home"
-      mkdir -p "$CARGO_HOME"
-      cp ${cargoVendorDir}/config.toml "$CARGO_HOME/config.toml"
-      export CARGO_NET_OFFLINE=true
-      # The remapped Nix test source deliberately has no .git directory.
-      # Give generated test pages stable, explicitly non-publishing
-      # provenance rather than making the runner depend on repository
-      # metadata outside its declared source closure.
-      export ALPHAL00P_DOCS_GIT_COMMIT=0000000000000000000000000000000000000000
-      export ALPHAL00P_DOCS_GIT_TIMESTAMP=1
-      # Nix's TMPDIR is normally /build, which also contains the copied
-      # workspace. Isolate tempfile-based containment tests so /build is
-      # not mistaken for a general persistent-cache namespace.
-      export TMPDIR="$PWD/target/nix-ci-tmp"
-      mkdir -p "$TMPDIR"
-    '' + lib.optionalString (nextestUsesPythonModule target) ''
-      export PYO3_PYTHON=${nextestPython}/bin/python3
-      export PYTHON=${nextestPython}/bin/python3
-      export PYTHONPATH=${gammaloop-python-module}/${pythonSitePackages}:${nextestPython}/${pythonSitePackages}
-    '' + lib.optionalString (nextestUsesUfoSupport target) ''
-      # Embedded Python uses the shared compile interpreter and imports its
-      # UFO dependencies from this separately packaged runtime environment.
-      export PYTHONPATH=${nextestUfoPython}/${pythonSitePackages}''${PYTHONPATH:+:$PYTHONPATH}
-    '' + ''
-      # Nextest runs with the workspace root as cwd, while some insta
-      # snapshots are stored under each crate src. Mirror those snapshot
-      # directories into the workspace-level src tree in the disposable
-      # Nix build directory so insta can find them.
-      if [ -d crates ]; then
-        while IFS= read -r snapshots; do
-          rel="''${snapshots#crates/*/src/}"
-          mkdir -p "src/$rel"
-          cp -R "$snapshots/." "src/$rel/"
-        done < <(find crates -type d -name snapshots | sort)
-      fi
+  nextestSelectionCheck =
+    {
+      packages,
+      name,
+      args ? [ ],
+      listOnly ? false,
+      features ? [ ],
+    }:
+    let
+      targets = lib.filter (
+        target: lib.intersectLists packages target.packages != [ ]
+      ) checkedNextestPackageGroups;
+      available = lib.genAttrs packages (
+        package:
+        let
+          contexts = map (target: (nextestPackageContextFor target package).features.${package}) (
+            lib.filter (target: builtins.elem package target.packages) targets
+          );
+        in
+        lib.foldl' lib.intersectLists (builtins.head contexts) contexts
+      );
+      featureSupported =
+        feature:
+        let
+          parts = lib.splitString "/" feature;
+          owner = builtins.head parts;
+          local = lib.concatStringsSep "/" (builtins.tail parts);
+          choices = builtins.attrValues available;
+        in
+        if local != "" then
+          (builtins.hasAttr owner available && builtins.elem local available.${owner})
+          || lib.any (values: builtins.elem feature values) choices
+        else
+          lib.all (values: builtins.elem feature values) choices;
+    in
+    assert lib.assertMsg (
+      builtins.isList features && builtins.all builtins.isString features
+    ) "GAMMALOOP_NIX_TEST_FEATURES must be a JSON list of strings";
+    assert lib.asserts.assertMsg
+      (packages != [ ] && lib.subtractLists nextestCoveredWorkspacePackages packages == [ ])
+      "Unknown test selection. Available crates: ${lib.concatStringsSep ", " nextestCoveredWorkspacePackages}";
+    assert lib.assertMsg (lib.all featureSupported (
+      lib.concatMap (lib.splitString ",") features
+    )) "Requested feature is outside the selected CI test configuration";
+    pkgs.writeShellApplication {
+      name = "nix-test-${name}";
+      runtimeInputs = [ pkgs.coreutils ] ++ lib.optional listOnly pkgs.jq;
+      text = ''
+        if [ "$#" -lt 1 ]; then
+          echo "Usage: nix-test-${name} REPORT_DIRECTORY [NEXTEST_ARGS...]" >&2
+          exit 2
+        fi
+        report_dir=$(realpath -m "$1")
+        shift
+        mkdir -p "$report_dir"
+        status=4
+        ${lib.concatMapStringsSep "\n" (
+          target:
+          let
+            check = nextestCheckFor {
+              inherit args listOnly;
+              target = target // {
+                packages = lib.intersectLists packages target.packages;
+              };
+              # Tests can launch sibling workspace tools at runtime. Keep the
+              # CI group's source context while selecting only this archive.
+              runtimeTarget = target;
+              noTests = "fail";
+            };
+          in
+          ''
+            context_status=0
+            ${lib.getExe check} "$report_dir/${target.name}" "$@" || context_status=$?
+            if [ "$context_status" -ne 4 ] && { [ "$status" -eq 0 ] || [ "$status" -eq 4 ]; }; then
+              status="$context_status"
+            fi
+          ''
+        ) targets}
+        ${lib.optionalString listOnly ''
+          reports=()
+          ${lib.concatMapStringsSep "\n" (
+            target:
+            lib.concatMapStringsSep "\n" (package: ''
+              if [ -s "$report_dir/${target.name}/${package}.json" ]; then
+                reports+=("$report_dir/${target.name}/${package}.json")
+              fi
+            '') (lib.intersectLists packages target.packages)
+          ) targets}
+          if [ "$status" -eq 0 ]; then
+            jq -n 'reduce inputs as $report ({};
+              (input_filename | split("/") | .[-2:]) as $path |
+              setpath([$path[0], ($path[1] | rtrimstr(".json"))]; $report))' "''${reports[@]}"
+          fi
+        ''}
+        if [ "$status" -eq 4 ]; then
+          echo ${lib.escapeShellArg "No tests selected in crate ${name}"} >&2
+        fi
+        exit "$status"
+      '';
+    };
 
-      # Respect the sandbox's CPU budget while retaining the CI profile's
-      # 16-process cap on large hosts. Test-internal worker reservations remain
-      # accounted for by nextest's existing threads-required settings.
-      nextest_threads=$(nproc)
-      if (( NIX_BUILD_CORES > 0 && NIX_BUILD_CORES < nextest_threads )); then
-        nextest_threads=$NIX_BUILD_CORES
-      fi
-      export NEXTEST_TEST_THREADS=$((nextest_threads < 16 ? nextest_threads : 16))
-      echo "Nextest worker budget: $NEXTEST_TEST_THREADS"
-    '' + lib.optionalString (profile == "ci_slow") ''
-      # These archive runners replace the separate soft-CT acceptance jobs.
-      # Preserve their stack allowance and retain failed generated states in
-      # the build tree, while keeping internal Rayon work within this budget.
-      export RUST_MIN_STACK=134217728
-      export RAYON_NUM_THREADS="$NEXTEST_TEST_THREADS"
-      export GAMMALOOP_TESTS_NO_CLEAN_STATE=1
-    '' + ''
-      mkdir -p target/nextest "$out"
-      set +e
-      status=0
-      ${lib.concatMapStringsSep "\n" (package: ''
-          rm -f ${lib.escapeShellArg junitPath}
-          cargo nextest run \
-            --archive-file ${nextestBinarySetForTarget target}/${nextestArchiveNameFor target package} \
-            --extract-to . \
-            --extract-overwrite \
-            --workspace-remap . \
-            --profile ${lib.escapeShellArg profile} \
-            ${lib.optionalString ((target.runFilter or null) != null) "-E ${lib.escapeShellArg target.runFilter}"} \
-            --no-fail-fast --final-status-level fail --no-tests=pass \
-            ${lib.optionalString (partition != null) "--partition ${lib.escapeShellArg partition}"}
-          package_status=$?
-          nextest-failure-summary ${lib.escapeShellArg junitPath} || true
-          if [ -f ${lib.escapeShellArg junitPath} ]; then
-            cp ${lib.escapeShellArg junitPath} "$out/${package}.xml"
-          fi
-          if [ "$package_status" -ne 0 ] && [ "$status" -eq 0 ]; then
-            status="$package_status"
-          fi
-        '')
-        target.packages}
-      exit "$status"
-    '');
+  nextestCrateChecks = lib.listToAttrs (map (package: {
+      name = "test-${package}";
+      value = nextestSelectionCheck {
+        name = package;
+        packages = [package];
+      };
+    })
+    nextestCoveredWorkspacePackages) // {
+      test-selected = nextestSelectionCheck {
+        name = "selected";
+        features = let value = builtins.getEnv "GAMMALOOP_NIX_TEST_FEATURES";
+        in if value == "" then [] else builtins.fromJSON value;
+        listOnly = builtins.getEnv "GAMMALOOP_NIX_TEST_LIST" == "1";
+        packages = let value = builtins.getEnv "GAMMALOOP_NIX_TEST_PACKAGES";
+        in if value == "" then nextestCoveredWorkspacePackages else builtins.fromJSON value;
+      };
+    };
 
   nextestRunChecks = lib.listToAttrs (map (target: {
       name = "gammaloop-nextest-${target.name}";
       value = nextestCheckFor {inherit target;};
     })
     checkedNextestPackageGroups);
+
+  integrationPartitionChecks = lib.listToAttrs (map (index: let
+    name = "gammaloop-nextest-integration-${toString index}";
+  in {
+    inherit name;
+    value = nextestCheckFor {
+      inherit name;
+      target =
+        lib.findFirst (target: target.name == "integration")
+        (throw "integration test partitions require the integration group")
+        checkedNextestPackageGroups;
+      partition = "hash:${toString index}/${toString (builtins.length ci.integrationPartitions)}";
+    };
+  }) ci.integrationPartitions);
 
   nextestChecks =
     {
@@ -2835,70 +3927,59 @@
     // nextestBinarySets
     // nextestRunChecks;
 
-  nextestAggregate = pkgs.runCommand "gammaloop-nextest" {} ''
-    ${lib.concatMapStringsSep "\n" (check: "test -d ${check}") (builtins.attrValues nextestRunChecks)}
-    mkdir -p "$out"
-  '';
+  nextestAggregate = pkgs.writeShellApplication {
+    name = "gammaloop-nextest";
+    runtimeInputs = [pkgs.coreutils];
+    text = ''
+      report_dir=$(realpath -m "$1")
+      shift
+      mkdir -p "$report_dir"
+      status=0
+      ${lib.concatMapStringsSep "\n" (target: ''
+        context_status=0
+        ${lib.getExe nextestRunChecks."gammaloop-nextest-${target.name}"} "$report_dir/${target.name}" "$@" || context_status=$?
+        if [ "$context_status" -ne 0 ]; then status="$context_status"; fi
+      '') checkedNextestPackageGroups}
+      exit "$status"
+    '';
+  };
 
-  impureCheckRunnerTargets =
-    [
-      {
-        runnerAttr = "nix-ci-check-alphal00p-docs";
-        checkAttr = "alphal00p-docs";
-        inputs = [documentation.alphal00pDocsCargoArtifacts];
-      }
-      {
-        runnerAttr = "nix-ci-check-gammaloop-doctest";
-        checkAttr = "gammaloop-doctest";
-        inputs = [cargoCheckArtifacts cranePackageDependencyArtifacts."gammaloop-api"];
-      }
-      {
-        runnerAttr = "nix-ci-check-gammaloop-nextest";
-        checkAttr = "gammaloop-nextest";
-        inputs = builtins.attrValues nextestBinarySets ++ [gammaloop-python-module]
-          ++ lib.optional (builtins.any nextestUsesUfoSupport checkedNextestPackageGroups) nextestUfoPython;
-      }
-    ]
-    ++ map (target: {
-      runnerAttr = "nix-ci-check-gammaloop-nextest-${target.name}";
-      checkAttr = "gammaloop-nextest-${target.name}";
-      inputs =
-        [(nextestBinarySetForTarget target)]
-        ++ lib.optional (nextestUsesPythonModule target) gammaloop-python-module
-        ++ lib.optional (nextestUsesUfoSupport target) nextestUfoPython;
-    })
-    checkedNextestPackageGroups;
-
-  impureCheckRunnerPackages = lib.listToAttrs (map (target: {
-      name = target.runnerAttr;
-      value = pkgs.writeShellApplication {
-        name = target.runnerAttr;
-        # CI publishes the pure test inputs separately, including when this
-        # runner is cached. Let the check fetch them only on a result cache miss.
-        # Version the launcher with those inputs: NixCI can start a cached
-        # launcher before its manually ordered producers. Retain only a digest
-        # so a cached test result does not require downloading their closures.
-        runtimeInputs = [pkgs.nix];
-        text = ''
-          # CI input identity: ${builtins.hashString "sha256" (builtins.unsafeDiscardStringContext (
-            builtins.toJSON (map (input: input.drvPath) target.inputs)
-          ))}
-          set -euo pipefail
-          if [[ -n "''${SYMBOLICA_LICENSE_SIGNED:-}" ]]; then
-            export SYMBOLICA_LICENSE="$SYMBOLICA_LICENSE_SIGNED"
-          fi
-          exec nix \
-            --extra-experimental-features nix-command \
-            --extra-experimental-features flakes \
-            build \
-            --no-link \
-            --print-build-logs \
-            --impure \
-            .#checks.${system}.${target.checkAttr}
-        '';
-      };
-    })
-    impureCheckRunnerTargets);
+  licensedRunChecks =
+    nextestRunChecks
+    // integrationPartitionChecks
+    // {
+      alphal00p-docs = documentation.alphal00pDocsCheck;
+      gammaloop-doctest = workspaceChecks.doctest;
+      gammaloop-nextest = nextestAggregate;
+    };
+  licensedCheckNames = builtins.attrNames licensedRunChecks;
+  runtimeCheckRunnerFor = name: check: pkgs.writeShellApplication {
+    name = "nix-ci-check-${name}";
+    runtimeInputs = [pkgs.coreutils];
+    text = ''
+      if [ -z "''${SYMBOLICA_LICENSE:-}" ] && [ -n "''${SYMBOLICA_LICENSE_SIGNED:-}" ]; then
+        export SYMBOLICA_LICENSE="$SYMBOLICA_LICENSE_SIGNED"
+      fi
+      if [ -z "''${SYMBOLICA_LICENSE:-}" ]; then
+        license_file="''${XDG_CONFIG_HOME:-''${HOME:-}/.config}/symbolica/license"
+        if [ -r "$license_file" ]; then
+          SYMBOLICA_LICENSE=$(cat "$license_file")
+          export SYMBOLICA_LICENSE
+        fi
+      fi
+      if [ "$#" -gt 0 ]; then
+        report_dir="$1"
+        shift
+      else
+        report_dir="$PWD/target/nix-tests/${name}-$(date +%s)-$$"
+      fi
+      echo "Runtime reports: $report_dir"
+      exec ${lib.getExe check} "$report_dir" "$@"
+    '';
+  };
+  licensedCheckRunners = lib.mapAttrs runtimeCheckRunnerFor licensedRunChecks;
+  impureCheckRunnerPackages = lib.mapAttrs' (name: runner:
+    lib.nameValuePair "nix-ci-check-${name}" runner) licensedCheckRunners;
 
   nixCiPassed = pkgs.writeShellApplication {
     name = "nix-ci-passed";
@@ -2917,10 +3998,7 @@
       gammaloop-clippy = workspaceChecks.clippy;
 
       gammaloop-doc = workspaceChecks.doc;
-      alphal00p-docs = documentation.alphal00pDocsCheck;
       alphal00p-docs-watch = documentation.watchCheck;
-
-      gammaloop-doctest = workspaceChecks.doctest;
 
       gammaloop-fmt = craneLib.cargoFmt {
         src = workspaceFmtSrc;
@@ -2934,12 +4012,16 @@
         nativeBuildInputs = [pkgs.wasm-tools];
       } ''
         test -s ${linnest-wasm}/linnest.wasm
+        test -s ${linnest-wasm}/ec-layout.wasm
         test -s ${linnest-wasm}/kurvst.wasm
         test -s ${linnest-wasm}/templates/crates/linnest/typst/linnest.wasm
+        test -s ${linnest-wasm}/templates/crates/linnest/typst/ec-layout.wasm
         test -s ${linnest-wasm}/templates/crates/kurvst/typst/kurvst.wasm
         cmp ${linnest-wasm}/linnest.wasm ${linnest-wasm}/templates/crates/linnest/typst/linnest.wasm
+        cmp ${linnest-wasm}/ec-layout.wasm ${linnest-wasm}/templates/crates/linnest/typst/ec-layout.wasm
         cmp ${linnest-wasm}/kurvst.wasm ${linnest-wasm}/templates/crates/kurvst/typst/kurvst.wasm
         wasm-tools validate ${linnest-wasm}/linnest.wasm
+        wasm-tools validate ${linnest-wasm}/ec-layout.wasm
         wasm-tools validate ${linnest-wasm}/kurvst.wasm
         test -s ${linnest-wasm}/templates/layout.typ
         test -s ${linnest-wasm}/templates/crates/linnest/typst/src/lib.typ
@@ -2949,9 +4031,7 @@
       '';
     }
     // nextestChecks
-    // {
-      gammaloop-nextest = nextestAggregate;
-    };
+    // licensedCheckRunners;
 
   # Hestia builds the binary producers before evaluating this consumer
   # matrix. Omit those producers and the aggregate nextest check so each
@@ -2962,24 +4042,29 @@
       "gammaloop-nextest-binaries"
     ]
     ++ map (target: "gammaloop-nextest-binaries-${target.name}") checkedNextestPackageGroups
+    ++ builtins.attrNames integrationPartitionChecks
+    # The static Clippy job checks the same workspace and targets.
+    ++ lib.optional useStaticCargoDyndrv "gammaloop-check"
   );
   # Main includes unmeasured slow tests in every package. Integration's fast
-  # check and four long-test partitions cover the same full selection while
-  # reusing its archives. Keep these results outside NixCI's fast scheduling.
+  # check and four long-test partitions cover the same full selection, apart
+  # from the long validation cases below and the manual_validation profile,
+  # while reusing its archives. Keep these results outside NixCI's fast
+  # scheduling.
   mainTestChecks =
     hestiaChecks
     // lib.listToAttrs (map (target: {
       name = "gammaloop-nextest-${target.name}";
-      value = nextestCheckFor {
+      value = runtimeCheckRunnerFor "gammaloop-nextest-${target.name}" (nextestCheckFor {
         inherit target;
         profile = "ci_full";
-      };
+      });
     }) (lib.filter (target: target.name != "integration") checkedNextestPackageGroups))
     // lib.listToAttrs (map (index: let
       name = "gammaloop-nextest-long-${toString index}";
     in {
       inherit name;
-      value = nextestCheckFor {
+      value = runtimeCheckRunnerFor name (nextestCheckFor {
         inherit name;
         target =
           lib.findFirst (target: target.name == "integration")
@@ -2987,25 +4072,78 @@
           checkedNextestPackageGroups;
         profile = "ci_slow";
         partition = "hash:${toString index}/4";
-      };
-    }) [1 2 3 4]);
+      });
+    }) [1 2 3 4])
+    // lib.optionalAttrs (system == "x86_64-linux") {
+      gammaloop-nextest-os-mass-reference = runtimeCheckRunnerFor "gammaloop-nextest-os-mass-reference" (nextestCheckFor {
+        name = "gammaloop-nextest-os-mass-reference";
+        target = (lib.findFirst (target: target.name == "core")
+          (throw "OS mass reference requires the core archive")
+          checkedNextestPackageGroups) // {
+          packages = ["gammalooprs"];
+          runtimeUfoLoader = false;
+          runtimeTools = [osMassReferenceLauncher];
+          runFilter = "test(=uv::approx::integrated::native_mass_tests::native_two_loop_qcd_bare_mass_matches_primary_reference)";
+        };
+        profile = "ci_os_mass_reference";
+        noTests = "fail";
+      });
+    };
+  # Cases that exceed or nearly exhaust a long partition's deadline reuse the
+  # integration archive in the scheduled long validation, one runner per case so
+  # each job keeps its own budget. Keep these in step with ci_validation.
+  validationTestChecks = lib.mapAttrs' (case: filter: let
+    name = "gammaloop-nextest-validation-${case}";
+  in
+    lib.nameValuePair name (runtimeCheckRunnerFor name (nextestCheckFor {
+      inherit name;
+      target =
+        lib.findFirst (target: target.name == "integration")
+        (throw "the long validation requires the integration group")
+        checkedNextestPackageGroups;
+      profile = "ci_validation";
+      args = ["-E" filter];
+      noTests = "fail";
+    }))) {
+    gl262 = "binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)";
+    photonic-amplitudes = "binary(=test_runs) and test(=photonic::slow::photonic_amplitudes)";
+  };
 in {
-  inherit (documentation) docsTypst docsFontPath linnetPython alphal00pDocsCargoArtifacts
-    alphal00pDocsPages alphal00pDocsSnapshotFixture;
+  inherit (documentation) docsSvgAssets docsTypstExamples docsTypst docsFontPath linnetPython alphal00pDocsCargoArtifacts
+    alphal00pDocsPages alphal00pDocsSnapshotFixture alphal00pDocsNotebooks alphal00pDocsCells alphal00pDocsCellsTest alphal00pDocsNotebookProfile alphal00pDocsPublication notebookUfoWheel alphal00pDocsNativeNotebooks notebookPerformancePython;
   inherit
+    ciCargoProfile
     workspaceDependencySrc
+    workspaceMemberPackageDirs
+    workspaceDependencyClosureFor
+    workspaceDependencyNamesFor
+    workspaceTestSourcePackageNamesFor
+    workspacePackageSrcForSourcePackages
+    workspaceMissingCargoTargetsScript
+    buildDepsOnlyWithArtifacts
+    craneCiFeaturesFor
     craneTestDependencyArtifacts
     craneTestBinaryArtifactFor
     cranePythonBuildArtifacts
     allChecks
+    licensedCheckNames
     hestiaChecks
     mainTestChecks
+    validationTestChecks
     gammaloop-cli
     clinnet-cli
     gammaloop-python-module
     nextestUfoPython
+    osMassReferenceLauncher
+    symbolicaRenderData
     nixCiConfiguration
     guppyWorkspaceGraphJson
+    dyndrvCiGraphJson
+    dyndrvCiSharedUnits
+    dyndrvNextestGroups
+    dyndrvCiCli
+    dyndrvCiPythonModule
+    dyndrvCiNotebookLibrary
     linnest-wasm
     linnestWasmCargoArtifacts
     cargoArtifacts
@@ -3019,8 +4157,10 @@ in {
     craneTestDependencyOutputs
     craneTestBinaryPackageOutputs
     nextestContextualTestOutputs
+    nextestCrateChecks
     impureCheckRunnerPackages
     commonArgs
+    ciArgs
     workspaceTestSrc
     nixCc
     nixCxx

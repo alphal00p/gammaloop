@@ -6,6 +6,9 @@
 #import "content/tutorial.typ": tutorial
 #import "content/algebra.typ": algebra
 #import "content/form-symbolica-color-and-dirac.typ": form-color-dirac-content
+#import "content/showcase.typ": showcase
+#import "content/gamma-simplification.typ": gamma-simplification-content
+#import "content/example-gamma5-slices.typ": gamma5-slices
 #import "content/api.typ": api
 #import "content/changelog.typ": changelog
 #import "content/idenso-releases.typ": idenso-releases
@@ -23,6 +26,9 @@
     #tutorial
     #algebra
     #form-color-dirac-content("manual")
+    #showcase
+    #gamma-simplification-content(qualification-label: <manual-resumable-observation-public>)
+    #gamma5-slices
     #api
     #changelog
     #idenso-releases

@@ -1,13 +1,12 @@
+use feynkit_graph::DOD;
 use std::{cell::RefCell, collections::BTreeSet, ops::Deref};
 
 use ahash::{AHashMap, AHashSet};
 use color_eyre::Result;
 use eyre::{WrapErr, eyre};
-use idenso::color::{ColorSimplifier, ColorSimplifySettings};
-use idenso::shorthands::schoonschip::Schoonschip;
 use linnet::half_edge::{
     HedgeGraph, PowersetIterator,
-    involution::{Flow, Hedge, HedgePair},
+    involution::{Flow, Hedge},
     subgraph::{
         Cycle, InternalSubGraph, ModifySubSet, PairwiseSubSetOps, SuBitGraph, SubGraphLike,
         SubGraphOps, SubSetLike, SubSetOps, subset::SubSet,
@@ -29,14 +28,15 @@ use crate::uv::thermal_zero_mode::{ZeroModeHostError, assign_zero_mode_hosts};
 use crate::{
     graph::{Edge, FeynmanGraph, Graph, HedgeData, LMBext, LoopMomentumBasis, Vertex},
     integrands::process::param_builder::ParamBuilderGraph,
+    model::Model,
     momentum::sample::LoopIndex,
-    numerator::{AppliedFeynmanRule, Numerator, NumeratorStateError},
+    numerator::{AppliedFeynmanRule, GetSingleAtom, Numerator},
     settings::global::MediumSettings,
-    utils::{GS, W_, symbolica_ext::DOD},
+    utils::{GS, W_},
     uv::{ApproximationType, UVgenerationSettings, settings::CTIdentifier},
 };
 
-use super::{Spinney, Wood, spenso_lor_atom};
+use super::{Spinney, Wood};
 
 pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     fn n_loops<S: SubGraphLike, E, V, H>(&self, subgraph: &S) -> usize
@@ -58,16 +58,18 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         &self,
         subgraph: &S,
         without: &S,
-    ) -> Numerator<AppliedFeynmanRule>;
+    ) -> Result<Numerator<AppliedFeynmanRule>>;
     fn denominator<S: SubGraphLike, T: Fn(&Edge) -> isize>(
         &self,
         subgraph: &S,
+        model: &Model,
         edge_powers: T,
     ) -> Atom;
 
     fn boundary_pdg_set<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
         &self,
         subgraph: &S,
+        model: &Model,
     ) -> BTreeSet<isize>
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
@@ -78,7 +80,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
             .included_iter()
             .filter_map(|hedge| {
                 let edge_id = graph[&hedge];
-                graph[edge_id].particle_pdg_code().map(|pdg| {
+                graph[edge_id].particle_pdg_code(model).map(|pdg| {
                     if graph.flow(hedge) == Flow::Source {
                         -pdg
                     } else {
@@ -89,7 +91,11 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
             .collect()
     }
 
-    fn internal_pdg_set<E: UVE, V, H, S: SubGraphLike>(&self, subgraph: &S) -> BTreeSet<isize>
+    fn internal_pdg_set<E: UVE, V, H, S: SubGraphLike>(
+        &self,
+        subgraph: &S,
+        model: &Model,
+    ) -> BTreeSet<isize>
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
@@ -97,7 +103,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
             .iter_edges_of(subgraph)
             .filter_map(|(pair, edge_id, _)| {
                 pair.is_paired()
-                    .then(|| self.as_ref()[edge_id].particle_pdg_code())
+                    .then(|| self.as_ref()[edge_id].particle_pdg_code(model))
                     .flatten()
             })
             .collect()
@@ -106,6 +112,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     fn has_massive_boundary_external<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
         &self,
         subgraph: &S,
+        model: &Model,
     ) -> bool
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
@@ -113,26 +120,28 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         let graph = self.as_ref();
         graph.full_crown(subgraph).included_iter().any(|hedge| {
             let edge_id = graph[&hedge];
-            graph[edge_id].is_massive()
+            graph[edge_id].is_massive(model)
         })
     }
 
     fn ct_identifier<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
         &self,
         subgraph: &S,
+        model: &Model,
     ) -> CTIdentifier
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
         CTIdentifier::new(
-            self.boundary_pdg_set(subgraph),
-            Some(self.internal_pdg_set(subgraph)),
+            self.boundary_pdg_set(subgraph, model),
+            Some(self.internal_pdg_set(subgraph, model)),
         )
     }
 
     fn approximation_scheme<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
         &self,
         subgraph: &S,
+        model: &Model,
         settings: &UVgenerationSettings,
         dod: i32,
     ) -> ApproximationType
@@ -140,15 +149,16 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
         settings.approximation_scheme_for(
-            &self.ct_identifier(subgraph),
+            &self.ct_identifier(subgraph, model),
             dod,
-            self.has_massive_boundary_external(subgraph),
+            self.has_massive_boundary_external(subgraph, model),
         )
     }
 
     fn classify_spinney<E: UVE, V, H>(
         &self,
         spinney: InternalSubGraph,
+        model: &Model,
         settings: &UVgenerationSettings,
         lmb: &LoopMomentumBasis,
     ) -> Result<Option<Spinney>>
@@ -160,7 +170,8 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
             return Ok(None);
         }
 
-        let renormalization_scheme = self.approximation_scheme(&spinney.filter, settings, dod);
+        let renormalization_scheme =
+            self.approximation_scheme(&spinney.filter, model, settings, dod);
 
         if renormalization_scheme != ApproximationType::Unsubtracted {
             Spinney::with_scheme(spinney, self, lmb, renormalization_scheme, dod)
@@ -172,6 +183,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     fn classified_spinneys<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
         &self,
         subgraph: &S,
+        model: &Model,
         settings: &UVgenerationSettings,
         lmb: &LoopMomentumBasis,
     ) -> Result<Vec<Spinney>>
@@ -190,7 +202,10 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
 
         let mut classified: Vec<_> = connected
             .into_iter()
-            .filter_map(|spinney| self.classify_spinney(spinney, settings, lmb).transpose())
+            .filter_map(|spinney| {
+                self.classify_spinney(spinney, model, settings, lmb)
+                    .transpose()
+            })
             .collect::<Result<_>>()?;
         let retained_factors: AHashSet<_> = classified
             .iter()
@@ -237,6 +252,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     }
     fn all_limits<E, V, H, S: SubGraphLike>(
         &self,
+        model: &crate::model::Model,
         subgraph: &S,
         expr: &Atom,
         expansion: Symbol,
@@ -247,7 +263,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     {
         let mom_reps = self.normal_emr_replacement(subgraph, lmb, &[W_.x___], |_s| true);
 
-        let ose_reps = self.get_ose_replacements();
+        let ose_reps = self.get_ose_replacements(model);
         // for x in &mom_reps {
         //     println!("LMB replacement: {x}");
         // }
@@ -294,12 +310,17 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         limits
     }
 
-    fn wood<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(&self, subgraph: &S) -> Result<Wood>
+    fn wood<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
+        &self,
+        subgraph: &S,
+        model: &Model,
+    ) -> Result<Wood>
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
         self.wood_with_settings(
             subgraph,
+            model,
             &UVgenerationSettings::default(),
             &self.as_ref().lmb_of(&self.as_ref().full_filter()),
         )
@@ -308,6 +329,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     fn wood_with_settings<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
         &self,
         subgraph: &S,
+        model: &Model,
         settings: &UVgenerationSettings,
         lmb: &LoopMomentumBasis,
     ) -> Result<Wood>
@@ -315,7 +337,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
         Ok(Wood::from_spinneys(
-            self.classified_spinneys(subgraph, settings, lmb)?,
+            self.classified_spinneys(subgraph, model, settings, lmb)?,
             self,
         ))
     }
@@ -450,11 +472,12 @@ impl Graph {
     pub(crate) fn classified_cut_spinneys<'a>(
         &'a self,
         cuts: &'a CutStructure,
+        model: &'a Model,
         settings: &'a UVgenerationSettings,
         medium: &'a MediumSettings,
     ) -> impl Iterator<Item = Result<Vec<Spinney>>> + 'a {
         cuts.cuts.iter().enumerate().map(move |(cut_index, cut)| {
-            self.classified_spinneys_of_cut(cuts, cut_index, cut, settings, medium)
+            self.classified_spinneys_of_cut(cuts, cut_index, cut, model, settings, medium)
         })
     }
 
@@ -464,12 +487,13 @@ impl Graph {
         cuts: &CutStructure,
         cut_index: usize,
         cut: &CutSet,
+        model: &Model,
         settings: &UVgenerationSettings,
         medium: &MediumSettings,
     ) -> Result<Vec<Spinney>> {
         let cut_subgraph = self.uncut_subgraph().subtract(&cut.union);
         let mut spinneys = self
-            .classified_spinneys(&cut_subgraph, settings, &self.loop_momentum_basis)
+            .classified_spinneys(&cut_subgraph, model, settings, &self.loop_momentum_basis)
             .wrap_err_with(|| {
                 format!(
                     "graph '{}' cut {cut_index}: failed to classify UV counterterm components",
@@ -497,9 +521,10 @@ impl Graph {
     /// and check that every thermal zero-mode host keeps its enclosing
     /// whole-graph U.
     ///
-    /// Under vacuum subtraction the full-observable spinney is omitted, unless
-    /// some spinney hosts a zero-mode region; it is then kept as a plain U.
-    /// Without vacuum subtraction the classification is unchanged.
+    /// When the selected observable removes the vacuum (vacuum subtraction or
+    /// the phase-quenched difference), the full-observable spinney is omitted,
+    /// unless some spinney hosts a zero-mode region; it is then kept as a
+    /// plain U. Otherwise the classification is unchanged.
     ///
     /// # Errors
     ///
@@ -520,8 +545,8 @@ impl Graph {
         let has_zero_mode_host = spinneys
             .iter()
             .any(|spinney| spinney.thermal_zero_mode().is_some());
-        if medium.vacuum_subtraction {
-            // Completed thermal weights already carry (1 - V). An operation
+        if medium.removes_vacuum() {
+            // The selected observable annihilates vacuum weights. An operation
             // covering all loops leaves no medium dependence, even when tree
             // edges survive, so its U vanishes on every branch that projects
             // all occupations. A frozen zero-mode branch is a vertex for every
@@ -591,27 +616,6 @@ impl Graph {
         )
     }
 
-    /// The Feynman-rule numerator that the edges of `subgraph` add to
-    /// `given`, with its colour algebra closed before a residue map repeats
-    /// it across rows. Its Lorentz and spinor structure stays as it is.
-    ///
-    /// # Errors
-    ///
-    /// The applied numerator is not a single expression.
-    pub(crate) fn color_reduced_numerator(
-        &self,
-        subgraph: &SuBitGraph,
-        given: &SuBitGraph,
-    ) -> Result<Atom, NumeratorStateError> {
-        Ok(self
-            .numerator(subgraph, given)
-            .get_single_atom()?
-            .simplify_color_with(ColorSimplifySettings {
-                simplify_non_color: false,
-                ..Default::default()
-            }))
-    }
-
     /// The degree of the measures of `loops` loops, `per_loop` each.
     fn loop_measure_degree(per_loop: i32, loops: usize) -> i32 {
         per_loop * i32::try_from(loops).expect("a graph has fewer than 2^31 loops")
@@ -634,7 +638,15 @@ impl Graph {
     where
         S: SubGraphLike<Base = SuBitGraph>,
     {
-        let numerator = self.production_numerator_atom_for_full_3d_expression();
+        let numerator = crate::numerator::AppliedFeynmanRule::from_tensor(
+            self.production_numerator_tensor_for_full_3d_expression()
+                .undo_shorthands()
+                .expect(
+                    "UV power-counting shorthand materialization must preserve tensor interfaces",
+                ),
+        )
+        .get_single_atom()
+        .expect("Graph numerator should be available");
         if numerator.is_zero() {
             return Ok(());
         }
@@ -652,10 +664,11 @@ impl Graph {
                 // factors without changing UV DOD semantics or expanding the
                 // numerator.
                 let lmb = self.lmb_of(&cycle.filter);
-                let integrand = &numerator / self.denominator(&cycle.filter, |_| 1);
+                let integrand = &numerator / self.denominator(&cycle.filter, &self.model, |_| 1);
                 let four_d_dod = self
                     .uv_rescaled(cycle.filter.included(), loop_count, &lmb, &lmb, &integrand)
-                    .trailing_exponent();
+                    .trailing_exponent(GS.rescale)
+                    .expect("UV momentum power counting failed");
                 // The rescaled source already contains the four-dimensional
                 // loop measure; retain one energy measure per loop instead.
                 let energy_dod = four_d_dod - 3 * loop_count as i32;
@@ -720,41 +733,36 @@ impl UltravioletGraph for Graph {
     fn denominator<S: SubGraphLike, T: Fn(&Edge) -> isize>(
         &self,
         subgraph: &S,
+        model: &Model,
         edge_powers: T,
     ) -> Atom {
-        let mut den = Atom::num(1);
-
-        for (pair, eid, d) in self.underlying.iter_edges_of(subgraph) {
-            if matches!(pair, HedgePair::Paired { .. }) {
-                let m2 = d.data.mass_atom().pow(2);
-                let edge_power = edge_powers(d.data);
-                let is_power_negative = edge_power < 0;
-                let prop_den = GS.den(
-                    usize::from(eid),
-                    function!(GS.emr_mom, usize::from(eid)),
-                    &m2,
-                    spenso_lor_atom(usize::from(eid) as i32, usize::from(eid), GS.dim)
-                        .pow(2)
-                        .to_dots()
-                        - &m2,
-                );
-                for _i in 0..edge_power.abs() {
-                    if is_power_negative {
-                        den /= prop_den.clone();
-                    } else {
-                        den *= prop_den.clone();
-                    }
-                }
-            }
+        let symbols = feynkit_graph::expressions::PropagatorSymbols {
+            momentum: GS.emr_mom,
+            denominator: GS.den,
+        };
+        let result = feynkit_graph::expressions::GraphExpressions::denominator_of(
+            &self.underlying,
+            subgraph,
+            |edge_id, edge| {
+                Ok::<_, std::convert::Infallible>(symbols.denominator(
+                    edge_id,
+                    &edge.mass_atom(model).pow(2),
+                    GS.dim,
+                ))
+            },
+            |_, edge| edge_powers(edge),
+        );
+        match result {
+            Ok(denominator) => denominator,
+            Err(never) => match never {},
         }
-
-        den
     }
+
     fn numerator<S: SubGraphLike + SubSetOps>(
         &self,
         subgraph: &S,
         without: &S,
-    ) -> Numerator<AppliedFeynmanRule> {
+    ) -> Result<Numerator<AppliedFeynmanRule>> {
         let num = Numerator::default();
 
         num.fill_in_reduced(self, subgraph, without)
@@ -763,15 +771,37 @@ impl UltravioletGraph for Graph {
     fn compute_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(&self, subgraph: &S) -> i32 {
         let lmb = self.lmb_of(subgraph);
         let empty = self.underlying.empty_subgraph();
-        let integrand = self
+        // Mass terms do not affect the leading UV degree. Building the power-
+        // counting denominator with zero masses keeps this structural query
+        // independent of model resolution while the physical denominator
+        // remains explicitly model-aware.
+        let mut denominator = Atom::one();
+        for (pair, edge_id, _) in self.underlying.iter_edges_of(subgraph) {
+            if pair.is_paired() {
+                denominator *= feynkit_graph::expressions::PropagatorSymbols {
+                    momentum: GS.emr_mom,
+                    denominator: GS.den,
+                }
+                .denominator(edge_id, &Atom::Zero, GS.dim);
+            }
+        }
+        let mut numerator = self
             .numerator(subgraph, &empty)
+            .expect("graph numerator must have a valid tensor interface");
+        numerator.state.expr =
+            numerator.state.expr.undo_shorthands().expect(
+                "UV power-counting shorthand materialization must preserve tensor interfaces",
+            );
+        let integrand = numerator
             .to_d_dim(GS.dim)
+            .expect("UV power-counting dimension conversion must preserve tensor interfaces")
             .get_single_atom()
             .unwrap()
-            / self.denominator(subgraph, |_| 1);
+            / denominator;
         let nloops: usize = self.n_loops(subgraph);
         self.uv_rescaled(subgraph.included(), nloops, &lmb, &lmb, &integrand)
-            .trailing_exponent()
+            .trailing_exponent(GS.rescale)
+            .expect("UV momentum power counting failed")
     }
 
     fn local_dod<S: SubGraphLike>(&self, subgraph: &S) -> i32 {
@@ -809,11 +839,11 @@ pub enum NoZeroMode {
 }
 
 pub trait UVE {
-    fn mass_atom(&self) -> Atom;
-    fn particle_pdg_code(&self) -> Option<isize>;
-    fn is_massive(&self) -> bool;
-    fn is_fermion(&self) -> bool;
-    fn chemical_potential_atom(&self) -> Option<Atom>;
+    fn mass_atom(&self, model: &crate::model::Model) -> Atom;
+    fn particle_pdg_code(&self, model: &crate::model::Model) -> Option<isize>;
+    fn is_massive(&self, model: &crate::model::Model) -> bool;
+    fn is_fermion(&self, model: &Model) -> bool;
+    fn chemical_potential_atom(&self, model: &Model) -> Option<Atom>;
 
     /// Whether the line has a Matsubara zero mode: only a boson without a
     /// chemical potential has periodic, unshifted frequencies, one of which
@@ -822,13 +852,51 @@ pub trait UVE {
     /// # Errors
     ///
     /// Why the line has none.
-    fn zero_mode(&self) -> Result<(), NoZeroMode> {
-        if self.is_fermion() {
+    fn zero_mode(&self, model: &Model) -> Result<(), NoZeroMode> {
+        if self.is_fermion(model) {
             Err(NoZeroMode::Fermion)
-        } else if self.chemical_potential_atom().is_some() {
+        } else if self.chemical_potential_atom(model).is_some() {
             Err(NoZeroMode::ChemicalPotential)
         } else {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod shared_expression_tests {
+    use super::*;
+    use crate::uv::spenso_lor_atom;
+    use idenso::tensor::{ContractSettings, SymbolicTensor};
+    use linnet::half_edge::involution::EdgeIndex;
+
+    #[test]
+    fn shared_propagator_matches_runtime_tensor_contraction() {
+        crate::initialisation::test_initialise().unwrap();
+        let edge = EdgeIndex(7);
+        let mass_squared = symbolica::symbol!("shared_propagator_test::m").pow(2);
+        let momentum_square =
+            SymbolicTensor::infer_indexed(spenso_lor_atom(edge.0 as i32, edge.0, GS.dim).pow(2))
+                .unwrap()
+                .contract(ContractSettings {
+                    collect_chains: false,
+                    collect_traces: false,
+                    ..Default::default()
+                })
+                .unwrap()
+                .to_dots()
+                .unwrap();
+        let previous = GS.den(
+            edge.0,
+            GS.emr_mom.call(edge.0),
+            &mass_squared,
+            momentum_square.expression() - &mass_squared,
+        );
+        let shared = feynkit_graph::expressions::PropagatorSymbols {
+            momentum: GS.emr_mom,
+            denominator: GS.den,
+        }
+        .denominator(edge, &mass_squared, GS.dim);
+        assert_eq!(shared, previous);
     }
 }

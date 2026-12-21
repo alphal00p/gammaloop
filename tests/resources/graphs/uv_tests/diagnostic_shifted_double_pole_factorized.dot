@@ -1,4 +1,4 @@
-digraph diagnostic_shifted_double_pole_factorized {
+digraph diagnostic_shifted_double_pole_factorized { graph [projector=1]
     num = 1
     edge [particle="scalar_1" num=1]
     node [num=1]

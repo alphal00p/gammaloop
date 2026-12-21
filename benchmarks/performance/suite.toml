@@ -18,7 +18,7 @@ process_id = 0
 integrand = "1L"
 continuous_dimension = 3
 discrete_dim = [0, 0, 0]
-inputs = []
+inputs = ["benchmarks/performance/gg-hhh-gl15.dot"]
 points = [[0.23, 0.41, 0.67], [0.31, 0.47, 0.59], [0.41, 0.29, 0.73], [0.53, 0.61, 0.37]]
 
 [scalar]
@@ -135,6 +135,16 @@ family = "scalar"
 process = "scalar_gl02"
 graph_name = "GL02"
 graph = "scalar-3l-gl02-energy-quartic.dot"
+
+[workloads.scalar-3l-corpus]
+family = "scalar"
+process = "scalar_3l_corpus"
+graph_names = ["GL04", "GL16", "GL02"]
+graphs = [
+  "scalar-3l-gl04-q1-squared.dot",
+  "scalar-3l-gl16-q7-squared.dot",
+  "scalar-3l-gl02-energy-quartic.dot",
+]
 
 [workloads.gl16-evaluator-aliases]
 family = "evaluator-aliases"

@@ -1,14 +1,24 @@
-use spenso::{
-    network::{library::symbolic::ETS, tags::SPENSO_TAG},
-    structure::{
-        abstract_index::AIND_SYMBOLS,
-        representation::{Euclidean, Lorentz, Minkowski, RepName},
-    },
-};
+use std::sync::LazyLock;
+
+use spenso::network::library::symbolic::ETS;
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::representation::{Euclidean, LibraryRep, Lorentz, Minkowski, RepName};
 use spenso_macros::SimpleRepresentation;
 use symbolica::atom::Atom;
 
-use super::{color::CS, dirac::AGS, rep_symbols::RS, shorthands::metric::MS};
+use crate::color::CS;
+use crate::dirac::AGS;
+use crate::rep_symbols::RS;
+
+/// Representations whose identities are owned by the colour algebra.
+pub(crate) static COLOR_REPRESENTATIONS: LazyLock<[LibraryRep; 3]> = LazyLock::new(|| {
+    [
+        ColorFundamental {}.into(),
+        ColorAdjoint {}.into(),
+        ColorSextet {}.into(),
+    ]
+});
 
 #[rustfmt::skip]
 #[derive(SimpleRepresentation)]
@@ -23,10 +33,11 @@ use super::{color::CS, dirac::AGS, rep_symbols::RS, shorthands::metric::MS};
     Ord,
     Default,
 )]
-#[derive(
-    bincode_trait_derive::Encode,
-    bincode_trait_derive::Decode,
-    bincode_trait_derive::BorrowDecodeFromDecode,
+#[cfg_attr(
+    feature = "bincode",
+    derive(bincode_trait_derive::Encode),
+    derive(bincode_trait_derive::Decode),
+    derive(bincode_trait_derive::BorrowDecodeFromDecode),
 )]
 #[representation(name = "spf", dual_name = "SpinAntiFundamental")] // Specify the dual name
 pub struct SpinFundamental {}
@@ -44,10 +55,11 @@ pub struct SpinFundamental {}
     Ord,
     Default,
 )]
-#[derive(
-    bincode_trait_derive::Encode,
-    bincode_trait_derive::Decode,
-    bincode_trait_derive::BorrowDecodeFromDecode,
+#[cfg_attr(
+    feature = "bincode",
+    derive(bincode_trait_derive::Encode),
+    derive(bincode_trait_derive::Decode),
+    derive(bincode_trait_derive::BorrowDecodeFromDecode),
 )]
 #[representation(name = "cof", dual_name = "ColorAntiFundamental")] // Specify the dual name
 pub struct ColorFundamental {}
@@ -65,10 +77,11 @@ pub struct ColorFundamental {}
     Ord,
     Default,
 )]
-#[derive(
-    bincode_trait_derive::Encode,
-    bincode_trait_derive::Decode,
-    bincode_trait_derive::BorrowDecodeFromDecode,
+#[cfg_attr(
+    feature = "bincode",
+    derive(bincode_trait_derive::Encode),
+    derive(bincode_trait_derive::Decode),
+    derive(bincode_trait_derive::BorrowDecodeFromDecode),
 )]
 #[representation(name = "cos", dual_name = "ColorAntiSextet")] // Specify the dual name
 pub struct ColorSextet {}
@@ -86,10 +99,11 @@ pub struct ColorSextet {}
     Ord,
     Default,
 )]
-#[derive(
-    bincode_trait_derive::Encode,
-    bincode_trait_derive::Decode,
-    bincode_trait_derive::BorrowDecodeFromDecode,
+#[cfg_attr(
+    feature = "bincode",
+    derive(bincode_trait_derive::Encode),
+    derive(bincode_trait_derive::Decode),
+    derive(bincode_trait_derive::BorrowDecodeFromDecode),
 )]
 #[representation(name = "bis", self_dual)] // Specify the dual name
 pub struct Bispinor {}
@@ -107,10 +121,11 @@ pub struct Bispinor {}
     Ord,
     Default,
 )]
-#[derive(
-    bincode_trait_derive::Encode,
-    bincode_trait_derive::Decode,
-    bincode_trait_derive::BorrowDecodeFromDecode,
+#[cfg_attr(
+    feature = "bincode",
+    derive(bincode_trait_derive::Encode),
+    derive(bincode_trait_derive::Decode),
+    derive(bincode_trait_derive::BorrowDecodeFromDecode),
 )]
 #[representation(name = "coad", self_dual)] // Specify the dual name
 pub struct ColorAdjoint {}
@@ -130,7 +145,6 @@ pub fn initialize() {
     let _ = ColorFundamental {}.to_symbolic([Atom::Zero]);
     let _ = ColorSextet {}.to_symbolic([Atom::Zero]);
     let _ = RS.a_;
-    let _ = MS.dummy;
     let _ = AGS.gamma;
     let _ = *crate::epsilon::EPSILON_SYMBOL;
     let _ = ETS.metric;

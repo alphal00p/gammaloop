@@ -221,7 +221,7 @@ impl<'c> ProjectedOrders<'c> {
         let dependent = branches
             .numerator_definitions()
             .into_values()
-            .filter(|entry| class.names_energy(entry.rhs.as_view()))
+            .filter(|entry| class.names_energy(entry.rhs.expression().as_view()))
             .map(|entry| entry.replacement())
             .collect();
         Self {
@@ -296,15 +296,13 @@ impl<'c> ProjectedOrders<'c> {
         }
         match view {
             AtomView::Mul(product) => {
-                Atom::mul_many(product.iter().map(|factor| self.coefficient(factor))).into()
+                Atom::product(product.iter().map(|factor| self.coefficient(factor))).into()
             }
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
                 self.coefficient(base).pow(exponent).into()
             }
-            AtomView::Add(sum) => {
-                Atom::add_many(sum.iter().map(|term| self.coefficient(term))).into()
-            }
+            AtomView::Add(sum) => Atom::sum(sum.iter().map(|term| self.coefficient(term))).into(),
             _ => unreachable!("a summand with a propagator degree has no other class energy"),
         }
     }
@@ -376,7 +374,7 @@ impl<'a> RootSummands<'a> {
         if self.pending.len() == self.count {
             self.root.to_owned()
         } else {
-            Atom::add_many(self.pending.iter().copied())
+            Atom::sum(self.pending.iter().copied())
         }
     }
 
@@ -384,7 +382,7 @@ impl<'a> RootSummands<'a> {
     /// stripped off: their coefficient `[x^-order]`.
     fn projected_root(&self, order: i64, orders: &ProjectedOrders<'_>) -> Atom {
         self.projected.get(&order).map_or(Atom::Zero, |summands| {
-            Atom::add_many(summands.iter().map(|summand| orders.coefficient(*summand)))
+            Atom::sum(summands.iter().map(|summand| orders.coefficient(*summand)))
         })
     }
 }
@@ -463,7 +461,7 @@ fn find_expression(
 ) -> Result<Option<Atom>, ZeroModeError> {
     let mut candidates = Vec::new();
     for entry in branches.numerator_definitions().into_values() {
-        if holds(entry.rhs.as_view())? {
+        if holds(entry.rhs.expression().as_view())? {
             candidates.push(entry.replacement());
         }
     }
@@ -522,12 +520,12 @@ impl ZeroModeClass {
                 return Err(ZeroModeError::UnknownEdge { edge });
             }
             let data = &graph[edge];
-            data.zero_mode()
+            data.zero_mode(&graph.model)
                 .map_err(|reason| ZeroModeError::NoZeroMode { edge, reason })?;
             if !graph
                 .loop_momentum_basis
                 .edges_are_raised(representative, edge)
-                || data.mass_atom() != graph[representative].mass_atom()
+                || data.mass_atom(&graph.model) != graph[representative].mass_atom(&graph.model)
             {
                 return Err(ZeroModeError::NotRaised {
                     first: representative,
@@ -653,7 +651,7 @@ impl ZeroModeClass {
         // Templates of earlier operations would carry class energies in
         // formal arguments, where neither substitution nor series may act.
         let branches = branches
-            .inline_factors(|entry| self.names_energy(entry.rhs.as_view()))?
+            .inline_factors(|entry| self.names_energy(entry.rhs.expression().as_view()))?
             .resolved_scalars()?;
         let x = Atom::var(GS.zero_mode_energy);
         let energies = self
@@ -668,9 +666,9 @@ impl ZeroModeClass {
         let mut deepest = 0;
         let deformed = branches
             .map_numerators(|entry| {
-                let body = entry.rhs.replace_multiple(&energies);
+                let body = entry.rhs.expression().replace_multiple(&energies);
                 self.check_numerator(body.as_view())?;
-                Ok(body)
+                Ok(entry.rhs.with_produced_expression(body)?)
             })?
             .fallible_map(|_, root| {
                 let root = self.expose_distributions(root)?.replace_multiple(&energies);
@@ -689,15 +687,13 @@ impl ZeroModeClass {
             DirectResidueBranches::numerator_scope().1,
         )?;
         for (_, roots) in series.iter_keys() {
-            if let Some(entry) = roots
-                .numerators()
-                .iter()
-                .chain(roots.scalar_definitions())
-                .find(|entry| entry.rhs.contains_symbol(GS.zero_mode_energy))
+            if let Some((_, body)) = roots
+                .definitions()
+                .find(|(_, body)| body.contains_symbol(GS.zero_mode_energy))
             {
                 return Err(ZeroModeError::NotLaurent {
                     edges: self.edges().clone(),
-                    expression: entry.rhs.clone(),
+                    expression: body.clone(),
                 });
             }
         }
@@ -976,6 +972,7 @@ impl ZeroModeClass {
                 let derivative_order = i64::try_from(call.derivative_order)?;
                 let laurent = graph
                     .zero_mode_distribution_laurent(
+                        &graph.model,
                         call.edge,
                         call.derivative_order,
                         call.thermal_sign,
@@ -1275,9 +1272,12 @@ impl ZeroModeProjection {
             });
         }
         Ok(Cow::Owned(pending.map_expressions(|atom| {
-            graph.make_selected_thermal_distributions_explicit(atom, MediumMode::Vacuum, |call| {
-                Ok(!self.edges.contains(&call.edge))
-            })
+            graph.make_selected_thermal_distributions_explicit(
+                &graph.model,
+                atom,
+                MediumMode::Vacuum,
+                |call| Ok(!self.edges.contains(&call.edge)),
+            )
         })?))
     }
 

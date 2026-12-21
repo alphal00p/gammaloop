@@ -547,7 +547,7 @@ impl<'a> SoftSets<'a> {
     /// mode that is not gapped.
     fn has_static_mode(&self, edge: EdgeIndex) -> bool {
         let data = &self.graph[edge];
-        data.mass_atom().is_zero() && data.zero_mode().is_ok()
+        data.mass_atom(&self.graph.model).is_zero() && data.zero_mode(&self.graph.model).is_ok()
     }
 
     /// Σ can be soft as a whole: it is nonempty, and each line has a static

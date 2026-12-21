@@ -2,15 +2,18 @@
 //!
 //! This module parses the [DOT language](https://graphviz.org/doc/info/lang.html)
 //! into Linnet's half-edge model and serializes half-edge graphs back to DOT.
-//! [`DotGraph::from_string`] and [`DotGraph::from_file`] parse one graph. A
-//! [`DotGraph`] retains [`GlobalData`] alongside a [`HedgeGraph`] whose node,
-//! edge, and half-edge payloads are [`DotVertexData`], [`DotEdgeData`], and
-//! [`DotHedgeData`]. Use [`set::DotGraphSet`] for input containing multiple graphs.
+//! [`DotGraph::from_string`] and [`DotGraph::from_file`] parse input holding
+//! exactly one graph. A [`DotGraph`] retains [`GlobalData`] alongside a
+//! [`HedgeGraph`] whose node, edge, and half-edge payloads are [`DotVertexData`],
+//! [`DotEdgeData`], and [`DotHedgeData`]. Use [`set::DotGraphSet`] for input
+//! containing multiple graphs.
 //!
 //! Parsed DOT attributes remain available in those payload types. In particular,
 //! external-port flow and edge orientation are preserved in the parsed graph
 //! rather than discarded as drawing-only attributes. [`DotGraph`] dereferences to
-//! its inner [`HedgeGraph`] for graph algorithms.
+//! its inner [`HedgeGraph`] for graph algorithms. Invalid DOT is reported as a
+//! [`DotSyntaxError`] with its line and column; well-formed DOT that does not
+//! describe a valid half-edge graph is reported as a [`DotParseError`].
 //!
 //! ## Parse, inspect, and serialize
 //!
@@ -24,15 +27,61 @@
 //! )
 //! .unwrap();
 //!
-//! assert_eq!(graph.n_nodes(), 2);
+//! assert_eq!(graph.n_live(), 2);
 //! assert_eq!(graph.n_edges(), 1);
 //! assert_eq!(graph.n_hedges(), 2);
 //!
 //! let mut output = String::new();
 //! graph.write_fmt(&mut output).unwrap();
 //! let round_trip: DotGraph = DotGraph::from_string(output).unwrap();
-//! assert_eq!(round_trip.n_nodes(), graph.n_nodes());
+//! assert_eq!(round_trip.n_live(), graph.n_live());
 //! assert_eq!(round_trip.n_edges(), graph.n_edges());
+//! ```
+//!
+//! ## Round-trip contract
+//!
+//! Layers above Linnet add their own attributes to a [`DotGraph`] by node,
+//! edge, and half-edge index, and read them back by the same index, so the
+//! writer and the parser keep identity:
+//!
+//! 1. *Identity.* For a [`DotGraph`] `g` without pending node identifications,
+//!    whose node names are distinct and none equals the decimal index of an
+//!    unnamed node, `DotGraph::from_string(g.debug_dot())` has the same [`NodeIndex`],
+//!    [`EdgeIndex`], and [`Hedge`] assignment, the same orientations, node
+//!    names, half-edge statements, and statement maps. With pending
+//!    identifications, live nodes are numbered by their rank in
+//!    [`HedgeGraph::iter_nodes`], so the output has no absorbed nodes and keeps
+//!    the order of the live ones.
+//! 2. *Emission.* [`DotGraph::write_fmt`] and [`DotGraph::write_io`] write
+//!    `id=<index>` as the first attribute of every named node. An unnamed node
+//!    is written as its bare index without `id`. Edges carry `id=<index>` and
+//!    half-edges their index as a numeric port. The advisory fields
+//!    [`DotVertexData::index`], [`DotEdgeData::edge_id`], and
+//!    [`DotHedgeData::id`] are not consulted.
+//! 3. *Reading.* An explicit node `id` wins, then a numeric node identifier,
+//!    then identifier order; [`DotGraph::apply_explicit_id_ordering`] fills the
+//!    remaining slots. `id` never appears in the statement maps, and input
+//!    without node ids parses as before.
+//! 4. *Quoting.* Statement keys and values are raw strings; the writer quotes
+//!    and escapes them, so callers never pre-quote.
+//! 5. *Reserved.* `id`, `dir`, `source`, `sink`, and `style=invis` belong to
+//!    Linnet: a node statement named `id` is not written. Keys starting with
+//!    `__linnest-` are not written either.
+//!
+//! ```rust
+//! use linnet::half_edge::NodeIndex;
+//! use linnet::parser::DotGraph;
+//!
+//! // Name order (`v10` < `v2`) differs from index order.
+//! let source: String = (0..11).map(|i| format!("v{i} -> v{};", i + 1)).collect();
+//! let graph: DotGraph = DotGraph::from_string(format!("digraph {{ {source} }}")).unwrap();
+//! assert_eq!(graph[NodeIndex(2)].name.as_deref(), Some("v10"));
+//!
+//! let written = graph.debug_dot();
+//! assert!(written.contains("v10[id=2];"));
+//! let round_trip: DotGraph = DotGraph::from_string(&written).unwrap();
+//! assert_eq!(round_trip[NodeIndex(2)].name.as_deref(), Some("v10"));
+//! assert_eq!(round_trip.debug_dot(), written);
 //! ```
 //!
 //! The [`crate::dot!`] macro is a shorthand for parsing an inline DOT token tree. To
@@ -40,107 +89,38 @@
 //! [`HedgeGraph::dot_serialize_io`] or [`HedgeGraph::dot_serialize_fmt`]. Those
 //! methods take graph-level metadata plus mappings for half-edge, edge, and node
 //! payloads; parsing does not implicitly convert DOT payloads into user types.
-//! Canonical output reserves the ID namespace beginning with `__linnet_hex_id_`
-//! to transport strings ending in a backslash, which dot-parser cannot quote.
 //!
 //! [`HedgeGraph`]: crate::half_edge::HedgeGraph
 
-use std::{
-    collections::BTreeMap,
-    fmt::{Debug, Write},
-    ops::{Deref, DerefMut},
-    path::Path,
-};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fmt::{Debug, Write};
+use std::ops::{Deref, DerefMut};
+use std::path::Path;
 
 #[cfg(feature = "serde")]
 use figment;
 
 use ahash::{HashSet, HashSetExt};
-use dot_parser::ast::CompassPt;
 use figment::Figment;
-use indenter::CodeFormatter;
-use itertools::{Either, Itertools};
-use subgraph_free::SubGraphFreeGraph;
+use itertools::Either;
 
-use crate::{
-    half_edge::{
-        builder::HedgeGraphBuilder,
-        involution::{EdgeIndex, Hedge},
-        nodestore::{DefaultNodeStore, NodeStorage, NodeStorageOps},
-        subgraph::{ModifySubSet, SubGraphLike, SubSetLike},
-        swap::Swap,
-        GVEdgeAttrs, HedgeGraph, NodeIndex,
-    },
-    permutation::Permutation,
-};
+use crate::half_edge::builder::HedgeGraphBuilder;
+use crate::half_edge::involution::{EdgeIndex, Hedge};
+use crate::half_edge::nodestore::{NodeForest, Topology};
+use crate::half_edge::remap::{HedgeRemap, NodeRemap};
+use crate::half_edge::subgraph::{ModifySubSet, SubGraphLike, SubSetLike};
+use crate::half_edge::swap::Swap;
+use crate::half_edge::{GVEdgeAttrs, HedgeGraph, NodeIndex, NodeVec};
+use crate::permutation::Permutation;
 
-const HEX_DOT_ID_PREFIX: &str = "__linnet_hex_id_";
+mod syntax;
+use syntax::FlatGraph;
+pub use syntax::{CompassPt, DotSyntaxError, UnknownCompassPt};
 
-/// Strips surrounding quotes from a string if present and decodes the escapes
-/// emitted by this module's canonical DOT serializer.
-pub(crate) fn strip_quotes(s: &str) -> String {
-    let inner = s
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-        .or_else(|| {
-            s.strip_prefix('\'')
-                .and_then(|value| value.strip_suffix('\''))
-        });
-    let mut output = inner.map_or_else(
-        || s.to_owned(),
-        |inner| {
-            let mut output = String::with_capacity(inner.len());
-            let mut chars = inner.chars().peekable();
-            while let Some(character) = chars.next() {
-                if character == '\\' && matches!(chars.peek(), Some('"')) {
-                    output.push(chars.next().expect("peeked character"));
-                } else {
-                    output.push(character);
-                }
-            }
-            output
-        },
-    );
-    if let Some(encoded) = output.strip_prefix(HEX_DOT_ID_PREFIX) {
-        if encoded.len().is_multiple_of(2) {
-            let decoded = encoded
-                .as_bytes()
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|digits| {
-                    std::str::from_utf8(digits)
-                        .ok()
-                        .and_then(|digits| u8::from_str_radix(digits, 16).ok())
-                })
-                .collect::<Option<Vec<_>>>();
-            if let Some(decoded) = decoded
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .filter(|decoded| decoded.ends_with('\\') || decoded.starts_with(HEX_DOT_ID_PREFIX))
-            {
-                output = decoded;
-            }
-        }
-    }
-    output
-}
-
-pub(crate) fn escape_dot_string(value: &str) -> String {
-    value.replace('"', "\\\"")
-}
-
+/// Writes an identifier bare when DOT allows it, and quoted otherwise.
 pub(crate) fn dot_id(value: &str) -> String {
-    // dot-parser treats the final `\"` of a quoted ID as an escaped quote, so
-    // use a semantic envelope that remains distinct after external DOT tools
-    // discard lexical quoting. Envelope-looking literal values are escaped too.
-    if value.ends_with('\\') || value.starts_with(HEX_DOT_ID_PREFIX) {
-        let mut encoded = String::with_capacity(HEX_DOT_ID_PREFIX.len() + value.len() * 2);
-        encoded.push_str(HEX_DOT_ID_PREFIX);
-        for byte in value.as_bytes() {
-            write!(encoded, "{byte:02x}").expect("writing to a String cannot fail");
-        }
-        return encoded;
-    }
     let keyword = matches!(
         value.to_ascii_lowercase().as_str(),
         "node" | "edge" | "graph" | "digraph" | "subgraph" | "strict"
@@ -153,15 +133,96 @@ pub(crate) fn dot_id(value: &str) -> String {
     if plain && !keyword {
         value.to_owned()
     } else {
-        format!("\"{}\"", escape_dot_string(value))
+        dot_value(value)
     }
 }
 
-pub(crate) fn dot_value(value: &str) -> String {
-    if value.ends_with('\\') || value.starts_with(HEX_DOT_ID_PREFIX) {
-        dot_id(value)
-    } else {
-        format!("\"{}\"", escape_dot_string(value))
+/// Writes `value` as a quoted DOT string that this module reads back as
+/// `value`. Quotes are escaped, and a backslash is doubled exactly where it
+/// would otherwise escape the next character: before a quote, a backslash, a
+/// newline, or the closing quote. Other backslashes stay single, so Graphviz
+/// escapes such as `\N` and `\l` reach Graphviz unchanged.
+pub fn dot_value(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted.push_str("\\\""),
+            '\\' if matches!(chars.peek(), None | Some('"' | '\\' | '\n')) => {
+                quoted.push_str("\\\\")
+            }
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// Indents the statements of the `*_dot_fmt` writers, which emit each
+/// statement as a chunk that starts with a newline.
+///
+/// Such a chunk is written as indented lines, each ending in a newline, after
+/// removing the leading whitespace its lines share; any other chunk is written
+/// unchanged. Line breaks inside quoted strings belong to the value: they are
+/// kept verbatim and do not start a new line.
+pub(crate) struct DotIndent<'w, W> {
+    writer: &'w mut W,
+}
+
+impl<'w, W: Write> DotIndent<'w, W> {
+    pub(crate) fn new(writer: &'w mut W) -> Self {
+        Self { writer }
+    }
+
+    /// Splits `chunk` at the line breaks outside quoted strings.
+    fn lines(chunk: &str) -> impl Iterator<Item = &str> + Clone {
+        let (mut quoted, mut escaped) = (false, false);
+        chunk.split(move |c| {
+            let line_break = c == '\n' && !quoted;
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = quoted;
+            } else if c == '"' {
+                quoted = !quoted;
+            }
+            line_break
+        })
+    }
+}
+
+impl<W: Write> Write for DotIndent<'_, W> {
+    fn write_str(&mut self, chunk: &str) -> fmt::Result {
+        let Some(chunk) = chunk.strip_prefix('\n') else {
+            return self.writer.write_str(chunk);
+        };
+        let chunk = chunk.trim_end_matches(|c: char| c.is_ascii_whitespace());
+        let indent = |line: &str| {
+            line.len()
+                - line
+                    .trim_start_matches(|c: char| c.is_ascii_whitespace())
+                    .len()
+        };
+        let lines = Self::lines(chunk);
+        let common = (lines.clone().map(indent).filter(|&n| n > 0).min()).unwrap_or(0);
+        for line in lines {
+            let line = &line[common.min(indent(line))..];
+            if !line.is_empty() {
+                self.writer.write_str("  ")?;
+            }
+            self.writer.write_str(line)?;
+            self.writer.write_char('\n')?;
+        }
+        Ok(())
+    }
+
+    /// Writes a whole `write!` as one chunk.
+    fn write_fmt(&mut self, args: fmt::Arguments<'_>) -> fmt::Result {
+        match args.as_str() {
+            Some(chunk) => self.write_str(chunk),
+            None => self.write_str(&args.to_string()),
+        }
     }
 }
 
@@ -180,6 +241,7 @@ pub mod global;
 pub use global::GlobalData;
 
 pub mod vertex;
+use vertex::DotNodeStatement;
 pub use vertex::DotVertexData;
 
 pub mod edge;
@@ -194,14 +256,14 @@ pub use hedge::DotHedgeData;
     derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)
 )]
 #[cfg_attr(feature = "rkyv", archive(check_bytes))]
-pub struct DotGraph<N: NodeStorage<NodeData = DotVertexData> = DefaultNodeStore<DotVertexData>> {
+pub struct DotGraph<N: Topology = NodeForest> {
     /// Graph-level DOT metadata, including its name, payload, and attribute defaults.
     pub global_data: GlobalData,
     /// Parsed half-edge topology together with its DOT edge, vertex, and half-edge data.
     pub graph: HedgeGraph<DotEdgeData, DotVertexData, DotHedgeData, N>,
 }
 
-impl<N: NodeStorage<NodeData = DotVertexData>> Deref for DotGraph<N> {
+impl<N: Topology> Deref for DotGraph<N> {
     type Target = HedgeGraph<DotEdgeData, DotVertexData, DotHedgeData, N>;
 
     fn deref(&self) -> &Self::Target {
@@ -209,7 +271,7 @@ impl<N: NodeStorage<NodeData = DotVertexData>> Deref for DotGraph<N> {
     }
 }
 
-impl<N: NodeStorage<NodeData = DotVertexData>> DerefMut for DotGraph<N> {
+impl<N: Topology> DerefMut for DotGraph<N> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.graph
     }
@@ -223,9 +285,7 @@ pub enum NodeIdOrDangling {
     },
 }
 
-mod subgraph_free;
-
-impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
+impl<S: Topology> DotGraph<S> {
     pub fn compass_subgraph<Sub: ModifySubSet<Hedge> + SubSetLike>(
         &self,
         cps: Option<CompassPt>,
@@ -240,6 +300,22 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
         a
     }
 
+    /// Why every edge endpoint has a node statement.
+    const LIVE_ENDPOINT: &str = "half-edges belong to live nodes";
+
+    /// The statement of every live node, by node slot; absorbed nodes have none.
+    ///
+    /// Live nodes are written at their rank in [`HedgeGraph::iter_nodes`], which is
+    /// their index unless identifications are pending; see the
+    /// [round-trip contract](crate::parser#round-trip-contract).
+    fn dot_node_statements(&self) -> NodeVec<Option<DotNodeStatement>> {
+        let mut nodes = self.new_nodevec(|_, _, _| None);
+        for (rank, (node, _, data)) in self.iter_nodes().enumerate() {
+            nodes[node] = Some(data.dot_statement(rank, &self.global_data));
+        }
+        nodes
+    }
+
     pub fn write_io<W: std::io::Write>(&self, writer: &mut W) -> Result<(), std::io::Error> {
         let name = if self.global_data.name.is_empty() {
             String::new()
@@ -250,21 +326,16 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
 
         writeln!(writer, "{:4}", self.global_data)?;
 
-        for (n, (_, _, v)) in self.iter_nodes().enumerate() {
-            let mut node_data: DotVertexData = v.clone();
-            node_data.remove_common(&self.global_data);
-
-            if let Some(name) = &node_data.name {
-                write!(writer, "\t{}", dot_id(name))?;
+        let nodes = self.dot_node_statements();
+        for DotNodeStatement {
+            identifier,
+            attributes,
+        } in nodes.iter().filter_map(|(_, node)| node.as_ref())
+        {
+            if attributes.is_empty() {
+                writeln!(writer, "\t{identifier};")?;
             } else {
-                write!(writer, "\t{n}")?;
-            }
-
-            let data = node_data.to_string();
-            if !data.is_empty() {
-                writeln!(writer, " [{data}];")?;
-            } else {
-                writeln!(writer, ";")?;
+                writeln!(writer, "\t{identifier} [{attributes}];")?;
             }
         }
 
@@ -283,12 +354,9 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
                 self,
                 eid,
                 |h| h.statement.clone(),
-                |a| {
-                    self[a]
-                        .name
-                        .as_deref()
-                        .map(dot_id)
-                        .unwrap_or_else(|| a.to_string())
+                |node| {
+                    let node = nodes[node].as_ref().expect(Self::LIVE_ENDPOINT);
+                    node.identifier.clone()
                 },
                 data.orientation,
                 attr,
@@ -306,29 +374,20 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
         };
         writeln!(writer, "digraph{name} {{")?;
 
-        write!(writer, "{:2}", self.global_data)?;
+        let mut writer = DotIndent::new(writer);
 
-        let mut writer = CodeFormatter::new(writer, "  ");
-        writer.indent(1);
-
-        for (n, (_, _, v)) in self.iter_nodes().enumerate() {
-            let mut node_data: DotVertexData = v.clone();
-            node_data.remove_common(&self.global_data);
-            let data = node_data.to_string();
-            write!(
-                writer,
-                "\n{}{};",
-                node_data
-                    .name
-                    .as_deref()
-                    .map(dot_id)
-                    .unwrap_or_else(|| n.to_string()),
-                if !data.is_empty() {
-                    format!("[{data}]")
-                } else {
-                    String::new()
-                }
-            )?;
+        write!(writer, "{}", self.global_data)?;
+        let nodes = self.dot_node_statements();
+        for DotNodeStatement {
+            identifier,
+            attributes,
+        } in nodes.iter().filter_map(|(_, node)| node.as_ref())
+        {
+            if attributes.is_empty() {
+                write!(writer, "\n{identifier};")?;
+            } else {
+                write!(writer, "\n{identifier}[{attributes}];")?;
+            }
         }
         writer.write_str("\n")?;
 
@@ -346,12 +405,9 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
                 self,
                 eid,
                 |h| h.statement.clone(),
-                |a| {
-                    self[a]
-                        .name
-                        .as_deref()
-                        .map(dot_id)
-                        .unwrap_or_else(|| a.to_string())
+                |node| {
+                    let node = nodes[node].as_ref().expect(Self::LIVE_ENDPOINT);
+                    node.identifier.clone()
                 },
                 data.orientation,
                 attr,
@@ -383,37 +439,26 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
         unsafe { rkyv::archived_root::<Self>(bytes) }
     }
 
-    #[allow(clippy::result_large_err, clippy::type_complexity)]
-    pub fn from_file<'a, P>(p: P) -> Result<Self, HedgeParseError<'a, (), (), (), ()>>
+    /// Parses a file holding exactly one DOT graph.
+    pub fn from_file<P>(p: P) -> Result<Self, HedgeParseError<(), (), (), ()>>
     where
         P: AsRef<Path>,
     {
-        let ast_graph: SubGraphFreeGraph = dot_parser::ast::Graph::from_file(p)?.into();
-
-        Self::from_parser(ast_graph, Figment::new())
+        let source = std::fs::read_to_string(p)?;
+        Self::from_flat(FlatGraph::parse(&source)?, Figment::new())
     }
 
-    #[allow(clippy::result_large_err, clippy::type_complexity)]
-    pub fn from_string<'a, Str: AsRef<str>>(
-        s: Str,
-    ) -> Result<Self, HedgeParseError<'a, (), (), (), ()>> {
-        let ast_graph: SubGraphFreeGraph = dot_parser::ast::Graph::try_from(s.as_ref())?
-            .filter_map(&|(key, value)| Some((key.to_owned(), value.to_owned())))
-            .into();
-
-        Self::from_parser(ast_graph, Figment::new())
+    /// Parses input holding exactly one DOT graph; trailing input is an error.
+    pub fn from_string<Str: AsRef<str>>(s: Str) -> Result<Self, HedgeParseError<(), (), (), ()>> {
+        Self::from_flat(FlatGraph::parse(s.as_ref())?, Figment::new())
     }
 
     #[cfg(feature = "serde")]
-    pub fn from_string_with_figment<'a, Str: AsRef<str>>(
+    pub fn from_string_with_figment<Str: AsRef<str>>(
         s: Str,
         figment: figment::Figment,
-    ) -> Result<Self, HedgeParseError<'a, (), (), (), ()>> {
-        let ast_graph: SubGraphFreeGraph = dot_parser::ast::Graph::try_from(s.as_ref())?
-            .filter_map(&|(key, value)| Some((key.to_owned(), value.to_owned())))
-            .into();
-
-        Self::from_parser(ast_graph, figment)
+    ) -> Result<Self, HedgeParseError<(), (), (), ()>> {
+        Self::from_flat(FlatGraph::parse(s.as_ref())?, figment)
     }
 
     pub fn back_and_forth_dot(self) -> Self {
@@ -460,40 +505,45 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
         )
     }
 
-    fn from_parser<'a>(
-        value: SubGraphFreeGraph,
+    /// Builds the half-edge graph of a flattened DOT graph. Nodes are added in
+    /// identifier order and edges in endpoint order before the explicit `id`
+    /// and numeric-port reservations are applied.
+    fn from_flat(
+        graph: FlatGraph<'_>,
         fig: Figment,
-    ) -> Result<Self, HedgeParseError<'a, (), (), (), ()>> {
-        let is_digraph = value.is_digraph;
-        let name = value.name.clone();
-        let (attrs, ids, nodes, edges) = value.nodes_and_edges();
-
-        // let can_graph = dot_parser::canonical::Graph::from(ast_graph);
-        let mut global_data = GlobalData::try_from((attrs, ids)).unwrap();
+    ) -> Result<Self, HedgeParseError<(), (), (), ()>> {
+        let FlatGraph {
+            directed,
+            name,
+            graph_attrs,
+            node_defaults,
+            edge_defaults,
+            nodes,
+            mut edges,
+        } = graph;
+        let mut global_data =
+            GlobalData::from_statements(graph_attrs, node_defaults, edge_defaults);
         if let Some(name) = name {
-            global_data.add_name(strip_quotes(&name));
+            global_data.add_name(name.into_owned());
         }
         global_data.set_figment(fig);
 
         let mut g = HedgeGraphBuilder::new();
-        let mut map = BTreeMap::new();
+        let map = (nodes.into_iter())
+            .map(|(id, attrs)| {
+                let node = match DotVertexData::from_parser(&id, attrs, &global_data)? {
+                    Either::Left(d) => NodeIdOrDangling::Id(g.add_node(d)),
+                    Either::Right(statements) => NodeIdOrDangling::Dangling { statements },
+                };
+                Ok((id, node))
+            })
+            .collect::<Result<BTreeMap<Cow<str>, _>, DotParseError>>()?;
 
-        for (id, n) in nodes {
-            let idorstatements = match DotVertexData::from_parser(n, &global_data)? {
-                Either::Left(d) => NodeIdOrDangling::Id(g.add_node(d)),
-                Either::Right(statements) => NodeIdOrDangling::Dangling { statements },
-            };
-
-            map.insert(id, idorstatements);
-        }
-
-        for e in edges
-            .set
-            .into_iter()
-            .sorted_by(|a, b| Ord::cmp(&(&a.from, &a.to), &(&b.from, &b.to)))
-        {
+        // Stable, so parallel edges with equal endpoints keep their flattened order.
+        edges.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+        for e in edges {
             let (data, orientation, source, target) =
-                DotEdgeData::from_parser(e, &map, is_digraph, &global_data)?;
+                DotEdgeData::from_parser(e, &map, directed, &global_data)?;
             match target {
                 Either::Left(a) => {
                     g.add_edge(source, a, data, orientation);
@@ -518,7 +568,7 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
 pub mod error;
 pub use error::{DotParseError, ExplicitIdKind, HedgeParseError, HedgeParseExt};
 
-impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
+impl<S: Topology> DotGraph<S> {
     pub fn apply_explicit_id_ordering(&mut self) -> Result<(), DotParseError> {
         // println!("Built: {}", self.debug_dot());
 
@@ -563,14 +613,14 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
         }
 
         let mut used_nodes = HashSet::new();
-        let n_nodes = self.n_nodes();
+        let node_bound = self.node_bound();
         let mut node_map = self.new_nodevec(|_, _, v| v.index);
         for id in node_map.iter().filter_map(|(_, id)| *id) {
-            if id.0 >= n_nodes {
+            if id.0 >= node_bound {
                 return Err(DotParseError::ExplicitIdOutOfBounds {
                     kind: ExplicitIdKind::Node,
                     id: id.0,
-                    len: n_nodes,
+                    len: node_bound,
                 });
             }
             if !used_nodes.insert(id) {
@@ -611,31 +661,36 @@ impl<S: NodeStorageOps<NodeData = DotVertexData>> DotGraph<S> {
         let edge_perm: Permutation =
             edge_map
                 .try_into()
-                .map_err(|()| DotParseError::InvalidExplicitIdPermutation {
+                .map_err(|source| DotParseError::InvalidExplicitIdPermutation {
                     kind: ExplicitIdKind::Edge,
+                    source,
                 })?;
         let node_perm: Permutation =
             node_map
                 .try_into()
-                .map_err(|()| DotParseError::InvalidExplicitIdPermutation {
+                .map_err(|source| DotParseError::InvalidExplicitIdPermutation {
                     kind: ExplicitIdKind::Node,
+                    source,
                 })?;
         let hedge_perm: Permutation =
             hedge_map
                 .try_into()
-                .map_err(|()| DotParseError::InvalidExplicitIdPermutation {
+                .map_err(|source| DotParseError::InvalidExplicitIdPermutation {
                     kind: ExplicitIdKind::Hedge,
+                    source,
                 })?;
         // println!("Hedge Perm: {hedge_perm}");
         // println!("Edge Perm: {edge_perm}");
         // println!("Node Perm: {node_perm}");
 
-        <HedgeGraph<_, _, _, _> as Swap<Hedge>>::permute(&mut self.graph, &hedge_perm);
-        // println!("Permuted Hedge Graph: {}", g.debug_dot());
+        const SETTLED: &str = "parsed graphs have no pending identifications";
+        (self.graph)
+            .permute_hedges(&HedgeRemap::from_permutation(&hedge_perm))
+            .expect(SETTLED);
         <HedgeGraph<_, _, _, _> as Swap<EdgeIndex>>::permute(&mut self.graph, &edge_perm);
-        // println!("Permuted Edge Graph: {}", g.debug_dot());
-        <HedgeGraph<_, _, _, _> as Swap<NodeIndex>>::permute(&mut self.graph, &node_perm);
-        // println!("Permuted Node Graph:{}", g.debug_dot());
+        (self.graph)
+            .permute_nodes(&NodeRemap::from_permutation(&node_perm))
+            .expect(SETTLED);
         Ok(())
     }
 }
@@ -647,7 +702,7 @@ macro_rules! dot {
     };
 }
 
-impl<E, V, H, N: NodeStorageOps<NodeData = V>> HedgeGraph<E, V, H, N> {
+impl<E, V, H, N: Topology> HedgeGraph<E, V, H, N> {
     pub fn dot_serialize_of<S: SubGraphLike>(
         &self,
         subgraph: &S,
@@ -724,12 +779,171 @@ impl<E, V, H, N: NodeStorageOps<NodeData = V>> HedgeGraph<E, V, H, N> {
 #[cfg(test)]
 pub mod test {
 
-    use crate::{
-        half_edge::{nodestore::NodeStorageVec, subgraph::SuBitGraph},
-        parser::{DotGraph, DotParseError, DotVertexData, ExplicitIdKind, HedgeParseError},
+    use crate::half_edge::builder::HedgeGraphBuilder;
+    use crate::half_edge::involution::{EdgeIndex, Hedge, Orientation};
+    use crate::half_edge::nodestore::NodeForest;
+    use crate::half_edge::subgraph::SuBitGraph;
+    use crate::half_edge::NodeIndex;
+    use crate::parser::{
+        CompassPt, DotEdgeData, DotGraph, DotParseError, DotVertexData, ExplicitIdKind, GlobalData,
+        HedgeParseError,
     };
 
     use super::GraphSet;
+
+    /// A path through nodes named `names` in index order; `None` leaves a node
+    /// unnamed. Every node and edge carries its index as statement `index`.
+    fn path_graph(names: &[Option<&str>]) -> DotGraph {
+        let mut builder = HedgeGraphBuilder::new();
+        let nodes: Vec<NodeIndex> = (names.iter().enumerate())
+            .map(|(index, name)| {
+                let mut node = DotVertexData::empty();
+                node.name = name.map(str::to_owned);
+                node.add_statement("index", index);
+                builder.add_node(node)
+            })
+            .collect();
+        for (index, pair) in nodes.windows(2).enumerate() {
+            let mut edge = DotEdgeData::empty();
+            edge.add_statement("index", index);
+            builder.add_edge(pair[0], pair[1], edge, Orientation::Default);
+        }
+        DotGraph {
+            global_data: GlobalData::from(()),
+            graph: builder.build(),
+        }
+    }
+
+    /// `graph` without what parsing records about the source text: the
+    /// advisory ids, the attributes written on each edge, and port labels.
+    fn without_advisory_ids(mut graph: DotGraph) -> DotGraph {
+        for (_, _, node) in graph.iter_nodes_mut() {
+            node.index = None;
+        }
+        for edge in (0..graph.n_edges()).map(EdgeIndex) {
+            graph[edge].edge_id = None;
+            graph[edge].local_statements.clear();
+        }
+        for hedge in (0..graph.n_hedges()).map(Hedge) {
+            graph[hedge].id = None;
+            graph[hedge].port_label = None;
+        }
+        graph
+    }
+
+    /// Checks the round-trip contract for both writers: parsing the output
+    /// restores `graph` up to the advisory ids, and writing the parsed graph
+    /// again reproduces the output.
+    fn assert_round_trip(graph: &DotGraph) {
+        let mut io = Vec::new();
+        graph.write_io(&mut io).unwrap();
+        for written in [graph.debug_dot(), String::from_utf8(io).unwrap()] {
+            let parsed: DotGraph = DotGraph::from_string(&written).unwrap();
+            assert_eq!(
+                without_advisory_ids(parsed.clone()),
+                without_advisory_ids(graph.clone()),
+                "{written}"
+            );
+            assert_eq!(
+                parsed.debug_dot(),
+                graph.debug_dot(),
+                "write, parse, write is not a fixed point"
+            );
+        }
+    }
+
+    fn names(graph: &DotGraph) -> Vec<Option<&str>> {
+        (graph.iter_nodes())
+            .map(|(_, _, node)| node.name.as_deref())
+            .collect()
+    }
+
+    /// Named nodes keep their index and statements whatever the order of their
+    /// names; before node ids were written, they came back in name order.
+    #[test]
+    fn named_nodes_keep_their_index_through_the_writer() {
+        let owned: Vec<String> = (4..16).map(|i| format!("v{i}")).collect();
+        let names_in_index_order: Vec<Option<&str>> =
+            owned.iter().map(|name| Some(name.as_str())).collect();
+        let graph = path_graph(&names_in_index_order);
+        assert_round_trip(&graph);
+
+        let parsed: DotGraph = DotGraph::from_string(graph.debug_dot()).unwrap();
+        assert_eq!(names(&parsed), names_in_index_order);
+        for (index, _, node) in parsed.iter_nodes() {
+            assert_eq!(node.statements["index"], index.0.to_string());
+            assert!(!node.statements.contains_key("id"));
+        }
+    }
+
+    /// A numeric name that differs from the node's index stays a name.
+    #[test]
+    fn numeric_names_differing_from_their_index_stay_names() {
+        let graph = path_graph(&[Some("2"), Some("0"), Some("1")]);
+        assert!(graph.debug_dot().contains("\"2\"[id=0 index=\"0\"];"));
+        assert_round_trip(&graph);
+    }
+
+    /// Named nodes get `id`, unnamed nodes keep their bare index, and both keep
+    /// their place.
+    #[test]
+    fn mixed_named_and_unnamed_nodes_keep_their_index() {
+        let graph = path_graph(&[Some("b"), None, Some("a"), None]);
+        let written = graph.debug_dot();
+        assert!(written.contains("  b[id=0 index=\"0\"];\n  1[index=\"1\"];\n"));
+        assert_round_trip(&graph);
+    }
+
+    /// Unnamed nodes are written as before: their bare index and no `id`.
+    #[test]
+    fn unnamed_nodes_are_written_by_index_without_id() {
+        let graph = path_graph(&[None, None]);
+        assert!(
+            (graph.debug_dot()).contains("\n  0[index=\"0\"];\n  1[index=\"1\"];\n"),
+            "{}",
+            graph.debug_dot()
+        );
+        let mut io = Vec::new();
+        graph.write_io(&mut io).unwrap();
+        let io = String::from_utf8(io).unwrap();
+        assert!(
+            io.contains("\n\t0 [index=\"0\"];\n\t1 [index=\"1\"];\n"),
+            "{io}"
+        );
+    }
+
+    /// Input without node ids still takes indices from numeric identifiers,
+    /// then from identifier order.
+    #[test]
+    fn input_without_node_ids_parses_in_identifier_order() {
+        let graph: DotGraph =
+            DotGraph::from_string("digraph { v2 -> v10; v10 -> v1; 0 -> v2; }").unwrap();
+        assert_eq!(names(&graph), [None, Some("v1"), Some("v10"), Some("v2")]);
+    }
+
+    /// With pending identifications, live nodes are written at their rank, for
+    /// named and unnamed nodes alike. Writing the store index instead would put
+    /// the last node out of bounds.
+    #[test]
+    fn pending_identifications_are_written_by_rank() {
+        let mut graph = path_graph(&[Some("a"), None, Some("c"), None]);
+        let merged = graph[NodeIndex(1)].clone();
+        graph.identify_nodes(&[NodeIndex(0), NodeIndex(1)], merged);
+        let written = graph.debug_dot();
+        let parsed: DotGraph = DotGraph::from_string(&written).unwrap();
+
+        let live = |graph: &DotGraph| -> Vec<DotVertexData> {
+            (graph.iter_nodes())
+                .map(|(_, _, node)| DotVertexData {
+                    index: None,
+                    ..node.clone()
+                })
+                .collect()
+        };
+        assert_eq!(live(&parsed), live(&graph), "{written}");
+        assert_eq!(parsed.node_bound(), 3);
+        assert_eq!(parsed.debug_dot(), written);
+    }
 
     #[test]
     fn orientations() {
@@ -760,12 +974,48 @@ pub mod test {
 
         println!("Parsed as:{}", graph.debug_dot());
         // println!("Inv:{}", graph.graph.as_ref());
-        assert_eq!(graph.n_nodes(), 2);
+        assert_eq!(graph.n_live(), 2);
         assert_eq!(graph.n_internals(), 1);
         let g = graph.back_and_forth_dot();
         let gg = g.clone().back_and_forth_dot();
         // println!("{g:?}");
         assert_eq!(g, gg);
+    }
+
+    /// Nodes absorbed by a pending identification are not written: both DOT
+    /// writers and the Symbolica conversion show the identified graph, as
+    /// compacting first would.
+    #[test]
+    fn pending_identifications_are_written_as_the_identified_graph() {
+        let mut graph: DotGraph = DotGraph::from_string("digraph { a -> b; b -> c; }").unwrap();
+        let named = |graph: &DotGraph, name: &str| {
+            (graph.iter_nodes())
+                .find(|(_, _, node)| node.name.as_deref() == Some(name))
+                .map(|(index, _, _)| index)
+                .unwrap()
+        };
+        let (a, c) = (named(&graph, "a"), named(&graph, "c"));
+        let merged = graph[a].clone();
+        graph.identify_nodes(&[a, c], merged);
+        let mut compacted = graph.clone();
+        compacted.compact();
+
+        let mut written = String::new();
+        graph.write_fmt(&mut written).unwrap();
+        let back: DotGraph = DotGraph::from_string(written).unwrap();
+        assert_eq!(
+            (back.n_live(), back.node_bound(), back.n_edges()),
+            (2, 2, 2)
+        );
+        assert_eq!(
+            graph.clone().back_and_forth_dot(),
+            compacted.back_and_forth_dot()
+        );
+        #[cfg(feature = "symbolica")]
+        {
+            let identified = symbolica::graph::Graph::try_from(graph.graph).unwrap();
+            assert_eq!((identified.nodes().len(), identified.edges().len()), (2, 2));
+        }
     }
 
     #[test]
@@ -838,74 +1088,67 @@ pub mod test {
         assert!(serialized.contains("\"graph \\\"name\""));
         assert!(serialized.contains("\"node-key\"=\"a\\\"b\\N\""));
         assert!(serialized.contains("\"edge-key\"=\"c\\\"d\\l\""));
-        assert!(serialized.contains("\"global-terminal\" = __linnet_hex_id_"));
-        assert!(serialized.contains("\"node-terminal\"=__linnet_hex_id_"));
-        assert!(serialized.contains("\"edge-terminal\"=__linnet_hex_id_"));
+        assert!(serialized.contains(r#""global-terminal" = "graph\\""#));
+        assert!(serialized.contains(r#""node-terminal"="node\\""#));
+        assert!(serialized.contains(r#""edge-terminal"="edge\\""#));
     }
 
+    /// Every string survives the writer and the parser, including backslashes
+    /// next to quotes, newlines or the closing quote, and multi-line values,
+    /// whose continuation lines the writer must not indent.
     #[test]
-    fn canonical_transport_prefix_remains_literal() {
-        let literal = "__linnet_hex_id_5c";
-        let mut graph: DotGraph = DotGraph::from_string("digraph { a -> other; }").unwrap();
-        let node_index = graph
-            .iter_nodes()
-            .find(|(_, _, node)| node.name.as_deref() == Some("a"))
-            .map(|(index, _, _)| index)
-            .unwrap();
+    fn quoted_values_round_trip_through_the_writer() {
+        let values = [
+            "trailing\\",
+            "two\\\\backslashes",
+            "graphviz \\N and \\l escapes",
+            "a \"quote\" and \\\" an escaped one",
+            "backslash\\\nbefore a newline",
+            "multi-line\n  indented continuation\n",
+            "__linnet_hex_id_5c",
+        ];
+        let mut graph: DotGraph = DotGraph::from_string("digraph { a -> b; }").unwrap();
         let edge_index = graph.iter_edges().next().unwrap().1;
-        graph.global_data.name = literal.to_owned();
-        graph
-            .global_data
-            .statements
-            .insert("prefix".to_owned(), literal.to_owned());
-        graph
-            .global_data
-            .edge_statements
-            .insert("default-prefix".to_owned(), literal.to_owned());
-        graph[node_index].name = Some(literal.to_owned());
-        graph[node_index]
-            .statements
-            .insert("value".to_owned(), literal.to_owned());
-        graph[edge_index]
-            .statements
-            .insert("edge-prefix".to_owned(), literal.to_owned());
-        let serialized = graph.debug_dot();
-        let reparsed: DotGraph = DotGraph::from_string(&serialized).unwrap();
-        let node = reparsed
-            .iter_nodes()
-            .find(|(_, _, node)| node.name.as_deref() == Some("__linnet_hex_id_5c"))
-            .unwrap()
-            .2;
-
-        assert_eq!(reparsed.global_data.name, "__linnet_hex_id_5c");
-        assert_eq!(node.name.as_deref(), Some("__linnet_hex_id_5c"));
-        assert_eq!(
-            node.statements.get("value").map(String::as_str),
-            Some("__linnet_hex_id_5c")
-        );
-        assert_eq!(
-            reparsed
+        for (i, value) in values.into_iter().enumerate() {
+            let key = format!("key {i}");
+            graph
                 .global_data
                 .statements
-                .get("prefix")
-                .map(String::as_str),
-            Some("__linnet_hex_id_5c")
+                .insert(key.clone(), value.to_owned());
+            graph[NodeIndex(0)]
+                .statements
+                .insert(key.clone(), value.to_owned());
+            graph[edge_index].statements.insert(key, value.to_owned());
+        }
+        graph.global_data.name = values[0].to_owned();
+
+        let reparsed: DotGraph = DotGraph::from_string(graph.debug_dot()).unwrap();
+        assert_eq!(reparsed.global_data, graph.global_data);
+        assert_eq!(
+            reparsed[NodeIndex(0)].statements,
+            graph[NodeIndex(0)].statements
         );
         assert_eq!(
-            reparsed
-                .global_data
-                .edge_statements
-                .get("default-prefix")
-                .map(String::as_str),
-            Some("__linnet_hex_id_5c")
+            reparsed.iter_edges().next().unwrap().2.data.statements,
+            graph[edge_index].statements
         );
-        let edge = reparsed.iter_edges().next().unwrap().2;
-        assert_eq!(
-            edge.data.statements.get("edge-prefix").map(String::as_str),
-            Some("__linnet_hex_id_5c")
+        assert!(graph.debug_dot().contains(r#""key 0" = "trailing\\";"#));
+        assert_eq!(reparsed, reparsed.clone().back_and_forth_dot());
+    }
+
+    /// The indenting writer used to dedent the continuation lines of a
+    /// multi-line value and cut the start of its statement.
+    #[test]
+    fn multi_line_values_keep_their_statement() {
+        let graph: DotGraph =
+            DotGraph::from_string("digraph g { a [label=\"x\n  y\"]; a -> b; }").unwrap();
+        let written = graph.debug_dot();
+        assert!(
+            written.contains("  a[id=0 label=\"x\n  y\"];\n"),
+            "{written}"
         );
-        assert!(!serialized.contains("\"__linnet_hex_id_5c\""));
-        assert!(serialized.contains("__linnet_hex_id_5f5f"));
+        let reparsed: DotGraph = DotGraph::from_string(&written).unwrap();
+        assert_eq!(reparsed, graph.back_and_forth_dot());
     }
 
     #[test]
@@ -927,7 +1170,7 @@ pub mod test {
             Some("terminal-backslash\\")
         );
         assert_eq!(reparsed, graph.back_and_forth_dot());
-        assert!(serialized.contains("source=__linnet_hex_id_"));
+        assert!(serialized.contains(r#"source="terminal-backslash\\""#));
         assert!(serialized.contains("sink=\"sink \\\"quoted\\\"\\N\""));
     }
 
@@ -949,7 +1192,7 @@ pub mod test {
 
     #[test]
     fn graph_sets_return_semantic_errors() {
-        let parsed = GraphSet::<_, _, _, _, NodeStorageVec<DotVertexData>>::from_string(
+        let parsed = GraphSet::<_, _, _, _, NodeForest>::from_string(
             "digraph valid { a -> b; } digraph invalid { a -> b [dir=sideways]; }",
         );
         let error = parsed.unwrap_err();
@@ -1121,7 +1364,7 @@ pub mod test {
             }
             "#;
 
-        let set = GraphSet::<_, _, _, _, NodeStorageVec<DotVertexData>>::from_string(s).unwrap();
+        let set = GraphSet::<_, _, _, _, NodeForest>::from_string(s).unwrap();
         assert_eq!(set.set.len(), 2);
 
         for g in set {
@@ -1239,7 +1482,7 @@ pub mod test {
             aligned.dot_display(&aligned.full_filter()),
             graph2.dot_display(&graph2.full_filter())
         );
-        // assert_eq!(graph.n_nodes(), 2);
+        // assert_eq!(graph.n_live(), 2);
         // assert_eq!(graph.n_internals(), 1);
     }
 
@@ -1261,7 +1504,7 @@ pub mod test {
         })
         .unwrap();
 
-        let sub: SuBitGraph = aligned.compass_subgraph(Some(dot_parser::ast::CompassPt::S));
+        let sub: SuBitGraph = aligned.compass_subgraph(Some(CompassPt::S));
 
         println!("{}", aligned.dot_of(&sub));
     }
@@ -1294,31 +1537,36 @@ pub mod test {
         let edge = graph.iter_edges().next().unwrap().2.data;
         assert_eq!(edge.statements.get("label").unwrap(), "Edge Label");
     }
-}
 
-mod multi {
-
+    /// `ID = ID` and `graph [ID = ID]` set the same graph attributes, and the
+    /// later statement wins, as in Graphviz.
     #[test]
-    fn multiple() {
+    fn later_graph_attributes_win() {
+        let graph: DotGraph =
+            DotGraph::from_string("digraph { k = 1; graph [k=2, j=1]; j = 2; a }").unwrap();
+        let statements = &graph.global_data.statements;
         assert_eq!(
-            dot_parser::ast::Graphs::try_from(
-                r#"digraph d{
-                overall_factor = 1
-                edge [overall_factor=1]
-                A
-                }
-
-                digraph P{
-                overall_factor = 1
-                edge [overall_factor=1]
-                A
-                }
-                "#
-            )
-            .unwrap()
-            .graphs
-            .len(),
-            2
+            (statements["k"].as_str(), statements["j"].as_str()),
+            ("2", "2")
         );
+    }
+
+    /// Edges with equal endpoints keep their statement order. The standard
+    /// library sorts up to 20 elements stably even with an unstable sort, so
+    /// this needs more edges.
+    #[test]
+    fn parallel_edges_keep_their_statement_order() {
+        let statements: String = (0..64)
+            .map(|n| match n % 2 {
+                0 => format!("a -> b [n={n}]; "),
+                _ => format!("b -> a [n={n}]; "),
+            })
+            .collect();
+        let graph: DotGraph = DotGraph::from_string(format!("digraph {{ {statements} }}")).unwrap();
+        let order: Vec<usize> = (graph.iter_edges())
+            .map(|(_, _, edge)| edge.data.statements["n"].parse().unwrap())
+            .collect();
+        let expected: Vec<usize> = (0..64).step_by(2).chain((1..64).step_by(2)).collect();
+        assert_eq!(order, expected);
     }
 }

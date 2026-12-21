@@ -8,20 +8,18 @@ when it comes into view.
 Open the collapsible layout controls to change the solver settings. Editing DOT or a slider
 restarts the layout; pause and resume keep the current positions.
 
-The first visit downloads the browser Python runtime and notebook dependencies. Python and
-Linnet then run locally in your browser through WebAssembly; no Python installation or remote
-notebook server is needed. An internet connection is needed for the initial downloads.
+The first run downloads Python and the example packages.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
     class: "live-notebook",
-    "data-linnet-notebook": "layout_stream",
+    "data-notebook": "layout_stream",
     "aria-label": "Live DOT layout notebook",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This interactive notebook needs JavaScript and the notebook assets for this documentation
-      build. The #source-link("crates/linnet-py/examples/layout_stream.py", label: "notebook source")
-      is also available to run locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("crates/linnet-py/examples/layout_stream.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {
@@ -39,6 +37,10 @@ measured labels, styles, and decorations.
 
 The #link("quickstart/python/")[Python quickstart] has an editable notebook containing its graph
 example. Edit the Python cell and use its play button to inspect the resulting graph.
+
+The #link("guides/showcase/")[Linnet live showcase] interactively demonstrates half-edge sewing,
+subgraph surgery, structural algorithms, canonicalization with Symbolica payloads, and
+combinatorial diagram generation.
 
 The #link("guides/python-rendering/")[Python rendering guide] provides a complete editable
 workflow with custom styles and arbitrary Python payloads.

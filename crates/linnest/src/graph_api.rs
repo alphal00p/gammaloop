@@ -1,28 +1,25 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cgmath::{Point2, Rad, Vector2};
-use dot_parser::ast::CompassPt;
-use linnet::{
-    half_edge::{
-        builder::{HedgeData, HedgeGraphBuilder},
-        involution::{
-            ArchivedOrientation, EdgeData, EdgeIndex, Flow, Hedge, HedgePair, Involution,
-            InvolutiveMapping, Orientation,
-        },
-        layout::spring::{Constraint, LayoutPointIndex, PointConstraint},
-        nodestore::{DefaultNodeStore, NodeStorageOps},
-        subgraph::{Inclusion, SuBitGraph, SubSetLike},
-        swap::Swap,
-        NodeIndex,
-    },
-    parser::{
-        ArchivedDotEdgeView, ArchivedDotEndpointView, ArchivedDotGraphView, ArchivedDotVertexView,
-        DotEdgeData, DotGraph, DotHedgeData, DotVertexData, GlobalData,
-    },
+use linnet::half_edge::builder::{HedgeData, HedgeGraphBuilder};
+use linnet::half_edge::involution::{
+    ArchivedOrientation, EdgeData, EdgeIndex, Flow, Hedge, HedgePair, HedgeVec, Involution,
+    InvolutiveMapping, Orientation,
+};
+use linnet::half_edge::layout::impred::{ImpredConfig, ImpredLayout};
+use linnet::half_edge::layout::spring::{Constraint, LayoutPointIndex, PointConstraint};
+use linnet::half_edge::nodestore::NodeForest;
+use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
+use linnet::half_edge::NodeIndex;
+use linnet::parser::{
+    ArchivedDotEdgeView, ArchivedDotEndpointView, ArchivedDotGraphView, ArchivedDotVertexView,
+    CompassPt, DotEdgeData, DotGraph, DotHedgeData, DotVertexData, GlobalData,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{default_figment, PinConstraint, TypstEdge, TypstGraph, TypstHedge, TypstNode};
+use crate::{
+    default_figment, parse_compass, PinConstraint, TypstEdge, TypstGraph, TypstHedge, TypstNode,
+};
 
 type DotBuilder = HedgeGraphBuilder<DotEdgeData, DotVertexData, DotHedgeData>;
 const TYPST_EDGE_NAME_KEY: &str = "__linnest-edge-name";
@@ -52,7 +49,9 @@ pub struct TypstDotGraphInfo {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct TypstPoint {
+    #[serde(deserialize_with = "crate::deserialize_f64")]
     pub x: f64,
+    #[serde(deserialize_with = "crate::deserialize_f64")]
     pub y: f64,
 }
 
@@ -266,6 +265,9 @@ pub struct TypstEndpointSpec {
     pub compass: Option<String>,
     #[serde(default)]
     pub in_subgraph: bool,
+    /// Ordered interior points from this endpoint's node toward the edge anchor.
+    #[serde(default)]
+    pub route_points: Vec<TypstPoint>,
 }
 
 pub const GRAPH_SPEC_SCHEMA: &str = "linnest-graph-spec";
@@ -377,6 +379,8 @@ struct TypstHedgeStructuralPatch {
     pub port_label: Option<String>,
     #[serde(default)]
     pub compass: Option<String>,
+    #[serde(default)]
+    pub route_points: Option<Vec<TypstPoint>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -475,6 +479,219 @@ fn encode_typst_graph(graph: &TypstGraph) -> Result<Vec<u8>, String> {
     to_rkyv_bytes::<_, 4096>(graph)
 }
 
+/// Export the measured graph through serde rather than the build-specific archive.
+/// The host computes a layout without taking ownership of Typst content or styles.
+pub fn graph_layout_snapshot_bytes(arg: &[u8], options: &[u8]) -> Result<Vec<u8>, String> {
+    use figment::providers::Serialized;
+    use figment::{Figment, Profile};
+
+    let mut graph = decode_typst_graph(arg)?;
+    let options: ciborium::Value = decode_cbor(options, "layout options")?;
+    graph.layout_config = Figment::from(Serialized::from(options, Profile::Default))
+        .extract()
+        .map_err(|error| format!("Invalid layout snapshot options: {error}"))?;
+    graph.validate_layout()?;
+    encode_cbor(&graph)
+}
+
+impl TypstGraph {
+    /// Decode a measured snapshot. The node store serializes word-size
+    /// independent labels, so WASM and native snapshots are interchangeable.
+    pub fn from_layout_snapshot(snapshot: &serde_json::Value) -> Result<Self, String> {
+        Self::deserialize(snapshot).map_err(|error| format!("Invalid layout snapshot: {error}"))
+    }
+}
+
+/// Return the physical incidence passed to `graph_impred_seed`.
+pub fn graph_impred_diagram_bytes(snapshot: &[u8]) -> Result<Vec<u8>, String> {
+    let snapshot: serde_json::Value = decode_cbor(snapshot, "ImPrEd graph snapshot")?;
+    let graph = TypstGraph::from_layout_snapshot(&snapshot)?;
+    let diagram = graph.impred_diagram().map_err(|error| error.to_string())?;
+    serde_json::to_vec(&diagram).map_err(|error| error.to_string())
+}
+
+/// Embedding-constrained seed for the JSON request `{diagram, scale,
+/// external_sides}` built from `graph_impred_diagram`.
+pub fn graph_impred_seed_bytes(request: &[u8]) -> Result<Vec<u8>, String> {
+    let request: crate::SeedRequest = serde_json::from_slice(request)
+        .map_err(|error| format!("Invalid embedding request JSON: {error}"))?;
+    let seed = request.initialize()?;
+    serde_json::to_vec(&seed).map_err(|error| error.to_string())
+}
+
+/// Relax a certified EC carrier while retaining native graph ownership.
+/// The complete physical routes accompany the archived graph so Hobby never
+/// interpolates an extra bookkeeping point at the half-edge storage boundary.
+pub fn graph_impred_layout_bytes(
+    snapshot: &[u8],
+    seed: &[u8],
+    options: &[u8],
+) -> Result<Vec<u8>, String> {
+    ImpredRun::start(snapshot, seed, options)?.result_bytes()
+}
+
+/// A native ImPrEd layout kept with its session, so a host can refine it in
+/// warm passes, for example around measured label boxes.
+pub struct ImpredRun {
+    pub session: crate::impred_projection::ProjectionSession,
+    pub layout: ImpredLayout,
+    pub config: ImpredConfig,
+}
+
+impl ImpredRun {
+    /// Project the snapshot onto the EC seed and solve with the Typst options.
+    pub fn start(snapshot: &[u8], seed: &[u8], options: &[u8]) -> Result<Self, String> {
+        let snapshot: serde_json::Value = decode_cbor(snapshot, "ImPrEd graph snapshot")?;
+        let graph = TypstGraph::from_layout_snapshot(&snapshot)?;
+        let options: serde_json::Value = decode_cbor(options, "ImPrEd layout options")?;
+        let seed = serde_json::from_slice(seed)
+            .map_err(|error| format!("Invalid EC layout seed: {error}"))?;
+        Self::new(graph, seed, &options)
+    }
+
+    /// Seed the graph with its embedding-constrained drawing at the `impred-spacing`
+    /// scale, as the Typst layout does, then solve.
+    #[cfg(feature = "svg")]
+    pub(crate) fn seeded(
+        mut graph: TypstGraph,
+        options: &serde_json::Value,
+    ) -> Result<Self, String> {
+        graph.layout_config = serde_json::from_value(options.clone())
+            .map_err(|error| format!("invalid layout options: {error}"))?;
+        if graph.layout_initialized {
+            let (config, attachment) = Self::options(options)?;
+            graph.layout_config.spring.external_pull_attachment = attachment;
+            let session = crate::impred_projection::ProjectionSession::from_layout(graph)
+                .map_err(|error| error.to_string())?;
+            let mut layout = session.impred_layout().map_err(|error| error.to_string())?;
+            layout.solve(config)?;
+            return Ok(Self {
+                session,
+                layout,
+                config,
+            });
+        }
+        let diagram = graph.impred_diagram().map_err(|error| error.to_string())?;
+        let request = crate::SeedRequest {
+            diagram: serde_json::from_value(diagram).map_err(|error| error.to_string())?,
+            scale: options
+                .get("impred-spacing")
+                .map_or(
+                    Some(ImpredConfig::default().target),
+                    serde_json::Value::as_f64,
+                )
+                .ok_or("ImPrEd spacing must be numeric")?,
+            external_sides: true,
+        };
+        let seed =
+            serde_json::to_value(request.initialize()?).map_err(|error| error.to_string())?;
+        Self::new(graph, seed, options)
+    }
+
+    /// Project the graph onto an EC seed and solve with `impred-*` options.
+    fn new(
+        mut graph: TypstGraph,
+        seed: serde_json::Value,
+        options: &serde_json::Value,
+    ) -> Result<Self, String> {
+        use crate::impred_projection::ProjectionSession;
+
+        let (config, attachment) = Self::options(options)?;
+        graph.layout_config.spring.external_pull_attachment = attachment;
+        let (session, _) =
+            ProjectionSession::initialize(graph, seed).map_err(|error| error.to_string())?;
+        let mut layout = session.impred_layout().map_err(|error| error.to_string())?;
+        layout.solve(config)?;
+        Ok(Self {
+            session,
+            layout,
+            config,
+        })
+    }
+
+    fn options(options: &serde_json::Value) -> Result<(ImpredConfig, f64), String> {
+        let mut settings =
+            serde_json::to_value(ImpredConfig::default()).map_err(|error| error.to_string())?;
+        for (option, field) in [
+            ("steps", "steps"),
+            ("step-scale", "step_scale"),
+            ("spacing", "target"),
+            ("repulsion", "repulsion"),
+            ("attraction", "attraction"),
+            ("parallel-balance", "parallel_attraction_balance"),
+            ("pull", "pull"),
+            ("pull-balance", "pull_balance"),
+            ("external-max-points", "external_max_points"),
+            ("split-length-ratio", "split_length_ratio"),
+            ("contract-chord-ratio", "contract_chord_ratio"),
+            ("edge-clearance", "edge_clearance"),
+            ("node-edge-strength", "node_edge_strength"),
+            ("labels", "labels"),
+            ("level", "level"),
+        ] {
+            if let Some(value) = options.get(format!("impred-{option}")) {
+                settings[field] = value.clone();
+            }
+        }
+        let config: ImpredConfig = serde_json::from_value(settings)
+            .map_err(|error| format!("Invalid ImPrEd options: {error}"))?;
+        let attachment = match options.get("impred-pull-attachment") {
+            Some(value) => value
+                .as_f64()
+                .ok_or("ImPrEd attachment pull must be numeric")?,
+            None => 4.0,
+        };
+        if !attachment.is_finite() || attachment < 0.0 {
+            return Err("ImPrEd attachment pull must be finite and nonnegative".to_owned());
+        }
+        config.validate()?;
+        Ok((config, attachment))
+    }
+
+    /// Continue from the current geometry without creating a new EC seed.
+    #[cfg(feature = "svg")]
+    pub(crate) fn refine(&mut self, options: &serde_json::Value) -> Result<(), String> {
+        let mut graph = self
+            .session
+            .apply_impred_layout(&self.layout)
+            .map_err(|error| error.to_string())?;
+        graph.layout_initialized = true;
+        *self = Self::seeded(graph, options)?;
+        Ok(())
+    }
+
+    /// The layout graph and complete carriers, as `graph_impred_layout` returns.
+    pub fn result_bytes(&self) -> Result<Vec<u8>, String> {
+        let graph = self
+            .session
+            .apply_impred_layout(&self.layout)
+            .map_err(|error| error.to_string())?;
+        let carriers: Vec<Vec<_>> = self
+            .layout
+            .routes
+            .iter()
+            .map(|route| {
+                route
+                    .iter()
+                    .map(|&point| self.layout.positions[point])
+                    .collect()
+            })
+            .collect();
+        #[derive(Serialize)]
+        struct ResultGeometry {
+            graph: Vec<u8>,
+            carriers: Vec<Vec<[f64; 2]>>,
+        }
+        let result = ResultGeometry {
+            graph: encode_typst_graph(&graph)?,
+            carriers,
+        };
+        let mut bytes = Vec::new();
+        ciborium::into_writer(&result, &mut bytes).map_err(|error| error.to_string())?;
+        Ok(bytes)
+    }
+}
+
 fn typst_graph_from_dot(dot: DotGraph) -> TypstGraph {
     TypstGraph::from_dot(dot, &default_figment())
 }
@@ -499,9 +716,64 @@ fn encode_subgraph(subgraph: &SuBitGraph) -> Result<Vec<u8>, String> {
 pub fn graph_from_spec_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
     let envelope: TypstGraphSpecEnvelope = ciborium::de::from_reader(arg)
         .map_err(|err| format!("Failed to deserialize graph spec: {err}"))?;
-    encode_typst_graph(&typst_graph_from_dot(graph_from_spec(
-        envelope.into_graph()?,
-    )?))
+    encode_typst_graph(&TypstGraph::from_spec(envelope.into_graph()?)?)
+}
+
+impl TypstGraph {
+    /// Build the graph a spec describes, as `graph.build` does in Typst.
+    pub(crate) fn from_spec(spec: TypstGraphSpec) -> Result<Self, String> {
+        // Builder half-edges follow source/sink input order. Reuse the same ID
+        // completion as DotGraph before attaching geometry to the reordered graph.
+        let endpoints = spec
+            .edges
+            .iter()
+            .flat_map(|edge| edge.source.iter().chain(edge.sink.iter()))
+            .collect::<Vec<_>>();
+        let mut ids: HedgeVec<Option<Hedge>> = endpoints
+            .iter()
+            .map(|endpoint| endpoint.id.map(Hedge))
+            .collect();
+        let used = ids.iter().filter_map(|(_, id)| *id).collect::<HashSet<_>>();
+        ids.fill_in(|id| used.contains(id));
+        let routes = endpoints
+            .iter()
+            .map(|endpoint| {
+                endpoint
+                    .route_points
+                    .iter()
+                    .map(|point| {
+                        if !point.x.is_finite() || !point.y.is_finite() {
+                            return Err("route-points coordinates must be finite".to_string());
+                        }
+                        Ok(Point2::new(point.x, point.y))
+                    })
+                    .collect::<Result<Vec<_>, String>>()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut graph = typst_graph_from_dot(graph_from_spec(spec)?);
+        for ((_, id), route) in ids.into_iter().zip(routes) {
+            graph.graph[id.expect("half-edge IDs completed")].route_points = route;
+        }
+        Ok(graph)
+    }
+
+    /// Node records in index order, as `graph.nodes` returns them.
+    pub(crate) fn node_records(&self) -> Result<Vec<TypstDotNode>, String> {
+        with_dot_view(self, |graph| {
+            Ok(graph.vertex_data().map(node_view_to_output).collect())
+        })
+    }
+
+    /// Edge records in index order, as `graph.edges` returns them.
+    pub(crate) fn edge_records(&self) -> Result<Vec<TypstDotEdge>, String> {
+        let edges = with_dot_view(self, |graph| {
+            Ok(graph
+                .edge_data()
+                .map(|edge| edge_view_to_output(graph, edge))
+                .collect::<Vec<_>>())
+        })?;
+        Ok(edges_with_route_points(self, edges))
+    }
 }
 
 pub fn encode_graph_spec_bytes(spec: &TypstGraphSpec) -> Result<Vec<u8>, String> {
@@ -513,15 +785,10 @@ pub fn encode_graph_spec_bytes(spec: &TypstGraphSpec) -> Result<Vec<u8>, String>
 }
 
 pub fn graph_with_data_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>, String> {
-    let graph = decode_typst_graph(arg)?;
-    let layout_config = graph.layout_config.clone();
-    let mut graph = graph.to_dot_graph();
+    let mut graph = decode_typst_graph(arg)?;
     let patch: TypstGraphDataPatch = decode_cbor(arg2, "graph data patch")?;
     apply_graph_data_patch(&mut graph, patch)?;
-    encode_typst_graph(&TypstGraph::from_dot_with_layout_config(
-        graph,
-        layout_config,
-    ))
+    encode_typst_graph(&graph)
 }
 
 pub fn graph_node_data_by_name_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>, String> {
@@ -562,9 +829,7 @@ pub fn graph_edge_data_by_name_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>,
 }
 
 pub fn graph_set_node_data_by_name_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>, String> {
-    let graph = decode_typst_graph(arg)?;
-    let layout_config = graph.layout_config.clone();
-    let mut graph = graph.to_dot_graph();
+    let mut graph = decode_typst_graph(arg)?;
     let patch: TypstNamedDataPatch = decode_cbor(arg2, "named node data patch")?;
     let node = graph
         .graph
@@ -573,17 +838,12 @@ pub fn graph_set_node_data_by_name_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<
             (data.name.as_deref() == Some(patch.name.as_str())).then_some(index)
         })
         .ok_or_else(|| format!("No node named {:?}", patch.name))?;
-    graph.graph[node].payload = Some(patch.data);
-    encode_typst_graph(&TypstGraph::from_dot_with_layout_config(
-        graph,
-        layout_config,
-    ))
+    graph.graph[node].data = Some(patch.data);
+    encode_typst_graph(&graph)
 }
 
 pub fn graph_set_edge_data_by_name_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>, String> {
-    let graph = decode_typst_graph(arg)?;
-    let layout_config = graph.layout_config.clone();
-    let mut graph = graph.to_dot_graph();
+    let mut graph = decode_typst_graph(arg)?;
     let patch: TypstNamedDataPatch = decode_cbor(arg2, "named edge data patch")?;
     let edge = graph
         .graph
@@ -598,11 +858,8 @@ pub fn graph_set_edge_data_by_name_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<
             .then_some(index)
         })
         .ok_or_else(|| format!("No edge named {:?}", patch.name))?;
-    graph.graph[edge].payload = Some(patch.data);
-    encode_typst_graph(&TypstGraph::from_dot_with_layout_config(
-        graph,
-        layout_config,
-    ))
+    graph.graph[edge].data = Some(patch.data);
+    encode_typst_graph(&graph)
 }
 
 pub fn graph_apply_structural_patches_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>, String> {
@@ -621,16 +878,16 @@ fn apply_typst_graph_structural_patch(
     let original_edge_positions = (0..graph.graph.n_edges())
         .map(|index| graph.graph[EdgeIndex(index)].pos)
         .collect::<Vec<_>>();
-    let mut patched_node_positions = vec![false; graph.graph.n_nodes()];
+    let mut patched_node_positions = vec![false; graph.graph.node_bound()];
     let mut patched_edge_positions = vec![false; graph.graph.n_edges()];
     let mut refresh_positions = false;
 
     for node in patch.nodes {
-        if node.index >= graph.graph.n_nodes() {
+        if node.index >= graph.graph.node_bound() {
             return Err(format!(
                 "Node structural patch index {} is out of bounds for graph with {} nodes",
                 node.index,
-                graph.graph.n_nodes()
+                graph.graph.node_bound()
             ));
         }
 
@@ -749,7 +1006,18 @@ fn apply_typst_graph_structural_patch(
             data.port_label = Some(port_label);
         }
         if let Some(compass) = hedge.compass {
-            data.compasspt = parse_endpoint_compass(&compass)?.map(compass_pt_to_string);
+            data.compasspt = parse_compass(&compass)?.map(|compass| compass.to_string());
+        }
+        if let Some(points) = hedge.route_points {
+            data.route_points = points
+                .into_iter()
+                .map(|point| {
+                    if !point.x.is_finite() || !point.y.is_finite() {
+                        return Err("route-points coordinates must be finite".to_string());
+                    }
+                    Ok(Point2::new(point.x, point.y))
+                })
+                .collect::<Result<_, String>>()?;
         }
     }
 
@@ -787,7 +1055,7 @@ fn point_statements_changed(statements: &BTreeMap<String, String>) -> bool {
 }
 
 fn typst_node_positions(graph: &TypstGraph) -> Vec<ResolvedPoint> {
-    let mut positions = vec![ResolvedPoint::default(); graph.graph.n_nodes()];
+    let mut positions = vec![ResolvedPoint::default(); graph.graph.node_bound()];
     for (index, _, node) in graph.graph.iter_nodes() {
         positions[index.0] = ResolvedPoint {
             x: node.pos.x,
@@ -801,7 +1069,7 @@ fn typst_node_positions(graph: &TypstGraph) -> Vec<ResolvedPoint> {
 
 fn refresh_structural_state_from_statements(graph: &mut TypstGraph) {
     let mut group_map = HashMap::new();
-    for index in 0..graph.graph.n_nodes() {
+    for index in 0..graph.graph.node_bound() {
         let index = NodeIndex(index);
         let node = &mut graph.graph[index];
         let statements = node.statements.clone();
@@ -912,21 +1180,24 @@ fn statement_radians(statements: &BTreeMap<String, String>, key: &str) -> Option
     })
 }
 
-fn apply_graph_data_patch(graph: &mut DotGraph, patch: TypstGraphDataPatch) -> Result<(), String> {
+fn apply_graph_data_patch(
+    graph: &mut TypstGraph,
+    patch: TypstGraphDataPatch,
+) -> Result<(), String> {
     if let Some(data) = patch.data {
-        graph.global_data.payload = Some(data);
+        graph.data = Some(data);
     }
 
     for node in patch.nodes {
-        if node.index >= graph.graph.n_nodes() {
+        if node.index >= graph.graph.node_bound() {
             return Err(format!(
                 "Node data patch index {} is out of bounds for graph with {} nodes",
                 node.index,
-                graph.graph.n_nodes()
+                graph.graph.node_bound()
             ));
         }
         if let Some(data) = node.data {
-            graph.graph[NodeIndex(node.index)].payload = Some(data);
+            graph.graph[NodeIndex(node.index)].data = Some(data);
         }
     }
 
@@ -946,15 +1217,15 @@ fn apply_graph_data_patch(graph: &mut DotGraph, patch: TypstGraphDataPatch) -> R
             .ok_or_else(|| format!("Edge data patch index {} could not be resolved", edge.index))?;
 
         if let Some(data) = edge.data {
-            graph.graph[edge_index].payload = Some(data);
+            graph.graph[edge_index].data = Some(data);
         }
         if let Some(data) = edge.source {
             let hedge = endpoint_hedge(pair, Flow::Source, edge.index)?;
-            graph.graph[hedge].payload = Some(data);
+            graph.graph[hedge].data = Some(data);
         }
         if let Some(data) = edge.sink {
             let hedge = endpoint_hedge(pair, Flow::Sink, edge.index)?;
-            graph.graph[hedge].payload = Some(data);
+            graph.graph[hedge].data = Some(data);
         }
     }
 
@@ -967,7 +1238,7 @@ fn apply_graph_data_patch(graph: &mut DotGraph, patch: TypstGraphDataPatch) -> R
             ));
         }
         if let Some(data) = hedge.data {
-            graph.graph[Hedge(hedge.index)].payload = Some(data);
+            graph.graph[Hedge(hedge.index)].data = Some(data);
         }
     }
 
@@ -994,7 +1265,9 @@ pub fn decode_graph_bytes_list(arg: &[u8]) -> Result<Vec<Vec<u8>>, String> {
 
 pub fn graph_info_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
     let graph = decode_typst_graph(arg)?;
-    let info = with_dot_view(&graph, |graph| Ok(graph_info(graph)))?;
+    let mut info = with_dot_view(&graph, |graph| Ok(graph_info(graph)))?;
+    // DOT export omits layout keys; inspection retains the parsed statements.
+    info.global_statements = graph.global_statements;
     encode_cbor(&info)
 }
 
@@ -1004,14 +1277,7 @@ pub fn graph_dot_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn graph_nodes_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
-    let graph = decode_typst_graph(arg)?;
-    let nodes = with_dot_view(&graph, |graph| {
-        Ok(graph
-            .vertex_data()
-            .map(node_view_to_output)
-            .collect::<Vec<_>>())
-    })?;
-    encode_cbor(&nodes)
+    encode_cbor(&decode_typst_graph(arg)?.node_records()?)
 }
 
 pub fn graph_nodes_of_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>, String> {
@@ -1027,14 +1293,7 @@ pub fn graph_nodes_of_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>, String> 
 }
 
 pub fn graph_edges_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
-    let graph = decode_typst_graph(arg)?;
-    let edges = with_dot_view(&graph, |graph| {
-        Ok(graph
-            .edge_data()
-            .map(|edge| edge_view_to_output(graph, edge))
-            .collect::<Vec<_>>())
-    })?;
-    encode_cbor(&edges_with_route_points(&graph, edges))
+    encode_cbor(&decode_typst_graph(arg)?.edge_records()?)
 }
 
 pub fn graph_edges_of_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>, String> {
@@ -1320,11 +1579,9 @@ impl TypstGraph {
         let invalid = || "Invalid cut input graph topology".to_string();
         let involution: &Involution = self.graph.as_ref();
         let mappings: Vec<_> = involution.iter().map(|(_, mapping)| mapping).collect();
-        let node_hedges: Hedge = self.graph.node_store.len();
         if mappings.len() != self.n_hedges()
             || self.iter_hedges().count() != self.n_hedges()
-            || node_hedges.0 != self.n_hedges()
-            || self.graph.node_store.iter().count() != self.n_nodes()
+            || self.graph.node_store.n_hedges() != self.n_hedges()
         {
             return Err(invalid());
         }
@@ -1394,10 +1651,11 @@ impl TypstGraph {
         }
         let mut graph = decode_typst_graph(arg)?;
         graph.validate_cut_topology()?;
-        let (n_nodes, n_edges, n_hedges) = (graph.n_nodes(), graph.n_edges(), graph.n_hedges());
+        let (node_bound, n_edges, n_hedges) =
+            (graph.node_bound(), graph.n_edges(), graph.n_hedges());
         let mut result = TypstCutResult {
             graph: Vec::new(),
-            nodes: (0..n_nodes).map(Some).collect(),
+            nodes: (0..node_bound).map(Some).collect(),
             edges: (0..n_edges)
                 .map(|edge| TypstCutEdgeOrigin {
                     edge,
@@ -1441,7 +1699,7 @@ impl TypstGraph {
                 .ok_or_else(too_large)?;
         }
         let extra_endpoints = 2 * (windings - entries.len());
-        let output_nodes = n_nodes
+        let output_nodes = node_bound
             .checked_add(extra_endpoints)
             .filter(|n| *n <= MAX_ITEMS)
             .ok_or_else(too_large)?;
@@ -1587,7 +1845,7 @@ pub fn graph_join_by_edge_key_bytes(
     validate_join_identities(&left.graph, &spec.key, false)?;
     validate_join_identities(&right.graph, &spec.key, false)?;
     validate_join_names(&left.graph, &right.graph)?;
-    let left_nodes = left.graph.iter_nodes().count();
+    let left_nodes = left.graph.node_bound();
     let left_hedges = left.graph.iter_hedges().count();
     let left_map = edge_origin_map(&left.graph);
     let right_map = edge_origin_map(&right.graph);
@@ -1632,7 +1890,7 @@ pub fn graph_join_by_hedge_key_bytes(
     validate_join_identities(&left.graph, &spec.key, true)?;
     validate_join_identities(&right.graph, &spec.key, true)?;
     validate_join_names(&left.graph, &right.graph)?;
-    let left_nodes = left.graph.iter_nodes().count();
+    let left_nodes = left.graph.node_bound();
     let left_hedges = left.graph.iter_hedges().count();
     let left_map = edge_origin_map(&left.graph);
     let right_map = edge_origin_map(&right.graph);
@@ -1801,10 +2059,8 @@ fn encode_join_result(
 ) -> Result<Vec<u8>, String> {
     let graph_bytes = encode_typst_graph(&graph)?;
     let dot = graph.to_dot_graph();
-    let nodes = dot
-        .iter_nodes()
-        .enumerate()
-        .map(|(i, _)| TypstJoinOrigin {
+    let nodes = (0..dot.node_bound())
+        .map(|i| TypstJoinOrigin {
             left: (i < left_nodes).then_some(i),
             right: if i >= left_nodes {
                 Some(i - left_nodes)
@@ -1951,7 +2207,7 @@ fn graph_from_spec(spec: TypstGraphSpec) -> Result<DotGraph, String> {
 
     let mut graph = DotGraph {
         global_data,
-        graph: builder.build::<DefaultNodeStore<DotVertexData>>(),
+        graph: builder.build::<NodeForest>(),
     };
     graph
         .apply_explicit_id_ordering()
@@ -2458,7 +2714,7 @@ fn endpoint_spec_to_hedge_data(
             compasspt: endpoint
                 .compass
                 .as_deref()
-                .map(parse_endpoint_compass)
+                .map(parse_compass)
                 .transpose()?
                 .flatten(),
         },
@@ -2484,10 +2740,6 @@ fn parse_flow(value: &str) -> Result<Flow, String> {
     }
 }
 
-fn parse_endpoint_compass(value: &str) -> Result<Option<CompassPt>, String> {
-    parse_compass(value)
-}
-
 fn statement_value<'a>(data: EdgeData<&'a DotEdgeData>, key: &str) -> Option<&'a str> {
     data.data.statements.get(key).map(String::as_str)
 }
@@ -2496,7 +2748,7 @@ fn hedge_value(data: &DotHedgeData, key: &str) -> Option<String> {
     match key {
         "statement" => data.statement.clone(),
         "port-label" => data.port_label.clone(),
-        "compass" => data.compasspt.map(compass_pt_to_string),
+        "compass" => data.compasspt.map(|compass| compass.to_string()),
         "id" => data.id.map(|id| id.0.to_string()),
         _ => None,
     }
@@ -2699,23 +2951,6 @@ fn parse_rad(statements: &BTreeMap<String, String>, key: &str) -> Option<f64> {
     })
 }
 
-fn parse_compass(value: &str) -> Result<Option<CompassPt>, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "" | "none" => Ok(None),
-        "n" => Ok(Some(CompassPt::N)),
-        "ne" => Ok(Some(CompassPt::NE)),
-        "e" => Ok(Some(CompassPt::E)),
-        "se" => Ok(Some(CompassPt::SE)),
-        "s" => Ok(Some(CompassPt::S)),
-        "sw" => Ok(Some(CompassPt::SW)),
-        "w" => Ok(Some(CompassPt::W)),
-        "nw" => Ok(Some(CompassPt::NW)),
-        "c" => Ok(Some(CompassPt::C)),
-        "_" => Ok(Some(CompassPt::Underscore)),
-        other => Err(format!("Invalid compass point: {other}")),
-    }
-}
-
 fn orientation_to_string(orientation: &ArchivedOrientation) -> &'static str {
     match orientation {
         ArchivedOrientation::Default => "default",
@@ -2724,43 +2959,64 @@ fn orientation_to_string(orientation: &ArchivedOrientation) -> &'static str {
     }
 }
 
+/// Spells an archived compass byte, or `?` for an invalid one.
 fn compass_to_string(compass: u8) -> String {
-    match compass {
-        0 => "n",
-        1 => "ne",
-        2 => "e",
-        3 => "se",
-        4 => "s",
-        5 => "sw",
-        6 => "w",
-        7 => "nw",
-        8 => "c",
-        9 => "_",
-        _ => "?",
-    }
-    .to_string()
-}
-
-fn compass_pt_to_string(compass: CompassPt) -> String {
-    match compass {
-        CompassPt::N => "n",
-        CompassPt::NE => "ne",
-        CompassPt::E => "e",
-        CompassPt::SE => "se",
-        CompassPt::S => "s",
-        CompassPt::SW => "sw",
-        CompassPt::W => "w",
-        CompassPt::NW => "nw",
-        CompassPt::C => "c",
-        CompassPt::Underscore => "_",
-    }
-    .to_string()
+    CompassPt::try_from(compass).map_or_else(|_| "?".to_owned(), |compass| compass.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ciborium::Value;
+    use serde_json::json;
+
+    #[test]
+    fn layout_snapshot_preserves_constraints_and_measured_fields() {
+        let graph =
+            TypstGraph::parse("digraph { a [pos=\"1,2!\",\"layout-width\"=3]; a -> b [id=0]; }")
+                .unwrap();
+        let bytes = encode_typst_graph(&graph).unwrap();
+        let options =
+            BTreeMap::from([("layout-algo", "impred"), ("external-pull-attachment", "4")]);
+        let snapshot =
+            graph_layout_snapshot_bytes(&bytes, &encode_cbor(&options).unwrap()).unwrap();
+        let mut restored: TypstGraph = decode_cbor(&snapshot, "snapshot").unwrap();
+        assert!(matches!(
+            restored.layout_config.layout_algo,
+            crate::LayoutAlgo::Impred
+        ));
+        assert_eq!(restored.layout_config.spring.external_pull_attachment, 4.0);
+        assert_eq!(
+            encode_cbor(&restored.graph).unwrap(),
+            encode_cbor(&graph.graph).unwrap()
+        );
+        assert!(restored
+            .layout_with_subgraph(None)
+            .unwrap_err()
+            .contains("shared Typst pipeline to prepare a constrained EC seed"));
+    }
+
+    #[test]
+    fn layout_snapshot_is_word_size_independent() {
+        let source = format!("digraph {{ {} }}", "a -> b;".repeat(36));
+        let graph = TypstGraph::parse(&source).unwrap();
+        let snapshot = serde_json::to_value(&graph).unwrap();
+        // Bitvec's serde form embeds its storage word width, which differs
+        // between WASM and native builds; the node store must not use it.
+        assert!(!snapshot["graph"]["node_store"]
+            .to_string()
+            .contains("bitvec"));
+        let restored = TypstGraph::from_layout_snapshot(&snapshot).unwrap();
+        assert_eq!(
+            encode_cbor(&restored).unwrap(),
+            encode_cbor(&graph).unwrap()
+        );
+        let mut corrupt = snapshot;
+        corrupt["graph"]["node_store"]["topology"]["label"][0] = json!(99);
+        assert!(TypstGraph::from_layout_snapshot(&corrupt)
+            .unwrap_err()
+            .contains("Invalid layout snapshot"));
+    }
 
     fn cut_fixture(orientation: Orientation) -> TypstGraph {
         let mut builder = DotBuilder::new();
@@ -2894,10 +3150,10 @@ mod tests {
                     let result = cut_result(&graph, &[entry]).unwrap();
                     let output = decode_typst_graph(&result.graph).unwrap();
                     output.check().unwrap();
-                    assert_eq!(output.n_nodes(), 3 + 2 * (winding - 1));
+                    assert_eq!(output.n_live(), 3 + 2 * (winding - 1));
                     assert_eq!(output.n_edges(), 3 + winding);
                     assert_eq!(output.n_hedges(), 5 + 2 * (winding - 1));
-                    assert_eq!(result.nodes.len(), output.n_nodes());
+                    assert_eq!(result.nodes.len(), output.node_bound());
                     assert_eq!(result.edges.len(), output.n_edges());
                     assert_eq!(result.hedges.len(), output.n_hedges());
                     assert_eq!(output.name, graph.name);
@@ -3094,7 +3350,7 @@ mod tests {
             let bytes = crate::api::layout_parsed_graph_bytes(&cut.graph, &settings).unwrap();
             let after = decode_typst_graph(&bytes).unwrap();
             after.check().unwrap();
-            assert_eq!(after.n_nodes(), before.n_nodes());
+            assert_eq!(after.n_live(), before.n_live());
             assert_eq!(after.n_hedges(), before.n_hedges());
             assert_eq!(after.n_edges(), before.n_edges());
             for ((pair, edge, data), (original_pair, original_edge, _)) in
@@ -3128,7 +3384,7 @@ mod tests {
             assert_eq!(result.graph, bytes);
             assert_eq!(
                 result.nodes,
-                (0..graph.n_nodes()).map(Some).collect::<Vec<_>>()
+                (0..graph.node_bound()).map(Some).collect::<Vec<_>>()
             );
             assert_eq!(
                 result.hedges,
@@ -3215,7 +3471,7 @@ mod tests {
         );
         assert_eq!(
             recut.nodes,
-            (0..output.n_nodes()).map(Some).collect::<Vec<_>>()
+            (0..output.node_bound()).map(Some).collect::<Vec<_>>()
         );
     }
 
@@ -3241,9 +3497,12 @@ mod tests {
                     let selected: Vec<Value> = decode_cbor(&result.unwrap(), "selection").unwrap();
                     assert!(selected.is_empty());
                 } else {
-                    assert_eq!(result.unwrap_err(), format!(
-                        "Archived subgraph has {size} bits, but graph has {n_hedges} half-edges; sizes must match"
-                    ));
+                    assert_eq!(
+                        result.unwrap_err(),
+                        format!(
+                            "Archived subgraph has {size} bits, but graph has {n_hedges} half-edges; sizes must match"
+                        )
+                    );
                 }
             }
         }
@@ -3393,7 +3652,7 @@ mod tests {
         }
         let mut graph = cut_fixture(Orientation::Default);
         graph.graph.node_store = HedgeGraphBuilder::<TypstEdge, TypstNode, TypstHedge>::new()
-            .build::<DefaultNodeStore<TypstNode>>()
+            .build::<NodeForest>()
             .node_store;
         assert!(cut_result(
             &graph,
@@ -3550,6 +3809,184 @@ mod tests {
         assert_eq!(output[EdgeIndex(1)].to, Some((NodeIndex(0), sink)));
         assert_eq!(result.nodes[0], Some(0));
         assert!(output[edge].cut_name().unwrap().unwrap().ends_with(".0"));
+    }
+
+    #[test]
+    fn layered_routes_and_positions_survive_serialized_zero_step_force_passes() {
+        for shifted in [false, true] {
+            let mut graph = TypstGraph::parse(
+                "digraph { a -> b; b -> c; c -> d; a -> d; ext [style=invis]; ext -> a; d -> ext; }",
+            )
+            .unwrap();
+            graph.layout_config.layout_algo = crate::LayoutAlgo::Dot;
+            graph.layout_config.label_steps = 0;
+            if shifted {
+                graph.graph[NodeIndex(1)].shift = Some(Vector2::new(0.375, -0.625));
+                for index in 0..graph.n_edges() {
+                    graph.graph[EdgeIndex(index)].shift = Some(Vector2::new(-0.25, 0.5));
+                }
+            }
+            graph.layout_with_subgraph(None).unwrap();
+            let positions = |graph: &TypstGraph| {
+                let nodes = (0..graph.node_bound())
+                    .map(|index| graph.graph[NodeIndex(index)].pos)
+                    .collect::<Vec<_>>();
+                let edges = (0..graph.n_edges())
+                    .map(|index| graph.graph[EdgeIndex(index)].pos)
+                    .collect::<Vec<_>>();
+                let routes = (0..graph.n_hedges())
+                    .map(|index| graph.graph[Hedge(index)].route_points.clone())
+                    .collect::<Vec<_>>();
+                (nodes, edges, routes)
+            };
+            let expected = positions(&graph);
+            assert!(expected.2.iter().any(|route| !route.is_empty()));
+            // The initialized state must survive the same archive boundary used
+            // by consecutive public Typst layout calls.
+            for _ in 0..2 {
+                graph = decode_typst_graph(&encode_typst_graph(&graph).unwrap()).unwrap();
+                graph.layout_config.layout_algo = crate::LayoutAlgo::Force;
+                graph.layout_config.schedule.steps = 0;
+                graph.layout_config.depth_scale = 0.0;
+                graph.layout_with_subgraph(None).unwrap();
+                let actual = positions(&graph);
+                assert_eq!(
+                    actual.2.iter().map(Vec::len).collect::<Vec<_>>(),
+                    expected.2.iter().map(Vec::len).collect::<Vec<_>>()
+                );
+                for (actual, expected) in actual
+                    .0
+                    .iter()
+                    .chain(&actual.1)
+                    .chain(actual.2.iter().flatten())
+                    .zip(
+                        expected
+                            .0
+                            .iter()
+                            .chain(&expected.1)
+                            .chain(expected.2.iter().flatten()),
+                    )
+                {
+                    assert!(
+                        (actual.x - expected.x).abs() < 1e-12
+                            && (actual.y - expected.y).abs() < 1e-12,
+                        "shifted={shifted}: expected {expected:?}, got {actual:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn route_points_survive_graph_spec_ordering_and_payload_updates() {
+        let integer_point: TypstPoint = decode_cbor(
+            &encode_cbor(&BTreeMap::from([("x", 1), ("y", -2)])).unwrap(),
+            "route point",
+        )
+        .unwrap();
+        assert_eq!(integer_point, TypstPoint { x: 1.0, y: -2.0 });
+        let endpoint = |node, id, x| TypstEndpointSpec {
+            node,
+            id,
+            statement: None,
+            data: None,
+            port_label: None,
+            compass: None,
+            in_subgraph: false,
+            route_points: vec![TypstPoint { x, y: 0.5 }],
+        };
+        let edge = |name: &str, source, sink| TypstEdgeSpec {
+            name: Some(name.to_owned()),
+            source,
+            sink,
+            data: None,
+            orientation: None,
+            flow: None,
+            id: None,
+            pos: None,
+            statements: BTreeMap::new(),
+        };
+        let spec = TypstGraphSpec {
+            name: None,
+            data: None,
+            statements: BTreeMap::new(),
+            default_edge_statements: BTreeMap::new(),
+            default_node_statements: BTreeMap::new(),
+            nodes: (0..2)
+                .map(|index| TypstNodeSpec {
+                    name: Some(format!("n{index}")),
+                    index: Some(index),
+                    data: None,
+                    pos: None,
+                    statements: BTreeMap::new(),
+                })
+                .collect(),
+            edges: vec![
+                edge(
+                    "paired",
+                    Some(endpoint(0, Some(3), 10.0)),
+                    Some(endpoint(1, Some(1), 11.0)),
+                ),
+                edge("dangling", Some(endpoint(0, None, 12.0)), None),
+                edge(
+                    "loop",
+                    Some(endpoint(1, None, 13.0)),
+                    Some(endpoint(1, None, 14.0)),
+                ),
+            ],
+        };
+        let bytes = graph_from_spec_bytes(&encode_graph_spec_bytes(&spec).unwrap()).unwrap();
+        let expected = [12.0, 11.0, 13.0, 10.0, 14.0];
+        let check = |bytes: &[u8]| {
+            let graph = decode_typst_graph(bytes).unwrap();
+            for (id, x) in expected.into_iter().enumerate() {
+                assert_eq!(
+                    graph.graph[Hedge(id)].route_points,
+                    vec![Point2::new(x, 0.5)]
+                );
+            }
+            let exported: Vec<TypstDotEdge> =
+                decode_cbor(&graph_edges_bytes(bytes).unwrap(), "edges").unwrap();
+            for endpoint in exported
+                .iter()
+                .flat_map(|edge| edge.source.iter().chain(edge.sink.iter()))
+            {
+                assert_eq!(
+                    endpoint.route_points,
+                    vec![TypstPoint {
+                        x: expected[endpoint.hedge],
+                        y: 0.5
+                    }]
+                );
+            }
+        };
+        check(&bytes);
+        let bytes = graph_with_data_bytes(
+            &bytes,
+            &encode_cbor(&BTreeMap::from([("data", vec![1u8, 2])])).unwrap(),
+        )
+        .unwrap();
+        check(&bytes);
+        for (name, update) in [
+            (
+                "n0",
+                graph_set_node_data_by_name_bytes as fn(&[u8], &[u8]) -> Result<Vec<u8>, String>,
+            ),
+            ("paired", graph_set_edge_data_by_name_bytes),
+        ] {
+            let patch = ciborium::Value::Map(vec![
+                ("name".into(), name.into()),
+                ("data".into(), ciborium::Value::Bytes(vec![3, 4])),
+            ]);
+            check(&update(&bytes, &encode_cbor(&patch).unwrap()).unwrap());
+        }
+        let mut invalid = spec;
+        invalid.edges[0].source.as_mut().unwrap().route_points[0].x = f64::NAN;
+        assert!(
+            graph_from_spec_bytes(&encode_graph_spec_bytes(&invalid).unwrap())
+                .unwrap_err()
+                .contains("finite")
+        );
     }
 
     #[test]

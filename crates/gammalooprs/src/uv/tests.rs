@@ -2,16 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use crate::cff::expression::OrientationID;
+use crate::cff::OrientationID;
 
+use crate::graph::LMBext;
 use crate::graph::cuts::CutSet;
-use crate::graph::edge::ParseEdge;
 use crate::graph::feynman_graph::FeynmanGraph;
-use crate::graph::global::ParseData;
-use crate::graph::hedge_data::ParseHedgeData;
-use crate::graph::parse::ParseGraph;
-use crate::graph::vertex::ParseVertex;
-use crate::graph::{LMBext, LoopMomentumBasis};
 use crate::initialisation::test_initialise;
 use crate::integrands::process::OrientationProfileMode;
 use crate::model::Model;
@@ -21,50 +16,44 @@ use crate::settings::GlobalSettings;
 use crate::settings::global::OrientationPattern;
 use crate::utils::{GS, W_};
 use crate::uv::approx::{CutStructure, OrientationProjection};
+use crate::uv::marker::{UvMarker, UvOperation};
 use crate::uv::profile::{ProfileSettings, UVProfileable};
 use crate::uv::wood::CutWoods;
 use crate::uv::{
     ApproximationType, CTRenormalizationRule, RenormalizationPrescriptionSettings, Spinney,
     UVOrchestrator, UVgenerationSettings, UltravioletGraph,
-    marker::{UvMarker, UvOperation},
 };
 
 use linnet::half_edge::involution::{EdgeIndex, Hedge};
 
 use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike, SubSetOps};
-use linnet::half_edge::{builder::HedgeGraphBuilder, involution::Flow};
 
 use symbolica::atom::Symbol;
 use symbolica::symbol;
 
-use crate::{
-    dot,
-    graph::{Graph, parse::IntoGraph},
-    momentum::signature::LoopExtSignature,
-    processes::{CrossSection, CutId},
-    settings::RuntimeSettings,
-    settings::global::GenerationSettings,
-    utils::load_generic_model,
-};
-use symbolica::{
-    atom::{Atom, AtomCore},
-    function, parse,
-};
+use crate::dot;
+use crate::graph::Graph;
+use crate::graph::parse::IntoGraph;
+use crate::processes::{CrossSection, CutId};
+use crate::settings::RuntimeSettings;
+use crate::settings::global::GenerationSettings;
+use crate::utils::load_generic_model;
+use symbolica::atom::{Atom, AtomCore};
+use symbolica::evaluate::InliningPolicy;
+use symbolica::{function, parse};
 
 #[test]
 fn analytical_uv_limits_match_compact_and_explicit_energies() -> Result<(), eyre::Report> {
     test_initialise()?;
-    let graph: Graph = dot!(
-        digraph analytical_energy_limit {
-            edge [particle="H" num=1];
-            node [num=1];
-            ext [style=invis];
-            ext -> A:0 [id=0];
-            B:1 -> ext [id=1];
-            A -> B [id=2];
-            A -> B [id=3];
-        }
-    )?;
+    let graph: Graph = dot!(digraph analytical_energy_limit { graph [projector=1]
+        edge [particle="H" num=1];
+        node [num=1];
+        ext [style=invis];
+        ext -> A:0 [id=0];
+        B:1 -> ext [id=1];
+        A -> B [id=2 lmb_id=0];
+        A -> B [id=3];
+    })?;
     let lmb = &graph.loop_momentum_basis;
     assert_eq!(lmb.loop_edges.len(), 1);
     let edge = lmb.loop_edges[LoopIndex(0)];
@@ -77,13 +66,18 @@ fn analytical_uv_limits_match_compact_and_explicit_energies() -> Result<(), eyre
     );
     let source = &numerator * &compact;
     let lambda = symbol!("analytical_energy_limit::lambda");
-    let compact_limits = graph.all_limits(&graph.full_filter(), &source, lambda, lmb);
+    let compact_limits = graph.all_limits(&graph.model, &graph.full_filter(), &source, lambda, lmb);
     for energy in [
         invariant.sqrt(),
         function!(GS.broadcasting_sqrt, &invariant),
     ] {
-        let explicit_limits =
-            graph.all_limits(&graph.full_filter(), &(&numerator * energy), lambda, lmb);
+        let explicit_limits = graph.all_limits(
+            &graph.model,
+            &graph.full_filter(),
+            &(&numerator * energy),
+            lambda,
+            lmb,
+        );
         assert_eq!(compact_limits, explicit_limits);
     }
     let [(_, series)] = compact_limits.as_slice() else {
@@ -179,13 +173,14 @@ fn integrands_bulk_add_checks_every_complete_cut_shape() -> Result<(), eyre::Rep
 #[test]
 fn integrands_retain_flat_numerator_definitions_through_arithmetic_and_persistence()
 -> Result<(), eyre::Report> {
-    use std::{io::Cursor, sync::Arc};
+    use std::io::Cursor;
+    use std::sync::Arc;
     use symbolica::state::State;
 
-    use crate::{
-        GammaLoopContextContainer, cff::CutCFFIndex,
-        integrands::process::param_builder::FnMapEntry, uv::Integrands,
-    };
+    use crate::GammaLoopContextContainer;
+    use crate::cff::CutCFFIndex;
+    use crate::integrands::process::param_builder::FnMapEntry;
+    use crate::uv::Integrands;
 
     test_initialise()?;
     let family = symbol!("gammalooprs::uv::numerator_family");
@@ -196,7 +191,7 @@ fn integrands_retain_flat_numerator_definitions_through_arithmetic_and_persisten
     let body = (&x + &y).pow(3) * (&x + Atom::num(1));
     let entry = Arc::new(FnMapEntry {
         lhs: function!(family, &scope, &x),
-        rhs: body.clone(),
+        rhs: crate::numerator::AppliedFeynmanRule::new(body.clone())?.expr,
         args: vec![parameter.into()],
         tags: vec![scope.clone()],
         inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -236,12 +231,15 @@ fn integrands_retain_flat_numerator_definitions_through_arithmetic_and_persisten
     for (actual, expected) in products {
         assert_eq!(actual.numerators().len(), 1);
         assert!(Arc::ptr_eq(&actual.numerators()[0], &entry));
-        assert_eq!(actual.numerators()[0].rhs, body);
+        assert_eq!(actual.numerators()[0].rhs.expression(), &body);
         let resolved = actual.resolved()?;
         assert!(resolved.numerators().is_empty());
         assert_eq!(resolved, Integrands::from_iter([(cut, expected)]));
     }
-    let changed = roots.map_numerators(|rhs| Ok(rhs.replace(y.to_pattern()).with(Atom::num(3))))?;
+    let changed = roots.map_numerators(|rhs| {
+        Ok(rhs
+            .with_checked_expression(rhs.expression().replace(y.to_pattern()).with(Atom::num(3)))?)
+    })?;
     assert_eq!(changed.iter().next().unwrap().1, &call);
     assert_eq!(
         changed.resolved()?,
@@ -255,13 +253,13 @@ fn integrands_retain_flat_numerator_definitions_through_arithmetic_and_persisten
     let mut state = Vec::new();
     State::export(&mut state)?;
     let state_map = State::import(&mut Cursor::new(state), None)?;
-    let model = Model::default();
+    let model = Model::empty("test");
     let (decoded, consumed): (Integrands, _) = bincode::decode_from_slice_with_context(
         &encoded,
         bincode::config::standard(),
         GammaLoopContextContainer {
             state_map: &state_map,
-            model: &model,
+            model: &Arc::new(model.clone()),
         },
     )?;
     assert_eq!(consumed, encoded.len());
@@ -275,7 +273,9 @@ fn integrands_reject_conflicting_dependent_and_unregistered_numerator_families()
 -> Result<(), eyre::Report> {
     use std::sync::Arc;
 
-    use crate::{cff::CutCFFIndex, integrands::process::param_builder::FnMapEntry, uv::Integrands};
+    use crate::cff::CutCFFIndex;
+    use crate::integrands::process::param_builder::FnMapEntry;
+    use crate::uv::Integrands;
 
     test_initialise()?;
     let family = symbol!("gammalooprs::uv::numerator_family");
@@ -283,7 +283,7 @@ fn integrands_reject_conflicting_dependent_and_unregistered_numerator_families()
     let call = function!(family, &scope);
     let entry = Arc::new(FnMapEntry {
         lhs: call.clone(),
-        rhs: Atom::num(2),
+        rhs: crate::numerator::AppliedFeynmanRule::new(Atom::num(2))?.expr,
         args: Vec::new(),
         tags: vec![scope],
         inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -293,7 +293,7 @@ fn integrands_reject_conflicting_dependent_and_unregistered_numerator_families()
     let roots = Integrands::from_iter([(cut, call.clone())]);
     let first = roots.clone().with_numerators([Arc::clone(&entry)])?;
     let conflicting = Arc::new(FnMapEntry {
-        rhs: Atom::num(3),
+        rhs: entry.rhs.with_checked_expression(Atom::num(3))?,
         ..entry.as_ref().clone()
     });
     let second = roots.clone().with_numerators([Arc::clone(&conflicting)])?;
@@ -309,7 +309,7 @@ fn integrands_reject_conflicting_dependent_and_unregistered_numerator_families()
         roots
             .clone()
             .with_numerators([Arc::new(FnMapEntry {
-                rhs: call.clone(),
+                rhs: entry.rhs.with_checked_expression(call.clone())?,
                 ..entry.as_ref().clone()
             })])
             .is_err()
@@ -318,7 +318,11 @@ fn integrands_reject_conflicting_dependent_and_unregistered_numerator_families()
     let unknown_call = function!(family, symbol!("uv_definition_test::unknown_scope"));
     assert!(roots.resolved().is_err());
     assert!(first.map(|atom| atom + &unknown_call).resolved().is_err());
-    assert!(first.map_numerators(|_| Ok(unknown_call.clone())).is_err());
+    assert!(
+        first
+            .map_numerators(|rhs| Ok(rhs.with_checked_expression(unknown_call.clone())?))
+            .is_err()
+    );
     Ok(())
 }
 
@@ -327,7 +331,9 @@ fn integrands_reject_formal_bindings_that_capture_tags_or_each_other() -> Result
     use std::sync::Arc;
     use symbolica::atom::Indeterminate;
 
-    use crate::{cff::CutCFFIndex, integrands::process::param_builder::FnMapEntry, uv::Integrands};
+    use crate::cff::CutCFFIndex;
+    use crate::integrands::process::param_builder::FnMapEntry;
+    use crate::uv::Integrands;
 
     test_initialise()?;
     let family = symbol!("gammalooprs::uv::numerator_family");
@@ -344,7 +350,7 @@ fn integrands_reject_formal_bindings_that_capture_tags_or_each_other() -> Result
     ] {
         let entry = Arc::new(FnMapEntry {
             lhs: family.call_args(std::iter::once(tag.clone()).chain(parameters.iter().cloned())),
-            rhs: parameters[0].clone(),
+            rhs: crate::numerator::AppliedFeynmanRule::new(parameters[0].clone())?.expr,
             args: parameters
                 .into_iter()
                 .map(|p| Indeterminate::try_from(p).unwrap())
@@ -360,7 +366,7 @@ fn integrands_reject_formal_bindings_that_capture_tags_or_each_other() -> Result
     let parameter = function!(head, &scope, 0);
     let entry = Arc::new(FnMapEntry {
         lhs: function!(family, &scope, &parameter),
-        rhs: parameter.clone(),
+        rhs: crate::numerator::AppliedFeynmanRule::new(parameter.clone())?.expr,
         args: vec![Indeterminate::try_from(parameter).unwrap()],
         tags: vec![scope.clone()],
         inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -379,13 +385,14 @@ fn integrands_reject_formal_bindings_that_capture_tags_or_each_other() -> Result
 #[test]
 fn integrands_retain_parametric_scalar_definitions_through_arithmetic_and_persistence()
 -> Result<(), eyre::Report> {
-    use std::{io::Cursor, sync::Arc};
+    use std::io::Cursor;
+    use std::sync::Arc;
     use symbolica::state::State;
 
-    use crate::{
-        GammaLoopContextContainer, cff::CutCFFIndex,
-        integrands::process::param_builder::FnMapEntry, uv::Integrands,
-    };
+    use crate::GammaLoopContextContainer;
+    use crate::cff::CutCFFIndex;
+    use crate::integrands::process::param_builder::FnMapEntry;
+    use crate::uv::Integrands;
 
     test_initialise()?;
     let head = Integrands::scalar_symbol();
@@ -462,13 +469,13 @@ fn integrands_retain_parametric_scalar_definitions_through_arithmetic_and_persis
     let mut state = Vec::new();
     State::export(&mut state)?;
     let state_map = State::import(&mut Cursor::new(state), None)?;
-    let model = Model::default();
+    let model = Model::empty("test");
     let (decoded, consumed): (Integrands, _) = bincode::decode_from_slice_with_context(
         &encoded,
         bincode::config::standard(),
         GammaLoopContextContainer {
             state_map: &state_map,
-            model: &model,
+            model: &Arc::new(model.clone()),
         },
     )?;
     assert_eq!(consumed, encoded.len());
@@ -480,7 +487,9 @@ fn integrands_retain_parametric_scalar_definitions_through_arithmetic_and_persis
 #[test]
 fn integrands_resolve_nested_scalar_arguments_and_scalar_numerator_coefficients()
 -> Result<(), eyre::Report> {
-    use crate::{cff::CutCFFIndex, integrands::process::param_builder::FnMapEntry, uv::Integrands};
+    use crate::cff::CutCFFIndex;
+    use crate::integrands::process::param_builder::FnMapEntry;
+    use crate::uv::Integrands;
     use std::sync::Arc;
 
     test_initialise()?;
@@ -534,7 +543,10 @@ fn integrands_resolve_nested_scalar_arguments_and_scalar_numerator_coefficients(
     let family = symbol!("gammalooprs::uv::numerator_family");
     let numerator = Arc::new(FnMapEntry {
         lhs: function!(family, &scope, &p),
-        rhs: function!(head, &scope, &p) * (&p + Atom::num(2)).pow(5),
+        rhs: crate::numerator::AppliedFeynmanRule::new(
+            function!(head, &scope, &p) * (&p + Atom::num(2)).pow(5),
+        )?
+        .expr,
         args: vec![parameter.into()],
         tags: vec![scope.clone()],
         inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -556,7 +568,9 @@ fn integrands_resolve_nested_scalar_arguments_and_scalar_numerator_coefficients(
 #[test]
 fn integrands_reject_conflicting_hidden_and_invalid_scalar_definitions() -> Result<(), eyre::Report>
 {
-    use crate::{cff::CutCFFIndex, integrands::process::param_builder::FnMapEntry, uv::Integrands};
+    use crate::cff::CutCFFIndex;
+    use crate::integrands::process::param_builder::FnMapEntry;
+    use crate::uv::Integrands;
     use std::sync::Arc;
 
     test_initialise()?;
@@ -675,6 +689,62 @@ fn integrands_reject_conflicting_hidden_and_invalid_scalar_definitions() -> Resu
     Ok(())
 }
 
+#[test]
+fn integrands_row_products_match_per_row_products_with_shared_stores() -> Result<(), eyre::Report> {
+    test_initialise()?;
+    let head = Integrands::scalar_symbol();
+    let parameter = symbol!("uv_scalar_test::row_parameter");
+    let p = Atom::var(parameter);
+    let scalar = |scope: Symbol, rhs: Atom| {
+        let scope = Atom::var(scope);
+        Arc::new(FnMapEntry {
+            lhs: function!(head, &scope, &p),
+            rhs,
+            args: vec![parameter.into()],
+            tags: vec![scope],
+            inlining: InliningPolicy::Always,
+            is_alias: false,
+        })
+    };
+    let shared = scalar(symbol!("uv_scalar_test::row_shared"), &p + Atom::one());
+    let own = scalar(symbol!("uv_scalar_test::row_own"), &p + Atom::num(2));
+    let frozen = scalar(symbol!("uv_scalar_test::row_frozen"), &p + Atom::num(3));
+    let conflict = Arc::new(FnMapEntry {
+        rhs: &p + Atom::num(4),
+        ..frozen.as_ref().clone()
+    });
+    let cut = CutCFFIndex::new_all_none();
+    let row = |value: i64, store: Vec<Arc<FnMapEntry>>| {
+        Integrands::from_iter([(cut, Atom::num(value))]).with_scalar_definitions(store)
+    };
+    let other = row(7, vec![Arc::clone(&frozen)])?;
+    // Two rows share one store through distinct handles; a third row differs.
+    let rows = [
+        row(2, vec![Arc::clone(&shared)])?,
+        row(3, vec![Arc::clone(&shared)])?,
+        row(5, vec![Arc::clone(&shared), own])?,
+    ];
+    let products = Integrands::zip_mul_rows(&rows, &other)?;
+    assert_eq!(products.len(), rows.len());
+    for (product, row) in products.iter().zip(&rows) {
+        assert_eq!(product, &row.zip_mul(&other)?);
+    }
+    assert!(
+        products[0]
+            .scalar_definitions()
+            .iter()
+            .zip(products[1].scalar_definitions())
+            .all(|(first, second)| Arc::ptr_eq(first, second))
+    );
+    assert_eq!(products[2].scalar_definitions().len(), 3);
+
+    // A conflicting store still fails, including after a shared store was merged.
+    let invalid = [rows[0].clone(), row(11, vec![conflict])?];
+    assert!(invalid[1].zip_mul(&other).is_err());
+    assert!(Integrands::zip_mul_rows(&invalid, &other).is_err());
+    Ok(())
+}
+
 fn logspace(start: f64, stop: f64, num: usize, base: f64) -> Vec<f64> {
     let log_start = start;
     let log_stop = stop;
@@ -692,12 +762,19 @@ fn scalar_bubble_root_integrand_reference(
     amplitude_graph: &mut AmplitudeGraph,
     generation_settings: &GenerationSettings,
 ) -> Atom {
+    let model = load_generic_model("scalars");
     let mut reference_settings = generation_settings.clone();
     reference_settings.uv.subtract_uv = true;
     let cutstructure = CutStructure {
         cuts: vec![CutSet::empty(amplitude_graph.graph.n_hedges())],
     };
-    let woods = CutWoods::new(cutstructure, &amplitude_graph.graph, &reference_settings).unwrap();
+    let woods = CutWoods::new(
+        cutstructure,
+        &amplitude_graph.graph,
+        &model,
+        &reference_settings,
+    )
+    .unwrap();
     let mut forests = woods.unfold(&amplitude_graph.graph);
     let vakint = crate::utils::vakint().unwrap();
     let production = &amplitude_graph.derived_data.representations
@@ -753,38 +830,41 @@ fn build_uv_scalars_amplitude(uv: UVgenerationSettings) -> (Amplitude, Model) {
     let g: Vec<Graph> = dot!(
 
         digraph banana{
-            edge [particle=scalar_1]
+            graph [projector=1]
+            edge [particle=scalar_1 num=1]
             node [num=1]
             e        [style=invis]
             // Retained markers require complete canonical CT(...) parameters with namespaced operation and subgraph heads.
-            e -> A:0   [ id=5]
-            B:1 -> e   [ id=4]
-            A -> B    [ id=1]
-            A -> B    [ id=2]
-            A -> B    [ id=3]
-            A -> B    [ id=0]
+            e -> A:0   [id=5]
+            B:1 -> e   [id=4]
+            A -> B     [id=1 lmb_id=0]
+            A -> B     [id=2 lmb_id=1]
+            A -> B     [id=3 lmb_id=2]
+            A -> B     [id=0]
         }
 
         digraph sunrise{
-            edge [particle=scalar_1]
+            graph [projector=1]
+            edge [particle=scalar_1 num=1]
             node [num=1]
             e        [style=invis]
             // Retained markers require complete canonical CT(...) parameters with namespaced operation and subgraph heads.
-            e -> A:0   [ id=3]
-            B:1 -> e   [ id=4]
-            A -> B    [ id=1]
-            A -> B    [ id=2]
-            A -> B    [ id=0]
+            e -> A:0   [id=3]
+            B:1 -> e   [id=4]
+            A -> B     [id=1 lmb_id=0]
+            A -> B     [id=2 lmb_id=1]
+            A -> B     [id=0]
         }
         digraph bub{
-            edge [particle=scalar_1]
+            graph [projector=1]
+            edge [particle=scalar_1 num=1]
             node [num=1]
             e        [style=invis]
             // Retained markers require complete canonical CT(...) parameters with namespaced operation and subgraph heads.
-            e -> A:0   [ id=3]
-            B:1 -> e   [ id=2]
-            A -> B    [ id=1]
-            A -> B    [ id=0]
+            e -> A:0   [id=3]
+            B:1 -> e   [id=2]
+            A -> B     [id=1 lmb_id=0]
+            A -> B     [id=0]
         },"scalars"
     )
     .unwrap();
@@ -794,6 +874,7 @@ fn build_uv_scalars_amplitude(uv: UVgenerationSettings) -> (Amplitude, Model) {
 
     let theadpool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
+        .stack_size(32 * 1024 * 1024)
         .build()
         .unwrap();
 
@@ -840,8 +921,8 @@ fn pdg_set(values: impl IntoIterator<Item = isize>) -> BTreeSet<isize> {
 
 fn build_tta_uv_graph() -> Graph {
     let model = load_generic_model("sm");
-    let mut graph = Graph::from_dot(
-        linnet::dot!(
+    let mut graphs = Graph::from_dot(
+        stringify!(
             digraph G {
                 e [style=invis];
                 e -> A:0 [id=0 particle="t"];
@@ -851,13 +932,18 @@ fn build_tta_uv_graph() -> Graph {
                 C -> B [particle="t"];
                 A -> C [particle="t"];
             }
-        )
-        .unwrap(),
+        ),
         &model,
     )
     .unwrap();
-    graph.global_prefactor.num *=
-        graph.underlying[Hedge(0)].color_kronekers(&graph.underlying[Hedge(1)]);
+    assert_eq!(graphs.len(), 1);
+    let mut graph = graphs.remove(0);
+    let color = crate::numerator::AppliedFeynmanRule::new(
+        graph.underlying[Hedge(0)].color_kronekers(&graph.underlying[Hedge(1)]),
+    )
+    .unwrap()
+    .expr;
+    graph.global_prefactor.num = graph.global_prefactor.num.multiply(color).unwrap();
     graph.validate_full_numerator_tensor_network().unwrap();
     graph
 }
@@ -1087,15 +1173,17 @@ fn scalars_profile_new() {
 #[test]
 fn scalars_integrated_cts_compare_legacy_and_hedge_poset() {
     test_initialise().unwrap();
+    let model = load_generic_model("sm");
     let mut amp: AmplitudeGraph = dot!(
         digraph bub {
-            edge [particle=H]
+            graph [projector=1]
+            edge [particle=H num=1]
             node [num=1]
             e        [style=invis]
-            e -> A:0   [ id=3]
-            B:1 -> e   [ id=2]
-            A -> B    [ id=1]
-            A -> B    [ id=0]
+            e -> A:0 [id=3]
+            B:1 -> e [id=2]
+            A -> B [id=1 lmb_id=0]
+            A -> B [id=0]
         }
     )
     .unwrap();
@@ -1123,6 +1211,7 @@ fn scalars_integrated_cts_compare_legacy_and_hedge_poset() {
     };
 
     amp.build_integrands(
+        &model,
         &settings,
         crate::utils::vakint().unwrap(),
         &mut Default::default(),
@@ -1134,17 +1223,19 @@ fn scalars_integrated_cts_compare_legacy_and_hedge_poset() {
 #[ignore = "expensive nested integrated banana Vakint regression"]
 fn scalars_integrated_banana_hedge_poset() {
     test_initialise().unwrap();
+    let model = load_generic_model("scalars");
     let mut amp: AmplitudeGraph = dot!(
         digraph banana {
-            edge [particle=scalar_1]
+            graph [projector=1]
+            edge [particle=scalar_1 num=1]
             node [num=1]
             e        [style=invis]
-            e -> A:0   [ id=5]
-            B:1 -> e   [ id=4]
-            A -> B    [ id=1]
-            A -> B    [ id=2]
-            A -> B    [ id=3]
-            A -> B    [ id=0]
+            e -> A:0 [id=5]
+            B:1 -> e [id=4]
+            A -> B [id=1 lmb_id=0]
+            A -> B [id=2 lmb_id=1]
+            A -> B [id=3 lmb_id=2]
+            A -> B [id=0]
         },
         "scalars"
     )
@@ -1173,6 +1264,7 @@ fn scalars_integrated_banana_hedge_poset() {
     };
 
     amp.build_integrands(
+        &model,
         &settings,
         crate::utils::vakint().unwrap(),
         &mut Default::default(),
@@ -1245,7 +1337,7 @@ fn nested_bubble_soft_ct() {
         )
     );
 
-    let wood = uv_graph.wood(&uv_graph.full_graph()).unwrap();
+    let wood = uv_graph.wood(&uv_graph.full_graph(), &uv_graph.model).unwrap();
 
     //println!("{}", wood.dot(&uv_graph));
     //println!("{}", wood.show_graphs(&uv_graph));
@@ -1447,7 +1539,7 @@ fn nested_bubble_scalar_quad() {
         )
     );
 
-    let wood = uv_graph.wood(&uv_graph.full_graph()).unwrap();
+    let wood = uv_graph.wood(&uv_graph.full_graph(), &uv_graph.model).unwrap();
 
     // println!("{}", wood.dot(&uv_graph));
     // println!("{}", wood.show_graphs(&uv_graph));
@@ -1630,7 +1722,7 @@ fn nested_bubble_scalar() {
         )
     );
 
-    let wood = uv_graph.wood(&uv_graph.full_graph()).unwrap();
+    let wood = uv_graph.wood(&uv_graph.full_graph(), &uv_graph.model).unwrap();
 
     //println!("{}", wood.dot(&uv_graph));
     //println!("{}", wood.show_graphs(&uv_graph));
@@ -1790,7 +1882,7 @@ fn disconnect_forest_scalar() {
         )
     );
 
-    let wood = uv_graph.wood(&uv_graph.full_graph()).unwrap();
+    let wood = uv_graph.wood(&uv_graph.full_graph(), &uv_graph.model).unwrap();
 
     println!("{}", wood.dot(&uv_graph));
     println!("{}", wood.show_graphs(&uv_graph));
@@ -2113,7 +2205,9 @@ fn production_energy_gate_includes_factorized_global_numerator() {
     let convergent_numerator = (&q0 + Atom::one()) * (&q0 + Atom::num(2));
     let convergent = graph.with_global_numerator_only(
         "factorized_global_quadratic".to_string(),
-        convergent_numerator.clone(),
+        crate::numerator::AppliedFeynmanRule::new(convergent_numerator.clone())
+            .unwrap()
+            .expr,
     );
     let cycle = convergent
         .all_cycle_unions(&convergent.no_dummy())
@@ -2130,7 +2224,10 @@ fn production_energy_gate_includes_factorized_global_numerator() {
     convergent
         .ensure_energy_convergent_cycles(&convergent.no_dummy())
         .unwrap();
-    assert_eq!(convergent.global_prefactor.num, convergent_numerator);
+    assert_eq!(
+        convergent.global_prefactor.num.expression(),
+        &convergent_numerator
+    );
     assert_eq!(
         convergent.production_numerator_atom_for_full_3d_expression(),
         convergent_numerator,
@@ -2139,7 +2236,9 @@ fn production_energy_gate_includes_factorized_global_numerator() {
     let divergent_numerator = convergent_numerator * (&q0 + Atom::num(3));
     let divergent = graph.with_global_numerator_only(
         "factorized_global_cubic".to_string(),
-        divergent_numerator.clone(),
+        crate::numerator::AppliedFeynmanRule::new(divergent_numerator.clone())
+            .unwrap()
+            .expr,
     );
     let error = divergent
         .ensure_energy_convergent_cycles(&divergent.no_dummy())
@@ -2147,7 +2246,10 @@ fn production_energy_gate_includes_factorized_global_numerator() {
         .to_string();
     assert!(error.contains("DOD_4D=3"), "{error}");
     assert!(error.contains("DOD_E=0"), "{error}");
-    assert_eq!(divergent.global_prefactor.num, divergent_numerator);
+    assert_eq!(
+        divergent.global_prefactor.num.expression(),
+        &divergent_numerator
+    );
     let production_numerator = divergent.production_numerator_atom_for_full_3d_expression();
     assert_eq!(production_numerator, divergent_numerator);
 
@@ -2165,11 +2267,20 @@ fn four_d_renormalization_without_cff_preserves_source_energy_gate() {
     let model = load_generic_model("scalars");
     let source = include_str!("../../../../tests/resources/graphs/scalar/dod2_bubble.dot");
     let graph: Graph = source.into_graph(&model).unwrap();
-    let convergent = graph.with_global_numerator_only("four_d_unit_bubble".into(), Atom::one());
+    let convergent = graph.with_global_numerator_only(
+        "four_d_unit_bubble".into(),
+        crate::numerator::AppliedFeynmanRule::new(Atom::one())
+            .unwrap()
+            .expr,
+    );
     let q0 = function!(GS.emr_mom, 2, GS.cind(0));
     let divergent = graph.with_global_numerator_only(
         "four_d_energy_divergent_bubble".into(),
-        (&q0 + Atom::one()) * (&q0 + Atom::num(2)) * (&q0 + Atom::num(3)),
+        crate::numerator::AppliedFeynmanRule::new(
+            (&q0 + Atom::one()) * (&q0 + Atom::num(2)) * (&q0 + Atom::num(3)),
+        )
+        .unwrap()
+        .expr,
     );
 
     // A 4D forest does not need a stored CFF, but this does not remove the
@@ -2188,13 +2299,13 @@ fn four_d_renormalization_without_cff_preserves_source_energy_gate() {
         };
         let mut bare = AmplitudeGraph::new(convergent.clone());
         assert!(bare.derived_data.representations.is_empty());
-        let part = bare.renormalization_part(&settings).unwrap();
+        let part = bare.renormalization_part(&model, &settings).unwrap();
         assert!(!part.expression.is_zero());
         assert!(bare.derived_data.representations.is_empty());
         let mut stored = AmplitudeGraph::new(convergent.clone());
         stored.generate_cff(&GenerationSettings::default()).unwrap();
         assert!(!stored.derived_data.representations.is_empty());
-        let with_cff = stored.renormalization_part(&settings).unwrap();
+        let with_cff = stored.renormalization_part(&model, &settings).unwrap();
         assert_eq!(
             part.expression.collect_factors(),
             with_cff.expression.collect_factors()
@@ -2208,7 +2319,7 @@ fn four_d_renormalization_without_cff_preserves_source_energy_gate() {
         let mut unsupported = AmplitudeGraph::new(divergent.clone());
         assert!(unsupported.derived_data.representations.is_empty());
         let error = unsupported
-            .renormalization_part(&settings)
+            .renormalization_part(&model, &settings)
             .unwrap_err()
             .to_string();
         assert!(error.contains("DOD_4D=3"), "{error}");
@@ -2226,14 +2337,14 @@ fn production_energy_gate_rejects_denominator_cancelling_r_contact() {
     // Along the r-only cycle (q fixed), r0^2/Dr leaves a constant and therefore
     // has DOD_E=1. It is not a valid finite-pole oracle.
     let graph: Graph = dot!(
-        digraph energy_divergent_r_contact {
-            edge [particle=scalar_1]
+        digraph energy_divergent_r_contact { graph [projector=1]
+            edge [particle=scalar_1 num="1𝑖"]
             node [num=1]
             e [style=invis]
-            e -> A:0 [id=4]
-            A:1 -> e [id=5]
-            A -> A [id=0]
-            A -> B [id=1]
+            e -> A:0 [id=4 num=1]
+            A:1 -> e [id=5 num=1]
+            A -> A [id=0 lmb_id=0]
+            A -> B [id=1 lmb_id=1]
             B -> C [id=2]
             C -> A [id=3]
         },
@@ -2244,7 +2355,9 @@ fn production_energy_gate_rejects_denominator_cancelling_r_contact() {
     let q0 = function!(GS.emr_mom, 1, GS.cind(0));
     let divergent = graph.with_global_numerator_only(
         "diagnostic_denominator_cancelling_r_contact".to_string(),
-        q0.pow(2) - r0.pow(2),
+        crate::numerator::AppliedFeynmanRule::new(q0.pow(2) - r0.pow(2))
+            .unwrap()
+            .expr,
     );
 
     let error = divergent
@@ -2263,7 +2376,7 @@ fn production_energy_gate_rejects_denominator_cancelling_r_contact() {
 
 #[test]
 fn production_energy_gate_checks_nonlocal_edge_numerator_on_each_cycle() {
-    use crate::utils::symbolica_ext::DOD;
+    use feynkit_graph::DOD;
 
     test_initialise().unwrap();
     let model = load_generic_model("scalars");
@@ -2271,14 +2384,14 @@ fn production_energy_gate_checks_nonlocal_edge_numerator_on_each_cycle() {
     // denominator-cancelling-r contact regression. This explicitly imported
     // numerator is deliberately stored on q edge 1 but depends on r edge 0;
     // neither the parser nor the public graph source API forbids that input.
-    let source = r#"digraph nonlocal_edge_energy_degree {
+    let source = r#"digraph nonlocal_edge_energy_degree { graph [projector=1]
         edge [particle=scalar_1 num=1]
         node [num=1]
         e [style=invis]
         e -> A:0 [id=4]
         A:1 -> e [id=5]
-        A -> A [id=0]
-        A -> B [id=1 num="Q(0,spenso::cind(0))^2"]
+        A -> A [id=0 lmb_id=0]
+        A -> B [id=1 num="Q(0,spenso::cind(0))^2" lmb_id=1]
         B -> C [id=2]
         C -> A [id=3]
     }"#;
@@ -2302,7 +2415,12 @@ fn production_energy_gate_checks_nonlocal_edge_numerator_on_each_cycle() {
 
     // The same nonlocal input stored globally is already rejected. Rehosting
     // this factor cannot change convergence of the complete rational source.
-    let global = graph.with_global_numerator_only("global_r_squared".to_string(), r_squared);
+    let global = graph.with_global_numerator_only(
+        "global_r_squared".to_string(),
+        crate::numerator::AppliedFeynmanRule::new(r_squared)
+            .unwrap()
+            .expr,
+    );
     let global_error = global
         .ensure_energy_convergent_cycles(&global.no_dummy())
         .unwrap_err();
@@ -2331,9 +2449,10 @@ fn production_energy_gate_checks_nonlocal_edge_numerator_on_each_cycle() {
             &lmb,
             &lmb,
             &(graph.production_numerator_atom_for_full_3d_expression()
-                / graph.denominator(&r_cycle.filter, |_| 1)),
+                / graph.denominator(&r_cycle.filter, &model, |_| 1)),
         )
-        .trailing_exponent()
+        .trailing_exponent(GS.rescale)
+        .unwrap()
         - 3;
     assert_eq!(
         local_degree, -1,
@@ -2375,7 +2494,7 @@ fn ct_identifier_flips_outgoing_boundary_pdgs() {
     let identifiers = graph
         .spinneys(&graph.full_filter())
         .into_iter()
-        .map(|spinney| graph.ct_identifier(&spinney.filter))
+        .map(|spinney| graph.ct_identifier(&spinney.filter, &graph.model))
         .collect::<Vec<_>>();
     let identifier = identifiers
         .iter()
@@ -2391,17 +2510,20 @@ mod failing {
     #[test]
     fn soft_ct_test() {
         test_initialise().unwrap();
+        let model = load_generic_model("sm");
         let mut amp: AmplitudeGraph = dot!(
             digraph physical_1L_4photons_0 {
-            ext    [style=invis]
-            ext -> v1 [particle=a];
-            ext -> v2 [particle=a];
-            v3 -> ext [particle=a];
-            v4 -> ext [particle=a];
-            v1 -> v2 [particle=t];
-            v2 -> v3 [particle=t];
-            v3 -> v4 [particle=t];
-            v4 -> v1 [particle=t];
+            graph [projector=1]
+            node [num=1]
+            ext [style=invis]
+            ext -> v1 [id=0 particle=a num=1];
+            ext -> v2 [id=1 particle=a num=1];
+            v3 -> ext [id=2 particle=a num=1];
+            v4 -> ext [id=3 particle=a num=1];
+            v1 -> v2 [id=4 particle=t num="Q(4,spenso::cind(1))" dod=-1];
+            v2 -> v3 [id=5 particle=t num="Q(5,spenso::cind(1))" dod=-1];
+            v3 -> v4 [id=6 particle=t num="Q(6,spenso::cind(1))" dod=-1];
+            v4 -> v1 [id=7 particle=t num="Q(7,spenso::cind(1))" dod=-1 lmb_id=0];
             }
         )
         .unwrap();
@@ -2424,7 +2546,7 @@ mod failing {
         };
         let vk = crate::utils::vakint().unwrap();
 
-        amp.build_integrands(&set, vk, &mut Default::default())
+        amp.build_integrands(&model, &set, vk, &mut Default::default())
             .unwrap();
 
         println!(
@@ -2439,17 +2561,20 @@ mod failing {
     #[test]
     fn four_photon_one_loop_amp() {
         test_initialise().unwrap();
+        let model = load_generic_model("sm");
         let mut amp: AmplitudeGraph = dot!(
             digraph physical_1L_4photons_0 {
-            ext    [style=invis]
-            ext -> v1 [particle=a];
-            ext -> v2 [particle=a];
-            v3 -> ext [particle=a];
-            v4 -> ext [particle=a];
-            v1 -> v2 [particle=t];
-            v2 -> v3 [particle=t];
-            v3 -> v4 [particle=t];
-            v4 -> v1 [particle=t];
+            graph [projector=1]
+            node [num=1]
+            ext [style=invis]
+            ext -> v1 [id=0 particle=a num=1];
+            ext -> v2 [id=1 particle=a num=1];
+            v3 -> ext [id=2 particle=a num=1];
+            v4 -> ext [id=3 particle=a num=1];
+            v1 -> v2 [id=4 particle=t num="Q(4,spenso::cind(1))" dod=-1];
+            v2 -> v3 [id=5 particle=t num="Q(5,spenso::cind(1))" dod=-1];
+            v3 -> v4 [id=6 particle=t num="Q(6,spenso::cind(1))" dod=-1];
+            v4 -> v1 [id=7 particle=t num="Q(7,spenso::cind(1))" dod=-1 lmb_id=0];
             }
         )
         .unwrap();
@@ -2472,7 +2597,7 @@ mod failing {
         };
         let vk = crate::utils::vakint().unwrap();
 
-        amp.build_integrands(&set, vk, &mut Default::default())
+        amp.build_integrands(&model, &set, vk, &mut Default::default())
             .unwrap();
 
         println!(
@@ -2485,14 +2610,46 @@ mod failing {
     }
 
     #[test]
+    fn ct_identifier_flips_outgoing_boundary_pdgs() {
+        test_initialise().unwrap();
+
+        let model = load_generic_model("sm");
+        let graph = build_tta_uv_graph();
+        let expected_internal_pdg_set = pdg_set([6, 21]);
+        let identifiers = graph
+            .spinneys(&graph.full_filter())
+            .into_iter()
+            .map(|spinney| graph.ct_identifier(&spinney.filter, &model))
+            .collect::<Vec<_>>();
+        let identifier = identifiers
+            .iter()
+            .find(|identifier| {
+                identifier.internal_pdg_set.as_ref() == Some(&expected_internal_pdg_set)
+            })
+            .unwrap_or_else(|| panic!("tta triangle should have a UV spinney: {identifiers:?}"));
+
+        assert_eq!(identifier.internal_pdg_set, Some(expected_internal_pdg_set));
+        assert_eq!(identifier.external_pdg_set, pdg_set([-6, 6, 22]));
+    }
+
+    #[test]
     fn renormalization_prescription_uses_massive_bucket_for_dod_positive_boundary() {
         test_initialise().unwrap();
 
         let model = load_generic_model("scalars");
-        let graph: Graph =
-            include_str!("../../../../tests/resources/graphs/scalar/dod2_bubble.dot")
-                .into_graph(&model)
-                .unwrap();
+        let graph: Graph = dot!(
+            digraph GL0 {
+                graph [projector=1]
+                node [num=1]
+                ext [style=invis]
+                ext -> A [particle=scalar_1]
+                B -> ext [particle=scalar_1]
+                A -> B [particle=scalar_2 num="1𝑖 * Q(2,spenso::mink(4,edge(2,1))) * Q(0,spenso::mink(4,edge(2,1)))" lmb_id=0]
+                A -> B [particle=scalar_2 num="-1𝑖 * (Q(3,spenso::mink(4,edge(3,1))) + Q(0,spenso::mink(4,edge(3,1)))) * Q(0,spenso::mink(4,edge(3,1)))"  ]
+            },
+            &model
+        )
+        .unwrap();
         let settings = UVgenerationSettings {
             renormalization_prescription: RenormalizationPrescriptionSettings {
                 log_divergent: ApproximationType::MUV,
@@ -2504,12 +2661,17 @@ mod failing {
         };
 
         let spinneys = graph
-            .classified_spinneys(&graph.full_filter(), &settings, &graph.loop_momentum_basis)
+            .classified_spinneys(
+                &graph.full_filter(),
+                &model,
+                &settings,
+                &graph.loop_momentum_basis,
+            )
             .unwrap();
         let spinney = spinneys
             .iter()
             .find(|spinney| {
-                spinney.dod > 0 && graph.has_massive_boundary_external(spinney.filter())
+                spinney.dod > 0 && graph.has_massive_boundary_external(spinney.filter(), &model)
             })
             .unwrap_or_else(|| panic!("dod2 bubble should have a massive power-divergent spinney"));
 
@@ -2520,10 +2682,16 @@ mod failing {
         test_initialise().unwrap();
 
         let model = load_generic_model("scalars");
-        let graph: Graph = include_str!(
-            "../../../../tests/resources/graphs/uv_tests/scalar_spectacles_self_energy.dot"
+        let graph: Graph = Graph::from_dot(
+            include_str!(
+                "../../../../tests/resources/graphs/uv_tests/scalar_spectacles_self_energy.dot"
+            ),
+            &model,
         )
-        .into_graph(&model)
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1, "one fixture graph expected");
+            graphs.remove(0)
+        })
         .unwrap();
         let union = graph
             .spinneys(&graph.full_filter())
@@ -2531,10 +2699,10 @@ mod failing {
             .find(|spinney| graph.underlying.connected_components(spinney).len() > 1)
             .expect("spectacles should contain a disconnected spinney");
         let components = graph.underlying.connected_components(&union);
-        let union_identifier = graph.ct_identifier(&union);
+        let union_identifier = graph.ct_identifier(&union, &graph.model);
         let component_identifiers = components
             .iter()
-            .map(|component| graph.ct_identifier(component))
+            .map(|component| graph.ct_identifier(component, &graph.model))
             .collect::<Vec<_>>();
         assert!(
             component_identifiers
@@ -2559,6 +2727,7 @@ mod failing {
         let classified = graph
             .classified_spinneys(
                 &graph.full_filter(),
+                &graph.model,
                 &aggregate_override,
                 &graph.loop_momentum_basis,
             )
@@ -2589,6 +2758,7 @@ mod failing {
         let classified = graph
             .classified_spinneys(
                 &graph.full_filter(),
+                &graph.model,
                 &component_override,
                 &graph.loop_momentum_basis,
             )
@@ -2609,6 +2779,7 @@ mod failing {
 
         let theadpool = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
+            .stack_size(32 * 1024 * 1024)
             .build()
             .unwrap();
 
@@ -2646,6 +2817,7 @@ mod failing {
             // let all = g.graph.all_cycle_unions(&g.graph.full_filter());
 
             g.graph.all_limits(
+                &model,
                 &g.graph.full_filter(),
                 &g.derived_data.representations
                     [&three_dimensional_reps::generation::RepresentationMode::Cff]
@@ -2672,153 +2844,45 @@ mod failing {
             load_generic_model("sm")
         };
 
-        let mut underlying = HedgeGraphBuilder::new();
-
-        let hhh = model.get_vertex_rule("V_9");
-        let htt = model.get_vertex_rule("V_141");
-
-        let hprop = model.get_propagator("H_propFeynman");
-        let hp = model.get_particle("H");
-
-        let tprop = model.get_propagator("t_propFeynman");
-        let tp = model.get_particle("t");
-
-        let n1 = underlying.add_node(ParseVertex::from(hhh.clone()).with_num(Atom::num(1)));
-        let n2 = underlying.add_node(ParseVertex::from(hhh.clone()).with_num(Atom::num(1)));
-        let n3 = underlying.add_node(ParseVertex::from(hhh.clone()).with_num(Atom::num(1)));
-        let n4 = underlying.add_node(ParseVertex::from(htt.clone()).with_num(Atom::num(1)));
-        let n5 = underlying.add_node(ParseVertex::from(htt.clone()).with_num(Atom::num(1)));
-        let n6 = underlying.add_node(ParseVertex::from(htt.clone()).with_num(Atom::num(1)));
-
-        underlying.add_edge(
-            n1.add_data(ParseHedgeData::default()),
-            n2.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone())
-                .with_num(Atom::one())
-                .with_lmb_id(LoopIndex(0)),
-            false,
-        );
-
-        underlying.add_edge(
-            n1.add_data(ParseHedgeData::default()),
-            n3.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone()).with_num(Atom::one()),
-            false,
-        );
-
-        underlying.add_edge(
-            n2.add_data(ParseHedgeData::default()),
-            n3.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone()).with_num(if box_uv_dod >= 1 {
-                spenso_lor_atom(2, 30, GS.dim)
+        let num = |selected: bool, tag, index| {
+            if selected {
+                spenso_lor_atom(tag, index, GS.dim)
             } else {
                 Atom::one()
-            }),
-            // Edge {
-            //     name: "e2".into(),
-
-            //     particle: hp.clone(),
-            //     propagator: hprop.clone(),
-
-            //     dod: if box_uv_dod >= 1 { -1 } else { -2 },
-            //     num: if box_uv_dod >= 1 {
-            //         spenso_lor_atom(2, 30, GS.dim)
-            //     } else {
-            //         Atom::one()
-            //     },
-            // },
-            false,
-        );
-
-        underlying.add_edge(
-            n2.add_data(ParseHedgeData::default()),
-            n4.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone()).with_num(if box_uv_dod >= 0 && uv_dod >= 1 {
-                spenso_lor_atom(3, 20, GS.dim)
-            } else {
-                Atom::one()
-            }),
-            false,
-        );
-
-        underlying.add_edge(
-            n3.add_data(ParseHedgeData::default()),
-            n5.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone())
-                .with_num(if box_uv_dod == 2 {
-                    spenso_lor_atom(4, 30, GS.dim)
-                } else {
-                    Atom::one()
-                })
-                .with_lmb_id(LoopIndex(1)),
-            false,
-        );
-
-        underlying.add_edge(
-            n4.add_data(ParseHedgeData::default()),
-            n5.add_data(ParseHedgeData::default()),
-            ParseEdge::new(tp.clone()).with_num(if uv_dod >= 0 {
-                spenso_lor_atom(5, 10, GS.dim)
-            } else {
-                Atom::one()
-            }),
-            true,
-        );
-
-        underlying.add_edge(
-            n6.add_data(ParseHedgeData::default()),
-            n4.add_data(ParseHedgeData::default()),
-            ParseEdge::new(tp.clone()).with_num(if uv_dod >= 1 {
-                spenso_lor_atom(6, 20, GS.dim)
-            } else {
-                Atom::one()
-            }),
-            true,
-        );
-
-        underlying.add_edge(
-            n5.add_data(ParseHedgeData::default()),
-            n6.add_data(ParseHedgeData::default()),
-            ParseEdge::new(tp.clone())
-                .with_num(if uv_dod >= 0 {
-                    spenso_lor_atom(7, 10, GS.dim)
-                } else {
-                    Atom::one()
-                })
-                .with_lmb_id(LoopIndex(2)),
-            true,
-        );
-
-        underlying.add_external_edge(
-            n1.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone()).with_num(if box_uv_dod == 1 {
-                spenso_lor_atom(8, 30, GS.dim)
-            } else {
-                Atom::one()
-            }),
-            false,
-            Flow::Sink,
-        );
-
-        underlying.add_external_edge(
-            n6.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone()).with_num(if box_uv_dod == -1 && uv_dod >= 1 {
-                spenso_lor_atom(9, 20, GS.dim)
-            } else {
-                Atom::one()
-            }),
-            false,
-            Flow::Source,
-        );
-
-        let underlying = ParseGraph {
-            graph: underlying.build(),
-            global_data: ParseData::default(),
+            }
+            .to_canonical_string()
         };
+        let dot = format!(
+            r#"digraph tri_box_tri {{
+                projector=1;
+                num="{}*{}";
+                node [num=1];
+                ext [style=invis];
+                n1 [int_id=V_9]; n2 [int_id=V_9]; n3 [int_id=V_9];
+                n4 [int_id=V_141]; n5 [int_id=V_141]; n6 [int_id=V_141];
+                n1 -> n2 [id=0 particle=H num=1 lmb_id=0];
+                n1 -> n3 [id=1 particle=H num=1];
+                n2 -> n3 [id=2 particle=H num="{}"];
+                n2 -> n4 [id=3 particle=H num="{}"];
+                n3 -> n5 [id=4 particle=H num="{}" lmb_id=1];
+                n4 -> n5 [id=5 particle=t num="{}"];
+                n6 -> n4 [id=6 particle=t num="{}"];
+                n5 -> n6 [id=7 particle=t num="{}" lmb_id=2];
+                ext -> n1 [id=8 particle=H];
+                n6 -> ext [id=9 particle=H];
+            }}"#,
+            // External legs carry no numerator: their momenta enter the graph's.
+            num(box_uv_dod == 1, 8, 30),
+            num(box_uv_dod == -1 && uv_dod >= 1, 9, 20),
+            num(box_uv_dod >= 1, 2, 30),
+            num(box_uv_dod >= 0 && uv_dod >= 1, 3, 20),
+            num(box_uv_dod == 2, 4, 30),
+            num(uv_dod >= 0, 5, 10),
+            num(uv_dod >= 1, 6, 20),
+            num(uv_dod >= 0, 7, 10),
+        );
 
-        println!("{}", underlying.dot(&underlying.full_filter()));
-
-        let graph = Graph::from_parsed(underlying, &model).unwrap();
+        let graph: Graph = dot.into_graph(&model).unwrap();
 
         println!(
             "dot lmb:{}",
@@ -2827,8 +2891,6 @@ mod failing {
                 .dot_lmb_of(&graph.underlying.full_filter(), &graph.loop_momentum_basis)
         );
 
-        let hpdg = hp.pdg_code as i64;
-        let tpdg = tp.pdg_code as i64;
         let cs: CrossSection = CrossSection::new("".into());
         //    cs.preprocess(
         //        &model,
@@ -2860,101 +2922,38 @@ mod failing {
         // load the model and hack the masses, go through serializable model since arc is not mutable
         let model = load_generic_model("sm");
 
-        let mut underlying = HedgeGraphBuilder::new();
-
-        let hhh = model.get_vertex_rule("V_9");
-        let htt = model.get_vertex_rule("V_141");
-
-        let hprop = model.get_propagator("H_propFeynman");
-        let hp = model.get_particle("H");
-
-        let tprop = model.get_propagator("t_propFeynman");
-        let tp = model.get_particle("t");
-
-        let n1 = underlying.add_node(hhh.clone().into());
-        let n2 = underlying.add_node(htt.clone().into());
-        let n3 = underlying.add_node(htt.clone().into());
-        let n4 = underlying.add_node(htt.clone().into());
-
-        underlying.add_edge(
-            n1.add_data(ParseHedgeData::default()),
-            n2.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone()),
-            false,
-        );
-
-        underlying.add_edge(
-            n1.add_data(ParseHedgeData::default()),
-            n3.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone()),
-            false,
-        );
-
-        underlying.add_edge(
-            n2.add_data(ParseHedgeData::default()),
-            n3.add_data(ParseHedgeData::default()),
-            ParseEdge::new(tp.clone()).with_num(if uv_dod >= 0 {
-                spenso_lor_atom(2, 10, GS.dim)
+        let num = |selected: bool, tag, index| {
+            if selected {
+                spenso_lor_atom(tag, index, GS.dim)
             } else {
                 Atom::one()
-            }),
-            true,
-        );
-
-        underlying.add_edge(
-            n3.add_data(ParseHedgeData::default()),
-            n4.add_data(ParseHedgeData::default()),
-            ParseEdge::new(tp.clone()).with_num(if uv_dod >= 1 {
-                spenso_lor_atom(3, 20, GS.dim)
-            } else {
-                Atom::one()
-            }),
-            true,
-        );
-
-        underlying.add_edge(
-            n4.add_data(ParseHedgeData::default()),
-            n2.add_data(ParseHedgeData::default()),
-            ParseEdge::new(tp.clone()).with_num(if uv_dod >= 0 {
-                spenso_lor_atom(4, 10, GS.dim)
-            } else {
-                Atom::one()
-            }),
-            true,
-        );
-
-        underlying.add_external_edge(
-            n1.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone()),
-            false,
-            Flow::Sink,
-        );
-
-        underlying.add_external_edge(
-            n4.add_data(ParseHedgeData::default()),
-            ParseEdge::new(hp.clone()).with_num(if uv_dod >= 1 {
-                spenso_lor_atom(6, 20, GS.dim)
-            } else {
-                Atom::one()
-            }),
-            false,
-            Flow::Source,
-        );
-
-        let underlying = ParseGraph {
-            graph: underlying.build(),
-            global_data: ParseData::default(),
+            }
+            .to_canonical_string()
         };
+        let dot = format!(
+            r#"digraph double_triangle {{
+                projector=1;
+                num="{}";
+                node [num=1];
+                ext [style=invis];
+                n1 [int_id=V_9];
+                n2 [int_id=V_141]; n3 [int_id=V_141]; n4 [int_id=V_141];
+                n1 -> n2 [id=0 particle=H num=1 lmb_id=0];
+                n1 -> n3 [id=1 particle=H num=1];
+                n2 -> n3 [id=2 particle=t num="{}"];
+                n3 -> n4 [id=3 particle=t num="{}" lmb_id=1];
+                n4 -> n2 [id=4 particle=t num="{}"];
+                ext -> n1 [id=5 particle=H];
+                n4 -> ext [id=6 particle=H];
+            }}"#,
+            // External legs carry no numerator: their momenta enter the graph's.
+            num(uv_dod >= 1, 6, 20),
+            num(uv_dod >= 0, 2, 10),
+            num(uv_dod >= 1, 3, 20),
+            num(uv_dod >= 0, 4, 10),
+        );
 
-        let loop_momentum_basis = LoopMomentumBasis {
-            tree: SuBitGraph::empty(0),
-            loop_edges: vec![EdgeIndex::from(0), EdgeIndex::from(3)].into(),
-            ext_edges: vec![EdgeIndex::from(5), EdgeIndex::from(6)].into(),
-            edge_signatures: underlying
-                .new_edgevec(|_, _, _| LoopExtSignature::from((vec![], vec![]))),
-        };
-
-        let graph = Graph::from_parsed(underlying, &model).unwrap();
+        let graph: Graph = dot.into_graph(&model).unwrap();
 
         let cs: CrossSection = CrossSection::new("".into());
         //    cs.add_supergraph(graph).unwrap();

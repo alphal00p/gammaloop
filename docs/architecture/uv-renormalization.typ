@@ -1,7 +1,9 @@
 = UV renormalization architecture
 <uv-renormalization-architecture>
+#let slash(body) = math.cancel(body, stroke: 0.55pt)
 #quote(block: true)[
-#strong[Scope:] Shared soft/UV preparation with CFF and vacuum LTD projection.
+#strong[Scope:] Shared soft/UV preparation, CFF and vacuum LTD projection,
+and component-local on-shell operations and their admitted forest histories.
 
 #strong[Lifecycle:] Current implementation architecture. Unsupported
 prescription paths are recorded explicitly under
@@ -16,6 +18,63 @@ Historical revision comparisons, temporary log locations, and
 external-reference convention tables belong in tests or investigation
 records rather than in the current architecture.
 
+== Symbolic values and backend boundaries
+<symbolic-values-and-backend-boundaries>
+Runtime edge and vertex numerators enter UV construction as
+`SymbolicTensor<IndexedStructure>`. `FourDSector::atom`, aggregate local-4D
+values, `FourDTerm::numerator` and canonical projection numerators retain the
+same carrier. Denominator classes, source incidence and momentum provenance
+remain separate ownership data. Typed addition and multiplication preserve
+logical ports and the rank of zero results.
+
+`IndexedStructure` retains canonical storage and the declared logical axis order
+with an explicit abstract index on every free port. Admission rejects unresolved
+ports, including scoped unresolved indices, instead of allocating labels.
+Closed compact dots and chains remain valid; indexed external interfaces do not
+require expanding internal tensor notation or fixing the Lorentz dimension.
+
+Direct-3D `Integrands` keeps an Atom coefficient program beside shared
+`FnMapEntry<SymbolicTensor<IndexedStructure>>` definitions. The program's
+numerator-family calls stand for those tensors; treating their opaque syntax
+as evidence of a scalar interface would erase that distinction. Root
+prefactors, markers and scalar energy substitutions remain separate from body
+algebra. Final evaluator preparation combines the referenced interfaces before
+lowering them through `SymbolicTensor::into_network` to finite components.
+Only completed component functions become scalar `FnMapEntry<Atom>` entries.
+
+Symbolica's series engine and the exact CFF energy mapper borrow Atom payloads.
+The caller retains the source tensor and checks each returned coefficient or
+mapped expression against its interface. Vakint is an explicit Atom backend
+boundary: export decodes native index syntax, and returned projected tensors
+are restored and checked against their retained source interface before
+dimensional algebra resumes. Projected-numerator cleanup materializes native
+`AbstractIndex` syntax directly. `IntegratedCts` retains
+typed pole and signed finite projections plus its loop-measure scale power.
+`Series<AtomField>` is temporary calculation storage. Each completed projection
+is checked against the source interface, including a vanishing projection.
+Nested forests and the localizer consume those tensors directly.
+Disconnected products use typed multiplication before the temporary Laurent
+projection, so contracted ports and vanishing products keep the product's
+established interface. Scalar marker and loop-measure coefficients do not
+replace that tensor ownership.
+These boundaries do not authorize distributing a graph numerator.
+
+Symbolica seals `AtomCore`, so a downstream `SymbolicTensor` cannot implement
+that trait and inherit its generic operation surface. Tensor-preserving
+operations must be explicit in Idenso's API; broader trait interoperability
+would require an upstream Symbolica change.
+
+The rewriting APIs distinguish scalar algebra (`with_algebra_result`), checked
+interface-preserving substitutions (`with_checked_expression`) and a genuinely
+changed interface (`with_transformed_expression`). Indexed results must retain
+explicit ports; matching ranks alone cannot certify their identities. Custom
+tensor-valued heads must declare their tensor semantics in addition to Symbolica
+linearity. Shared definitions reuse their Arc only when both value and `same_reduction_state`
+agree: a no-op contraction can establish a new completion certificate without
+changing the expression. Typed stage handoffs keep those facts instead of
+exporting and admitting the expression again. Timing evidence belongs in the
+merge-readiness record; this ownership contract makes no speedup guarantee.
+
 == Physical loop measure
 <physical-loop-measure>
 The amplitude measure is $product_ell d^4 k_ell \/ \( 2 pi \)^4$. Signed CFF contours use $d q^0 \/ \( 2 pi i \)$, so each remaining CFF loop contributes $i \/ \( 2 pi \)^3$. Integrated UV subgraphs use the same Minkowski convention: `VakintSettings::additional_normalization` defaults to `"1"`; the historical `"-1"` inserted an extra minus sign per integrated loop. The standard Vakint normalization, forest subtraction signs, and causal prescriptions retain their separate meanings. A graph with $L$ loops consequently receives the same phase whether a loop is represented by CFF or by an integrated UV term.
@@ -24,15 +83,51 @@ The amplitude measure is $product_ell d^4 k_ell \/ \( 2 pi \)^4$. Signed CFF con
 <dimensional-numerator-algebra>
 The covariant `Local4dCts` representation retains symbolic Lorentz dimension `d`; its name does not mean that spin algebra has been evaluated at four. Analytic UV preparation reconstructs the subgraph's Feynman-rule numerator and changes its Minkowski slots to `d` before contracting metrics or evaluating ordinary closed fermion traces. The spinor trace normalization remains four. Expansion is permitted within the subgraph being analytically integrated, while the retained cograph and numerical-production numerator remain factorized.
 
-GammaLoop owns the Dirac algebra. Vakint sees the Lorentz slots of opaque spin tensors and performs vacuum tensor projection in `d = 4 - 2 epsilon`. Projection can create new contractions between those slots. GammaLoop must restore and simplify the projected tensors in symbolic `d`, expose their scalar dimension dependence, and only then let Vakint select scalar backend orders and form Laurent coefficients. Merely collecting the resulting gamma chains does not evaluate their contractions. No hidden dimension-dependent trace may be deferred to final four-dimensional numerical assembly. The completed analytic result is expanded before its Laurent coefficients are stored and reinserted into the cograph, so equivalent scalar-master groupings produce the same counterterm. This normalization never expands the cograph.
+GammaLoop invokes Idenso's Dirac algebra before and after tensor projection. Vakint sees the Lorentz slots of opaque spin tensors and performs vacuum tensor projection in `d = 4 - 2 epsilon`. Projection can create new contractions between those slots. GammaLoop must restore and simplify the projected tensors in symbolic `d`, expose their scalar dimension dependence, and only then let Vakint select scalar backend orders and form Laurent coefficients. Merely collecting the resulting gamma chains does not evaluate their contractions. No hidden dimension-dependent trace may be deferred to final four-dimensional numerical assembly. The completed analytic result is expanded before its Laurent coefficients are stored and reinserted into the cograph, so equivalent scalar-master groupings produce the same counterterm. This normalization never expands the cograph.
+
+Restoration reattaches the Minkowski representation to numeric backend labels and symbolic native labels. Numeric backend labels become GammaLoop dummies numbered above every dummy already written in the result, and projector indices follow them; a negative or unrepresentable backend number is rejected before any index is renamed or allocated. Native abstract labels retain their source identity. Already represented slots keep their complete interface.
+
+Before reinsertion, completed internal momentum pairs are contracted and written
+as scalar products. Each integration then claims deferred ownership of its
+remaining private contractions, including those kept only in the index history
+of a cancelled term or of a zero result whose every sector cancels, under its
+own forest node, and graph-numerator factors claim theirs under their producers.
+Non-colliding private contractions stay unscoped across counterterm sums, while
+factorized counterterm and cograph products wrap colliding private slot keys in
+their producer scopes so independent factors never share a dummy label. Open
+boundary ports remain available to the cograph, and its numerator is not
+distributed.
 
 Unresolved closed spin/Lorentz traces and internal contractions between open spin chains must report unsupported dimensional algebra. Retained free tensor slots remain a valid external basis. This avoids implicitly assigning a four-dimensional value to an evanescent operator; Sigma tensors also require a symbolic dimensional implementation before analytic UV use.
 
+The structural residual check materializes native indices with the existing
+shorthand settings and strict slot-occurrence observer. Both encoded source
+dummy names and native generated dummy names remain reserved. A genuine third
+compatible occurrence is still an error; changing parser index types does not
+relax multiplicity or unresolved-dimensional-algebra checks.
+
+Validated fixed physical Minkowski basis projections are admissible at this
+boundary. A connection to `delta(cind(i),mink(d))` for coordinates zero through
+three does not require an unrestricted D-dimensional tensor reduction. Borrowed
+slot and component bounds recognize these selector leaves without rewriting
+the tensor factors or their scalar D and epsilon dependence. The query validates
+the original unfiltered multiplicities and scopes before excluding known momenta
+and these validated selectors from pair discovery. Unknown or out-of-range
+selectors and genuine summed Lorentz contractions remain visible and rejected.
+
 The required backend depth includes epsilon poles in numerator coefficients and loop-normalization factors. Positive epsilon orders needed by enclosing UV operations are retained using the forest's loop-order bound. A backend that cannot supply the required depth must report an error instead of silently returning a shallower expansion. The Laurent-series boundary also verifies integer powers and epsilon-independent coefficients. Supported scalar mathematical functions are expanded there; unresolved opaque epsilon dependence produces an error.
 
-When integrated counterterms are enabled, the shared UV entry checks the raw edge and vertex numerators of the current UV subgraph before simplification. Gamma5 and chiral projectors are rejected with graph, subgraph and source context, including gamma5 pairs that could subsequently cancel. A dimensional gamma5 prescription is not implemented. Gamma5 belonging only to the cograph or an external-state projector is outside this check.
+When integrated counterterms are enabled, the shared UV entry inspects the
+source payloads of the retained edge and vertex tensors of the current UV
+subgraph before simplification. Gamma5 and chiral projectors are rejected with graph, subgraph and source context, including gamma5 pairs that could subsequently cancel. A dimensional gamma5 prescription is not implemented. Gamma5 belonging only to the cograph or an external-state projector is outside this check.
 
-The generation setting `uv.project_integrated_uv_cts_onto_tensor_integrals` defaults to `true`. It selects Vakint's universal tensor kernels and isolated scalar coefficients. With `false`, each complete numerator follows the base branch's full FORM reduction and scalar-backend input path. Distinct denominator topologies remain separate; both modes use the same GammaLoop dimensional-algebra boundaries and conservative forest epsilon depth. Positive epsilon prefactors do not reduce that depth, and final truncation removes any excess orders.
+The generation setting `uv.project_integrated_uv_cts_onto_tensor_integrals` defaults to `true`. It selects Vakint's universal tensor kernels and isolated scalar coefficients; `false` supplies the complete numerator to the selected tensor backend. This choice is independent of backend selection: the native FeynKit tensor reducer is the default, while AlphaLoop uses FORM. Scalar-master evaluation has its own backend policy. After tensor reduction, both projection modes use the same scalar coefficient kernel, retaining loop-independent factors outside the analytic backend and restoring them before final Laurent projection. Distinct denominator topologies remain separate; both projection modes use the same GammaLoop dimensional-algebra boundaries and conservative forest epsilon depth. Positive epsilon prefactors do not reduce that depth, and final truncation removes any excess orders.
+
+Physical fixed momentum components are lowered to contractions with fixed basis
+vectors at the Vakint boundary. Spatial basis contractions retain their Minkowski
+signs; repeated `cind(0)` factors are independent temporal projections, not a dummy
+index occurring more than twice. Open tensor ports and powered scalar spectators
+remain owned by the shared tensor interface.
 
 == Orchestrators
 <orchestrators>
@@ -54,10 +149,82 @@ The backends share analytic operations and result types. Scheduling,
 dependency lookup, caching, and disconnected-component composition
 belong to the orchestrator because their traversal models differ.
 
-Generation supplies all requested three-dimensional representations in
-their configured order to one orchestrator call. Each backend unfolds its
-forest once and computes the requested local four-dimensional Taylor terms and
-integrated Vakint counterterms during the first representation pass.
+Comparison normalization sets the Lorentz dimension to four and reversibly cooks
+index syntax for checked `SymbolicTensor` admission. Colour simplification selects
+only colour identities but keeps the default `Fully` structural policy, which permits
+chain and trace collection. The following explicit metric/vector contraction disables
+chain and trace collection for that call. Scalar-product notation is then normalized
+and the original index encoding restored. Admission and normalization errors propagate
+to the comparison caller. No Dirac or epsilon identity is enabled by this normalization,
+and unrelated scalar coefficient factorization is retained.
+
+Exact finite-component certificates keep the tensor's external interface while
+contracting its finite entries. Scalar normalization extracts numeric content
+from integer powers before protecting their bodies. Functions, fractional
+powers, and guarded inverse factors remain opaque. Positive scalar powers share
+their complete base with linear occurrences; a summed base remains one opaque
+factor. Restoring it may expose another linear cancellation, so the same
+protected pass repeats only after a strict expression-size decrease.
+Completed scalar components establish the absence of tensor interfaces once per
+scope, avoiding repeated subtree scans. Tensor-bearing scopes keep the existing
+factor-specific checks. The positive-power lookup skips summed-base
+normalization when no such base was found; neither guard isolation nor the
+collected expression changes.
+The shared Spenso scalar collector owns literal numeric-content extraction;
+GammaLoop uses that owner at its factor-preserving boundary.
+Literal numeric content uses the real rational GCD of all real and imaginary
+coefficient coordinates, including implicit units. The first coefficient in
+coefficient-free body order chooses a phase in `{1, -1, i, -i}` so its remaining
+real part is positive and its imaginary part is nonnegative. This preserves
+opposite and quarter-turned power owners without invoking Gaussian-integer GCD
+or changing any symbolic factor boundary.
+Numerical weights are distributed once at each current product/sum boundary,
+from the bottom up. Other multiplicative factors remain intact; rewritten
+scalar subtrees are not recursively revisited. This avoids repeated copying
+of deep signed sums in the scalar evaluator while preserving function,
+inverse-power and guarded boundaries. Common numeric content is then
+extracted by the same exact rule. Both enclosing normalization loops require
+strictly smaller expressions before another pass.
+
+Each finite-component pass makes one bounded collection in repeated literal
+scalar factors. Complete scalar sums are admitted only after checking their
+native scalar interface. A retained sum owns its proper additive subsets,
+identified by their direct coefficient-free terms; selecting both would hide
+their linear relation. Distinct summed candidates with the same
+coefficient-free support also leave their constituents available to the
+collector; complete positive-power bases remain opaque. Unrelated product
+factors stay outside the exact coefficient rows. Recomposition can expose another cancellation, so the same
+deterministic pass repeats only after a strict size decrease, at most eight
+times.
+
+For a residual at fixed tensor coordinates, the test certificate can prove
+a product zero by proving any one scalar factor zero. It checks the size
+and scalar interface of that factor before combining its rational terms
+over a common denominator. A large spectator can therefore stay intact.
+For a sum of products, the certificate can also factor bounded scalar sums
+and powers in a copy of each term. It accepts this proof only if the
+reassembled sum fits the result-size limit and collects to exact zero.
+An inconclusive proof preserves the residual and its factors. Both checks
+use exact algebra and preserve graph numerator factorization.
+
+Compact scalar collection also canonicalizes the precision metadata of an
+exactly zero component in a complex floating coefficient to its nonzero
+partner's precision. The nonzero component's value and precision bytes remain
+unchanged. This permits exact reconstruction of expressions containing the
+same numerical master coefficients without a tolerance or finite-value
+rounding; it does not establish the analytic accuracy of those coefficients.
+Source-frame certificates compare the independently normalized operands;
+subtracting them first can itself recreate differing zero metadata.
+
+`Graph::parametric_integrands` supplies all requested three-dimensional
+representations in their configured order to the backend selected by the full
+generation settings. The graph owns this operation; the requested model remains
+an explicit input rather than being replaced by its stored model. Each backend
+unfolds its forest once and computes the requested local four-dimensional Taylor terms and
+integrated Vakint counterterms during the first selected representation pass.
+The hedge-poset owner makes this prefix explicit through `prepare_four_d` before
+its cut-dependent `compute` call. No prefix executes for an empty representation
+list. Both phases contribute to the same measured shared-preparation time.
 Subsequent passes reuse those values and rebuild the cut-dependent 3D
 projection and final integrand for the selected representation. Each
 completed result is extracted before the next pass replaces the transient
@@ -86,6 +253,39 @@ node does not copy that policy; it stores computed values:
 This separation lets the same integrated result be consumed differently
 without storing scheme-specific copies.
 
+For a degree-one quark self-energy, define a fixed future-directed unit
+velocity $v$, $p_("OS")=m v$, $P_sigma=(1+sigma slash(v))/2$, and
+$O[X]=sum_(sigma=plus.minus 1)P_sigma X(sigma p_("OS"))$.
+`uv.on_shell_subtraction_velocity` stores exact rational components and
+defaults to $(1,0,0,0)$. It does not track a live component momentum.
+The complete OS operation is $T_("OS")[X]=U_1[X]+O[X]-U_1[O[X]]$.
+Projectors multiply on the outgoing spinor port in that order, and the
+ordinary UV operation acts on both completed projected branches. The forest
+minus is applied once to this complete operator. An enclosing operation acts
+on the complete child, including its finite analytic coefficient.
+
+The on-shell substitution belongs to one component. Its own incoming boundary
+momentum is replaced by $sigma p_("OS")$ while the surrounding cograph keeps
+its live momentum. The point retains its physical-mass dependence, so a later
+UV Taylor operation scales $p_("OS")$ together with $m$. Separate point owners
+must remain distinct from live cograph momenta even when their source edge or
+mass symbol coincides. Exact numerator and denominator certificates retain
+these component domains and fixed energy and spatial shifts.
+
+Each four-dimensional sector stores the complete signed local expression and,
+when the scheme requires it, a separate signed analytic input. An OS sector
+integrates only $-V[X]=-(U_1-U_1 O)[X]$. Its local $-O[X]$ supplies the physical
+mass correction; analytically adding back that physical branch would change
+the mass scheme. A canonical two-loop QCD gluon parent with a completed
+one-loop OS quark child has a separately certified vanishing integrated soft
+jet. Only that nested family may use the parent's signed vacuum remainder
+$-(U_2-U_2 S_1)[X]$ as its analytic input; its full local soft branch remains.
+The bare two-loop parent retains the ordinary full analytic input. The
+ordered algebra, all-dimensional Ward derivation, independent mass/field
+references, and the separate exact, local-limit and integrated validation
+claims are maintained in
+#link("on-shell-counterterms.typ")[On-shell massive-fermion counterterms].
+
 Four-dimensional recursive state stores completed signed counterterm sectors
 with their active component frames and frozen integrated frames. A containing
 operator acts on each complete sector and extends the loop generators fixed by
@@ -105,7 +305,10 @@ disconnected products; degree-zero H or a zero S branch introduces no flag.
 The orchestrator validates scheme assignments before computation, while direct
 `uv_limit` calls retain cheap invariant checks using this metadata. Ordinary
 scheme controls are constructed explicitly in tests, without carrying a second
-symbolic counterterm through production recursion.
+symbolic counterterm through production recursion. The corresponding
+`has_on_shell_ancestry` flag retains the completed OS history even when a later
+vacuum projection contains no explicit point; a containing IR operation must
+still satisfy its topology and actual-rule Ward certificate.
 
 == Nested soft-counterterm oracle
 <nested-soft-toy>
@@ -159,12 +362,15 @@ local four-dimensional limit constructs the next counterterm as a signed
 `-T(...)` operation. Nested signs therefore arise from recursive
 operation composition, not from terminal depth or parity.
 
-For a connected counterterm, integration stores a Laurent series from
-which two physical projections are obtained:
+For a connected counterterm, the native Laurent series is temporary calculation
+storage for the signed analytic input $A$. This is the complete local expression
+by default, with the OS and certified nested-IR exceptions described above.
+`IntegratedCts` retains two typed physical projections with the source logical
+interface, including a vanishing projection:
 
 ```text
-pole projection:               negative powers of integral(local)
-finite-counterterm projection: -nonnegative powers of integral(local)
+pole projection:               negative powers of integral(A)
+finite-counterterm projection: -nonnegative powers of integral(A)
 ```
 
 The second projection includes ε⁰ and the retained positive ε powers,
@@ -182,7 +388,7 @@ The projections are used as follows:
   integrated pole only;
 - a root `PolePart` result combines its local term with the integrated
   pole;
-- an `MUV` or `IR` dependency combines its local term with the signed finite
+- an `MUV`, `IR`, or `OS` dependency combines its local term with the signed finite
   counterterm;
 - terminal renormalization output selects the pole or finite projection
   from the source Spinney\'s prescription;
@@ -193,11 +399,21 @@ The last distinction is essential: changing terminal output policy must
 not remove the finite addback required when assembling an integrable 3D
 expression.
 
+For OS this gives a local $-(O+V)$ and a normalized localized addback
+$+N "Fin"[V]$, with $[N]=1$. Their integrated sum is
+$-[O]-"Pole"[V]$: masses are on shell, while fields and couplings remain
+MS-bar. Terminal `renormalize` output selects the finite vacuum scheme
+correction; it does not export the physical OS mass term retained in the
+local branch. The stored analytic series therefore must not be described
+as the integral of the complete OS counterterm.
+
 Vacuum masses carry hard weight within the component on which a Taylor operation acts. The four-dimensional route uses `mUV -> mUV/t` in its inverse-hard expansion; direct three-dimensional Taylor expansion uses `mUV -> lambda*mUV` with its forward hard scale. The auxiliary on-shell-energy deformation mass retains its separate role in the propagator rewrite.
 
 A localized integrated contribution keeps its finite coefficient in the active expression. Its mass dependence scales when the current Taylor subgraph contains the coefficient's integrated owner, and stays fixed when the owner is disjoint. A later enclosing Taylor operation can therefore scale a coefficient that an earlier disjoint operation left fixed. Only the separate normalized localization kernel remains frozen outside all later Taylor operations.
 
-The direct route retains this distinction with a transient one-argument `mUV(owner)` application of the existing vacuum-mass symbol. Each connected integrated coefficient is tagged before coefficients are multiplied. The owner uses the existing subgraph encoding: Taylor expansion scales the entire mass application for a contained owner, leaves a disjoint owner unchanged, and rejects partial overlaps. `DirectSector::combine` restores physical `mUV` on output copies; stored sectors retain their owners for further forest steps. This introduces no helper, type or symbol. Four-dimensional disconnected composition already applies the Taylor operations to their own components, so its runtime and `IntegratedCts` are unchanged.
+The finite coefficient is stored as a shared numerator definition, using the existing residue-key owner to apply its component momentum map exactly once. Scalar CFF branch weights and the frozen kernel remain separate. A later cograph numerator is another shared factor; it does not absorb or remap the integrated tensor vertex. This permits open spinor coefficients to be added to local counterterms without asking scalar branch assembly to combine incompatible tensor interfaces. The localization regression checks both the scalar affine substitution and the exact product of separate finite and cograph matrices.
+
+The direct route retains this distinction with a transient one-argument `mUV(owner)` application of the existing vacuum-mass symbol. Each connected integrated coefficient is tagged before coefficients are multiplied. The owner uses the existing subgraph encoding: Taylor expansion scales the entire mass application for a contained owner, leaves a disjoint owner unchanged, and rejects partial overlaps. `DirectSector::combine` restores physical `mUV` on output copies; stored sectors retain their owners for further forest steps. This introduces no helper, type or symbol. Four-dimensional disconnected composition already applies the Taylor operations to their own components; the retained-tensor change preserves that mass ownership and the projection signs.
 
 Consumed loop measures are recorded separately. Writing `s = uvIntegratedLoopScale`, `IntegratedCts` projects a coefficient `C` whose integration consumed `r` loops as `C(mUV) * s^(4*r)`. The enclosing four-dimensional Taylor operation transforms `s -> s*t`, supplying `t^(4*r)` to compensate consumed loop measures without cancelling the coefficient's mass rescaling. Integration and physical projection set `s = 1`. The active denominator rewrite introduces the unscaled vacuum mass for the enclosing propagator basis.
 
@@ -214,8 +430,9 @@ component counterterms.
 
 === Integrated terms
 <integrated-terms>
-Integrated counterterms are scalars and factorize over connected
-components. The stored disconnected value provides the product of
+Integrated coefficients have no remaining loop dependence from their
+integrated components, but can retain open tensor indices. They factorize
+over disjoint connected components. The stored disconnected value provides the product of
 component pole projections and the product of component
 finite-counterterm projections.
 
@@ -228,7 +445,26 @@ aggregate.
 
 === Direct three-dimensional local terms
 <direct-three-dimensional-local-terms>
-Both direct local-3D representations perform the complete loop-energy integration first and apply every UV Taylor operator to the resulting complete/global CFF expression. They therefore share exactly the same local Taylor-transformed CFF bodies. If the generalized residue map is `{ k -> C_k }`, the orientation-parametric form is represented as `sum_k sigma(k) C_k`, where `sigma(k)` selects the complete residue-map key (loop map, edge map, numerator sampling map, and physical direction metadata). The Taylor operators treat `sigma(k)` as opaque. The sparse implementation therefore applies them branchwise without expanding the factorized numerator. `explicit_orientation_sum_only=true` merely replaces every `sigma(k)` by one and explicitly sums the same bodies. Neither direct form uses the exact-source reconstruction or minimax dispatch of completed local-4D Taylor terms.
+Both direct local-3D representations start from the production CFF residue
+family and apply UV Taylor operations after energy integration. They share
+the same transformed branch bodies. If the generalized residue map is
+`{ k -> C_k }`, the orientation-parametric form is `sum_k sigma(k) C_k`,
+where `sigma(k)` selects the complete key: loop map, edge map, numerator
+sampling map and physical direction metadata. Taylor operations treat this
+selector as opaque and act branchwise without expanding the graph numerator.
+`explicit_orientation_sum_only=true` replaces the selectors by one and sums
+the same bodies.
+
+An OS operation also needs the original physical $O$ branches of its own
+component. A proper component generates their residues from its original
+propagators and ordered projected numerator in a compatible source frame,
+then attaches the live cograph. This reuses exact numerator and denominator
+certificates, including fixed energy shifts, on that physical source; it does
+not construct a recursive local-4D Taylor counterterm as a fallback. A
+completed proper source replays its child, including a finite prefix when
+present, within that source frame. In both direct representations the complete
+operation is $O[X]+U_1[X-O[X]]$ before the one forest minus. Applying a fixed
+point to the entire surrounding CFF expression would violate this ownership.
 
 Cut CFF structures need not factorize over disconnected components.
 Multiplying complete per-component local results would also multiply the
@@ -244,8 +480,9 @@ paths from their common root. At a union it:
 + applies each component\'s local operations to the shared incoming
   state.
 
-The construction operates over an arbitrary number of components and is
-not special-cased for a two-component spectacles graph.
+The general replay construction operates over an arbitrary number of
+components. OS adds the narrower direct-source history bounds recorded below;
+these do not restrict ordinary or soft replay.
 
 Finite prefixes enter this replay as connected coefficients with their source
 owners retained. Algebraic physical-mass factors carry that owner's mass tag;
@@ -256,7 +493,7 @@ its own tag. The normalized frozen kernels remain outside the Taylor operation.
 This preserves the engineering weight of finite mass vertices without rescaling
 unrelated factors in a disconnected product.
 
-The projected local-4D route is separate: it completes the Taylor expansion in four dimensions, reconstructs the exact source occurrence graph, and certifies the signed numerator mapping and denominator reconstruction before projecting that completed term to the requested representation. CFF selects a factorized EMR capacity assignment. Ordinary LTD retains the certified physical affine assignment without numerator-degree analysis; repeated LTD poles require bounds for exact finite sampling. Canonical denominator classes also gate the raw physical degree report, so diagnostic reporting does not reintroduce degree analysis for ordinary LTD. That reconstruction machinery is exclusive to projected local4D and is not a replacement for the direct replay above.
+The projected local-4D route is separate: it completes the Taylor expansion in four dimensions, reconstructs the exact source occurrence graph, and certifies the signed numerator mapping and denominator reconstruction before projecting that completed term to the requested representation. CFF selects a factorized minimax EMR capacity assignment for derivative-created occurrences. Ordinary LTD retains the certified physical affine assignment without numerator-degree analysis; repeated LTD poles require bounds for exact finite sampling. Canonical denominator classes also gate the raw physical degree report, so diagnostic reporting does not reintroduce degree analysis for ordinary LTD. Direct OS reuses the original-source certificates and applies its own post-residue Taylor operations and component replay.
 
 Final assembly retains the existing cut-keyed `Integrands` roots and shared
 numerator definitions. Projected sectors complete their source-local residue sums
@@ -983,7 +1220,10 @@ errors need:
 <marker-representation>
 UV markers are diagnostic symbolic structure. Approximation,
 integration, series, and truncation are distinct canonical function
-heads applied to the history of current/given subgraphs. Spenso printing
+heads applied to the history of current/given subgraphs. Marker
+calls remain actual arguments rather than hidden body constants, so an outer
+approximation or cograph prefix updates each history before evaluator binding.
+This does not distribute the numerator. Spenso printing
 supplies the compact `K[...]`, angled-bracket, `Σ(...)`, and truncation
 notation while structured DOT uses the same underlying atoms. Typst
 presentation combines Symbolica\'s Typst arithmetic mode with those
@@ -1082,10 +1322,31 @@ For accepted tails, tables label the sparse terminal-zero evidence as `zero tail
   rejects IR and PolePart components in one nested or
   disconnected UV wood until their combined integrated policy is implemented.
   Components that cannot occur together in a wood do not trigger this rejection.
-- Local `OS` dispatch remains deferred, and requesting integrated OS is rejected
-  before forest computation. `Unsubtracted` is expected to be filtered out
-  before these operations. These checks are skipped when UV subtraction itself
-  is disabled.
+- A degree-one quark two-point component with equal boundary masses and an
+  open outgoing spinor port supports `OS` through local 4D, its vacuum-only
+  analytic correction, projected CFF and both direct 3D representations.
+  The algebraic massless specialization agrees with H1. This does not impose
+  OS field residues: the implemented scheme keeps fields and couplings MS-bar.
+- Nested OS/OS and OS-parent/IR-child assignments are admitted. An IR parent
+  above OS additionally requires a degree-two parent and the canonical-QCD
+  two-loop self-energy-insertion certificate: exact comparison of actual native
+  propagator and vertex tensors, equal masses and color flow. Autogenerated
+  metadata alone is insufficient. The certificate does not authorize arbitrary
+  modified numerators or a higher-loop mixed history. OS combined with MUV or
+  PolePart, and disconnected OS/non-OS pairs that occur in one wood, remain
+  rejected until their mixed analytic policy is established.
+- Direct OS source replay admits a primitive one-loop component, the complete
+  paired graph domain, or a proper two-loop component with exactly one
+  classified connected proper descendant that is a degree-one one-loop OS
+  component. Other proper multiloop histories are rejected. Direct disconnected
+  OS replay admits at most two primitive one-loop OS components; a disjoint
+  multiloop component or three OS factors requires the projected route. These
+  are implementation admission bounds, not a claim that arbitrary larger
+  graphs satisfy the independent validation gates in the
+  #link("on-shell-counterterms.typ")[OS design and validation note].
+- `Unsubtracted` is
+  expected to be filtered out before these operations. These checks are skipped
+  when UV subtraction itself is disabled.
 - Parametric integrand generation currently supports final 3D output
   only. `FourD` is used by integrated renormalization internally but is
   rejected by the parametric orchestrator.

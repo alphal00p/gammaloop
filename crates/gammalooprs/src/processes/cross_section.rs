@@ -1,12 +1,14 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::{Display, Formatter},
-    fs::{self, File},
-    io::Write,
-    ops::{Index, IndexMut},
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use crate::model::ModelGammaLoopExt;
+use feynkit_generator::GenerationType;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Formatter};
+use std::fs;
+use std::fs::File;
+use std::io::Write;
+use std::ops::{Index, IndexMut};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::Mutex;
 use three_dimensional_reps::RepresentationMode;
 
 #[cfg(test)]
@@ -15,95 +17,84 @@ mod gauge_sewing_tests;
 mod sewing_tests;
 
 // use bincode::{Decode, Encode};
+use crate::cff::{Esurface, EsurfaceID};
 use bincode_trait_derive::{Decode, Encode};
 use color_eyre::Result;
 use itertools::Itertools;
-use rayon::{
-    ThreadPool,
-    iter::{IntoParallelRefMutIterator, ParallelIterator},
-};
+use rayon::ThreadPool;
+use rayon::iter::IndexedParallelIterator;
+use rayon::iter::{IntoParallelRefMutIterator, ParallelIterator};
 use spenso::algebra::algebraic_traits::IsZero;
 use tracing::info;
 use vakint::Vakint;
 
+use crate::cff::esurface::{RaisedEsurfaceData, RaisedEsurfaceGroup, RaisedEsurfaceId};
+use crate::cff::expression::{
+    OrientationID, normalize_cut_edge_support_with_raised_edge_groups,
+    normalize_three_d_expression_cut_support_with_raised_edge_groups,
+};
+use crate::cff::surface::HybridSurfaceID;
+use crate::cff::{CffEnergyDegreeBoundReport, CutCFFIndex};
+use crate::graph::cuts::{CutSet, LuCutSelection, ResidueSelector};
+use crate::graph::edge::EdgeMass;
+use crate::graph::parse::complete_group_parsing;
+use crate::graph::threshold_counterterms::{
+    ThresholdCountertermMultiplier, ThresholdCountertermVariant,
+};
+use crate::graph::{
+    FinalizedCut, FinalizedTopologyThresholdCandidate, GraphGroup, GroupId, LMBext,
+    LmbChannelFallback, LmbIndex, LoopMomentumBasis, ThresholdPinchStatus,
+};
+use crate::integrands::process::cross_section::CrossSectionIntegrandData;
+use crate::integrands::process::{
+    GenericEvaluator, LmbMultiChannelingSetup, ParamBuilder, graph_to_group_id_for_group_structure,
+};
+use crate::model::ParticleId;
+use crate::momentum::Helicity;
+use crate::momentum::sample::{ExternalIndex, SubspaceData};
+use crate::processes::{
+    DotExportSettings, EvaluatorSettings, GraphCutSelectionSubject, GraphGenerationStats,
+    GraphGroupSelectionMode, GraphGroupSelectionPlan, GraphGroupSelectionSpec,
+    GraphSelectionSignatureInventory, GraphSelectionSubject, NamedGraphGenerationReport,
+    RaisedCutSignatureInventory,
+};
+use crate::settings::global::GenerationSettings;
+use crate::settings::runtime::LockedRuntimeSettings;
+use crate::settings::{GlobalSettings, RuntimeSettings};
+use crate::utils::hyperdual_utils::{shape_from_cut_cff_index, simple_n_deriv_shape};
+use crate::utils::{DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, F, GS};
+use crate::uv;
+use crate::uv::approx::{CutStructure, OrientationProjection};
+use crate::uv::forest::ParametricIntegrands;
 use crate::{
-    DependentMomentaConstructor, GammaLoopContext, GammaLoopContextContainer,
-    cff::{
-        CffEnergyDegreeBoundReport, CutCFFIndex,
-        esurface::{RaisedEsurfaceData, RaisedEsurfaceGroup, RaisedEsurfaceId},
-        expression::{
-            OrientationID, normalize_cut_edge_support_with_raised_edge_groups,
-            normalize_three_d_expression_cut_support_with_raised_edge_groups,
-        },
-        surface::HybridSurfaceID,
-    },
-    debug_tags, define_index,
-    feyngen::GenerationType,
-    graph::{
-        GraphGroup, GroupId, LMBext, LmbChannelFallback, LmbIndex, LoopMomentumBasis,
-        ThresholdPinchStatus,
-        cuts::{CutSet, LuCutSelection, ResidueSelector},
-        edge::EdgeMass,
-        parse::complete_group_parsing,
-        threshold_counterterms::{ThresholdCountertermMultiplier, ThresholdCountertermVariant},
-    },
-    integrands::process::{
-        GenericEvaluator, LmbMultiChannelingSetup, ParamBuilder,
-        cross_section::CrossSectionIntegrandData, graph_to_group_id_for_group_structure,
-    },
-    model::ArcParticle,
-    momentum::{
-        Helicity,
-        sample::{ExternalIndex, SubspaceData},
-    },
-    processes::{
-        DotExportSettings, EvaluatorSettings, GraphCutSelectionSubject, GraphGenerationStats,
-        GraphGroupSelectionMode, GraphGroupSelectionPlan, GraphGroupSelectionSpec,
-        GraphSelectionSignatureInventory, GraphSelectionSubject, NamedGraphGenerationReport,
-        RaisedCutSignatureInventory,
-    },
-    settings::{
-        GlobalSettings, RuntimeSettings, global::GenerationSettings, runtime::LockedRuntimeSettings,
-    },
-    utils::{
-        DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, F, GS, W_,
-        hyperdual_utils::{shape_from_cut_cff_index, simple_n_deriv_shape},
-    },
-    uv::{
-        approx::{CutStructure, OrientationProjection},
-        forest::ParametricIntegrands,
-    },
+    DependentMomentaConstructor, GammaLoopContext, GammaLoopContextContainer, debug_tags,
+    define_index,
 };
 use eyre::{Context, eyre};
-use linnet::half_edge::{
-    involution::{EdgeIndex, EdgeVec, Orientation},
-    subgraph::{
-        HedgeNode, Inclusion, InternalSubGraph, ModifySubSet, OrientedCut, SuBitGraph,
-        SubGraphLike, SubSetLike, SubSetOps,
-    },
+use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
+use linnet::half_edge::subgraph::{
+    HedgeNode, Inclusion, InternalSubGraph, ModifySubSet, OrientedCut, SuBitGraph, SubGraphLike,
+    SubSetLike, SubSetOps,
 };
 use serde::{Deserialize, Serialize};
-use symbolica::{domains::dual::HyperDual, prelude::*};
+use symbolica::domains::dual::HyperDual;
+use symbolica::prelude::*;
 use three_dimensional_reps::GeneratedThreeDExpression;
 use tracing::{debug, warn};
 use typed_index_collections::{TiVec, ti_vec};
 
-use super::generation_progress::{self, GenerationProcessKind, GenerationProgressPhase};
+use super::generation_progress;
+use super::generation_progress::{GenerationProcessKind, GenerationProgressPhase};
 use super::threshold_counterterms::{
     ResolvedCutGroupThresholdCounterterms, ResolvedThresholdCountertermAssociation,
     ResolvedThresholdCountertermVariant, ResolvedThresholdCounterterms, ThresholdCountertermOrigin,
     ThresholdCountertermSide, ThresholdCountertermVariantId,
 };
 
-use crate::{
-    cff::esurface::{Esurface, EsurfaceID},
-    graph::{ExternalConnection, FeynmanGraph, Graph},
-    integrands::process::{
-        ProcessIntegrand,
-        cross_section::{CrossSectionGraphTerm, CrossSectionIntegrand},
-    },
-    model::Model,
-};
+use crate::graph::{ExternalConnection, FeynmanGraph, Graph};
+use crate::integrands::process::ProcessIntegrand;
+use crate::integrands::process::cross_section::{CrossSectionGraphTerm, CrossSectionIntegrand};
+use crate::model::{Model, ParticleGammaLoopExt, ParticleIdGammaLoopExt};
 
 use crate::processes::ProcessDefinition;
 
@@ -389,7 +380,7 @@ impl ThresholdCountertermAssociation {
     pub fn classify_for_model(
         &self,
         graph: &Graph,
-        cut: &CrossSectionCut,
+        cut: &FinalizedCut,
         model: &Model,
         param_builder: &ParamBuilder,
         runtime_settings: &RuntimeSettings,
@@ -399,9 +390,11 @@ impl ThresholdCountertermAssociation {
             return ThresholdCountertermStatus::PotentiallyExisting;
         }
 
-        match graph
-            .classify_threshold_pinch(&self.cut_boundary_edges, &self.threshold_boundary_edges)
-        {
+        match graph.classify_threshold_pinch(
+            model,
+            &self.cut_boundary_edges,
+            &self.threshold_boundary_edges,
+        ) {
             ThresholdPinchStatus::Always => {
                 return ThresholdCountertermStatus::AlwaysPinched;
             }
@@ -521,16 +514,116 @@ pub struct CrossSection {
     pub name: String,
     pub integrand: Option<ProcessIntegrand>,
     pub supergraphs: Vec<CrossSectionGraph>,
-    pub external_particles: Vec<ArcParticle>,
+    pub external_particles: Vec<ParticleId>,
     pub external_connections: Vec<ExternalConnection>,
     pub n_incmoming: usize,
     pub graph_group_structure: TiVec<GroupId, GraphGroup>,
 }
 
+/// Stored graphs that enter one integrand build, with compact group ids.
+///
+/// A graph without a selected Cutkosky cut, for example one that the global
+/// `force_cuts` deselect, contributes zero: it is neither preprocessed nor built,
+/// and its stored inventory stays untouched. A selection-only graph, which only a
+/// spectator cut selected, refuses the whole integrand instead.
+struct ContributingGraphs {
+    /// Ascending stored ids; integrand graph `i` is stored graph `graph_ids[i]`.
+    graph_ids: Vec<usize>,
+    graph_group_structure: TiVec<GroupId, GraphGroup>,
+}
+
 impl CrossSection {
+    /// Refuse an integrand while any stored graph is selection-only.
+    ///
+    /// A selection-only graph was selected only through a spectator cut and has no
+    /// physical Cutkosky cut, so it has no integrand term. Rather than integrate the
+    /// remaining graphs, generation stops and names the graphs. The stored graphs stay
+    /// listable, drawable and exportable, and nothing is mutated. Main, by contrast,
+    /// preprocesses such graphs and panics on their empty cut groups.
+    fn refuse_selection_only_graphs(&self) -> Result<()> {
+        let selection_only = self
+            .supergraphs
+            .iter()
+            .filter(|supergraph| !supergraph.graph.finalized_spectator_cuts.is_empty())
+            .map(|supergraph| supergraph.graph.name.as_str())
+            .collect_vec();
+        if selection_only.is_empty() {
+            return Ok(());
+        }
+        Err(eyre!(
+            "Cross section '{}': graphs {} were selected only through spectator cuts and have no physical Cutkosky cut, so no integrand can be generated while they are present. Regenerate with '-S/--n-cut-spectators 0 0', or exclude these graphs (with '--veto-graphs', or by removing them from the imported graph file), before integrating. The stored graphs and any previous integrand are unchanged; use '--only-diagrams' to list and export the graphs without an integrand",
+            self.name,
+            selection_only.join(", ")
+        ))
+    }
+
+    /// Single owner of the integrand admission of stored graphs: it refuses any
+    /// selection-only graph, then applies the zero-selected-cut policy.
+    fn contributing_graphs(
+        &self,
+        model: &Model,
+        process_definition: &ProcessDefinition,
+        settings: &GenerationSettings,
+    ) -> Result<ContributingGraphs> {
+        self.refuse_selection_only_graphs()?;
+        let has_selected_cut = self
+            .supergraphs
+            .iter()
+            .map(|graph| {
+                graph
+                    .cutkosky_cut_count_for_process(model, process_definition, settings)
+                    .map(|count| count.selected_cuts > 0)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for group in &self.graph_group_structure {
+            let master = group.master();
+            if !has_selected_cut[master]
+                && let Some(member) = group.into_iter().find(|&id| has_selected_cut[id])
+            {
+                return Err(eyre!(
+                    "Cross section '{}': graph '{}' has a selected Cutkosky cut, but its group master '{}' has none; select cuts the whole group shares",
+                    self.name,
+                    self.supergraphs[member].graph.name,
+                    self.supergraphs[master].graph.name
+                ));
+            }
+        }
+        let graph_ids = (0..self.supergraphs.len())
+            .filter(|&id| has_selected_cut[id])
+            .collect_vec();
+        if graph_ids.is_empty() {
+            return Err(eyre!(
+                "No graph of cross section '{}' has a selected Cutkosky cut (global force_cuts: {:?}); the stored graphs and any previous integrand are unchanged",
+                self.name,
+                settings.force_cuts
+            ));
+        }
+        let skipped = (0..self.supergraphs.len())
+            .filter(|&id| !has_selected_cut[id])
+            .map(|id| self.supergraphs[id].graph.name.as_str())
+            .collect_vec();
+        if !skipped.is_empty() {
+            info!(
+                "Cross section '{}': graphs without a selected Cutkosky cut contribute zero: {}",
+                self.name,
+                skipped.join(", ")
+            );
+        }
+        let graph_group_structure = self
+            .graph_group_structure
+            .iter()
+            .filter_map(|group| group.project(|id| graph_ids.binary_search(&id).ok()))
+            .collect();
+        Ok(ContributingGraphs {
+            graph_ids,
+            graph_group_structure,
+        })
+    }
+
     pub fn plan_graph_group_selection(
         &self,
         spec: &GraphGroupSelectionSpec,
+        model: &Model,
     ) -> Result<GraphGroupSelectionPlan> {
         if spec.mode() == GraphGroupSelectionMode::CrossSectionAmplitudeGraphs {
             return Err(eyre!(
@@ -542,7 +635,7 @@ impl CrossSection {
                 "Raised-cut signature selection for cross sections requires process and generation settings context."
             ));
         }
-        spec.plan(&self.graph_group_structure, |graph_id| {
+        spec.plan(model, &self.graph_group_structure, |graph_id| {
             self.supergraphs.get(graph_id).map(|graph| &graph.graph)
         })
     }
@@ -557,6 +650,7 @@ impl CrossSection {
         match spec.mode() {
             GraphGroupSelectionMode::MasterGraphs => {
                 spec.plan_with_analysis_contexts(
+                    model,
                     &self.graph_group_structure,
                     |graph_id| self.supergraphs.get(graph_id).map(|graph| &graph.graph),
                     |_master_graph_id, master_graph| {
@@ -577,6 +671,7 @@ impl CrossSection {
             }
             GraphGroupSelectionMode::CrossSectionAmplitudeGraphs => {
                 spec.plan_with_analysis_contexts(
+                    model,
                     &self.graph_group_structure,
                     |graph_id| self.supergraphs.get(graph_id).map(|graph| &graph.graph),
                     |master_graph_id, master_graph| {
@@ -672,7 +767,7 @@ impl CrossSection {
             .collect::<Vec<_>>();
 
         Ok(GraphSelectionSignatureInventory::from_analysis_subjects(
-            subjects,
+            model, subjects,
         ))
     }
 
@@ -853,7 +948,7 @@ impl CrossSection {
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
+    ) -> Result<()> {
         for graph in &self.supergraphs {
             graph.write_dot_fmt(writer, settings)?;
             writeln!(writer)?;
@@ -873,7 +968,7 @@ impl CrossSection {
         }
     }
 
-    pub fn from_graph_list(name: String, mut graphs: Vec<Graph>, _model: &Model) -> Result<Self> {
+    pub fn from_graph_list(name: String, mut graphs: Vec<Graph>) -> Result<Self> {
         let mut cross_section = CrossSection::new(name);
         cross_section.graph_group_structure = complete_group_parsing(&mut graphs)?;
         // println!("group structure: {:?}", cross_section.graph_group_structure);
@@ -942,19 +1037,22 @@ impl CrossSection {
     ) -> Result<Vec<NamedGraphGenerationReport>> {
         global_settings.validate_for_process(GenerationType::CrossSection)?;
         global_settings.validate_for_runtime(&RuntimeSettings::from(runtime_default))?;
+        let contributing = self.contributing_graphs(model, process_definition, global_settings)?;
         let integrand_name = self.name.clone();
         generation_progress::begin_phase(
             GenerationProgressPhase::GraphPreprocessing,
             GenerationProcessKind::CrossSection,
             &process_definition.folder_name,
             &integrand_name,
-            self.supergraphs.len(),
+            contributing.graph_ids.len(),
             None,
         );
         generation_pool.install(|| {
             self.supergraphs
                 .par_iter_mut()
-                .map(|supergraph| {
+                .enumerate()
+                .filter(|(graph_id, _)| contributing.graph_ids.binary_search(graph_id).is_ok())
+                .map(|(_, supergraph)| {
                     if crate::is_interrupted() {
                         return Err(eyre!("Generation interrupted by user"));
                     }
@@ -1003,6 +1101,8 @@ impl CrossSection {
             .generation
             .validate_for_runtime(&RuntimeSettings::from(runtime_default))?;
         let process_name = process_definition.folder_name.as_str();
+        let contributing =
+            self.contributing_graphs(model, process_definition, &global_settings.generation)?;
         let started = std::time::Instant::now();
         crate::debug_tags!(#generation, #profile, #graph, #summary;
             stage = "cross_section_build_integrand_start",
@@ -1014,11 +1114,12 @@ impl CrossSection {
             return Err(eyre!("Generation interrupted by user"));
         }
         let integrand_name = self.name.clone();
-        let total_cuts = self
-            .supergraphs
+        let total_cuts = contributing
+            .graph_ids
             .iter()
-            .map(|sg| {
-                sg.derived_data
+            .map(|&graph_id| {
+                self.supergraphs[graph_id]
+                    .derived_data
                     .cut_group_data
                     .cut_groups
                     .iter()
@@ -1031,14 +1132,16 @@ impl CrossSection {
             GenerationProcessKind::CrossSection,
             process_name,
             &integrand_name,
-            self.supergraphs.len(),
+            contributing.graph_ids.len(),
             Some(total_cuts),
         );
         let mut graph_reports = Vec::new();
         let terms = generation_pool.install(|| {
             self.supergraphs
                 .par_iter_mut()
-                .map(|sg| {
+                .enumerate()
+                .filter(|(graph_id, _)| contributing.graph_ids.binary_search(graph_id).is_ok())
+                .map(|(_, sg)| {
                     if crate::is_interrupted() {
                         return Err(eyre!("Generation interrupted by user"));
                     }
@@ -1058,7 +1161,7 @@ impl CrossSection {
                     let _progress_context_guard = generation_progress::enter_progress_context(
                         format!("{} / {} cuts", sg.graph.name, sg.cuts.len()),
                     );
-                    let (term, mut stats) = sg.generate_term_for_graph(model, global_settings)?;
+                    let (term, mut stats) = sg.generate_term_for_graph(global_settings)?;
                     if crate::is_interrupted() {
                         return Err(eyre!("Generation interrupted by user"));
                     }
@@ -1096,8 +1199,8 @@ impl CrossSection {
         }
         let mut terms = terms.into_iter().map(|(term, _)| term).collect::<Vec<_>>();
 
-        for group in self.graph_group_structure.iter() {
-            let master = group.master();
+        for (group_id, group) in contributing.graph_group_structure.iter_enumerated() {
+            let master = contributing.graph_ids[group.master()];
             let mc_of_master = self.supergraphs[master]
                 .derived_data
                 .multi_channeling_setup
@@ -1105,7 +1208,10 @@ impl CrossSection {
                 .unwrap();
 
             for graph_id in group.into_iter() {
-                terms[graph_id].multi_channeling_setup = mc_of_master.clone();
+                let term = &mut terms[graph_id];
+                term.multi_channeling_setup = mc_of_master.clone();
+                term.graph.group_id = Some(group_id);
+                term.multi_channeling_setup.graph.group_id = Some(group_id);
             }
         }
 
@@ -1134,16 +1240,20 @@ impl CrossSection {
                 external_cache_id: 0,
                 base_external_cache_id: 0,
                 rotations: None,
-                symmetrize_left_right_states: process_definition.symmetrize_left_right_states,
+                symmetrize_left_right_states: process_definition
+                    .request
+                    .cuts()
+                    .symmetrize_left_right,
                 name: self.name.clone(),
                 external_connections: self.external_connections.clone(),
                 n_incoming: self.n_incmoming,
                 // polarizations,
                 graph_terms: terms,
-                graph_group_structure: self.graph_group_structure.clone(),
+                source_graph_ids: contributing.graph_ids,
                 graph_to_group_id: graph_to_group_id_for_group_structure(
-                    &self.graph_group_structure,
+                    &contributing.graph_group_structure,
                 ),
+                graph_group_structure: contributing.graph_group_structure,
                 explicit_orientation_sum_only: global_settings
                     .generation
                     .requires_complete_orientation_sum(),
@@ -1263,14 +1373,7 @@ impl CrossSection {
     }
 }
 
-#[derive(Clone, bincode::Encode, bincode::Decode)]
-pub struct CrossSectionCut {
-    pub cut: OrientedCut,
-    pub left: SuBitGraph,
-    pub right: SuBitGraph,
-}
-
-impl CrossSectionCut {
+impl FinalizedCut {
     fn amplitude_side_subjects<'a>(&self, graph: &'a Graph) -> [GraphSelectionSubject<'a>; 2] {
         let cut_edges = self.cut.as_subgraph();
         [
@@ -1317,16 +1420,17 @@ impl CrossSectionCut {
             let cut_content_builder = self
                 .cut
                 .iter_edges(&cross_section_graph.graph.underlying)
-                .filter_map(|(orientation, edge_data)| {
-                    Some(if orientation == Orientation::Reversed {
-                        edge_data.data.particle()?.get_anti_particle(model)
+                .map(|(orientation, edge_data)| {
+                    if orientation == Orientation::Reversed {
+                        edge_data.data.particle().antiparticle(model)
                     } else {
-                        edge_data.data.particle()?.clone()
-                    })
+                        edge_data.data.particle()
+                    }
                 })
                 .collect_vec();
 
             let covariant_states = process.covariant_cut_states(model)?;
+            let unresolved = feynkit_generator::unresolved_cut_content(model, &process.request)?;
             let any_pdg_list_passes = covariant_states
                 .iter()
                 .map(|x| {
@@ -1337,7 +1441,10 @@ impl CrossSectionCut {
                     let mut cut_content = cut_content_builder.clone();
                     debug!(
                         "cut content: {:?}",
-                        cut_content.iter().map(|p| p.name.clone()).collect_vec()
+                        cut_content
+                            .iter()
+                            .map(|p| p.resolve(model).name.clone())
+                            .collect_vec()
                     );
 
                     for particle in particle_content {
@@ -1349,18 +1456,20 @@ impl CrossSectionCut {
                         }
                     }
 
-                    let (n_unresolved, unresolved_cut_content) =
-                        process.unresolved_cut_content(model);
+                    let n_unresolved = unresolved
+                        .as_ref()
+                        .map_or(0, |content| content.maximum_multiplicity);
 
                     if cut_content.len() > n_unresolved {
                         debug!(" too many unresolved particles");
                         return false;
                     }
 
-                    if !cut_content
-                        .iter()
-                        .all(|particle| unresolved_cut_content.contains(particle))
-                    {
+                    if !cut_content.iter().all(|particle| {
+                        unresolved
+                            .as_ref()
+                            .is_some_and(|content| content.particles.contains(particle))
+                    }) {
                         debug!("wrong unresolved particles");
                         return false;
                     }
@@ -1373,11 +1482,8 @@ impl CrossSectionCut {
                 return Ok(false);
             }
 
-            let amplitude_couplings = process.amplitude_filters.get_coupling_orders();
-            let amplitude_loop_count = process.amplitude_filters.get_loop_count_range();
-
-            if let Some((min_loop, max_loop)) = amplitude_loop_count {
-                let loop_range = min_loop..=max_loop;
+            let loop_range = process.request.cuts().amplitude.loops;
+            if loop_range != feynkit_generator::Range::Unrestricted {
                 let left_internal_subgraph = InternalSubGraph::cleaned_filter_pessimist(
                     self.left.clone(),
                     &cross_section_graph.graph.underlying,
@@ -1400,14 +1506,10 @@ impl CrossSectionCut {
 
                 let total_loops = left_loop + right_loop;
 
-                if !loop_range.contains(&total_loops) {
+                if !loop_range.contains(total_loops) {
                     debug!("incorrect loop count");
                     return Ok(false);
                 }
-            }
-
-            if amplitude_couplings.is_some() {
-                todo!("waiting for update")
             }
 
             Ok(true)
@@ -1435,7 +1537,12 @@ pub struct CrossSectionGraph {
     pub graph: Graph,
     pub source_nodes: HedgeNode,
     pub target_nodes: HedgeNode,
-    pub cuts: TiVec<CutId, CrossSectionCut>,
+    /// Every physical cut finalized by FeynKit. Each generation recomputes the
+    /// selection from this inventory, which it never narrows.
+    pub finalized_cuts: Vec<FinalizedCut>,
+    /// Cuts selected for the current process definition and generation settings.
+    pub cuts: TiVec<CutId, FinalizedCut>,
+    pub topology_threshold_candidates: Vec<FinalizedTopologyThresholdCandidate>,
     pub cut_esurface: TiVec<CutId, Esurface>,
     pub cut_esurface_id_map: TiVec<CutId, EsurfaceID>,
     pub derived_data: CrossSectionDerivedData,
@@ -1450,14 +1557,42 @@ pub struct CutkoskyCutCount {
 }
 
 impl CrossSectionGraph {
-    pub(crate) fn new(graph: Graph) -> Self {
+    /// Every graph this supergraph holds: the graph itself and its
+    /// multi-channeling setup.
+    pub fn graphs(&self) -> Vec<&Graph> {
+        [&self.graph]
+            .into_iter()
+            .chain(
+                self.derived_data
+                    .multi_channeling_setup
+                    .as_ref()
+                    .map(|setup| &setup.graph),
+            )
+            .collect()
+    }
+
+    /// Rebind every graph of [`Self::graphs`] to `model`, validated by the caller.
+    pub fn rebind_model(&mut self, model: &Arc<Model>) {
+        self.graph.rebind_model(model);
+        if let Some(setup) = &mut self.derived_data.multi_channeling_setup {
+            setup.rebind_model(model);
+        }
+    }
+
+    pub(crate) fn new(mut graph: Graph) -> Self {
         let (source_node, target_node) = graph.get_source_and_target();
+        let finalized_cuts = std::mem::take(&mut graph.finalized_cuts);
+        let cuts = finalized_cuts.clone().into();
+        let topology_threshold_candidates =
+            std::mem::take(&mut graph.finalized_topology_threshold_candidates);
 
         Self {
             graph,
             source_nodes: source_node,
             target_nodes: target_node,
-            cuts: TiVec::new(),
+            finalized_cuts,
+            cuts,
+            topology_threshold_candidates,
             cut_esurface: TiVec::new(),
             cut_esurface_id_map: TiVec::new(),
             derived_data: CrossSectionDerivedData::new_empty(),
@@ -1474,13 +1609,16 @@ impl CrossSectionGraph {
             //println!("{extid},{hel:?}");
             let eid = self.graph.loop_momentum_basis.ext_edges[ExternalIndex(extid)];
 
-            let Some(p) = self.graph.underlying[eid].particle() else {
-                continue;
-            };
+            let edge = &self.graph.underlying[eid];
+            let p = edge.particle();
+            // A DOT `mass` override of the sewn edge replaces the particle's model mass.
+            let mass = edge.particle.mass_atom(model);
 
             match hel {
                 Helicity::Summed => {
-                    let Some(p) = p.polarization_sum(
+                    let Some(p) = p.resolve(model).polarization_sum(
+                        model,
+                        mass,
                         eid,
                         false,
                         generation_settings.vector_polarization_sum_gauge,
@@ -1488,11 +1626,17 @@ impl CrossSectionGraph {
                     else {
                         continue;
                     };
-                    self.graph.global_prefactor.projector =
-                        self.graph.global_prefactor.projector.replace_multiple(&[p]);
+                    let projector = &self.graph.global_prefactor.projector;
+                    self.graph.global_prefactor.projector = projector
+                        .with_materialized_expression(
+                            "polarization sum",
+                            projector.expression().replace_multiple(&[p]),
+                        )?;
                 }
                 Helicity::SummedAveraged => {
-                    let Some(p) = p.polarization_sum(
+                    let Some(p) = p.resolve(model).polarization_sum(
+                        model,
+                        mass,
                         eid,
                         true,
                         generation_settings.vector_polarization_sum_gauge,
@@ -1500,14 +1644,18 @@ impl CrossSectionGraph {
                     else {
                         continue;
                     };
-                    self.graph.global_prefactor.projector =
-                        self.graph.global_prefactor.projector.replace_multiple(&[p]);
+                    let projector = &self.graph.global_prefactor.projector;
+                    self.graph.global_prefactor.projector = projector
+                        .with_materialized_expression(
+                            "averaged polarization sum",
+                            projector.expression().replace_multiple(&[p]),
+                        )?;
                 }
                 _ => {}
             }
         }
 
-        self.graph.polarizations = self.graph.global_prefactor.polarizations();
+        self.graph.polarizations = self.graph.global_prefactor.polarizations()?;
         self.graph.param_builder = ParamBuilder::new(
             &self.graph,
             model,
@@ -1534,7 +1682,7 @@ impl CrossSectionGraph {
         debug_tags!(#generation; "generating cuts");
         self.generate_cuts(model, process_definition, settings)?;
         debug_tags!(#generation; "generating esurfaces corresponding to cuts");
-        self.generate_esurface_cuts();
+        self.generate_esurface_cuts()?;
         debug_tags!(#generation; "generating cff");
         stats.merge_in_place(&self.generate_cff(settings)?);
         debug_tags!(#generation; "building lmbs");
@@ -1542,13 +1690,14 @@ impl CrossSectionGraph {
         debug_tags!(#generation; "building multi channeling channels");
 
         if self.graph.is_group_master {
-            self.build_multi_channeling_channels(settings.override_lmb_heuristics)?;
+            self.build_multi_channeling_channels(model, settings)?;
         }
 
         let vk = crate::utils::vakint()?;
         debug_tags!(#generation; "building parametric integrand");
         let cff_energy_degree_bound_reports = Mutex::new(Vec::new());
         self.build_parametric_integrand(
+            model,
             settings,
             vk,
             &cff_energy_degree_bound_reports,
@@ -1644,48 +1793,48 @@ impl CrossSectionGraph {
         Ok(stats)
     }
 
-    #[allow(dead_code)]
     pub(crate) fn write_dot<W: std::io::Write>(
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<(), std::io::Error> {
-        if let Some(graph) = self.graph_with_materialized_threshold_counterterms(settings) {
-            graph.dot_serialize_io(writer, settings)
-        } else {
-            self.graph.dot_serialize_io(writer, settings)
-        }
+        self.graph_for_dot_export(settings)
+            .dot_serialize_io(writer, settings)
     }
 
     pub(crate) fn write_dot_fmt<W: std::fmt::Write>(
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
-        if let Some(graph) = self.graph_with_materialized_threshold_counterterms(settings) {
-            graph.dot_serialize_fmt(writer, settings)
-        } else {
-            self.graph.dot_serialize_fmt(writer, settings)
-        }
+    ) -> Result<()> {
+        self.graph_for_dot_export(settings)
+            .dot_serialize_fmt(writer, settings)
     }
 
-    fn graph_with_materialized_threshold_counterterms(
-        &self,
-        settings: &DotExportSettings,
-    ) -> Option<Graph> {
-        // Non-master cross-section members cannot accept threshold metadata on reimport.
-        if !settings.include_autogenerated_fields
-            || (self.graph.group_id.is_some() && !self.graph.is_group_master)
-        {
-            return None;
-        }
-        let resolved = self.derived_data.resolved_threshold_counterterms.as_ref()?;
-        let all_lmbs = self.derived_data.lmbs.as_ref()?;
+    /// [`Graph::debug_dot`] of this supergraph with its owned cuts reattached, as
+    /// `save dot` writes it, for error messages.
+    pub(crate) fn debug_dot(&self) -> String {
+        self.graph_for_dot_export(&DotExportSettings::default())
+            .debug_dot()
+    }
+
+    fn graph_for_dot_export(&self, settings: &DotExportSettings) -> Graph {
         let mut graph = self.graph.clone();
-        graph.threshold_counterterms = crate::graph::autogen::Autogen::explicit(
-            resolved.materialized_spec(&self.graph.threshold_counterterms, all_lmbs),
-        );
-        Some(graph)
+        // Reattach owned inventories only in this transient export view. Runtime
+        // selections retain one owner and the native artifact validates them.
+        graph.finalized_cuts = self.finalized_cuts.clone();
+        graph.finalized_topology_threshold_candidates = self.topology_threshold_candidates.clone();
+        // Non-master cross-section members cannot accept threshold metadata on reimport.
+        if settings.include_autogenerated_fields
+            && (graph.group_id.is_none() || graph.is_group_master)
+            && let Some(resolved) = &self.derived_data.resolved_threshold_counterterms
+            && let Some(all_lmbs) = &self.derived_data.lmbs
+        {
+            graph.threshold_counterterms = crate::graph::autogen::Autogen::explicit(
+                resolved.materialized_spec(&self.graph.threshold_counterterms, all_lmbs),
+            );
+        }
+        graph
     }
 
     fn generate_cff(&mut self, settings: &GenerationSettings) -> Result<GraphGenerationStats> {
@@ -1803,9 +1952,19 @@ impl CrossSectionGraph {
         model: &Model,
         process_definition: &ProcessDefinition,
         settings: &GenerationSettings,
-    ) -> Result<TiVec<CutId, CrossSectionCut>> {
-        if !self.cuts.is_empty() {
-            return Ok(self.cuts.clone());
+    ) -> Result<TiVec<CutId, FinalizedCut>> {
+        if self.finalized_cuts.is_empty() {
+            return Err(if self.graph.finalized_spectator_cuts.is_empty() {
+                eyre!(
+                    "cross-section graph '{}' has no finalized FeynKit cuts",
+                    self.graph.name
+                )
+            } else {
+                eyre!(
+                    "cross-section graph '{}' was selected only through spectator cuts and has no physical Cutkosky cut",
+                    self.graph.name
+                )
+            });
         }
         self.compute_process_valid_cuts(model, process_definition, settings)
             .map(|(_, cuts)| cuts)
@@ -1826,22 +1985,19 @@ impl CrossSectionGraph {
         model: &Model,
         process_definition: &ProcessDefinition,
         settings: &GenerationSettings,
-    ) -> Result<(CutkoskyCutCount, TiVec<CutId, CrossSectionCut>)> {
-        let all_st_cuts = self.graph.all_st_cuts_for_cs(
-            self.source_nodes.clone(),
-            self.target_nodes.clone(),
-            &self.graph.get_initial_state_tree(),
-        );
-        let candidate_st_cuts = all_st_cuts.len();
-
-        let multi_edge_cuts: TiVec<CutId, CrossSectionCut> = all_st_cuts
-            .into_iter()
-            .map(|(left, cut, right)| CrossSectionCut { cut, left, right })
+    ) -> Result<(CutkoskyCutCount, TiVec<CutId, FinalizedCut>)> {
+        // Physical cuts are finalized by FeynKit. Threshold candidates describe
+        // a separate topology inventory and may omit every physical Born cut.
+        let candidate_st_cuts = self.finalized_cuts.len();
+        let multi_edge_cuts: TiVec<CutId, FinalizedCut> = self
+            .finalized_cuts
+            .iter()
             .filter(|cut| cut.cut.nedges(&self.graph) > 1)
+            .cloned()
             .collect();
         let multi_edge_candidate_cuts = multi_edge_cuts.len();
 
-        let mut cuts: TiVec<CutId, CrossSectionCut> = multi_edge_cuts
+        let mut cuts: TiVec<CutId, FinalizedCut> = multi_edge_cuts
             .into_iter()
             .filter_map(
                 |cut| match cut.is_valid_for_process(self, process_definition, model) {
@@ -1864,14 +2020,13 @@ impl CrossSectionGraph {
                 .collect_vec();
 
             cuts.retain(|cut| {
-                let edges_in_cut = self
+                let edges = self
                     .graph
                     .iter_edges_of(&cut.cut)
-                    .map(|(_, _, e)| e.data.name.value.clone())
+                    .map(|(_, _, edge)| edge.data.name.value.to_string())
                     .sorted()
                     .collect_vec();
-
-                force_cuts_sorted.contains(&edges_in_cut)
+                force_cuts_sorted.contains(&edges)
             });
         }
 
@@ -1917,40 +2072,54 @@ impl CrossSectionGraph {
         Ok(())
     }
 
-    fn generate_esurface_cuts(&mut self) {
+    fn generate_esurface_cuts(&mut self) -> Result<()> {
         debug!("generating esurfaces for cuts");
 
         let esurfaces: TiVec<CutId, Esurface> = self
             .cuts
-            .iter()
-            .map(|cut| {
+            .iter_enumerated()
+            .map(|(cut_id, cut)| {
                 Esurface::new_from_cut_left(
                     &self.graph.underlying,
                     cut,
                     Some(&self.graph.initial_state_cut),
                 )
+                .wrap_err_with(|| {
+                    format!(
+                        "constructing cut {cut_id:?} E-surface for graph '{}'",
+                        self.graph.name
+                    )
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
 
         debug!("generated esurfaces {:?}", esurfaces);
 
         self.cut_esurface = esurfaces;
+        Ok(())
     }
 
     pub(crate) fn build_parametric_integrand(
         &mut self,
+        model: &Model,
         settings: &GenerationSettings,
         vakint: &Vakint,
         cff_energy_degree_bound_reports: &Mutex<Vec<CffEnergyDegreeBoundReport>>,
         stats: &mut GraphGenerationStats,
     ) -> Result<()> {
-        self.derived_data.cut_parametric_integrands =
-            self.build_integrand(settings, vakint, cff_energy_degree_bound_reports, stats)?;
+        self.derived_data.cut_parametric_integrands = self.build_integrand(
+            model,
+            settings,
+            vakint,
+            cff_energy_degree_bound_reports,
+            stats,
+        )?;
         Ok(())
     }
 
     fn build_integrand(
         &mut self,
+        model: &Model,
         settings: &GenerationSettings,
         vakint: &Vakint,
         cff_energy_degree_bound_reports: &Mutex<Vec<CffEnergyDegreeBoundReport>>,
@@ -2041,8 +2210,8 @@ impl CrossSectionGraph {
             .collect::<Vec<_>>();
 
         let orchestration_started = std::time::Instant::now();
-        let parametric_integrands = settings.uv.orchestrator.parametric_integrands(
-            &mut self.graph,
+        let parametric_integrands = self.graph.parametric_integrands(
+            model,
             cut_structure,
             vakint,
             &projections,
@@ -2222,14 +2391,33 @@ impl CrossSectionGraph {
             .replace(GS.eta)
             .with(Atom::var(GS.eta_right));
 
-        // The two single-side helpers start with the same generic `f` and `η` families.
-        // Iterated subtraction evaluates one bivariate `f` and distinct left/right inverse-map
-        // derivatives. Expansion exposes every product of univariate `f` derivatives so the
-        // replacements below can fuse them into the corresponding bivariate derivative.
+        // Both split pieces and the legacy lane use the same finite derivative
+        // family. Extract only those coefficients before their product, retaining
+        // the independent analytic factors without whole-expression expansion.
         let fuse = |left: Atom, right: Atom| {
-            (left * right)
-                .expand()
-                .replace_multiple(Self::fuse_left_right_replacement())
+            let left =
+                Self::coefficients_by_f_derivative(left, GS.radius_star_left, left_order, "left");
+            let right = Self::coefficients_by_f_derivative(
+                right,
+                GS.radius_star_right,
+                right_order,
+                "right",
+            );
+            let f = function!(symbol!("f"), GS.radius_star_left, GS.radius_star_right);
+            let mut result = Atom::zero();
+            for (left_order, left_coefficient) in left.iter().enumerate() {
+                for (right_order, right_coefficient) in right.iter().enumerate() {
+                    let mut derivative = f.clone();
+                    for _ in 0..left_order {
+                        derivative = derivative.derivative(GS.radius_star_left);
+                    }
+                    for _ in 0..right_order {
+                        derivative = derivative.derivative(GS.radius_star_right);
+                    }
+                    result += left_coefficient * right_coefficient * derivative;
+                }
+            }
+            result
         };
 
         let pieces = IteratedThresholdPieces {
@@ -2244,6 +2432,52 @@ impl CrossSectionGraph {
         );
 
         (pieces, legacy)
+    }
+
+    fn coefficients_by_f_derivative(
+        prefactor: Atom,
+        derivative_variable: Symbol,
+        singularity_order: u8,
+        placeholder_family: &str,
+    ) -> Vec<Atom> {
+        let f = symbol!("f");
+        let mut f_derivative = function!(f, derivative_variable);
+        let derivative_family = (0..singularity_order)
+            .map(|derivative_order| {
+                if derivative_order > 0 {
+                    f_derivative = f_derivative.derivative(derivative_variable);
+                }
+                f_derivative.clone()
+            })
+            .collect_vec();
+        let placeholders = (0..singularity_order)
+            .map(|derivative_order| {
+                Atom::var(symbol!(format!(
+                    "gammaloop::iterated_threshold_{placeholder_family}_f_{derivative_order}"
+                )))
+            })
+            .collect_vec();
+        let replacements = derivative_family
+            .iter()
+            .zip(&placeholders)
+            .map(|(derivative, placeholder)| {
+                Replacement::new(derivative.to_pattern(), placeholder.clone())
+            })
+            .collect_vec();
+        let polynomial = prefactor.replace_multiple(&replacements);
+        let coefficient_list = polynomial.coefficient_list::<i8>(&placeholders);
+
+        placeholders
+            .into_iter()
+            .map(|placeholder| {
+                coefficient_list
+                    .iter()
+                    .find_map(|(monomial, coefficient)| {
+                        (monomial == &placeholder).then(|| coefficient.clone())
+                    })
+                    .unwrap_or_else(Atom::zero)
+            })
+            .collect()
     }
 
     pub(crate) fn single_th_prefactor_helper_params(order: u8, is_on_right: bool) -> Vec<Atom> {
@@ -2415,56 +2649,6 @@ impl CrossSectionGraph {
         Ok(evaluator)
     }
 
-    fn fuse_left_right_replacement() -> Vec<Replacement> {
-        let f = symbol!("f");
-
-        vec![
-            Replacement::new(
-                (function!(f, GS.radius_star_left) * function!(f, GS.radius_star_right))
-                    .to_pattern(),
-                function!(f, GS.radius_star_left, GS.radius_star_right),
-            ),
-            Replacement::new(
-                (function!(f, GS.radius_star_left)
-                    * function!(Symbol::DERIVATIVE, W_.x_, f, GS.radius_star_right))
-                .to_pattern(),
-                function!(
-                    Symbol::DERIVATIVE,
-                    0,
-                    W_.x_,
-                    f,
-                    GS.radius_star_left,
-                    GS.radius_star_right
-                ),
-            ),
-            Replacement::new(
-                (function!(Symbol::DERIVATIVE, W_.x_, f, GS.radius_star_left)
-                    * function!(f, GS.radius_star_right))
-                .to_pattern(),
-                function!(
-                    Symbol::DERIVATIVE,
-                    W_.x_,
-                    0,
-                    f,
-                    GS.radius_star_left,
-                    GS.radius_star_right
-                ),
-            ),
-            Replacement::new(
-                (function!(Symbol::DERIVATIVE, W_.x_, f, GS.radius_star_left)
-                    * function!(Symbol::DERIVATIVE, W_.y_, f, GS.radius_star_right))
-                .to_pattern(),
-                function!(
-                    Symbol::DERIVATIVE,
-                    W_.x_,
-                    W_.y_,
-                    f,
-                    GS.radius_star_left,
-                    GS.radius_star_right
-                ),
-            ),
-        ]
-    }
     //fn th_prefactor_helper(
     //    &self,
     //    subspace_loop_count: usize,
@@ -2663,24 +2847,71 @@ impl CrossSectionGraph {
         Ok(())
     }
 
-    fn build_multi_channeling_channels(&mut self, override_lmb_heuristics: bool) -> Result<()> {
+    fn build_multi_channeling_channels(
+        &mut self,
+        model: &Model,
+        settings: &GenerationSettings,
+    ) -> Result<()> {
         let lmbs = self.derived_data.lmbs.as_ref().unwrap();
-        let channels = if override_lmb_heuristics {
-            self.graph
-                .build_multi_channeling_channels(lmbs, override_lmb_heuristics)
+        let (cut_os_carriers, all_os_carriers) =
+            self.collect_on_shell_soft_carrier_edges(model, settings)?;
+        let channels = if settings.override_lmb_heuristics {
+            self.graph.build_multi_channeling_channels(
+                lmbs,
+                settings.override_lmb_heuristics,
+                all_os_carriers,
+            )
         } else {
-            self.build_cross_section_multi_channeling_channels(lmbs)?
+            self.build_cross_section_multi_channeling_channels(
+                model,
+                lmbs,
+                &cut_os_carriers,
+                all_os_carriers,
+            )?
         };
 
         self.derived_data.multi_channeling_setup = Some(channels);
         Ok(())
     }
 
+    fn collect_on_shell_soft_carrier_edges(
+        &self,
+        model: &Model,
+        settings: &GenerationSettings,
+    ) -> Result<(Vec<BTreeSet<EdgeIndex>>, BTreeSet<EdgeIndex>)> {
+        let mut uncut = self.graph.full_filter();
+        uncut.subtract_with(&self.graph.initial_state_cut.left);
+        if self.cuts.is_empty() {
+            let carriers =
+                uv::on_shell_soft_carrier_edges(&self.graph, &uncut, model, &settings.uv)?;
+            return Ok((Vec::new(), carriers));
+        }
+        let mut per_cut = Vec::with_capacity(self.cuts.len());
+        let mut union = BTreeSet::new();
+        for cut in &self.cuts {
+            let cut_edges = cut.cut.as_subgraph();
+            let subgraph = uncut.subtract(&cut_edges);
+            let carriers =
+                uv::on_shell_soft_carrier_edges(&self.graph, &subgraph, model, &settings.uv)?;
+            union.extend(carriers.iter().copied());
+            per_cut.push(carriers);
+        }
+        Ok((per_cut, union))
+    }
+
     fn build_cross_section_multi_channeling_channels(
         &self,
+        model: &Model,
         lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        cut_os_carriers: &[BTreeSet<EdgeIndex>],
+        os_soft_carrier_edges: BTreeSet<EdgeIndex>,
     ) -> Result<LmbMultiChannelingSetup> {
-        let channels = self.select_cross_section_lmb_channel_indices(lmbs)?;
+        let channels = self.select_cross_section_lmb_channel_indices(
+            model,
+            lmbs,
+            cut_os_carriers,
+            &os_soft_carrier_edges,
+        )?;
         debug!(
             "number of lmbs: {}, number of cross-section channels: {}",
             lmbs.len(),
@@ -2696,6 +2927,7 @@ impl CrossSectionGraph {
             sampling_catalogue: Default::default(),
             sampling_programs: Default::default(),
             lmb_basis_ids: channels,
+            os_soft_carrier_edges,
             graph: self.graph.clone(),
             all_bases: lmbs.clone(),
         })
@@ -2703,13 +2935,17 @@ impl CrossSectionGraph {
 
     fn select_cross_section_lmb_channel_indices(
         &self,
+        model: &Model,
         lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        cut_os_carriers: &[BTreeSet<EdgeIndex>],
+        all_os_carriers: &BTreeSet<EdgeIndex>,
     ) -> Result<TiVec<crate::integrands::process::SamplingChannelId, LmbIndex>> {
         if self.cuts.is_empty() {
             return Ok(self.graph.select_amplitude_lmb_channel_indices(
                 lmbs,
                 false,
                 LmbChannelFallback::CurrentGraphBasis,
+                all_os_carriers,
             ));
         }
 
@@ -2720,8 +2956,9 @@ impl CrossSectionGraph {
                 .or_insert(lmb_index);
         }
 
+        let empty_carriers = BTreeSet::new();
         let mut selected_loop_edge_sets = BTreeSet::<Vec<EdgeIndex>>::new();
-        for cut in &self.cuts {
+        for (cut_index, cut) in self.cuts.iter().enumerate() {
             let cut_edges = cut.cut.as_subgraph();
             let cut_edge_ids = self
                 .graph
@@ -2730,7 +2967,8 @@ impl CrossSectionGraph {
                 .map(|(_, edge_id, _)| edge_id)
                 .sorted()
                 .collect_vec();
-            let Some(excluded_cut_edge) = self.excluded_cut_edge_for_lmb_channel(&cut_edge_ids)
+            let Some(excluded_cut_edge) =
+                self.excluded_cut_edge_for_lmb_channel(model, &cut_edge_ids)
             else {
                 continue;
             };
@@ -2740,10 +2978,11 @@ impl CrossSectionGraph {
                 .copied()
                 .filter(|edge_id| *edge_id != excluded_cut_edge)
                 .collect::<BTreeSet<_>>();
+            let os_carriers = cut_os_carriers.get(cut_index).unwrap_or(&empty_carriers);
             let left_basis_edge_sets =
-                self.selected_cut_side_lmb_edge_sets(cut.left.subtract(&cut_edges))?;
+                self.selected_cut_side_lmb_edge_sets(cut.left.subtract(&cut_edges), os_carriers)?;
             let right_basis_edge_sets =
-                self.selected_cut_side_lmb_edge_sets(cut.right.subtract(&cut_edges))?;
+                self.selected_cut_side_lmb_edge_sets(cut.right.subtract(&cut_edges), os_carriers)?;
 
             for left_basis_edges in &left_basis_edge_sets {
                 for right_basis_edges in &right_basis_edge_sets {
@@ -2777,30 +3016,36 @@ impl CrossSectionGraph {
                 lmbs,
                 false,
                 LmbChannelFallback::CurrentGraphBasis,
+                all_os_carriers,
             ))
         } else {
             Ok(channels.into_iter().sorted().dedup().collect())
         }
     }
 
-    fn excluded_cut_edge_for_lmb_channel(&self, cut_edge_ids: &[EdgeIndex]) -> Option<EdgeIndex> {
-        Self::excluded_cut_edge_for_lmb_channel_in(&self.graph, cut_edge_ids)
+    fn excluded_cut_edge_for_lmb_channel(
+        &self,
+        model: &Model,
+        cut_edge_ids: &[EdgeIndex],
+    ) -> Option<EdgeIndex> {
+        Self::excluded_cut_edge_for_lmb_channel_in(&self.graph, model, cut_edge_ids)
     }
 
     fn excluded_cut_edge_for_lmb_channel_in(
         graph: &Graph,
+        model: &Model,
         cut_edge_ids: &[EdgeIndex],
     ) -> Option<EdgeIndex> {
         cut_edge_ids
             .iter()
             .copied()
-            .filter(|edge_id| graph[*edge_id].particle.is_massive())
+            .filter(|edge_id| graph[*edge_id].particle.is_massive(model))
             .min()
             .or_else(|| {
                 cut_edge_ids
                     .iter()
                     .copied()
-                    .filter(|edge_id| graph[*edge_id].particle.is_fermion())
+                    .filter(|edge_id| graph[*edge_id].particle.is_fermion(model))
                     .min()
             })
             .or_else(|| cut_edge_ids.iter().copied().min())
@@ -2809,12 +3054,20 @@ impl CrossSectionGraph {
     fn selected_cut_side_lmb_edge_sets(
         &self,
         mut side_subgraph: SuBitGraph,
+        os_soft_carrier_edges: &BTreeSet<EdgeIndex>,
     ) -> Result<Vec<Vec<EdgeIndex>>> {
         for (pair, _, edge) in self.graph.underlying.iter_edges() {
             if edge.data.is_dummy {
                 side_subgraph.sub(pair);
             }
         }
+        // A physical cut side is a hairy subgraph: cut lines and sewn initial
+        // states appear as boundary half-edges. Loop bases belong to its
+        // internal core. Passing the hairs to spanning-forest enumeration
+        // introduces boundary-only nodes that no internal forest can cover.
+        side_subgraph =
+            InternalSubGraph::cleaned_filter_pessimist(side_subgraph, &self.graph.underlying)
+                .filter;
 
         if self.graph.underlying.cyclotomatic_number(&side_subgraph) == 0 {
             return Ok(vec![Vec::new()]);
@@ -2832,6 +3085,7 @@ impl CrossSectionGraph {
             &side_lmbs,
             false,
             LmbChannelFallback::FirstBasis,
+            os_soft_carrier_edges,
         );
         let mut edge_sets = BTreeSet::<Vec<EdgeIndex>>::new();
         for lmb_index in selected_side_lmbs {
@@ -2894,7 +3148,7 @@ impl CrossSectionGraph {
         &self,
         association: &ThresholdCountertermAssociation,
         cut_id: CutId,
-        cut: &CrossSectionCut,
+        cut: &FinalizedCut,
         subspace: &SubspaceData,
         all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
         model: &Model,
@@ -2916,6 +3170,7 @@ impl CrossSectionGraph {
 
         let structural_status = if association.invariant_bound_is_applicable {
             self.graph.classify_threshold_pinch(
+                model,
                 &association.cut_boundary_edges,
                 &association.threshold_boundary_edges,
             )
@@ -2992,11 +3247,17 @@ impl CrossSectionGraph {
             })
             .collect::<BTreeSet<_>>();
 
-        let mut candidates = self.graph.all_st_cuts_for_cs(
-            self.source_nodes.clone(),
-            self.target_nodes.clone(),
-            &self.graph.get_initial_state_tree(),
-        );
+        let mut candidates = self
+            .topology_threshold_candidates
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.left.clone(),
+                    candidate.cut.clone(),
+                    candidate.right.clone(),
+                )
+            })
+            .collect_vec();
         candidates.retain(|(_left, cut, _right)| cut.nedges(&self.graph) > 1);
         candidates.sort_by(|a, b| a.1.cmp(&b.1));
 
@@ -3006,13 +3267,16 @@ impl CrossSectionGraph {
             .map(|(left, cut, right)| {
                 let threshold_esurface = Esurface::new_from_cut_left(
                     &self.graph.underlying,
-                    &CrossSectionCut {
+                    &FinalizedCut {
                         cut: cut.clone(),
                         left: left.clone(),
                         right: right.clone(),
                     },
                     Some(&self.graph.initial_state_cut),
-                );
+                )
+                .wrap_err_with(|| {
+                    format!("constructing topology threshold E-surface for graph '{}'", self.graph.name)
+                })?;
                 let has_selected_orientation_instance = if settings.requires_complete_orientation_sum() {
                     self.graph.surface_cache.esurface_cache.position(|surface| surface == &threshold_esurface)
                         .is_some_and(|id| selected_cff_esurface_ids.contains(&id))
@@ -4105,8 +4369,8 @@ impl CrossSectionGraph {
             })
             .collect::<Vec<_>>();
 
-        let threshold_programs = settings.uv.orchestrator.parametric_integrands(
-            &mut self.graph,
+        let threshold_programs = self.graph.parametric_integrands(
+            model,
             cut_structure,
             vakint,
             &projections,
@@ -4329,7 +4593,6 @@ impl CrossSectionGraph {
 
     fn generate_term_for_graph(
         &self,
-        _model: &Model,
         settings: &GlobalSettings,
     ) -> Result<(CrossSectionGraphTerm, GraphGenerationStats)> {
         CrossSectionGraphTerm::from_cross_section_graph(self, settings)
@@ -4388,7 +4651,7 @@ impl CutGroup {
     pub(crate) fn lu_prefactor(
         &self,
         graph: &Graph,
-        cuts: &TiVec<CutId, CrossSectionCut>,
+        cuts: &TiVec<CutId, FinalizedCut>,
     ) -> Result<Atom> {
         let loop_number =
             graph.cyclotomatic_number(&graph.full_filter()) - graph.initial_state_cut.nedges(graph);
@@ -4440,7 +4703,7 @@ impl CutGroup {
     pub(crate) fn lu_cut_selection(
         &self,
         graph: &Graph,
-        cuts: &TiVec<CutId, CrossSectionCut>,
+        cuts: &TiVec<CutId, FinalizedCut>,
     ) -> LuCutSelection {
         let raised_edge_groups = graph.get_raised_edge_groups();
         let cut_edge_alternatives = self
@@ -4578,58 +4841,17 @@ pub(crate) fn build_derivative_structure_atom(
     singularity_order: u8,
     laurent_coefficient: i8,
 ) -> Atom {
-    assert!(
-        laurent_coefficient <= -1,
-        "only laurent coefficients up to -1 are supported"
-    );
-
-    assert!(
-        singularity_order >= 1,
-        "eta order must be at least 1, got {singularity_order}"
-    );
-    assert!(
-        singularity_order >= -laurent_coefficient as u8,
-        "eta order must be at least the negative of the laurent coefficient, got {singularity_order} for laurent coefficient {laurent_coefficient}"
-    );
-
-    let order = singularity_order as i32;
-    let laurent_coefficient = laurent_coefficient as i32;
-    let f = symbol!("f");
-
-    let expansion = function!(GS.eta, GS.rescale)
-        .series(GS.rescale, Atom::var(GS.rescale_star), (order, 1))
-        .unwrap()
-        .to_atom()
-        .replace(function!(GS.eta, GS.rescale_star))
-        .min_level(0)
-        .max_level(Some(0))
-        .with(0);
-
-    let mut expression_to_derive = function!(f, GS.rescale)
-        * expansion.pow(-order)
-        * (GS.rescale - GS.rescale_star).pow(order);
-
-    for _ in 1..=(order + laurent_coefficient) {
-        expression_to_derive = expression_to_derive.derivative(GS.rescale);
+    feynkit_cff::SurfacePole {
+        surface: function!(GS.eta, GS.rescale),
+        order: singularity_order.into(),
     }
-
-    expression_to_derive = expression_to_derive
-        .replace(GS.rescale - GS.rescale_star)
-        .with(parse!("delta_t"));
-
-    let polynomial_in_delta_t = expression_to_derive
-        .series(symbol!("delta_t"), Atom::num(0), (0, 1))
-        .unwrap();
-
-    let factorial_prefactor = (2..=(order + laurent_coefficient)).product::<i32>();
-    debug!("factorial prefactor: {}", factorial_prefactor);
-    let mut expression_to_derive = polynomial_in_delta_t.to_atom() / Atom::num(factorial_prefactor);
-
-    expression_to_derive = expression_to_derive
-        .replace(GS.rescale)
-        .with(GS.rescale_star);
-
-    expression_to_derive
+    .laurent_coefficient(
+        &function!(symbol!("f"), GS.rescale),
+        GS.rescale,
+        &Atom::var(GS.rescale_star),
+        laurent_coefficient.into(),
+    )
+    .expect("valid GammaLoop Laurent coefficient")
 }
 
 pub(crate) fn build_derivative_structure(
@@ -4764,28 +4986,37 @@ pub(crate) fn params_for_iterated_threshold_ct(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        path::PathBuf,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use crate::model::ModelGammaLoopExt;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    use symbolica::{atom::AtomCore, function, symbol};
+    use crate::utils::W_;
+    use symbolica::atom::{AtomCore, Symbol};
+    use symbolica::id::Replacement;
+    use symbolica::{function, symbol};
 
-    use crate::{
-        cff::CutCFFIndex,
-        dot,
-        graph::parse::from_dot::IntoGraph,
-        initialisation::test_initialise,
-        model::InputParamCard,
-        processes::cross_section::{EsurfaceID, RaisedEsurfaceData, RaisedEsurfaceGroup},
-        settings::global::{GenerationSettings, OrientationPattern},
-        utils::{GS, load_generic_model},
+    use crate::cff::CutCFFIndex;
+    use crate::cff::esurface::{EsurfaceID, RaisedEsurfaceData, RaisedEsurfaceGroup};
+    use crate::dot;
+    use crate::graph::FinalizedCut;
+    use crate::graph::{Graph, GroupId};
+    use crate::initialisation::test_initialise;
+    use crate::processes::DotExportSettings;
+    use crate::processes::{CrossSection, CrossSectionGraph, ProcessDefinition};
+    use crate::settings::global::{GenerationSettings, OrientationPattern};
+    use crate::utils::{GS, load_generic_model};
+    use bincode::config;
+    use feynkit_generator::{
+        Cuts, GenerationType, Loops, Naming, NumeratorOptions, Process, Request, Restrict, Run,
+        TopologyRules,
     };
-    use linnet::half_edge::{
-        involution::EdgeIndex,
-        subgraph::{OrientedCut, SuBitGraph},
-    };
+    use itertools::Itertools;
+    use linnet::half_edge::involution::EdgeIndex;
+    use linnet::half_edge::subgraph::{OrientedCut, SuBitGraph};
+    use std::collections::BTreeSet;
+    use std::slice;
+    use std::sync::Arc;
 
     fn threshold_association(
         cut_boundary_size: usize,
@@ -4852,35 +5083,27 @@ mod tests {
 
     #[test]
     fn scalar_cut_residue_keeps_the_propagator_i_exactly_once() {
-        use crate::graph::{FeynmanGraph, Graph};
+        use crate::graph::Graph;
         use symbolica::atom::Atom;
 
         test_initialise().unwrap();
         // This one-line cut is a residue-boundary diagnostic, not a 1->1
         // scattering-rate fixture. It deliberately bypasses the physical
-        // process selector's requirement of at least two final particles.
+        // process selector's requirement of at least two final particles:
+        // without a final state, the imported graph keeps its only separating
+        // cut, which crosses one edge and so is no threshold candidate.
         let graph: Graph = dot!(
             digraph scalar_cut_line {
                 node [num=1];
                 edge [particle="scalar_0", num="1𝑖"];
                 ext [style=invis];
-                ext -> left [is_cut=0];
-                right -> ext [is_cut=0];
+                ext -> left [is_cut=0, num=1];
+                right -> ext [is_cut=0, num=1];
                 left -> right;
             }, "scalars"
         )
         .unwrap();
-        let mut graph = super::CrossSectionGraph::new(graph);
-        graph.cuts = graph
-            .graph
-            .all_st_cuts_for_cs(
-                graph.source_nodes.clone(),
-                graph.target_nodes.clone(),
-                &graph.graph.get_initial_state_tree(),
-            )
-            .into_iter()
-            .map(|(left, cut, right)| super::CrossSectionCut { cut, left, right })
-            .collect();
+        let graph = super::CrossSectionGraph::new(graph);
         assert_eq!(graph.cuts.len(), 1);
         let group = super::CutGroup {
             cuts: vec![super::CutId(0)],
@@ -4916,6 +5139,236 @@ mod tests {
                 Atom::var(GS.pi) / energy
             );
         }
+    }
+
+    #[test]
+    fn localized_kernel_keeps_physical_lu_jets_at_separate_runtime_scales() -> eyre::Result<()> {
+        use crate::{
+            graph::Graph,
+            integrands::process::{
+                GenericEvaluator, ParamBuilder, evaluators::GenericEvaluatorFloat,
+                param_builder::LUParams,
+            },
+            momentum::{
+                Energy, FourMomentum, Helicity, ThreeMomentum,
+                sample::{BareMomentumSample, ExternalFourMomenta, LoopMomenta, MomentumSample},
+            },
+            utils::{
+                ArbPrec, F,
+                hyperdual_utils::{
+                    DualOrNot, extract_t_derivatives_complex, new_constant,
+                    shape_from_cut_cff_index,
+                },
+                symbolica_ext::Q_I,
+            },
+        };
+        use spenso::algebra::complex::Complex;
+        use symbolica::{atom::Atom, domains::dual::HyperDual};
+
+        test_initialise()?;
+        // A scalar residue diagnostic: edges 0 and 1 are the same channel.
+        // The two physical cuts therefore share one second-order LU surface.
+        // There is no graph numerator to expand or OS spin projector to mock.
+        let model = crate::model::Model::from_json(include_str!(
+            "../../../../assets/models/json/scalars/scalars_2p_3p.json"
+        ))?;
+        let mut graphs = Graph::from_dot(
+            r#"digraph localized_raised_cut {
+                final_state="scalar_1,scalar_1";
+                projector=1;
+                node [num=1];
+                edge [particle="scalar_1", num=1];
+                ext [style=invis];
+                ext -> left [id=3 is_cut=0];
+                right -> ext [id=4 is_cut=0];
+                left -> middle [id=0 lmb_id=0];
+                middle -> right [id=1];
+                left -> right [id=2];
+            }"#,
+            &model,
+        )?;
+        assert_eq!(graphs.len(), 1);
+        let source = super::CrossSectionGraph::new(graphs.remove(0));
+        assert_eq!(source.cuts.len(), 2);
+        let graph = &source.graph;
+        assert_eq!(graph.loop_momentum_basis.loop_edges.len(), 1);
+        assert!(
+            graph
+                .get_raised_edge_groups()
+                .iter()
+                .any(|edges| edges.len() == 2)
+        );
+        let group = super::CutGroup {
+            cuts: vec![super::CutId(0), super::CutId(1)],
+            related_esurface_group: RaisedEsurfaceGroup {
+                esurface_ids: vec![EsurfaceID(0), EsurfaceID(1)],
+                max_occurence: 2,
+            },
+        };
+        let t = Atom::var(GS.rescale_star);
+        let pi = Atom::var(Symbol::PI);
+        let phase = -Atom::num(2) * Atom::var(GS.pi) * Atom::i();
+        let measure = group.lu_prefactor(graph, &source.cuts)? / phase;
+        assert_eq!(measure, t.pow(3) * GS.hfunction_lu_cut);
+        // Remove only constant pi factors/cut phase. Runtime t, momenta and
+        // scales remain parameters, including the identity function int_loc.
+        let kernel = pi.pow(2) * GS.localizing_integrand(&graph.loop_momentum_basis);
+        let localized = &measure * &kernel;
+
+        // Independent exact scalar jet and radial-divergence identity. These
+        // certify the analytic oracle; the production runtime path is below.
+        let radius = Atom::var(symbol!("localized_kernel_radius"));
+        let scale = Atom::var(GS.renormalization_localization_scale);
+        let denominator = t.pow(2) * radius.pow(2) + scale.pow(2);
+        let expected = &scale * t.pow(3) / denominator.pow(2);
+        let expected_derivative =
+            &scale * t.pow(2) * (Atom::num(3) * scale.pow(2) - t.pow(2) * radius.pow(2))
+                / denominator.pow(3);
+        let radial_primitive = &scale * t.pow(2) * radius.pow(3) / denominator.pow(2);
+        for identity in [
+            expected.derivative(GS.rescale_star) - &expected_derivative,
+            radial_primitive.derivative(symbol!("localized_kernel_radius"))
+                - radius.pow(2) * expected_derivative,
+        ] {
+            assert!(
+                identity
+                    .try_to_rational_polynomial::<_, _, u32>(&*Q_I, &*Q_I, None)?
+                    .numerator
+                    .is_zero()
+            );
+        }
+        // The radial primitive vanishes at zero and infinity. Thus the
+        // integrated first jet is zero; int d^3q t^3 rho_L(tq)=1 for t,L>0.
+
+        let shape = shape_from_cut_cff_index(&CutCFFIndex {
+            lu_cut_order: Some(2),
+            left_threshold_order: None,
+            right_threshold_order: None,
+        })
+        .expect("a double cut needs first derivatives");
+        let mut builder = ParamBuilder::new(
+            graph,
+            &graph.model,
+            &graph.loop_momentum_basis,
+            std::iter::empty::<Atom>(),
+        )?;
+        builder.initialize_duals(shape.len());
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            [
+                localized,
+                kernel,
+                Atom::var(GS.m_uv_vacuum),
+                Atom::var(GS.m_uv_expansion),
+                scale,
+            ],
+            &builder,
+            Some(shape.clone()),
+            super::OptimizationSettings::default(),
+            &super::EvaluatorSettings::default(),
+        )?;
+        let one = F::<ArbPrec>::default().one();
+        let zero = one.zero();
+        let tolerance = F("1e-250".parse::<ArbPrec>()?);
+        let loop_momenta = LoopMomenta::from_iter([ThreeMomentum::new(
+            one.clone(),
+            one.from_i64(2),
+            one.from_i64(2),
+        )]);
+        let external_momenta: ExternalFourMomenta<F<ArbPrec>> = graph
+            .loop_momentum_basis
+            .ext_edges
+            .iter()
+            .map(|_| {
+                FourMomentum::new(
+                    Energy {
+                        value: one.from_i64(5),
+                    },
+                    ThreeMomentum::new(zero.clone(), zero.clone(), zero.clone()),
+                )
+            })
+            .collect();
+        let helicities = vec![Helicity::ZERO; graph.loop_momentum_basis.ext_edges.len()];
+        let dual = HyperDual::<F<ArbPrec>>::new(shape);
+        for t_value in [one.clone(), one.from_i64(5) / one.from_i64(4)] {
+            for (m_uv, localization_scale) in [(7.0, 3.0), (13.0, 3.0), (7.0, 5.0), (13.0, 5.0)] {
+                // These are the same runtime-scale binding owners used by
+                // CrossSectionGraphTerm::warm_up, including all dual buffers.
+                builder.m_uv_value(Complex::new_re(F(m_uv)));
+                builder.renormalization_localization_scale_value(Complex::new_re(F(
+                    localization_scale,
+                )));
+                let dual_t = dual.variable(0, t_value.clone());
+                let momenta = MomentumSample {
+                    sample: BareMomentumSample {
+                        loop_moms: loop_momenta.clone(),
+                        dual_loop_moms: Some(loop_momenta.rescale_with_hyper_dual(&dual_t, None)),
+                        loop_mom_cache_id: 0,
+                        loop_mom_base_cache_id: 0,
+                        external_moms: external_momenta.clone(),
+                        external_mom_cache_id: 0,
+                        external_mom_base_cache_id: 0,
+                        external_rotations: Vec::new(),
+                        jacobian: one.clone(),
+                        orientation: None,
+                        parameterization_branch: None,
+                    },
+                };
+                let lu = LUParams {
+                    h_function: DualOrNot::Dual(new_constant(&dual_t, &one)),
+                    tstar: DualOrNot::Dual(dual_t),
+                };
+                let params = <ArbPrec as GenericEvaluatorFloat>::get_parameters(
+                    &mut builder,
+                    (false, false),
+                    graph,
+                    &momenta,
+                    &helicities,
+                    &[],
+                    None,
+                    None,
+                    Some(&lu),
+                );
+                let actual = <ArbPrec as GenericEvaluatorFloat>::get_evaluator(&mut evaluator)(
+                    params.as_slice(),
+                );
+                let l = F::<ArbPrec>::from_f64(localization_scale);
+                let m = F::<ArbPrec>::from_f64(m_uv);
+                let a = one.from_i64(9);
+                let d = &t_value * &t_value * &a + &l * &l;
+                let rho = &l / d.powi(2);
+                let rho_derivative = -one.from_i64(4) * &l * &t_value * &a / d.powi(3);
+                let k = t_value.powi(3) * &rho;
+                let k_derivative =
+                    &l * t_value.powi(2) * (one.from_i64(3) * &l * &l - t_value.powi(2) * a)
+                        / d.powi(3);
+                for (index, (value, first_jet)) in [
+                    (k, k_derivative),
+                    (rho, rho_derivative),
+                    (m.clone(), zero.clone()),
+                    (m, zero.clone()),
+                    (l, zero.clone()),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let DualOrNot::Dual(result) = actual[index].clone() else {
+                        panic!("the runtime must retain the physical LU jet")
+                    };
+                    let jet = extract_t_derivatives_complex(result);
+                    assert_eq!(jet.len(), 2);
+                    for (order, expected) in [value, first_jet].into_iter().enumerate() {
+                        assert!(
+                            (&jet[order].re - &expected).abs()
+                                < &tolerance * (&one + expected.abs()),
+                            "output {index}, derivative {order}, M={m_uv}, L={localization_scale}, t={t_value}: actual={}, expected={expected}",
+                            jet[order].re
+                        );
+                        assert!(jet[order].im.abs() < tolerance);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -5079,10 +5532,15 @@ mod tests {
     fn non_master_cross_section_threshold_metadata_is_rejected_at_import() {
         test_initialise().unwrap();
         let model = load_generic_model("sm");
-        let mut master: crate::graph::Graph =
-            include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL638.dot")
-                .into_graph(&model)
-                .unwrap();
+        let mut master: crate::graph::Graph = crate::graph::Graph::from_dot(
+            include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL638.dot"),
+            &model,
+        )
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1);
+            graphs.remove(0)
+        })
+        .unwrap();
         master.name = "threshold_group_master".to_string();
         master.group_id = Some(super::GroupId(0));
         master.is_group_master = true;
@@ -5094,7 +5552,6 @@ mod tests {
         let error = match super::CrossSection::from_graph_list(
             "threshold_group".to_string(),
             vec![master, member],
-            &model,
         ) {
             Ok(_) => panic!("non-master threshold metadata must not be interpreted graph-locally"),
             Err(error) => error.to_string(),
@@ -5115,29 +5572,34 @@ mod tests {
 
     #[test]
     fn selected_orientation_keeps_only_selected_threshold_instances_active() {
-        use crate::graph::FeynmanGraph;
-
         std::thread::Builder::new()
             .name("selected-orientation-threshold-test".to_string())
             .stack_size(64 * 1024 * 1024)
             .spawn(|| {
                 test_initialise().unwrap();
                 let model = load_generic_model("sm");
-                let graph =
-                    include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL638.dot")
-                        .into_graph(&model)
-                        .unwrap();
+                let graph = crate::graph::Graph::from_dot(
+                    include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL638.dot"),
+                    &model,
+                )
+                .map(|mut graphs| {
+                    assert_eq!(graphs.len(), 1);
+                    graphs.remove(0)
+                })
+                .unwrap();
                 let mut cross_section = super::CrossSectionGraph::new(graph);
                 let target_cut_edges =
                     vec![EdgeIndex::from(2), EdgeIndex::from(4), EdgeIndex::from(12)];
                 let (left, cut, right) = cross_section
-                    .graph
-                    .all_st_cuts_for_cs(
-                        cross_section.source_nodes.clone(),
-                        cross_section.target_nodes.clone(),
-                        &cross_section.graph.get_initial_state_tree(),
-                    )
-                    .into_iter()
+                    .cuts
+                    .iter()
+                    .map(|candidate| {
+                        (
+                            candidate.left.clone(),
+                            candidate.cut.clone(),
+                            candidate.right.clone(),
+                        )
+                    })
                     .find(|(_, candidate, _)| {
                         let mut edges = cross_section
                             .graph
@@ -5148,9 +5610,7 @@ mod tests {
                         edges == target_cut_edges
                     })
                     .expect("GL638 must contain the target physical cut");
-                cross_section
-                    .cuts
-                    .push(super::CrossSectionCut { cut, left, right });
+                cross_section.cuts = vec![FinalizedCut { cut, left, right }].into();
                 let settings = GenerationSettings {
                     orientation_pattern: OrientationPattern::from_user_pattern(
                         "(+,+,+,+,-,-,-,+,-,0,+,0,+,-,+)",
@@ -5158,7 +5618,7 @@ mod tests {
                     .unwrap(),
                     ..Default::default()
                 };
-                cross_section.generate_esurface_cuts();
+                cross_section.generate_esurface_cuts().unwrap();
                 cross_section.generate_cff(&settings).unwrap();
 
                 let topology_candidates = cross_section
@@ -5216,33 +5676,37 @@ mod tests {
             .name("dormant-orientation-threshold-test".to_string())
             .stack_size(64 * 1024 * 1024)
             .spawn(|| {
-                use crate::graph::{
-                    FeynmanGraph,
-                    autogen::Autogen,
-                    threshold_counterterms::{
-                        ThresholdCountertermCut, ThresholdCountertermMultiplier,
-                        ThresholdCountertermSpec, ThresholdCountertermThreshold,
-                        ThresholdCountertermVariant,
-                    },
+                use crate::graph::autogen::Autogen;
+                use crate::graph::threshold_counterterms::{
+                    ThresholdCountertermCut, ThresholdCountertermMultiplier,
+                    ThresholdCountertermSpec, ThresholdCountertermThreshold,
+                    ThresholdCountertermVariant,
                 };
 
                 test_initialise().unwrap();
                 let model = load_generic_model("sm");
-                let graph =
-                    include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL638.dot")
-                        .into_graph(&model)
-                        .unwrap();
+                let graph = crate::graph::Graph::from_dot(
+                    include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL638.dot"),
+                    &model,
+                )
+                .map(|mut graphs| {
+                    assert_eq!(graphs.len(), 1);
+                    graphs.remove(0)
+                })
+                .unwrap();
                 let mut cross_section = super::CrossSectionGraph::new(graph);
                 let target_cut_edges =
                     vec![EdgeIndex::from(2), EdgeIndex::from(4), EdgeIndex::from(12)];
                 let (left, cut, right) = cross_section
-                    .graph
-                    .all_st_cuts_for_cs(
-                        cross_section.source_nodes.clone(),
-                        cross_section.target_nodes.clone(),
-                        &cross_section.graph.get_initial_state_tree(),
-                    )
-                    .into_iter()
+                    .cuts
+                    .iter()
+                    .map(|candidate| {
+                        (
+                            candidate.left.clone(),
+                            candidate.cut.clone(),
+                            candidate.right.clone(),
+                        )
+                    })
                     .find(|(_, candidate, _)| {
                         let mut edges = cross_section
                             .graph
@@ -5253,9 +5717,7 @@ mod tests {
                         edges == target_cut_edges
                     })
                     .expect("GL638 must contain the target physical cut");
-                cross_section
-                    .cuts
-                    .push(super::CrossSectionCut { cut, left, right });
+                cross_section.cuts = vec![FinalizedCut { cut, left, right }].into();
 
                 let dormant_threshold_edges = vec![EdgeIndex::from(5), EdgeIndex::from(10)];
                 cross_section.graph.threshold_counterterms =
@@ -5297,7 +5759,7 @@ mod tests {
                     .unwrap(),
                     ..Default::default()
                 };
-                cross_section.generate_esurface_cuts();
+                cross_section.generate_esurface_cuts().unwrap();
                 cross_section.generate_cff(&settings).unwrap();
                 cross_section.build_lmbs().unwrap();
                 cross_section.build_subspace_data().unwrap();
@@ -5339,32 +5801,32 @@ mod tests {
     #[test]
     fn cross_section_lmb_cut_edge_exclusion_prefers_massive_then_fermion_then_id() {
         test_initialise().unwrap();
-        let mut model = load_generic_model("sm");
-        let mut parameters = InputParamCard::from_str(
+        let mut model = crate::utils::load_generic_model("sm");
+        let mut parameters = crate::model::InputParamCard::from_str(
             include_str!("../../../../assets/models/json/sm/restrict_light_quarks_massless.json")
                 .to_owned(),
             "json",
         )
         .unwrap();
         model.simplify(&mut parameters).unwrap();
-        // Keep the light fermion massless to distinguish mass priority from spin priority.
-        let graph = dot!(
+        let graph: crate::graph::Graph = dot!(
             digraph cut_edge_priority {
+                graph [projector=1]
                 edge [num=1]
                 node [num=1]
-                A -> B [id=0 particle="g"]
-                A -> B [id=1 particle="d"]
-                A -> B [id=2 particle="t" mass=1]
-                A -> B [id=3 particle="a"]
-                A -> B [id=4 mass=0]
-            },
-            &model
+                A -> B [id=0 particle="g" lmb_id=0]
+                A -> B [id=1 particle="d" lmb_id=1]
+                A -> B [id=2 particle="t" mass=1 lmb_id=2]
+                A -> B [id=3 particle="a" lmb_id=3]
+                A -> B [particle=H id=4 mass=0]
+            }, &model
         )
         .unwrap();
 
         assert_eq!(
             super::CrossSectionGraph::excluded_cut_edge_for_lmb_channel_in(
                 &graph,
+                &model,
                 &[EdgeIndex::from(0), EdgeIndex::from(1), EdgeIndex::from(2)]
             ),
             Some(EdgeIndex::from(2))
@@ -5372,6 +5834,7 @@ mod tests {
         assert_eq!(
             super::CrossSectionGraph::excluded_cut_edge_for_lmb_channel_in(
                 &graph,
+                &model,
                 &[EdgeIndex::from(0), EdgeIndex::from(1), EdgeIndex::from(3)]
             ),
             Some(EdgeIndex::from(1))
@@ -5379,6 +5842,7 @@ mod tests {
         assert_eq!(
             super::CrossSectionGraph::excluded_cut_edge_for_lmb_channel_in(
                 &graph,
+                &model,
                 &[EdgeIndex::from(0), EdgeIndex::from(3)]
             ),
             Some(EdgeIndex::from(0))
@@ -5390,12 +5854,12 @@ mod tests {
         assert_eq!(
             graph.underlying[EdgeIndex::from(2)]
                 .particle
-                .mass_atom()
+                .mass_atom(&model)
                 .to_string(),
             "1"
         );
         let empty: SuBitGraph = graph.underlying.empty_subgraph();
-        let cut = super::CrossSectionCut {
+        let cut = FinalizedCut {
             cut: OrientedCut {
                 left: empty.clone(),
                 right: empty.clone(),
@@ -5414,13 +5878,304 @@ mod tests {
             association.classify_for_model(
                 &graph,
                 &cut,
-                &crate::model::Model::default(),
+                &crate::model::Model::empty("threshold-classification-test"),
                 &graph.param_builder,
                 &crate::settings::RuntimeSettings::default(),
                 1.0e-7,
             ),
             super::ThresholdCountertermStatus::ProvenNonExisting,
         );
+    }
+
+    #[test]
+    fn cut_side_lmbs_ignore_boundary_hairs() {
+        test_initialise().unwrap();
+        let model = crate::utils::load_generic_model("scalars");
+        let graph: crate::graph::Graph = dot!(
+            digraph hairy_cut_side {
+                graph [projector=1]
+                edge [num=1 particle="scalar_0"]
+                node [num=1]
+                ext [style=invis]
+                ext -> A [id=0]
+                A -> B [id=1 lmb_id=0]
+                B -> C [id=2]
+                C -> A [id=3]
+            },
+            &model
+        )
+        .unwrap();
+        let side = graph.full_filter();
+        let cross_section = super::CrossSectionGraph::new(graph);
+
+        let edge_sets = cross_section
+            .selected_cut_side_lmb_edge_sets(side, &BTreeSet::new())
+            .unwrap();
+
+        assert!(!edge_sets.is_empty());
+        assert!(edge_sets.iter().all(|edges| !edges.contains(&EdgeIndex(0))));
+    }
+
+    #[test]
+    fn contributing_graph_projection_preserves_group_members_and_rejects_a_missing_master() {
+        test_initialise().unwrap();
+        let model = load_generic_model("sm");
+        let mut imported = Graph::from_dot(
+            include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL297.dot"),
+            &model,
+        )
+        .unwrap();
+        assert_eq!(imported.len(), 1);
+        let source = imported.remove(0);
+        let process = ProcessDefinition::from_graph_list(
+            slice::from_ref(&source),
+            GenerationType::CrossSection,
+            &model,
+        )
+        .unwrap();
+        let original = CrossSectionGraph::new(source.clone());
+        let cuts = original
+            .process_valid_cuts(&model, &process, &GenerationSettings::default())
+            .unwrap();
+        assert!(cuts.len() >= 2);
+        let mut cuts = cuts.into_iter();
+        let selected = cuts.next().unwrap();
+        let other = cuts.next().unwrap();
+        let forced_edges = source
+            .iter_edges_of(&selected.cut)
+            .map(|(_, _, edge)| edge.data.name.value.to_string())
+            .collect();
+        let settings = GenerationSettings {
+            force_cuts: vec![forced_edges],
+            ..Default::default()
+        };
+        let graphs = [
+            (0, true, false),
+            (1, true, true),
+            (1, false, false),
+            (1, false, true),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (group, master, contributes))| {
+            let mut graph = source.clone();
+            graph.name = format!("projection_{index}");
+            graph.group_id = Some(GroupId(group));
+            graph.is_group_master = master;
+            graph.finalized_cuts = vec![if contributes {
+                selected.clone()
+            } else {
+                other.clone()
+            }];
+            graph
+        })
+        .collect();
+        let mut cross_section =
+            CrossSection::from_graph_list("projection".to_string(), graphs).unwrap();
+
+        let before = bincode::encode_to_vec(&cross_section, bincode::config::standard()).unwrap();
+        let contributing = cross_section
+            .contributing_graphs(&model, &process, &settings)
+            .unwrap();
+        assert_eq!(contributing.graph_ids, [1, 3]);
+        assert_eq!(contributing.graph_group_structure.len(), 1);
+        assert_eq!(
+            contributing.graph_group_structure[GroupId(0)]
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [0, 1]
+        );
+        assert_eq!(cross_section.supergraphs.len(), 4);
+        assert_eq!(
+            bincode::encode_to_vec(&cross_section, bincode::config::standard()).unwrap(),
+            before
+        );
+
+        cross_section.supergraphs[1].finalized_cuts = vec![other];
+        let before = bincode::encode_to_vec(&cross_section, bincode::config::standard()).unwrap();
+        let failure = cross_section
+            .contributing_graphs(&model, &process, &settings)
+            .err()
+            .expect("a contributing member must retain its own group master");
+        let message = failure.to_string();
+        assert!(message.contains("projection_3"), "{message}");
+        assert!(message.contains("projection_1"), "{message}");
+        assert!(message.contains("group master"), "{message}");
+        assert_eq!(
+            bincode::encode_to_vec(&cross_section, bincode::config::standard()).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn selection_only_graphs_refuse_the_integrand_beside_physical_ones() {
+        test_initialise().unwrap();
+        let model = Arc::new(load_generic_model("scalars"));
+        // At one forward loop, two final-state scalars have physical cuts, while three are
+        // selected only through a spectator cut, so the spectator range 0..=1 mixes both.
+        let run = Run::default().threads(1);
+        let generated = Request::cross_section(
+            Process::new(["scalar_0", "scalar_0"], ["scalar_0", "scalar_0"])
+                .with_final_state_alternatives([vec!["scalar_0"; 2], vec!["scalar_0"; 3]])
+                .unwrap(),
+            Loops::forward(1..=1),
+        )
+        .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=1))
+        .with_topology(TopologyRules::new().with_max_vertices(4))
+        .with_restrict(Restrict::new().only_vertices(["V_3_SCALAR_000"]))
+        .generate(model.clone(), &run)
+        .unwrap()
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+            &run,
+        )
+        .unwrap();
+        let graphs = generated
+            .iter()
+            .map(|diagram| Graph::from_feynkit(diagram, None, true).unwrap())
+            .collect_vec();
+        let (selection_only, physical): (Vec<_>, Vec<_>) = graphs
+            .iter()
+            .cloned()
+            .partition(|graph| !graph.finalized_spectator_cuts.is_empty());
+        assert!(!selection_only.is_empty() && !physical.is_empty());
+        let selection_only_names = selection_only
+            .iter()
+            .map(|graph| graph.name.as_str())
+            .collect::<BTreeSet<_>>();
+        let process =
+            ProcessDefinition::from_graph_list(&graphs, GenerationType::CrossSection, &model)
+                .unwrap();
+        let settings = GenerationSettings::default();
+
+        // Physical graphs beside selection-only ones do not make the integrand buildable.
+        let mixed = CrossSection::from_graph_list("mixed".to_string(), graphs.clone()).unwrap();
+        let before = bincode::encode_to_vec(&mixed, config::standard()).unwrap();
+        let message = mixed
+            .contributing_graphs(&model, &process, &settings)
+            .err()
+            .expect("a selection-only graph refuses the integrand")
+            .to_string();
+        let named = message
+            .split_once("graphs ")
+            .and_then(|(_, rest)| rest.split_once(" were selected only through spectator cuts"))
+            .map(|(names, _)| names.split(", ").collect::<BTreeSet<_>>())
+            .unwrap_or_else(|| panic!("{message}"));
+        assert_eq!(named, selection_only_names, "{message}");
+        for guidance in [
+            "-S/--n-cut-spectators 0 0",
+            "--veto-graphs",
+            "--only-diagrams",
+        ] {
+            assert!(message.contains(guidance), "{message}");
+        }
+        assert_eq!(
+            bincode::encode_to_vec(&mixed, config::standard()).unwrap(),
+            before
+        );
+
+        // So does a cross section of selection-only graphs alone.
+        let message = CrossSection::from_graph_list("selection_only".to_string(), selection_only)
+            .unwrap()
+            .contributing_graphs(&model, &process, &settings)
+            .err()
+            .expect("a selection-only graph refuses the integrand")
+            .to_string();
+        assert!(
+            message.contains("were selected only through spectator cuts"),
+            "{message}"
+        );
+
+        // Without them, every physical graph contributes.
+        let physical_count = physical.len();
+        let contributing = CrossSection::from_graph_list("physical".to_string(), physical)
+            .unwrap()
+            .contributing_graphs(&model, &process, &settings)
+            .unwrap();
+        assert_eq!(
+            contributing.graph_ids,
+            (0..physical_count).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn cut_selection_is_recomputed_from_the_full_finalized_inventory() {
+        test_initialise().unwrap();
+        let model = load_generic_model("sm");
+        let graph = crate::graph::Graph::from_dot(
+            include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL297.dot"),
+            &model,
+        )
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1);
+            graphs.remove(0)
+        })
+        .unwrap();
+        let process_definition = super::ProcessDefinition::from_graph_list(
+            std::slice::from_ref(&graph),
+            GenerationType::CrossSection,
+            &model,
+        )
+        .unwrap();
+        let mut cross_section = super::CrossSectionGraph::new(graph);
+        let inventory_size = cross_section.finalized_cuts.len();
+        let selected_cut_edges = |cross_section: &super::CrossSectionGraph| {
+            cross_section
+                .cuts
+                .iter()
+                .map(|cut| {
+                    cross_section
+                        .graph
+                        .iter_edges_of(&cut.cut)
+                        .map(|(_, _, edge)| edge.data.name.value.to_string())
+                        .sorted()
+                        .collect_vec()
+                })
+                .collect_vec()
+        };
+        let unforced = GenerationSettings::default();
+
+        cross_section
+            .generate_cuts(&model, &process_definition, &unforced)
+            .unwrap();
+        let full_selection = selected_cut_edges(&cross_section);
+        assert!(full_selection.len() > 1);
+
+        let forced = GenerationSettings {
+            force_cuts: vec![full_selection[0].clone()],
+            ..Default::default()
+        };
+        cross_section
+            .generate_cuts(&model, &process_definition, &forced)
+            .unwrap();
+        assert_eq!(
+            selected_cut_edges(&cross_section),
+            [full_selection[0].clone()]
+        );
+        cross_section
+            .generate_cuts(&model, &process_definition, &unforced)
+            .unwrap();
+        assert_eq!(selected_cut_edges(&cross_section), full_selection);
+
+        let unmatched = GenerationSettings {
+            force_cuts: vec![vec!["missing_edge".to_string()]],
+            ..Default::default()
+        };
+        cross_section
+            .generate_cuts(&model, &process_definition, &unmatched)
+            .unwrap();
+        assert!(cross_section.cuts.is_empty());
+        assert_eq!(
+            cross_section
+                .graph_for_dot_export(&DotExportSettings::default())
+                .finalized_cuts
+                .len(),
+            inventory_size
+        );
+        cross_section
+            .generate_cuts(&model, &process_definition, &unforced)
+            .unwrap();
+        assert_eq!(selected_cut_edges(&cross_section), full_selection);
     }
 
     #[test]
@@ -5481,13 +6236,11 @@ mod tests {
 
     #[test]
     fn directive_resolution_defaults_and_explicit_lists_are_authoritative() {
-        use crate::{
-            graph::threshold_counterterms::{
-                ThresholdCountertermCut, ThresholdCountertermSpec, ThresholdCountertermThreshold,
-                ThresholdCountertermVariant,
-            },
-            processes::threshold_counterterms::ThresholdCountertermOrigin,
+        use crate::graph::threshold_counterterms::{
+            ThresholdCountertermCut, ThresholdCountertermSpec, ThresholdCountertermThreshold,
+            ThresholdCountertermVariant,
         };
+        use crate::processes::threshold_counterterms::ThresholdCountertermOrigin;
 
         let cut_edges = vec![EdgeIndex::from(2), EdgeIndex::from(4)];
         let threshold_edges = vec![EdgeIndex::from(7), EdgeIndex::from(8)];
@@ -5553,34 +6306,38 @@ mod tests {
             .name("threshold-group-conflicts".to_string())
             .stack_size(64 * 1024 * 1024)
             .spawn(|| {
-                use crate::graph::{
-                    FeynmanGraph,
-                    autogen::Autogen,
-                    threshold_counterterms::{
-                        ThresholdCountertermCut, ThresholdCountertermSpec,
-                        ThresholdCountertermThreshold, ThresholdCountertermVariant,
-                    },
+                use crate::graph::autogen::Autogen;
+                use crate::graph::threshold_counterterms::{
+                    ThresholdCountertermCut, ThresholdCountertermSpec,
+                    ThresholdCountertermThreshold, ThresholdCountertermVariant,
                 };
 
                 test_initialise().unwrap();
                 let model = load_generic_model("sm");
-                let graph =
-                    include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL297.dot")
-                        .into_graph(&model)
-                        .unwrap();
+                let graph = crate::graph::Graph::from_dot(
+                    include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/GL297.dot"),
+                    &model,
+                )
+                .map(|mut graphs| {
+                    assert_eq!(graphs.len(), 1);
+                    graphs.remove(0)
+                })
+                .unwrap();
                 let mut graph = super::CrossSectionGraph::new(graph);
                 let declarations = [
                     ([2, 4, 9], [5, 7], [4, 5, 9, 11], 5, "left"),
                     ([2, 6, 7], [3, 9], [3, 6, 7, 11], 3, "right"),
                 ];
                 graph.cuts = graph
-                    .graph
-                    .all_st_cuts_for_cs(
-                        graph.source_nodes.clone(),
-                        graph.target_nodes.clone(),
-                        &graph.graph.get_initial_state_tree(),
-                    )
-                    .into_iter()
+                    .cuts
+                    .iter()
+                    .map(|candidate| {
+                        (
+                            candidate.left.clone(),
+                            candidate.cut.clone(),
+                            candidate.right.clone(),
+                        )
+                    })
                     .filter(|(_, cut, _)| {
                         let edges = graph
                             .graph
@@ -5590,7 +6347,7 @@ mod tests {
                             .collect_vec();
                         declarations.iter().any(|(cut, ..)| edges.as_slice() == cut)
                     })
-                    .map(|(left, cut, right)| super::CrossSectionCut { cut, left, right })
+                    .map(|(left, cut, right)| FinalizedCut { cut, left, right })
                     .collect();
                 assert_eq!(graph.cuts.len(), 2);
                 graph.graph.threshold_counterterms = Autogen::explicit(ThresholdCountertermSpec {
@@ -5627,7 +6384,7 @@ mod tests {
                     .unwrap(),
                     ..Default::default()
                 };
-                graph.generate_esurface_cuts();
+                graph.generate_esurface_cuts().unwrap();
                 graph.generate_cff(&settings).unwrap();
                 graph.build_lmbs().unwrap();
                 graph.build_subspace_data().unwrap();
@@ -5667,24 +6424,23 @@ mod tests {
 
     #[test]
     fn raised_member_compatibility_uses_directives_and_embedding_not_provenance() {
-        use crate::{
-            graph::{Graph, LMBext},
-            momentum::sample::SubspaceData,
-            processes::threshold_counterterms::ThresholdCountertermOrigin,
-        };
+        use crate::graph::{Graph, LMBext};
+        use crate::momentum::sample::SubspaceData;
+        use crate::processes::threshold_counterterms::ThresholdCountertermOrigin;
 
         test_initialise().unwrap();
         let graph: Graph = dot!(digraph raised_compatibility {
+ graph [projector=1]
             ext [style=invis]
             edge [num=1 mass=0]
             node [num=1]
-            ext->v1:0 [id=0]
-            v1->v2 [id=1]
-            v2->v1 [id=2]
-            v2->v3 [id=3]
-            v3->v2 [id=4]
-            ext->v3:1 [id=5]
-        })
+            ext -> v1:0 [particle=H id=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v2 -> v1 [particle=H id=2]
+            v2 -> v3 [particle=H id=3 lmb_id=1]
+            v3 -> v2 [particle=H id=4]
+            ext -> v3:1 [particle=H id=5]
+        }, &crate::utils::load_generic_model("sm"))
         .unwrap();
         let all_lmbs = graph.generate_loop_momentum_bases();
         let subspaces = all_lmbs
@@ -5848,6 +6604,60 @@ mod tests {
             data.include_residue_orders([(super::CutGroupId(0), &original)].into_iter(), &settings);
         assert_eq!(repeated.timings.evaluator_count, 0);
         assert_eq!(data.pass_two_evaluators.len(), 2);
+    }
+
+    #[test]
+    fn raised_lu_pass_two_parameters_keep_the_full_first_derivative() {
+        use crate::{
+            integrands::process::evaluators::GenericEvaluatorFloat, processes::EvaluatorSettings,
+            utils::F,
+        };
+        use spenso::algebra::complex::Complex;
+        use symbolica::atom::Atom;
+
+        let f = function!(symbol!("f"), GS.rescale_star);
+        let eta = function!(GS.eta, GS.rescale_star);
+        let parameters = super::params_for_derivative_order(2);
+        assert_eq!(
+            parameters,
+            [
+                f.clone(),
+                f.derivative(GS.rescale_star),
+                eta.derivative(GS.rescale_star),
+                eta.derivative(GS.rescale_star).derivative(GS.rescale_star),
+            ]
+        );
+        // The shared CFF crate checks the general Laurent formula. Here the
+        // GammaLoop parameter layout must bind (f, f', eta', eta'') in that
+        // exact order, including the derivative of the complete LU prefactor.
+        let residue = super::build_derivative_structure_atom(2, -1);
+        let substitutions = parameters
+            .iter()
+            .zip([7, 11, 2, 3])
+            .map(|(parameter, value)| Replacement::new(parameter.to_pattern(), Atom::num(value)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            residue.replace_multiple(&substitutions),
+            Atom::one() / Atom::num(8)
+        );
+        assert_eq!(
+            residue
+                .replace(parameters[1].to_pattern())
+                .with(0)
+                .replace_multiple(&substitutions),
+            -Atom::num(21) / Atom::num(8)
+        );
+        let settings = EvaluatorSettings {
+            compile: false,
+            ..Default::default()
+        };
+        let mut evaluator = super::build_derivative_structure(2, -1, &settings);
+        let mut evaluate = <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator);
+        // This explicit binary64 control uses exactly representable dyadics.
+        let mut values = [7, 11, 2, 3].map(|value| Complex::new_re(F(f64::from(value))));
+        assert_eq!(evaluate(&values), Complex::new_re(F(1.0 / 8.0)));
+        values[1] = Complex::new_re(F(0.0));
+        assert_eq!(evaluate(&values), Complex::new_re(F(-21.0 / 8.0)));
     }
 
     #[test]
@@ -6112,6 +6922,57 @@ mod tests {
         );
     }
 
+    fn fuse_left_right_replacement() -> Vec<Replacement> {
+        let f = symbol!("f");
+
+        vec![
+            Replacement::new(
+                (function!(f, GS.radius_star_left) * function!(f, GS.radius_star_right))
+                    .to_pattern(),
+                function!(f, GS.radius_star_left, GS.radius_star_right),
+            ),
+            Replacement::new(
+                (function!(f, GS.radius_star_left)
+                    * function!(Symbol::DERIVATIVE, W_.x_, f, GS.radius_star_right))
+                .to_pattern(),
+                function!(
+                    Symbol::DERIVATIVE,
+                    0,
+                    W_.x_,
+                    f,
+                    GS.radius_star_left,
+                    GS.radius_star_right
+                ),
+            ),
+            Replacement::new(
+                (function!(Symbol::DERIVATIVE, W_.x_, f, GS.radius_star_left)
+                    * function!(f, GS.radius_star_right))
+                .to_pattern(),
+                function!(
+                    Symbol::DERIVATIVE,
+                    W_.x_,
+                    0,
+                    f,
+                    GS.radius_star_left,
+                    GS.radius_star_right
+                ),
+            ),
+            Replacement::new(
+                (function!(Symbol::DERIVATIVE, W_.x_, f, GS.radius_star_left)
+                    * function!(Symbol::DERIVATIVE, W_.y_, f, GS.radius_star_right))
+                .to_pattern(),
+                function!(
+                    Symbol::DERIVATIVE,
+                    W_.x_,
+                    W_.y_,
+                    f,
+                    GS.radius_star_left,
+                    GS.radius_star_right
+                ),
+            ),
+        ]
+    }
+
     #[test]
     fn iterated_threshold_helper_pieces_sum_to_the_legacy_product() {
         let (left, _) =
@@ -6137,7 +6998,7 @@ mod tests {
 
         let legacy_product = ((left_local + left_integrated) * (right_local + right_integrated))
             .expand()
-            .replace_multiple(super::CrossSectionGraph::fuse_left_right_replacement());
+            .replace_multiple(fuse_left_right_replacement());
         let (pieces, legacy) =
             super::CrossSectionGraph::iterated_th_prefactor_helper_atoms(3, 2, 1, 1, true);
         let piece_sum = pieces.local_local
@@ -6147,6 +7008,94 @@ mod tests {
 
         assert!((legacy_product - &legacy).expand().is_zero());
         assert!((legacy - piece_sum).expand().is_zero());
+    }
+
+    #[test]
+    fn factorized_iterated_threshold_helper_matches_the_distributed_product() {
+        test_initialise().unwrap();
+
+        let left_order = 2;
+        let right_order = 3;
+        let factorized = super::CrossSectionGraph::iterated_th_prefactor_helper_atoms(
+            left_order,
+            right_order,
+            1,
+            1,
+            true,
+        )
+        .1;
+
+        let left_prefactor =
+            super::CrossSectionGraph::single_th_prefactor_helper_atoms(left_order, 1, false, true)
+                .1
+                .replace(GS.eta)
+                .with(super::Atom::var(GS.eta_left));
+        let right_prefactor =
+            super::CrossSectionGraph::single_th_prefactor_helper_atoms(right_order, 1, true, true)
+                .1
+                .replace(GS.eta)
+                .with(super::Atom::var(GS.eta_right));
+
+        let f = symbol!("f");
+        let mut bivariate_derivatives = Vec::new();
+        let mut univariate_products = Vec::new();
+        let mut left_derivative = function!(f, GS.radius_star_left);
+        for left_derivative_order in 0..left_order {
+            if left_derivative_order > 0 {
+                left_derivative = left_derivative.derivative(GS.radius_star_left);
+            }
+
+            let mut right_derivative = function!(f, GS.radius_star_right);
+            for right_derivative_order in 0..right_order {
+                if right_derivative_order > 0 {
+                    right_derivative = right_derivative.derivative(GS.radius_star_right);
+                }
+
+                let mut bivariate_derivative =
+                    function!(f, GS.radius_star_left, GS.radius_star_right);
+                for _ in 0..left_derivative_order {
+                    bivariate_derivative = bivariate_derivative.derivative(GS.radius_star_left);
+                }
+                for _ in 0..right_derivative_order {
+                    bivariate_derivative = bivariate_derivative.derivative(GS.radius_star_right);
+                }
+                bivariate_derivatives.push(bivariate_derivative);
+                univariate_products.push(&left_derivative * &right_derivative);
+            }
+        }
+
+        let placeholders = bivariate_derivatives
+            .iter()
+            .enumerate()
+            .map(|(index, derivative)| {
+                (
+                    derivative,
+                    super::Atom::var(symbol!(format!(
+                        "gammaloop::iterated_threshold_equivalence_{index}"
+                    ))),
+                )
+            })
+            .collect::<Vec<_>>();
+        let factorized_to_placeholders = placeholders
+            .iter()
+            .map(|(derivative, placeholder)| {
+                super::Replacement::new(derivative.to_pattern(), placeholder.clone())
+            })
+            .collect::<Vec<_>>();
+        let distributed_to_placeholders = univariate_products
+            .iter()
+            .zip(&placeholders)
+            .map(|(product, (_, placeholder))| {
+                super::Replacement::new(product.to_pattern(), placeholder.clone()).max_level(0)
+            })
+            .collect::<Vec<_>>();
+
+        let difference = (factorized.replace_multiple(&factorized_to_placeholders)
+            - (left_prefactor * right_prefactor)
+                .expand()
+                .replace_multiple(&distributed_to_placeholders))
+        .expand();
+        assert_eq!(difference, super::Atom::zero());
     }
 
     #[test]

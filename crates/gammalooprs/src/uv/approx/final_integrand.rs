@@ -1,42 +1,43 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[cfg(test)]
 use crate::cff::CutCFFIndex;
-use crate::{
-    debug_tags,
-    graph::Graph,
-    integrands::process::param_builder::FnMapEntry,
-    numerator::{aind::Aind, symbolica_ext::NumeratorAtomExt},
-    utils::{GS, W_},
-    uv::{
-        Integrands, UVgenerationSettings, UltravioletGraph,
-        approx::{
-            ForestNodeLike,
-            direct_3d::{
-                Direct3dApproximation, Direct3dCts, DirectResidueBranches, normalize_local_tags,
-            },
-            integrated::IntegratedCts,
-            local_3d::Localizer,
-            projected_4d::Projected4dCts,
-        },
-        marker::UvMarker,
-    },
+use crate::debug_tags;
+use crate::graph::Graph;
+use crate::integrands::process::param_builder::FnMapEntry;
+use crate::numerator::symbolica_ext::NumeratorAtomExt;
+use crate::utils::{GS, W_};
+use crate::uv::approx::ForestNodeLike;
+use crate::uv::approx::direct_3d::{
+    Direct3dApproximation, Direct3dCts, DirectResidueBranches, normalize_local_tags,
 };
+use crate::uv::approx::integrated::IntegratedCts;
+use crate::uv::approx::local_3d::Localizer;
+use crate::uv::approx::projected_4d::Projected4dCts;
+use crate::uv::marker::UvMarker;
+use crate::uv::{Integrands, PrivateIndexOwner, UVgenerationSettings, UltravioletGraph};
 use color_eyre::Result;
-use eyre::WrapErr;
 use gammaloop_tracing_filter::{LogMessage, debug_instrument};
-use idenso::{
-    color::{ColorSimplifier, ColorSimplifySettings},
-    shorthands::metric::MetricSimplifier,
-};
+use idenso::color::ColorSimplifySettings;
+use idenso::tensor::{AlgebraContraction, AlgebraSettings, ContractSettings, SymbolicTensor};
+#[cfg(test)]
+use idenso::{CookMode, CookSettings};
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike, SubSetOps};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView, Indeterminate},
-    function,
-    id::Replacement,
-    symbol,
-};
+use spenso::shadowing::TensorCollectFilter;
+use spenso::structure::IndexedStructure;
+use symbolica::atom::{Atom, AtomCore, AtomView, Indeterminate};
+use symbolica::id::Replacement;
+use symbolica::{function, symbol};
 use three_dimensional_reps::{CffGenerationContext, RepresentationMode};
+#[cfg(test)]
+#[path = "projected_assembly_certificate.rs"]
+pub(super) mod projected_assembly_certificate;
+#[cfg(test)]
+use projected_assembly_certificate::{
+    ProjectedAssemblyCertificate, ProjectedAssemblyEmission, ProjectedAssemblySkip,
+    ProjectedAssemblySource, ProjectedLocalAssembly,
+};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FinalIntegrands {
     integrands: Integrands,
@@ -54,6 +55,9 @@ impl FinalIntegrands {
             .into_iter()
     }
 
+    /// Apply a production scalar/momentum map, retaining each body's free indices
+    /// and existing index identities. Momentum splitting reuses its input slot;
+    /// scalar normalization and marker finishing allocate no dummy indices.
     pub(crate) fn map_expressions(
         &self,
         mut map: impl FnMut(&Atom) -> Result<Atom>,
@@ -62,7 +66,18 @@ impl FinalIntegrands {
             integrands: self
                 .integrands
                 .fallible_map(&mut map)?
-                .map_numerators(map)?,
+                .map_numerators(|tensor| {
+                    let mapped = map(tensor.expression())?;
+                    debug_tags!(#uv, #final_integrand, #tensor, #trace;
+                        stage = "final_integrand_tensor_map",
+                        mapper = std::any::type_name_of_val(&map),
+                        source_interface = ?tensor.structure(),
+                        file.source = %tensor.expression().to_plain_string(),
+                        file.mapped = %mapped.to_plain_string(),
+                        "Mapped a retained final numerator with its established interface"
+                    );
+                    Ok(tensor.with_produced_expression(mapped)?)
+                })?,
             representation: self.representation,
         })
     }
@@ -131,6 +146,18 @@ impl FinalIntegrands {
         })
     }
 
+    pub(crate) fn collect<const N: usize>(&self, filter: TensorCollectFilter<N>) -> Result<Self> {
+        // Dispatch roots contain opaque calls whose tensor interfaces belong to
+        // the retained definitions. Collect those typed bodies directly; do not
+        // infer a scalar interface from an opaque call's syntax.
+        Ok(Self {
+            integrands: self
+                .integrands
+                .map_numerators(|tensor| Ok(tensor.collect(filter)?))?,
+            representation: self.representation,
+        })
+    }
+
     /// Recover shared numerator factors after all selected forests are assembled.
     /// Denominator powers and function arguments stay opaque at this boundary.
     pub(crate) fn into_integrands(self) -> Integrands {
@@ -142,6 +169,8 @@ pub(crate) struct FinalIntegrandBuilder<'a> {
     localizer: Localizer<'a>,
     settings: &'a UVgenerationSettings,
     marker: UvMarker,
+    #[cfg(test)]
+    assembly_certificate: Option<&'a std::sync::Mutex<ProjectedAssemblyCertificate>>,
 }
 
 impl<'a> FinalIntegrandBuilder<'a> {
@@ -150,7 +179,18 @@ impl<'a> FinalIntegrandBuilder<'a> {
             localizer,
             settings,
             marker: UvMarker::new(settings),
+            #[cfg(test)]
+            assembly_certificate: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_projected_assembly_certificate(
+        mut self,
+        certificate: &'a std::sync::Mutex<ProjectedAssemblyCertificate>,
+    ) -> Self {
+        self.assembly_certificate = Some(certificate);
+        self
     }
 
     #[debug_instrument(
@@ -170,16 +210,40 @@ impl<'a> FinalIntegrandBuilder<'a> {
             .subtract(&graph.initial_state_cut);
         let full_graph = graph.full_filter();
 
-        let global_num = graph.global_atom();
+        let global_num = graph.global_numerator()?;
         debug_tags!(#generation, #profile, #uv, #graph, #summary;
-            global_num = %global_num.log_display(),
+            global_num = %global_num.expression().log_display(),
             "Computed global numerator"
         );
 
+        // Resolve the cograph's color algebra before residue mapping repeats its
+        // momentum numerator. The final pass still closes attached UV/projector
+        // color indices that remain open at this boundary.
+        let resnum = graph.numerator(&reduced, current.subgraph())?.state.expr;
+        let resnum = resnum.simplify_algebra(&AlgebraSettings {
+            color: Some(ColorSimplifySettings::default()),
+            // Keep momentum and Dirac factors opaque until residue mapping.
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        })?;
+        // Its color dummies are private to the cograph numerator.
+        let resnum = PrivateIndexOwner::Numerator {
+            reduced: &reduced,
+            without: current.subgraph(),
+        }
+        .own(&resnum)?
+        .multiply(global_num)?;
+        debug_tags!(#generation, #profile, #uv, #numerator, #dump;
+            stage = "final_cograph_numerator_ready",
+            graph = %graph.name,
+            numerator_bytes = resnum.expression().as_view().get_byte_size(),
+            file.atom = %resnum.expression().to_canonical_string(),
+            "Cograph numerator before residue mapping"
+        );
         // The node's own add-back comes from the prefix localizer that every
         // descendant replays it with, the one source of the self-suffix of a
         // connected zero-mode host.
-        let finite_counterterm = integrated.physical_finite_counterterm_atom();
+        let finite_counterterm = integrated.physical_finite_counterterm()?;
         let localized_integrated = Direct3dCts::from_sectors(
             Direct3dApproximation::new(self.localizer, graph, self.settings)
                 .localize_prefix(&[(&finite_counterterm, current)], current)?,
@@ -189,22 +253,14 @@ impl<'a> FinalIntegrandBuilder<'a> {
         let localized_local = local_terms
             .branches()?
             .map(|atom| self.marker.prefix(&full_graph, current.subgraph(), atom));
-        let counterterms = localized_integrated.zip_add(&localized_local)?;
-        let resnum = Self::cograph_numerator(
-            graph,
-            &reduced,
-            current.subgraph(),
-            global_num,
-            counterterms
-                .iter_keys()
-                .flat_map(|(_, integrands)| integrands.expressions()),
-        )?;
-        let final_branches = counterterms.multiply_key_mapped(
-            self.localizer.orientation,
-            graph,
-            &resnum,
-            DirectResidueBranches::numerator_scope(),
-        )?;
+        let final_branches = localized_integrated
+            .zip_add(&localized_local)?
+            .multiply_key_mapped(
+                self.localizer.orientation,
+                graph,
+                &resnum,
+                DirectResidueBranches::numerator_scope(),
+            )?;
 
         // Normalize complete mapped branches before their orientation sum grows
         // the scalar coefficients seen by color collection. Keep each branch's
@@ -212,9 +268,19 @@ impl<'a> FinalIntegrandBuilder<'a> {
         // The final copy also simplifies arithmetic across energy-call boundaries
         // (for example even powers), so expose scalar bodies before normalizing.
         let normalize = Self::final_normalizer(graph, &reduced);
+        let normalize_scalar = Self::scalar_normalizer(graph, &reduced);
         let finalized = final_branches
             .resolved_scalars()?
-            .map_expressions(normalize)?;
+            .fallible_map(|_, atom| {
+                Ok(normalize_scalar(atom)
+                    .replace(GS.m_uv_expansion)
+                    .with(GS.m_uv_vacuum)
+                    .replace(GS.m_ir_expansion)
+                    .with(GS.m_ir_vacuum)
+                    .replace(GS.dim_epsilon)
+                    .with(0))
+            })?
+            .map_numerators(|entry| normalize(&entry.rhs))?;
 
         // `DirectResidueBranches` is the sparse, factorization-preserving
         // representation of sum_k sigma(k) I_k while the Taylor forest is
@@ -252,34 +318,54 @@ impl<'a> FinalIntegrandBuilder<'a> {
             .subtract(&graph.initial_state_cut);
         let full_graph = graph.full_filter();
 
-        let global_num = graph.global_atom();
+        let global_num = graph.global_numerator()?;
         debug_tags!(#generation, #profile, #uv, #graph, #summary;
-            global_num = %global_num.log_display(),
+            global_num = %global_num.expression().log_display(),
             "Computed global numerator"
         );
-        let integrated_counterterm = integrated.physical_finite_counterterm_atom();
-        let resnum = Self::cograph_numerator(
-            graph,
-            &reduced,
-            current.subgraph(),
-            global_num,
-            local_terms
-                .sectors()
-                .iter()
-                .flat_map(|sector| {
-                    sector
-                        .coefficient
-                        .expressions()
-                        .chain([&sector.frozen_factor])
-                })
-                .chain([&integrated_counterterm]),
-        )?;
+        let resnum = graph.numerator(&reduced, current.subgraph())?.state.expr;
+        let resnum = resnum.simplify_algebra(&AlgebraSettings {
+            color: Some(ColorSimplifySettings::default()),
+            // Keep momentum and Dirac factors opaque until residue mapping.
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        })?;
+        // Its color dummies are private to the cograph numerator.
+        let resnum = PrivateIndexOwner::Numerator {
+            reduced: &reduced,
+            without: current.subgraph(),
+        }
+        .own(&resnum)?
+        .multiply(global_num)?;
         let localizer = self.localizer.with_independent_source_sum();
+        debug_tags!(#generation, #profile, #uv, #numerator, #dump;
+            stage = "final_cograph_numerator_ready",
+            graph = %graph.name,
+            numerator_bytes = resnum.expression().as_view().get_byte_size(),
+            file.atom = %resnum.expression().to_canonical_string(),
+            "Cograph numerator before residue mapping"
+        );
         // Only the projected local-4D route reaches this assembly boundary.
         // Its child Taylor coefficient deliberately omits the untouched
         // cograph; choose its outer CFF per independent sector here, converting
         // only the selected raw routing proposal into physical surfaces.
         let active_sectors = local_terms.sectors();
+        #[cfg(test)]
+        if let Some(certificate) = self.assembly_certificate {
+            let mut certificate = certificate
+                .lock()
+                .map_err(|_| eyre::eyre!("projected assembly certificate was poisoned"))?;
+            eyre::ensure!(
+                certificate.emissions.is_empty()
+                    && certificate.visited_families.is_empty()
+                    && certificate.local_key_domains.is_empty()
+                    && certificate.integrated_key_domain.is_empty()
+                    && certificate.integrated_is_zero.is_none()
+                    && certificate.skips.is_empty(),
+                "each projected assembly certificate belongs to one actual builder call"
+            );
+            certificate.sector_count = active_sectors.len();
+        }
         if active_sectors.is_empty() {
             return Err(eyre::eyre!(
                 "factorized local term has no active UV sectors"
@@ -289,9 +375,11 @@ impl<'a> FinalIntegrandBuilder<'a> {
         // contracts its loop-energy dependence.  The exact DDx GL0 UV ray
         // verifies that this is the full production tree, including the
         // carrier shared with the factorized self-energy coefficient.
-        let fourddenoms = GS.wrap_tree_denoms(
-            graph.denominator(&graph.tree_edges.subtract(&graph.initial_state_cut), |_| -1),
-        );
+        let fourddenoms = GS.wrap_tree_denoms(graph.denominator(
+            &graph.tree_edges.subtract(&graph.initial_state_cut),
+            &graph.model,
+            |_| -1,
+        ));
         let allowed_zero: Integrands = localizer
             .cutset
             .residue_selector
@@ -310,7 +398,24 @@ impl<'a> FinalIntegrandBuilder<'a> {
             .collect::<Vec<_>>();
         let mut selector_free: Option<Vec<Integrands>> = None;
         for sector in active_sectors {
+            #[cfg(test)]
+            let sector_ordinal = self.assembly_certificate.map_or(0, |_| {
+                active_sectors
+                    .iter()
+                    .position(|candidate| std::ptr::eq(candidate, sector))
+                    .expect("the actual sector belongs to this projected input")
+            });
             if sector.coefficient.iter().all(|(_, atom)| atom.is_zero()) {
+                #[cfg(test)]
+                if let Some(certificate) = self.assembly_certificate {
+                    certificate
+                        .lock()
+                        .map_err(|_| eyre::eyre!("projected assembly certificate was poisoned"))?
+                        .skips
+                        .push(ProjectedAssemblySkip::ZeroSector {
+                            sector: sector_ordinal,
+                        });
+                }
                 // A disabled integrated prefix can deliberately retain a
                 // typed zero sector for later forest replay. Preserve all
                 // allowed cut orders without asking the outer CFF to resolve
@@ -330,6 +435,14 @@ impl<'a> FinalIntegrandBuilder<'a> {
                 ));
             }
             for entry in sector.coefficient.numerators() {
+                #[cfg(test)]
+                if let Some(certificate) = self.assembly_certificate {
+                    certificate
+                        .lock()
+                        .map_err(|_| eyre::eyre!("projected assembly certificate was poisoned"))?
+                        .visited_families
+                        .push((sector_ordinal, Arc::clone(entry)));
+                }
                 let weight_scope = DirectResidueBranches::numerator_scope().1;
                 let mut weights = BTreeMap::<Atom, Atom>::new();
                 let carrier =
@@ -367,33 +480,74 @@ impl<'a> FinalIntegrandBuilder<'a> {
                             Ok(sum + carrier)
                         })?;
                 if carrier.is_zero() {
+                    #[cfg(test)]
+                    if let Some(certificate) = self.assembly_certificate {
+                        certificate
+                            .lock()
+                            .map_err(|_| {
+                                eyre::eyre!("projected assembly certificate was poisoned")
+                            })?
+                            .skips
+                            .push(ProjectedAssemblySkip::ZeroCarrier {
+                                sector: sector_ordinal,
+                                child: entry.lhs.clone(),
+                            });
+                    }
                     continue;
                 }
                 // Plan one product while retaining its two ordinary factors.
                 // The chosen occurrence-local route is replayed separately on
                 // the body and the small scalar carrier, never on expanded rows.
+                let source_numerator = entry.rhs.clone().multiply(resnum.clone())?;
                 let (mut factors, localized) = localizer
                     .projected_cff_from_soft_momentum_proposals(
                         graph,
                         current.subgraph(),
-                        &[&entry.rhs * &resnum, carrier],
+                        &[source_numerator.expression().clone(), carrier],
                         active_edges.iter().copied(),
                         CffGenerationContext::EmbeddedCffFactor,
                     )?;
                 let carrier = factors.pop().expect("routing retains the scalar carrier");
-                let numerator = factors
-                    .pop()
-                    .expect("routing retains the ordinary numerator");
+                let numerator = source_numerator.with_produced_expression(
+                    factors
+                        .pop()
+                        .expect("routing retains the ordinary numerator"),
+                )?;
                 // A selected cut can exclude every outer source row even
                 // when the child coefficient is nonzero. Its contribution
                 // keeps the allowed cut zeros without inventing a residue map.
                 if localized.iter_orientations().next().is_none() {
+                    #[cfg(test)]
+                    if let Some(certificate) = self.assembly_certificate {
+                        certificate
+                            .lock()
+                            .map_err(|_| {
+                                eyre::eyre!("projected assembly certificate was poisoned")
+                            })?
+                            .skips
+                            .push(ProjectedAssemblySkip::EmptyOuter {
+                                sector: sector_ordinal,
+                                child: entry.lhs.clone(),
+                            });
+                    }
                     selector_free.get_or_insert_with(Vec::new);
                     continue;
                 }
                 let localized = DirectResidueBranches::from_transient(
                     &localized.map(|atom| atom * &fourddenoms),
                 )?;
+                #[cfg(test)]
+                if let Some(certificate) = self.assembly_certificate {
+                    certificate
+                        .lock()
+                        .map_err(|_| eyre::eyre!("projected assembly certificate was poisoned"))?
+                        .local_key_domains
+                        .push((
+                            sector_ordinal,
+                            entry.lhs.clone(),
+                            localized.iter_keys().map(|(key, _)| key.clone()).collect(),
+                        ));
+                }
                 let scope = DirectResidueBranches::numerator_scope();
                 let (rhs, outer_parameters, rows) = localized.prepare_numerator(
                     localizer.orientation,
@@ -434,6 +588,8 @@ impl<'a> FinalIntegrandBuilder<'a> {
                     localized.iter_keys().zip(rows)
                 {
                     eyre::ensure!(*key == row_key, "prepared outer residue order changed");
+                    #[cfg(test)]
+                    let mut prepared_calls = self.assembly_certificate.map(|_| BTreeMap::new());
                     let replacements = weights
                         .iter()
                         .map(|(call, weight)| {
@@ -450,6 +606,10 @@ impl<'a> FinalIntegrandBuilder<'a> {
                                     Replacement::new(parameter.to_pattern(), value)
                                 }),
                             );
+                            #[cfg(test)]
+                            if let Some(calls) = &mut prepared_calls {
+                                calls.insert(weight.clone(), call.clone());
+                            }
                             Replacement::new(weight.to_pattern(), call)
                         })
                         .collect::<Vec<_>>();
@@ -471,6 +631,37 @@ impl<'a> FinalIntegrandBuilder<'a> {
                                 .cloned()
                                 .chain([Arc::clone(&prepared)]),
                         )?;
+                    #[cfg(test)]
+                    if let Some(certificate) = self.assembly_certificate {
+                        certificate
+                            .lock()
+                            .map_err(|_| {
+                                eyre::eyre!("projected assembly certificate was poisoned")
+                            })?
+                            .emissions
+                            .push(ProjectedAssemblyEmission {
+                                source: ProjectedAssemblySource::Local(Box::new(
+                                    ProjectedLocalAssembly {
+                                        sector: sector_ordinal,
+                                        child: Arc::clone(entry),
+                                        prepared: Arc::clone(&prepared),
+                                        routed_numerator: numerator.clone(),
+                                        routed_carrier: carrier.clone(),
+                                        call_weights: weights.clone(),
+                                        prepared_calls: prepared_calls.expect(
+                                            "an enabled certificate retains actual prepared calls",
+                                        ),
+                                        outer_arguments,
+                                        frozen_factor: sector.frozen_factor.clone(),
+                                        outer: integrands.clone(),
+                                        mapped_carrier,
+                                    },
+                                )),
+                                key: key.clone(),
+                                tree_factor: fourddenoms.clone(),
+                                mapped: mapped.clone(),
+                            });
+                    }
                     selector_free.get_or_insert_with(Vec::new).push(mapped);
                 }
             }
@@ -479,10 +670,20 @@ impl<'a> FinalIntegrandBuilder<'a> {
         // The integrated addback is shared with the direct route. Its localizer
         // hosts the independent cograph sum in both routes, retaining every
         // source map even when no compatible physical-prefix host survives.
-        let localized_integrated = self
-            .localizer
-            .localize(&integrated_counterterm, graph, current)?
-            .combine()?;
+        let physical_finite = integrated.physical_finite_counterterm()?;
+        #[cfg(test)]
+        if let Some(certificate) = self.assembly_certificate {
+            certificate
+                .lock()
+                .map_err(|_| eyre::eyre!("projected assembly certificate was poisoned"))?
+                .integrated_is_zero = Some(physical_finite.is_zero());
+        }
+        let localized_integrated = self.localizer.localize(&physical_finite, graph, current)?;
+        #[cfg(test)]
+        let frozen_integrands = self
+            .assembly_certificate
+            .map(|_| localized_integrated.frozen_integrands.clone());
+        let localized_integrated = localized_integrated.combine()?;
         // An empty integrated zero contributes no source map. The typed local
         // zero above already retains the allowed cut shape; do not invent an
         // energy map merely to pass it through the nonempty branch owner.
@@ -496,14 +697,53 @@ impl<'a> FinalIntegrandBuilder<'a> {
                         DirectResidueBranches::numerator_scope(),
                     )?
                     .map(|atom| self.marker.prefix(&full_graph, current.subgraph(), atom));
+            #[cfg(test)]
+            if let Some(certificate) = self.assembly_certificate {
+                certificate
+                    .lock()
+                    .map_err(|_| eyre::eyre!("projected assembly certificate was poisoned"))?
+                    .integrated_key_domain = localized_integrated
+                    .iter_keys()
+                    .map(|(key, _)| key.clone())
+                    .collect();
+            }
             // Both legitimate projected maps have now consumed every still-unmapped
             // numerator factor. Production hosts are mapping metadata only in this
             // lane: sum them explicitly without ever materializing a selector or
             // traversing another numerator map.
-            for (_, integrands) in localized_integrated.iter_keys() {
+            for (_key, integrands) in localized_integrated.iter_keys() {
+                #[cfg(test)]
+                if let Some(certificate) = self.assembly_certificate {
+                    certificate
+                        .lock()
+                        .map_err(|_| eyre::eyre!("projected assembly certificate was poisoned"))?
+                        .emissions
+                        .push(ProjectedAssemblyEmission {
+                            source: ProjectedAssemblySource::Integrated {
+                                frozen_integrands: frozen_integrands
+                                    .as_ref()
+                                    .expect(
+                                        "an enabled certificate retains its actual frozen kernel",
+                                    )
+                                    .clone(),
+                            },
+                            key: _key.clone(),
+                            tree_factor: fourddenoms.clone(),
+                            mapped: integrands.clone(),
+                        });
+                }
                 selector_free
                     .get_or_insert_with(Vec::new)
                     .push(integrands.clone());
+            }
+        } else {
+            #[cfg(test)]
+            if let Some(certificate) = self.assembly_certificate {
+                certificate
+                    .lock()
+                    .map_err(|_| eyre::eyre!("projected assembly certificate was poisoned"))?
+                    .skips
+                    .push(ProjectedAssemblySkip::EmptyIntegrated);
             }
         }
         let selector_free = selector_free.ok_or_else(|| {
@@ -521,57 +761,34 @@ impl<'a> FinalIntegrandBuilder<'a> {
         Self::simplify_final(graph, &reduced, summed.integrands, representation)
     }
 
-    /// The numerator outside `current`, including the global numerator, ready
-    /// to multiply `counterterms`.
-    ///
-    /// Resolve the cograph's color algebra before residue mapping repeats its
-    /// momentum numerator. The final pass still closes attached UV/projector
-    /// color indices that remain open at this boundary. The cograph numerator
-    /// and the counterterms were simplified separately, so their private
-    /// contraction indices are renamed apart before the product forms.
-    fn cograph_numerator<'c>(
-        graph: &Graph,
-        reduced: &SuBitGraph,
-        current: &SuBitGraph,
-        global_num: Atom,
-        counterterms: impl IntoIterator<Item = &'c Atom>,
-    ) -> Result<Atom> {
-        let resnum = graph
-            .color_reduced_numerator(reduced, current)
-            .wrap_err("the cograph numerator is not available")?
-            * global_num;
-        let resnum = Aind::private_indices_apart(
-            resnum,
-            counterterms.into_iter().map(|atom| atom.as_view()),
-        );
-        debug_tags!(#generation, #profile, #uv, #numerator, #dump;
-            stage = "final_cograph_numerator_ready",
-            graph = %graph.name,
-            numerator_bytes = resnum.as_view().get_byte_size(),
-            file.atom = %resnum.to_canonical_string(),
-            "Cograph numerator before residue mapping"
-        );
-        Ok(resnum)
-    }
-
     fn simplify_final(
         graph: &Graph,
         reduced: &SuBitGraph,
         integrands: Integrands,
         representation: RepresentationMode,
     ) -> Result<FinalIntegrands> {
+        let normalize = Self::final_normalizer(graph, reduced);
+        let normalize_scalar = Self::scalar_normalizer(graph, reduced);
         Ok(FinalIntegrands {
             integrands: integrands
                 .resolved_scalars()?
-                .fallible_map(Self::final_normalizer(graph, reduced))?
-                .map_numerators(Self::final_normalizer(graph, reduced))?,
+                .fallible_map(|atom| {
+                    Ok(normalize_scalar(atom)
+                        .replace(GS.m_uv_expansion)
+                        .with(GS.m_uv_vacuum)
+                        .replace(GS.m_ir_expansion)
+                        .with(GS.m_ir_vacuum)
+                        .replace(GS.dim_epsilon)
+                        .with(0))
+                })?
+                .map_numerators(normalize)?,
             representation,
         })
     }
 
-    /// Normalize an already mapped final atom without splitting its factors. This
-    /// tail is deliberately blind to residue maps and cannot map a numerator.
-    fn final_normalizer(graph: &Graph, reduced: &SuBitGraph) -> impl Fn(&Atom) -> Result<Atom> {
+    /// Scalar kinematic substitutions act on dispatch coefficients and typed
+    /// bodies alike. They do not claim a tensor interface for opaque family calls.
+    pub(super) fn scalar_normalizer(graph: &Graph, reduced: &SuBitGraph) -> impl Fn(&Atom) -> Atom {
         let energy_replacements = graph
             .as_ref()
             .iter_edges_of(reduced)
@@ -586,7 +803,7 @@ impl<'a> FinalIntegrandBuilder<'a> {
             // physical scales while nested/disconnected local operators are still
             // being composed. They take their final values only on this final
             // evaluator copy.
-            let mut atom = normalize_local_tags(atom)
+            let atom = normalize_local_tags(atom)
                 .replace_multiple(&energy_replacements)
                 .replace(function!(GS.ose, W_.mass_, W_.prop_))
                 .with(W_.prop_)
@@ -609,40 +826,61 @@ impl<'a> FinalIntegrandBuilder<'a> {
                         }
                     }
                 });
-            // Color and dot simplification are linear, but separating scalar-CFF
-            // summands can destroy their common tensor factors and materialize a
-            // disconnected outer product. The typed source keeps those factors
-            // attached to their tensor network throughout normalization.
-            // Preserve the sum of CFF denominators after residue mapping, just
-            // as the Taylor stage preserves its separate propagator topologies.
-            atom = atom.replace(GS.dim).with(4).simplify_metrics();
+            atom.replace(GS.dim).with(4)
+        }
+    }
+
+    /// Normalize a mapped tensor without splitting its numerator factors.
+    pub(super) fn final_normalizer(
+        graph: &Graph,
+        reduced: &SuBitGraph,
+    ) -> impl Fn(&SymbolicTensor<IndexedStructure>) -> Result<SymbolicTensor<IndexedStructure>>
+    {
+        let normalize_scalar = Self::scalar_normalizer(graph, reduced);
+        move |tensor| {
+            // Map representation metadata and logical ports together, including
+            // encoded dimensions and ports carried only by a zero. The remaining
+            // scalar rewrite must preserve that established logical interface.
+            let tensor = tensor
+                .map_representation_dimensions(|_, dimension| dimension.replace(GS.dim).with(4))?;
+            let tensor = tensor.with_produced_expression(normalize_scalar(tensor.expression()))?;
             debug_tags!(#generation, #profile, #uv, #numerator, #dump;
                 stage = "final_integrand_before_color",
                 graph = %graph.name,
-                numerator_bytes = atom.as_view().get_byte_size(),
-                file.atom = %atom.to_canonical_string(),
+                numerator_bytes = tensor.expression().as_view().get_byte_size(),
+                file.atom = %tensor.expression().to_canonical_string(),
                 "Mapped factorized integrand before final color simplification"
             );
-            atom = atom
-                .simplify_color_with(
-                    ColorSimplifySettings {
-                        simplify_non_color: false,
-                        ..Default::default()
-                    }
-                    .with_cof_dimension_invariants(),
-                )
+            let reduced = tensor
+                .simplify_algebra(&AlgebraSettings {
+                    color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+                    contract: AlgebraContraction::None,
+                    ..Default::default()
+                })?
+                .contract(ContractSettings {
+                    collect_chains: false,
+                    collect_traces: false,
+                    expand: false,
+                    ..Default::default()
+                })?
                 .expand_dots()?;
 
             // Exact production branches have already mapped every owned
             // numerator fragment. The former coarse export sign replacement
             // has no role here and must not remap these factors a second time.
-            Ok(atom
-                .replace(GS.m_uv_expansion)
-                .with(GS.m_uv_vacuum)
-                .replace(GS.m_ir_expansion)
-                .with(GS.m_ir_vacuum)
-                .replace(GS.dim_epsilon)
-                .with(0))
+            let reduced = reduced.map_representation_dimensions(|_, dimension| {
+                dimension.replace(GS.dim_epsilon).with(0)
+            })?;
+            Ok(reduced.with_produced_expression(
+                reduced
+                    .expression()
+                    .replace(GS.m_uv_expansion)
+                    .with(GS.m_uv_vacuum)
+                    .replace(GS.m_ir_expansion)
+                    .with(GS.m_ir_vacuum)
+                    .replace(GS.dim_epsilon)
+                    .with(0),
+            )?)
         }
     }
 }
@@ -650,41 +888,181 @@ impl<'a> FinalIntegrandBuilder<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        cff::{esurface::RaisedEsurfaceGroup, expression::OrientationID},
-        dot,
-        graph::{cuts::CutSet, parse::IntoGraph},
-        initialisation::test_initialise,
-        settings::global::OrientationPattern,
-        uv::{
-            ApproximationType, Spinney,
-            approx::{
-                OrientationProjection, Rooted, UVCtx,
-                local_4d::{Full4dCts, Local4dCts, uv_limit},
-                projected_4d::{Projected4dApproximation, Projected4dSector},
-            },
-            hedge_poset::OwnedForestNode,
-        },
-    };
-    use idenso::{IndexTooling, dirac::AGS, representations::Bispinor};
-    use linnet::half_edge::{involution::EdgeIndex, subgraph::InternalSubGraph};
-    use spenso::{
-        network::tags::SPENSO_TAG,
-        structure::representation::{Minkowski, RepName},
-    };
-    use symbolica::{atom::AtomView, parse, symbol};
+    use crate::cff::esurface::RaisedEsurfaceGroup;
+    use crate::cff::expression::OrientationID;
+    use crate::dot;
+    use crate::graph::cuts::CutSet;
+    use crate::initialisation::test_initialise;
+    use crate::settings::global::OrientationPattern;
+    use crate::uv::approx::local_4d::{Full4dCts, Local4dCts, uv_limit};
+    use crate::uv::approx::projected_4d::{Projected4dApproximation, Projected4dSector};
+    use crate::uv::approx::{OrientationProjection, Rooted, UVCtx};
+    use crate::uv::hedge_poset::OwnedForestNode;
+    use crate::uv::{ApproximationType, Spinney};
+    use idenso::representations::{ColorAdjoint, ColorFundamental, ColorSextet};
+    use linnet::half_edge::involution::EdgeIndex;
+    use linnet::half_edge::subgraph::InternalSubGraph;
+    use spenso::network::tags::SPENSO_TAG;
+    use spenso::structure::representation::{Minkowski, RepName};
+    use symbolica::{parse, symbol};
+
+    #[test]
+    fn final_color_collection_preserves_native_open_ports_and_dispatch_roots() -> Result<()> {
+        test_initialise()?;
+        let raw = parse!(
+            "1/3*gammalooprs::u(0,spenso::bis(4,gammalooprs::hedge(0,1)))*gammalooprs::ubar(1,spenso::bis(4,gammalooprs::hedge(1,1)))*spenso::g(spenso::cof(3,gammalooprs::hedge(1,1)),spenso::dind(spenso::cof(3,gammalooprs::hedge(0,1))))"
+        );
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let native = cooking.try_cook(raw.as_view())?;
+        assert_eq!(native, raw);
+        let tensor = SymbolicTensor::infer_indexed(native.clone())?;
+        assert_eq!(tensor.rank(), 4);
+        let tag = Atom::var(symbol!("final_color_collection_scope"));
+        let lhs = symbol!("gammalooprs::uv::numerator_family").call_args([tag.clone()]);
+        let entry = Arc::new(FnMapEntry {
+            lhs: lhs.clone(),
+            rhs: tensor.clone(),
+            args: Vec::new(),
+            tags: vec![tag],
+            inlining: symbolica::evaluate::InliningPolicy::Always,
+            is_alias: false,
+        });
+        let source = FinalIntegrands {
+            integrands: Integrands::from_iter([(
+                CutCFFIndex::new_all_none(),
+                OrientationID(3).atom() * lhs,
+            )])
+            .with_numerators([entry])?,
+            representation: RepresentationMode::Cff,
+        };
+        let collected = source.collect(TensorCollectFilter::Reps([
+            ColorAdjoint {}.into(),
+            ColorFundamental {}.into(),
+            ColorSextet {}.into(),
+        ]))?;
+        assert_eq!(
+            collected.integrands.iter().collect::<Vec<_>>(),
+            source.integrands.iter().collect::<Vec<_>>(),
+        );
+        assert_eq!(collected.integrands.numerators().len(), 1);
+        let retained = &collected.integrands.numerators()[0].rhs;
+        assert_eq!(retained.structure(), tensor.structure());
+        assert_eq!(retained.expression(), &native);
+        assert_eq!(cooking.uncook(retained.expression().as_view()), raw);
+        Ok(())
+    }
+
+    #[test]
+    fn final_normalization_preserves_logical_axes_and_specializes_encoded_zero_dimensions()
+    -> Result<()> {
+        use spenso::structure::slot::IsAbstractSlot;
+
+        test_initialise()?;
+        let graph: Graph = dot!(digraph final_dimension_ports {
+            graph [projector=1]
+            edge [num=1 mass=1];
+            node [num=1];
+            a -> b [particle=H id=0 lmb_id=0];
+            a -> b [particle=H id=1];
+        })?;
+        let reduced = graph.full_filter();
+        let normalize = FinalIntegrandBuilder::final_normalizer(&graph, &reduced);
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let tensor_head = spenso::tensor_symbol!("final_dimension_test::matrix");
+        let spectator = parse!("(final_dimension_test::a+final_dimension_test::b)^3");
+        for (dimension, physical_dimension) in [
+            (Atom::var(GS.dim), 4),
+            (Atom::var(GS.dim) + 2, 6),
+            (
+                Atom::var(GS.dim) - Atom::num(2) * Atom::var(GS.dim_epsilon),
+                4,
+            ),
+        ] {
+            let raw = (&Atom::var(GS.dim) + Atom::var(GS.dim_epsilon))
+                * &spectator
+                * function!(
+                    tensor_head,
+                    Minkowski {}.to_symbolic([dimension.clone(), Atom::num(7)]),
+                    Minkowski {}.to_symbolic([dimension.clone(), Atom::num(11)])
+                );
+            let admitted = SymbolicTensor::infer_indexed(cooking.try_cook(raw.as_view())?)?;
+            let physical_slots = admitted.structure().logical_slots();
+            if dimension != Atom::var(GS.dim) {
+                let encoded = physical_slots[0].dim().to_symbolic().get_symbol().unwrap();
+                assert_eq!(
+                    CookSettings::dimension_payload(encoded),
+                    Some(dimension.clone())
+                );
+            }
+            let source = SymbolicTensor::from_indexed_parts(
+                admitted.expression().clone(),
+                IndexedStructure::from_iter(physical_slots.into_iter().rev()),
+            )?;
+            let expected = SymbolicTensor::infer_indexed(
+                Atom::num(4)
+                    * &spectator
+                    * function!(
+                        tensor_head,
+                        Minkowski {}.to_symbolic([Atom::num(physical_dimension), Atom::num(7)]),
+                        Minkowski {}.to_symbolic([Atom::num(physical_dimension), Atom::num(11)])
+                    ),
+            )?;
+            let expected_slots = expected
+                .structure()
+                .logical_slots()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>();
+            assert_ne!(
+                source.structure().logical_slots()[0].aind,
+                admitted.structure().logical_slots()[0].aind,
+                "the source's declared axes deliberately reverse its payload order"
+            );
+            let before = source.clone();
+            for input in [&source, &source.with_checked_expression(Atom::Zero)?] {
+                let output = normalize(input)?;
+                assert_eq!(output.rank(), 2);
+                assert_eq!(
+                    output.structure().logical_slots(),
+                    expected_slots,
+                    "dimension={dimension}, zero={}",
+                    input.is_zero()
+                );
+                assert_eq!(output.is_zero(), input.is_zero());
+                if !input.is_zero() {
+                    assert_eq!(output.expression(), expected.expression());
+                    assert!(output.expression().contains(&spectator));
+                }
+            }
+            assert_eq!(
+                source, before,
+                "finalization must leave the Taylor source unchanged"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn final_energy_copy_coalesces_owners_and_even_powers_after_taylor() -> Result<()> {
         test_initialise()?;
-        let graph: Graph = dot!(digraph final_energy {
+        let graph: Graph = dot!(digraph final_energy { graph [projector=1]
             edge [num=1 mass=1];
             node [num=1];
-            a -> b [id=0 lmb_id=0];
-            a -> b [id=1];
+            a -> b [particle=H id=0 lmb_id=0];
+            a -> b [particle=H id=1];
         })?;
         let reduced = graph.full_filter();
-        let normalize = FinalIntegrandBuilder::final_normalizer(&graph, &reduced);
+        let normalize_tensor = FinalIntegrandBuilder::final_normalizer(&graph, &reduced);
+        let normalize = |atom: &Atom| -> Result<Atom> {
+            let source = crate::numerator::AppliedFeynmanRule::new(atom.clone())?;
+            let result =
+                crate::numerator::AppliedFeynmanRule::from_tensor(normalize_tensor(&source.expr)?);
+            Ok(crate::numerator::GetSingleAtom::get_single_atom(&result)?)
+        };
         let mass_squared = Atom::var(symbol!("final_energy_test::mass")).pow(2);
         let momentum = Atom::var(symbol!("final_energy_test::momentum"));
         let squared = &mass_squared + momentum.pow(2);
@@ -716,10 +1094,11 @@ mod tests {
     fn final_integrand_collects_tensor_factors_without_merging_denominators() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph factorized_final {
+            projector=1;
             edge [num=1 mass=1];
             node [num=1];
-            a -> b [id=0 lmb_id=0];
-            a -> b [id=1];
+            a -> b [particle=H id=0 lmb_id=0];
+            a -> b [particle=H id=1];
         })?;
         let index = CutCFFIndex::new_all_none();
         let (a, b, d1, d2) = symbol!(
@@ -862,16 +1241,12 @@ mod tests {
 
     #[test]
     fn final_factor_collection_preserves_inactive_singular_branches() -> Result<()> {
-        use crate::{
-            cff::expression::OrientationID,
-            integrands::process::{
-                evaluators::{EvaluatorStack, GenericEvaluatorFloat},
-                param_builder::{ParamBuilder, ParamValuePairs},
-            },
-            processes::EvaluatorSettings,
-            settings::global::{CompilationOptimizationLevel, CompilationOptionsSnapshot},
-            utils::F,
-        };
+        use crate::cff::expression::OrientationID;
+        use crate::integrands::process::evaluators::{EvaluatorStack, GenericEvaluatorFloat};
+        use crate::integrands::process::param_builder::{ParamBuilder, ParamValuePairs};
+        use crate::processes::EvaluatorSettings;
+        use crate::settings::global::{CompilationOptimizationLevel, CompilationOptionsSnapshot};
+        use crate::utils::F;
         use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
         use spenso::algebra::complex::Complex;
 
@@ -954,16 +1329,12 @@ mod tests {
 
     #[test]
     fn final_factor_collection_preserves_closed_tensor_pairs() -> Result<()> {
-        use crate::{
-            cff::expression::OrientationID,
-            integrands::process::{
-                evaluators::{EvaluatorStack, GenericEvaluatorFloat},
-                param_builder::{ParamBuilder, ParamValuePairs},
-            },
-            processes::EvaluatorSettings,
-            settings::global::{CompilationOptimizationLevel, CompilationOptionsSnapshot},
-            utils::F,
-        };
+        use crate::cff::expression::OrientationID;
+        use crate::integrands::process::evaluators::{EvaluatorStack, GenericEvaluatorFloat};
+        use crate::integrands::process::param_builder::{ParamBuilder, ParamValuePairs};
+        use crate::processes::EvaluatorSettings;
+        use crate::settings::global::{CompilationOptimizationLevel, CompilationOptionsSnapshot};
+        use crate::utils::F;
         use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
         use spenso::algebra::complex::Complex;
         use symbolica::parse_lit;
@@ -1057,10 +1428,11 @@ mod tests {
     fn projected_zero_sectors_preserve_cut_orders_without_energy_maps() -> Result<()> {
         test_initialise()?;
         let mut graph: Graph = dot!(digraph projected_zero {
+            projector=1;
             edge [num=1 mass=1];
             node [num=1];
-            a -> b [id=0 lmb_id=0];
-            a -> b [id=1];
+            a -> b [particle=H id=0 lmb_id=0];
+            a -> b [particle=H id=1];
         })?;
         let current = OwnedForestNode {
             spinney: Spinney::new(
@@ -1121,7 +1493,7 @@ mod tests {
         };
         let zero_local = uv_limit(
             &zero_prefix,
-            &UVCtx::new(&graph, &settings),
+            &UVCtx::new(&graph, &graph.model, &settings),
             &current,
             &given,
             &current,
@@ -1169,53 +1541,6 @@ mod tests {
     }
 
     #[test]
-    fn cograph_numerator_keeps_its_contractions_apart_from_counterterms() -> Result<()> {
-        test_initialise()?;
-        let mut graph: Graph = dot!(digraph cograph_private_indices {
-            edge [num=1 mass=1];
-            node [num=1];
-            a -> b [id=0 lmb_id=0];
-            a -> b [id=1];
-        })?;
-        let mink = |dummy| {
-            Minkowski {}
-                .new_rep(4)
-                .to_symbolic([Atom::from(Aind::Dummy(dummy))])
-        };
-        let bis = |hedge| {
-            Bispinor {}
-                .new_rep(4)
-                .to_symbolic([Atom::from(Aind::Hedge(hedge, 0))])
-        };
-        // The cograph's q₀·q₁ and the counterterm's q̸₁ were simplified
-        // separately, so the parser named both contractions dummy(1000000).
-        let cograph =
-            |dummy| function!(GS.emr_mom, 0, mink(dummy)) * function!(GS.emr_mom, 1, mink(dummy));
-        let counterterm = |dummy| {
-            function!(GS.emr_mom, 1, mink(dummy))
-                * function!(AGS.gamma, bis(0), bis(1), mink(dummy))
-        };
-        graph.global_prefactor.num = cograph(1_000_000);
-        let current = graph.empty_subgraph::<SuBitGraph>();
-        let reduced = graph.full_filter();
-
-        let resnum = FinalIntegrandBuilder::cograph_numerator(
-            &graph,
-            &reduced,
-            &current,
-            graph.global_atom(),
-            [&counterterm(1_000_000)],
-        )?;
-
-        let canonical = |atom: Atom| atom.expand().canonize(Aind::Dummy).unwrap();
-        assert_eq!(
-            canonical(resnum * counterterm(1_000_000)),
-            canonical(cograph(0) * counterterm(1))
-        );
-        Ok(())
-    }
-
-    #[test]
     fn ltd_final_addition_preserves_sparse_orders_and_numerator_rows() -> Result<()> {
         test_initialise()?;
         let family = symbol!("gammalooprs::uv::numerator_family");
@@ -1229,13 +1554,13 @@ mod tests {
             is_alias: false,
             inlining: Default::default(),
             lhs: function!(family, 11, parameter),
-            rhs: (Atom::var(parameter) + 1).pow(4),
+            rhs: SymbolicTensor::infer_indexed((Atom::var(parameter) + 1).pow(4))?,
             args: vec![Indeterminate::try_from(Atom::var(parameter)).unwrap()],
             tags: vec![Atom::num(11)],
         });
         let second = Arc::new(FnMapEntry {
             lhs: function!(family, 12, parameter),
-            rhs: (Atom::var(parameter) - 1).pow(3),
+            rhs: SymbolicTensor::infer_indexed((Atom::var(parameter) - 1).pow(3))?,
             tags: vec![Atom::num(12)],
             ..first.as_ref().clone()
         });
@@ -1338,7 +1663,7 @@ mod tests {
         assert_eq!(resolved.atoms.get(&indices[2]), Some(&Atom::num(256)));
 
         let conflict = Arc::new(FnMapEntry {
-            rhs: Atom::var(parameter),
+            rhs: SymbolicTensor::infer_indexed(Atom::var(parameter))?,
             ..first.as_ref().clone()
         });
         let error = initial
@@ -1491,13 +1816,13 @@ mod tests {
         let inverse_denominators = (0..2048)
             .map(|index| function!(denominator, index).pow(-1))
             .collect::<Vec<_>>();
-        let source = Atom::add_many(
+        let source = Atom::sum(
             inverse_denominators
                 .iter()
                 .map(|inverse| &numerator * inverse)
                 .collect::<Vec<_>>(),
         );
-        let expected = &numerator * Atom::add_many(&inverse_denominators);
+        let expected = &numerator * Atom::sum(&inverse_denominators);
         let index = CutCFFIndex::new_all_none();
         let collected = FinalIntegrands {
             integrands: [(index, source)].into_iter().collect(),
@@ -1519,14 +1844,20 @@ mod tests {
     #[test]
     fn branch_normalization_preserves_selectors_and_cut_support() -> Result<()> {
         test_initialise()?;
-        let graph: Graph = dot!(digraph normalization {
+        let graph: Graph = dot!(digraph normalization { graph [projector=1]
             edge [num=1 mass=1];
             node [num=1];
-            a -> b [id=0 lmb_id=0];
-            a -> b [id=1];
+            a -> b [particle=H id=0 lmb_id=0];
+            a -> b [particle=H id=1];
         })?;
         let reduced = graph.full_filter();
-        let normalize = FinalIntegrandBuilder::final_normalizer(&graph, &reduced);
+        let normalize_tensor = FinalIntegrandBuilder::final_normalizer(&graph, &reduced);
+        let normalize = |atom: &Atom| -> Result<Atom> {
+            let source = crate::numerator::AppliedFeynmanRule::new(atom.clone())?;
+            let result =
+                crate::numerator::AppliedFeynmanRule::from_tensor(normalize_tensor(&source.expr)?);
+            Ok(crate::numerator::GetSingleAtom::get_single_atom(&result)?)
+        };
         let index = CutCFFIndex::new_all_none();
         let raised = CutCFFIndex {
             lu_cut_order: Some(1),
@@ -1591,30 +1922,31 @@ mod tests {
         let x = Atom::var(symbol!("final_integrand_normalization_x"));
         let y = Atom::var(symbol!("final_integrand_normalization_y"));
         let input =
-            &color * (&q0_dot_q1 / (&x + 1) + &q0_squared / (&y + 2)) + q1_squared / (&x + &y + 3);
+            &color * (&q0_dot_q1 / (&x + 1) + &q0_squared / (&y + 2)) + &q1_squared / (&x + &y + 3);
         let color_settings = ColorSimplifySettings::default().with_cof_dimension_invariants();
 
-        let legacy = input
-            .collect_factors()
-            .simplify_metrics()
-            .simplify_color_with(color_settings)
-            .expand_dots()?;
-        let color_simplified = input.simplify_metrics().expand_color().into_iter().fold(
-            Atom::Zero,
-            |result, (color, coefficient)| {
-                result + color.simplify_color_with(color_settings) * coefficient
-            },
-        );
-        let termwise = match color_simplified.as_view() {
-            AtomView::Add(terms) => terms
-                .iter()
-                .try_fold(Atom::Zero, |sum, term| -> Result<Atom> {
-                    Ok(sum + term.expand_dots()?)
-                })?,
-            term => term.expand_dots()?,
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let normalize = |atom: &Atom| -> Result<Atom> {
+            let reduced = SymbolicTensor::infer_indexed(cooking.try_cook(atom.as_view())?)?
+                .simplify_algebra(&idenso::tensor::AlgebraSettings {
+                    color: Some(color_settings),
+                    ..Default::default()
+                })?
+                .contract(ContractSettings {
+                    collect_chains: false,
+                    collect_traces: false,
+                    ..Default::default()
+                })?
+                .expand_dots()?;
+            Ok(cooking.uncook(reduced.expression().as_view()))
         };
-
-        let difference = (legacy - termwise).together().cancel().expand();
+        let factored = normalize(&input)?;
+        // Compare separately supplied linear branches, without distributing any
+        // numerator product in the diagnostic copy.
+        let termwise = normalize(&(&color * &q0_dot_q1 / (&x + 1)))?
+            + normalize(&(&color * &q0_squared / (&y + 2)))?
+            + normalize(&(q1_squared / (&x + &y + 3)))?;
+        let difference = (factored - termwise).together().cancel().expand();
         assert!(
             difference.is_zero(),
             "termwise color/dot normalization changed the exact expression: {difference}"

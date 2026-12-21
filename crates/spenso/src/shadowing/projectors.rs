@@ -6,8 +6,8 @@ use symbolica::{
 };
 
 use super::{
-    IntoAtom, TensorCollectExt,
-    trace::{chain_like_with_factors, trace, trace_factor_views},
+    IntoAtom,
+    trace::{chain_like_with_factors, is_ordered_trace, trace, trace_factor_views, trace_ordered},
 };
 
 crate::symbolica_init_lazy_static! {
@@ -40,6 +40,16 @@ crate::symbolica_init_lazy_static! {
         || symbol!("spenso::cyclic"; Cyclesymmetric; norm = normalize_cyclic_projector);
 }
 
+crate::symbolica_init_lazy_static! {
+    /// Non-cyclic ordered factor container for traces with an explicit reading point:
+    /// `trace(rep, ordered(a,b,c))`.
+    ///
+    /// Unlike [`CYCLIC`], this head has no symmetry attributes, so neither
+    /// Symbolica nor tensor canonicalization rotates its factors away from the
+    /// chosen cut.
+    pub static ORDERED, ORDERED_INNER: Symbol = || symbol!("spenso::ordered");
+}
+
 /// Builds an inert normalized symmetrizer over chain/trace factors.
 pub fn sym<F>(factors: impl IntoIterator<Item = F>) -> Atom
 where
@@ -62,6 +72,23 @@ where
     F: IntoAtom,
 {
     projector(*CYCLIC, factors)
+}
+
+/// Builds an inert non-cyclic ordered container over trace factors.
+pub fn ordered<F>(factors: impl IntoIterator<Item = F>) -> Atom
+where
+    F: IntoAtom,
+{
+    projector(*ORDERED, factors)
+}
+
+/// Whether `symbol` is one of Spenso's chain/trace factor containers
+/// (`sym`, `antisym`, `cyclic`, or `ordered`).
+pub fn is_factor_container(symbol: Symbol) -> bool {
+    (symbol.is_symmetric() && symbol == *SYM)
+        || (symbol.is_antisymmetric() && symbol == *ANTISYM)
+        || (symbol.is_cyclesymmetric() && symbol == *CYCLIC)
+        || symbol == *ORDERED
 }
 
 fn normalize_cyclic_projector(view: AtomView<'_>, out: &mut Settable<Atom>) {
@@ -88,6 +115,36 @@ where
         .finish()
 }
 
+/// Normalized permutations of an ordered group of matrix factors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FactorProjector {
+    Symmetric,
+    Antisymmetric,
+    Cyclic,
+}
+
+impl FactorProjector {
+    /// Registered inert head, sharing normalization with symbolic rewrite rules.
+    pub fn symbol(self) -> Symbol {
+        match self {
+            Self::Symmetric => *SYM,
+            Self::Antisymmetric => *ANTISYM,
+            Self::Cyclic => *CYCLIC,
+        }
+    }
+
+    /// Build the compact projector without expanding its permutations.
+    pub fn apply<F: IntoAtom>(self, factors: impl IntoIterator<Item = F>) -> Atom {
+        projector(self.symbol(), factors)
+    }
+
+    /// Exact coefficients and factor orders for explicit component evaluation.
+    /// Returns None if the normalization denominator exceeds the supported size.
+    pub fn permutations(self, count: usize) -> Option<Vec<(Atom, Vec<usize>)>> {
+        projector_expansion_terms(&(0..count).collect::<Vec<_>>(), self.symbol())
+    }
+}
+
 pub trait ProjectorExpander {
     fn expand_projectors(&self) -> Atom;
 }
@@ -107,13 +164,11 @@ impl ProjectorExpander for AtomView<'_> {
 fn expand_projectors_impl(expression: AtomView) -> Atom {
     let mut current = expression.to_owned();
     loop {
-        let next = current
-            .replace_map(|arg, _context, out| {
-                if let Some(expanded) = expand_chain_like_projector(arg) {
-                    **out = expanded;
-                }
-            })
-            .collect_tensors();
+        let next = current.replace_map(|arg, _context, out| {
+            if let Some(expanded) = expand_chain_like_projector(arg) {
+                **out = expanded;
+            }
+        });
 
         if next == current {
             return next;
@@ -152,6 +207,7 @@ pub(crate) fn expand_chain_like_projector(arg: AtomView) -> Option<Atom> {
 
         let mut sum = Atom::Zero;
         let is_trace = f.get_symbol() == SPENSO_TAG.trace;
+        let is_ordered = is_ordered_trace(f);
         for (coefficient, expanded_factors) in
             projector_expansion_terms(&projector_factors, projector_symbol)?
         {
@@ -164,7 +220,9 @@ pub(crate) fn expand_chain_like_projector(arg: AtomView) -> Option<Atom> {
                         .iter()
                         .map(|factor| factor.to_owned()),
                 );
-            let rebuilt = if is_trace {
+            let rebuilt = if is_ordered {
+                trace_ordered(prefix[0], new_factors)
+            } else if is_trace {
                 trace_with_cyclic_factors(prefix, new_factors)
             } else {
                 let prefix = prefix.iter().map(|arg| arg.to_owned()).collect::<Vec<_>>();
@@ -178,7 +236,7 @@ pub(crate) fn expand_chain_like_projector(arg: AtomView) -> Option<Atom> {
     None
 }
 
-fn projector_factor(factor: AtomView) -> Option<(Atom, Symbol, Vec<Atom>)> {
+pub(crate) fn projector_factor(factor: AtomView) -> Option<(Atom, Symbol, Vec<Atom>)> {
     if let Some((projector_symbol, factors)) = projector_parts(factor) {
         return Some((Atom::num(1), projector_symbol, factors));
     }
@@ -217,10 +275,10 @@ fn projector_parts(projector: AtomView) -> Option<(Symbol, Vec<Atom>)> {
     Some((f.get_symbol(), f.iter().map(|arg| arg.to_owned()).collect()))
 }
 
-fn projector_expansion_terms(
-    factors: &[Atom],
+fn projector_expansion_terms<T: Clone>(
+    factors: &[T],
     projector_symbol: Symbol,
-) -> Option<Vec<(Atom, Vec<Atom>)>> {
+) -> Option<Vec<(Atom, Vec<T>)>> {
     if projector_symbol == *CYCLIC {
         return cyclic_projector_terms(factors);
     }
@@ -240,7 +298,7 @@ fn projector_expansion_terms(
     Some(terms)
 }
 
-fn cyclic_projector_terms(factors: &[Atom]) -> Option<Vec<(Atom, Vec<Atom>)>> {
+fn cyclic_projector_terms<T: Clone>(factors: &[T]) -> Option<Vec<(Atom, Vec<T>)>> {
     if factors.is_empty() {
         return Some(vec![(Atom::num(1), Vec::new())]);
     }
@@ -262,14 +320,14 @@ fn cyclic_projector_terms(factors: &[Atom]) -> Option<Vec<(Atom, Vec<Atom>)>> {
     )
 }
 
-fn collect_projector_terms(
-    factors: &[Atom],
+fn collect_projector_terms<T: Clone>(
+    factors: &[T],
     antisymmetric: bool,
     position: usize,
     sign: i64,
     permutation: &mut [usize],
     denominator: &Atom,
-    terms: &mut Vec<(Atom, Vec<Atom>)>,
+    terms: &mut Vec<(Atom, Vec<T>)>,
 ) {
     if position == permutation.len() {
         let coefficient = if antisymmetric {

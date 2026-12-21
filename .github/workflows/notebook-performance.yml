@@ -1,0 +1,155 @@
+name: Notebook performance
+
+on:
+  workflow_call:
+    inputs:
+      allow_identical_skip:
+        type: boolean
+        default: false
+      candidate:
+        type: string
+        required: true
+      baseline:
+        type: string
+        required: true
+    secrets:
+      SYMBOLICA_LICENSE_SIGNED:
+        required: true
+      NIXCI_NETRC:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  cells:
+    name: Example notebook cell timings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      RAYON_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.baseline }}
+          path: baseline
+          persist-credentials: false
+      - id: framework
+        name: Read the pinned statistics framework
+        run: |
+          revision=$(cat candidate/benchmarks/performance/gammabench.rev)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: alphal00p/gammabench
+          ref: ${{ steps.framework.outputs.revision }}
+          path: gammabench
+          persist-credentials: false
+      - uses: ./candidate/.github/actions/nix-ci-cache
+        with:
+          netrc: ${{ secrets.NIXCI_NETRC }}
+      - id: runtimes
+        name: Build each revision's native notebook runtime
+        env:
+          ALLOW_IDENTICAL_SKIP: ${{ inputs.allow_identical_skip }}
+        run: |
+          set -euo pipefail
+          candidate_sha=$(git -C candidate rev-parse HEAD)
+          baseline_sha=$(git -C baseline rev-parse HEAD)
+          runner="git+file://$PWD/candidate?rev=$candidate_sha&shallow=1"
+          notebook_runtime() (
+            operation=$1
+            revision=$2
+            subject_sha=$3
+            shift 3
+            subject="git+file://$PWD/$revision?rev=$subject_sha&shallow=1"
+            # Older revisions select the host through the development dispatcher.
+            unset GAMMALOOP_DEVELOP_SPEC
+            if ! git -C "$revision" grep -q '"notebook-host-wheel"' HEAD -- flake.nix; then
+              export GAMMALOOP_DEVELOP_SPEC='{"package":"alphal00p-notebook-host","profile":"ci-optim"}'
+            fi
+            nix "$operation" --accept-flake-config --impure \
+              -f candidate/nix/notebook-performance.nix \
+              --argstr runner "$runner" --argstr subject "$subject" "$@"
+          )
+
+          if [[ -f baseline/examples/notebooks/symbolica-host/Cargo.toml ]]; then
+            if [[ "$ALLOW_IDENTICAL_SKIP" == "true" ]] \
+              && GIT_ALTERNATE_OBJECT_DIRECTORIES="$PWD/baseline/.git/objects" \
+              git -C candidate diff --quiet "$baseline_sha" "$candidate_sha" -- \
+                examples ':(glob)crates/*/examples/**' ':(glob)crates/*/tests/fixtures/**' \
+                assets/models/ufo/scalars docs/api/python/spynso3.pyi \
+                scripts/measure-notebook-cells.py scripts/test_measure_notebook_cells.py \
+                nix/documentation.nix nix/notebook-performance.nix \
+                .github/scripts/notebook_cell_gate.py benchmarks/performance/gammabench.rev; then
+              baseline_runtime=$(notebook_runtime eval baseline "$baseline_sha" --raw drvPath)
+              candidate_runtime=$(notebook_runtime eval candidate "$candidate_sha" --raw drvPath)
+              if [[ "$baseline_runtime" == "$candidate_runtime" ]]; then
+                echo 'identical=true' >> "$GITHUB_OUTPUT"
+                echo 'Skipped notebook timings because the runtime and notebook inputs are identical.' >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+            notebook_runtime build baseline "$baseline_sha" --out-link "$RUNNER_TEMP/notebook-baseline"
+            test -x "$RUNNER_TEMP/notebook-baseline/bin/python"
+          else
+            echo "Base predates the native notebook host; collect candidate timings for the initial baseline."
+          fi
+          notebook_runtime build candidate "$candidate_sha" --out-link "$RUNNER_TEMP/notebook-candidate"
+          test -x "$RUNNER_TEMP/notebook-candidate/bin/python"
+      - name: Check cell instrumentation against the pinned Marimo runtime
+        if: steps.runtimes.outputs.identical != 'true'
+        run: |
+          "$RUNNER_TEMP/notebook-candidate/bin/python" candidate/scripts/test_measure_notebook_cells.py
+      - name: Compare notebook cells on this runner
+        if: steps.runtimes.outputs.identical != 'true'
+        env:
+          SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED }}
+        run: |
+          set -euo pipefail
+          : "${SYMBOLICA_LICENSE:?Notebook timings require the Symbolica license}"
+          baseline_args=()
+          if [[ -f baseline/examples/notebooks/symbolica-host/Cargo.toml ]]; then
+            baseline_args=(--baseline-python "$RUNNER_TEMP/notebook-baseline/bin/python")
+          fi
+          PYTHONPATH="$PWD/gammabench/src" python3 \
+            candidate/.github/scripts/notebook_cell_gate.py \
+            --baseline-root "$PWD/baseline" --candidate-root "$PWD/candidate" \
+            "${baseline_args[@]}" --candidate-python "$RUNNER_TEMP/notebook-candidate/bin/python" \
+            --output "$RUNNER_TEMP/notebook-cells.json" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.runtimes.outputs.identical != 'true'
+        with:
+          name: notebook-cells-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/notebook-cells.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Cache built runtimes for subsequent comparisons
+        if: always() && steps.runtimes.outcome == 'success' && steps.runtimes.outputs.identical != 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          outputs=("$(readlink -f "$RUNNER_TEMP/notebook-candidate")")
+          if [[ -L "$RUNNER_TEMP/notebook-baseline" ]]; then
+            outputs+=("$(readlink -f "$RUNNER_TEMP/notebook-baseline")")
+          fi
+          # Keep upload metadata separate from the signed substitution cache.
+          metadata=$(mktemp -d)
+          trap 'rm -rf "$metadata"' EXIT
+          XDG_CACHE_HOME="$metadata" NIX_CACHE_HOME="$metadata/nix" \
+            nix copy --netrc-file "$RUNNER_TEMP/nixci.netrc" \
+              --to 'https://cache.nix-ci.com?compression=xz&parallel-compression=true' \
+              "${outputs[@]}"
+      - name: Remove cache credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nixci.netrc"

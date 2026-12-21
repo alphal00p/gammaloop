@@ -1,19 +1,19 @@
+import ast
+import builtins
 import copy
 import gc
 import inspect
 import json
-import os
 import re
-import shutil
+import struct
 import unittest
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
-import linnet_py as lp
-import typst
+from rendering_metrics import external_metrics_snapshot
+from symbolica.community import graph as lp
 
 
 class Payload:
@@ -48,7 +48,7 @@ def replace_linnest_native(dot, statement, value):
     return dot[: match.start(1)] + replacement + dot[match.end(1) :]
 
 
-def sample_graph(*, codec=None, render_config=None, node_store=lp.NodeStore.Vec):
+def sample_graph(*, codec=None, render_config=None):
     node_data = [Payload(), Payload()]
     edge_data = [Payload(), Payload()]
     half_edge_data = [Payload(), Payload(), Payload()]
@@ -92,12 +92,11 @@ def sample_graph(*, codec=None, render_config=None, node_store=lp.NodeStore.Vec)
         name="example",
         codec=codec,
         render_config=render_config,
-        node_store=node_store,
     )
     return graph, node_data, edge_data, half_edge_data
 
 
-def topology_graph(*, node_store=lp.NodeStore.Vec):
+def topology_graph():
     node_data = {name: UserNodePayload(name) for name in ("a", "b", "c", "d", "e", "f")}
     edge_data = {
         name: UserEdgePayload(f"coupling-{name}")
@@ -127,12 +126,11 @@ def topology_graph(*, node_store=lp.NodeStore.Vec):
         internal_edge("cd", "c", "d"),
         internal_edge("ef", "e", "f"),
         name="topology",
-        node_store=node_store,
     )
     return graph, node_data, edge_data, half_edge_data
 
 
-def dangling_graph(name, flow, *, node_store=lp.NodeStore.Vec):
+def dangling_graph(name, flow):
     node_data = UserNodePayload(f"node-{name}")
     edge_data = UserEdgePayload(f"edge-{name}")
     half_edge_data = UserHalfEdgePayload(f"port-{name}")
@@ -146,7 +144,6 @@ def dangling_graph(name, flow, *, node_store=lp.NodeStore.Vec):
         node_spec,
         lp.edge(endpoint, f"edge-{name}", data=edge_data),
         name=name,
-        node_store=node_store,
     )
     return graph, node_data, edge_data, half_edge_data
 
@@ -350,7 +347,7 @@ class TestGraphModel(unittest.TestCase):
         self.assertEqual(half_edge.flow, lp.Flow.Sink)
 
     def test_map_callbacks_and_omitted_callbacks_preserve_identity(self):
-        config = lp.RenderConfig(title=lp.TextLabel("base"))
+        config = lp.RenderSettings(title=lp.TextLabel("base"))
         graph, nodes, edges, half_edges = sample_graph(render_config=config)
         seen = []
 
@@ -504,13 +501,10 @@ class TestGraphModel(unittest.TestCase):
         source_view = edge_view.source
         source_drawing = source_view.drawing
         graph.reverse_edge("propagator")
-        for operation in (
-            lambda: edge_view.source,
-            lambda: source_view.flow,
-            lambda: source_drawing.compass,
-        ):
-            with self.assertRaises(ReferenceError):
-                operation()
+        self.assertIs(source_view.data, half_edges[0])
+        self.assertEqual(source_view.flow, lp.Flow.Sink)
+        self.assertEqual(source_drawing.compass, lp.Compass.E)
+        self.assertEqual(edge_view.source.node.name, "right")
         reversed_edge = graph.edge("propagator")
         self.assertIs(reversed_edge.source.data, half_edges[1])
         self.assertIs(reversed_edge.sink.data, half_edges[0])
@@ -599,7 +593,7 @@ class TestGraphModel(unittest.TestCase):
 
         def selector_cycle():
             callback = Callback()
-            config = lp.RenderConfig(selectors=lp.DrawingSelectors(node=callback))
+            config = lp.RenderSettings(selectors=lp.DrawingSelectors(node=callback))
             callback.config = config
             return weakref.ref(callback)
 
@@ -616,27 +610,21 @@ class TestGraphModel(unittest.TestCase):
         self.assertTrue(all(reference() is None for reference in references))
 
 
-class TestNodeStores(unittest.TestCase):
-    def test_default_and_explicit_construction(self):
-        self.assertEqual(lp.Graph().node_store, lp.NodeStore.Vec)
-        self.assertEqual(
-            lp.Graph(node_store=lp.NodeStore.Forest).node_store,
-            lp.NodeStore.Forest,
+class TestNativeNodeForest(unittest.TestCase):
+    def test_native_construction(self):
+        self.assertFalse(hasattr(lp, "NodeStore"))
+        self.assertEqual(lp.Graph().n_nodes, 0)
+
+        graph = lp.build(
+            lp.node("only"),
         )
+        self.assertEqual([node.name for node in graph.nodes()], ["only"])
 
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            with self.subTest(node_store=node_store):
-                graph = lp.build(lp.node("only"), node_store=node_store)
-                self.assertEqual(graph.node_store, node_store)
-                self.assertEqual([node.name for node in graph.nodes()], ["only"])
-
-    def test_conversion_preserves_data_identity_and_copies_drawing(self):
+    def test_copy_preserves_data_identity_and_copies_drawing(self):
         graph, node_data, edge_data, half_edge_data = sample_graph()
         original_label = repr(graph.node("left").drawing.label)
-        converted = graph.to_node_store(lp.NodeStore.Forest)
+        converted = copy.copy(graph)
 
-        self.assertEqual(graph.node_store, lp.NodeStore.Vec)
-        self.assertEqual(converted.node_store, lp.NodeStore.Forest)
         self.assertEqual(
             [node.name for node in converted.nodes()],
             [node.name for node in graph.nodes()],
@@ -671,8 +659,7 @@ class TestNodeStores(unittest.TestCase):
             lp.INHERIT,
         )
 
-        round_trip = converted.to_node_store(lp.NodeStore.Vec)
-        self.assertEqual(round_trip.node_store, lp.NodeStore.Vec)
+        round_trip = copy.copy(converted)
         self.assertIs(round_trip.node("left").data, node_data[0])
         self.assertIs(round_trip.edge("propagator").data, edge_data[0])
         self.assertIs(
@@ -681,39 +668,27 @@ class TestNodeStores(unittest.TestCase):
         )
         self.assertEqual(round_trip.node("left").drawing.label, "converted node")
 
-    def test_derived_graphs_preserve_the_backend(self):
-        graph, node_data, edge_data, _ = topology_graph(node_store=lp.NodeStore.Forest)
+    def test_derived_graphs_preserve_payloads(self):
+        graph, node_data, edge_data, _ = topology_graph()
 
         mapped = graph.map()
         fragment = graph.concretize(graph.subgraph(edges=["ef"]))
-        self.assertEqual(mapped.node_store, lp.NodeStore.Forest)
-        self.assertEqual(fragment.node_store, lp.NodeStore.Forest)
         self.assertIs(mapped.node("a").data, node_data["a"])
         self.assertIs(fragment.edge("ef").data, edge_data["ef"])
 
-        extracted_from, _, extracted_edge_data, _ = topology_graph(
-            node_store=lp.NodeStore.Forest
-        )
+        extracted_from, _, extracted_edge_data, _ = topology_graph()
         extracted = extracted_from.extract(extracted_from.subgraph(edges=["ef"]))
-        self.assertEqual(extracted_from.node_store, lp.NodeStore.Forest)
-        self.assertEqual(extracted.node_store, lp.NodeStore.Forest)
         self.assertIs(extracted.edge("ef").data, extracted_edge_data["ef"])
 
-    def test_forest_reorder_and_topology_algorithms_match_vec(self):
-        vec, _, _, _ = topology_graph()
-        forest, node_data, edge_data, half_edge_data = topology_graph(
-            node_store=lp.NodeStore.Forest
-        )
-        node_order = list(reversed(range(forest.n_nodes)))
-        edge_order = list(reversed(range(forest.n_edges)))
-        for graph in (vec, forest):
-            graph.reorder_nodes(node_order)
-            graph.reorder_edges(edge_order)
+    def test_reorder_preserves_topology_algorithms(self):
+        graph, node_data, edge_data, half_edge_data = topology_graph()
+        graph.reorder_nodes(list(reversed(range(graph.n_nodes))))
+        graph.reorder_edges(list(reversed(range(graph.n_edges))))
 
-        self.assertIs(forest.node("a").data, node_data["a"])
-        self.assertIs(forest.edge("ef").data, edge_data["ef"])
+        self.assertIs(graph.node("a").data, node_data["a"])
+        self.assertIs(graph.edge("ef").data, edge_data["ef"])
         self.assertIs(
-            forest.edge("ef").source.data,
+            graph.edge("ef").source.data,
             half_edge_data[("ef", "source")],
         )
 
@@ -729,7 +704,13 @@ class TestNodeStores(unittest.TestCase):
             }
             return components, cycle_edges
 
-        self.assertEqual(topology_summary(forest), topology_summary(vec))
+        self.assertEqual(
+            topology_summary(graph),
+            (
+                {frozenset({"ab", "bc", "ca", "cd"}), frozenset({"ef"})},
+                {frozenset({"ab", "bc", "ca"})},
+            ),
+        )
 
     def test_forest_extracts_isolated_nodes(self):
         left = lp.node("left", data=UserNodePayload("left"))
@@ -741,194 +722,166 @@ class TestNodeStores(unittest.TestCase):
             right,
             isolated,
             lp.edge(lp.source(left), "internal", lp.sink(right)),
-            node_store=lp.NodeStore.Forest,
         )
         selection = graph.subgraph(nodes=["isolated"])
 
         copied = graph.concretize(selection)
-        self.assertEqual(copied.node_store, lp.NodeStore.Forest)
         self.assertIs(copied.node("isolated").data, isolated_data)
         copied.node("isolated").drawing.label = "copied label"
         self.assertEqual(graph.node("isolated").drawing.label, "isolated label")
 
         extracted = graph.extract(selection)
-        self.assertEqual(extracted.node_store, lp.NodeStore.Forest)
         self.assertEqual((extracted.n_nodes, extracted.n_edges), (1, 0))
         self.assertIs(extracted.node("isolated").data, isolated_data)
-        self.assertEqual(graph.node_store, lp.NodeStore.Forest)
         self.assertEqual(
             [node.name for node in graph.nodes()],
             ["left", "right"],
         )
         self.assertEqual([edge.name for edge in graph.edges()], ["internal"])
 
-    def test_dot_import_selects_the_requested_backend(self):
+    def test_dot_import_preserves_native_graphs(self):
         codec = lp.DotCodec.topology()
         graph, _, _, _ = sample_graph(codec=codec)
         encoded = graph.to_dot()
 
-        default = lp.Graph.from_dot(encoded, codec)
-        forest = lp.Graph.from_dot(
-            encoded,
-            codec,
-            node_store=lp.NodeStore.Forest,
-        )
-        self.assertEqual(default.node_store, lp.NodeStore.Vec)
-        self.assertEqual(forest.node_store, lp.NodeStore.Forest)
+        decoded = lp.Graph.from_dot(encoded, codec)
         self.assertEqual(
-            [node.name for node in forest.nodes()],
-            [node.name for node in default.nodes()],
+            [node.name for node in decoded.nodes()],
+            [node.name for node in graph.nodes()],
         )
-        self.assertIn("digraph", forest.to_dot())
+        self.assertIn("digraph", decoded.to_dot())
 
         forest_set = lp.Graph.from_dot_set(
             "digraph one { a -> b; } digraph two { c -> d; }",
             codec,
-            node_store=lp.NodeStore.Forest,
         )
-        self.assertTrue(
-            all(item.node_store == lp.NodeStore.Forest for item in forest_set)
-        )
+        self.assertEqual(len(forest_set), 2)
+        self.assertTrue(all(item.n_nodes == 2 for item in forest_set))
         with TemporaryDirectory() as directory:
             path = Path(directory) / "forest graph.dot"
             path.write_text(encoded, encoding="utf-8")
             from_file = lp.Graph.from_dot_file(
                 path,
                 codec,
-                node_store=lp.NodeStore.Forest,
             )
-        self.assertEqual(from_file.node_store, lp.NodeStore.Forest)
 
-    def test_cross_backend_append_and_join_use_the_left_backend(self):
-        backend_pairs = (
-            (lp.NodeStore.Forest, lp.NodeStore.Vec),
-            (lp.NodeStore.Vec, lp.NodeStore.Forest),
+        self.assertEqual(from_file.to_dot(), decoded.to_dot())
+
+    def test_append_and_join_preserve_payloads(self):
+        left, left_node, _, left_port = dangling_graph(
+            "left",
+            lp.Flow.Source,
         )
-        for left_backend, right_backend in backend_pairs:
-            with self.subTest(
-                left_backend=left_backend,
-                right_backend=right_backend,
-            ):
-                left, left_node, _, left_port = dangling_graph(
-                    "left",
-                    lp.Flow.Source,
-                    node_store=left_backend,
-                )
-                right, right_node, right_edge, right_port = dangling_graph(
-                    "right",
-                    lp.Flow.Sink,
-                    node_store=right_backend,
-                )
+        right, right_node, right_edge, right_port = dangling_graph(
+            "right",
+            lp.Flow.Sink,
+        )
 
-                appended = left.append(right)
-                self.assertEqual(appended.node_store, left_backend)
-                self.assertEqual(left.node_store, left_backend)
-                self.assertEqual(right.node_store, right_backend)
-                self.assertIs(appended.node("node-left").data, left_node)
-                self.assertIs(appended.node("node-right").data, right_node)
-                self.assertIs(appended.edge("edge-right").data, right_edge)
+        appended = left.append(right)
+        self.assertIs(appended.node("node-left").data, left_node)
+        self.assertIs(appended.node("node-right").data, right_node)
+        self.assertIs(appended.edge("edge-right").data, right_edge)
 
-                joined_data = UserEdgePayload("joined")
+        joined_data = UserEdgePayload("joined")
 
-                def merge(left_half_edge, right_half_edge):
-                    self.assertIs(left_half_edge.data, left_port)
-                    self.assertIs(right_half_edge.data, right_port)
-                    return (
-                        lp.Flow.Source,
-                        lp.Orientation.Default,
-                        "joined",
-                        lp.EdgeValue(data=joined_data),
-                    )
+        def merge(left_half_edge, right_half_edge):
+            self.assertIs(left_half_edge.data, left_port)
+            self.assertIs(right_half_edge.data, right_port)
+            return (
+                lp.Flow.Source,
+                lp.Orientation.Default,
+                "joined",
+                lp.EdgeValue(data=joined_data),
+            )
 
-                joined = left.join(
-                    right,
-                    matching=lambda *_ports: True,
-                    merge=merge,
-                )
-                self.assertEqual(joined.node_store, left_backend)
-                self.assertIs(joined.node("node-left").data, left_node)
-                self.assertIs(joined.node("node-right").data, right_node)
-                self.assertIs(joined.edge("joined").data, joined_data)
+        joined = left.join(
+            right,
+            matching=lambda *_ports: True,
+            merge=merge,
+        )
+        self.assertIs(joined.node("node-left").data, left_node)
+        self.assertIs(joined.node("node-right").data, right_node)
+        self.assertIs(joined.edge("joined").data, joined_data)
 
 
 class TestHedgeGraphTopology(unittest.TestCase):
     def test_incremental_node_and_edge_insertion_is_transactional(self):
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            with self.subTest(node_store=node_store):
-                graph = lp.Graph(node_store=node_store)
-                a_data = UserNodePayload("a")
-                b_data = UserNodePayload("b")
-                a_spec = lp.node("a", data=a_data, label="node a")
-                b_spec = lp.node("b", data=b_data)
-                first = graph.add_node(a_spec)
-                self.assertIs(first.data, a_data)
+        graph = lp.Graph()
+        a_data = UserNodePayload("a")
+        b_data = UserNodePayload("b")
+        a_spec = lp.node("a", data=a_data, label="node a")
+        b_spec = lp.node("b", data=b_data)
+        first = graph.add_node(a_spec)
+        self.assertIs(first.data, a_data)
 
-                second = graph.add_node(b_spec)
-                self.assertIs(second.data, b_data)
-                with self.assertRaises(ReferenceError):
-                    _ = first.data
+        second = graph.add_node(b_spec)
+        self.assertIs(second.data, b_data)
+        self.assertIs(first.data, a_data)
 
-                source_data = UserHalfEdgePayload("source")
-                sink_data = UserHalfEdgePayload("sink")
-                edge_data = UserEdgePayload("ab")
-                edge_spec = lp.edge(
-                    lp.source(a_spec, data=source_data, compass=lp.Compass.E),
-                    "ab",
-                    lp.sink(graph.node("b"), data=sink_data),
-                    data=edge_data,
-                    extensions={"protocol": "sync"},
+        source_data = UserHalfEdgePayload("source")
+        sink_data = UserHalfEdgePayload("sink")
+        edge_data = UserEdgePayload("ab")
+        edge_spec = lp.edge(
+            lp.source(a_spec, data=source_data, compass=lp.Compass.E),
+            "ab",
+            lp.sink(graph.node("b"), data=sink_data),
+            data=edge_data,
+            extensions={"protocol": "sync"},
+        )
+        inserted = graph.add_edge(edge_spec)
+        self.assertIs(inserted.data, edge_data)
+        self.assertIs(inserted.source.data, source_data)
+        self.assertIs(inserted.sink.data, sink_data)
+        self.assertEqual(inserted.drawing.extensions["protocol"], "sync")
+        self.assertEqual(inserted.source.node.name, "a")
+        self.assertEqual(inserted.sink.node.name, "b")
+
+        dangling_data = UserEdgePayload("external")
+        dangling = graph.add_edge(
+            lp.edge(
+                lp.source("b"),
+                "external",
+                data=dangling_data,
+                extensions={"protocol": "async"},
+            )
+        )
+        self.assertIs(dangling.data, dangling_data)
+        self.assertIsNotNone(dangling.source)
+        self.assertIsNone(dangling.sink)
+
+        a_spec.drawing.label = "changed spec"
+        edge_spec.drawing.extensions = {"protocol": "changed spec"}
+        self.assertEqual(graph.node("a").drawing.label, "node a")
+        self.assertEqual(
+            graph.edge("ab").drawing.extensions["protocol"],
+            "sync",
+        )
+
+        live = graph.node("a")
+        with self.assertRaisesRegex(ValueError, "duplicate node name"):
+            graph.add_node(lp.node("a"))
+        self.assertIs(live.data, a_data)
+
+        foreign = lp.Graph()
+        foreign.add_node(lp.node("foreign"))
+        with self.assertRaisesRegex(ValueError, "different graph epoch"):
+            graph.add_edge(
+                lp.edge(
+                    lp.source(foreign.node("foreign")),
+                    "foreign-edge",
                 )
-                inserted = graph.add_edge(edge_spec)
-                self.assertIs(inserted.data, edge_data)
-                self.assertIs(inserted.source.data, source_data)
-                self.assertIs(inserted.sink.data, sink_data)
-                self.assertEqual(inserted.drawing.extensions["protocol"], "sync")
-                self.assertEqual(inserted.source.node.name, "a")
-                self.assertEqual(inserted.sink.node.name, "b")
+            )
+        self.assertIs(live.data, a_data)
 
-                dangling_data = UserEdgePayload("external")
-                dangling = graph.add_edge(
-                    lp.edge(
-                        lp.source("b"),
-                        "external",
-                        data=dangling_data,
-                        extensions={"protocol": "async"},
-                    )
-                )
-                self.assertIs(dangling.data, dangling_data)
-                self.assertIsNotNone(dangling.source)
-                self.assertIsNone(dangling.sink)
-
-                a_spec.drawing.label = "changed spec"
-                edge_spec.drawing.extensions = {"protocol": "changed spec"}
-                self.assertEqual(graph.node("a").drawing.label, "node a")
-                self.assertEqual(
-                    graph.edge("ab").drawing.extensions["protocol"],
-                    "sync",
-                )
-
-                live = graph.node("a")
-                with self.assertRaisesRegex(ValueError, "duplicate node name"):
-                    graph.add_node(lp.node("a"))
-                self.assertIs(live.data, a_data)
-
-                foreign = lp.Graph(node_store=node_store)
-                foreign.add_node(lp.node("foreign"))
-                with self.assertRaisesRegex(ValueError, "different graph revision"):
-                    graph.add_edge(
-                        lp.edge(
-                            lp.source(foreign.node("foreign")),
-                            "foreign-edge",
-                        )
-                    )
-                self.assertIs(live.data, a_data)
-
-                stale = graph.node("a")
-                graph.add_node(lp.node("c"))
-                current = graph.node("a")
-                with self.assertRaises(ReferenceError):
-                    graph.add_edge(lp.edge(lp.source(stale), "stale-edge"))
-                self.assertIs(current.data, a_data)
+        retained = graph.node("a")
+        graph.add_node(lp.node("c"))
+        graph.add_edge(lp.edge(lp.source(retained), "retained-edge"))
+        stale = graph.node("a")
+        graph.reorder_nodes(list(reversed(range(graph.n_nodes))))
+        current = graph.node("a")
+        with self.assertRaises(ReferenceError):
+            graph.add_edge(lp.edge(lp.source(stale), "stale-edge"))
+        self.assertIs(current.data, a_data)
 
     def test_build_resolves_declared_endpoint_target_forms(self):
         key_graph = lp.Graph()
@@ -947,71 +900,69 @@ class TestHedgeGraphTopology(unittest.TestCase):
         self.assertEqual(graph.edge("by-live-node").source.node.name, "b")
 
     def test_incremental_split_and_connect_preserve_endpoint_values(self):
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            with self.subTest(node_store=node_store):
-                graph = lp.Graph(node_store=node_store)
-                graph.add_node(lp.node("a"))
-                graph.add_node(lp.node("b"))
-                source_data = UserHalfEdgePayload("source")
-                sink_data = UserHalfEdgePayload("sink")
-                original_data = UserEdgePayload("original")
-                graph.add_edge(
-                    lp.edge(
-                        lp.source("a", data=source_data),
-                        "ab",
-                        lp.sink("b", data=sink_data),
-                        data=original_data,
-                    )
-                )
+        graph = lp.Graph()
+        graph.add_node(lp.node("a"))
+        graph.add_node(lp.node("b"))
+        source_data = UserHalfEdgePayload("source")
+        sink_data = UserHalfEdgePayload("sink")
+        original_data = UserEdgePayload("original")
+        graph.add_edge(
+            lp.edge(
+                lp.source("a", data=source_data),
+                "ab",
+                lp.sink("b", data=sink_data),
+                data=original_data,
+            )
+        )
 
-                original = graph.edge("ab")
-                selected, opposite = graph.split_edge(
-                    original.source,
-                    lp.EdgeValue(
-                        data=UserEdgePayload("split"),
-                        drawing=lp.EdgeDrawing(extensions={"operation": "split"}),
-                    ),
-                    name="a-external",
-                )
-                self.assertEqual((graph.n_edges, graph.n_half_edges), (2, 2))
-                self.assertEqual(selected.name, "a-external")
-                self.assertEqual(opposite.name, "ab")
-                self.assertEqual(selected.drawing.extensions["operation"], "split")
-                self.assertIs(selected.source.data, source_data)
-                self.assertIs(opposite.sink.data, sink_data)
-                self.assertIs(opposite.data, original_data)
-                with self.assertRaises(ReferenceError):
-                    _ = original.data
+        original = graph.edge("ab")
+        selected, opposite = graph.split_edge(
+            original.source,
+            lp.EdgeValue(
+                data=UserEdgePayload("split"),
+                drawing=lp.EdgeDrawing(extensions={"operation": "split"}),
+            ),
+            name="a-external",
+        )
+        self.assertEqual((graph.n_edges, graph.n_half_edges), (2, 2))
+        self.assertEqual(selected.name, "a-external")
+        self.assertEqual(opposite.name, "ab")
+        self.assertEqual(selected.drawing.extensions["operation"], "split")
+        self.assertIs(selected.source.data, source_data)
+        self.assertIs(opposite.sink.data, sink_data)
+        self.assertIs(opposite.data, original_data)
+        with self.assertRaises(ReferenceError):
+            _ = original.data
 
-                joined_data = UserEdgePayload("joined")
-                selected_view = selected
-                joined = graph.connect(
-                    selected.source,
-                    opposite.sink,
-                    lp.EdgeValue(
-                        data=joined_data,
-                        drawing=lp.EdgeDrawing(extensions={"operation": "joined"}),
-                    ),
-                    name="joined",
-                )
-                self.assertEqual((graph.n_edges, graph.n_half_edges), (1, 2))
-                self.assertIs(joined.data, joined_data)
-                self.assertEqual(joined.drawing.extensions["operation"], "joined")
-                self.assertEqual(joined.source.node.name, "a")
-                self.assertEqual(joined.sink.node.name, "b")
-                self.assertIs(joined.source.data, source_data)
-                self.assertIs(joined.sink.data, sink_data)
-                with self.assertRaises(ReferenceError):
-                    _ = selected_view.data
+        joined_data = UserEdgePayload("joined")
+        selected_view = selected
+        joined = graph.connect(
+            selected.source,
+            opposite.sink,
+            lp.EdgeValue(
+                data=joined_data,
+                drawing=lp.EdgeDrawing(extensions={"operation": "joined"}),
+            ),
+            name="joined",
+        )
+        self.assertEqual((graph.n_edges, graph.n_half_edges), (1, 2))
+        self.assertIs(joined.data, joined_data)
+        self.assertEqual(joined.drawing.extensions["operation"], "joined")
+        self.assertEqual(joined.source.node.name, "a")
+        self.assertEqual(joined.sink.node.name, "b")
+        self.assertIs(joined.source.data, source_data)
+        self.assertIs(joined.sink.data, sink_data)
+        with self.assertRaises(ReferenceError):
+            _ = selected_view.data
 
-                live = graph.edge("joined")
-                with self.assertRaisesRegex(ValueError, "two dangling"):
-                    graph.connect(
-                        live.source,
-                        live.sink,
-                        lp.EdgeValue(data=UserEdgePayload("invalid")),
-                    )
-                self.assertIs(live.data, joined_data)
+        live = graph.edge("joined")
+        with self.assertRaisesRegex(ValueError, "two dangling"):
+            graph.connect(
+                live.source,
+                live.sink,
+                lp.EdgeValue(data=UserEdgePayload("invalid")),
+            )
+        self.assertIs(live.data, joined_data)
 
     def test_subgraph_views_and_set_algebra_use_half_edge_indices(self):
         graph, _, _, _ = topology_graph()
@@ -1047,6 +998,21 @@ class TestHedgeGraphTopology(unittest.TestCase):
         other, _, _, _ = topology_graph()
         with self.assertRaisesRegex(ValueError, "different graph revision"):
             ab.union(other.full_subgraph())
+
+    def test_subgraph_equality_preserves_python_fallback(self):
+        graph, _, _, _ = topology_graph()
+        selected = graph.subgraph(edges=["ab"])
+
+        self.assertEqual(selected, graph.subgraph(edges=["ab"]))
+        self.assertNotEqual(selected, graph.subgraph(edges=["bc"]))
+        self.assertIs(selected.__eq__(object()), NotImplemented)
+        self.assertFalse(selected == object())
+
+        class ReflectedEquality:
+            def __eq__(self, other):
+                return other is selected
+
+        self.assertTrue(selected == ReflectedEquality())
 
     def test_construct_and_filter_union_live_views(self):
         graph, _, _, _ = topology_graph()
@@ -1136,7 +1102,9 @@ class TestHedgeGraphTopology(unittest.TestCase):
         self.assertEqual(len(forests), 3)
         self.assertTrue(all(len(forest) == 4 for forest in forests))
 
-        cuts = graph.all_cuts(["a"], ["d"])
+        # Every disconnected component must contain a terminal on its side.
+        self.assertEqual(graph.all_cuts(["a"], ["d"]), [])
+        cuts = graph.all_cuts(["a", "e"], ["d"])
         self.assertTrue(cuts)
         self.assertTrue(all(isinstance(cut, lp.CutPartition) for cut in cuts))
         ordering = []
@@ -1184,378 +1152,354 @@ class TestHedgeGraphTopology(unittest.TestCase):
             self.assertEqual(len(tree.half_edges), 6)
 
     def test_cut_partitions_match_native_square_regression(self):
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            with self.subTest(node_store=node_store):
-                nodes = {name: lp.node(name) for name in ("a", "b", "c", "d")}
+        nodes = {name: lp.node(name) for name in ("a", "b", "c", "d")}
 
-                def connection(source, sink, name):
-                    return lp.edge(
-                        lp.source(nodes[source]),
-                        name,
-                        lp.sink(nodes[sink]),
-                    )
+        def connection(source, sink, name):
+            return lp.edge(
+                lp.source(nodes[source]),
+                name,
+                lp.sink(nodes[sink]),
+            )
 
-                graph = lp.build(
-                    *nodes.values(),
-                    connection("a", "b", "ab"),
-                    connection("b", "c", "bc"),
-                    connection("c", "d", "cd"),
-                    connection("d", "a", "da"),
-                    connection("b", "d", "bd"),
-                    node_store=node_store,
-                )
-                partitions = graph.all_cuts(["a"], ["c"])
-                self.assertEqual(len(partitions), 4)
-                for partition in partitions:
-                    self.assertTrue(
-                        partition.source_side.includes_node(graph.node("a").index)
-                    )
-                    self.assertTrue(
-                        partition.target_side.includes_node(graph.node("c").index)
-                    )
-                    self.assertEqual(
-                        partition.source_side | partition.target_side,
-                        graph.full_subgraph(),
-                    )
-                    right = set(partition.boundary.right.half_edge_indices())
-                    for half_edge in partition.boundary.left.to_half_edges():
-                        self.assertIn(half_edge.pair.index, right)
+        graph = lp.build(
+            *nodes.values(),
+            connection("a", "b", "ab"),
+            connection("b", "c", "bc"),
+            connection("c", "d", "cd"),
+            connection("d", "a", "da"),
+            connection("b", "d", "bd"),
+        )
+        partitions = graph.all_cuts(["a"], ["c"])
+        self.assertEqual(len(partitions), 4)
+        for partition in partitions:
+            self.assertTrue(partition.source_side.includes_node(graph.node("a").index))
+            self.assertTrue(partition.target_side.includes_node(graph.node("c").index))
+            self.assertEqual(
+                partition.source_side | partition.target_side,
+                graph.full_subgraph(),
+            )
+            right = set(partition.boundary.right.half_edge_indices())
+            for half_edge in partition.boundary.left.to_half_edges():
+                self.assertIn(half_edge.pair.index, right)
 
-                partition = partitions[0]
-                boundary = partition.boundary
-                graph.reverse_edge("ab")
-                with self.assertRaises(ReferenceError):
-                    _ = partition.source_side
-                with self.assertRaises(ReferenceError):
-                    _ = boundary.left
+        partition = partitions[0]
+        boundary = partition.boundary
+        graph.reverse_edge("ab")
+        with self.assertRaises(ReferenceError):
+            _ = partition.source_side
+        with self.assertRaises(ReferenceError):
+            _ = boundary.left
 
     def test_bond_enumeration_uses_native_size_bounds(self):
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            with self.subTest(node_store=node_store):
-                names = ("0", "1", "2", "3", "a", "b", "c")
-                nodes = {name: lp.node(name) for name in names}
+        names = ("0", "1", "2", "3", "a", "b", "c")
+        nodes = {name: lp.node(name) for name in names}
 
-                def connection(source, sink, index):
-                    return lp.edge(
-                        lp.source(nodes[source]),
-                        f"e{index}",
-                        lp.sink(nodes[sink]),
-                    )
+        def connection(source, sink, index):
+            return lp.edge(
+                lp.source(nodes[source]),
+                f"e{index}",
+                lp.sink(nodes[sink]),
+            )
 
-                graph = lp.build(
-                    *nodes.values(),
-                    connection("0", "1", 0),
-                    connection("1", "2", 1),
-                    connection("0", "3", 2),
-                    connection("2", "a", 3),
-                    connection("a", "b", 4),
-                    connection("b", "c", 5),
-                    connection("c", "3", 6),
-                    connection("3", "0", 7),
-                    connection("2", "1", 8),
-                    node_store=node_store,
-                )
-                bonds = graph.all_bonds(min_size=2, max_size=2)
-                self.assertEqual(len(bonds), 10)
-                self.assertTrue(all(bond.n_half_edges == 2 for bond in bonds))
-                self.assertEqual(
-                    [bond.half_edge_indices() for bond in bonds],
-                    sorted(bond.half_edge_indices() for bond in bonds),
-                )
-                with self.assertRaisesRegex(ValueError, "min_size"):
-                    graph.all_bonds(min_size=3, max_size=2)
+        graph = lp.build(
+            *nodes.values(),
+            connection("0", "1", 0),
+            connection("1", "2", 1),
+            connection("0", "3", 2),
+            connection("2", "a", 3),
+            connection("a", "b", 4),
+            connection("b", "c", 5),
+            connection("c", "3", 6),
+            connection("3", "0", 7),
+            connection("2", "1", 8),
+        )
+        bonds = graph.all_bonds(min_size=2, max_size=2)
+        self.assertEqual(len(bonds), 10)
+        self.assertTrue(all(bond.n_half_edges == 2 for bond in bonds))
+        self.assertEqual(
+            [bond.half_edge_indices() for bond in bonds],
+            sorted(bond.half_edge_indices() for bond in bonds),
+        )
+        with self.assertRaisesRegex(ValueError, "min_size"):
+            graph.all_bonds(min_size=3, max_size=2)
 
     def test_bond_defaults_restriction_and_live_revision(self):
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            with self.subTest(node_store=node_store):
-                nodes = {name: lp.node(name) for name in ("a", "b", "c", "d")}
-                graph = lp.build(
-                    *nodes.values(),
-                    lp.edge(lp.source(nodes["a"]), "ab", lp.sink(nodes["b"])),
-                    lp.edge(lp.source(nodes["c"]), "cd", lp.sink(nodes["d"])),
-                    node_store=node_store,
+        nodes = {name: lp.node(name) for name in ("a", "b", "c", "d")}
+        graph = lp.build(
+            *nodes.values(),
+            lp.edge(lp.source(nodes["a"]), "ab", lp.sink(nodes["b"])),
+            lp.edge(lp.source(nodes["c"]), "cd", lp.sink(nodes["d"])),
+        )
+        bonds = graph.all_bonds()
+        self.assertEqual(len(bonds), 2)
+        self.assertTrue(all(bond.n_half_edges > 0 for bond in bonds))
+
+        restricted = graph.all_bonds(subgraph=graph.subgraph(edges=["ab"]))
+        self.assertEqual(len(restricted), 1)
+        self.assertTrue(restricted[0].is_subset(graph.subgraph(edges=["ab"])))
+
+        stale = restricted[0]
+        graph.add_node(lp.node("isolated"))
+        with self.assertRaises(ReferenceError):
+            _ = stale.n_half_edges
+
+        edgeless = lp.build(
+            lp.node("only"),
+        )
+        self.assertEqual(edgeless.all_bonds(), [])
+        self.assertEqual(edgeless.all_bonds(min_size=2), [])
+        with self.assertRaisesRegex(ValueError, "at least 1"):
+            edgeless.all_bonds(min_size=0)
+
+    def test_boundaries_cycles_bonds_and_tadpoles(self):
+        graph, _, _, _ = topology_graph()
+        triangle = graph.subgraph(edges=["ab", "bc", "ca"])
+        self.assertFalse(graph.internal_boundary(triangle))
+        self.assertEqual(
+            {edge.name for edge in graph.edges_of(graph.boundary(triangle))},
+            {"cd"},
+        )
+
+        split = graph.subgraph(half_edges=[graph.edge("cd").source.index])
+        self.assertEqual(graph.internal_boundary(split), split)
+
+        cycles = graph.all_cycles(max_results=1)
+        self.assertEqual(len(cycles), 1)
+        self.assertEqual(
+            {edge.name for edge in graph.edges_of(cycles[0].filter)},
+            {"ab", "bc", "ca"},
+        )
+        with self.assertRaisesRegex(
+            ValueError, "1 candidate combinations.*max_results=0"
+        ):
+            graph.all_cycles(max_results=0)
+        self.assertEqual(
+            graph.all_cycles(
+                max_results=0,
+                subgraph=graph.subgraph(edges=["cd"]),
+            ),
+            [],
+        )
+        loop_node = lp.node("loop")
+        pointer_bits = struct.calcsize("P") * 8
+        large_cycle_space = lp.build(
+            loop_node,
+            *[
+                lp.edge(
+                    lp.source(loop_node),
+                    f"loop-{index}",
+                    lp.sink(loop_node),
                 )
-                bonds = graph.all_bonds()
-                self.assertEqual(len(bonds), 2)
-                self.assertTrue(all(bond.n_half_edges > 0 for bond in bonds))
+                for index in range(pointer_bits)
+            ],
+        )
+        with self.assertRaisesRegex(
+            ValueError, f"powerset at rank {pointer_bits} is not representable"
+        ):
+            large_cycle_space.all_cycles(max_results=2**pointer_bits - 1)
 
-                restricted = graph.all_bonds(subgraph=graph.subgraph(edges=["ab"]))
-                self.assertEqual(len(restricted), 1)
-                self.assertTrue(restricted[0].is_subset(graph.subgraph(edges=["ab"])))
+        bond = graph.find_bond(min_size=1, max_size=1)
+        self.assertIsInstance(bond, lp.Subgraph)
+        self.assertEqual(bond.n_half_edges, 1)
+        self.assertIsNone(graph.find_bond(min_size=10, max_size=10))
 
-                stale = restricted[0]
-                graph.add_node(lp.node("isolated"))
-                with self.assertRaises(ReferenceError):
-                    _ = stale.n_half_edges
+        terminal_names = ("terminal", "a", "b", "c", "d", "e", "f", "x")
+        nodes = {name: lp.node(name) for name in terminal_names}
 
-                edgeless = lp.build(lp.node("only"), node_store=node_store)
-                self.assertEqual(edgeless.all_bonds(), [])
-                self.assertEqual(edgeless.all_bonds(min_size=2), [])
-                with self.assertRaisesRegex(ValueError, "at least 1"):
-                    edgeless.all_bonds(min_size=0)
+        def connection(source, sink, name):
+            return lp.edge(
+                lp.source(nodes[source]),
+                name,
+                lp.sink(nodes[sink]),
+            )
 
-    def test_boundaries_cycles_bonds_and_tadpoles_are_backend_neutral(self):
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            with self.subTest(node_store=node_store):
-                graph, _, _, _ = topology_graph(node_store=node_store)
-                triangle = graph.subgraph(edges=["ab", "bc", "ca"])
-                self.assertFalse(graph.internal_boundary(triangle))
-                self.assertEqual(
-                    {edge.name for edge in graph.edges_of(graph.boundary(triangle))},
-                    {"cd"},
-                )
+        tadpole_graph = lp.build(
+            *nodes.values(),
+            connection("terminal", "a", "ta"),
+            connection("a", "b", "ab"),
+            connection("b", "c", "bc"),
+            connection("c", "a", "ca"),
+            connection("d", "e", "de"),
+            connection("e", "f", "ef"),
+            connection("f", "d", "fd"),
+        )
+        tadpoles = tadpole_graph.tadpoles([tadpole_graph.node("terminal")])
+        self.assertEqual(len(tadpoles), 2)
+        self.assertEqual(
+            [part.half_edge_indices() for part in tadpoles],
+            sorted(part.half_edge_indices() for part in tadpoles),
+        )
+        with self.assertRaisesRegex(ValueError, "at least one"):
+            tadpole_graph.tadpoles([])
+        with self.assertRaisesRegex(ValueError, "more than once"):
+            tadpole_graph.tadpoles(["terminal", "terminal"])
+        with self.assertRaisesRegex(ValueError, "no incident"):
+            tadpole_graph.tadpoles(["x"])
 
-                split = graph.subgraph(half_edges=[graph.edge("cd").source.index])
-                self.assertEqual(graph.internal_boundary(split), split)
-
-                cycles = graph.all_cycles(max_results=1)
-                self.assertEqual(len(cycles), 1)
-                self.assertEqual(
-                    {edge.name for edge in graph.edges_of(cycles[0].filter)},
-                    {"ab", "bc", "ca"},
-                )
-                with self.assertRaisesRegex(
-                    ValueError, "1 candidate combinations.*max_results=0"
-                ):
-                    graph.all_cycles(max_results=0)
-                self.assertEqual(
-                    graph.all_cycles(
-                        max_results=0,
-                        subgraph=graph.subgraph(edges=["cd"]),
-                    ),
-                    [],
-                )
-                loop_node = lp.node("loop")
-                large_cycle_space = lp.build(
-                    loop_node,
-                    *[
-                        lp.edge(
-                            lp.source(loop_node),
-                            f"loop-{index}",
-                            lp.sink(loop_node),
-                        )
-                        for index in range(64)
-                    ],
-                    node_store=node_store,
-                )
-                with self.assertRaisesRegex(
-                    ValueError, "powerset at rank 64 is not representable"
-                ):
-                    large_cycle_space.all_cycles(max_results=2**64 - 1)
-
-                bond = graph.find_bond(min_size=1, max_size=1)
-                self.assertIsInstance(bond, lp.Subgraph)
-                self.assertEqual(bond.n_half_edges, 1)
-                self.assertIsNone(graph.find_bond(min_size=10, max_size=10))
-
-                terminal_names = ("terminal", "a", "b", "c", "d", "e", "f", "x")
-                nodes = {name: lp.node(name) for name in terminal_names}
-
-                def connection(source, sink, name):
-                    return lp.edge(
-                        lp.source(nodes[source]),
-                        name,
-                        lp.sink(nodes[sink]),
-                    )
-
-                tadpole_graph = lp.build(
-                    *nodes.values(),
-                    connection("terminal", "a", "ta"),
-                    connection("a", "b", "ab"),
-                    connection("b", "c", "bc"),
-                    connection("c", "a", "ca"),
-                    connection("d", "e", "de"),
-                    connection("e", "f", "ef"),
-                    connection("f", "d", "fd"),
-                    node_store=node_store,
-                )
-                tadpoles = tadpole_graph.tadpoles([tadpole_graph.node("terminal")])
-                self.assertEqual(len(tadpoles), 2)
-                self.assertEqual(
-                    [part.half_edge_indices() for part in tadpoles],
-                    sorted(part.half_edge_indices() for part in tadpoles),
-                )
-                with self.assertRaisesRegex(ValueError, "at least one"):
-                    tadpole_graph.tadpoles([])
-                with self.assertRaisesRegex(ValueError, "more than once"):
-                    tadpole_graph.tadpoles(["terminal", "terminal"])
-                with self.assertRaisesRegex(ValueError, "no incident"):
-                    tadpole_graph.tadpoles(["x"])
-
-                sample, _, _, _ = sample_graph(node_store=node_store)
-                external = sample.external_half_edges()
-                self.assertIsInstance(external, lp.Subgraph)
-                self.assertEqual(
-                    [half_edge.index for half_edge in external.to_half_edges()],
-                    [sample.edge("outgoing").source.index],
-                )
+        sample, _, _, _ = sample_graph()
+        external = sample.external_half_edges()
+        self.assertIsInstance(external, lp.Subgraph)
+        self.assertEqual(
+            [half_edge.index for half_edge in external.to_half_edges()],
+            [sample.edge("outgoing").source.index],
+        )
 
     def test_traversal_relationships_and_cut_orientation_are_graph_bound(self):
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            with self.subTest(node_store=node_store):
-                graph, _, _, _ = topology_graph(node_store=node_store)
-                graph.add_edge(lp.edge(lp.source("d"), "external"))
-                tree = graph.depth_first_traverse("a")
-                root = tree.nodes[0]
-                self.assertEqual(root.name, "a")
-                self.assertIsNone(tree.parent(root))
-                self.assertEqual(tree.ancestors(root), [])
+        graph, _, _, _ = topology_graph()
+        graph.add_edge(lp.edge(lp.source("d"), "external"))
+        tree = graph.depth_first_traverse("a")
+        root = tree.nodes[0]
+        self.assertEqual(root.name, "a")
+        self.assertIsNone(tree.parent(root))
+        self.assertEqual(tree.ancestors(root), [])
 
-                for node in tree.nodes[1:]:
-                    parent = tree.parent(node)
-                    self.assertIsNotNone(parent)
-                    self.assertIn(
-                        node.name,
-                        {child.name for child in tree.children(parent)},
-                    )
-                    self.assertEqual(tree.ancestors(node)[-1].name, "a")
+        for node in tree.nodes[1:]:
+            parent = tree.parent(node)
+            self.assertIsNotNone(parent)
+            self.assertIn(
+                node.name,
+                {child.name for child in tree.children(parent)},
+            )
+            self.assertEqual(tree.ancestors(node)[-1].name, "a")
 
-                with self.assertRaisesRegex(ValueError, "not part"):
-                    tree.parent(graph.node("e"))
-                foreign, _, _, _ = topology_graph(node_store=node_store)
-                with self.assertRaisesRegex(ValueError, "different graph revision"):
-                    tree.children(foreign.node("a"))
+        with self.assertRaisesRegex(ValueError, "not part"):
+            tree.parent(graph.node("e"))
+        foreign, _, _, _ = topology_graph()
+        with self.assertRaisesRegex(ValueError, "different graph epoch"):
+            tree.children(foreign.node("a"))
 
-                tree_indices = {half_edge.index for half_edge in tree.half_edges}
-                triangle_edges = [graph.edge(name) for name in ("ab", "bc", "ca")]
-                non_tree = next(
-                    edge
-                    for edge in triangle_edges
-                    if edge.source.index not in tree_indices
-                    and edge.sink.index not in tree_indices
-                )
-                tree_edge = next(
-                    edge for edge in triangle_edges if edge.source.index in tree_indices
-                )
-                cycle = tree.fundamental_cycle(non_tree.source)
-                self.assertIsInstance(cycle, lp.Cycle)
-                self.assertIsNone(tree.fundamental_cycle(tree_edge.source))
-                with self.assertRaisesRegex(ValueError, "external half-edge"):
-                    tree.fundamental_cycle(graph.edge("external").source)
-                with self.assertRaisesRegex(ValueError, "both edge endpoints"):
-                    tree.fundamental_cycle(graph.edge("ef").source)
+        tree_indices = {half_edge.index for half_edge in tree.half_edges}
+        triangle_edges = [graph.edge(name) for name in ("ab", "bc", "ca")]
+        non_tree = next(
+            edge
+            for edge in triangle_edges
+            if edge.source.index not in tree_indices
+            and edge.sink.index not in tree_indices
+        )
+        tree_edge = next(
+            edge for edge in triangle_edges if edge.source.index in tree_indices
+        )
+        cycle = tree.fundamental_cycle(non_tree.source)
+        self.assertIsInstance(cycle, lp.Cycle)
+        self.assertIsNone(tree.fundamental_cycle(tree_edge.source))
+        with self.assertRaisesRegex(ValueError, "external half-edge"):
+            tree.fundamental_cycle(graph.edge("external").source)
+        with self.assertRaisesRegex(ValueError, "both edge endpoints"):
+            tree.fundamental_cycle(graph.edge("ef").source)
 
-                partition = graph.all_cuts(["a"], ["d"])[0]
-                cut = partition.boundary
-                self.assertEqual(
-                    [edge.index for edge in cut.edges],
-                    sorted(edge.index for edge in cut.edges),
-                )
-                for edge in cut.edges:
-                    self.assertNotEqual(
-                        cut.orientation(edge), lp.Orientation.Undirected
-                    )
-                non_cut = next(
-                    edge
-                    for edge in graph.edges()
-                    if edge.index not in {cut_edge.index for cut_edge in cut.edges}
-                )
-                with self.assertRaisesRegex(ValueError, "not part of this cut"):
-                    cut.orientation(non_cut)
-                self.assertIsInstance(cut.winding_number(cycle), int)
-                foreign_cycle = foreign.all_cycles(max_results=1)[0]
-                with self.assertRaisesRegex(ValueError, "different graph revision"):
-                    cut.winding_number(foreign_cycle)
+        partition = graph.all_cuts(["a", "e"], ["d"])[0]
+        cut = partition.boundary
+        self.assertEqual(
+            [edge.index for edge in cut.edges],
+            sorted(edge.index for edge in cut.edges),
+        )
+        for edge in cut.edges:
+            self.assertNotEqual(cut.orientation(edge), lp.Orientation.Undirected)
+        non_cut = next(
+            edge
+            for edge in graph.edges()
+            if edge.index not in {cut_edge.index for cut_edge in cut.edges}
+        )
+        with self.assertRaisesRegex(ValueError, "not part of this cut"):
+            cut.orientation(non_cut)
+        self.assertIsInstance(cut.winding_number(cycle), int)
+        foreign_cycle = foreign.all_cycles(max_results=1)[0]
+        with self.assertRaisesRegex(ValueError, "different graph revision"):
+            cut.winding_number(foreign_cycle)
 
-                fresh = graph.add_node(lp.node("fresh"))
-                for relationship in (tree.parent, tree.children, tree.ancestors):
-                    with self.assertRaises(ReferenceError):
-                        relationship(fresh)
-                    with self.assertRaises(ReferenceError):
-                        relationship("fresh")
-                with self.assertRaises(ReferenceError):
-                    cut.orientation("no-longer-resolvable")
-                with self.assertRaises(ReferenceError):
-                    cut.winding_number(cycle)
+        fresh = graph.add_node(lp.node("fresh"))
+        for relationship in (tree.parent, tree.children, tree.ancestors):
+            with self.assertRaises(ReferenceError):
+                relationship(fresh)
+            with self.assertRaises(ReferenceError):
+                relationship("fresh")
+        with self.assertRaises(ReferenceError):
+            cut.orientation("no-longer-resolvable")
+        with self.assertRaises(ReferenceError):
+            cut.winding_number(cycle)
 
     def test_directed_algorithms_select_underlying_or_superficial_direction(self):
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            with self.subTest(node_store=node_store):
-                nodes = {
-                    name: lp.node(name, data=UserNodePayload(name)) for name in "abcx"
-                }
-                edge_data = {name: UserEdgePayload(name) for name in ("ab", "bc", "ac")}
+        nodes = {name: lp.node(name, data=UserNodePayload(name)) for name in "abcx"}
+        edge_data = {name: UserEdgePayload(name) for name in ("ab", "bc", "ac")}
 
-                def connection(source, sink, name, orientation=lp.Orientation.Default):
-                    return lp.edge(
-                        lp.source(nodes[source]),
-                        name,
-                        lp.sink(nodes[sink]),
-                        data=edge_data[name],
-                        orientation=orientation,
-                        label=f"label-{name}",
-                    )
+        def connection(source, sink, name, orientation=lp.Orientation.Default):
+            return lp.edge(
+                lp.source(nodes[source]),
+                name,
+                lp.sink(nodes[sink]),
+                data=edge_data[name],
+                orientation=orientation,
+                label=f"label-{name}",
+            )
 
-                graph = lp.build(
-                    *nodes.values(),
-                    connection("a", "b", "ab"),
-                    connection("b", "c", "bc"),
-                    connection("a", "c", "ac", lp.Orientation.Reversed),
-                    node_store=node_store,
-                )
-                source_view = graph.edge("ab")
-                self.assertFalse(graph.is_reachable("c", "a"))
-                self.assertTrue(
-                    graph.is_reachable(
-                        "c",
-                        "a",
-                        direction=lp.DirectionBasis.Superficial,
-                    )
-                )
-                self.assertEqual(
-                    [node.name for node in graph.topological_order()],
-                    ["x", "a", "b", "c"],
-                )
-                with self.assertRaisesRegex(ValueError, "Not a DAG"):
-                    graph.topological_order(direction=lp.DirectionBasis.Superficial)
+        graph = lp.build(
+            *nodes.values(),
+            connection("a", "b", "ab"),
+            connection("b", "c", "bc"),
+            connection("a", "c", "ac", lp.Orientation.Reversed),
+        )
+        source_view = graph.edge("ab")
+        self.assertFalse(graph.is_reachable("c", "a"))
+        self.assertTrue(
+            graph.is_reachable(
+                "c",
+                "a",
+                direction=lp.DirectionBasis.Superficial,
+            )
+        )
+        self.assertEqual(
+            [node.name for node in graph.topological_order()],
+            ["x", "a", "b", "c"],
+        )
+        with self.assertRaisesRegex(ValueError, "Not a DAG"):
+            graph.topological_order(direction=lp.DirectionBasis.Superficial)
 
-                selected = graph.subgraph(edges=["ab"])
-                self.assertTrue(graph.is_reachable("a", "b", subgraph=selected))
-                with self.assertRaisesRegex(ValueError, "target node"):
-                    graph.is_reachable("a", "c", subgraph=selected)
-                isolated = graph.subgraph(nodes=["x"])
-                self.assertTrue(graph.is_reachable("x", "x", subgraph=isolated))
-                self.assertEqual(
-                    [node.name for node in graph.topological_order(subgraph=isolated)],
-                    ["x"],
-                )
+        selected = graph.subgraph(edges=["ab"])
+        self.assertTrue(graph.is_reachable("a", "b", subgraph=selected))
+        with self.assertRaisesRegex(ValueError, "target node"):
+            graph.is_reachable("a", "c", subgraph=selected)
+        isolated = graph.subgraph(nodes=["x"])
+        self.assertTrue(graph.is_reachable("x", "x", subgraph=isolated))
+        self.assertEqual(
+            [node.name for node in graph.topological_order(subgraph=isolated)],
+            ["x"],
+        )
 
-                reduced = graph.transitive_reduction()
-                self.assertEqual({edge.name for edge in reduced.edges()}, {"ab", "bc"})
-                self.assertEqual(graph.n_edges, 3)
-                self.assertIs(source_view.data, edge_data["ab"])
-                self.assertIs(reduced.edge("ab").data, edge_data["ab"])
-                reduced.edge("ab").drawing.label = "changed"
-                self.assertEqual(graph.edge("ab").drawing.label, "label-ab")
-                with self.assertRaisesRegex(ValueError, "Not a DAG"):
-                    graph.transitive_reduction(direction=lp.DirectionBasis.Superficial)
+        reduced = graph.transitive_reduction()
+        self.assertEqual({edge.name for edge in reduced.edges()}, {"ab", "bc"})
+        self.assertEqual(graph.n_edges, 3)
+        self.assertIs(source_view.data, edge_data["ab"])
+        self.assertIs(reduced.edge("ab").data, edge_data["ab"])
+        reduced.edge("ab").drawing.label = "changed"
+        self.assertEqual(graph.edge("ab").drawing.label, "label-ab")
+        with self.assertRaisesRegex(ValueError, "Not a DAG"):
+            graph.transitive_reduction(direction=lp.DirectionBasis.Superficial)
 
-                left = lp.node("left")
-                right = lp.node("right")
-                reversed_graph = lp.build(
-                    left,
-                    right,
-                    lp.edge(
-                        lp.source(left),
-                        "edge",
-                        lp.sink(right),
-                        orientation=lp.Orientation.Reversed,
-                    ),
-                    node_store=node_store,
+        left = lp.node("left")
+        right = lp.node("right")
+        reversed_graph = lp.build(
+            left,
+            right,
+            lp.edge(
+                lp.source(left),
+                "edge",
+                lp.sink(right),
+                orientation=lp.Orientation.Reversed,
+            ),
+        )
+        self.assertEqual(
+            [node.name for node in reversed_graph.topological_order()],
+            ["left", "right"],
+        )
+        self.assertEqual(
+            [
+                node.name
+                for node in reversed_graph.topological_order(
+                    direction=lp.DirectionBasis.Superficial
                 )
-                self.assertEqual(
-                    [node.name for node in reversed_graph.topological_order()],
-                    ["left", "right"],
-                )
-                self.assertEqual(
-                    [
-                        node.name
-                        for node in reversed_graph.topological_order(
-                            direction=lp.DirectionBasis.Superficial
-                        )
-                    ],
-                    ["right", "left"],
-                )
+            ],
+            ["right", "left"],
+        )
 
     def test_isolated_nodes_are_first_class_subgraph_members(self):
         a = lp.node("a", data=UserNodePayload("a"))
@@ -1726,18 +1670,15 @@ class TestHedgeGraphTopology(unittest.TestCase):
             delete_graph.node("e")
 
     def test_contract_closed_component_restores_replacement_and_isolated_nodes(self):
-        for node_store in (lp.NodeStore.Vec, lp.NodeStore.Forest):
-            for with_isolated in (False, True):
-                with self.subTest(
-                    node_store=node_store,
-                    with_isolated=with_isolated,
-                ):
-                    self.check_contract_closed_component(
-                        node_store,
-                        with_isolated,
-                    )
+        for with_isolated in (False, True):
+            with self.subTest(
+                with_isolated=with_isolated,
+            ):
+                self.check_contract_closed_component(
+                    with_isolated,
+                )
 
-    def check_contract_closed_component(self, node_store, with_isolated):
+    def check_contract_closed_component(self, with_isolated):
         left_data = UserNodePayload("left")
         right_data = UserNodePayload("right")
         edge_data = UserEdgePayload("internal")
@@ -1756,7 +1697,9 @@ class TestHedgeGraphTopology(unittest.TestCase):
         isolated_data = UserNodePayload("pre-existing-isolated")
         if with_isolated:
             items.append(lp.node("isolated", data=isolated_data))
-        graph = lp.build(*items, node_store=node_store)
+        graph = lp.build(
+            *items,
+        )
         selected = graph.subgraph(edges=["internal"])
         replacement_data = UserNodePayload("replacement")
 
@@ -1869,7 +1812,7 @@ class TestDotCodec(unittest.TestCase):
             re.DOTALL,
         )
         self.assertIsNotNone(example)
-        exec(
+        exec(  # noqa: S102 - Run the checked-in quickstart block.
             compile(example.group(1), str(source_path), "exec"),
             {"print": lambda *_args, **_kwargs: None},
         )
@@ -2195,9 +2138,9 @@ class TestDotCodec(unittest.TestCase):
         self.assertEqual(decoded.node(0).data, value)
         self.assertEqual(decoded.global_data.statements[key], value)
 
-        unsupported = lp.build(lp.node("only", data="trailing\\"))
-        with self.assertRaisesRegex(ValueError, "cannot end in a backslash"):
-            unsupported.to_dot(codec)
+        trailing = lp.build(lp.node("only", data="trailing\\"))
+        round_trip = lp.Graph.from_dot(trailing.to_dot(codec), codec)
+        self.assertEqual(round_trip.node(0).data, "trailing\\")
 
     def test_import_rejects_duplicate_python_element_names(self):
         codec = lp.DotCodec.topology()
@@ -2227,6 +2170,53 @@ class TestDotCodec(unittest.TestCase):
 
 
 class TestTypedTypstSurface(unittest.TestCase):
+    def test_generated_stub_declares_aliases_and_only_exported_classes(self):
+        stub = (
+            Path(__file__).resolve().parents[1]
+            / "python/symbolica/community/graph/__init__.pyi"
+        )
+        syntax = ast.parse(stub.read_text())
+        declarations = syntax.body
+        declared = set(vars(builtins))
+        for item in ast.walk(syntax):
+            if isinstance(item, (ast.ClassDef, ast.FunctionDef)):
+                declared.add(item.name)
+            elif isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store):
+                declared.add(item.id)
+            elif isinstance(item, ast.Import):
+                declared.update(
+                    alias.asname or alias.name.split(".")[0] for alias in item.names
+                )
+            elif isinstance(item, ast.ImportFrom):
+                declared.update(alias.asname or alias.name for alias in item.names)
+        self.assertEqual(
+            {
+                item.id
+                for item in ast.walk(syntax)
+                if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Load)
+            }
+            - declared,
+            set(),
+            "generated annotations and defaults must resolve to declared names",
+        )
+        aliases = {
+            node.target.id
+            for node in declarations
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+        }
+        self.assertTrue({"_NativeValue", "_SubgraphSelection"} <= aliases)
+        graph = next(
+            node
+            for node in declarations
+            if isinstance(node, ast.ClassDef) and node.name == "Graph"
+        )
+        self.assertIn("symbolica.community", ast.get_docstring(graph))
+
+        for node in declarations:
+            if isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                with self.subTest(name=node.name):
+                    self.assertIsInstance(getattr(lp, node.name), type)
+
     def test_native_values_drawing_and_configuration_smoke(self):
         length = lp.Length.mm(2)
         ratio = lp.Ratio.from_fraction(0.25)
@@ -2284,7 +2274,7 @@ class TestTypedTypstSurface(unittest.TestCase):
         self.assertEqual(repr(lp.AUTO), "AUTO")
         self.assertEqual(repr(lp.INHERIT), "INHERIT")
 
-        layouts = lp.LayoutOptions(
+        layouts = lp.LayoutSettings(
             algorithm=lp.LayoutAlgorithm.Force,
             direction=lp.LayoutDirection.Right,
             label_layout=lp.LabelLayout.Normal,
@@ -2322,29 +2312,20 @@ class TestTypedTypstSurface(unittest.TestCase):
             edge_resolve_length=lp.EdgeLengthResolution.Min,
             debug=lp.DebugLevel.Off,
         )
-        base = lp.RenderConfig(
+        base = lp.RenderSettings(
             title=label,
             style=style,
             layouts=layouts,
             drawing=draw,
             selectors=selectors,
-            template_options={
-                "profile": "analysis",
-                "nested": {"base": True},
-                "mark": mark,
-            },
         )
-        overlay = lp.RenderConfig(
+        overlay = lp.RenderSettings(
             title=None,
             selectors=lp.INHERIT,
-            template_options={"nested": {"overlay": True}},
         )
         merged = base.overlay(overlay)
-        self.assertIn("RenderConfig", repr(merged))
-        self.assertEqual(
-            merged.template_options["nested"],
-            {"base": True, "overlay": True},
-        )
+        self.assertIn("RenderSettings", repr(merged))
+        self.assertIsNone(merged.title)
 
         graph, _, _, _ = sample_graph(render_config=base)
         graph.render_config = merged
@@ -2361,27 +2342,18 @@ class TestTypedTypstSurface(unittest.TestCase):
         self.assertIs(lp.NodeDrawing().label, lp.INHERIT)
 
     def test_render_config_has_mutable_typed_properties(self):
-        config = lp.RenderConfig()
+        config = lp.RenderSettings()
         for value in (
-            config.template,
-            config.source_root,
             config.title,
             config.style,
             config.layouts,
             config.drawing,
             config.selectors,
-            config.template_options,
         ):
             self.assertIs(value, lp.INHERIT)
 
-        config.template = None
-        self.assertIsNone(config.template)
-        config.template = Path("template with spaces.typ")
-        self.assertEqual(Path(config.template), Path("template with spaces.typ"))
-        config.source_root = Path("project with spaces")
-        self.assertEqual(Path(config.source_root), Path("project with spaces"))
-        with self.assertRaisesRegex(TypeError, "unknown RenderConfig option"):
-            lp.RenderConfig(typst_executable="typst")
+        with self.assertRaisesRegex(TypeError, "unknown RenderSettings option"):
+            lp.RenderSettings(typst_executable="typst")
 
         config.title = lp.TextLabel("mutable")
         self.assertEqual(config.title.text, "mutable")
@@ -2390,7 +2362,7 @@ class TestTypedTypstSurface(unittest.TestCase):
         config.title = lp.INHERIT
         self.assertIs(config.title, lp.INHERIT)
 
-        config.layouts = lp.LayoutOptions().then(algorithm=lp.LayoutAlgorithm.Force)
+        config.layouts = lp.LayoutSettings().then(algorithm=lp.LayoutAlgorithm.Force)
         self.assertEqual(config.layouts.pass_count, 2)
         config.drawing = lp.DrawOptions(debug=lp.DebugLevel.Off)
         self.assertIsInstance(config.drawing, lp.DrawOptions)
@@ -2415,63 +2387,17 @@ class TestTypedTypstSurface(unittest.TestCase):
         self.assertIsInstance(config.style, lp.GraphStyleOptions)
         config.style = None
         self.assertIsNone(config.style)
-        config.template_options = {"nested": {"value": 1}}
-        snapshot = config.template_options
-        snapshot["nested"]["value"] = 2
-        self.assertEqual(config.template_options["nested"]["value"], 1)
-        config.template_options = None
-        self.assertIsNone(config.template_options)
-
         graph = lp.build(lp.node("only"))
         graph.render_config.title = lp.TextLabel("live graph default")
         self.assertEqual(graph.render_config.title.text, "live graph default")
 
         for field in (
-            "template",
-            "source_root",
             "layouts",
             "drawing",
             "selectors",
-            "template_options",
         ):
             setattr(config, field, lp.INHERIT)
             self.assertIs(getattr(config, field), lp.INHERIT)
-
-    def test_template_options_overlay_and_module_references_are_typed(self):
-        module = lp.TypstModule.file("template options.typ")
-        base = lp.RenderConfig(
-            template_options={
-                "nested": {"base": 1, "shared": "base"},
-                "accent": module.value("accent"),
-                "decorate": module.function("decorate").bind(prefix="graph"),
-            }
-        )
-        merged = base.overlay(
-            lp.RenderConfig(
-                template_options={
-                    "nested": {"overlay": 2, "shared": "overlay"},
-                    "title": module.content("title"),
-                }
-            )
-        )
-
-        options = merged.template_options
-        self.assertEqual(
-            options["nested"],
-            {"base": 1, "overlay": 2, "shared": "overlay"},
-        )
-        self.assertIn("TypstRef", repr(options["accent"]))
-        self.assertIn("TypstBind", repr(options["decorate"]))
-        self.assertIn("TypstRef", repr(options["title"]))
-        preserved = base.overlay(
-            lp.RenderConfig(template_options={"nested": {"base": lp.INHERIT}})
-        )
-        self.assertEqual(preserved.template_options["nested"]["base"], 1)
-        self.assertIsNone(
-            base.overlay(lp.RenderConfig(template_options=None)).template_options
-        )
-        with self.assertRaises(TypeError):
-            lp.RenderConfig(template_options=["not", "a", "dictionary"])
 
     def test_drawing_fields_validate_their_declared_types(self):
         module = lp.TypstModule.file("drawing-values.typ")
@@ -2510,6 +2436,7 @@ class TestTypedTypstSurface(unittest.TestCase):
             label=lp.MathSymbol("p", subscript=0),
             statement="cut-0",
             port_label="out",
+            route_points=[(0, 1), [1, 2], {"x": 3, "y": value}, value],
             style={"stroke": stroke},
         )
 
@@ -2547,152 +2474,50 @@ class TestTypedTypstSurface(unittest.TestCase):
                 lp.EdgeDrawing(**retired_field)
 
     def test_drawing_selectors_validate_results_and_topology_stability(self):
-        with TemporaryDirectory(prefix="linnet selectors ") as directory:
-            root = Path(directory)
-            entrypoint = root / "entrypoint.typ"
-            template = root / "template.typ"
-            template.write_text("#let render(config) = [ok]\n", encoding="utf-8")
+        left = lp.node("left", data=UserNodePayload("left"))
+        right = lp.node("right", data=UserNodePayload("right"))
+        graph = lp.build(left, right, lp.edge(lp.source(left), "edge", lp.sink(right)))
+        seen = []
 
-            def compile_typst(input, **kwargs):
-                self.assertEqual(kwargs["format"], "svg")
-                entrypoint.write_bytes(input["main.typ"])
-                return b"<svg>fake</svg>"
+        def select(node):
+            seen.append(node)
+            return lp.NodeDrawing(label=lp.TextLabel(node.data.identifier))
 
-            invalid_selectors = (
-                (
-                    lp.DrawingSelectors(node=lambda _node: lp.EdgeDrawing()),
-                    "node drawing selector must return NodeDrawing",
-                ),
-                (
-                    lp.DrawingSelectors(edge=lambda _edge: lp.NodeDrawing()),
-                    "edge drawing selector must return EdgeDrawing",
-                ),
-                (
-                    lp.DrawingSelectors(source=lambda _half_edge: lp.EdgeDrawing()),
-                    "half-edge drawing selector must return HalfEdgeDrawing",
-                ),
-                (
-                    lp.DrawingSelectors(sink=lambda _half_edge: lp.AUTO),
-                    "half-edge drawing selector must return HalfEdgeDrawing",
-                ),
-            )
-            for selectors, message in invalid_selectors:
-                graph, _, _, _ = sample_graph()
-                with (
-                    self.subTest(selectors=selectors),
-                    self.assertRaisesRegex(TypeError, message),
-                ):
-                    graph.to_svg(
-                        config=lp.RenderConfig(
-                            template=template,
-                            selectors=selectors,
-                        )
-                    )
+        result = graph.render(
+            config=lp.RenderSettings(selectors=lp.DrawingSelectors(node=select))
+        )
+        self.assertEqual([node.data.identifier for node in seen], ["left", "right"])
+        self.assertIn("<svg", external_metrics_snapshot(result).to_svg())
+        self.assertEqual(len(seen), 2)
+        for selectors, message in (
+            (
+                lp.DrawingSelectors(node=lambda _: lp.EdgeDrawing()),
+                "node drawing selector",
+            ),
+            (
+                lp.DrawingSelectors(edge=lambda _: lp.NodeDrawing()),
+                "edge drawing selector",
+            ),
+            (
+                lp.DrawingSelectors(source=lambda _: lp.NodeDrawing()),
+                "half-edge drawing selector",
+            ),
+        ):
+            with self.assertRaisesRegex(TypeError, message):
+                graph.render(config=lp.RenderSettings(selectors=selectors))
+        graph.reorder_nodes([1, 0])
+        for node in seen:
+            with self.assertRaises(ReferenceError):
+                _ = node.data
 
-            node_data = [UserNodePayload("left"), UserNodePayload("right")]
-            edge_data = UserEdgePayload("depends-on")
-            source_data = UserHalfEdgePayload("producer")
-            sink_data = UserHalfEdgePayload("consumer")
-            left = lp.node("left", data=node_data[0], label="explicit left")
-            right = lp.node("right", data=node_data[1], label=lp.INHERIT)
-            connection = lp.edge(
-                lp.source(left, data=source_data, statement="explicit source"),
-                "connection",
-                lp.sink(right, data=sink_data),
-                data=edge_data,
-                label="explicit edge",
-                extensions={"priority": "explicit"},
-            )
-            graph = lp.build(left, right, connection)
-            captured = []
-
-            def select_node(node):
-                captured.append(node)
-                self.assertIs(node.data, node_data[node.index])
-                return lp.NodeDrawing(
-                    label=f"selected {node.data.identifier}",
-                    extensions={"selected-node-data": node.data.identifier},
-                )
-
-            def select_edge(edge):
-                captured.append(edge)
-                self.assertIs(edge.data, edge_data)
-                return lp.EdgeDrawing(
-                    label="selected edge",
-                    extensions={
-                        "priority": "selector",
-                        "selected-coupling": edge.data.coupling,
-                    },
-                )
-
-            def select_source(half_edge):
-                captured.append(half_edge)
-                self.assertIs(half_edge.data, source_data)
-                return lp.HalfEdgeDrawing(
-                    statement="selected source",
-                    extensions={"selected-port-data": half_edge.data.port},
-                )
-
-            def select_sink(half_edge):
-                captured.append(half_edge)
-                self.assertIs(half_edge.data, sink_data)
-                return lp.HalfEdgeDrawing(
-                    statement="selected sink",
-                    extensions={"selected-port-data": half_edge.data.port},
-                )
-
-            selectors = lp.DrawingSelectors(
-                node=select_node,
-                edge=select_edge,
-                source=select_source,
-                sink=select_sink,
-            )
-            with patch.object(typst, "compile", side_effect=compile_typst):
-                self.assertEqual(
-                    graph.to_svg(
-                        config=lp.RenderConfig(
-                            template=template,
-                            selectors=selectors,
-                        )
-                    ),
-                    "<svg>fake</svg>",
-                )
-            source = entrypoint.read_text(encoding="utf-8")
-            self.assertIn("explicit left", source)
-            self.assertNotIn("selected left", source)
-            self.assertIn("selected right", source)
-            self.assertIn("explicit edge", source)
-            self.assertNotIn("selected edge", source)
-            self.assertIn("selected-coupling", source)
-            self.assertIn('("priority"): "explicit"', source)
-            self.assertNotIn('("priority"): "selector"', source)
-            self.assertIn("explicit source", source)
-            self.assertNotIn("selected source", source)
-            self.assertIn("selected sink", source)
-            self.assertIn("producer", source)
-            self.assertIn("consumer", source)
-
+        def mutate(_node):
             graph.reorder_nodes([1, 0])
-            for view in captured:
-                with self.assertRaises(ReferenceError):
-                    _ = view.data
+            return lp.NodeDrawing()
 
-            mutating, _, _, _ = sample_graph()
-
-            def mutate_topology(_node):
-                mutating.reorder_nodes([1, 0])
-                return lp.NodeDrawing()
-
-            with self.assertRaisesRegex(
-                ReferenceError,
-                "must not mutate graph topology",
-            ):
-                mutating.to_svg(
-                    config=lp.RenderConfig(
-                        template=template,
-                        selectors=lp.DrawingSelectors(node=mutate_topology),
-                    )
-                )
+        with self.assertRaisesRegex(ReferenceError, "must not mutate graph topology"):
+            graph.render(
+                config=lp.RenderSettings(selectors=lp.DrawingSelectors(node=mutate))
+            )
 
     def test_complete_option_field_surfaces(self):
         stroke = lp.Stroke(
@@ -2718,7 +2543,7 @@ class TestTypedTypstSurface(unittest.TestCase):
             source=lambda _half_edge: lp.HalfEdgeDrawing(style={"stroke": stroke}),
             sink=lambda _half_edge: lp.HalfEdgeDrawing(style={"stroke": stroke}),
         )
-        layouts = lp.LayoutOptions(
+        layouts = lp.LayoutSettings(
             subgraph=[True, False],
             viewport_width=12,
             viewport_height=8,
@@ -2740,9 +2565,15 @@ class TestTypedTypstSurface(unittest.TestCase):
             crossing_penalty=20,
             dangling_repulsion=2,
             dangling_centroid_repulsion=1.25,
+            external_pull=1.0,
+            external_pull_balance=2.5,
+            spring_length_scale=0.75,
+            initial_repulsion=0.15,
+            repulsion_growth=0.7,
             edge_edge_repulsion=0.2,
             directional_force=4.5,
-            label_length_scale=1.1,
+            internal_label_length_scale=1.1,
+            external_label_length_scale=0.3,
             label_spring=20,
             label_charge=2,
             label_steps=30,
@@ -2773,6 +2604,8 @@ class TestTypedTypstSurface(unittest.TestCase):
             title=lp.TextLabel("all drawing fields"),
             subgraph=[[True, False], [False, True]],
             debug=lp.DebugLevel.EdgePositions,
+            debug_label_collisions=True,
+            label_collision_padding=0.3,
             show_half_edge_ids=True,
             node_radius=[0.2, 0.3],
             node_min_radius=0.1,
@@ -2797,6 +2630,7 @@ class TestTypedTypstSurface(unittest.TestCase):
             sink_style={"stroke": stroke},
             edge_label=lp.MathSymbol("p", subscript=1),
             edge_label_style={"fill": lp.Color("red")},
+            external_label_gap=0.45,
             edge_omega=1,
             edge_trim_accuracy=0.001,
             padding=lp.Insets(x=lp.Length.em(0.4), y=lp.Length.em(0.2)),
@@ -2807,37 +2641,15 @@ class TestTypedTypstSurface(unittest.TestCase):
             subgraph_edge_style={"stroke": stroke},
             subgraph_edge_underlay=True,
         )
-        template_options = {
-            "palette": {"accent": lp.Color("blue")},
-            "orientation": {"split": True},
-            "edge-decoration": {
-                "offset": 0.4,
-                "length": 5,
-                "ratio": 0.5,
-                "stroke": stroke,
-                "mark": lp.Mark.barbed(),
-            },
-            "annotations": {
-                "node-indices": True,
-                "edge-indices": True,
-                "half-edge-indices": True,
-                "prefix": lp.MathSymbol("q"),
-                "separator": lp.TextLabel(", "),
-                "size": lp.Length.pt(7),
-                "fill": lp.Color("red"),
-            },
-        }
-        config = lp.RenderConfig(
-            template=Path("template with spaces.typ"),
+        config = lp.RenderSettings(
             title=lp.AUTO,
             style=style,
             layouts=layouts,
             drawing=drawing,
             selectors=selectors,
-            template_options=template_options,
         )
         self.assertEqual(layouts.pass_count, 1)
-        self.assertIn("RenderConfig", repr(config))
+        self.assertIn("RenderSettings", repr(config))
 
     def test_closed_native_model_rejects_arbitrary_values_and_reserved_extensions(self):
         nested = [lp.Color("red")]
@@ -2882,19 +2694,19 @@ class TestTypedTypstSurface(unittest.TestCase):
         with self.assertRaises(TypeError):
             lp.NodeDrawing(placement={"ref": "left", "mode": lp.Placement.Pin})
         with self.assertRaises(TypeError):
-            lp.LayoutOptions(algorithm="force")
+            lp.LayoutSettings(algorithm="force")
         with self.assertRaises(TypeError):
-            lp.LayoutOptions(seed=-1)
+            lp.LayoutSettings(seed=-1)
         with self.assertRaises(TypeError):
-            lp.LayoutOptions(roots=[-1])
+            lp.LayoutSettings(roots=[-1])
         with self.assertRaises(TypeError):
-            lp.LayoutOptions(rank_same=[["node"]])
+            lp.LayoutSettings(rank_same=[["node"]])
         with self.assertRaises(TypeError):
-            lp.LayoutOptions(subgraph=[0, 1])
-        lp.LayoutOptions(subgraph=[True, False], rank_same=[[0, 1]])
+            lp.LayoutSettings(subgraph=[0, 1])
+        lp.LayoutSettings(subgraph=[True, False], rank_same=[[0, 1]])
         module = lp.TypstModule.file("selections.typ")
         selection = module.function("selection")
-        lp.LayoutOptions(
+        lp.LayoutSettings(
             subgraph=selection,
             rank_same=[[0, 1], selection, selection.bind(side="left")],
         )
@@ -2904,6 +2716,12 @@ class TestTypedTypstSurface(unittest.TestCase):
             lp.DrawOptions(node_outset=lp.Length.pt(1))
         with self.assertRaises(TypeError):
             lp.DrawOptions(show_half_edge_ids=1)
+        with self.assertRaises(TypeError):
+            lp.DrawOptions(label_collision_padding=-0.1)
+        for gap in (-0.1, True, "0.45", lp.Length.pt(1)):
+            with self.subTest(external_label_gap=gap), self.assertRaises(TypeError):
+                lp.DrawOptions(external_label_gap=gap)
+        lp.DrawOptions(external_label_gap=0)
         with self.assertRaises(TypeError):
             lp.DrawOptions(edge_split_gap=-0.1)
         with self.assertRaises(TypeError):
@@ -2945,7 +2763,7 @@ class TestTypedTypstSurface(unittest.TestCase):
             lp.DrawOptions(subgraph=[{"subgraph": [True, False], "unknown": {}}])
         static_content_fields = {
             "draw title": lambda value: lp.DrawOptions(title=value),
-            "render title": lambda value: lp.RenderConfig(title=value),
+            "render title": lambda value: lp.RenderSettings(title=value),
         }
         for name, static_content in static_content_fields.items():
             with self.subTest(field=name), self.assertRaises(TypeError):
@@ -2960,7 +2778,7 @@ class TestTypedTypstSurface(unittest.TestCase):
         with self.assertRaises(TypeError):
             lp.MathSymbol("p", subscript=True)
         with self.assertRaises(TypeError):
-            lp.RenderConfig(unknown_option=True)
+            lp.RenderSettings(unknown_option=True)
 
     def test_module_references_calls_and_binds_are_typed_values(self):
         with self.assertRaises(TypeError):
@@ -2984,41 +2802,102 @@ class TestTypedTypstSurface(unittest.TestCase):
             with self.subTest(reference=reference), self.assertRaises(TypeError):
                 reference.bind(fill="red")
 
-    def test_draw_cut_geometry_options_are_typed_and_serialized(self):
-        graph, _, _, _ = sample_graph(
-            render_config=lp.RenderConfig(
-                drawing=lp.DrawOptions(
-                    edge_split_gap=0.25,
-                    edge_dangling_tangent=lp.DanglingTangent.Vertical,
-                )
+    def test_draw_cut_geometry_options_require_native_support(self):
+        graph = lp.build(lp.node("node"))
+        with self.assertRaisesRegex(ValueError, "native SVG renderer"):
+            graph.render(
+                config=lp.RenderSettings(drawing=lp.DrawOptions(edge_split_gap=0.4))
             )
-        )
 
-        source = graph.prepare_render().typst_source
-        self.assertIn('("edge-split-gap"): 0.25', source)
-        self.assertIn('("edge-dangling-tangent"): "vertical"', source)
-
-        graph, _, _, _ = sample_graph(
-            render_config=lp.RenderConfig(
-                drawing=lp.DrawOptions(edge_dangling_tangent=lp.AUTO)
+    def test_dangling_centroid_repulsion_reaches_native_layout(self):
+        graph = lp.build(lp.node("node"))
+        config = lp.RenderSettings(
+            layouts=lp.LayoutSettings(
+                algorithm=lp.LayoutAlgorithm.Force,
+                steps=0,
+                dangling_centroid_repulsion=1.25,
+                external_pull=1.0,
             )
         )
         self.assertIn(
-            '("edge-dangling-tangent"): auto',
-            graph.prepare_render().typst_source,
+            "<svg", external_metrics_snapshot(graph.render(config=config)).to_svg()
         )
 
-    def test_dangling_centroid_repulsion_is_typed_and_serialized(self):
-        graph, _, _, _ = sample_graph(
-            render_config=lp.RenderConfig(
-                layouts=lp.LayoutOptions(dangling_centroid_repulsion=1.25)
+    def test_external_pull_balance_is_validated_and_preserved_across_passes(self):
+        layouts = (
+            lp.LayoutSettings(external_pull_balance=0)
+            .then(external_pull_balance=0.25)
+            .then(external_pull_balance=1)
+            .then(external_pull_balance=2)
+        )
+        graph = lp.build(
+            lp.node("node"), render_config=lp.RenderSettings(layouts=layouts)
+        )
+        self.assertIn("<svg", external_metrics_snapshot(graph.render()).to_svg())
+        for value in (-0.1, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(value=value):
+                with self.assertRaises((TypeError, ValueError)):
+                    lp.LayoutSettings(external_pull_balance=value)
+                with self.assertRaises((TypeError, ValueError)):
+                    lp.LayoutSettings().then(external_pull_balance=value)
+
+    def test_impred_step_scale_is_typed_and_preserved_across_passes(self):
+        layouts = lp.LayoutSettings(
+            algorithm=lp.LayoutAlgorithm.Impred, impred_steps=1500, impred_step_scale=1
+        ).then(algorithm=lp.LayoutAlgorithm.Impred, impred_step_scale=2)
+        graph = lp.build(
+            lp.node("node"), render_config=lp.RenderSettings(layouts=layouts)
+        )
+        self.assertIn("<svg", external_metrics_snapshot(graph.render()).to_svg())
+        for constructor in (lp.LayoutSettings, lp.LayoutSettings.then):
+            self.assertIn(
+                "impred_step_scale", inspect.signature(constructor).parameters
             )
-        )
+        for value in (-1, 1.5, "2", float("nan"), float("inf")):
+            with self.subTest(value=value):
+                with self.assertRaises((TypeError, ValueError)):
+                    lp.LayoutSettings(impred_step_scale=value)
+                with self.assertRaises((TypeError, ValueError)):
+                    lp.LayoutSettings().then(impred_step_scale=value)
 
-        self.assertIn(
-            '("gamma-dangling-centroid"): 1.25',
-            graph.prepare_render().typst_source,
+    def test_impred_level_is_typed_and_preserved_across_passes(self):
+        layouts = lp.LayoutSettings(
+            algorithm=lp.LayoutAlgorithm.Impred, impred_level=False
+        ).then(algorithm=lp.LayoutAlgorithm.Impred, impred_level=True)
+        graph = lp.build(
+            lp.node("node"), render_config=lp.RenderSettings(layouts=layouts)
         )
+        self.assertIn("<svg", external_metrics_snapshot(graph.render()).to_svg())
+        for constructor in (lp.LayoutSettings, lp.LayoutSettings.then):
+            self.assertIn("impred_level", inspect.signature(constructor).parameters)
+        for value in (1, 0.0, "true"):
+            with self.subTest(value=value):
+                with self.assertRaises((TypeError, ValueError)):
+                    lp.LayoutSettings(impred_level=value)
+                with self.assertRaises((TypeError, ValueError)):
+                    lp.LayoutSettings().then(impred_level=value)
+
+    def test_impred_step_scale_zero_is_rejected_before_rendering(self):
+        with self.assertRaisesRegex(ValueError, "impred_step_scale"):
+            lp.LayoutSettings(algorithm=lp.LayoutAlgorithm.Impred, impred_step_scale=0)
+
+    def test_external_pull_attachment_is_validated_and_preserved_across_passes(self):
+        layouts = (
+            lp.LayoutSettings(external_pull_attachment=0)
+            .then(external_pull_attachment=0.25)
+            .then(external_pull_attachment=1)
+            .then(external_pull_attachment=16)
+        )
+        graph = lp.build(
+            lp.node("node"), render_config=lp.RenderSettings(layouts=layouts)
+        )
+        self.assertIn("<svg", external_metrics_snapshot(graph.render()).to_svg())
+        for value in (-0.1, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(value=value):
+                with self.assertRaises((TypeError, ValueError)):
+                    lp.LayoutSettings(external_pull_attachment=value)
+                with self.assertRaises((TypeError, ValueError)):
+                    lp.LayoutSettings().then(external_pull_attachment=value)
 
     def test_typed_option_constructors_expose_explicit_runtime_signatures(self):
         constructors = (
@@ -3030,9 +2909,9 @@ class TestTypedTypstSurface(unittest.TestCase):
             lp.Mark,
             lp.DrawingSelectors,
             lp.GraphStyleOptions,
-            lp.LayoutOptions,
+            lp.LayoutSettings,
             lp.DrawOptions,
-            lp.RenderConfig,
+            lp.RenderSettings,
         )
         for constructor in constructors:
             with self.subTest(constructor=constructor):
@@ -3046,7 +2925,7 @@ class TestTypedTypstSurface(unittest.TestCase):
             (
                 parameter.kind
                 for parameter in inspect.signature(
-                    lp.LayoutOptions.then
+                    lp.LayoutSettings.then
                 ).parameters.values()
             ),
         )
@@ -3099,753 +2978,18 @@ class TestTypedTypstSurface(unittest.TestCase):
 
 
 class TestRendering(unittest.TestCase):
-    def test_typst_py_version_matches_the_supported_typst_runtime(self):
-        self.assertEqual(typst.__version__, "0.15.0")
-
-    def test_render_calls_typst_py_with_virtual_project_and_package_environment(self):
-        with TemporaryDirectory(prefix="linnet typst py ") as directory:
-            root = Path(directory)
-            template = root / "template.typ"
-            template.write_text("#let render(config) = [ok]\n", encoding="utf-8")
-            module_path = root / "drawing module.typ"
-            module_path.write_text("#let title = [virtual project]\n", encoding="utf-8")
-            module = lp.TypstModule.file(module_path)
-            graph = lp.build(
-                lp.node("only"),
-                render_config=lp.RenderConfig(
-                    template=template,
-                    title=module.content("title"),
-                ),
-            )
-            calls = []
-            local_packages = root / "local packages"
-            package_cache = root / "package cache"
-            for package_root, name in (
-                (local_packages, "local-only"),
-                (package_cache, "cache-only"),
-            ):
-                manifest = package_root / "preview" / name / "1.0.0" / "typst.toml"
-                manifest.parent.mkdir(parents=True)
-                manifest.write_text("[package]\n", encoding="utf-8")
-
-            def compile_typst(input, **kwargs):
-                render_root = Path(kwargs["root"])
-                self.assertIn(b"_linnet_template.render", input["main.typ"])
-                self.assertNotIn("diagram.cbor", input)
-                self.assertIn(
-                    b"linnest-graph-spec",
-                    (render_root / "diagram.cbor").read_bytes(),
-                )
-                self.assertNotIn("crates/linnest/typst/linnest.wasm", input)
-                self.assertTrue(
-                    (render_root / "crates/linnest/typst/linnest.wasm")
-                    .read_bytes()
-                    .startswith(b"\0asm")
-                )
-                self.assertNotIn("crates/kurvst/typst/kurvst.wasm", input)
-                self.assertTrue(
-                    (render_root / "crates/kurvst/typst/kurvst.wasm")
-                    .read_bytes()
-                    .startswith(b"\0asm")
-                )
-                self.assertEqual(
-                    input["user-sources/0/template.typ"],
-                    b"#let render(config) = [ok]\n",
-                )
-                self.assertEqual(
-                    input["user-sources/0/drawing module.typ"],
-                    b"#let title = [virtual project]\n",
-                )
-                package_store = Path(kwargs["package_cache_path"])
-                self.assertEqual(Path(kwargs["package_path"]), package_store)
-                self.assertTrue(
-                    (
-                        package_store / "preview" / "cetz" / "0.5.1" / "typst.toml"
-                    ).is_file()
-                )
-                self.assertTrue(
-                    (
-                        package_store / "preview" / "oxifmt" / "1.0.0" / "typst.toml"
-                    ).is_file()
-                )
-                self.assertTrue(
-                    (
-                        package_store
-                        / "preview"
-                        / "local-only"
-                        / "1.0.0"
-                        / "typst.toml"
-                    ).is_file()
-                )
-                self.assertTrue(
-                    (
-                        package_store
-                        / "preview"
-                        / "cache-only"
-                        / "1.0.0"
-                        / "typst.toml"
-                    ).is_file()
-                )
-                Path(kwargs["output"]).write_bytes(b"rendered")
-                calls.append(kwargs)
-
-            environment = {
-                "TYPST_PACKAGE_PATH": str(local_packages),
-                "TYPST_PACKAGE_CACHE_PATH": str(package_cache),
-                "TYPST_FONT_PATHS": os.pathsep.join(
-                    (str(root / "font one"), str(root / "font two"))
-                ),
-            }
-            with (
-                patch.dict(os.environ, environment),
-                patch.object(typst, "compile", side_effect=compile_typst),
-            ):
-                for suffix in ("pdf", "svg", "png"):
-                    output = root / "nested output" / f"diagram.{suffix}"
-                    self.assertEqual(graph.render(output), output)
-                    self.assertEqual(output.read_bytes(), b"rendered")
-
-            self.assertEqual([call["format"] for call in calls], ["pdf", "svg", "png"])
-            for call in calls:
-                self.assertEqual(
-                    Path(call["package_path"]), Path(call["package_cache_path"])
-                )
-                self.assertEqual(
-                    list(map(Path, call["font_paths"])),
-                    [root / "font one", root / "font two"],
-                )
-            with self.assertRaisesRegex(RuntimeError, "expected a .pdf, .svg, or .png"):
-                graph.render(root / "diagram.jpg")
-
-    def test_to_svg_accepts_one_page_and_rejects_multiple_pages(self):
-        with TemporaryDirectory(prefix="linnet typst pages ") as directory:
-            template = Path(directory) / "template.typ"
-            template.write_text("#let render(config) = [ok]\n", encoding="utf-8")
-            graph = lp.build(
-                lp.node("only"),
-                render_config=lp.RenderConfig(template=template),
-            )
-
-            with patch.object(
-                typst,
-                "compile",
-                return_value=[b"<svg>one page</svg>"],
-            ):
-                self.assertEqual(graph.to_svg(), "<svg>one page</svg>")
-            with (
-                patch.object(
-                    typst,
-                    "compile",
-                    return_value=[b"<svg>one</svg>", b"<svg>two</svg>"],
-                ),
-                self.assertRaisesRegex(RuntimeError, "produced 2 pages"),
-            ):
-                graph.to_svg()
-
-    def test_custom_source_root_preserves_parent_relative_imports(self):
-        with TemporaryDirectory(prefix="linnet source root ") as directory:
-            project = Path(directory) / "project"
-            templates = project / "templates"
-            templates.mkdir(parents=True)
-            (project / "shared.typ").write_text(
-                "#let body = [shared import]\n", encoding="utf-8"
-            )
-            template = templates / "template.typ"
-            template.write_text(
-                '#import "../shared.typ": body\n#let render(config) = body\n',
-                encoding="utf-8",
-            )
-            graph = lp.build(
-                lp.node("only"),
-                render_config=lp.RenderConfig(
-                    template=template,
-                    source_root=project,
-                ),
-            )
-
-            self.assertIn("<svg", graph.to_svg())
-
-    def test_source_collection_does_not_infer_a_generic_src_ancestor(self):
-        with TemporaryDirectory(prefix="linnet narrow source root ") as directory:
-            root = Path(directory)
-            (root / "outside.txt").write_text("do not stage", encoding="utf-8")
-            project = root / "src" / "project"
-            project.mkdir(parents=True)
-            template = project / "template.typ"
-            template.write_text("#let render(config) = [ok]\n", encoding="utf-8")
-            graph = lp.build(
-                lp.node("only"),
-                render_config=lp.RenderConfig(template=template),
-            )
-
-            def compile_typst(input, **kwargs):
-                render_root = Path(kwargs["root"])
-                self.assertFalse(any(path.endswith("outside.txt") for path in input))
-                self.assertEqual(list(render_root.rglob("outside.txt")), [])
-                self.assertEqual(
-                    [
-                        Path(path).name
-                        for path in input
-                        if path.endswith("template.typ")
-                    ],
-                    ["template.typ"],
-                )
-                return b"<svg>narrow</svg>"
-
-            with patch.object(typst, "compile", side_effect=compile_typst):
-                self.assertEqual(graph.to_svg(), "<svg>narrow</svg>")
-
-    def test_prepared_render_keeps_source_and_compilation_correlated(self):
-        with TemporaryDirectory(prefix="linnet prepared render ") as directory:
-            root = Path(directory)
-            template = root / "template.typ"
-            template_source = "#let render(config) = [ok]\n"
-            template.write_text(template_source, encoding="utf-8")
-            module_path = root / "prepared module.typ"
-            module_source = "#let title = [prepared module]\n"
-            module_path.write_text(module_source, encoding="utf-8")
-            module = lp.TypstModule.file(module_path)
-            selector_calls = []
-            graph = lp.build(
-                lp.node("only"),
-                render_config=lp.RenderConfig(
-                    template=template,
-                    title=module.content("title"),
-                    selectors=lp.DrawingSelectors(
-                        node=lambda node: (
-                            selector_calls.append(node.index)
-                            or lp.NodeDrawing(label="prepared node")
-                        )
-                    ),
-                ),
-            )
-
-            prepared = graph.prepare_render()
-            source = prepared.typst_source
-            self.assertEqual(selector_calls, [0])
-            self.assertIn("prepared node", source)
-            self.assertIn("_linnet_template.render(_linnet_config)", source)
-            template.unlink()
-            module_path.unlink()
-            projects = []
-
-            def compile_typst(input, **kwargs):
-                projects.append(dict(input))
-                self.assertEqual(input["main.typ"].decode(), source)
-                imported = [
-                    match.lstrip("/")
-                    for match in re.findall(r'^#import "([^"]+)"', source, re.MULTILINE)
-                ]
-                self.assertTrue(all(path in input for path in imported))
-                imported_sources = {input[path].decode() for path in imported}
-                self.assertIn(template_source, imported_sources)
-                self.assertIn(module_source, imported_sources)
-                if output := kwargs.get("output"):
-                    Path(output).write_bytes(b"rendered")
-                    return None
-                return b"<svg>prepared</svg>"
-
-            with patch.object(typst, "compile", side_effect=compile_typst):
-                self.assertEqual(prepared.to_svg(), "<svg>prepared</svg>")
-                output = root / "nested" / "prepared.svg"
-                self.assertEqual(prepared.render(output), output)
-            self.assertEqual(selector_calls, [0])
-            self.assertEqual(len(projects), 2)
-            self.assertEqual(projects[0], projects[1])
-            self.assertEqual(output.read_bytes(), b"rendered")
-
-    def test_render_transports_structural_names_without_python_data(self):
-        class Opaque:
-            def __str__(self):
-                raise AssertionError("renderer must not stringify Python data")
-
-            def __repr__(self):
-                raise AssertionError("renderer must not inspect Python data")
-
-        with TemporaryDirectory(prefix="linnet topology ") as directory:
-            root = Path(directory)
-            staged_spec = root / "staged topology.cbor"
-            template = root / "template.typ"
-            template.write_text("#let render(config) = [ok]\n", encoding="utf-8")
-
-            def compile_typst(input, **kwargs):
-                self.assertEqual(kwargs["format"], "svg")
-                staged_spec.write_bytes(
-                    (Path(kwargs["root"]) / "diagram.cbor").read_bytes()
-                )
-                return b"<svg>fake</svg>"
-
-            left = lp.node("left node", data=Opaque())
-            right = lp.node('right "node"', data=Opaque())
-            graph = lp.build(
-                left,
-                right,
-                lp.edge(
-                    lp.source(left, data=Opaque()),
-                    "propagator edge",
-                    lp.sink(right, data=Opaque()),
-                    data=Opaque(),
-                ),
-                name="render graph",
-                global_data=lp.GlobalData(
-                    "DOT_CODEC_STATE_MUST_NOT_STAGE",
-                    payload=b"DOT_CODEC_PAYLOAD_MUST_NOT_STAGE",
-                    statements={"codec-global": "DOT_CODEC_VALUE_MUST_NOT_STAGE"},
-                    edge_statements={"codec-edge": "DOT_CODEC_EDGE_MUST_NOT_STAGE"},
-                    node_statements={"codec-node": "DOT_CODEC_NODE_MUST_NOT_STAGE"},
-                ),
-                render_config=lp.RenderConfig(template=template),
-                node_store=lp.NodeStore.Forest,
-            )
-
-            self.assertEqual(graph.node_store, lp.NodeStore.Forest)
-            with patch.object(typst, "compile", side_effect=compile_typst):
-                self.assertEqual(graph.to_svg(), "<svg>fake</svg>")
-            topology = staged_spec.read_bytes()
-            self.assertIn(b"linnest-graph-spec", topology)
-            self.assertIn(b"left node", topology)
-            self.assertIn(b'right "node"', topology)
-            self.assertNotIn(b"__linnest-edge-name", topology)
-            self.assertIn(b"propagator edge", topology)
-            self.assertIn(b"render graph", topology)
-            self.assertNotIn(b"MUST_NOT_STAGE", topology)
-
-    def test_default_renderer_accepts_typed_placement(self):
-        left = lp.node("left", placement=lp.Placement.Start)
-        right = lp.node(
-            "right",
-            placement={"x": 2.0, "y": 0.0, "mode": lp.Placement.Pin},
-        )
-        graph = lp.build(
-            left,
-            right,
-            lp.edge(lp.source(left), "line", lp.sink(right)),
-        )
-        subgraph = [True] * graph.n_half_edges
-        graph.render_config = lp.RenderConfig(
-            layouts=lp.LayoutOptions(
-                algorithm=lp.LayoutAlgorithm.StableLayered,
-                roots=[0],
-                rank_same=[[0, 1]],
-                subgraph=subgraph,
-            ).then(
-                algorithm=lp.LayoutAlgorithm.Force,
-                nodes=lp.LayoutNodes.Fixed,
-                steps=2,
-                subgraph=subgraph,
-            ),
-            drawing=lp.DrawOptions(subgraph=subgraph),
-            selectors=lp.DrawingSelectors(
-                node=lambda node: lp.NodeDrawing(
-                    label=lp.MathSymbol("n", subscript=node.index)
-                ),
-                edge=lambda edge: lp.EdgeDrawing(
-                    label=lp.MathSymbol("e", subscript=edge.index)
-                ),
-            ),
-        )
-        with patch.dict(os.environ, {"PATH": ""}):
-            self.assertIn("<svg", graph.to_svg())
-
-    def test_default_renderer_attaches_structural_and_native_typst_values(self):
-        with TemporaryDirectory(prefix="linnet native attachment ") as directory:
-            module_path = Path(directory) / "native drawing.typ"
-            module_path.write_text(
-                "#let label = [$k_0$]\n"
-                "#let inspect(index) = index + 1\n"
-                "#let edge-style(edge) = {\n"
-                '  assert.eq(edge.edge.statements.at("spring-length"), "7.5")\n'
-                '  assert(float(edge.edge.statements.at("label-width")) > 0)\n'
-                "  assert.eq(edge.data.label, label)\n"
-                '  assert.eq(edge.data.at("kept-content"), label)\n'
-                "  assert.eq(type(edge.data.inspect), function)\n"
-                "  assert.eq((edge.data.inspect)(edge.eid), edge.eid + 1)\n"
-                "  assert.eq(edge.source-half-edge.data.token, label)\n"
-                '  (stroke: rgb("#123456") + 1pt)\n'
-                "}\n",
-                encoding="utf-8",
-            )
-            module = lp.TypstModule.file(module_path)
-            left = lp.node("left", placement={"x": 0, "y": 0})
-            right = lp.node("right", placement={"x": 4, "y": 0})
-            graph = lp.build(
-                left,
-                right,
-                lp.edge(
-                    lp.source(left, extensions={"token": module.content("label")}),
-                    "propagator",
-                    lp.sink(right),
-                    label=module.content("label"),
-                    style=module.function("edge-style"),
-                    extensions={
-                        "spring-length": 7.5,
-                        "kept-content": module.content("label"),
-                        "inspect": module.function("inspect"),
-                    },
-                ),
-                render_config=lp.RenderConfig(
-                    layouts=lp.LayoutOptions(steps=0, label_steps=0),
-                ),
-            )
-
-            svg = graph.to_svg()
-            self.assertIn("<svg", svg)
-            self.assertIn("#123456", svg)
-
-    def test_default_renderer_labels_indices_and_optional_half_edge_indices(self):
-        left = lp.node("descriptive left name")
-        right = lp.node("descriptive right name")
-        graph = lp.build(
-            left,
-            right,
-            lp.edge(lp.source(left), "descriptive edge name", lp.sink(right)),
-            render_config=lp.RenderConfig(
-                layouts=lp.LayoutOptions(
-                    algorithm=lp.LayoutAlgorithm.Force,
-                    seed=7,
-                    steps=40,
-                    label_steps=10,
-                ),
-            ),
-        )
-
-        automatic_ids = graph.to_svg()
-        without_indices = graph.to_svg(
-            config=lp.RenderConfig(
-                style=lp.GraphStyleOptions(node_label=None, edge_label=None),
-            )
-        )
-        automatic_ids_with_half_edges = graph.to_svg(
-            config=lp.RenderConfig(
-                drawing=lp.DrawOptions(show_half_edge_ids=True),
-            )
-        )
-        explicit_math_ids = graph.to_svg(
-            config=lp.RenderConfig(
-                drawing=lp.DrawOptions(show_half_edge_ids=True),
-                selectors=lp.DrawingSelectors(
-                    node=lambda node: lp.NodeDrawing(
-                        label=lp.MathSymbol("n", subscript=node.index)
-                    ),
-                    edge=lambda edge: lp.EdgeDrawing(
-                        label=lp.MathSymbol("e", subscript=edge.index)
-                    ),
-                    source=lambda half_edge: lp.HalfEdgeDrawing(
-                        label=lp.MathSymbol("h", subscript=half_edge.index)
-                    ),
-                    sink=lambda half_edge: lp.HalfEdgeDrawing(
-                        label=lp.MathSymbol("h", subscript=half_edge.index)
-                    ),
-                ),
-            )
-        )
-        self.assertIn("<svg", automatic_ids)
-        self.assertNotEqual(automatic_ids, without_indices)
-        self.assertNotEqual(automatic_ids, automatic_ids_with_half_edges)
-        self.assertEqual(automatic_ids_with_half_edges, explicit_math_ids)
-
-        labelled = lp.build(
-            left,
-            right,
-            lp.edge(
-                lp.source(left, label=lp.TextLabel("source endpoint")),
-                "descriptive edge name",
-                lp.sink(right),
-            ),
-            render_config=graph.render_config,
-        )
-        self.assertNotEqual(automatic_ids, labelled.to_svg())
-
-        loop = lp.node("loop")
-        self_loop = lp.build(
-            loop,
-            lp.edge(lp.source(loop), "loop", lp.sink(loop)),
-            render_config=graph.render_config,
-        )
-        self.assertIn(
-            "<svg",
-            self_loop.to_svg(
-                config=lp.RenderConfig(
-                    drawing=lp.DrawOptions(show_half_edge_ids=True),
-                )
-            ),
-        )
-
-    def test_notebook_display_is_generic_and_specialized_options_are_custom(self):
-        node_data = {
-            name: UserNodePayload(name)
-            for name in ("ingest", "validate", "transform", "publish", "archive")
-        }
-        nodes = {
-            name: lp.node(name, data=data, label=lp.TextLabel(name.title()))
-            for name, data in node_data.items()
-        }
-
-        def dependency(name, source_name, sink_name):
-            return lp.edge(
-                lp.source(
-                    nodes[source_name],
-                    data=UserHalfEdgePayload(f"{name}-source"),
-                ),
-                name,
-                lp.sink(
-                    nodes[sink_name],
-                    data=UserHalfEdgePayload(f"{name}-sink"),
-                ),
-                data=UserEdgePayload(name),
-                extensions={"category": "dependency"},
-            )
-
-        graph = lp.build(
-            *nodes.values(),
-            dependency("parse", "ingest", "validate"),
-            dependency("clean", "validate", "transform"),
-            dependency("retry", "transform", "validate"),
-            dependency("release", "transform", "publish"),
-            dependency("snapshot", "transform", "archive"),
-            dependency("audit", "archive", "publish"),
-            render_config=lp.RenderConfig(
-                layouts=lp.LayoutOptions(
-                    algorithm=lp.LayoutAlgorithm.Force,
-                    seed=19,
-                    steps=80,
-                    label_steps=20,
-                ),
-            ),
-        )
-
-        neutral = graph._repr_svg_()
-        self.assertEqual(neutral, graph.to_svg(config=lp.RenderConfig()))
-        self.assertIn("<svg", neutral)
-
-        with TemporaryDirectory(prefix="linnet custom options ") as directory:
-            root = Path(directory)
-            module_path = root / "workflow style.typ"
-            module_path.write_text(
-                '#let accent = rgb("#356a9a")\n'
-                "#let title = [Workflow graph]\n"
-                "#let decorate(body, prefix: [Graph]) = [#prefix: #body]\n",
-                encoding="utf-8",
-            )
-            template = root / "workflow template.typ"
-            template.write_text(
-                "#let render(config) = {\n"
-                '  let options = config.at("options")\n'
-                '  let diagram = options.at("diagram")\n'
-                '  let physics = options.at("physics")\n'
-                '  assert.eq(diagram.at("kind"), "workflow")\n'
-                '  assert.eq(config.elements.edges.at(0).at("category"), "dependency")\n'
-                '  let decorate = options.at("decorate")\n'
-                '  let state = if physics.at("momentum-arrows") { [enabled] } else { [disabled] }\n'
-                '  set text(fill: options.at("accent"))\n'
-                '  decorate([#(options.at("title")): physics #state])\n'
-                "}\n",
-                encoding="utf-8",
-            )
-            module = lp.TypstModule.file(module_path)
-            graph.render_config = lp.RenderConfig(
-                template=template,
-                template_options={
-                    "diagram": {"kind": "workflow"},
-                    "physics": {"momentum-arrows": False},
-                    "accent": module.value("accent"),
-                    "title": module.content("title"),
-                    "decorate": module.function("decorate").bind(prefix="Graph"),
-                },
-            )
-            disabled = graph._repr_svg_()
-            enabled = graph.to_svg(
-                config=lp.RenderConfig(
-                    template_options={"physics": {"momentum-arrows": True}}
-                )
-            )
-            self.assertIn("<svg", disabled)
-            self.assertIn("<svg", enabled)
-            self.assertNotEqual(disabled, enabled)
-
-    def test_real_typst_preserves_structural_names_and_half_edge_fields(self):
-        repository = Path(__file__).resolve().parents[3]
-        with TemporaryDirectory(prefix="linnet names ") as directory:
-            root = Path(directory)
-            package = root / "linnest"
-            shutil.copytree(repository / "crates/linnest/typst/src", package / "src")
-            shutil.copy2(
-                repository / "crates/linnest/typst/linnest.wasm",
-                package / "linnest.wasm",
-            )
-            graph_module = lp.TypstModule.file(package / "src/graph.typ")
-            template = root / "inspect names.typ"
-            template.write_text(
-                "#let render(config) = {\n"
-                "  let helpers = config.elements.nodes.at(0)\n"
-                '  let parsed = helpers.at("inspect-from-spec")(read(config.at("graph-spec-path"), encoding: none))\n'
-                "  let attach = half-edge => {\n"
-                "    let drawing = config.elements.hedges.at(half-edge.hedge)\n"
-                "    let patch = (data: drawing)\n"
-                '    for key in ("statement", "port-label", "compass") {\n'
-                "      if drawing.keys().contains(key) { patch.insert(key, drawing.at(key)) }\n"
-                "    }\n"
-                "    patch\n"
-                "  }\n"
-                '  parsed = helpers.at("inspect-map")(parsed, source: attach, sink: attach)\n'
-                '  let nodes = helpers.at("inspect-nodes")(parsed)\n'
-                '  let edges = config.elements.edges.at(0).at("inspect-edges")(parsed)\n'
-                "  let node-names = nodes.map(node => str(node.name))\n"
-                "  let edge-names = edges.map(edge => str(edge.name))\n"
-                '  assert(node-names == ("left node", "right \\"node\\""))\n'
-                '  assert(edge-names == ("propagator edge",))\n'
-                '  assert(edges.first().source.statement == "source-statement")\n'
-                '  assert(edges.first().source.at("port-label") == "source-port")\n'
-                '  assert(edges.first().source.compass == "e")\n'
-                '  assert(edges.first().sink.statement == "sink-statement")\n'
-                '  assert(edges.first().sink.at("port-label") == "sink-port")\n'
-                '  assert(edges.first().sink.compass == "w")\n'
-                '  assert(config.elements.nodes.at(nodes.at(0).node).token == "left-node")\n'
-                '  assert(config.elements.nodes.at(nodes.at(1).node).token == "right-node")\n'
-                '  assert(config.elements.edges.at(edges.first().edge).token == "edge")\n'
-                '  assert(config.elements.hedges.at(edges.first().source.hedge).token == "source")\n'
-                '  assert(config.elements.hedges.at(edges.first().sink.hedge).token == "sink")\n'
-                "  set page(width: auto, height: auto, margin: 2mm)\n"
-                "  [structural names preserved]\n"
-                "}\n",
-                encoding="utf-8",
-            )
-            left = lp.node(
-                "left node",
-                extensions={
-                    "inspect-from-spec": graph_module.function("from-spec"),
-                    "inspect-map": graph_module.function("map"),
-                    "inspect-nodes": graph_module.function("nodes"),
-                    "token": "left-node",
-                },
-            )
-            right = lp.node('right "node"', extensions={"token": "right-node"})
-            graph = lp.build(
-                left,
-                right,
-                lp.edge(
-                    lp.source(
-                        left,
-                        statement="source-statement",
-                        port_label="source-port",
-                        compass=lp.Compass.E,
-                        extensions={"token": "source"},
-                    ),
-                    "propagator edge",
-                    lp.sink(
-                        right,
-                        statement="sink-statement",
-                        port_label="sink-port",
-                        compass=lp.Compass.W,
-                        extensions={"token": "sink"},
-                    ),
-                    extensions={
-                        "inspect-edges": graph_module.function("edges"),
-                        "token": "edge",
-                    },
-                ),
-                render_config=lp.RenderConfig(template=template),
-            )
-
-            self.assertIn("<svg", graph.to_svg())
-
-    def test_real_typst_v1_template_module_paths_and_high_level_methods(self):
-        with TemporaryDirectory(prefix="linnet py ") as directory:
-            root = Path(directory) / "project with spaces"
-            root.mkdir()
-            module_path = root / "drawing styles.typ"
-            module_path.write_text(
-                "#let title = [trusted module content]\n"
-                "#let wrap(body, prefix: [prefix]) = [#prefix #body]\n"
-                "#let underscore(foo_bar: [missing]) = foo_bar\n"
-                '#let particle_map = (electron: "e-",)\n',
-                encoding="utf-8",
-            )
-            module = lp.TypstModule.file(module_path)
-            template = root / "custom template.typ"
-            template.write_text(
-                "#let render(config) = {\n"
-                '  assert(config.schema == "linnet-render-config")\n'
-                "  assert(config.version == 1)\n"
-                "  set page(width: auto, height: auto, margin: 2mm)\n"
-                '  config.elements.nodes.at(0).at("underscore-call")\n'
-                "  config.elements.nodes.at(0).label\n"
-                "}\n",
-                encoding="utf-8",
-            )
-            title = module.function("wrap").bind(prefix=lp.TextLabel("typed"))
-            first = lp.node(
-                "first",
-                label=title.call(module.content("title")),
-                extensions={
-                    "particle-map": module.value("particle_map"),
-                    "underscore-call": module.function("underscore").call(
-                        foo_bar=lp.TextLabel("underscore")
-                    ),
-                },
-            )
-            graph = lp.build(
-                first,
-                render_config=lp.RenderConfig(template=template),
-            )
-
-            output = root / "rendered diagram.svg"
-            self.assertEqual(graph.render(output), output)
-            self.assertIn("<svg", output.read_text(encoding="utf-8"))
-            self.assertIn("<svg", graph.to_svg())
-            self.assertIn("<svg", graph._repr_svg_())
-
-    def test_large_config_is_staged_for_in_process_compilation(self):
-        with TemporaryDirectory(prefix="linnet transport ") as directory:
-            root = Path(directory)
-            entrypoint = root / "entrypoint.typ"
-            template = root / "template.typ"
-            template.write_text("#let render(config) = [ok]\n", encoding="utf-8")
-            module_path = root / "drawing styles.typ"
-            module_path.write_text(
-                '#let particle_map = (electron: "e-",)\n',
-                encoding="utf-8",
-            )
-            module = lp.TypstModule.file(module_path)
-            graph, _, _, _ = sample_graph(
-                render_config=lp.RenderConfig(
-                    template=template,
-                    title=lp.TextLabel('")\n#let injected = true\n' + "x" * 100_000),
-                    selectors=lp.DrawingSelectors(
-                        node=lambda node: lp.NodeDrawing(
-                            extensions={"selected-name": lp.TextLabel(node.name)}
-                        )
-                    ),
-                )
-            )
-            graph.node("left").drawing.extensions = {
-                "named-call": module.function("named").call(
-                    **{"foo_bar": 1, "foo-bar": 2}
-                ),
-                "particle-map": module.value("particle_map"),
-            }
-            graph.node("right").drawing.extensions = {
-                "particle-map": module.value("particle_map")
-            }
-
-            def compile_typst(input, **kwargs):
-                self.assertEqual(kwargs["format"], "svg")
-                entrypoint.write_bytes(input["main.typ"])
-                return b"<svg>fake</svg>"
-
-            with patch.object(
-                typst, "compile", side_effect=compile_typst
-            ) as compile_mock:
-                self.assertEqual(graph.to_svg(), "<svg>fake</svg>")
-            compile_mock.assert_called_once()
-            self.assertGreater(entrypoint.stat().st_size, 100_000)
-            source = entrypoint.read_text(encoding="utf-8")
-            self.assertEqual(source.count("drawing styles.typ"), 1)
-            self.assertIn("foo-bar: 2", source)
-            self.assertIn("foo_bar: 1", source)
-            self.assertIn("selected-name", source)
-            self.assertNotIn("\n#let injected = true", source)
-            self.assertIn("\\n#let injected = true\\n", source)
+    def test_subgraph_rendering_rejects_stale_selection_before_measurement(self):
+        graph, _, _, _ = sample_graph()
+        selected = graph.full_subgraph()
+        graph.add_node(lp.node("new"))
+        for render in (
+            selected.render,
+            selected.to_svg,
+            selected._repr_mimebundle_,
+            selected._mime_,
+        ):
+            with self.assertRaisesRegex(ReferenceError, "stale"):
+                render()
 
 
 if __name__ == "__main__":

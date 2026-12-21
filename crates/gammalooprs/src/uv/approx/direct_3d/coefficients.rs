@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 #[cfg(test)]
 use color_eyre::eyre::{Result, ensure};
+use idenso::tensor::SymbolicTensor;
 use spenso::network::parsing::{AtomStructureExt, StrictTensorFilter};
+use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, Symbol},
     domains::rational::Rational,
@@ -19,7 +21,9 @@ use symbolica::{
 use three_dimensional_reps::ThermalDistributionCall;
 
 use crate::{
-    cff::expression::OrientationID, integrands::process::param_builder::FnMapEntry, utils::GS,
+    cff::expression::OrientationID,
+    integrands::process::param_builder::{FnMapEntry, NumeratorDefinition},
+    utils::GS,
     uv::Integrands,
 };
 
@@ -30,7 +34,7 @@ pub(super) struct ScalarCoefficients {
     definitions: Vec<Arc<FnMapEntry>>,
     /// Bodies of extracted homogeneous factors, keyed by body, with their tags.
     factors: BTreeMap<Atom, Atom>,
-    factor_definitions: Vec<Arc<FnMapEntry>>,
+    factor_definitions: Vec<Arc<NumeratorDefinition>>,
 }
 
 /// Head of the tag that names one extracted homogeneous factor.
@@ -159,7 +163,7 @@ impl ScalarCoefficients {
                 let (scalar, other): (Vec<_>, Vec<_>) = product.iter().partition(|factor| {
                     self.scalar(*factor) && !Self::contains_static_propagator(*factor)
                 });
-                let scalar = Atom::mul_many(scalar);
+                let scalar = Atom::product(scalar);
                 let retained = self.call(scalar.clone());
                 if retained != scalar || self.scalar(view) {
                     let other = other
@@ -171,7 +175,7 @@ impl ScalarCoefficients {
                             _ => factor.to_owned(),
                         })
                         .collect::<Vec<_>>();
-                    **out = retained * Atom::mul_many(other);
+                    **out = retained * Atom::product(other);
                 }
             } else if self.scalar(view) {
                 if !Self::contains_static_propagator(view) {
@@ -373,9 +377,9 @@ impl ScalarCoefficients {
         }
         for (degree, group) in groups {
             let (group, degree) = if is_sum {
-                (Atom::add_many(group), degree)
+                (Atom::sum(group), degree)
             } else {
-                (Atom::mul_many(group), product_degree.clone())
+                (Atom::product(group), product_degree.clone())
             };
             let factor = self.factor(&group, &degree);
             changed |= factor != group;
@@ -387,9 +391,9 @@ impl ScalarCoefficients {
         (
             None,
             Some(if is_sum {
-                Atom::add_many(kept)
+                Atom::sum(kept)
             } else {
-                Atom::mul_many(kept)
+                Atom::product(kept)
             }),
         )
     }
@@ -413,9 +417,15 @@ impl ScalarCoefficients {
         } else {
             let tag = factor_symbol()
                 .call_args([self.scope.clone(), Atom::num(self.factor_definitions.len())]);
-            self.factor_definitions.push(Arc::new(FnMapEntry {
-                lhs: symbol!("gammalooprs::uv::numerator_family").call_args([tag.clone()]),
-                rhs: body.clone(),
+            // A certified degree excludes tensors, so the body has no ports.
+            let rhs = SymbolicTensor::from_produced_indexed_parts(
+                body.clone(),
+                IndexedStructure::identity(OrderedStructure::scalar_structure()),
+            )
+            .expect("a homogeneous factor body is a scalar without tensor ports");
+            self.factor_definitions.push(Arc::new(NumeratorDefinition {
+                lhs: Integrands::family_symbol().call_args([tag.clone()]),
+                rhs,
                 args: vec![],
                 tags: vec![tag.clone()],
                 inlining: InliningPolicy::Always,
@@ -436,12 +446,12 @@ impl ScalarCoefficients {
             if let AtomView::Fun(call) = view
                 && call.get_symbol() == factor_symbol()
             {
-                **out = symbol!("gammalooprs::uv::numerator_family").call_args([view]);
+                **out = Integrands::family_symbol().call_args([view]);
             }
         })
     }
 
-    pub(super) fn factor_definitions(&self) -> &[Arc<FnMapEntry>] {
+    pub(super) fn factor_definitions(&self) -> &[Arc<NumeratorDefinition>] {
         &self.factor_definitions
     }
 
@@ -480,7 +490,7 @@ mod tests {
         let mass = parse_lit!(mass);
         let energy = function!(GS.on_shell_energy, 7, q.pow(2) + mass.pow(2));
         let surface = GS.wrap_esurface(&(&energy + parse_lit!(shift)));
-        Atom::add_many((1..=12).map(|power| energy.pow(-power) * surface.pow(-power - 1)))
+        Atom::sum((1..=12).map(|power| energy.pow(-power) * surface.pow(-power - 1)))
     }
 
     #[test]
@@ -592,7 +602,7 @@ mod tests {
     /// A frozen soft energy after an enclosing rescaling: its invariant is
     /// homogeneous of degree zero, as a sum over explicit components.
     fn frozen_energy(t: &Atom, loop_edge: i64) -> Atom {
-        let invariant = Atom::add_many((1..=3).map(|index| component(loop_edge, index, t).pow(2)))
+        let invariant = Atom::sum((1..=3).map(|index| component(loop_edge, index, t).pow(2)))
             + parse_lit!(frozen_mass).pow(2) / t.pow(2);
         function!(
             GS.on_shell_energy,
@@ -692,8 +702,8 @@ mod tests {
         let t = Atom::var(t_symbol);
         let frozen = frozen_energy(&t, 0);
         // A frozen-like product of degree -1: the soft jet of a hard line.
-        let dot = Atom::add_many((1..=3).map(|i| component(0, i, &t) * component(2, i, &t)));
-        let square = Atom::add_many((1..=3).map(|i| component(2, i, &t).pow(2)));
+        let dot = Atom::sum((1..=3).map(|i| component(0, i, &t) * component(2, i, &t)));
+        let square = Atom::sum((1..=3).map(|i| component(2, i, &t).pow(2)));
         let frozen_product = t.pow(3) * dot.pow(2) / frozen.pow(3) + &t * &square / &frozen;
         // The cograph energy carries the MUV rearrangement; the eikonal
         // denominator mixes it with a frozen, homogeneous shift.

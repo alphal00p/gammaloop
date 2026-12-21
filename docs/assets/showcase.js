@@ -453,16 +453,14 @@
       paths.forEach((path, i) => drawPath(path, a + 0.25 + i * 0.14, 1.1, ease.inOut));
 
       const word = el('div', { class: 'wordmark' }, 'GammaLoop');
-      const tag = el('div', { class: 'tagline' }, 'Local cancellation. Global precision.');
       const sub = el(
         'div',
         { class: 'sub' },
         'Differential collider cross-sections with Local Unitarity · CLI · Rust · Python',
       );
-      sc.append(word, tag, sub);
+      sc.append(word, sub);
       fadeIn(word, a + 2.6, 0.9, 30);
-      fadeIn(tag, a + 3.7, 0.9, 20);
-      fadeIn(sub, a + 4.7, 0.8, 14);
+      fadeIn(sub, a + 3.8, 0.8, 14);
     }
 
     // -- Local Unitarity ----------------------------------------------------
@@ -1297,6 +1295,8 @@ println!("{}", evaluate_sample(&mut loaded.state, &request)?);`;
     const clampT = (t) => clamp(t, 0, duration);
     let current = 0;
     const fmtTime = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+    const roundedDuration = Math.round(duration);
+    const durationLabel = `${Math.floor(roundedDuration / 60)}:${String(roundedDuration % 60).padStart(2, '0')}`;
 
     function fit() {
       const width = render ? W : frame.clientWidth || W;
@@ -1327,7 +1327,7 @@ println!("{}", evaluate_sample(&mut loaded.state, &request)?);`;
       'button',
       { class: 'gl-showcase-cover', type: 'button', 'aria-label': 'Play the GammaLoop tour' },
       el('span', { class: 'gl-showcase-cover-button', 'aria-hidden': 'true' }, '▶'),
-      el('span', { class: 'gl-showcase-cover-label' }, `Play the tour · ${fmtTime(duration)}${music.available ? ' · with sound' : ''}`),
+      el('span', { class: 'gl-showcase-cover-label' }, `Play the tour · ${durationLabel}${music.available ? ' · with sound' : ''}`),
     );
     frame.append(cover);
     const playBtn = el('button', { type: 'button', class: 'gl-showcase-play', 'aria-label': 'Play' }, 'Play');
@@ -1341,7 +1341,7 @@ println!("{}", evaluate_sample(&mut loaded.state, &request)?);`;
 
     updatePlayer = () => {
       range.value = String(Math.round(current * 1000));
-      timeEl.textContent = `${fmtTime(current)} / ${fmtTime(duration)}`;
+      timeEl.textContent = started ? `${fmtTime(current)} / ${fmtTime(duration)}` : `0:00 / ${durationLabel}`;
       const sc = scenes.find((s) => current >= s.start && current < s.end);
       sceneEl.textContent = sc ? sc.name : '';
     };
@@ -1380,6 +1380,8 @@ println!("{}", evaluate_sample(&mut loaded.state, &request)?);`;
       requestAnimationFrame(tick);
     }
     function scrub(t) {
+      started = true;
+      cover.hidden = true;
       seek(t);
       origin = performance.now() - current * 1000;
       if (playing && music.active) music.start(current);
@@ -1398,11 +1400,19 @@ println!("{}", evaluate_sample(&mut loaded.state, &request)?);`;
       seek(0);
       play();
     });
+    frame.addEventListener('click', (e) => {
+      if (e.target.closest?.('button, a, input, select, textarea')) return;
+      if (!started) { seek(0); play(); }
+      else if (playing) pause();
+      else play();
+    });
     playBtn.addEventListener('click', () => (playing ? pause() : play()));
     soundBtn.addEventListener('click', toggleSound);
     range.addEventListener('input', () => scrub(Number(range.value) / 1000));
     wrapper.addEventListener('keydown', (e) => {
       if (e.target === range && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+      // Native controls keep their own Space (activate) and Home behaviour.
+      if ((e.key === ' ' || e.key === 'Home') && e.target.closest?.('button, a, input, select, textarea')) return;
       if (e.key === ' ') {
         e.preventDefault();
         playing ? pause() : play();

@@ -24,6 +24,10 @@ pub(crate) enum Local3DConceptualBranch {
     S,
     #[serde(rename = "US")]
     US,
+    #[serde(rename = "O")]
+    O,
+    #[serde(rename = "UO")]
+    UO,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -42,6 +46,8 @@ pub(crate) enum Local3DMaterialization {
     /// on it with the branch scope, so U(X) and US(X) are separate terms.
     /// A zero-mode union host materializes its frozen S(X) alone.
     FactorizedSoft,
+    /// The exact linear identity T_OS(X) = O(X) + U(X-O(X)).
+    FactorizedOnShell,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -167,6 +173,15 @@ impl Local3DLoopRescaling {
             {
                 soft_and_hard()
             }
+            // The exact linear identity T_OS(X) = O(X) + U(X - O(X)).
+            None if current.renormalization_scheme() == ApproximationType::OS => (
+                vec![
+                    signed(Local3DConceptualBranch::U, 1),
+                    signed(Local3DConceptualBranch::O, 1),
+                    signed(Local3DConceptualBranch::UO, -1),
+                ],
+                Local3DMaterialization::FactorizedOnShell,
+            ),
             None => (
                 vec![signed(Local3DConceptualBranch::U, 1)],
                 Local3DMaterialization::DirectU,

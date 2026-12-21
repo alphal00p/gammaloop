@@ -1,44 +1,38 @@
 use crate::integrands::process::EvaluationTarget;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    io::Cursor,
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use crate::model::ModelGammaLoopExt;
+use feynkit_generator::GenerationType;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Cursor;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{
-    GammaLoopContextContainer,
-    feyngen::GenerationType,
-    graph::{
-        Graph, autogen::Autogen, feynman_graph::FeynmanGraph, parse::from_dot::IntoGraph,
-        threshold_counterterms::ThresholdCountertermSpec,
-    },
-    initialisation::test_initialise,
-    integrands::process::{
-        ProcessIntegrand, ProcessIntegrandImpl, cross_section::CrossSectionIntegrand,
-        evaluate_profile_momentum_point_precise,
-    },
-    model::Model,
-    momentum::ThreeMomentum,
-    observables::ThresholdCountertermComponentOccurrence,
-    processes::{
-        CrossSection, DotExportSettings, ProcessDefinition,
-        threshold_counterterms::{ThresholdCountertermComponentKind, ThresholdCountertermSide},
-    },
-    settings::{
-        GlobalSettings, RuntimeSettings,
-        global::{GenerationSettings, OrientationPattern},
-    },
-    utils::{
-        ArbPrec, F,
-        fitting::{constant_dropped_fit_points, log_log_slope_constant_dropped},
-        load_generic_model,
-    },
+use crate::GammaLoopContextContainer;
+use crate::graph::Graph;
+use crate::graph::autogen::Autogen;
+use crate::graph::feynman_graph::FeynmanGraph;
+use crate::graph::threshold_counterterms::ThresholdCountertermSpec;
+use crate::initialisation::test_initialise;
+use crate::integrands::process::cross_section::CrossSectionIntegrand;
+use crate::integrands::process::{
+    ProcessIntegrand, ProcessIntegrandImpl, evaluate_profile_momentum_point_precise,
 };
+use crate::model::Model;
+use crate::momentum::ThreeMomentum;
+use crate::observables::ThresholdCountertermComponentOccurrence;
+use crate::processes::threshold_counterterms::{
+    ThresholdCountertermComponentKind, ThresholdCountertermSide,
+};
+use crate::processes::{CrossSection, DotExportSettings, ProcessDefinition};
+use crate::settings::global::{GenerationSettings, OrientationPattern};
+use crate::settings::{GlobalSettings, RuntimeSettings};
+use crate::utils::fitting::{constant_dropped_fit_points, log_log_slope_constant_dropped};
+use crate::utils::{ArbPrec, F, load_generic_model};
 use linnet::half_edge::involution::{EdgeIndex, Orientation};
 use spenso::algebra::complex::Complex;
-use symbolica::{numerical_integration::Sample, state::State};
+use symbolica::numerical_integration::Sample;
+use symbolica::state::State;
 
 const GL297_DOT: &str =
     include_str!("../../../../../tests/resources/graphs/ir_safe_thresholds/GL297.dot");
@@ -387,14 +381,19 @@ fn preprocess_fixture_with_settings(
 ) -> CrossSection {
     test_initialise().unwrap();
     let model = load_generic_model("sm");
-    let mut graph: Graph = dot.into_graph(&model).unwrap();
+    let mut graph: Graph = crate::graph::Graph::from_dot(dot, &model)
+        .map(|mut graphs| {
+            assert_eq!(graphs.len(), 1);
+            graphs.remove(0)
+        })
+        .unwrap();
     graph.threshold_counterterms =
         Autogen::explicit(toml::from_str::<ThresholdCountertermSpec>(directives).unwrap());
     let process_definition =
         ProcessDefinition::from_graph_list(&[graph.clone()], GenerationType::CrossSection, &model)
             .unwrap();
     let mut cross_section =
-        CrossSection::from_graph_list("NNLO_fixture".to_string(), vec![graph], &model).unwrap();
+        CrossSection::from_graph_list("NNLO_fixture".to_string(), vec![graph]).unwrap();
     let runtime = runtime_settings();
     let pool = fixture_pool();
     cross_section
@@ -416,16 +415,8 @@ fn build_fixture_integrand_with_settings(
 ) -> (CrossSection, Model) {
     let mut cross_section = preprocess_fixture_with_settings(dot, directives, settings);
     let model = load_generic_model("sm");
-    let definition = ProcessDefinition::from_graph_list(
-        &cross_section
-            .supergraphs
-            .iter()
-            .map(|graph| graph.graph.clone())
-            .collect::<Vec<_>>(),
-        GenerationType::CrossSection,
-        &model,
-    )
-    .unwrap();
+    let definition =
+        ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model).unwrap();
     let runtime = runtime_settings();
     let global = GlobalSettings {
         generation: settings.clone(),
@@ -914,9 +905,15 @@ fn gl297_selected_orientation_resolves_forced_one_loop_subspaces_with_full_uv() 
 fn explicit_parent_validation_excludes_initial_state_cycles() {
     test_initialise().unwrap();
     let model = load_generic_model("sm");
-    let graph: Graph = include_str!("../../../../../tests/resources/graphs/GL297.dot")
-        .into_graph(&model)
-        .unwrap();
+    let graph: Graph = crate::graph::Graph::from_dot(
+        include_str!("../../../../../tests/resources/graphs/GL297.dot"),
+        &model,
+    )
+    .map(|mut graphs| {
+        assert_eq!(graphs.len(), 1);
+        graphs.remove(0)
+    })
+    .unwrap();
     assert_eq!(graph.loop_momentum_basis.loop_edges.len(), 4);
     assert_eq!(graph.external_momentum_edge_order().len(), 2);
     assert_eq!(graph.threshold_counterterms.cuts.len(), 2);
@@ -934,19 +931,17 @@ fn explicit_parent_validation_excludes_initial_state_cycles() {
 }
 
 #[test]
-fn cross_section_dot_export_materializes_defaults_and_reimports_as_legacy() {
+fn cross_section_dot_export_materializes_defaults_and_reimports_canonical_cuts() {
     std::thread::Builder::new()
         .name("cross-section-threshold-dot-export".to_string())
         .stack_size(64 * 1024 * 1024)
         .spawn(|| {
             test_initialise().unwrap();
             let model = load_generic_model("sm");
-            let graph: Graph = GL297_DOT.into_graph(&model).unwrap();
+            let graph: Graph = crate::graph::Graph::from_dot(GL297_DOT, &model).map(|mut graphs| { assert_eq!(graphs.len(),1); graphs.remove(0) }).unwrap();
             let mut cross_section = CrossSection::from_graph_list(
                 "NNLO_fixture".to_string(),
-                vec![graph.clone()],
-                &model,
-            )
+                vec![graph.clone()])
             .unwrap();
             let wrapper = &cross_section.supergraphs[0];
             assert!(wrapper.graph.threshold_counterterms.autogenerated);
@@ -967,8 +962,10 @@ fn cross_section_dot_export_materializes_defaults_and_reimports_as_legacy() {
                 )
                 .unwrap();
             let normalized_before_graph: Graph =
-                normalized_before.as_str().into_graph(&model).unwrap();
-            assert!(!normalized_before_graph.threshold_counterterms.autogenerated);
+                Graph::from_dot(&normalized_before, &model).unwrap().remove(0);
+            // Before preprocessing the directives are the generated default, which import
+            // recognizes; the materialized directives below stay explicit.
+            assert!(normalized_before_graph.threshold_counterterms.autogenerated);
             assert!(
                 normalized_before_graph
                     .threshold_counterterms
@@ -1027,7 +1024,7 @@ fn cross_section_dot_export_materializes_defaults_and_reimports_as_legacy() {
                     },
                 )
                 .unwrap();
-            let normalized_graph: Graph = normalized_after.as_str().into_graph(&model).unwrap();
+            let normalized_graph: Graph = Graph::from_dot(&normalized_after, &model).unwrap().remove(0);
             assert_eq!(*normalized_graph.threshold_counterterms, expected);
             assert!(wrapper.graph.threshold_counterterms.autogenerated);
             assert!(wrapper.graph.threshold_counterterms.cuts.is_empty());
@@ -1040,9 +1037,7 @@ fn cross_section_dot_export_materializes_defaults_and_reimports_as_legacy() {
             .unwrap();
             let mut round_tripped = CrossSection::from_graph_list(
                 "NNLO_fixture".to_string(),
-                vec![normalized_graph],
-                &model,
-            )
+                vec![normalized_graph])
             .unwrap();
             round_tripped
                 .preprocess(
@@ -1154,8 +1149,7 @@ fn gl297_full_cut_forced_one_loop_subspaces_restore_soft_scaling() {
                 .value
                 .as_ref()
                 .unwrap()
-                .re
-                .0;
+                .re;
             for (direction, fits) in gl297_correlated_approach_fits(top_mass) {
                 for (slope, r_squared) in fits {
                     assert!(
@@ -1633,15 +1627,7 @@ fn gl638_cartesian_structure_and_full_cut_runtime_roundtrip() {
             cross_section
                 .build_integrand(
                     &model,
-                    &ProcessDefinition::from_graph_list(
-                        &cross_section
-                            .supergraphs
-                            .iter()
-                            .map(|graph| graph.graph.clone())
-                            .collect::<Vec<_>>(),
-                        GenerationType::CrossSection,
-                        &model,
-                    )
+                    &ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model)
                     .unwrap(),
                     &global,
                     (&runtime).into(),
@@ -1716,7 +1702,7 @@ fn gl638_cartesian_structure_and_full_cut_runtime_roundtrip() {
                 ]),
             );
             integrand.warm_up(&model).unwrap();
-            let top_mass = model.get_parameter("MT").value.as_ref().unwrap().re.0;
+            let top_mass = model.get_parameter("MT").value.as_ref().unwrap().re;
             let ProcessIntegrand::CrossSection(cross_section_integrand) = &mut *integrand else {
                 unreachable!("GL638 is a cross-section fixture")
             };
@@ -1879,7 +1865,7 @@ fn gl638_cartesian_structure_and_full_cut_runtime_roundtrip() {
             State::export(&mut state_bytes).unwrap();
             let state_map = State::import(&mut Cursor::new(state_bytes), None).unwrap();
             let context = GammaLoopContextContainer {
-                model: &model,
+                model: &Arc::new(model.clone()),
                 state_map: &state_map,
             };
             let mut loaded =

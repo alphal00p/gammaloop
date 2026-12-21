@@ -2,10 +2,15 @@
 //! Never resolve retained graph numerators into the complete forest expression.
 
 use super::*;
+use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use crate::{
     graph::FeynmanGraph,
     uv::{Integrands, approx::direct_3d::physical_full_h_fixture},
 };
+use idenso::representations::{ColorAdjoint, ColorFundamental, ColorSextet};
+use idenso::tensor::SymbolicTensor;
+use idenso::{CookMode, CookSettings};
+use spenso::shadowing::TensorCollectFilter;
 
 #[derive(Clone, Debug)]
 pub(super) struct OverlapStep {
@@ -77,7 +82,13 @@ impl PhysicalOverlapInput {
             &generation.orientation_pattern,
             true,
         );
-        let mut forests = Wood::new(CutStructure::empty(&graph), &graph, &generation)?.unfold();
+        let mut forests = Wood::new(
+            CutStructure::empty(&graph),
+            &graph,
+            &graph.model,
+            &generation,
+        )?
+        .unfold();
         let [(compatible, cutset)] = forests.cuts.as_slice() else {
             return Err(eyre!("the overlap fixture must have one empty cut"));
         };
@@ -162,14 +173,18 @@ impl PhysicalOverlapInput {
             file.generation_settings = ?generation,
             "Generate the complete FullH signed forest; retain all numerator definitions"
         );
-        forests.compute(
-            &mut graph,
+        let model = graph.model.clone();
+        let mut context = Local4dProjectionContext::default();
+        forests.prepare_four_d(
+            &graph,
+            &model,
             crate::utils::vakint()?,
-            orientation,
             &generation.uv,
-            true,
-            &mut crate::uv::approx::projected_4d::Local4dProjectionContext::default(),
+            orientation.vacuum_subtraction,
+            &mut context,
         )?;
+        forests.compute(&mut graph, orientation, &generation.uv, &mut context)?;
+        drop(context);
         let mut nodes = Vec::with_capacity(inventory.len());
         for (node, steps, forest_sign) in inventory {
             let operation = &forests.graph[node];
@@ -179,10 +194,27 @@ impl PhysicalOverlapInput {
                 .cut(operation, &cutset)?;
             // Match production's per-node color collection before the forest sum.
             // FinalIntegrands::iter/export would resolve every numerator; do not use them.
+            let color = TensorCollectFilter::Reps([
+                ColorAdjoint {}.into(),
+                ColorFundamental {}.into(),
+                ColorSextet {}.into(),
+            ]);
             let integrands = computed
                 .final_integrands
-                .map_expressions(|atom| Ok(atom.collect_color()))?
-                .into_integrands();
+                .clone()
+                .into_integrands()
+                .fallible_map(|atom| {
+                    let cooking = CookSettings::indices()
+                        .with_mode(CookMode::ReversibleEncoding)
+                        .with_representation_payloads(true, true);
+                    // Raw scalar roots have no retained tensor carrier. Shared
+                    // numerator bodies below already have one and never re-enter admission.
+                    let collected =
+                        SymbolicTensor::infer_indexed(cooking.try_cook(atom.as_view())?)?
+                            .collect(color)?;
+                    Ok(cooking.uncook(collected.expression().as_view()))
+                })?
+                .map_numerators(|tensor| Ok(tensor.collect(color)?))?;
             assert_eq!(integrands.iter().count(), 1);
             assert!(
                 integrands
@@ -274,7 +306,9 @@ impl PhysicalOverlapInput {
                 .replace(function!(GS.den, W_.a_, W_.b_, W_.c_, W_.d_))
                 .with(W_.d_))
         };
-        integrands.fallible_map(finish)?.map_numerators(finish)
+        integrands.fallible_map(finish)?.map_numerators(|tensor| {
+            Ok(tensor.with_produced_expression(finish(tensor.expression())?)?)
+        })
     }
 }
 

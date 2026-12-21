@@ -1,29 +1,41 @@
-use std::{env, path::PathBuf};
+use std::env;
+use std::path::PathBuf;
 
 use itertools::Itertools;
-use linnet::half_edge::{
-    HedgeGraph, NoData,
-    builder::HedgeGraphBuilder,
-    involution::{EdgeIndex, Orientation},
-};
+use linnet::half_edge::builder::HedgeGraphBuilder;
+use linnet::half_edge::involution::{EdgeIndex, Orientation};
+use linnet::half_edge::{HedgeGraph, NoData};
 use momtrop::assert_approx_eq;
-use spenso::{algebra::complex::Complex, structure::abstract_index::AIND_SYMBOLS};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView},
-    parse_lit,
-};
+use spenso::algebra::complex::Complex;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
+use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::parse_lit;
 
-use crate::{
-    momentum::ThreeMomentum,
-    settings::runtime::{ParameterizationMapping, ParameterizationMode, ParameterizationSettings},
-    utils::{F, GS, determinant, global_inv_parameterize, global_parameterize},
+use crate::momentum::ThreeMomentum;
+use crate::settings::runtime::{
+    ParameterizationMapping, ParameterizationMode, ParameterizationSettings,
 };
+use crate::utils::{F, GS, determinant, global_inv_parameterize, global_parameterize};
+
+/// Locate fixtures in the runtime workspace when tests are relocated from a build archive.
+pub(crate) fn workspace_root() -> PathBuf {
+    env::var_os("GAMMALOOP_WORKSPACE_ROOT")
+        .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            // This module is compiled only into gammalooprs's own test binary.
+            env::var_os("CARGO_MANIFEST_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+                .join("../..")
+        })
+}
 
 pub fn output_dir() -> PathBuf {
     if let Ok(pytest_output_path) = env::var("PYTEST_OUTPUT_PATH_FOR_RUST") {
         pytest_output_path.into()
     } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/test_resources")
+        workspace_root().join("crates/gammalooprs/src/test_resources")
     }
 }
 
@@ -35,6 +47,87 @@ pub(crate) fn dummy_hedge_graph(n_edges: usize) -> HedgeGraph<NoData, NoData, No
         builder.add_edge(left, right, NoData {}, Orientation::Default);
     }
     builder.build()
+}
+
+pub(crate) trait ModelFixtureExt {
+    /// Override an evaluated fixture's values while retaining its other values.
+    /// Runtime domain tests intentionally supply independent conjugate values,
+    /// complex masses and nonfinite inputs through the validated model-card API.
+    fn set_fixture_values<'a>(
+        &mut self,
+        values: impl IntoIterator<Item = (&'a str, Complex<F<f64>>)>,
+    ) -> eyre::Result<()>;
+}
+
+impl ModelFixtureExt for crate::model::Model {
+    fn set_fixture_values<'a>(
+        &mut self,
+        values: impl IntoIterator<Item = (&'a str, Complex<F<f64>>)>,
+    ) -> eyre::Result<()> {
+        let mut card: feynkit_model::ParameterCard = self
+            .parameters()
+            .iter()
+            .filter_map(|p| p.value.map(|value| (p.name.clone(), value)))
+            .collect();
+        for (name, value) in values {
+            card.insert(
+                name.to_owned(),
+                feynkit_model::ComplexValue::new(value.re.0, value.im.0),
+            );
+        }
+        let couplings = self
+            .couplings()
+            .iter()
+            .filter_map(|c| c.value.map(|value| (c.name.clone(), value)))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        self.apply_parameter_card_with(&card, &mut |_| {
+            Ok::<_, std::convert::Infallible>(feynkit_model::EvaluatedValues {
+                internal_parameters: Default::default(),
+                couplings: couplings.clone(),
+            })
+        })?;
+        Ok(())
+    }
+}
+
+impl crate::graph::Graph {
+    /// Construct denominator-only fixtures without asking a physical model to
+    /// supply interactions. Every vertex and edge fragment and the projector stay
+    /// one: no model rule fills an omitted factor, and explicit ones must be one,
+    /// so vertices whose particles match no interaction carry `num=1`.
+    pub(crate) fn unit_numerator_fixtures(
+        input: &str,
+        model: &crate::model::Model,
+    ) -> eyre::Result<Vec<Self>> {
+        use feynkit_graph::ExplicitFactors;
+        let unit = |tensor: &idenso::tensor::SymbolicTensor<
+            spenso::structure::partial::PartialStructure,
+        >| tensor.is_scalar() && tensor.expression().is_one();
+        Self::parse_dot_diagrams(input, &std::sync::Arc::new(model.clone()))?
+            .into_iter()
+            .map(|mut dot| {
+                let diagram = &dot.diagram;
+                eyre::ensure!(
+                    unit(diagram.numerator_prefactor())
+                        && unit(diagram.projector())
+                        && diagram
+                            .vertices()
+                            .all(|(_, vertex)| unit(&vertex.numerator))
+                        && diagram.edges().all(|(_, _, edge)| unit(&edge.numerator)),
+                    "unit-numerator fixtures require unit numerators and projector"
+                );
+                dot.explicit = ExplicitFactors {
+                    vertices: diagram.vertices().map(|(vertex, _)| vertex).collect(),
+                    edges: diagram.edges().map(|(edge, ..)| edge).collect(),
+                    projector: true,
+                    ..ExplicitFactors::default()
+                };
+                let graph = Self::from_dot_diagram(&dot)?;
+                graph.validate_full_numerator_tensor_network()?;
+                Ok(graph)
+            })
+            .collect()
+    }
 }
 
 #[test]

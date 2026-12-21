@@ -1,32 +1,23 @@
 use std::sync::LazyLock;
 
-use spenso::{
-    metric,
-    network::{
-        library::symbolic::{ETS, ExplicitKey},
-        tags::SPENSO_TAG,
-    },
-    shadowing::symbolica_utils::{SpensoPrintBackend, SpensoPrintSettings},
-    structure::{
-        Canonicalized,
-        dimension::Dimension,
-        representation::{LibraryRep, Minkowski, RepName},
-        slot::{AbsInd, DummyAind, ParseableAind},
-    },
-    utils::to_superscript,
-};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView, Symbol},
-    function,
-    printer::PrintState,
-    symbol,
-};
+use spenso::metric;
+use spenso::network::library::symbolic::{ETS, ExplicitKey};
+use spenso::network::parsing::ParseState;
+use spenso::network::tags;
+use spenso::structure::Canonicalized;
+use spenso::structure::dimension::Dimension;
+use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
+use spenso::structure::slot::{AbsInd, DummyAind, ParseableAind, SlotMatch, SlotMatcher};
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::function;
 
-use crate::{
-    IndexTooling, bis, dirac::simplify::DiracSimplifier, gamma, gamma0, rep_symbols::RS,
-    shorthands::chain::Chain,
-};
-use eyre::Result;
+#[cfg(test)]
+use symbolica::symbol;
+
+use crate::rep_symbols::RS;
+use crate::shorthands::bracket::BracketNormalizer;
+use crate::tensor::TensorProofs;
+use crate::{IndexTooling, bis, gamma, gamma0};
 
 use super::representations::Bispinor;
 
@@ -38,309 +29,22 @@ pub struct GammaLibrary {
     pub projp: Symbol,
     pub projm: Symbol,
     pub gamma5: Symbol,
+    pub charge_conjugation: Symbol,
     pub sigma: Symbol,
 }
 
 spenso::symbolica_init_lazy_static! {
 pub static AGS, AGS_INNER: GammaLibrary = || GammaLibrary {
-    gamma: spenso::tensor_symbol!(
-        "spenso::gamma"; Linear;
-        print = |a, opt, _state| {
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved) => {
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings {
-                        parens,
-                        symbol_scripts,
-                        commas,
-                        ..
-                    } = resolved.presentation;
-
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 3 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let i = argitem.next().unwrap();
-                    let j = argitem.next().unwrap();
-                    let mu = argitem.next().unwrap();
-
-                    let mut out = match resolved.backend {
-                        SpensoPrintBackend::Latex => r"\gamma",
-                        SpensoPrintBackend::Plain | SpensoPrintBackend::Typst => "γ",
-                    }
-                    .to_string();
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens {
-                        out.push(script_open);
-                    }
-                    mu.format(&mut out, opt, PrintState::new()).unwrap();
-
-                    let mut skip = false;
-                    if let (AtomView::Var(v), AtomView::Var(w)) = (i, j) {
-                        if v.get_symbol() == SPENSO_TAG.chain_in
-                            && w.get_symbol() == SPENSO_TAG.chain_out
-                        {
-                            skip = true;
-                        } else if v.get_symbol() == SPENSO_TAG.chain_out
-                            && w.get_symbol() == SPENSO_TAG.chain_in
-                        {
-                            skip = true;
-                            out.push('T');
-                        }
-                    }
-
-                    if !skip {
-                        out.push(',');
-                        i.format(&mut out, opt, PrintState::new()).unwrap();
-                        if commas {
-                            out.push(',');
-                        } else {
-                            out.push(' ');
-                        }
-                        j.format(&mut out, opt, PrintState::new()).unwrap();
-                    }
-                    if parens {
-                        out.push(script_close);
-                    }
-
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
-    ),
+    gamma: spenso::tensor_symbol!("spenso::gamma"; Linear; print = tags::tensor_print),
     gammaadj: spenso::tensor_symbol!("spenso::gammaadj"),
-    projp: spenso::tensor_symbol!(
-        "spenso::projp",
-        print = |a, opt, _state| {
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved) => {
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings {
-                        parens,
-                        symbol_scripts,
-                        commas,
-                        ..
-                    } = resolved.presentation;
-
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 2 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let i = argitem.next().unwrap();
-                    let j = argitem.next().unwrap();
-
-                    let mut out = match resolved.backend {
-                        SpensoPrintBackend::Latex => r"\mathbb{P}_{+}",
-                        SpensoPrintBackend::Typst => "ℙ_p",
-                        SpensoPrintBackend::Plain => "ℙₚ",
-                    }
-                    .to_string();
-
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens {
-                        out.push(script_open);
-                    }
-                    i.format(&mut out, opt, PrintState::new()).unwrap();
-                    if commas {
-                        out.push(',');
-                    } else {
-                        out.push(' ');
-                    }
-                    j.format(&mut out, opt, PrintState::new()).unwrap();
-                    if parens {
-                        out.push(script_close);
-                    }
-
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
-    ),
-    projm: spenso::tensor_symbol!(
-        "spenso::projm",
-        print = |a, opt, _state| {
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved) => {
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings {
-                        parens,
-                        symbol_scripts,
-                        commas,
-                        ..
-                    } = resolved.presentation;
-
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 2 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let i = argitem.next().unwrap();
-                    let j = argitem.next().unwrap();
-                    let mut out = match resolved.backend {
-                        SpensoPrintBackend::Latex => r"\mathbb{P}_{-}",
-                        SpensoPrintBackend::Typst => "ℙ_m",
-                        SpensoPrintBackend::Plain => "ℙₘ",
-                    }
-                    .to_string();
-
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens {
-                        out.push(script_open);
-                    }
-                    i.format(&mut out, opt, PrintState::new()).unwrap();
-                    if commas {
-                        out.push(',');
-                    } else {
-                        out.push(' ');
-                    }
-                    j.format(&mut out, opt, PrintState::new()).unwrap();
-                    if parens {
-                        out.push(script_close);
-                    }
-
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
-    ),
-    gamma5: spenso::tensor_symbol!(
-        "spenso::gamma5",
-        print = |a, opt, _state| {
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved) => {
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings {
-                        parens,
-                        symbol_scripts,
-                        commas,
-                        ..
-                    } = resolved.presentation;
-
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 2 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let i = argitem.next().unwrap();
-                    let j = argitem.next().unwrap();
-
-                    let mut out = match resolved.backend {
-                        SpensoPrintBackend::Latex => r"\gamma_{5}".to_string(),
-                        SpensoPrintBackend::Typst => "γ_5".to_string(),
-                        SpensoPrintBackend::Plain => format!("γ{}", to_superscript(5)),
-                    };
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens {
-                        out.push(script_open);
-                    }
-                    i.format(&mut out, opt, PrintState::new()).unwrap();
-                    if commas {
-                        out.push(',');
-                    } else {
-                        out.push(' ');
-                    }
-                    j.format(&mut out, opt, PrintState::new()).unwrap();
-                    if parens {
-                        out.push(script_close);
-                    }
-
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
-    ),
+    projp: spenso::tensor_symbol!("spenso::projp", print = tags::tensor_print),
+    projm: spenso::tensor_symbol!("spenso::projm", print = tags::tensor_print),
+    gamma5: spenso::tensor_symbol!("spenso::gamma5", print = tags::tensor_print),
     sigma: spenso::tensor_symbol!("spenso::sigma"),
-    gamma0: spenso::tensor_symbol!("spenso::gamma0"; Real, Symmetric; print = |a, opt, _state| {
-        match SpensoPrintSettings::resolve(opt) {
-            Some(resolved) => {
-                let (script_open, script_close) = resolved.script_delimiters();
-                let SpensoPrintSettings {
-                    parens,
-                    symbol_scripts,
-                    commas,
-                    ..
-                } = resolved.presentation;
-
-                let AtomView::Fun(f) = a else {
-                    return None;
-                };
-                if f.get_nargs() != 2 {
-                    return None;
-                }
-                let mut argitem = f.iter();
-                let i = argitem.next().unwrap();
-                let j = argitem.next().unwrap();
-
-                let mut out = match resolved.backend {
-                    SpensoPrintBackend::Latex => r"\gamma_{0}".to_string(),
-                    SpensoPrintBackend::Typst => "γ_0".to_string(),
-                    SpensoPrintBackend::Plain => format!("γ{}", to_superscript(0)),
-                };
-                if symbol_scripts {
-                    out.push('^');
-                }
-                if opt.color_builtin_symbols {
-                    out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                }
-
-                if parens {
-                    out.push(script_open);
-                }
-                i.format(&mut out, opt, PrintState::new()).unwrap();
-                if commas {
-                    out.push(',');
-                } else {
-                    out.push(' ');
-                }
-                j.format(&mut out, opt, PrintState::new()).unwrap();
-                if parens {
-                    out.push(script_close);
-                }
-
-                Some(out)
-            }
-            _ => None,
-        }
-    }),
+    gamma0: spenso::tensor_symbol!("spenso::gamma0"; Real, Symmetric; print = tags::tensor_print),
     gammaconj: spenso::tensor_symbol!("spenso::gammaconj"),
+    // ALOHA's Weyl convention C = -i gamma^2 gamma^0: C* = C and C^T = -C.
+    charge_conjugation: spenso::tensor_symbol!("spenso::charge_conjugation"; Real, Antisymmetric),
 };
 }
 
@@ -384,7 +88,9 @@ pub fn gamma_tensor(first: Atom, second: Atom, lorentz: Atom) -> Atom {
         .finish()
 }
 
-fn spinor_matrix_structure<Aind: AbsInd>(
+/// A two-bispinor matrix key with its logical row/column order retained.
+/// Shared component libraries use this constructor for additional Dirac matrices.
+pub fn spinor_matrix_structure<Aind: AbsInd>(
     symbol: Symbol,
     dim: impl Into<Dimension>,
 ) -> Canonicalized<ExplicitKey<Aind>> {
@@ -504,67 +210,32 @@ impl PolSymbols {
     }
 }
 
-/// Trait for simplifying expressions involving Dirac gamma matrices using Clifford algebra.
-///
-/// Implementors provide a method to apply gamma matrix identities, such as
-/// anticommutation relations and trace evaluations.
-pub trait GammaSimplifier {
-    /// Simplifies gamma matrix structures within the expression.
-    ///
-    /// Uses the Clifford algebra relation `{gamma^mu, gamma^nu} = 2 * g^{mu nu}`
-    /// and evaluates traces of products of gamma matrices. It handles intermediate
-    /// simplification steps involving metric tensors.
-    ///
-    /// # Returns
-    /// An [`Atom`] representing the expression after gamma matrix simplification.
-    fn simplify_gamma(&self) -> Atom;
-
-    /// Simplifies gamma matrices with explicit chain-ordering and trace settings.
-    fn simplify_gamma_with(&self, settings: GammaSimplifySettings) -> Atom;
-
-    fn simplify_gamma0(&self) -> Atom;
-
-    fn collect_gamma_chains(&self) -> Atom;
-
-    fn simplify_gamma_conj<Aind: DummyAind + ParseableAind>(&self) -> eyre::Result<Atom>;
-}
-
-impl GammaSimplifier for Atom {
-    fn simplify_gamma(&self) -> Atom {
-        self.as_view().simplify_gamma()
+impl DiracSimplifier<'_> {
+    pub(crate) fn factor_gamma_zero(expr: AtomView<'_>) -> Atom {
+        Self::factor_gamma_zero_with(expr, |_, _| {})
     }
 
-    fn collect_gamma_chains(&self) -> Atom {
-        let rep: LibraryRep = Bispinor {}.into();
-        self.chainify(rep).collect_chains(rep)
+    /// Matrix and metric constructors declare every argument as a port.
+    /// Verify the emitted head and permutation after symmetry normalization.
+    fn observe_matrix_ports<'a>(
+        head: Symbol,
+        value: AtomView<'a>,
+        ports: &[Atom],
+        observer: impl FnOnce(AtomView<'a>, Vec<Atom>),
+    ) {
+        let arguments = ports.iter().map(Atom::as_view).collect::<Vec<_>>();
+        if let Some((actual, ordered)) =
+            TensorProofs::raw_ports_after_argument_permutation(&arguments, value, ports)
+            && actual.get_symbol() == head
+        {
+            observer(actual.as_view(), ordered);
+        }
     }
 
-    fn simplify_gamma_with(&self, settings: GammaSimplifySettings) -> Atom {
-        self.as_view().simplify_gamma_with(settings)
-    }
-
-    fn simplify_gamma0(&self) -> Atom {
-        self.as_view().simplify_gamma0()
-    }
-
-    fn simplify_gamma_conj<Aind: DummyAind + ParseableAind>(&self) -> eyre::Result<Atom> {
-        self.as_view().simplify_gamma_conj::<Aind>()
-    }
-}
-
-impl GammaSimplifier for AtomView<'_> {
-    fn simplify_gamma(&self) -> Atom {
-        self.simplify_gamma_with(GammaSimplifySettings::default())
-    }
-    fn collect_gamma_chains(&self) -> Atom {
-        let rep: LibraryRep = Bispinor {}.into();
-        self.chainify(rep).collect_chains(rep)
-    }
-    fn simplify_gamma_with(&self, settings: GammaSimplifySettings) -> Atom {
-        DiracSimplifier::new(&settings).simplify(*self)
-    }
-
-    fn simplify_gamma0(&self) -> Atom {
+    pub(crate) fn factor_gamma_zero_with(
+        expr: AtomView<'_>,
+        observer: impl Fn(AtomView<'_>, Vec<Atom>) + Clone + Send + Sync + 'static,
+    ) -> Atom {
         let repeated_gamma0 = gamma0!(RS.a__, RS.b__) * gamma0!(RS.b__, RS.c__);
 
         let gamma0_ia = gamma0!([RS.d_, RS.i_], [RS.d_, RS.a_]);
@@ -575,56 +246,162 @@ impl GammaSimplifier for AtomView<'_> {
             + Atom::var(RS.e_) * metric!(bis!(RS.d_, RS.j_), bis!(RS.d_, RS.i_)))
         .to_pattern();
 
-        let gmgrhs = (gamma0_ia.clone()
-            * (Atom::var(RS.f_) * gamma_ab.clone()
-                + Atom::var(RS.e_) * metric!(bis!(RS.d_, RS.a_), bis!(RS.d_, RS.b_)))
-            * gamma0_bj.clone())
-        .to_pattern();
-
         let gmgn = (Atom::var(RS.f_) * gamma0_ia.clone() * gamma_ab.clone() * gamma0_bj.clone()
             + metric!(bis!(RS.d_, RS.j_), bis!(RS.d_, RS.i_)))
         .to_pattern();
-
-        let gmgnrhs = (gamma0_ia
-            * (Atom::var(RS.f_) * gamma_ab + metric!(bis!(RS.d_, RS.a_), bis!(RS.d_, RS.b_)))
-            * gamma0_bj)
-            .to_pattern();
-
-        self.replace(gmg)
-            .with(gmgrhs)
-            .replace(gmgn)
-            .with(gmgnrhs)
+        let factors = [
+            gamma0_ia.to_pattern(),
+            gamma_ab.to_pattern(),
+            gamma0_bj.to_pattern(),
+            Atom::var(RS.f_).to_pattern(),
+        ];
+        let internal_ports = [
+            bis!(RS.d_, RS.a_).to_pattern(),
+            bis!(RS.d_, RS.b_).to_pattern(),
+        ];
+        let mut simplified = BracketNormalizer::normalize(expr);
+        for (lhs, metric_coefficient) in [
+            (gmg, Atom::var(RS.e_).to_pattern()),
+            (gmgn, Atom::one().to_pattern()),
+        ] {
+            let observer = observer.clone();
+            let ports = internal_ports.clone();
+            let factors = factors.clone();
+            simplified = simplified.replace(lhs).with_map(move |matches| {
+                let ports = ports
+                    .iter()
+                    .map(|port| port.replace_wildcards_with_matches(matches))
+                    .collect::<Vec<_>>();
+                let metric = function!(ETS.metric, &ports[0], &ports[1]);
+                Self::observe_matrix_ports(ETS.metric, metric.as_view(), &ports, &observer);
+                let first = factors[0].replace_wildcards_with_matches(matches);
+                let middle = factors[1].replace_wildcards_with_matches(matches);
+                let last = factors[2].replace_wildcards_with_matches(matches);
+                let coefficient = factors[3].replace_wildcards_with_matches(matches);
+                let metric_coefficient = metric_coefficient.replace_wildcards_with_matches(matches);
+                first * (coefficient * middle + metric_coefficient * metric) * last
+            });
+        }
+        let endpoints = [bis!(RS.a__).to_pattern(), bis!(RS.c__).to_pattern()];
+        let simplified = simplified
             .replace(repeated_gamma0)
             .repeat()
-            .with(metric!(bis!(RS.a__), bis!(RS.c__)))
+            .with_map(move |matches| {
+                let ports = endpoints
+                    .iter()
+                    .map(|port| port.replace_wildcards_with_matches(matches))
+                    .collect::<Vec<_>>();
+                let metric = function!(ETS.metric, &ports[0], &ports[1]);
+                Self::observe_matrix_ports(ETS.metric, metric.as_view(), &ports, &observer);
+                metric
+            });
+        BracketNormalizer::normalize(simplified.as_view())
     }
 
-    fn simplify_gamma_conj<Aind: DummyAind + ParseableAind>(&self) -> Result<Atom> {
-        let dummy = symbol!("dummy");
+    pub(crate) fn conjugate_matrices<Aind: DummyAind + ParseableAind>(
+        expr: AtomView<'_>,
+        dummies: &ParseState<Aind>,
+    ) -> Atom {
+        Self::conjugate_matrices_with(expr, dummies, &mut |_, _| {})
+    }
 
-        let dummypati = function!(dummy, RS.i_).to_pattern();
-        let dummypatj = function!(dummy, RS.j_).to_pattern();
-
-        let conj_gamma = gamma!([RS.d_, RS.i_], [RS.d_, RS.j_], RS.a__).spenso_conj();
-
-        let conj_gamma_rhs = (gamma0!([RS.d_, RS.j_], [Atom::var(RS.d_), function!(dummy, RS.j_)])
-            * gamma!(
-                [Atom::var(RS.d_), function!(dummy, RS.j_)],
-                [Atom::var(RS.d_), function!(dummy, RS.i_)],
-                RS.a__
-            )
-            * gamma0!([Atom::var(RS.d_), function!(dummy, RS.i_)], [RS.d_, RS.i_]))
-        .to_pattern();
-
-        Ok(self.replace(conj_gamma).with_map(move |m| {
-            let a = conj_gamma_rhs.replace_wildcards_with_matches(m);
-            let i = dummypati.replace_wildcards_with_matches(m);
-            let j = dummypatj.replace_wildcards_with_matches(m);
-            a.replace(i)
-                .with(Aind::new_dummy().to_atom())
-                .replace(j)
-                .with(Aind::new_dummy().to_atom())
-        }))
+    pub(crate) fn conjugate_matrices_with<Aind: DummyAind + ParseableAind>(
+        expr: AtomView<'_>,
+        dummies: &ParseState<Aind>,
+        observer: &mut impl FnMut(AtomView<'_>, Vec<Atom>),
+    ) -> Atom {
+        let mut result = expr.to_owned();
+        // Allocate the two sandwich connections per occurrence from the
+        // enclosing tensor's reservation scope. Original endpoint labels may
+        // coincide or contain wildcard-spelled symbols; neither is a template
+        // for a generated dummy.
+        for (matrix, adjoint, sign) in [
+            (AGS.gamma, AGS.gamma, 1),
+            (AGS.gamma5, AGS.gamma5, -1),
+            (AGS.projm, AGS.projp, 1),
+            (AGS.projp, AGS.projm, 1),
+        ] {
+            let dimension = if matrix == AGS.gamma {
+                Atom::var(RS.d_)
+            } else {
+                Atom::num(4)
+            };
+            let first = Bispinor {}.to_symbolic([dimension.clone(), Atom::var(RS.i_)]);
+            let last = Bispinor {}.to_symbolic([dimension.clone(), Atom::var(RS.j_)]);
+            let mut source = symbolica::atom::FunctionBuilder::new(matrix)
+                .add_arg(&first)
+                .add_arg(&last);
+            if matrix == AGS.gamma {
+                source = source.add_arg(Atom::var(RS.a__));
+            }
+            let pattern = source.finish().spenso_conj().to_pattern();
+            let root = symbolica::id::MatchSettings::new()
+                .min_level(0)
+                .max_level(Some(0));
+            let mut slots = SlotMatcher::default();
+            let mut opaque_level = None;
+            result = result.replace_map(|node, context, out| {
+                if opaque_level.is_some_and(|level| context.function_level > level) {
+                    return;
+                }
+                opaque_level = None;
+                if !matches!(slots.classify(node), SlotMatch::Other) {
+                    // Protect literal payloads without assigning an unchanged
+                    // replacement, which would rebuild callback-bearing parents.
+                    opaque_level = Some(context.function_level);
+                    return;
+                }
+                // Root-level symbolic matching may also select one factor of
+                // a product. Only a complete unary conjugate is this rule's
+                // replacement boundary; spectators belong to the outer tree.
+                if !matches!(node, AtomView::Fun(function)
+                    if function.get_symbol() == spenso::network::library::function_lib::INBUILTS.conj
+                        && function.get_nargs() == 1)
+                {
+                    return;
+                }
+                let Some(matches) = node.pattern_match(&pattern, None, &root).next() else {
+                    return;
+                };
+                let inner_first =
+                    Bispinor {}.to_symbolic([dimension.clone(), dummies.fresh_index().to_atom()]);
+                let inner_last =
+                    Bispinor {}.to_symbolic([dimension.clone(), dummies.fresh_index().to_atom()]);
+                let mut middle = symbolica::atom::FunctionBuilder::new(adjoint)
+                    .add_arg(&inner_last)
+                    .add_arg(&inner_first);
+                if matrix == AGS.gamma {
+                    middle = middle.add_arg(Atom::var(RS.a__));
+                }
+                let bind = |expression: Atom| {
+                    expression
+                        .to_pattern()
+                        .replace_wildcards(&matches)
+                        .expect("the conjugate pattern binds every generated matrix argument")
+                };
+                let before = bind(function!(AGS.gamma0, &last, &inner_last));
+                let middle = bind(middle.finish());
+                let after = bind(function!(AGS.gamma0, &inner_first, &first));
+                let before_ports = [bind(last.clone()), bind(inner_last)];
+                let after_ports = [bind(inner_first), bind(first.clone())];
+                let mut middle_ports = vec![before_ports[1].clone(), after_ports[0].clone()];
+                if matrix == AGS.gamma
+                    && let AtomView::Fun(conjugate) = node
+                    && let Some(AtomView::Fun(original)) = conjugate.iter().next()
+                {
+                    middle_ports.extend(original.iter().skip(2).map(|argument| argument.to_owned()));
+                }
+                Self::observe_matrix_ports(
+                    AGS.gamma0, before.as_view(), &before_ports, &mut *observer,
+                );
+                Self::observe_matrix_ports(adjoint, middle.as_view(), &middle_ports, &mut *observer);
+                Self::observe_matrix_ports(
+                    AGS.gamma0, after.as_view(), &after_ports, &mut *observer,
+                );
+                **out = Atom::num(sign) * before * middle * after;
+            });
+        }
+        result
     }
 }
 
@@ -632,8 +409,15 @@ pub fn id_atom(i: impl Into<Atom>, j: impl Into<Atom>) -> Atom {
     function!(ETS.metric, i.into(), j.into())
 }
 
+mod bmhv;
 mod macros;
 mod simplify;
-pub use simplify::{GammaChainOrdering, GammaSimplifySettings};
+pub(crate) use bmhv::SplitLabels;
+pub use bmhv::{BmhvError, BmhvSpaces, LorentzSpace};
+pub(crate) use simplify::DiracSimplifier;
+pub use simplify::{
+    GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings, KksTrace, KksTraceError,
+    Larin,
+};
 #[cfg(test)]
 mod test;

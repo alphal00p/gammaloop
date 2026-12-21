@@ -15,7 +15,13 @@
   testFeatures."gammaloop-api" = if hasUfoWheel then ["ufo-import"] else [];
   # Isolated CFF tests must retain their numerical evaluation oracles.
   testFeatures."three-dimensional-reps" = ["eval"];
-  groups = [
+  # Nixpkgs Chromium is a Linux runtime; Darwin retains the ordinary native groups.
+  groups = builtins.filter (group: group.name != "browser" || system != "aarch64-darwin") [
+    {
+      name = "feynkit";
+      runtimeRenderData = true;
+      packages = ["feynkit" "feynkit-amplitude" "feynkit-cff" "feynkit-generator" "feynkit-graph" "feynkit-kinematics" "feynkit-model" "feynkit-observables" "feynkit-py" "feynkit-tensor" "feynkit-ufo"];
+    }
     {
       name = "core";
       runtimeUfoLoader = hasUfoWheel;
@@ -35,6 +41,7 @@
     }
     {
       name = "docs";
+      runtimeRenderData = true;
       packages = [
         "alphal00p-docs-builder"
         "alphal00p-docs-catalogs"
@@ -53,7 +60,6 @@
       name = "python-api";
       packages = ["gammaloop-integration-tests"];
       runtimePythonModule = true;
-      runtimeTestSourcePackages = [];
       filter = "package(gammaloop-integration-tests) & binary(test_python_api)";
       extraFeatures = testFeatures;
     }
@@ -63,23 +69,35 @@
     }
     {
       name = "linnet";
+      runtimeRenderData = true;
       packages = [
         "kurvst"
         "linnet"
         "linnet-py"
+        "linnet-render-py"
         "linnest"
       ];
     }
     {
       name = "spenso";
+      runtimeRenderData = true;
       packages = [
         "idenso"
         "spenso"
         "spenso-hep-lib"
         "spenso-macros"
         "spynso3"
+        "symbolica-notation"
         "symbolica-utils"
+        "symbolica-data"
       ];
+    }
+    {
+      name = "browser";
+      runtimeRenderData = true;
+      runtimeBrowser = true;
+      packages = ["linnet-render-py" "spynso3" "feynkit-py"];
+      runFilter = "(binary(tensor_paging) or binary(cff_display) or test(=browser_display_fixtures) or test(/view::tests::/) or test(=mathml_view_outlined_exports))";
     }
     {
       name = "vakint";
@@ -220,10 +238,22 @@
       value = group.packages;
     })
     groups);
+  integrationPartitions = [1 2 3 4];
+  scheduledNextestNames =
+    (builtins.filter (name: name != "integration") (map (group: group.name) groups))
+    ++ map (index: "integration-${toString index}") integrationPartitions;
   nextestArchiveAttr = target: "checks.${system}.gammaloop-nextest-binaries-${target}";
+  useStaticCargoDyndrv = system == "x86_64-linux";
+  dyndrvSharedUnitsAttr = "packages.${system}.dyndrv-ci-shared-units";
+  dyndrvNextestGroupNames =
+    if useStaticCargoDyndrv
+    then map (group: group.name) groups
+    else [];
   nextestArchiveDependenciesFor = target:
-    ["packages.${system}.cargoArtifacts"]
-    ++ unique (map crateTestBinaryAttr nextestPackageGroups.${target});
+    if builtins.elem target dyndrvNextestGroupNames
+    then [dyndrvSharedUnitsAttr]
+    else ["packages.${system}.cargoArtifacts"]
+      ++ unique (map crateTestBinaryAttr nextestPackageGroups.${target});
   # The Hakari workspace-hack deps artifact is the root for the
   # Symbolica-containing cache DAG. Higher-level crate cache jobs reach it
   # through their Guppy-resolved workspace cache dependencies.
@@ -252,19 +282,33 @@
             if group.runtimeUfoLoader or false
             then ["packages.${system}.gammaloop-ufo-python-runtime"]
             else []
+          )
+          ++ (
+            if group.runtimeRenderData or false
+            then ["packages.${system}.gammaloop-render-data"]
+            else []
           );
       })
       groups))
+    (builtins.listToAttrs (map (index: {
+        name = "packages.${system}.nix-ci-check-gammaloop-nextest-integration-${toString index}";
+        value = [(nextestArchiveAttr "integration")];
+      })
+      integrationPartitions))
     {
-      "packages.${system}.gammaloop" = [
-        gammaloopApiPackageArtifactsAttr
-        "checks.${system}.gammaloop-fmt"
-      ];
+      "packages.${system}.gammaloop" =
+        ["checks.${system}.gammaloop-fmt"]
+        ++ (if useStaticCargoDyndrv
+          then [dyndrvSharedUnitsAttr "packages.${system}.linnest-wasm"]
+          else [gammaloopApiPackageArtifactsAttr]);
       "checks.${system}.gammaloop" = ["packages.${system}.gammaloop"];
       "packages.${system}.default" = ["packages.${system}.gammaloop"];
-      "packages.${system}.gammaloop-python-module" = [
-        (crateTestDependencyAttr (workspaceTestComponentRepresentativeFor "gammaloop-api"))
-      ];
+      "packages.${system}.gammaloop-python-module" =
+        if useStaticCargoDyndrv
+        then [dyndrvSharedUnitsAttr]
+        else [ (crateTestDependencyAttr (workspaceTestComponentRepresentativeFor "gammaloop-api")) ];
+      "packages.${system}.notebook-host-wheel" =
+        if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else [];
       ${gammaloopApiPackageArtifactsAttr} = [(cratePackageAttr "gammaloop-api")];
       "packages.${system}.cargoArtifacts" = [workspaceHackCacheAttr];
       "packages.${system}.cargoCheckArtifacts" = ["packages.${system}.cargoArtifacts"];
@@ -273,37 +317,50 @@
       ${nextestContextualTestBinaryAttr "python-api" "gammaloop-integration-tests"} = [
         (nextestContextualTestDependencyAttr "python-api" "gammaloop-integration-tests")
       ];
-      "checks.${system}.gammaloop-check" = ["packages.${system}.cargoCheckArtifacts"];
-      "checks.${system}.gammaloop-clippy" = ["packages.${system}.cargoCheckArtifacts"];
-      "checks.${system}.gammaloop-doc" = ["packages.${system}.cargoCheckArtifacts"];
-      "checks.${system}.gammaloop-doctest" = [
-        "packages.${system}.cargoCheckArtifacts"
+      "checks.${system}.gammaloop-check" =
+        if useStaticCargoDyndrv then [] else ["packages.${system}.cargoCheckArtifacts"];
+      "checks.${system}.gammaloop-clippy" =
+        if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.cargoCheckArtifacts"];
+      "checks.${system}.gammaloop-doc" =
+        if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.cargoCheckArtifacts"];
+      "packages.${system}.alphal00p-docs-pages" =
+        if useStaticCargoDyndrv
+        then ["packages.${system}.alphal00p-docs-snapshot-fixture"]
+        else ["packages.${system}.alphal00p-docs-cargo-artifacts"];
+      "packages.${system}.alphal00p-docs-snapshot-fixture" =
+        if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.alphal00p-docs-cargo-artifacts"];
+      "packages.${system}.alphal00p-docs-cargo-artifacts" = [
         (cratePackageDepsAttr "gammaloop-api")
-      ];
-      "packages.${system}.alphal00p-docs-pages" = ["packages.${system}.alphal00p-docs-cargo-artifacts"];
-      "packages.${system}.alphal00p-docs-snapshot-fixture" = ["packages.${system}.alphal00p-docs-cargo-artifacts"];
-      "packages.${system}.alphal00p-docs-cargo-artifacts" = [(cratePackageDepsAttr "gammaloop-api")];
-      "checks.${system}.alphal00p-docs" = [
-        "packages.${system}.alphal00p-docs-pages"
-        "packages.${system}.alphal00p-docs-snapshot-fixture"
+        "packages.${system}.linnest-wasm"
       ];
       "packages.${system}.workspaceBuildArtifacts" = ["packages.${system}.cargoArtifacts"];
       "checks.${system}.gammaloop-nextest-binaries" = nextestBinaryChecks;
       "packages.${system}.linnest-wasm" = ["packages.${system}.linnestWasmCargoArtifacts"];
+      "packages.${system}.alphal00p-docs-typst-examples" = ["packages.${system}.linnest-wasm"];
       "checks.${system}.linnest-wasm" = ["packages.${system}.linnest-wasm"];
       "packages.${system}.gammaloop-llvm-coverage" = ["packages.${system}.gammaloop"];
-      "packages.${system}.nix-ci-check-alphal00p-docs" = ["packages.${system}.alphal00p-docs-cargo-artifacts"];
+      "packages.${system}.nix-ci-check-alphal00p-docs" = [
+        "packages.${system}.alphal00p-docs-typst-examples"
+        "packages.${system}.gammaloop-render-data"
+        "packages.${system}.notebook-host-wheel"
+      ] ++ (if useStaticCargoDyndrv then [
+        "packages.${system}.alphal00p-docs-pages"
+        "packages.${system}.alphal00p-docs-snapshot-fixture"
+      ] else ["packages.${system}.alphal00p-docs-cargo-artifacts"]);
       "packages.${system}.nix-ci-check-gammaloop-doctest" = [
-        "packages.${system}.cargoCheckArtifacts"
-        (cratePackageDepsAttr "gammaloop-api")
-      ];
+        "packages.${system}.gammaloop-render-data"
+      ] ++ (if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else ["packages.${system}.cargoCheckArtifacts"]);
       "packages.${system}.nix-ci-check-gammaloop-nextest" =
         nextestBinaryChecks
         ++ [
           "packages.${system}.gammaloop-python-module"
+          "packages.${system}.gammaloop-render-data"
         ]
         ++ (if hasUfoWheel then ["packages.${system}.gammaloop-ufo-python-runtime"] else []);
     }
+    (if useStaticCargoDyndrv then {
+      ${dyndrvSharedUnitsAttr} = ["packages.${system}.linnest-wasm"];
+    } else {})
   ];
   missingWorkspaceCratePackageEdges =
     builtins.filter (
@@ -341,22 +398,20 @@
   doNotBuild = unique (
     [
       "checks.${system}.gammaloop"
-      "checks.${system}.gammaloop-doctest"
-      "checks.${system}.gammaloop-nextest"
       "checks.${system}.gammaloop-nextest-binaries"
       "packages.${system}.default"
       "packages.${system}.crane-ci-prebuild"
       "packages.${system}.workspaceBuildArtifacts"
       "packages.${system}.gammaloop-llvm-coverage"
       "packages.${system}.nix-ci-check-gammaloop-nextest"
+      "packages.${system}.nix-ci-check-gammaloop-nextest-integration"
     ]
-    ++ map (group: "checks.${system}.gammaloop-nextest-${group.name}") groups
     ++ [
       (crateTestBinaryAttr workspaceHackPackage)
       (workspacePackageGraphAttr workspaceHackPackage)
     ]
-    # A cached Python module needs no production Cargo artifacts. Its worker
-    # reuses test-library dependencies when the module itself misses.
+    # These producer paths remain in the graph for Crane consumers. Compile
+    # them as part of the selected consumers' closures when needed.
     ++ map cratePackageDepsAttr (
       builtins.filter (
         package: package != workspaceHackPackage
@@ -374,11 +429,15 @@
       "packages.${system}.nix-ci-check-gammaloop-doctest"
       "packages.${system}.nix-ci-passed"
     ]
-    ++ map (group: "packages.${system}.nix-ci-check-gammaloop-nextest-${group.name}") groups;
-  # Schedule final test archives and the Python module independently.
-  # Package compilation remains split into the existing cached derivations.
+    ++ map (name: "packages.${system}.nix-ci-check-gammaloop-nextest-${name}") scheduledNextestNames;
+  readinessPackages = [
+    "packages.${system}.gammaloop"
+    "packages.${system}.notebook-host-wheel"
+  ];
+  # Schedule the final archive and product jobs. On static cargo-dyndrv
+  # hosts they depend on the shared-unit barrier instead of Crane test jobs.
   requiredJobs = unique (map (entry: entry.key) (builtins.genericClosure {
-    startSet = map (job: {key = job;}) primaryChecks;
+    startSet = map (job: {key = job;}) (primaryChecks ++ readinessPackages);
     operator = entry: map (dependency: {key = dependency;}) (validatedDependencies.${entry.key} or []);
   }));
   onlyBuild = builtins.filter (job: !(builtins.elem job doNotBuild)) requiredJobs;
@@ -427,6 +486,9 @@
 in {
   inherit
     groups
+    integrationPartitions
+    dyndrvNextestGroupNames
+    useStaticCargoDyndrv
     testFeatures
     ufoWheelTags
     workspaceDependencyClosureFor
@@ -435,6 +497,24 @@ in {
     workspaceTestComponentDependencyRepresentativesFor
     workspaceTestDependencyComponentRepresentatives
     ;
+  publication = {
+    local = onlyBuild;
+    # The docs runner embeds flake metadata that differs in tracked-path previews.
+    sourceRevisionDependent = ["packages.${system}.nix-ci-check-alphal00p-docs"]
+      ++ (if useStaticCargoDyndrv then [
+        dyndrvSharedUnitsAttr
+        "packages.${system}.alphal00p-docs-pages"
+        "packages.${system}.alphal00p-docs-snapshot-fixture"
+      ] else []);
+    producers = builtins.filter (job: !(builtins.elem job primaryChecks)) onlyBuild;
+    github = [
+      (if useStaticCargoDyndrv then "packages.${system}.notebook-host-wheel" else "packages.${system}.crane-ci-prebuild")
+      "packages.${system}.gammaloop"
+      "packages.${system}.gammaloop-python-module"
+      "legacyPackages.${system}.gammaloop-nextest-binaries"
+    ];
+    githubMaxNarBytes = 8 * 1024 * 1024 * 1024;
+  };
   configuration = {
     systems = [system];
     inherit onlyBuild;
@@ -443,18 +523,10 @@ in {
     # Trial synchronous discovery before jobs start. The earlier concern was
     # evaluating derivation paths for many generated package/check attrs during
     # `show`, including outputs not selected for CI; narrow onlyBuild selection
-    # remains important. Keep the explicit graph and its barrier ordering too.
-    # The manual graph below uses the Hakari workspace-hack cache artifact as the
-    # root for Symbolica-containing cache jobs and orders nextest archive jobs
-    # after the package-local test-binary artifacts that the archives reuse. The
-    # exported artifact attrs are stable symlinks around Cargo artifacts. Keep
-    # their ordering while avoiding per-commit cache publication; workers realize
-    # the underlying closure when a check actually needs it. The graph is
-    # constructed over the full crate/artifact DAG so the drift and
-    # cycle asserts stay meaningful, then hidden paths are contracted to their
-    # nearest built producer because NixCI rejects edges to jobs it does not
-    # build. Ordinary crate package attrs are not CI roots, so test-binary
-    # generation can start before unrelated final package outputs.
+    # remains important. The manual graph orders compilation barriers before
+    # their consumers. It validates the full crate/artifact DAG and contracts
+    # hidden paths to the nearest scheduled producers because NixCI requires
+    # both endpoints of every edge to be buildable jobs.
     # See https://nix-ci.com/documentation/automatic-dependency-discovery
     # and https://nix-ci.com/documentation/manually-specified-dependencies
     dependency-discovery = {
@@ -467,11 +539,12 @@ in {
       value = {
         package = "packages.${system}.nix-ci-check-${name}";
         inherit system;
-        in-repo = true;
+        in-repo = false;
+        skip-if-already-passed = true;
         # Keep the legacy repository key available to branches on older Symbolica.
         secrets = ["SYMBOLICA_LICENSE_SIGNED"];
       };
-    }) (["alphal00p-docs" "gammaloop-doctest"] ++ map (group: "gammaloop-nextest-${group.name}") groups));
+    }) (["alphal00p-docs" "gammaloop-doctest"] ++ map (name: "gammaloop-nextest-${name}") scheduledNextestNames));
     deploy = {
       ci-passed = {
         package = "packages.${system}.nix-ci-passed";

@@ -16,8 +16,15 @@ use bincode_trait_derive::{Decode, Encode};
 use color_eyre::Result;
 use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::{LogMessage, debug_instrument};
-use idenso::{color::ColorSimplifier, shorthands::schoonschip::Schoonschip};
+use idenso::{
+    CookMode, CookSettings,
+    color::ColorSimplifySettings,
+    representations::{ColorAdjoint, ColorFundamental, ColorSextet},
+    tensor::SymbolicTensor,
+};
+use spenso::shadowing::TensorCollectFilter;
 use spenso::shadowing::symbolica_utils::LogPrint;
+use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
 
 use symbolica::atom::{Atom, AtomCore};
 
@@ -45,6 +52,8 @@ pub struct CutForests {
 pub struct ParametricIntegrands {
     pub integrands: Integrands,
     pub cuts: CutSet,
+    /// A generated massive OS component fixes this exact spatial reference.
+    pub(crate) fixed_on_shell_spatial_velocity: Option<[String; 3]>,
 }
 
 impl ParametricIntegrands {
@@ -52,6 +61,7 @@ impl ParametricIntegrands {
         Self {
             integrands: integrands.into_integrands(),
             cuts,
+            fixed_on_shell_spatial_velocity: None,
         }
     }
 
@@ -59,10 +69,12 @@ impl ParametricIntegrands {
         Self {
             integrands: self.integrands.map(|atom| map(atom.clone())),
             cuts: self.cuts,
+            fixed_on_shell_spatial_velocity: self.fixed_on_shell_spatial_velocity,
         }
     }
 
-    /// Apply a semantic substitution to roots and each retained body once.
+    /// Apply an internal scalar/momentum substitution to roots and each retained
+    /// body once. The caller preserves every tensor's free indices.
     /// Multiplicative cut prefactors continue to use the root-only `map`.
     pub(crate) fn map_expressions(
         self,
@@ -72,8 +84,11 @@ impl ParametricIntegrands {
             integrands: self
                 .integrands
                 .fallible_map(&mut map)?
-                .map_numerators(map)?,
+                .map_numerators(|tensor| {
+                    Ok(tensor.with_produced_expression(map(tensor.expression())?)?)
+                })?,
             cuts: self.cuts,
+            fixed_on_shell_spatial_velocity: self.fixed_on_shell_spatial_velocity,
         })
     }
 
@@ -81,6 +96,7 @@ impl ParametricIntegrands {
         Self {
             integrands: self.integrands.zero_like(),
             cuts: self.cuts.clone(),
+            fixed_on_shell_spatial_velocity: self.fixed_on_shell_spatial_velocity.clone(),
         }
     }
 }
@@ -286,9 +302,13 @@ impl Forest {
                     current.data.topo_order = i;
                     if compute_four_d {
                         let started = std::time::Instant::now();
-                        current
-                            .data
-                            .compute_4d(graph, vakint, &parent.data, settings)?;
+                        current.data.compute_4d(
+                            graph,
+                            &graph.model,
+                            vakint,
+                            &parent.data,
+                            settings,
+                        )?;
                         projection_context.shared_preparation_time += started.elapsed();
                     }
 
@@ -336,13 +356,14 @@ impl Forest {
         graph: &Graph,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
-        let mut sum = Atom::Zero;
+        let mut sum: Option<SymbolicTensor<IndexedStructure>> = None;
         let marker = UvMarker::new(settings);
 
         let wild = Atom::var(W_.x___);
 
         let replacements =
             graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
+        let mut retained_prefactor = None;
         for (_, n) in &self.dag.nodes {
             if !n.children.is_empty() {
                 continue;
@@ -350,33 +371,58 @@ impl Forest {
 
             let integrated = n.data.integrated(graph)?;
             let physical = match n.data.renormalization_scheme() {
-                ApproximationType::MUV | ApproximationType::IR => {
-                    integrated.physical_finite_counterterm_atom()
+                // OS stores only its vacuum remainder in IntegratedCts. The
+                // terminal result is its finite scheme addback; the on-shell
+                // mass correction remains in the local counterterm.
+                ApproximationType::MUV | ApproximationType::IR | ApproximationType::OS => {
+                    integrated.physical_finite_counterterm()?
                 }
-                ApproximationType::PolePart => integrated.physical_pole_atom(),
+                ApproximationType::PolePart => integrated.physical_pole()?,
                 scheme => return Err(eyre!("No terminal counterterm projection for {scheme}")),
             };
-            let atom = marker.prefix(&graph.full_filter(), n.data.subgraph(), &physical);
+            let marked = marker.prefix(
+                &graph.full_filter(),
+                n.data.subgraph(),
+                physical.expression(),
+            );
+            let physical = physical.with_produced_expression(marked)?;
 
             debug_tags!(#generation, #uv, #graph, #term;
                 forest_term = %n.data.simple_display(graph),
-                log.expr = atom,
+                log.expr = physical.expression(),
                 "Term before simplification"
             );
 
-            let atom = &atom
-                * &graph.global_prefactor.projector
-                * &graph.global_prefactor.num
-                * &graph.overall_factor;
+            if retained_prefactor.is_none() {
+                let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
+                retained_prefactor =
+                    Some(graph.global_prefactor.scoped_product()?.multiply(overall)?);
+            }
+            let prefactor = retained_prefactor
+                .as_ref()
+                .expect("initialized user prefactor")
+                .clone();
+            let cooking = CookSettings::indices()
+                .with_mode(CookMode::ReversibleEncoding)
+                .with_representation_payloads(true, true);
+            let physical = physical.multiply(prefactor)?;
             debug_tags!(#generation, #uv, #inspect, #dump;
-                log.expression = atom,
+                log.expression = physical.expression(),
                 dod = n.data.spinney.dod,
                 "Dumped pole part color simplification input"
             );
-            let atom = atom.simplify_color().expand_num().to_dots();
-            // .replace(GS.dim)
-            // .max_level(0)
-            // .with(4); //.with(Atom::var(GS.dim_epsilon) * (-2) + 4);
+            let reduced = physical
+                .simplify_algebra(&idenso::tensor::AlgebraSettings {
+                    color: Some(ColorSimplifySettings::default()),
+                    ..Default::default()
+                })?
+                .contract(idenso::tensor::ContractSettings {
+                    collect_chains: false,
+                    collect_traces: false,
+                    ..Default::default()
+                })?
+                .to_dots()?;
+            let atom = cooking.uncook(reduced.expression().as_view());
 
             debug_tags!(#generation, #uv, #graph, #term;
                 forest_term=%
@@ -387,13 +433,29 @@ impl Forest {
                     .expr(&graph.full_filter()),
                expr = % atom.log_print(None),"Term"
             );
-            sum += atom;
+            sum = Some(match sum {
+                Some(sum) => sum.try_add(&reduced)?,
+                None => reduced,
+            });
         }
 
+        let sum = match sum {
+            Some(sum) => sum,
+            None => SymbolicTensor::from_produced_indexed_parts(
+                Atom::Zero,
+                IndexedStructure::identity(OrderedStructure::scalar_structure()),
+            )?,
+        };
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
         Ok(RenormalizationPart::legacy(
-            sum.replace_multiple(&replacements)
+            cooking
+                .uncook(sum.expression().as_view())
+                .replace_multiple(&replacements)
                 .replace(GS.m_uv_expansion)
                 .with(GS.m_uv_vacuum),
+            sum.structure().clone(),
         ))
     }
 
@@ -407,10 +469,12 @@ impl Forest {
                 log.graph = %graph.dot_lmb_of(&n.data.spinney.subgraph,&n.data.spinney.lmb),
                 simple = %n.data.simple_display(graph),"Terms"
             );
-            let terms = n
-                .data
-                .final_integrand(graph)?
-                .map_expressions(|integrand| Ok(integrand.clone().collect_color()))?;
+            let color = TensorCollectFilter::Reps([
+                ColorAdjoint {}.into(),
+                ColorFundamental {}.into(),
+                ColorSextet {}.into(),
+            ]);
+            let terms = n.data.final_integrand(graph)?.collect(color)?;
             sum = Some(match sum {
                 Some(sum) => sum.zip_add([terms]).wrap_err_with(|| {
                     format!(
@@ -494,17 +558,27 @@ mod tests {
             inlining: symbolica::evaluate::InliningPolicy::Always,
             is_alias: false,
             lhs: function!(family, &scope, parameter),
-            rhs: Atom::var(parameter) + &coordinate,
+            rhs: crate::numerator::AppliedFeynmanRule::new(Atom::var(parameter) + &coordinate)?
+                .expr,
             args: vec![parameter.into()],
             tags: vec![scope.clone()],
         });
         let cut = CutCFFIndex::new_all_none();
         let original = ParametricIntegrands {
+            fixed_on_shell_spatial_velocity: Some(["1/4", "1/2", "1/2"].map(str::to_owned)),
             integrands: Integrands::from_iter([(cut, &coordinate * function!(family, &scope, 2))])
                 .with_numerators([Arc::clone(&definition)])?,
             cuts: CutSet::empty(3),
         };
         let multiplied = original.clone().map(|atom| Atom::num(3) * atom);
+        assert_eq!(
+            multiplied.fixed_on_shell_spatial_velocity,
+            original.fixed_on_shell_spatial_velocity
+        );
+        assert_eq!(
+            original.zero_like().fixed_on_shell_spatial_velocity,
+            original.fixed_on_shell_spatial_velocity
+        );
         assert!(Arc::ptr_eq(
             &multiplied.integrands.numerators()[0],
             &definition
@@ -527,6 +601,10 @@ mod tests {
         assert_eq!(visited, 2, "visit the root and shared body once each");
         assert_eq!(substituted.cuts, CutSet::empty(3));
         assert_eq!(
+            substituted.fixed_on_shell_spatial_velocity,
+            Some(["1/4", "1/2", "1/2"].map(str::to_owned))
+        );
+        assert_eq!(
             substituted.integrands.resolved()?,
             Integrands::from_iter([(
                 cut,
@@ -539,6 +617,7 @@ mod tests {
     #[test]
     fn zero_like_preserves_shape_and_cuts() {
         let integrands = ParametricIntegrands {
+            fixed_on_shell_spatial_velocity: None,
             integrands: Integrands::from_iter([
                 (CutCFFIndex::new_all_none(), Atom::var(symbol!("x"))),
                 (

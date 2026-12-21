@@ -156,14 +156,56 @@ fn svg_numbers(value: &str) -> Vec<f64> {
         .collect()
 }
 
-// The fixture deliberately uses horizontal cubic paths, so inspecting their
-// final x delta is enough and avoids coupling this test to a general SVG parser.
+// Shaft probes measure the X extent of straight segments. Accept both cubic
+// commands and CeTZ's optimized line forms, including moves and closed paths.
 fn horizontal_span(tag: &str) -> (f64, f64) {
-    let values = svg_numbers(svg_attr(tag, "d").unwrap());
-    assert!(values[0].abs() < 1e-9 && values[1].abs() < 1e-9);
-    let start = own_translation(tag).0;
-    let end = start + values[values.len() - 2];
-    (start.min(end), start.max(end))
+    let path = svg_attr(tag, "d").unwrap();
+    let commands = path
+        .char_indices()
+        .filter(|(_, command)| command.is_ascii_alphabetic() && !matches!(command, 'e' | 'E'))
+        .collect::<Vec<_>>();
+    let origin = own_translation(tag).0;
+    let mut x = origin;
+    let mut subpath_x = x;
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for (index, &(offset, command)) in commands.iter().enumerate() {
+        let next = commands
+            .get(index + 1)
+            .map_or(path.len(), |&(next, _)| next);
+        let values = svg_numbers(&path[offset + 1..next]);
+        if matches!(command, 'Z' | 'z') {
+            low = low.min(x).min(subpath_x);
+            high = high.max(x).max(subpath_x);
+            x = subpath_x;
+            continue;
+        }
+        let stride = match command {
+            'H' | 'h' | 'V' | 'v' => 1,
+            'M' | 'm' | 'L' | 'l' => 2,
+            'C' | 'c' => 6,
+            _ => panic!("unexpected shaft path command {command}: {path}"),
+        };
+        assert_eq!(values.len() % stride, 0);
+        for (segment_index, segment) in values.chunks_exact(stride).enumerate() {
+            let previous = x;
+            if !matches!(command, 'V' | 'v') {
+                let endpoint_x = segment[if stride == 1 { 0 } else { stride - 2 }];
+                x = if command.is_ascii_lowercase() {
+                    x
+                } else {
+                    origin
+                } + endpoint_x;
+            }
+            if matches!(command, 'M' | 'm') && segment_index == 0 {
+                subpath_x = x;
+            } else {
+                low = low.min(previous).min(x);
+                high = high.max(previous).max(x);
+            }
+        }
+    }
+    if low.is_finite() { (low, high) } else { (x, x) }
 }
 
 fn merged_spans(mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
@@ -260,43 +302,155 @@ fn public_kurvst_pattern_endpoints_behave() {
         .unwrap();
 }
 
-/// The Linnest public behaviour fixture, rendered once and shared by the SVG
-/// probes below. Compiling it also runs its own Typst assertions.
-fn linnest_public_svg() -> &'static str {
-    static SVG: OnceLock<String> = OnceLock::new();
-    SVG.get_or_init(|| {
-        let fixture = (
-            "linnest-public-behavior.typ",
-            include_str!("resources/linnest-public-behavior.typ"),
-        );
-        let (base, renderer) = staged(&[
-            MAP_STYLE,
-            (
-                "curved-arrow-behavior.typ",
-                include_str!("resources/curved-arrow-behavior.typ"),
-            ),
-            (
-                "weighted-cut-behavior.typ",
-                include_str!("resources/weighted-cut-behavior.typ"),
-            ),
-            (
-                "named-map-behavior.typ",
-                include_str!("resources/named-map-behavior.typ"),
-            ),
-        ]);
-        render(&base, &renderer, fixture.0, fixture.1)
-    })
+/// Import or include each behavior module as it was used in the combined
+/// fixture. Contextual assertions run when Typst lays out the resulting content.
+fn compile_linnest_behavior(name: &str, driver: &str, modules: &[(&str, &str)]) {
+    let (base, renderer) = staged(modules);
+    let source = format!("#set page(width: auto, height: auto, margin: 0pt)\n{driver}");
+    let svg = render(&base, &renderer, name, &source);
+    public_linnest_fixture_assertions_hold(&svg);
+}
+
+const ANNOTATION_PLACEMENT: (&str, &str) = (
+    "annotation-placement-behavior.typ",
+    include_str!("resources/annotation-placement-behavior.typ"),
+);
+
+fn check_curved_arrows(probe: &str) {
+    let fixture = (
+        "curved-arrow-behavior.typ",
+        include_str!("resources/curved-arrow-behavior.typ"),
+    );
+    let (base, renderer) = staged(&[MAP_STYLE, ANNOTATION_PLACEMENT]);
+    let svg = render_mode(&base, &renderer, fixture, "all", probe);
+    public_linnest_fixture_assertions_hold(&svg);
 }
 
 #[test]
-fn public_linnest_fixture_assertions_hold() {
-    assert!(linnest_public_svg().contains("<svg"));
+fn public_linnest_curved_arrow_paths() {
+    check_curved_arrows("paths");
 }
 
 #[test]
-fn public_linnest_endpoint_anchor_distances_stay_local() {
-    let svg = linnest_public_svg();
+fn public_linnest_curved_arrow_native_geometry() {
+    check_curved_arrows("native-geometry");
+}
 
+#[test]
+fn public_linnest_curved_arrow_shaft_contacts() {
+    check_curved_arrows("shaft-contacts");
+}
+
+#[test]
+fn public_linnest_curved_arrow_shaft_rendering() {
+    check_curved_arrows("shaft-rendering");
+}
+
+#[test]
+fn public_linnest_curved_arrow_labels() {
+    check_curved_arrows("labels");
+}
+
+#[test]
+fn public_linnest_curved_arrow_drawings() {
+    check_curved_arrows("drawings");
+}
+
+#[test]
+fn public_linnest_curved_arrow_painted_footprints() {
+    check_curved_arrows("painted-footprints");
+}
+
+macro_rules! label_placement_probe {
+    ($test:ident, $index:literal) => {
+        #[test]
+        fn $test() {
+            check_curved_arrows(concat!("label-placement-", $index));
+        }
+    };
+}
+
+label_placement_probe!(public_linnest_labels_identity, 0);
+label_placement_probe!(public_linnest_labels_rotated_translated, 1);
+label_placement_probe!(public_linnest_labels_reflected_scaled, 2);
+label_placement_probe!(public_linnest_labels_sheared, 3);
+label_placement_probe!(public_linnest_labels_rotated_out_of_plane, 4);
+
+#[test]
+fn public_linnest_weighted_cut_behavior() {
+    compile_linnest_behavior(
+        "weighted-cut-probe.typ",
+        r#"#import "weighted-cut-behavior.typ": weighted-cut-behavior
+#weighted-cut-behavior"#,
+        &[(
+            "weighted-cut-behavior.typ",
+            include_str!("resources/weighted-cut-behavior.typ"),
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_named_map_behavior() {
+    compile_linnest_behavior(
+        "named-map-probe.typ",
+        r#"#import "named-map-behavior.typ""#,
+        &[(
+            "named-map-behavior.typ",
+            include_str!("resources/named-map-behavior.typ"),
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_identity_target_behavior() {
+    compile_linnest_behavior(
+        "identity-target-probe.typ",
+        r#"#include "identity-target-behavior.typ""#,
+        &[(
+            "identity-target-behavior.typ",
+            include_str!("resources/identity-target-behavior.typ"),
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_cetz_bounds_behavior() {
+    compile_linnest_behavior(
+        "cetz-bounds-probe.typ",
+        r#"#include "cetz-bounds-behavior.typ""#,
+        &[(
+            "cetz-bounds-behavior.typ",
+            include_str!("resources/cetz-bounds-behavior.typ"),
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_marker_geometry_behavior() {
+    compile_linnest_behavior(
+        "marker-geometry-probe.typ",
+        r#"#include "marker-geometry-behavior.typ""#,
+        &[(
+            "marker-geometry-behavior.typ",
+            include_str!("resources/marker-geometry-behavior.typ"),
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_annotation_placement_behavior() {
+    compile_linnest_behavior(
+        "annotation-placement-probe.typ",
+        r#"#import "annotation-placement-behavior.typ""#,
+        &[ANNOTATION_PLACEMENT],
+    );
+}
+
+fn public_linnest_fixture_assertions_hold(svg: &str) {
+    assert!(svg.contains("<svg"));
+}
+
+fn public_linnest_endpoint_anchor_distances_stay_local(svg: &str) {
     // Local endpoint distances must not leak to the other end or parallel edges.
     // Auto is 0.18 * 10 = 1.8 here; the shorter endpoint-to-edge.pos span is 5.
     for (color, source_distance, sink_distance) in [
@@ -343,10 +497,7 @@ fn public_linnest_endpoint_anchor_distances_stay_local() {
     }
 }
 
-#[test]
-fn public_linnest_arrow_shafts_and_crossing_gaps() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_arrow_shafts_and_crossing_gaps(svg: &str) {
     let shaft = stroke_spans(svg, "#16a34a");
     let shaft_reference = stroke_spans(svg, "#0ea5e9");
     let arrow_head = paths_with_attr(svg, "fill", "#d119e6");
@@ -381,10 +532,7 @@ fn public_linnest_arrow_shafts_and_crossing_gaps() {
     );
 }
 
-#[test]
-fn public_linnest_labels_follow_their_carriers() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_labels_follow_their_carriers(svg: &str) {
     let left_label = paths_with_attr(svg, "fill", "#ea580c");
     let right_label = paths_with_attr(svg, "fill", "#0891b2");
     assert_eq!(left_label.len(), 1);
@@ -418,10 +566,7 @@ fn public_linnest_labels_follow_their_carriers() {
     );
 }
 
-#[test]
-fn public_linnest_momentum_layers_place_shafts_and_labels() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_momentum_layers_place_shafts_and_labels(svg: &str) {
     let momentum_reference = paths_with_attr(svg, "stroke", "#78716c");
     let reference_y = own_translation(momentum_reference[0].1).1;
     let reference_spans = stroke_spans(svg, "#78716c");
@@ -443,10 +588,7 @@ fn public_linnest_momentum_layers_place_shafts_and_labels() {
     }
 }
 
-#[test]
-fn public_linnest_edge_styles_skip_fallbacks() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_edge_styles_skip_fallbacks(svg: &str) {
     for color in ["#f97316", "#65a30d", "#0f766e"] {
         let spans = stroke_spans(svg, color);
         assert_eq!(spans.len(), 1, "expected one visible {color} edge");
@@ -460,10 +602,7 @@ fn public_linnest_edge_styles_skip_fallbacks() {
     }
 }
 
-#[test]
-fn public_linnest_overlays_follow_the_unit() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_overlays_follow_the_unit(svg: &str) {
     for (fill_color, stroke_color, edge_color, node_color, unit) in [
         ("#f472b6", "#9f1239", "#b45309", "#1e3a8a", 10.0),
         ("#22d3ee", "#6d28d9", "#92400e", "#172554", 20.0),
@@ -500,6 +639,25 @@ fn public_linnest_overlays_follow_the_unit() {
             assert_close(position.1 + 0.5 * unit, stroke_y, 1e-3);
         }
     }
+}
+
+#[test]
+fn public_linnest_svg_behavior_probes() {
+    // The shared SVG also runs the fixture's inline Typst assertions.
+    let (base, renderer) = staged(&[MAP_STYLE]);
+    let svg = render(
+        &base,
+        &renderer,
+        "linnest-public-behavior.typ",
+        include_str!("resources/linnest-public-behavior.typ"),
+    );
+    public_linnest_fixture_assertions_hold(&svg);
+    public_linnest_endpoint_anchor_distances_stay_local(&svg);
+    public_linnest_arrow_shafts_and_crossing_gaps(&svg);
+    public_linnest_labels_follow_their_carriers(&svg);
+    public_linnest_momentum_layers_place_shafts_and_labels(&svg);
+    public_linnest_edge_styles_skip_fallbacks(&svg);
+    public_linnest_overlays_follow_the_unit(&svg);
 }
 
 #[test]
@@ -652,9 +810,17 @@ fn public_gammaloop_momentum_arrows_are_placed_along_the_edge() {
     ] {
         assert_eq!(label_positions["short"], label_positions[mode], "{mode}");
     }
-    assert_eq!(
-        label_positions["curved-short"],
-        label_positions["curved-long"]
+    // Trimming finite curved attachments changes their adaptive subdivision;
+    // use the same physical tolerance as the arrow geometry checks below.
+    assert_close(
+        label_positions["curved-short"].0,
+        label_positions["curved-long"].0,
+        0.02,
+    );
+    assert_close(
+        label_positions["curved-short"].1,
+        label_positions["curved-long"].1,
+        0.02,
     );
     assert_eq!(momentum_outputs["short"], momentum_outputs["label-default"]);
     assert_eq!(momentum_outputs["fallback"], momentum_outputs["ordinary"]);
@@ -855,13 +1021,12 @@ fn public_configurable_map_style_behavior_is_observable() {
             include_str!("resources/map-style-behavior.typ"),
         ),
     ]);
-
-    let fixture = base.path().join(TEMPLATES).join("map-style-case.typ");
+    let fixture = base.path().join(".clinnet/templates/map-style-case.typ");
     let output = base.path().join("map-style-case.svg");
     let mut default_svg = None;
     for (case, unit, radius, node_width, widths) in [
-        ("defaults", 13.5, 0.18, "0.5", ["0.2", "0.4", "0.5", "1"]),
-        ("legacy", 13.5, 0.18, "0.5", ["0.2", "0.4", "0.5", "1"]),
+        ("defaults", 13.5, 0.08, "0.5", ["0.2", "0.4", "0.5", "1"]),
+        ("reference", 13.5, 0.08, "0.5", ["0.2", "0.4", "0.5", "1"]),
         ("scaled", 20.0, 0.3, "0.5", ["0.2", "0.4", "0.5", "1"]),
         ("derived", 10.0, 0.3, "1.25", ["0.5", "1", "1.25", "2.5"]),
         (
@@ -888,14 +1053,17 @@ fn public_configurable_map_style_behavior_is_observable() {
         let svg = fs::read_to_string(&output).unwrap();
         if case == "defaults" {
             default_svg = Some(svg.clone());
-        } else if case == "legacy" {
+        } else if case == "reference" {
             assert_eq!(
                 Some(&svg),
                 default_svg.as_ref(),
                 "default rendering changed"
             );
         }
-        let nodes = paths_with_attr(&svg, "fill", "#ffffff");
+        let nodes = paths_with_attr(&svg, "fill", "#000000")
+            .into_iter()
+            .filter(|(_, tag)| svg_attr(tag, "stroke-width") == Some(node_width))
+            .collect::<Vec<_>>();
         assert_eq!(nodes.len(), 2, "{case}: hidden nodes must not be painted");
         assert_close(
             own_translation(nodes[1].1).0 - own_translation(nodes[0].1).0,
@@ -1170,22 +1338,31 @@ fn public_gammaloop_momentum_geometry_ignores_label_visibility() {
         assert!(!particle.is_empty(), "{mode}");
         assert_eq!(paths_with_attr(&svg, "fill", "#dc2626").len(), 9, "{mode}");
         let origin = own_translation(particle[0].1);
-        // Text changes the canvas bounds. Compare actual shafts, arrowheads,
-        // and particle paths relative to the first underlying particle path.
-        let geometry = svg_paths(&svg)
+        // Text changes the canvas bounds. Compare pinned arrowheads and particle
+        // paths relative to the first particle path. Attached arrows are painted
+        // after all edges, and their shafts may span both halves in one path;
+        // curve-level fixtures check those continuous carriers separately.
+        let mut geometry = svg_paths(&svg)
             .into_iter()
             .filter(|(_, tag)| {
-                matches!(svg_attr(tag, "stroke"), Some("#2563eb" | "#dc2626"))
+                svg_attr(tag, "stroke") == Some("#2563eb")
                     || svg_attr(tag, "fill") == Some("#dc2626")
             })
             .map(|(_, tag)| {
                 let position = own_translation(tag);
                 (
-                    svg_attr(tag, "d").unwrap().to_owned(),
+                    // Typst may elide a redundant relative move in identical paths.
+                    svg_attr(tag, "d").unwrap().replace("m 0 0", ""),
                     (position.0 - origin.0, position.1 - origin.1),
                 )
             })
             .collect::<Vec<_>>();
+        geometry.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| left.1.1.total_cmp(&right.1.1))
+                .then_with(|| left.1.0.total_cmp(&right.1.0))
+        });
         if let Some(expected) = &baseline {
             assert_eq!(geometry.len(), expected.len(), "{mode}");
             for (actual, expected) in geometry.iter().zip(expected) {
@@ -1218,4 +1395,27 @@ fn public_gammaloop_external_order_tracks_physical_indices() {
             &[],
         )
         .unwrap();
+}
+
+#[test]
+fn public_native_curve_splits_layers_and_route_points_behave() {
+    let (base, renderer) = staged(&[
+        (
+            "crates/kurvst/typst/tests/pattern-split.typ",
+            include_str!("../../kurvst/typst/tests/pattern-split.typ"),
+        ),
+        (
+            "crates/kurvst/typst/tests/layer-offset.typ",
+            include_str!("../../kurvst/typst/tests/layer-offset.typ"),
+        ),
+        (
+            "route-points-behavior.typ",
+            include_str!("resources/route-points-behavior.typ"),
+        ),
+    ]);
+    let source = r#"#include "crates/kurvst/typst/tests/pattern-split.typ"
+#include "crates/kurvst/typst/tests/layer-offset.typ"
+#include "route-points-behavior.typ"
+"#;
+    render(&base, &renderer, "native-geometry.typ", source);
 }

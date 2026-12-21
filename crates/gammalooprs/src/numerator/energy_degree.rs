@@ -1,29 +1,23 @@
-use std::{
-    borrow::Borrow,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeIndex;
-use spenso::shadowing::{ANTISYM, CYCLIC, SYM, symbolica_utils::LogPrint};
-use spenso::structure::{
-    abstract_index::AIND_SYMBOLS,
-    representation::{LibraryRep, Minkowski},
-};
+use spenso::shadowing::symbolica_utils::LogPrint;
+use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
+use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::representation::{LibraryRep, Minkowski};
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use symbolica::domains::rational::Rational;
 use thiserror::Error;
 use three_dimensional_reps::utils::{rank_i64, solve_rational_system};
 
-use crate::{
-    graph::Graph,
-    momentum::SignOrZero,
-    utils::{
-        GS,
-        symbols::{UvDenominatorClassId, UvMomentumProvenanceRole},
-    },
-    uv::UltravioletGraph,
-};
+use super::GetSingleAtom;
+use crate::graph::Graph;
+use crate::momentum::SignOrZero;
+use crate::utils::GS;
+use crate::utils::symbols::{UvDenominatorClassId, UvMomentumProvenanceRole};
+use crate::uv::UltravioletGraph;
 
 // Bound native CFF trials while sharing the same budget for hard and soft dispatch.
 const ENERGY_ASSIGNMENT_PROPOSAL_BUDGET: usize = 3;
@@ -2112,12 +2106,25 @@ impl Graph {
     }
 
     pub fn full_numerator_atom(&self) -> Atom {
-        self.numerator(&self.full_filter(), &self.empty_subgraph())
+        let numerator = self
+            .numerator(&self.full_filter(), &self.empty_subgraph())
+            .expect("validated graph numerator must have a compatible tensor interface")
+            .state
+            .expr;
+        let overall_factor =
+            idenso::tensor::SymbolicTensor::infer_indexed(self.overall_factor.clone())
+                .expect("the declared overall factor must have a valid scalar interface");
+        let prefactor = self
+            .global_prefactor
+            .scoped_product()
+            .expect("validated global prefactor must have compatible tensor ports");
+        let numerator = numerator
+            .multiply(prefactor)
+            .and_then(|value| value.multiply(overall_factor))
+            .expect("the complete numerator must have compatible tensor ports");
+        super::AppliedFeynmanRule::from_tensor(numerator)
             .get_single_atom()
             .expect("Graph numerator should be available")
-            * &self.global_prefactor.num
-            * &self.global_prefactor.projector
-            * &self.overall_factor
     }
 
     pub fn numerator_energy_power_caps(
@@ -2247,29 +2254,22 @@ impl Graph {
 mod tests {
     use std::collections::BTreeMap;
 
-    use crate::{
-        dot,
-        graph::{Graph, LMBext, parse::IntoGraph},
-        initialisation::test_initialise,
-        numerator::energy_degree::{
-            EnergyCandidateFamily, EnergyPowerAnalysisError, EnergyPowerAnalyzer, EnergyReference,
-            EquivalentEnergyCandidates,
-        },
-        utils::{
-            GS, W_,
-            symbols::{UvDenominatorClassId, UvMomentumProvenanceRole},
-        },
+    use crate::dot;
+    use crate::graph::{Graph, LMBext};
+    use crate::initialisation::test_initialise;
+    use crate::numerator::energy_degree::{
+        EnergyCandidateFamily, EnergyPowerAnalysisError, EnergyPowerAnalyzer, EnergyReference,
+        EquivalentEnergyCandidates,
     };
+    use crate::utils::symbols::{UvDenominatorClassId, UvMomentumProvenanceRole};
+    use crate::utils::{GS, W_};
     use linnet::half_edge::involution::EdgeIndex;
-    use spenso::shadowing::{ANTISYM, CYCLIC, SYM, symbolica_utils::ReplaceBuilderExt};
-    use spenso::structure::{
-        abstract_index::AIND_SYMBOLS,
-        representation::{LibraryRep, Minkowski},
-    };
-    use symbolica::{
-        atom::{Atom, AtomCore, AtomView, FunctionBuilder},
-        function, symbol,
-    };
+    use spenso::shadowing::symbolica_utils::ReplaceBuilderExt;
+    use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
+    use spenso::structure::abstract_index::AIND_SYMBOLS;
+    use spenso::structure::representation::{LibraryRep, Minkowski};
+    use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
+    use symbolica::{function, symbol};
 
     fn mink_index(label: &str) -> Atom {
         FunctionBuilder::new(LibraryRep::from(Minkowski {}).symbol())
@@ -2598,17 +2598,18 @@ mod tests {
     -> color_eyre::Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph soft_taylor_cograph {
+            projector=1
             edge [num=1 mass=1]
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0]
-            a -> b [id=1 lmb_id=0]
-            a -> b [id=2]
-            b -> c [id=3 lmb_id=1]
-            c -> d [id=4]
-            d -> a [id=5]
-            d -> outgoing [id=6]
+            incoming -> a [particle=H id=0]
+            a -> b [particle=H id=1 lmb_id=0]
+            a -> b [particle=H id=2]
+            b -> c [particle=H id=3 lmb_id=1]
+            c -> d [particle=H id=4]
+            d -> a [particle=H id=5]
+            d -> outgoing [particle=H id=6]
         })?;
         let soft_component = |index: Atom| {
             let owner = Atom::num(4);

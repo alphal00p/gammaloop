@@ -8,6 +8,96 @@
 
 use alphal00p_docs_schema::DocItem;
 
+#[alphal00p_docs::ty(
+    id = "Model",
+    title = "Model",
+    summary = "Owns validated particles, interactions, parameters, and indexed model lookups.",
+    format = "rust-markdown",
+    source = "crates/feynkit-model/src/model.rs",
+    source_id = "feynkit_model::model::Model"
+)]
+fn feynkit_model_entry() {}
+
+#[alphal00p_docs::ty(
+    id = "UfoLoader",
+    title = "UfoLoader",
+    summary = "Imports a UFO model through a caller-owned Python interpreter.",
+    format = "rust-markdown",
+    source = "crates/feynkit-ufo/src/lib.rs",
+    source_id = "feynkit_ufo::UfoLoader"
+)]
+fn feynkit_ufo_entry() {}
+
+#[alphal00p_docs::ty(
+    id = "FourMomentum",
+    title = "FourMomentum",
+    summary = "Represents contravariant four-momenta with the mostly-minus metric.",
+    format = "rust-markdown",
+    source = "crates/feynkit-kinematics/src/momentum.rs",
+    source_id = "feynkit_kinematics::momentum::FourMomentum"
+)]
+fn feynkit_kinematics_entry() {}
+
+#[alphal00p_docs::ty(
+    id = "ObservableBundleDefinition",
+    title = "Observable bundle definition",
+    summary = "Compiles observable definitions into sparse workers and independent receiving accumulators.",
+    format = "rust-markdown",
+    source = "crates/feynkit-observables/src/definition.rs",
+    source_id = "feynkit_observables::ObservableBundleDefinition"
+)]
+fn feynkit_observables_entry() {}
+
+#[alphal00p_docs::ty(
+    id = "FeynmanDiagram",
+    title = "FeynmanDiagram",
+    summary = "Carries model-aware diagrams, momentum routing, and symbolic numerators.",
+    format = "rust-markdown",
+    source = "crates/feynkit-graph/src/lib.rs",
+    source_id = "feynkit_graph::FeynmanDiagram"
+)]
+fn feynkit_graph_entry() {}
+
+#[alphal00p_docs::ty(
+    id = "Amplitude",
+    title = "Amplitude",
+    summary = "Builds coherent amputated amplitudes from compatible diagram operators.",
+    format = "rust-markdown",
+    source = "crates/feynkit-amplitude/src/lib.rs",
+    source_id = "feynkit_amplitude::Amplitude"
+)]
+fn feynkit_amplitude_entry() {}
+
+#[alphal00p_docs::ty(
+    id = "Process",
+    title = "Process",
+    summary = "Generates Feynman diagrams from a validated model and process specification.",
+    format = "rust-markdown",
+    source = "crates/feynkit-generator/src/process.rs",
+    source_id = "feynkit_generator::process::Process"
+)]
+fn feynkit_generator_entry() {}
+
+#[alphal00p_docs::ty(
+    id = "CffGenerator",
+    title = "CffGenerator",
+    summary = "Builds cross-free families with explicit ownership of the surface cache.",
+    format = "rust-markdown",
+    source = "crates/feynkit-cff/src/generation.rs",
+    source_id = "feynkit_cff::generation::CffGenerator"
+)]
+fn feynkit_cff_entry() {}
+
+#[alphal00p_docs::ty(
+    id = "TensorReducer",
+    title = "TensorReducer",
+    summary = "Reduces selected integrated vectors using native Spenso tensor projectors.",
+    format = "rust-markdown",
+    source = "crates/feynkit-tensor/src/reduction.rs",
+    source_id = "feynkit_tensor::reduction::TensorReducer"
+)]
+fn feynkit_tensor_entry() {}
+
 #[alphal00p_docs::trait_item(
     id = "GammaLoopContext",
     title = "GammaLoopContext",
@@ -125,7 +215,7 @@ fn gammalooprs_precise_batch_sample_evaluation_result() {}
     title = "Mergeable histogram snapshot",
     summary = "Stores raw per-bin statistics, underflow, overflow, and metadata in a serializable snapshot.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/statistics.rs",
     source_id = "gammalooprs::observables::HistogramSnapshot"
 )]
 fn gammalooprs_histogram_snapshot() {}
@@ -133,9 +223,9 @@ fn gammalooprs_histogram_snapshot() {}
 #[alphal00p_docs::func(
     id = "HistogramSnapshot::merge",
     title = "Merge histogram snapshots",
-    summary = "Combines compatible raw-stat snapshots without losing reconstructible accumulator state.",
+    summary = "Pools compatible raw statistics from independent draws of the same population.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/statistics.rs",
     source_id = "gammalooprs::observables::HistogramSnapshot::merge"
 )]
 fn gammalooprs_histogram_snapshot_merge() {}
@@ -143,9 +233,9 @@ fn gammalooprs_histogram_snapshot_merge() {}
 #[alphal00p_docs::func(
     id = "HistogramSnapshot::rebin",
     title = "Rebin a histogram snapshot",
-    summary = "Combines contiguous continuous bins while preserving raw statistics and rejecting invalid factors.",
+    summary = "Combines contiguous bins when recorded covariance covers the required moments.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/rebinning.rs",
     source_id = "gammalooprs::observables::HistogramSnapshot::rebin"
 )]
 fn gammalooprs_histogram_snapshot_rebin() {}
@@ -155,7 +245,7 @@ fn gammalooprs_histogram_snapshot_rebin() {}
     title = "Histogram accumulator",
     summary = "Accumulates statistically independent samples before producing mergeable histogram snapshots.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/statistics.rs",
     source_id = "gammalooprs::observables::HistogramAccumulatorState"
 )]
 fn gammalooprs_histogram_accumulator_state() {}
@@ -165,7 +255,7 @@ fn gammalooprs_histogram_accumulator_state() {}
     title = "Snapshot a histogram accumulator",
     summary = "Captures the accumulator's current raw statistics in a serializable histogram snapshot.",
     format = "rust-markdown",
-    source = "crates/gammalooprs/src/observables/mod.rs",
+    source = "crates/feynkit-observables/src/statistics.rs",
     source_id = "gammalooprs::observables::HistogramAccumulatorState::snapshot"
 )]
 fn gammalooprs_histogram_accumulator_state_snapshot() {}
@@ -644,24 +734,24 @@ fn linnet_base_subgraph() {}
 fn linnet_subgraph_like() {}
 
 #[alphal00p_docs::trait_item(
-    id = "NodeStorage",
-    title = "Node-storage interface",
-    summary = "Defines a graph's node data, transformed storage family, neighbor representation, and neighbor iterator.",
+    id = "Topology",
+    title = "Node topology interface",
+    summary = "Partitions half-edges into nodes: crowns, identification of nodes, and compaction, partitions and permutations that report typed renumberings.",
     format = "rust-markdown",
     source = "crates/linnet/src/half_edge/nodestore.rs",
-    source_id = "linnet::half_edge::nodestore::NodeStorage"
+    source_id = "linnet::half_edge::nodestore::Topology"
 )]
-fn linnet_node_storage() {}
+fn linnet_topology() {}
 
 #[alphal00p_docs::trait_item(
-    id = "NodeStorageOps",
-    title = "Mutable node-storage operations",
-    summary = "Adds construction, extraction, node identification, validation, traversal, and data mapping to a node-storage backend.",
+    id = "Checkpoint",
+    title = "Topology checkpoints",
+    summary = "Rolls back or commits node additions, attachments, anchors and identifications made since a checkpoint.",
     format = "rust-markdown",
     source = "crates/linnet/src/half_edge/nodestore.rs",
-    source_id = "linnet::half_edge::nodestore::NodeStorageOps"
+    source_id = "linnet::half_edge::nodestore::Checkpoint"
 )]
-fn linnet_node_storage_ops() {}
+fn linnet_checkpoint() {}
 
 #[alphal00p_docs::trait_item(
     id = "TensorStructure",
@@ -872,16 +962,6 @@ fn idenso_cook_settings() {}
     source_id = "idenso::cook::Cookable"
 )]
 fn idenso_cookable() {}
-
-#[alphal00p_docs::trait_item(
-    id = "SelectiveExpand",
-    title = "Selective expansion",
-    summary = "Expands only tensor families selected by their representation.",
-    format = "rust-markdown",
-    source = "crates/idenso/src/selective_expand.rs",
-    source_id = "idenso::selective_expand::SelectiveExpand"
-)]
-fn idenso_selective_expand() {}
 
 #[alphal00p_docs::macro_item(
     id = "bis",
@@ -1165,8 +1245,8 @@ pub(super) fn for_component(component: &str) -> Option<Vec<DocItem>> {
             __alphal00p_docs_trait_linnet_inclusion(),
             __alphal00p_docs_trait_linnet_base_subgraph(),
             __alphal00p_docs_trait_linnet_subgraph_like(),
-            __alphal00p_docs_trait_linnet_node_storage(),
-            __alphal00p_docs_trait_linnet_node_storage_ops(),
+            __alphal00p_docs_trait_linnet_topology(),
+            __alphal00p_docs_trait_linnet_checkpoint(),
         ],
         "spenso" => vec![
             __alphal00p_docs_trait_spenso_tensor_structure(),
@@ -1196,7 +1276,6 @@ pub(super) fn for_component(component: &str) -> Option<Vec<DocItem>> {
             __alphal00p_docs_trait_idenso_index_tooling(),
             __alphal00p_docs_ty_idenso_cook_settings(),
             __alphal00p_docs_trait_idenso_cookable(),
-            __alphal00p_docs_trait_idenso_selective_expand(),
             __alphal00p_docs_macro_idenso_bis(),
             __alphal00p_docs_macro_idenso_cof(),
             __alphal00p_docs_macro_idenso_coad(),
@@ -1220,6 +1299,21 @@ pub(super) fn for_component(component: &str) -> Option<Vec<DocItem>> {
             __alphal00p_docs_func_vakint_expression_evaluate_integral(),
             __alphal00p_docs_ty_vakint_numerical_evaluation_result(),
         ],
+        "feynkit" => {
+            let mut model = __alphal00p_docs_ty_feynkit_model_entry();
+            // Keep the implementation source while linking through the facade export.
+            model.source.as_mut()?.identifier = "feynkit::Model".to_owned();
+            vec![model]
+        }
+        "feynkit-model" => vec![__alphal00p_docs_ty_feynkit_model_entry()],
+        "feynkit-ufo" => vec![__alphal00p_docs_ty_feynkit_ufo_entry()],
+        "feynkit-kinematics" => vec![__alphal00p_docs_ty_feynkit_kinematics_entry()],
+        "feynkit-observables" => vec![__alphal00p_docs_ty_feynkit_observables_entry()],
+        "feynkit-graph" => vec![__alphal00p_docs_ty_feynkit_graph_entry()],
+        "feynkit-amplitude" => vec![__alphal00p_docs_ty_feynkit_amplitude_entry()],
+        "feynkit-generator" => vec![__alphal00p_docs_ty_feynkit_generator_entry()],
+        "feynkit-cff" => vec![__alphal00p_docs_ty_feynkit_cff_entry()],
+        "feynkit-tensor" => vec![__alphal00p_docs_ty_feynkit_tensor_entry()],
         _ => return None,
     })
 }

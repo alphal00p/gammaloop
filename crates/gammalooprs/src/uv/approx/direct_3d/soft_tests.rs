@@ -2,36 +2,33 @@ use super::super::branches::{DirectResidueBranches, DirectResidueKey};
 use super::test_support::{ThermalCff, empty_forest_node, forest_node, host_node};
 use super::*;
 use crate::cff::expression::OrientationID;
+use crate::dot;
+use crate::graph::cuts::CutSet;
+use crate::graph::{FeynmanGraph, Graph};
+use crate::initialisation::test_initialise;
+use crate::numerator::AppliedFeynmanRule;
+use crate::numerator::aind::Aind;
+use crate::settings::global::OrientationPattern;
+use crate::utils::GS;
+use crate::uv::PrivateIndexOwner;
+use crate::uv::UltravioletGraph;
+use crate::uv::approx::direct_3d::{Direct3dCts, DirectSector};
+use crate::uv::approx::local_3d::{
+    Local3DConceptualBranch, Local3DMaterialization, Local3DProjectionPath, Local3DSignedBranch,
+    Localizer,
+};
+use crate::uv::approx::{OrientationProjection, Rooted};
 use crate::uv::hedge_poset::OwnedForestNode;
 use crate::uv::test_fixtures::local_3d_settings;
 use crate::uv::thermal_zero_mode::tests::connected_region;
-use crate::{
-    dot,
-    graph::parse::IntoGraph,
-    graph::{FeynmanGraph, Graph, cuts::CutSet},
-    initialisation::test_initialise,
-    settings::global::OrientationPattern,
-    utils::GS,
-    uv::{
-        Integrands, UVgenerationSettings, UltravioletGraph,
-        approx::{
-            OrientationProjection, Rooted,
-            direct_3d::{Direct3dCts, DirectSector},
-            local_3d::{
-                Local3DConceptualBranch, Local3DMaterialization, Local3DProjectionPath,
-                Local3DSignedBranch, Localizer,
-            },
-        },
-    },
-};
+use crate::uv::{Integrands, UVgenerationSettings};
 use gammaloop_tracing_filter::LogMessage;
-use idenso::shorthands::metric::MetricSimplifier;
+use idenso::tensor::SymbolicTensor;
+use idenso::{CookMode, CookSettings, IndexTooling};
 use linnet::half_edge::involution::EdgeIndex;
-use linnet::half_edge::subgraph::SubSetOps;
-use spenso::{
-    network::tags::SPENSO_TAG,
-    structure::representation::{Minkowski, RepName},
-};
+use linnet::half_edge::subgraph::{ModifySubSet, SubSetOps};
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::representation::{Minkowski, RepName};
 use symbolica::{function, symbol};
 use three_dimensional_reps::ThermalDistributionCall;
 
@@ -103,17 +100,15 @@ impl ForestNodeLike for TestNode {
 }
 
 fn scalar_two_point_graph() -> Graph {
-    dot!(
-        digraph scalar_self_energy {
-            edge [particle="H" num=1];
-            node [num=1];
-            ext [style=invis];
-            ext -> A:0 [id=0];
-            B:1 -> ext [id=1];
-            A -> B [id=2];
-            A -> B [id=3];
-        }
-    )
+    dot!(digraph scalar_self_energy { graph [projector=1]
+        edge [particle="H" num=1];
+        node [num=1];
+        ext [style=invis];
+        ext -> A:0 [id=0];
+        B:1 -> ext [id=1];
+        A -> B [id=2 lmb_id=0];
+        A -> B [id=3];
+    })
     .unwrap()
 }
 
@@ -232,13 +227,13 @@ fn one_orientation_cff_hard_charts_match_direct_external_jets() -> Result<()> {
     );
     let oriented_cff = residue_integrands.iter().next().unwrap().1;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let active_started = start(
         &ctx,
         &current,
         oriented_cff,
         &graph
-            .numerator(&current.reduced_subgraph(&root), root.subgraph())
+            .numerator(&current.reduced_subgraph(&root), root.subgraph())?
             .get_single_atom()
             .unwrap(),
         None,
@@ -266,20 +261,27 @@ fn one_orientation_cff_hard_charts_match_direct_external_jets() -> Result<()> {
         .expect("the scalar bubble has an internal propagator")
         .2
         .data
-        .mass_atom()
+        .mass_atom(&graph.model)
         * &mass_scope;
     let minkowski = Minkowski {}.new_rep(4).to_symbolic([]);
     let loop_momentum = GS.emr_vec(loop_edge, minkowski.clone());
     let homogeneous_numerator = physical_mass.pow(2)
         - function!(SPENSO_TAG.dot, loop_momentum.clone(), loop_momentum.clone());
-    let tree_denominator = GS.wrap_tree_denoms(
-        graph.denominator(&graph.tree_edges.subtract(&graph.initial_state_cut), |_| -1),
-    );
+    let tree_denominator = GS.wrap_tree_denoms(graph.denominator(
+        &graph.tree_edges.subtract(&graph.initial_state_cut),
+        &graph.model,
+        |_| -1,
+    ));
     // Expand the bilinear dot shorthand before asking Symbolica for the
     // independent direct jet.  Otherwise it treats `dot` as an opaque
     // function and leaves formally equivalent derivatives in different
     // normal forms in the direct and hard charts.
-    let active_with_numerator = (&active_started * &homogeneous_numerator).expand_dots()?;
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+    let active_with_numerator = &active_started * &homogeneous_numerator;
+    let expanded =
+        SymbolicTensor::infer_indexed(cooking.try_cook(active_with_numerator.as_view())?)?
+            .expand_dots()?;
+    let active_with_numerator = cooking.uncook(expanded.expression().as_view());
     let started = &active_with_numerator * &tree_denominator;
 
     let reduced = current.reduced_subgraph(&root);
@@ -361,7 +363,7 @@ fn soft_hard_laurent_projection_matches_external_jets_and_keeps_mass() -> Result
     let graph = scalar_two_point_graph();
     let root = root_node(&graph);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
 
     for dod in 0..=2 {
         let current = two_point_node(&graph, dod);
@@ -381,7 +383,7 @@ fn soft_hard_laurent_projection_matches_external_jets_and_keeps_mass() -> Result
             .expect("the scalar bubble has an internal propagator")
             .2
             .data
-            .mass_atom();
+            .mass_atom(&graph.model);
         let minkowski = Minkowski {}.new_rep(4).to_symbolic([]);
         let mass_scope = function!(*LOCAL_3D_MASS_SCOPE, usize::from(loop_edge) as i64);
         let scoped_mass = &physical_mass * &mass_scope;
@@ -508,18 +510,16 @@ fn assert_integrated_vertex_keeps_its_soft_jet(
     coefficient: impl FnOnce(&Atom) -> Atom,
 ) -> Result<()> {
     test_initialise()?;
-    let mut graph: Graph = dot!(
-        digraph integrated_mass_vertex {
-            edge [particle="H" num=1];
-            node [num=1];
-            ext [style=invis];
-            ext -> A:0 [id=0];
-            B:1 -> ext [id=1];
-            A -> B [id=2 lmb_index=0];
-            A -> B [id=3];
-            A -> A [id=4 lmb_index=1];
-        }
-    )?;
+    let mut graph: Graph = dot!(digraph integrated_mass_vertex { graph [projector=1]
+        edge [particle="H" num=1];
+        node [num=1];
+        ext [style=invis];
+        ext -> A:0 [id=0];
+        B:1 -> ext [id=1];
+        A -> B [id=2 lmb_id=0];
+        A -> B [id=3];
+        A -> A [id=4 lmb_id=1];
+    })?;
     let current = two_point_node(&graph, 1);
     let child_subgraph = graph.edge_subgraph(&[4]);
     let child = TestNode {
@@ -534,7 +534,7 @@ fn assert_integrated_vertex_keeps_its_soft_jet(
         .expect("the integrated source is the massive tadpole")
         .2
         .data
-        .mass_atom();
+        .mass_atom(&graph.model);
     let coefficient = coefficient(&physical_mass);
     let settings = UVgenerationSettings {
         add_marker: false,
@@ -553,10 +553,11 @@ fn assert_integrated_vertex_keeps_its_soft_jet(
     let orientation =
         OrientationProjection::exact_expression(&production, &options, &orientation_pattern, false);
     let localizer = Localizer::new(&cutset, orientation);
-    let unprojected = localizer.localize(&coefficient, &mut graph, &child)?;
+    let coefficient_tensor = AppliedFeynmanRule::new(coefficient.clone())?.expr;
+    let unprojected = localizer.localize(&coefficient_tensor, &mut graph, &child)?;
     let active_subgraph = current.reduced_subgraph(&child);
     let expected = {
-        let ctx = UVCtx::new(&graph, &settings);
+        let ctx = UVCtx::new(&graph, &graph.model, &settings);
         let (_, lmb) = coordinate_lmb(&ctx, &current, &child, None, &[], &active_subgraph)?;
         let started = DirectResidueBranches::from_transient(&unprojected.active)?.fallible_map(
             |_, atom| {
@@ -594,7 +595,7 @@ fn assert_integrated_vertex_keeps_its_soft_jet(
         expected
     };
     let actual = Direct3dApproximation::new(localizer, &mut graph, &settings).run_integrated(
-        &[(&coefficient, &child)],
+        &[(&coefficient_tensor, &child)],
         &child,
         &current,
         &child,
@@ -631,21 +632,20 @@ fn disconnected_finite_mass_vertex_keeps_its_sibling_mass_inert() -> Result<()> 
     // the bubble parent, while the second is outside it and has the same mass.
     // Giving the sibling a squared mass makes accidental co-scaling retain a
     // spurious quadratic external-soft term even after orientation summation.
-    let mut graph: Graph = dot!(
-        digraph disconnected_finite_mass_vertices {
-            edge [particle="H" num=1];
-            node [num=1];
-            ext [style=invis];
-            ext -> A:0 [id=0];
-            C:1 -> ext [id=1];
-            A -> B [id=2 lmb_index=0];
-            A -> B [id=3];
-            A -> A [id=4 lmb_index=1];
-            C -> C [id=5 lmb_index=2];
-            B -> C [id=6];
-        }
-    )?;
-    let inside_subgraph = graph.edge_subgraph(&[4]);
+    let mut graph: Graph = dot!(digraph disconnected_finite_mass_vertices { graph [projector=1]
+        edge [particle="H" num=1];
+        node [num=1];
+        ext [style=invis];
+        ext -> A:0 [id=0];
+        C:1 -> ext [id=1];
+        A -> B [id=2 lmb_id=0];
+        A -> B [id=3];
+        A -> A [id=4 lmb_id=1];
+        C -> C [id=5 lmb_id=2];
+        B -> C [id=6];
+    })?;
+    let mut inside_subgraph = graph.empty_subgraph::<SuBitGraph>();
+    inside_subgraph.add(graph[&EdgeIndex(4)].1);
     let inside = TestNode {
         lmb: graph.lmb_of(&inside_subgraph),
         subgraph: inside_subgraph,
@@ -673,8 +673,8 @@ fn disconnected_finite_mass_vertex_keeps_its_sibling_mass_inert() -> Result<()> 
         dod: 0,
         scheme: ApproximationType::MUV,
     };
-    let mass = graph[&EdgeIndex(4)].0.mass_atom();
-    assert_eq!(mass, graph[&EdgeIndex(5)].0.mass_atom());
+    let mass = graph[&EdgeIndex(4)].0.mass_atom(&graph.model);
+    assert_eq!(mass, graph[&EdgeIndex(5)].0.mass_atom(&graph.model));
     let sibling_coefficient = mass.pow(2);
     let one = Atom::one();
     let settings = UVgenerationSettings {
@@ -697,8 +697,11 @@ fn disconnected_finite_mass_vertex_keeps_its_sibling_mass_inert() -> Result<()> 
     let orientation =
         OrientationProjection::exact_expression(&production, &options, &orientation_pattern, false);
     let localizer = Localizer::new(&cutset, orientation);
+    let mass_tensor = AppliedFeynmanRule::new(mass.clone())?.expr;
+    let sibling_tensor = AppliedFeynmanRule::new(sibling_coefficient.clone())?.expr;
+    let one_tensor = AppliedFeynmanRule::new(one.clone())?.expr;
     let actual = Direct3dApproximation::new(localizer, &mut graph, &settings).run_integrated(
-        &[(&mass, &inside), (&sibling_coefficient, &outside)],
+        &[(&mass_tensor, &inside), (&sibling_tensor, &outside)],
         &prefix,
         &current,
         &inside,
@@ -706,7 +709,7 @@ fn disconnected_finite_mass_vertex_keeps_its_sibling_mass_inert() -> Result<()> 
         &inside,
     )?;
     let control = Direct3dApproximation::new(localizer, &mut graph, &settings).run_integrated(
-        &[(&mass, &inside), (&one, &outside)],
+        &[(&mass_tensor, &inside), (&one_tensor, &outside)],
         &prefix,
         &current,
         &inside,
@@ -729,6 +732,112 @@ fn disconnected_finite_mass_vertex_keeps_its_sibling_mass_inert() -> Result<()> 
         residual.is_zero(),
         "the disjoint finite vertex's equal physical mass must remain a scalar spectator: {residual}"
     );
+    Ok(())
+}
+
+#[test]
+fn disconnected_finite_counterterms_keep_their_contractions_apart() -> Result<()> {
+    test_initialise()?;
+    // Two integrated tadpoles as finite effective vertices of one prefix. Each
+    // coefficient contracts a Lorentz index that its own integration restored
+    // as the same backend dummy.
+    let mut graph: Graph = dot!(digraph disconnected_finite_contractions { graph [projector=1]
+        edge [particle="H" num=1];
+        node [num=1];
+        ext [style=invis];
+        ext -> A:0 [id=0];
+        C:1 -> ext [id=1];
+        A -> B [id=2 lmb_id=0];
+        A -> B [id=3];
+        A -> A [id=4 lmb_id=1];
+        C -> C [id=5 lmb_id=2];
+        B -> C [id=6];
+    })?;
+    let node = |edges: &[usize], dod, scheme| {
+        let mut subgraph = graph.empty_subgraph::<SuBitGraph>();
+        for &edge in edges {
+            subgraph.add(graph[&EdgeIndex(edge)].1);
+        }
+        TestNode {
+            lmb: graph.lmb_of(&subgraph),
+            subgraph,
+            dod,
+            scheme,
+        }
+    };
+    let inside = node(&[4], 1, ApproximationType::IR);
+    let outside = node(&[5], 2, ApproximationType::IR);
+    let current = node(&[2, 3, 4], 1, ApproximationType::IR);
+    let prefix = node(&[4, 5], 0, ApproximationType::MUV);
+    let dot_product = |left: usize, right: usize, dummy: Aind| -> Result<_> {
+        let mu = Minkowski {}.new_rep(4).to_symbolic([Atom::from(dummy)]);
+        Ok(AppliedFeynmanRule::new(
+            function!(GS.emr_mom, left, &mu) * function!(GS.emr_mom, right, &mu),
+        )?
+        .expr)
+    };
+    let backend = [
+        dot_product(0, 1, Aind::Dummy(1_000_000))?,
+        dot_product(0, 0, Aind::Dummy(1_000_000))?,
+    ];
+    let given = graph.empty_subgraph::<SuBitGraph>();
+    let scoped = [(&backend[0], &inside), (&backend[1], &outside)]
+        .into_iter()
+        .map(|(coefficient, component)| {
+            PrivateIndexOwner::Integration {
+                current: &component.subgraph,
+                given: &given,
+            }
+            .own(coefficient)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let separate = [
+        dot_product(0, 1, Aind::Dummy(1))?,
+        dot_product(0, 0, Aind::Dummy(2))?,
+    ];
+    let settings = UVgenerationSettings {
+        add_marker: false,
+        ..Default::default()
+    };
+    let orientation_pattern = OrientationPattern::default();
+    let cutset = CutSet::empty(3);
+    let options = graph.denominator_only_cff_3d_expression_options();
+    let canonization = graph.get_esurface_canonization(&graph.loop_momentum_basis);
+    let contract_edges = graph.paired_edges(&graph.tree_edges.subtract(&graph.initial_state_cut));
+    let one = Atom::one();
+    let production = graph.generate_3d_expression_for_integrand(
+        &contract_edges,
+        &canonization,
+        &options,
+        Some(&one),
+    )?;
+    let orientation =
+        OrientationProjection::exact_expression(&production, &options, &orientation_pattern, false);
+    let localizer = Localizer::new(&cutset, orientation);
+    let mut run = |first, second| -> Result<Atom> {
+        let cts = Direct3dApproximation::new(localizer, &mut graph, &settings).run_integrated(
+            &[(first, &inside), (second, &outside)],
+            &prefix,
+            &current,
+            &inside,
+            &current,
+            &inside,
+        )?;
+        let [sector] = cts.sectors()? else {
+            panic!("one disconnected finite prefix must retain one active/frozen sector")
+        };
+        Ok(sector
+            .active
+            .factorized_sum()
+            .expand()
+            .canonize(Aind::Dummy)?)
+    };
+
+    // Unscoped, the shared backend dummy would contract different components.
+    assert!(run(&backend[0], &backend[1]).is_err());
+    let actual = run(&scoped[0], &scoped[1])?;
+    assert!(!actual.is_zero());
+    assert_eq!(actual, run(&separate[0], &separate[1])?);
     Ok(())
 }
 
@@ -900,7 +1009,7 @@ fn soft_hard_chart_coscales_free_and_terminal_uv_mass_from_inner_u() -> Result<(
     let mut outer = two_point_node(&graph, 2);
     outer.scheme = ApproximationType::IR;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
 
     let loop_edge = *inner
         .lmb
@@ -914,7 +1023,7 @@ fn soft_hard_chart_coscales_free_and_terminal_uv_mass_from_inner_u() -> Result<(
         .expect("the scalar bubble has an internal propagator")
         .2
         .data
-        .mass_atom()
+        .mass_atom(&graph.model)
         * &scope;
     let uv_expansion_mass = Atom::var(GS.m_uv_expansion) * &scope;
     let uv_vacuum_mass = Atom::var(GS.m_uv_vacuum) * &scope;
@@ -988,7 +1097,7 @@ fn soft_laurent_projection_expands_materialized_internal_energy() -> Result<()> 
     let graph = scalar_two_point_graph();
     let root = root_node(&graph);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let minkowski = Minkowski {}.new_rep(4).to_symbolic([]);
 
     for dod in 1..=2 {
@@ -1009,7 +1118,7 @@ fn soft_laurent_projection_expands_materialized_internal_energy() -> Result<()> 
             .expect("the scalar bubble has an internal propagator")
             .2
             .data
-            .mass_atom();
+            .mass_atom(&graph.model);
         let mass_scope = function!(*LOCAL_3D_MASS_SCOPE, usize::from(loop_edge) as i64);
         let mass = physical_mass * mass_scope;
         let loop_momentum = GS.emr_vec(loop_edge, minkowski.clone());
@@ -1035,7 +1144,11 @@ fn soft_laurent_projection_expands_materialized_internal_energy() -> Result<()> 
         } else {
             Atom::one() / &base + loop_external / base.pow(3)
         };
-        let difference = (actual - expected).expand_dots()?.expand();
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let difference = actual - expected;
+        let expanded = SymbolicTensor::infer_indexed(cooking.try_cook(difference.as_view())?)?
+            .expand_dots()?;
+        let difference = cooking.uncook(expanded.expression().as_view()).expand();
         assert!(
             difference.is_zero(),
             "unexpected degree-{dod} materialized internal-energy soft projection: {difference}"
@@ -1052,7 +1165,7 @@ fn soft_projection_holds_cograph_tree_denominators() -> Result<()> {
     let root = root_node(&graph);
     let current = two_point_node(&graph, 1);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let external_edge = *current
         .lmb
         .ext_edges
@@ -1065,7 +1178,7 @@ fn soft_projection_holds_cograph_tree_denominators() -> Result<()> {
         .expect("the scalar bubble has an internal propagator")
         .2
         .data
-        .mass_atom();
+        .mass_atom(&graph.model);
     let loop_edge = *current
         .lmb
         .loop_edges
@@ -1090,10 +1203,18 @@ fn soft_projection_holds_cograph_tree_denominators() -> Result<()> {
 #[test]
 fn nested_soft_projection_scales_only_the_component_boundary_after_routing() -> Result<()> {
     test_initialise().unwrap();
-    let graph: Graph =
-        include_str!("../../../../../../tests/resources/graphs/gamma_star_ddbar_top_bubble.dot")
-            .into_graph(&crate::utils::load_generic_model("sm"))?;
-    let child_subgraph = graph.edge_subgraph(&[7, 8]);
+    let graph: Graph = Graph::from_dot(
+        include_str!("../../../../../../tests/resources/graphs/gamma_star_ddbar_top_bubble.dot"),
+        &crate::utils::load_generic_model("sm"),
+    )
+    .map(|mut graphs| {
+        assert_eq!(graphs.len(), 1, "one fixture graph expected");
+        graphs.remove(0)
+    })?;
+    let mut child_subgraph = graph.empty_subgraph::<SuBitGraph>();
+    for edge in [EdgeIndex(7), EdgeIndex(8)] {
+        child_subgraph.add(graph[&edge].1);
+    }
     let child = TestNode {
         lmb: graph.try_compatible_sub_lmb(
             &child_subgraph,
@@ -1112,7 +1233,7 @@ fn nested_soft_projection_scales_only_the_component_boundary_after_routing() -> 
     )?;
     let root = root_node(&graph);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
 
     assert_eq!(
         graph.loop_momentum_basis.loop_edges.raw,
@@ -1136,7 +1257,7 @@ fn nested_soft_projection_scales_only_the_component_boundary_after_routing() -> 
         .loop_edges
         .first()
         .expect("the nested child has a loop carrier");
-    let mass = graph[EdgeIndex(7)].mass_atom()
+    let mass = graph[EdgeIndex(7)].mass_atom(&graph.model)
         * function!(*LOCAL_3D_MASS_SCOPE, usize::from(loop_edge) as i64);
     let graph_external_spectator = GS.emr_mom(EdgeIndex(0), GS.cind(0));
     let boundary_energy_shift = GS.emr_mom(EdgeIndex(5), GS.cind(0));
@@ -1160,11 +1281,13 @@ fn nested_soft_projection_scales_only_the_component_boundary_after_routing() -> 
 #[test]
 fn appendix_b1_nested_routes_keep_the_graph_canonical_enclosing_chart() -> Result<()> {
     test_initialise()?;
-    let graph: Graph = include_str!(
+    let graph: Graph = Graph::from_dot(include_str!(
         "../../../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
-    )
-    .into_graph(&crate::utils::load_generic_model("sm"))?;
-    let parent_subgraph = graph.edge_subgraph(&[2, 3, 4, 5, 6]);
+    ), &crate::utils::load_generic_model("sm")).map(|mut graphs| { assert_eq!(graphs.len(), 1, "one fixture graph expected"); graphs.remove(0) })?;
+    let mut parent_subgraph = graph.empty_subgraph::<SuBitGraph>();
+    for edge in [2, 3, 4, 5, 6].map(EdgeIndex) {
+        parent_subgraph.add(graph[&edge].1);
+    }
     let parent = TestNode {
         lmb: graph.try_compatible_sub_lmb(
             &parent_subgraph,
@@ -1176,7 +1299,7 @@ fn appendix_b1_nested_routes_keep_the_graph_canonical_enclosing_chart() -> Resul
         scheme: ApproximationType::IR,
     };
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
 
     for (child_edges, expected_child_route) in [
         (&[3, 4][..], vec![EdgeIndex(3)]),
@@ -1219,20 +1342,17 @@ fn appendix_b1_nested_routes_keep_the_graph_canonical_enclosing_chart() -> Resul
 #[test]
 fn nested_banana_retains_quotient_carriers_after_an_integrated_prefix() -> Result<()> {
     test_initialise()?;
-    let graph: Graph = dot!(
-        digraph banana {
+    let graph: Graph = dot!(digraph banana { graph [projector=1]
             edge [particle=scalar_1 num=1]
             node [num=1]
             ext [style=invis]
             ext -> a:0 [id=5]
             b:1 -> ext [id=4]
-            a -> b [id=1]
-            a -> b [id=2]
-            a -> b [id=3]
+            a -> b [id=1 lmb_id=0]
+            a -> b [id=2 lmb_id=1]
+            a -> b [id=3 lmb_id=2]
             a -> b [id=0]
-        },
-        "scalars"
-    )?;
+        }, "scalars")?;
     let node = |edges: &[usize]| {
         let subgraph = graph.edge_subgraph(edges);
         TestNode {
@@ -1246,7 +1366,7 @@ fn nested_banana_retains_quotient_carriers_after_an_integrated_prefix() -> Resul
     let child = node(&[0, 1, 2]);
     let parent = node(&[0, 1, 2, 3]);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let child_active = child.reduced_subgraph(&integrated);
     let (_, child_lmb) = coordinate_lmb(&ctx, &child, &integrated, None, &[], &child_active)?;
     assert_eq!(child_lmb.loop_edges.raw, vec![EdgeIndex(0)]);
@@ -1311,8 +1431,7 @@ fn nested_banana_retains_quotient_carriers_after_an_integrated_prefix() -> Resul
 #[test]
 fn nested_route_rejects_a_retained_affine_graph_external_carrier() -> Result<()> {
     test_initialise()?;
-    let graph: Graph = dot!(
-        digraph nested_soft_affine_routing {
+    let graph: Graph = dot!(digraph nested_soft_affine_routing { graph [projector=1]
             edge [particle=scalar_1 num=1]
             node [num=1]
             ext [style=invis]
@@ -1324,10 +1443,11 @@ fn nested_route_rejects_a_retained_affine_graph_external_carrier() -> Result<()>
             v3 -> v4 [id=5]
             v1 -> v4 [id=6 lmb_id=1]
             v2 -> v2 [id=7 lmb_id=2]
-        },
-        "scalars"
-    )?;
-    let child_subgraph = graph.edge_subgraph(&[2, 3, 5, 6]);
+        }, "scalars")?;
+    let mut child_subgraph = graph.empty_subgraph::<SuBitGraph>();
+    for edge in [2, 3, 5, 6].map(EdgeIndex) {
+        child_subgraph.add(graph[&edge].1);
+    }
     let affine_carrier = EdgeIndex(2);
     assert!(
         graph.loop_momentum_basis.edge_signatures[affine_carrier]
@@ -1360,7 +1480,7 @@ fn nested_route_rejects_a_retained_affine_graph_external_carrier() -> Result<()>
         lmb: affine_lmb,
     };
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     // Integrating an unrelated tadpole does not change this carrier's affine
     // routing. A nonempty inactive prefix must not switch off the guard.
     let tadpole = graph.edge_subgraph(&[7]);
@@ -1409,7 +1529,7 @@ fn production_ir_dispatch_composes_h_for_d0_d1_d2() -> Result<()> {
     let orientation =
         OrientationProjection::exact_expression(&production, &options, &orientation_pattern, false);
     let key = DirectResidueKey::production(OrientationID(0));
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
 
     for dod in 0..=2 {
         let ir = two_point_node(&graph, dod);
@@ -1431,7 +1551,7 @@ fn production_ir_dispatch_composes_h_for_d0_d1_d2() -> Result<()> {
             .expect("the scalar bubble has an internal propagator")
             .2
             .data
-            .mass_atom()
+            .mass_atom(&graph.model)
             * &scope;
         let physical_energy = GS.ose_full(loop_edge, loop_edge, physical_mass.clone(), None);
         let integrand = Atom::one() / physical_energy.pow(3 - dod as i64);
@@ -1443,7 +1563,7 @@ fn production_ir_dispatch_composes_h_for_d0_d1_d2() -> Result<()> {
             Integrands::from_iter([(crate::cff::CutCFFIndex::new_all_none(), integrand.clone())]);
         let input = DirectResidueBranches::from_keyed([(key.clone(), input)])?;
         // Resolve the retained definitions only for this scalar oracle.
-        let ir_result = apply_taylor(&ctx, orientation, &ir, &ir, None, ir.lmb(), &input)?
+        let ir_result = apply_taylor(&ctx, orientation, &ir, &ir, None, ir.lmb(), &input, None)?
             .materialize(false)?
             .resolved()?;
         let ir_step = Local3DLoopRescaling::FullSubgraph.projection_step(
@@ -1501,6 +1621,7 @@ fn production_ir_dispatch_composes_h_for_d0_d1_d2() -> Result<()> {
             None,
             ordinary.lmb(),
             &input,
+            None,
         )?
         .materialize(false)?
         .resolved()?;
@@ -1517,7 +1638,7 @@ fn production_ir_dispatch_composes_h_for_d0_d1_d2() -> Result<()> {
                 &ir,
                 &integrand,
                 &graph
-                    .numerator(&ir.reduced_subgraph(&ir), ir.subgraph())
+                    .numerator(&ir.reduced_subgraph(&ir), ir.subgraph())?
                     .get_single_atom()
                     .unwrap(),
                 None,
@@ -1633,13 +1754,13 @@ fn one_orientation_ir_dispatch_stores_one_combined_h_atom_per_residue() -> Resul
     };
     let active_subgraph = current.reduced_subgraph(&root);
     let expected = {
-        let ctx = UVCtx::new(&graph, &settings);
+        let ctx = UVCtx::new(&graph, &graph.model, &settings);
         let started = start(
             &ctx,
             &current,
             &input_atom,
             &graph
-                .numerator(&current.reduced_subgraph(&root), root.subgraph())
+                .numerator(&current.reduced_subgraph(&root), root.subgraph())?
                 .get_single_atom()
                 .unwrap(),
             Some(&active_subgraph),
@@ -1769,10 +1890,7 @@ fn one_orientation_ir_dispatch_stores_one_combined_h_atom_per_residue() -> Resul
 }
 
 #[test]
-#[should_panic(
-    expected = "local on-shell counterterms are deferred until local counterterms can be derived from the 4D expanded representation"
-)]
-fn local_3d_os_dispatch_is_unconditionally_deferred() {
+fn local_3d_os_dispatch_rejects_a_nonfermionic_component() {
     test_initialise().unwrap();
     let mut graph = scalar_two_point_graph();
     let mut current = two_point_node(&graph, 1);
@@ -1783,7 +1901,7 @@ fn local_3d_os_dispatch_is_unconditionally_deferred() {
     let localizer = Localizer::new(&cutset, OrientationProjection::four_d(&orientation_pattern));
     let settings = local_3d_settings();
 
-    Direct3dApproximation::new(localizer, &mut graph, &settings)
+    let error = Direct3dApproximation::new(localizer, &mut graph, &settings)
         .run_local(
             &Direct3dCts::Root(
                 DirectResidueBranches::production(OrientationID(0), Integrands::root()).unwrap(),
@@ -1793,7 +1911,9 @@ fn local_3d_os_dispatch_is_unconditionally_deferred() {
             &current,
             &given,
         )
-        .unwrap();
+        .expect_err("a scalar component must not acquire a fermion OS projector");
+    let message = error.to_string();
+    assert!(message.contains("OS requires a quark two-point component"));
 }
 
 #[test]
@@ -1811,13 +1931,15 @@ fn thermal_soft_hard_chart_matches_direct_occupation_jets() -> Result<()> {
     )?;
     let root = root_node(&graph);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let direct_parameter = symbol!("thermal_soft_direct_parameter");
     let mass = symbol!("thermal_soft_direct_mass");
     let contour = symbol!("thermal_soft_direct_contour");
     let orientation = symbol!("thermal_soft_direct_orientation");
     let independent_energy = symbol!("thermal_soft_independent_energy");
-    let chemical_potential = graph[EdgeIndex(2)].chemical_potential_atom().unwrap();
+    let chemical_potential = graph[EdgeIndex(2)]
+        .chemical_potential_atom(&graph.model)
+        .unwrap();
     let occupation = (Atom::var(contour) + Atom::one()) / Atom::num(2)
         - Atom::one()
             / ((Atom::var(GS.inverse_temperature)
@@ -1923,6 +2045,7 @@ fn thermal_soft_hard_chart_matches_direct_occupation_jets() -> Result<()> {
                     .with(explicit_energy);
             let mut actual = graph
                 .make_thermal_distributions_explicit(
+                    &graph.model,
                     &actual,
                     MediumMode::ThermodynamicEquilibrium,
                     [shifted_edge],
@@ -2013,13 +2136,13 @@ fn thermal_soft_distinct_edge_divided_difference_is_regular() -> Result<()> {
     )?;
     let root = root_node(&graph);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let loop_edge = *current.lmb.loop_edges.first().unwrap();
     let shifted_edge = EdgeIndex(2);
     assert_ne!(shifted_edge, loop_edge);
     assert_eq!(
-        graph[shifted_edge].chemical_potential_atom(),
-        graph[loop_edge].chemical_potential_atom()
+        graph[shifted_edge].chemical_potential_atom(&graph.model),
+        graph[loop_edge].chemical_potential_atom(&graph.model)
     );
     let mass = Atom::var(symbol!("thermal_soft_coincident_mass"))
         * function!(*LOCAL_3D_MASS_SCOPE, loop_edge.0);
@@ -2160,7 +2283,7 @@ fn thermal_soft_completed_child_is_frozen_in_two_loop_parent_and_inert_in_siblin
     );
     let root = empty_forest_node(&graph);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let child_carrier = *child.lmb().loop_edges.first().unwrap();
     let parent_carrier = *parent.lmb().loop_edges.first().unwrap();
     let child_scope = function!(*LOCAL_3D_MASS_SCOPE, child_carrier.0);
@@ -2295,7 +2418,7 @@ fn thermal_soft_own_u_keeps_the_branch_scope_that_an_enclosing_u_co_scales() -> 
     let parent = forest_node(&graph, &[0, 1, 2], ApproximationType::IR, 2)?;
     let root = empty_forest_node(&graph);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let child_carrier = *child.lmb().loop_edges.first().unwrap();
     let parent_carrier = *parent.lmb().loop_edges.first().unwrap();
     let child_scope = function!(*LOCAL_3D_MASS_SCOPE, child_carrier.0);
@@ -2423,7 +2546,7 @@ fn zero_mode_tags_are_frozen_in_the_parent_and_inert_in_the_sibling() -> Result<
     let sibling = forest_node(&graph, &[3], ApproximationType::IR, 0)?;
     let root = empty_forest_node(&graph);
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let owner = Atom::var(child.subgraph().symbol());
     let order_tag = zero_mode_order(owner.clone());
     let branch_temperature = zero_mode_temperature(owner);
@@ -2467,7 +2590,8 @@ fn zero_mode_tags_are_frozen_in_the_parent_and_inert_in_the_sibling() -> Result<
 /// is the vacuum.
 fn two_point_source(graph: &Graph, current: &TestNode, mode: MediumMode) -> Result<Atom> {
     let loop_edge = *current.lmb.loop_edges.first().unwrap();
-    let mass = graph[loop_edge].mass_atom() * function!(*LOCAL_3D_MASS_SCOPE, loop_edge.0);
+    let mass =
+        graph[loop_edge].mass_atom(&graph.model) * function!(*LOCAL_3D_MASS_SCOPE, loop_edge.0);
     let energy = GS.ose_full(loop_edge, loop_edge, mass, None);
     let distribution = if mode == MediumMode::Vacuum {
         Atom::one()
@@ -2498,7 +2622,7 @@ fn thermal_soft_dispatch_preserves_the_vacuum_and_zero_temperature_modes() -> Re
     for mode in [MediumMode::Vacuum, MediumMode::ZeroTemperatureEquilibrium] {
         let cff = ThermalCff::in_medium(&mut graph, mode)?;
         let orientation = cff.orientation(false);
-        let ctx = UVCtx::new(&graph, &settings);
+        let ctx = UVCtx::new(&graph, &graph.model, &settings);
         let root = root_node(&graph);
         for dod in 0..=2 {
             let current = two_point_node(&graph, dod);
@@ -2513,6 +2637,7 @@ fn thermal_soft_dispatch_preserves_the_vacuum_and_zero_temperature_modes() -> Re
                 None,
                 current.lmb(),
                 &input,
+                None,
             )?
             .materialize(false)?
             .resolved()?;
@@ -2541,8 +2666,17 @@ fn thermal_soft_dispatch_preserves_the_vacuum_and_zero_temperature_modes() -> Re
 
             let host = host_node(&graph, &[2, 3], dod, connected_region(&[]))?;
             let empty = empty_forest_node(&graph);
-            let error = apply_taylor(&ctx, orientation, &host, &empty, None, host.lmb(), &input)
-                .expect_err("a zero-mode region outside finite temperature is an internal error");
+            let error = apply_taylor(
+                &ctx,
+                orientation,
+                &host,
+                &empty,
+                None,
+                host.lmb(),
+                &input,
+                None,
+            )
+            .expect_err("a zero-mode region outside finite temperature is an internal error");
             assert!(
                 format!("{error:?}")
                     .contains(&format!("reached a {mode:?} operation with scheme IR")),
@@ -2564,7 +2698,7 @@ fn finite_temperature_ir_without_host() -> Result<()> {
     let mode = MediumMode::ThermodynamicEquilibrium;
     let cff = ThermalCff::in_medium(&mut graph, mode)?;
     let orientation = cff.orientation(false);
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let root = root_node(&graph);
     for dod in 0..=2 {
         let current = two_point_node(&graph, dod);
@@ -2574,7 +2708,16 @@ fn finite_temperature_ir_without_host() -> Result<()> {
             Integrands::root().map(|_| source.clone()),
         )?;
         let operation = |node: &TestNode| {
-            apply_taylor(&ctx, orientation, node, &root, None, node.lmb(), &input)
+            apply_taylor(
+                &ctx,
+                orientation,
+                node,
+                &root,
+                None,
+                node.lmb(),
+                &input,
+                None,
+            )
         };
         if dod == 0 {
             let value = |node: &TestNode| -> Result<Atom> {

@@ -273,6 +273,12 @@ where
         self.im.set_from(&other.im);
     }
 
+    #[inline]
+    fn set_precision(&mut self, precision: u32) {
+        self.re.set_precision(precision);
+        self.im.set_precision(precision);
+    }
+
     #[inline(always)]
     fn is_fully_zero(&self) -> bool {
         self.re.is_fully_zero() && self.im.is_fully_zero()
@@ -345,12 +351,6 @@ where
     }
 
     #[inline(always)]
-    fn set_precision(&mut self, precision: u32) {
-        self.re.set_precision(precision);
-        self.im.set_precision(precision);
-    }
-
-    #[inline(always)]
     fn get_epsilon(&self) -> f64 {
         (2.0f64).powi(-(self.get_precision() as i32))
     }
@@ -366,6 +366,11 @@ where
             im: self.im.zero(),
         }
     }
+
+    #[inline(always)]
+    fn conj(&self) -> Self {
+        Complex::new(self.re.clone(), -self.im.clone())
+    }
 }
 
 #[cfg(feature = "symbolica")]
@@ -378,10 +383,6 @@ where
         + RefOne
         + RefZero,
 {
-    #[inline(always)]
-    fn conj(&self) -> Self {
-        Complex::new(self.re.clone(), -self.im.clone())
-    }
     fn i(&self) -> Option<Self> {
         Some(Complex {
             re: self.re.zero(),

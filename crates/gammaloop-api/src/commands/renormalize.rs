@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::{fs, path::PathBuf};
+use symbolica::printer::RenderExt;
 
 use crate::completion::CompletionArgExt;
 use crate::state::{ProcessListExt, ProcessRef, State};
@@ -7,16 +8,19 @@ use crate::CLISettings;
 use clap::Args;
 use color_eyre::Result;
 use colored::Colorize;
+use gammalooprs::model::ModelGammaLoopExt;
 use gammalooprs::uv::ApproximationType;
-use idenso::color::{ColorSimplifier, CS};
-use idenso::shorthands::{metric::MetricSimplifier, schoonschip::Schoonschip};
+use idenso::{
+    coad, cof,
+    color::{ColorSimplifySettings, CS},
+    color_cas, color_idx, CookMode, CookSettings,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
 use std::io::Write as _;
 use symbolica::atom::{Atom, AtomCore, Symbol};
 use symbolica::parse;
-use symbolica::printer::PrintOptions;
 use tracing::info;
 
 #[cfg_attr(
@@ -111,21 +115,35 @@ impl Renormalize {
         };
 
         for (index, graph_term) in amplitude.graphs.iter_mut().enumerate() {
-            let mut part = graph_term.renormalization_part(&settings)?.expression;
+            let part = graph_term.renormalization_part(&state.model, &settings)?;
 
-            part = state
+            let cooking = CookSettings::indices()
+                .with_mode(CookMode::ReversibleEncoding)
+                .with_representation_payloads(true, true);
+            let simplified = part
+                .cooked_tensor()?
+                .simplify_algebra(&idenso::tensor::AlgebraSettings {
+                    color: Some(ColorSimplifySettings::default()),
+                    ..Default::default()
+                })?
+                .contract(idenso::tensor::ContractSettings {
+                    collect_chains: false,
+                    collect_traces: false,
+                    ..Default::default()
+                })?
+                .to_dots()?;
+            let simplified = cooking.uncook(simplified.expression().as_view());
+            let mut part = state
                 .model
-                .apply_parameter_replacement_rules(&state.model.apply_coupling_replacement_rules(
-                    &part.simplify_color().expand().simplify_metrics().to_dots(),
-                ))
+                .apply_parameter_replacement_rules(&state.model.expand_couplings(&simplified))
                 .collect_factors();
 
             if self.align_to_rqft {
                 part = (part
-                    .replace(CS.tr)
+                    .replace(color_idx!(2, cof!(3)))
                     .with(Atom::num((1, 2)))
                     .replace(CS.nc)
-                    .with(CS.ca)
+                    .with(color_cas!(2, coad!(8)))
                     .replace(parse!("UFO::aS"))
                     .with(parse!("gs").pow(2) / (Atom::var(Symbol::PI) * 4))
                     / 8)
@@ -154,12 +172,12 @@ impl Renormalize {
                 let file_name = format!("{:03}_{}.txt", index + 1, sanitized_name);
                 let typst_name = format!("{:03}_{}.typ", index + 1, sanitized_name);
                 let mut path = File::create(dir.join(file_name))?;
-                write!(path, "{}", part.printer(PrintOptions::file()))?;
+                write!(path, "{}", part.render().file())?;
                 let mut path = File::create(dir.join(typst_name))?;
                 write!(
                     path,
                     "$ {} $",
-                    part.printer(SpensoPrintSettings::typst_options())
+                    part.render().with(&SpensoPrintSettings::typst_options())
                 )?;
             }
             renormalization_part.push(part);

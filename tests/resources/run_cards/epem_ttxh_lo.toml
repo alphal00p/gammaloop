@@ -1,7 +1,7 @@
 commands = [
   "import model sm",
 
-  "generate xs e+ e- > t t~ h | e+ e- g t t~ h ghG ghG~ a QCD^2==0 QED^2==6 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_scalar_rescaling --symmetrize-left-right-states false -p epem_a_tth -i LO",
+  "generate xs e+ e- > t t~ h | e+ e- g t t~ h ghG ghG~ a QCD^2==0 QED^2==6 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_scalar_rescaling --symmetrize-left-right-states false -p epem_a_tth -i LO --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0",
   "save dot",
 ]
 
@@ -33,6 +33,14 @@ integral_unit = "picobarn"
 
 [default_runtime_settings.subtraction]
 disable_threshold_subtraction = true
+
+# Fixed budget for smoke::slow::epem_ttxh_lo: six 100k-sample iterations give a
+# 0.65% error (about 80 s on one core); see alphal00p/gammaloop#333.
+[default_runtime_settings.integrator]
+seed = 69
+n_start = 100000
+n_increase = 0
+n_max = 600000
 
 [cli_settings.global.generation.compile]
 compilation_mode = "assembly"

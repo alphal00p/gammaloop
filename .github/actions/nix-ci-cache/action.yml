@@ -31,6 +31,6 @@ runs:
           extra-substituters = https://cache.nix-ci.com
           extra-trusted-public-keys = nix-ci:g3xV5BDTLtIBZr/A00IU1x0EtKKlb7YLgBN2SgYgM6A=
           max-jobs = 1
-          cores = 2
+          cores = 4
           min-free = 4294967296
           max-free = 8589934592

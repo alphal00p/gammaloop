@@ -3,8 +3,9 @@ use std::{
     fmt::Display,
 };
 
+use crate::cff::Esurface;
 use bincode_trait_derive::{Decode, Encode};
-use eyre::Result;
+use eyre::{Result, ensure};
 use linnet::half_edge::involution::EdgeVec;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -14,7 +15,6 @@ use typed_index_collections::TiVec;
 
 use crate::{
     DependentMomentaConstructor, GammaLoopContext,
-    cff::esurface::Esurface,
     graph::LoopMomentumBasis,
     integrands::process::SamplingMapDefinition,
     integrands::process::evaluators::EvaluatorMethod,
@@ -728,6 +728,60 @@ mod tests {
     use spenso::algebra::complex::Complex;
 
     #[test]
+    fn axis_angle_rotation_settings_roundtrip_and_reject_invalid_parameters() {
+        let setting: RotationSetting =
+            toml::from_str("type='axis_angle'\naxis=[1.0,2.0,2.0]\ncos_theta=0.0").unwrap();
+        setting.validate().unwrap();
+        assert_eq!(
+            toml::from_str::<RotationSetting>(&toml::to_string(&setting).unwrap()).unwrap(),
+            setting
+        );
+        assert_eq!(
+            serde_json::from_str::<RotationSetting>(&serde_json::to_string(&setting).unwrap())
+                .unwrap(),
+            setting
+        );
+        for axis in [[0.0; 3], [f64::NAN, 1.0, 0.0], [1.0, f64::INFINITY, 0.0]] {
+            assert!(
+                RotationSetting::AxisAngle {
+                    axis,
+                    cos_theta: 0.0
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        for cos_theta in [f64::NAN, f64::INFINITY, -1.1, 1.1] {
+            assert!(
+                RotationSetting::AxisAngle {
+                    axis: [1.0, 2.0, 2.0],
+                    cos_theta
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        for cos_theta in [-1.0, 0.0, 1.0] {
+            RotationSetting::AxisAngle {
+                axis: [1.0, 2.0, 2.0],
+                cos_theta,
+            }
+            .validate()
+            .unwrap();
+        }
+        assert!(
+            toml::from_str::<RotationSetting>("type='axis_angle'\naxis=[1.0,2.0]\ncos_theta=0.0")
+                .is_err()
+        );
+        assert!(
+            toml::from_str::<RotationSetting>(
+                "type='axis_angle'\naxis=[1.0,2.0,2.0]\ncos_theta=0.0\nangle=1.0"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn sampling_lu_h_profile_shorthand_and_table_share_one_definition() {
         let shorthand: SamplingChannelDefinition =
             toml::from_str("around='phase_space(cut(2,3))'\nradial_profile='lu_h'").unwrap();
@@ -868,6 +922,19 @@ mod tests {
             HFunctionSettings::default().normalization(&sigma),
             sigma.PI().sqrt() * &sigma / sigma.from_usize(2)
         );
+    }
+
+    #[test]
+    fn integration_target_compatibility_preserves_tiny_phase_differences() {
+        let mut estimate = IntegralEstimate {
+            result: Complex::new(F(2.0), F(-1e-16)),
+            error: Complex::new(F(2e-18), F(0.0)),
+            ..IntegralEstimate::default()
+        };
+        let target = Complex::new(F(2.0), F(0.0));
+        assert!(!estimate.is_compatible_with_target(target, 1));
+        estimate.error = Complex::new(F(2e-15), F(0.0));
+        assert!(estimate.is_compatible_with_target(target, 1));
     }
 
     #[test]
@@ -1562,6 +1629,14 @@ pub enum RotationSetting {
         /// Third Euler angle, in radians.
         gamma: f64,
     },
+    #[serde(rename = "axis_angle")]
+    AxisAngle {
+        /// Nonzero rotation axis; normalization uses the active numeric precision.
+        axis: [f64; 3],
+        /// Cosine of an angle in [0, pi]. Reverse the axis for the inverse rotation.
+        /// Zero selects an exact quarter turn without an approximate pi constant.
+        cos_theta: f64,
+    },
 }
 
 impl Default for RotationSetting {
@@ -1571,6 +1646,21 @@ impl Default for RotationSetting {
 }
 
 impl RotationSetting {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if let Self::AxisAngle { axis, cos_theta } = self {
+            ensure!(
+                axis.iter().all(|component| component.is_finite())
+                    && axis.iter().any(|component| *component != 0.0),
+                "axis-angle rotation requires a finite nonzero axis"
+            );
+            ensure!(
+                cos_theta.is_finite() && (-1.0..=1.0).contains(cos_theta),
+                "axis-angle rotation cosine must be finite and lie in [-1, 1]"
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn rotation_method(&self) -> RotationMethod {
         match self {
             Self::Pi2X {} => RotationMethod::Pi2X,
@@ -1580,6 +1670,10 @@ impl RotationSetting {
             Self::EulerAngles { alpha, beta, gamma } => {
                 RotationMethod::EulerAngles(*alpha, *beta, *gamma)
             }
+            Self::AxisAngle { axis, cos_theta } => RotationMethod::AxisAngle {
+                axis: *axis,
+                cos_theta: *cos_theta,
+            },
         }
     }
 
@@ -1592,6 +1686,7 @@ impl RotationSetting {
             Self::EulerAngles { alpha, beta, gamma } => {
                 format!("euler {} {} {}", alpha, beta, gamma)
             }
+            Self::AxisAngle { axis, cos_theta } => format!("axis {:?}, cosine {}", axis, cos_theta),
         }
     }
 }
@@ -1786,6 +1881,16 @@ impl SamplingSettingsParser {
     fn set_legacy_lmb_channel_weight(&mut self, value: SamplingChannelWeight) {
         self.sampling_channel_weight = value;
     }
+}
+
+impl SamplingSettingsParser {
+    /// Legacy runtime-card keys normalized before merging overrides into canonical settings.
+    /// Serde accepts the same aliases when parsing a complete card.
+    pub const FIELD_ALIASES: [(&str, &str); 3] = [
+        ("lmb_multichanneling", "sampling_multichanneling"),
+        ("lmb_channels", "sampling_channels"),
+        ("lmb_channel_weight", "sampling_channel_weight"),
+    ];
 }
 
 impl Default for SamplingSettingsParser {

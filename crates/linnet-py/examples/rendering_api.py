@@ -1,9 +1,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = [
-#     "linnet-py==0.1.0",
-#     "marimo==0.24.0",
-#     "typst==0.15.0",
+#     "symbolica==3.0.1",
+#     "marimo==0.25.1",
+#     "anywidget>=0.9,<1",
 # ]
 # ///
 
@@ -19,8 +19,8 @@ app = marimo.App(width="medium")
 def _():
     from dataclasses import dataclass
 
-    import linnet_py as lp
     import marimo as mo
+    from symbolica.community import graph as lp
 
     @dataclass(eq=False)
     class TaskRecord:
@@ -50,51 +50,40 @@ def _(mo):
     mo.md(r"""
     # Linnet Python rendering
 
-    A graph's ordinary notebook representation is a model-neutral Linnest
-    drawing. `Graph._repr_svg_()` powers the automatic display; `to_svg()` and
-    `render(path)` expose the same in-process typst-py 0.15 pipeline explicitly.
+    `graph.render()` prepares a reusable `DiagramView`. Displaying it lets
+    the notebook browser measure MathML labels before Rust lays out and draws
+    the graph. The same view retains the completed snapshot for explicit exports.
 
     Domain-specific conventions are ordinary Python render settings, not modes
     built into Linnet. The example data below is an application workflow: every
     node, edge, and half-edge carries an arbitrary Python dataclass instance
-    that is never serialized to Typst.
+    that remains in Python.
     """)
     return
 
 
 @app.cell
 def _(lp, mo):
-    node_store = mo.ui.dropdown(
-        options={
-            "Dense Vec": lp.NodeStore.Vec,
-            "Identification Forest": lp.NodeStore.Forest,
-        },
-        value="Dense Vec",
-        label="Node store",
-    )
     layout_algorithm = mo.ui.dropdown(
         options={
-            "Stable layered": lp.LayoutAlgorithm.StableLayered,
+            "ImPrEd": lp.LayoutAlgorithm.Impred,
             "Force": lp.LayoutAlgorithm.Force,
+            "Stable layered": lp.LayoutAlgorithm.StableLayered,
         },
-        value="Force",
+        value="ImPrEd",
         label="Layout",
     )
     custom_theme = mo.ui.checkbox(
         value=False,
         label="Custom Python line theme (optional)",
     )
-    show_half_edge_ids = mo.ui.checkbox(
-        value=False,
-        label="Half-edge IDs (optional)",
-    )
     controls = mo.hstack(
-        [node_store, layout_algorithm, custom_theme, show_half_edge_ids],
+        [layout_algorithm, custom_theme],
         justify="start",
         gap=1.5,
     )
     controls
-    return custom_theme, layout_algorithm, node_store, show_half_edge_ids
+    return custom_theme, layout_algorithm
 
 
 @app.cell
@@ -106,8 +95,6 @@ def _(
     layout_algorithm,
     lp,
     mo,
-    node_store,
-    show_half_edge_ids,
 ):
     runtime_context = object()
     receive_data = TaskRecord("platform", 3, runtime_context)
@@ -210,28 +197,27 @@ def _(
             data=ChannelRecord("https", 256, runtime_context),
         ),
         name="document-intake-workflow",
-        node_store=node_store.value,
     )
 
-    if layout_algorithm.value == lp.LayoutAlgorithm.Force:
-        _layouts = lp.LayoutOptions(
+    if layout_algorithm.value == lp.LayoutAlgorithm.Impred:
+        _layouts = lp.LayoutSettings(algorithm=lp.LayoutAlgorithm.Impred)
+    elif layout_algorithm.value == lp.LayoutAlgorithm.Force:
+        _layouts = lp.LayoutSettings(
             algorithm=lp.LayoutAlgorithm.Force,
             direction=lp.LayoutDirection.Right,
-            steps=260,
             directional_force=0.55,
             label_steps=60,
         )
     else:
-        _layouts = lp.LayoutOptions(
+        _layouts = lp.LayoutSettings(
             algorithm=lp.LayoutAlgorithm.StableLayered,
             direction=lp.LayoutDirection.Right,
             label_steps=60,
         )
 
-    graph.render_config = lp.RenderConfig(
+    graph.render_config = lp.RenderSettings(
         title="Document intake workflow",
         layouts=_layouts,
-        drawing=lp.DrawOptions(show_half_edge_ids=show_half_edge_ids.value),
     )
     if custom_theme.value:
         _channel_colors = {
@@ -242,36 +228,26 @@ def _(
 
         def _channel_drawing(edge):
             _paint = _channel_colors.get(edge.data.protocol, lp.Color("black"))
+            _dash = (
+                lp.Dash(lp.DashPattern.Dashed)
+                if edge.data.protocol == "stream"
+                else lp.Dash(lp.DashPattern.Dotted)
+                if edge.data.protocol == "append log"
+                else lp.Dash(lp.DashPattern.Solid)
+            )
             return lp.EdgeDrawing(
                 label=lp.TextLabel(edge.name or edge.data.protocol, fill=_paint),
                 style={
                     "stroke": lp.Stroke(
                         paint=_paint,
-                        thickness=lp.Length.pt(0.7),
+                        thickness=lp.Length.pt(1.0),
+                        dash=_dash,
                     )
                 },
-                decoration=(
-                    lp.Pattern.Wave if edge.data.protocol == "stream" else lp.INHERIT
-                ),
-            )
-
-        def _direction_drawing(half_edge):
-            _edge = half_edge.edge
-            _arrow_half = _edge.sink if _edge.sink is not None else _edge.source
-            if _arrow_half is None or half_edge.index != _arrow_half.index:
-                return None
-            return lp.HalfEdgeDrawing(
-                style={
-                    "mark": lp.Mark.straight(),
-                    "mark-position": lp.MarkPosition.CenterIfDangling,
-                    "mark-orientation": lp.MarkOrientation.Edge,
-                }
             )
 
         graph.render_config.selectors = lp.DrawingSelectors(
             edge=_channel_drawing,
-            source=_direction_drawing,
-            sink=_direction_drawing,
         )
     mo.md(f"Constructed **{graph.n_nodes} nodes and {graph.n_edges} edges**.")
     return graph, receive_data, request_channel, request_port, runtime_context
@@ -288,9 +264,9 @@ def _(custom_theme, graph, mo):
     mo.md(f"""
     ## Automatic rich display
 
-    The next cell returns the `Graph` itself, so Marimo discovers
-    `_repr_svg_()` and performs a fresh render. Generic drawings show
-    $n_i$ and $e_i$; the optional control adds $h_i$. {_overlay_note}
+    The next cell keeps and displays a `DiagramView`, so the notebook browser
+    measures its labels before drawing. Generic drawings show
+    $n_i$ and $e_i$. {_overlay_note}
 
     `{graph!r}`
     """)
@@ -299,32 +275,58 @@ def _(custom_theme, graph, mo):
 
 @app.cell
 def _(graph):
-    graph
-    return
+    view = graph.render()
+    view
+    return (view,)
 
 
 @app.cell
-def _(graph, mo):
-    import time
-
-    _started_at = time.perf_counter()
-    svg = graph.to_svg()
-    _elapsed = time.perf_counter() - _started_at
-    explicit_render = mo.vstack(
+def _(mo, view):
+    snapshot_request = mo.ui.run_button(
+        label="Capture measured SVG", disabled=view is None
+    )
+    mo.vstack(
         [
             mo.md(
-                f"""
-                ## Explicit `to_svg()`
+                """
+                ## Export the measured drawing
 
-                Returned **{len(svg):,} characters** of SVG in
-                **{_elapsed:.3f} s**. A sparse per-call `RenderConfig` can
-                override this render without mutating `graph.render_config`.
+                Wait for the drawing above, then capture the snapshot from that
+                same `view`. If measurement is still pending, wait and click again.
+                Changing graph controls prepares a new view and resets this action.
                 """
             ),
-            mo.Html(f'<div data-linnet-render-ready="generic">{svg}</div>'),
+            snapshot_request,
         ]
     )
-    explicit_render
+    return (snapshot_request,)
+
+
+@app.cell
+def _(mo, snapshot_request, view):
+    mo.stop(not snapshot_request.value)
+    try:
+        snapshot = view.measured()
+    except RuntimeError as _error:
+        mo.stop(
+            True,
+            mo.callout(
+                mo.md(f"{_error}\n\nWait for the drawing, then click capture again."),
+                kind="warn",
+            ),
+        )
+    svg = snapshot.to_svg()
+    mo.vstack(
+        [
+            mo.md(f"Captured **{len(svg):,} characters** from the measured drawing."),
+            mo.download(
+                data=svg.encode("utf-8"),
+                filename="workflow.svg",
+                mimetype="image/svg+xml",
+                label="Download SVG",
+            ),
+        ]
+    )
     return (svg,)
 
 
@@ -336,11 +338,13 @@ def _(
     request_channel,
     request_port,
     runtime_context,
-    svg,
+    view,
 ):
     _node_identity = graph.node("receive").data is receive_data
     _edge_identity = graph.edge("requests").data is request_channel
-    _half_edge_identity = graph.edge("requests").sink.data is request_port
+    _request_sink = graph.edge("requests").sink
+    assert _request_sink is not None
+    _half_edge_identity = _request_sink.data is request_port
     _shared_alias = (
         graph.node("receive").data.runtime_context
         is graph.edge("requests").data.runtime_context
@@ -357,7 +361,7 @@ def _(
     - edge payload identity preserved: **{_edge_identity}**
     - half-edge payload identity preserved: **{_half_edge_identity}**
     - shared runtime object remains aliased: **{_shared_alias}**
-    - SVG starts with: `{svg[:40]!r}`
+    - Retained drawing: `{view!r}`
     """)
     return
 

@@ -3,12 +3,14 @@ use std::f64::consts::PI;
 use std::slice;
 use std::sync::Arc;
 
-use eyre::eyre;
-use idenso::color::{ColorSimplifier, ColorSimplifySettings};
-use idenso::dirac::GammaSimplifier;
-use idenso::shorthands::metric::MetricSimplifier;
+use eyre::{ensure, eyre};
+use idenso::color::ColorSimplifySettings;
+use idenso::dirac::GammaSimplifySettings;
+use idenso::tensor::{AlgebraContraction, AlgebraSettings, ContractSettings, SymbolicTensor};
+use idenso::{CookMode, CookSettings};
 use itertools::Itertools;
 use linnet::half_edge::subgraph::{InternalSubGraph, SuBitGraph, SubSetLike, SubSetOps};
+use spenso::structure::IndexedStructure;
 use symbolica::symbol;
 
 use symbolica::domains::float::{Complex, Float, RealLike};
@@ -28,10 +30,10 @@ use crate::cff::expression::OrientationID;
 use crate::cff::surface::LinearEnergyExpr;
 use crate::dot;
 use crate::graph::cuts::CutSet;
-use crate::graph::parse::IntoGraph;
 use crate::graph::{LMBext, LoopMomentumBasis};
 use crate::initialisation::test_initialise;
-use crate::integrands::process::param_builder::FnMapEntry;
+use crate::integrands::process::param_builder::NumeratorDefinition;
+use crate::numerator::AppliedFeynmanRule;
 use crate::settings::global::GenerationSettings;
 use crate::utils;
 use crate::utils::W_;
@@ -52,7 +54,7 @@ use crate::uv::test_fixtures::{
 use crate::uv::thermal_zero_mode::ThermalZeroModeRegion;
 use crate::uv::thermal_zero_mode::tests::static_region_through;
 use crate::uv::uv_graph::UVE;
-use crate::uv::{ApproximationType, UVgenerationSettings};
+use crate::uv::{ApproximationType, PrivateIndexOwner, UVgenerationSettings, UltravioletGraph};
 
 /// Distinct energies of the sunset's lines, at `T = 1`.
 const SUNSET: [f64; 3] = [0.3, 0.7, 1.1];
@@ -344,6 +346,7 @@ fn point_evaluator(graph: &Graph, atom: &Atom, points: &[Point<'_>]) -> Result<P
         .with(W_.a_);
     let edges = (0..graph.underlying.n_edges()).map(EdgeIndex);
     let explicit = graph.make_thermal_distributions_explicit(
+        &graph.model,
         &atom,
         MediumMode::ThermodynamicEquilibrium,
         edges.clone(),
@@ -351,8 +354,8 @@ fn point_evaluator(graph: &Graph, atom: &Atom, points: &[Point<'_>]) -> Result<P
     // Antiparticle edges carry the opposite chemical-potential parameter.
     let chemical_potentials = edges
         .filter_map(|edge| {
-            let pdg = graph[edge].particle_pdg_code()?;
-            Some((graph[edge].chemical_potential_atom()?, pdg))
+            let pdg = graph[edge].particle_pdg_code(&graph.model)?;
+            Some((graph[edge].chemical_potential_atom(&graph.model)?, pdg))
         })
         .collect::<BTreeMap<_, _>>();
     assert!(
@@ -936,7 +939,7 @@ fn numerators_follow_the_deformed_pole_map() -> Result<()> {
     let with_numerator = branches.multiply_key_mapped(
         orientation,
         &graph,
-        &numerator,
+        &numerator_tensor(&numerator)?,
         DirectResidueBranches::numerator_scope(),
     )?;
     let zero_mode = class(&graph, &[0], &[2])?;
@@ -1194,7 +1197,7 @@ fn coordinate_lmb_full_contraction_keeps_retained_carriers() -> Result<()> {
     test_initialise()?;
     let graph = Ring::Mixed.topology()?;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     // The union host and the factorized join it sits above share one filter.
     let host = forest_node(&graph, &[2, 3, 4, 5], ApproximationType::IR, 4)?;
     let join = forest_node(&graph, &[2, 3, 4, 5], ApproximationType::MUV, 4)?;
@@ -1297,7 +1300,7 @@ fn rekey_static_zeros_sigma_and_strips_its_energies() -> Result<()> {
             roots.numerators().iter().any(|entry| {
                 sigma
                     .iter()
-                    .any(|edge| entry.rhs.contains(ose_atom_from_index(*edge)))
+                    .any(|edge| entry.rhs.expression().contains(ose_atom_from_index(*edge)))
             })
         })
     };
@@ -1342,7 +1345,7 @@ fn rekey_static_zeros_sigma_and_strips_its_energies() -> Result<()> {
             let attached = rekeyed.multiply_key_mapped(
                 orientation,
                 &graph,
-                &energy(edge),
+                &numerator_tensor(&energy(edge))?,
                 DirectResidueBranches::numerator_scope(),
             )?;
             assert!(
@@ -1355,7 +1358,7 @@ fn rekey_static_zeros_sigma_and_strips_its_energies() -> Result<()> {
             let attached = keyed.multiply_key_mapped(
                 orientation,
                 &graph,
-                &hard,
+                &numerator_tensor(&hard)?,
                 DirectResidueBranches::numerator_scope(),
             )?;
             assert_eq!(
@@ -1491,14 +1494,14 @@ fn zero_mode_projection_short_circuits_projected_rows() -> Result<()> {
     let frozen_body = static_a.multiply_key_mapped(
         orientation,
         &graph,
-        &(soft_branch_scope(&host_a) * GS.emr_mom(EdgeIndex(2), GS.cind(0))),
+        &numerator_tensor(&(soft_branch_scope(&host_a) * GS.emr_mom(EdgeIndex(2), GS.cind(0))))?,
         DirectResidueBranches::numerator_scope(),
     )?;
     assert!(
         frozen_body
             .numerator_definitions()
             .values()
-            .any(|entry| entry.rhs.contains_symbol(*LOCAL_3D_SOFT_SCOPE)),
+            .any(|entry| entry.rhs.expression().contains_symbol(*LOCAL_3D_SOFT_SCOPE)),
         "the attached body carries the frozen tag"
     );
     let point = Point::new(&RING);
@@ -1553,7 +1556,7 @@ fn zero_mode_projection_short_circuits_projected_rows() -> Result<()> {
     // S_A after U_B vanishes: U_B projects the second loop's occupations to
     // vacuum, and its start routes the class energy OSE(4) away.
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let second = forest_node(&graph, &[4, 5], ApproximationType::MUV, 2)?;
     let started = branches.map_expressions(|atom| {
         let vacuum = Direct3dApproximation::project_unfrozen_occupations(
@@ -1695,7 +1698,7 @@ fn assert_sigma_occupations_cancel(ring: Ring) -> Result<()> {
             .multiply_key_mapped(
                 orientation,
                 &graph,
-                &numerator,
+                &numerator_tensor(&numerator)?,
                 DirectResidueBranches::numerator_scope(),
             )?;
         let normalization = normalization(&graph)?;
@@ -1720,9 +1723,12 @@ fn assert_sigma_occupations_cancel(ring: Ring) -> Result<()> {
         retained |= names_sigma(static_a);
         let sigma_medium = |medium| {
             static_a.map_expressions(|atom| {
-                graph.make_selected_thermal_distributions_explicit(atom, medium, |call| {
-                    Ok(sigma.contains(&call.edge))
-                })
+                graph.make_selected_thermal_distributions_explicit(
+                    &graph.model,
+                    atom,
+                    medium,
+                    |call| Ok(sigma.contains(&call.edge)),
+                )
             })
         };
         let vacuum = sigma_medium(MediumMode::Vacuum)?;
@@ -1838,36 +1844,102 @@ fn zero_mode_temperatures_belong_to_their_classes() -> Result<()> {
 }
 
 /// The Feynman-rule numerator that the edges of `subgraph` add to `given`,
-/// with its colour algebra closed as the kernel attaches it, for the
-/// massless quark of the `sm-thermal` restriction.
-fn physical_numerator(graph: &Graph, subgraph: &SuBitGraph, given: &SuBitGraph) -> Atom {
-    graph
-        .color_reduced_numerator(subgraph, given)
-        .expect("the graph numerator is available")
-        .replace(graph[EdgeIndex(2)].mass_atom())
-        .with(Atom::Zero)
+/// with its colour algebra closed and its private dummies owned as the
+/// kernel attaches it, for the massless quark of the `sm-thermal`
+/// restriction.
+fn physical_numerator(
+    graph: &Graph,
+    subgraph: &SuBitGraph,
+    given: &SuBitGraph,
+) -> Result<SymbolicTensor<IndexedStructure>> {
+    let numerator = graph
+        .numerator(subgraph, given)?
+        .state
+        .expr
+        .simplify_algebra(&AlgebraSettings {
+            color: Some(ColorSimplifySettings::default()),
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        })?;
+    let numerator = PrivateIndexOwner::Numerator {
+        reduced: subgraph,
+        without: given,
+    }
+    .own(&numerator)?;
+    let massless = numerator
+        .expression()
+        .replace(graph[EdgeIndex(2)].mass_atom(&graph.model))
+        .with(Atom::Zero);
+    Ok(numerator.with_produced_expression(massless)?)
+}
+
+/// An explicit numerator with the tensor interface its indices infer.
+fn numerator_tensor(atom: &Atom) -> Result<SymbolicTensor<IndexedStructure>> {
+    Ok(AppliedFeynmanRule::new(atom.clone())?.expr)
 }
 
 /// Close the colour, spinor and Lorentz algebra of a closed physical
-/// numerator network and write its scalar products in components
-/// `Q(e, cind(mu))`. The trace is expanded before its metrics contract.
-fn contract_numerators(atom: &Atom) -> Result<Atom> {
-    Ok(atom
-        .simplify_color_with(ColorSimplifySettings::default().with_cof_dimension_invariants())
-        .simplify_gamma()
+/// numerator network in four dimensions and write its scalar products in
+/// components `Q(e, cind(mu))`.
+fn contracted_tensor(
+    tensor: &SymbolicTensor<IndexedStructure>,
+) -> Result<SymbolicTensor<IndexedStructure>> {
+    let contracted = tensor
+        .map_representation_dimensions(|_, dimension| dimension.replace(GS.dim).with(4))?
+        .simplify_algebra(&AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::canonical()),
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            ..Default::default()
+        })?
+        .contract(ContractSettings::default())?;
+    ensure!(
+        contracted.contraction_complete(),
+        "a closed numerator network must contract completely"
+    );
+    let components = contracted.to_dots()?.expand_dots()?;
+    let expanded = components
+        .expression()
         .replace(GS.dim)
         .with(Atom::num(4))
-        .expand()
-        .simplify_metrics()
-        .expand_dots()?
+        .expand();
+    Ok(components.with_produced_expression(expanded)?)
+}
+
+/// `tensor` at `epsilon = 0`, in its representation dimensions and its
+/// expression.
+fn at_zero_epsilon(
+    tensor: &SymbolicTensor<IndexedStructure>,
+) -> Result<SymbolicTensor<IndexedStructure>> {
+    let mapped = tensor
+        .map_representation_dimensions(|_, dimension| dimension.replace(GS.dim_epsilon).with(0))?;
+    let expression = mapped.expression().replace(GS.dim_epsilon).with(Atom::Zero);
+    Ok(mapped.with_produced_expression(expression)?)
+}
+
+/// [`contracted_tensor`] as an explicit scalar.
+fn contract_numerators(tensor: &SymbolicTensor<IndexedStructure>) -> Result<Atom> {
+    let contracted = contracted_tensor(tensor)?;
+    ensure!(
+        contracted.is_scalar(),
+        "a closed numerator network contracts to a scalar"
+    );
+    Ok(numerator_cooking()
+        .uncook(contracted.expression().as_view())
         .expand())
+}
+
+/// The reversible index encoding of retained numerator bodies.
+fn numerator_cooking() -> CookSettings {
+    CookSettings::indices()
+        .with_mode(CookMode::ReversibleEncoding)
+        .with_representation_payloads(true, true)
 }
 
 /// Every closed numerator body of `branches` contracted, then the summed
 /// rows with their bodies and scalar definitions resolved.
 fn contracted_sum(branches: &DirectResidueBranches) -> Result<Atom> {
     Ok(branches
-        .map_numerators(|entry| contract_numerators(&entry.rhs))?
+        .map_numerators(|entry| contracted_tensor(&entry.rhs))?
         .resolved_scalars()?
         .factorized_sum())
 }
@@ -1879,8 +1951,8 @@ fn contracted_sum(branches: &DirectResidueBranches) -> Result<Atom> {
 /// contracted product, and the vertex numerator becomes one. `definitions`
 /// holds one definition per family.
 fn absorb_static_vertices<'a>(
-    definitions: impl IntoIterator<Item = &'a FnMapEntry>,
-) -> Result<BTreeMap<Atom, Atom>> {
+    definitions: impl IntoIterator<Item = &'a NumeratorDefinition>,
+) -> Result<BTreeMap<Atom, SymbolicTensor<IndexedStructure>>> {
     let (vertices, hosts): (Vec<_>, Vec<_>) = definitions
         .into_iter()
         .partition(|entry| entry.args.is_empty());
@@ -1893,11 +1965,14 @@ fn absorb_static_vertices<'a>(
     if hosts.is_empty() {
         return Err(eyre!("expected host A's numerator"));
     }
-    let mut bodies = BTreeMap::from([(vertices.rhs.clone(), Atom::one())]);
+    let mut bodies = BTreeMap::from([(
+        vertices.rhs.expression().clone(),
+        SymbolicTensor::infer_indexed(Atom::one())?,
+    )]);
     for host in hosts {
         bodies.insert(
-            host.rhs.clone(),
-            contract_numerators(&(&host.rhs * &vertices.rhs))?,
+            host.rhs.expression().clone(),
+            contracted_tensor(&host.rhs.clone().multiply(vertices.rhs.clone())?)?,
         );
     }
     Ok(bodies)
@@ -1914,11 +1989,14 @@ fn contracted_static_term(branches: &DirectResidueBranches) -> Result<Atom> {
 }
 
 /// The body that [`absorb_static_vertices`] gives `body`.
-fn absorbed_body(bodies: &BTreeMap<Atom, Atom>, body: &Atom) -> Result<Atom> {
+fn absorbed_body(
+    bodies: &BTreeMap<Atom, SymbolicTensor<IndexedStructure>>,
+    body: &SymbolicTensor<IndexedStructure>,
+) -> Result<SymbolicTensor<IndexedStructure>> {
     bodies
-        .get(body)
+        .get(body.expression())
         .cloned()
-        .ok_or_else(|| eyre!("an unexpected numerator body {body}"))
+        .ok_or_else(|| eyre!("an unexpected numerator body {}", body.expression()))
 }
 
 /// The model parameters `UFO::*` of an atom at unit value: the couplings of
@@ -2102,19 +2180,24 @@ impl RingKinematics {
 /// Host A's numerator, attached before the projection as the kernel does,
 /// and the b0/b1 vertex numerator of its cograph.
 struct HostANumerators {
-    host: Atom,
-    vertices: Atom,
+    host: SymbolicTensor<IndexedStructure>,
+    vertices: SymbolicTensor<IndexedStructure>,
 }
 
 impl HostANumerators {
-    fn new(graph: &Graph) -> Self {
+    fn new(graph: &Graph) -> Result<Self> {
         let host = graph.edge_subgraph(&[2, 3]);
         let empty = graph.empty_subgraph::<SuBitGraph>();
         let cograph = graph.full_filter().subtract(&host);
-        Self {
-            host: physical_numerator(graph, &host, &empty),
-            vertices: physical_numerator(graph, &cograph, &host),
-        }
+        Ok(Self {
+            host: physical_numerator(graph, &host, &empty)?,
+            vertices: physical_numerator(graph, &cograph, &host)?,
+        })
+    }
+
+    /// The closed product of both numerators.
+    fn product(&self) -> Result<SymbolicTensor<IndexedStructure>> {
+        Ok(self.host.clone().multiply(self.vertices.clone())?)
     }
 
     /// The static term `[x_q^-4 x_4^-2]` of the root with host A's
@@ -2168,8 +2251,8 @@ fn ghost_ring_host_a_rekey_matches_the_zero_mode_on_production_roots() -> Result
 fn assert_host_a_rekey_matches_the_zero_mode(ring: Ring) -> Result<()> {
     test_initialise()?;
     let mut graph = ring.physical_graph()?;
-    let numerators = HostANumerators::new(&graph);
-    let reference = contract_numerators(&(&numerators.host * &numerators.vertices))?;
+    let numerators = HostANumerators::new(&graph)?;
+    let reference = contract_numerators(&numerators.product()?)?;
     for vacuum_subtraction in [true, false] {
         let cff = ThermalCff::production(&mut graph, vacuum_subtraction)?;
         let orientation = cff.orientation(vacuum_subtraction);
@@ -2258,9 +2341,9 @@ fn ghost_ring_source_keys_survive_build_direct_and_materialize() -> Result<()> {
 fn assert_source_keys_survive_build_direct_and_materialize(ring: Ring) -> Result<()> {
     test_initialise()?;
     let mut graph = ring.physical_graph()?;
-    let numerators = HostANumerators::new(&graph);
+    let numerators = HostANumerators::new(&graph)?;
     let reference =
-        contract_numerators(&(&numerators.host * &numerators.vertices * graph.global_atom()))?;
+        contract_numerators(&numerators.product()?.multiply(graph.global_numerator()?)?)?;
     let cff = ThermalCff::production(&mut graph, true)?;
     let orientation = cff.orientation(true);
     let root = cff.branches(&graph, true)?;
@@ -2334,7 +2417,10 @@ fn assert_source_keys_survive_build_direct_and_materialize(ring: Ring) -> Result
 
     // The direct evaluation of the same branches with the same cograph
     // numerator, and the independent static reference.
-    let cograph_numerator = &numerators.vertices * graph.global_atom();
+    let cograph_numerator = numerators
+        .vertices
+        .clone()
+        .multiply(graph.global_numerator()?)?;
     let direct = contracted_static_term(&sector.multiply_key_mapped(
         orientation,
         &graph,
@@ -2393,13 +2479,13 @@ fn ghost_ring_class_contacts_keep_the_zero_mode() -> Result<()> {
 fn assert_class_contacts_keep_the_zero_mode(ring: Ring) -> Result<()> {
     test_initialise()?;
     let mut graph = ring.physical_graph()?;
-    let numerators = HostANumerators::new(&graph);
-    let reference = contract_numerators(&(&numerators.host * &numerators.vertices))?;
+    let numerators = HostANumerators::new(&graph)?;
+    let reference = contract_numerators(&numerators.product()?)?;
     let complete = physical_numerator(
         &graph,
         &graph.full_filter(),
         &graph.empty_subgraph::<SuBitGraph>(),
-    );
+    )?;
     let cff = ThermalCff::production(&mut graph, true)?;
     let orientation = cff.orientation(true);
     let integrand = cff.branches(&graph, true)?.multiply_key_mapped(
@@ -2410,10 +2496,12 @@ fn assert_class_contacts_keep_the_zero_mode(ring: Ring) -> Result<()> {
     )?;
     for &rep in ring.numerator_class_energies() {
         assert!(
-            integrand.iter_keys().any(|(_, roots)| roots
-                .numerators()
-                .iter()
-                .any(|entry| entry.rhs.contains(ose_atom_from_index(EdgeIndex(rep))))),
+            integrand
+                .iter_keys()
+                .any(|(_, roots)| roots.numerators().iter().any(|entry| entry
+                    .rhs
+                    .expression()
+                    .contains(ose_atom_from_index(EdgeIndex(rep))))),
             "{ring:?}: the numerator must depend on the class energy of e{rep}"
         );
     }
@@ -2504,7 +2592,7 @@ fn normalize_local_operation(graph: &Graph, atom: &Atom) -> Atom {
         .with(Atom::var(GS.m_ir_vacuum))
         .replace(function!(GS.on_shell_energy, W_.a_, W_.prop_))
         .with(Atom::var(W_.prop_).sqrt())
-        .replace(graph[EdgeIndex(2)].mass_atom())
+        .replace(graph[EdgeIndex(2)].mass_atom(&graph.model))
         .with(Atom::Zero)
 }
 
@@ -2522,15 +2610,24 @@ fn u_a_outputs_keep_the_zero_mode() -> Result<()> {
     let integrand = cff.branches(&graph, true)?.multiply_key_mapped(
         orientation,
         &graph,
-        &numerator,
+        &numerator_tensor(&numerator)?,
         DirectResidueBranches::numerator_scope(),
     )?;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let host = forest_node(&graph, &[2, 3], ApproximationType::MUV, 2)?;
     let root = empty_forest_node(&graph);
     let u_a = |branches: &DirectResidueBranches| {
-        apply_taylor(&ctx, orientation, &host, &root, None, host.lmb(), branches)
+        apply_taylor(
+            &ctx,
+            orientation,
+            &host,
+            &root,
+            None,
+            host.lmb(),
+            branches,
+            None,
+        )
     };
     let orders = [3, 4];
     let zero_mode = |branches: &DirectResidueBranches| {
@@ -2543,10 +2640,12 @@ fn u_a_outputs_keep_the_zero_mode() -> Result<()> {
     };
     let u_output = u_a(&integrand)?;
     assert!(
-        u_output.iter_keys().any(|(_, roots)| roots
-            .numerators()
-            .iter()
-            .any(|entry| entry.rhs.contains(ose_atom_from_index(EdgeIndex(0))))),
+        u_output
+            .iter_keys()
+            .any(|(_, roots)| roots.numerators().iter().any(|entry| entry
+                .rhs
+                .expression()
+                .contains(ose_atom_from_index(EdgeIndex(0))))),
         "the U_A output keeps the class energy in its numerator bodies"
     );
     let projected_u = zero_mode(&u_output)?;
@@ -2605,7 +2704,7 @@ fn sampled_host_rows_keep_the_static_zero_mode_after_rekey() -> Result<()> {
             .multiply_key_mapped(
                 orientation,
                 &graph,
-                &host,
+                &numerator_tensor(&host)?,
                 DirectResidueBranches::numerator_scope(),
             )?;
         let projected = project(
@@ -2626,7 +2725,7 @@ fn sampled_host_rows_keep_the_static_zero_mode_after_rekey() -> Result<()> {
         let static_term = rekeyed.multiply_key_mapped(
             orientation,
             &graph,
-            &vertex,
+            &numerator_tensor(&vertex)?,
             DirectResidueBranches::numerator_scope(),
         )?;
         for scale in [1.0, 2.5] {
@@ -2788,7 +2887,7 @@ impl SpatialRing {
             .multiply_key_mapped(
                 self.cff.orientation(vacuum_subtraction),
                 &self.graph,
-                &(Self::vertex(2, 3) * self.second.numerator()),
+                &numerator_tensor(&(Self::vertex(2, 3) * self.second.numerator()))?,
                 DirectResidueBranches::numerator_scope(),
             )
     }
@@ -2873,7 +2972,7 @@ fn union_host_s0_is_the_joint_taylor_product() -> Result<()> {
     let spatial = SpatialRing::new(Ring::Quark)?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let host = host_node(
         graph,
         &[2, 3, 4, 5],
@@ -2889,6 +2988,7 @@ fn union_host_s0_is_the_joint_taylor_product() -> Result<()> {
         None,
         &canonical_lmb(graph, &host)?,
         &spatial.root(true)?,
+        None,
     )?;
     let sigma = host
         .thermal_zero_mode()
@@ -2977,7 +3077,7 @@ fn zero_mode_chart_unifies_occupation_representatives() -> Result<()> {
     let spatial = SpatialRing::new(Ring::Quark)?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(false);
     let host = host_node(
         graph,
@@ -3050,7 +3150,7 @@ fn localized_prefix(
     let cutset = CutSet::empty(spatial.graph.n_hedges());
     let localizer = Localizer::new(&cutset, spatial.cff.orientation(vacuum_subtraction));
     let loops = i64::try_from(node.lmb().loop_edges.len())?;
-    let vertex = vertex * Atom::i().pow(loops);
+    let vertex = numerator_tensor(&(vertex * Atom::i().pow(loops)))?;
     Direct3dApproximation::new(localizer, &mut spatial.graph, &settings)
         .localize_prefix(&[(&vertex, node)], node)
 }
@@ -3117,14 +3217,14 @@ fn zero_mode_chart_accepts_the_contracted_canonical_chart() -> Result<()> {
             .map_err(|_| eyre!("a join prefix has one sector"))?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(vacuum_subtraction);
     let second = graph.edge_subgraph(&[4, 5]);
     let empty = graph.empty_subgraph::<SuBitGraph>();
     let after_first = after_first.active.multiply_key_mapped(
         orientation,
         graph,
-        &SpatialRing::vertex(4, 5),
+        &numerator_tensor(&SpatialRing::vertex(4, 5))?,
         DirectResidueBranches::numerator_scope(),
     )?;
     let operation = |given: &OwnedForestNode,
@@ -3139,6 +3239,7 @@ fn zero_mode_chart_accepts_the_contracted_canonical_chart() -> Result<()> {
             Some(support.clone()),
             lmb,
             sector,
+            None,
         )
     };
 
@@ -3233,7 +3334,7 @@ fn union_host_s0_on_an_integrated_factor_is_the_contracted_static_mode() -> Resu
     }
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(vacuum_subtraction);
     let second = graph.edge_subgraph(&[4, 5]);
     let (_, chart) = coordinate_lmb(&ctx, &host, &first, None, &[], &second)?;
@@ -3242,7 +3343,7 @@ fn union_host_s0_on_an_integrated_factor_is_the_contracted_static_mode() -> Resu
         prefix.multiply_key_mapped(
             orientation,
             graph,
-            &SpatialRing::vertex(4, 5),
+            &numerator_tensor(&SpatialRing::vertex(4, 5))?,
             DirectResidueBranches::numerator_scope(),
         )
     };
@@ -3256,6 +3357,7 @@ fn union_host_s0_on_an_integrated_factor_is_the_contracted_static_mode() -> Resu
             Some(second.clone()),
             &chart,
             &with_second(prefix)?,
+            None,
         )?);
     }
     let full = with_second(&prefixes[0])?;
@@ -3483,7 +3585,7 @@ fn zero_mode_host_annihilates_an_integrated_class() -> Result<()> {
     .map_err(|_| eyre!("an ordinary prefix has one sector"))?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(vacuum_subtraction);
     let root = empty_forest_node(graph);
     let lmb = canonical_lmb(graph, &host)?;
@@ -3506,7 +3608,16 @@ fn zero_mode_host_annihilates_an_integrated_class() -> Result<()> {
         "S0_A of the add-back of B vanishes"
     );
     let operation = |node: &OwnedForestNode| {
-        apply_taylor(&ctx, orientation, node, &root, None, &lmb, &prefix.active)
+        apply_taylor(
+            &ctx,
+            orientation,
+            node,
+            &root,
+            None,
+            &lmb,
+            &prefix.active,
+            None,
+        )
     };
     let hosted = operation(&host)?;
     let plain = operation(&plain_u)?;
@@ -3569,7 +3680,7 @@ fn zero_mode_chart_holds_prefix_logarithms() -> Result<()> {
     }
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(vacuum_subtraction);
     let second = graph.edge_subgraph(&[4, 5]);
     let (_, chart) = coordinate_lmb(&ctx, &host, &first, None, &[], &second)?;
@@ -3586,9 +3697,10 @@ fn zero_mode_chart_holds_prefix_logarithms() -> Result<()> {
                 &prefix.multiply_key_mapped(
                     orientation,
                     graph,
-                    &SpatialRing::vertex(4, 5),
+                    &numerator_tensor(&SpatialRing::vertex(4, 5))?,
                     DirectResidueBranches::numerator_scope(),
                 )?,
+                None,
             )
         })
         .collect::<Result<Vec<_>>>()?;
@@ -3671,7 +3783,7 @@ fn host_operation_rejects_a_non_canonical_chart() -> Result<()> {
     let spatial = SpatialRing::new(Ring::Quark)?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let host = host_node(
         graph,
         &[2, 3, 4, 5],
@@ -3696,6 +3808,7 @@ fn host_operation_rejects_a_non_canonical_chart() -> Result<()> {
         None,
         &other,
         &spatial.root(false)?,
+        None,
     )
     .expect_err("a non-canonical chart is refused");
     assert!(
@@ -3718,7 +3831,7 @@ impl MixedRingHostA {
     fn new(spatial: &SpatialRing, vacuum_subtraction: bool) -> Result<Self> {
         let graph = &spatial.graph;
         let settings = UVgenerationSettings::default();
-        let ctx = UVCtx::new(graph, &settings);
+        let ctx = UVCtx::new(graph, &graph.model, &settings);
         let orientation = spatial.cff.orientation(vacuum_subtraction);
         let node = host_node(
             graph,
@@ -3906,7 +4019,7 @@ fn nested_s0_keeps_the_q_linear_static_term() -> Result<()> {
     let spatial = SpatialRing::new(Ring::Mixed)?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let kinematics = LOOP_MOMENTA.map(RingKinematics::new);
     let points = kinematics
         .iter()
@@ -3930,6 +4043,7 @@ fn nested_s0_keeps_the_q_linear_static_term() -> Result<()> {
             None,
             &canonical_lmb(graph, &union)?,
             &host_a.s0()?,
+            None,
         )?;
         let mut values = spatial.values(&nested, &points)?.into_iter();
         for (index, [q, p, k]) in LOOP_MOMENTA.into_iter().enumerate() {
@@ -3965,7 +4079,7 @@ fn frozen_zero_mode_rows_skip_the_hard_vacuum_sector() -> Result<()> {
     let spatial = SpatialRing::new(Ring::Mixed)?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(true);
     let root = empty_forest_node(graph);
     let host_a = host_node(
@@ -3982,6 +4096,7 @@ fn frozen_zero_mode_rows_skip_the_hard_vacuum_sector() -> Result<()> {
         None,
         &canonical_lmb(graph, &host_a)?,
         &spatial.root(true)?,
+        None,
     )?;
     let second = forest_node(graph, &[4, 5], ApproximationType::MUV, 2)?;
     let u_b = apply_taylor(
@@ -3992,6 +4107,7 @@ fn frozen_zero_mode_rows_skip_the_hard_vacuum_sector() -> Result<()> {
         None,
         &canonical_lmb(graph, &second)?,
         &h_a,
+        None,
     )?;
     let twin = forest_node(graph, &[2, 3, 4, 5], ApproximationType::MUV, 4)?;
     let union = host_node(
@@ -4096,7 +4212,7 @@ fn zero_mode_tags_normalize_and_reject_own_role() -> Result<()> {
     }
 
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(&graph, &settings);
+    let ctx = UVCtx::new(&graph, &graph.model, &settings);
     let empty = empty_forest_node(&graph);
     let child = forest_node(&graph, &[1, 2], ApproximationType::IR, 1)?;
     let parent = forest_node(&graph, &[0, 1, 2], ApproximationType::MUV, 2)?;
@@ -4167,7 +4283,7 @@ fn zero_mode_chart_probe_to_depth_matches_the_probe_through_zero() -> Result<()>
     let spatial = SpatialRing::new(Ring::Mixed)?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(true);
     let host = host_node(
         graph,
@@ -4210,7 +4326,11 @@ fn zero_mode_chart_probe_to_depth_matches_the_probe_through_zero() -> Result<()>
     };
     let rescaled = coefficient
         .fallible_map(|_, atom| rescale(atom, true))?
-        .map_numerators(|entry| rescale(&entry.rhs, false))?;
+        .map_numerators(|entry| {
+            Ok(entry
+                .rhs
+                .with_produced_expression(rescale(entry.rhs.expression(), false)?)?)
+        })?;
     let scope = || DirectResidueBranches::numerator_scope().1;
     let center = Atom::Zero;
     let through_zero =
@@ -4419,7 +4539,7 @@ fn enclosing_u_acts_on_frozen_s0_at_the_static_cograph_degree() -> Result<()> {
     let spatial = SpatialRing::new(Ring::Mixed)?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(vacuum_subtraction);
     let root = empty_forest_node(graph);
     let host_a = MixedRingHostA::new(&spatial, vacuum_subtraction)?;
@@ -4434,6 +4554,7 @@ fn enclosing_u_acts_on_frozen_s0_at_the_static_cograph_degree() -> Result<()> {
         None,
         &canonical_lmb(graph, &second)?,
         &s_a,
+        None,
     )?;
     // The factorized join {A, B}, which replays A first, and the union host
     // above it.
@@ -4455,12 +4576,31 @@ fn enclosing_u_acts_on_frozen_s0_at_the_static_cograph_degree() -> Result<()> {
         None,
         &union_lmb,
         &s_a,
+        None,
     )?;
-    let s_u_b_s_a = apply_taylor(&ctx, orientation, &union, &join, None, &union_lmb, &u_b_s_a)?;
+    let s_u_b_s_a = apply_taylor(
+        &ctx,
+        orientation,
+        &union,
+        &join,
+        None,
+        &union_lmb,
+        &u_b_s_a,
+        None,
+    )?;
     let whole = whole_ring_node(graph)?;
     let whole_lmb = canonical_lmb(graph, &whole)?;
     let u_g = |given: &OwnedForestNode, sector: &DirectResidueBranches| {
-        apply_taylor(&ctx, orientation, &whole, given, None, &whole_lmb, sector)
+        apply_taylor(
+            &ctx,
+            orientation,
+            &whole,
+            given,
+            None,
+            &whole_lmb,
+            sector,
+            None,
+        )
     };
     let pins = [
         MixedRingPin {
@@ -4582,7 +4722,7 @@ fn enclosing_u_acts_on_frozen_s0_at_the_static_cograph_degree() -> Result<()> {
     // The quark ring's union host, without vacuum subtraction.
     let quark = SpatialRing::new(Ring::Quark)?;
     let graph = &quark.graph;
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = quark.cff.orientation(false);
     let union = host_node(
         graph,
@@ -4598,6 +4738,7 @@ fn enclosing_u_acts_on_frozen_s0_at_the_static_cograph_degree() -> Result<()> {
         None,
         &canonical_lmb(graph, &union)?,
         &quark.root(false)?,
+        None,
     )?;
     let whole = whole_ring_node(graph)?;
     let image = apply_taylor(
@@ -4608,6 +4749,7 @@ fn enclosing_u_acts_on_frozen_s0_at_the_static_cograph_degree() -> Result<()> {
         None,
         &canonical_lmb(graph, &whole)?,
         &s_h,
+        None,
     )?;
     for ir_mass in STATIC_THEORY_MASSES {
         let mut values = quark.values(&image, &points(ir_mass))?.into_iter();
@@ -4652,7 +4794,7 @@ fn minimal_depth_annihilates_subcritical_cographs() -> Result<()> {
     let spatial = SpatialRing::with_second_vertices(Ring::Mixed, SecondVertices::ThreeGluon)?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(vacuum_subtraction);
     let host_a = MixedRingHostA::new(&spatial, vacuum_subtraction)?;
     let s_a = host_a.s0()?;
@@ -4692,6 +4834,7 @@ fn minimal_depth_annihilates_subcritical_cographs() -> Result<()> {
                 None,
                 &lmb,
                 sector,
+                None,
             )
         };
         let u_d_s_a = u_d(&s_a)?;
@@ -4705,7 +4848,8 @@ fn minimal_depth_annihilates_subcritical_cographs() -> Result<()> {
                 &triangle,
                 None,
                 &whole_lmb,
-                &u_d_s_a
+                &u_d_s_a,
+                None
             )?
             .is_zero(),
             "U_G U_{name} S_A must vanish"
@@ -4719,7 +4863,7 @@ fn minimal_depth_annihilates_subcritical_cographs() -> Result<()> {
     // The quark ring's union host through the order j = 0.
     let quark = SpatialRing::new(Ring::Quark)?;
     let graph = &quark.graph;
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = quark.cff.orientation(false);
     let region = static_region_through(&quark.ring.region(graph, &[2, 3, 4, 5], false)?, 0);
     let union = host_node(graph, &[2, 3, 4, 5], 4, region)?;
@@ -4731,12 +4875,22 @@ fn minimal_depth_annihilates_subcritical_cographs() -> Result<()> {
         None,
         &canonical_lmb(graph, &union)?,
         &quark.root(false)?,
+        None,
     )?;
     assert!(!s_h.is_zero(), "S_h through j = 0 is nonzero");
     let whole = whole_ring_node(graph)?;
     let whole_lmb = canonical_lmb(graph, &whole)?;
     let u_g = |sector: &DirectResidueBranches| {
-        apply_taylor(&ctx, orientation, &whole, &union, None, &whole_lmb, sector)
+        apply_taylor(
+            &ctx,
+            orientation,
+            &whole,
+            &union,
+            None,
+            &whole_lmb,
+            sector,
+            None,
+        )
     };
     assert!(u_g(&s_h)?.is_zero(), "U_G S_h at j = 0 must vanish");
     assert_nonzero(
@@ -4771,7 +4925,7 @@ fn zero_mode_s0_commutes_with_hard_u() -> Result<()> {
 
     let quark = SpatialRing::new(Ring::Quark)?;
     let graph = &quark.graph;
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = quark.cff.orientation(vacuum_subtraction);
     let first = forest_node(graph, &[2, 3], ApproximationType::MUV, 2)?;
     let u_a_f = apply_taylor(
@@ -4782,6 +4936,7 @@ fn zero_mode_s0_commutes_with_hard_u() -> Result<()> {
         None,
         &canonical_lmb(graph, &first)?,
         &quark.root(vacuum_subtraction)?,
+        None,
     )?;
     let union = host_node(
         graph,
@@ -4799,6 +4954,7 @@ fn zero_mode_s0_commutes_with_hard_u() -> Result<()> {
         None,
         &canonical_lmb(graph, &union)?,
         &u_a_f,
+        None,
     )?;
     let mut parts = zero_mode_temperature_parts(&quark, &s_u_a_f, &points)?.into_iter();
     for (index, [q, p, k]) in LOOP_MOMENTA.into_iter().enumerate() {
@@ -4826,7 +4982,7 @@ fn zero_mode_s0_commutes_with_hard_u() -> Result<()> {
 
     let spatial = SpatialRing::new(Ring::Mixed)?;
     let graph = &spatial.graph;
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(vacuum_subtraction);
     let s_a = MixedRingHostA::new(&spatial, vacuum_subtraction)?.s0()?;
     let second = forest_node(graph, &[4, 5], ApproximationType::MUV, 2)?;
@@ -4838,6 +4994,7 @@ fn zero_mode_s0_commutes_with_hard_u() -> Result<()> {
         None,
         &canonical_lmb(graph, &second)?,
         &s_a,
+        None,
     )?;
     let join = forest_node(graph, &[2, 3, 4, 5], ApproximationType::MUV, 4)?;
     let union = host_node(
@@ -4856,6 +5013,7 @@ fn zero_mode_s0_commutes_with_hard_u() -> Result<()> {
         None,
         &canonical_lmb(graph, &union)?,
         &u_b_s_a,
+        None,
     )?;
     let after = spatial.values(&s_u_b_s_a, &points)?;
     let before = spatial.values(&u_b_s_a, &points)?;
@@ -4884,7 +5042,7 @@ fn vacuum_soft_term_gets_its_ring_u() -> Result<()> {
     let quark = SpatialRing::new(Ring::Quark)?;
     let graph = &quark.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = quark.cff.orientation(true);
     let root = empty_forest_node(graph);
     let integrand = quark.root(true)?;
@@ -4899,6 +5057,7 @@ fn vacuum_soft_term_gets_its_ring_u() -> Result<()> {
             None,
             &canonical_lmb(graph, node)?,
             &integrand,
+            None,
         )
     };
     let union = host_node(
@@ -4918,8 +5077,26 @@ fn vacuum_soft_term_gets_its_ring_u() -> Result<()> {
         ("U_G S U_B F", &second, hard_u(&second)?, [false, true]),
     ];
     for (name, given, sector, hard) in chains {
-        let s = apply_taylor(&ctx, orientation, &union, given, None, &union_lmb, &sector)?;
-        let image = apply_taylor(&ctx, orientation, &whole, &union, None, &whole_lmb, &s)?;
+        let s = apply_taylor(
+            &ctx,
+            orientation,
+            &union,
+            given,
+            None,
+            &union_lmb,
+            &sector,
+            None,
+        )?;
+        let image = apply_taylor(
+            &ctx,
+            orientation,
+            &whole,
+            &union,
+            None,
+            &whole_lmb,
+            &s,
+            None,
+        )?;
         for ir_mass in STATIC_THEORY_MASSES {
             let points = kinematics
                 .iter()
@@ -4982,7 +5159,7 @@ fn vs_false_sector_mixes_full_and_minimal_depth() -> Result<()> {
     let tadpole = SpatialRing::new(Ring::Tadpole)?;
     let graph = &tadpole.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = tadpole.cff.orientation(false);
     let root = empty_forest_node(graph);
     let integrand = tadpole.root(false)?;
@@ -5000,11 +5177,21 @@ fn vs_false_sector_mixes_full_and_minimal_depth() -> Result<()> {
         None,
         &canonical_lmb(graph, &union)?,
         &integrand,
+        None,
     )?;
     let whole = whole_ring_node(graph)?;
     let whole_lmb = canonical_lmb(graph, &whole)?;
     let u_g = |sector: &DirectResidueBranches| {
-        apply_taylor(&ctx, orientation, &whole, &root, None, &whole_lmb, sector)
+        apply_taylor(
+            &ctx,
+            orientation,
+            &whole,
+            &root,
+            None,
+            &whole_lmb,
+            sector,
+            None,
+        )
     };
     let mixed = u_g(&integrand.zip_add(&s_h)?)?;
     let unfrozen = u_g(&integrand)?;
@@ -5013,13 +5200,14 @@ fn vs_false_sector_mixes_full_and_minimal_depth() -> Result<()> {
     let vacuum = SpatialRing::in_medium(Ring::Tadpole, tadpole.second, MediumMode::Vacuum)?;
     let vacuum_whole = whole_ring_node(&vacuum.graph)?;
     let vacuum_u = apply_taylor(
-        &UVCtx::new(&vacuum.graph, &settings),
+        &UVCtx::new(&vacuum.graph, &graph.model, &settings),
         vacuum.cff.orientation(false),
         &vacuum_whole,
         &empty_forest_node(&vacuum.graph),
         None,
         &canonical_lmb(&vacuum.graph, &vacuum_whole)?,
         &vacuum.root(false)?,
+        None,
     )?;
     // With the static-theory mass apart from M, U_G F keeps M and U_G S_h F
     // takes m_IR in the same call.
@@ -5081,7 +5269,7 @@ fn static_theory_mass_only_on_static_cographs() -> Result<()> {
     let spatial = SpatialRing::new(Ring::Mixed)?;
     let graph = &spatial.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     let orientation = spatial.cff.orientation(vacuum_subtraction);
     let root = empty_forest_node(graph);
     let integrand = spatial.root(vacuum_subtraction)?;
@@ -5108,6 +5296,7 @@ fn static_theory_mass_only_on_static_cographs() -> Result<()> {
             None,
             &canonical_lmb(graph, node)?,
             sector,
+            None,
         )
     };
     let u_a_f = u(&first, &root, &integrand)?;
@@ -5326,7 +5515,7 @@ fn zero_mode_chart_cancels_landau_pair_poles() -> Result<()> {
     let quark = SpatialRing::new(Ring::Quark)?;
     let graph = &quark.graph;
     let settings = UVgenerationSettings::default();
-    let ctx = UVCtx::new(graph, &settings);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
     for vacuum_subtraction in [false, true] {
         let host = host_node(
             graph,
@@ -5346,6 +5535,7 @@ fn zero_mode_chart_cancels_landau_pair_poles() -> Result<()> {
             None,
             &canonical_lmb(graph, &host)?,
             &root,
+            None,
         )?;
         assert_precise(
             &quark,
@@ -5362,6 +5552,7 @@ fn zero_mode_chart_cancels_landau_pair_poles() -> Result<()> {
             None,
             &canonical_lmb(graph, &first)?,
             &root,
+            None,
         )?;
         let s_u_a_f = apply_taylor(
             &ctx,
@@ -5371,6 +5562,7 @@ fn zero_mode_chart_cancels_landau_pair_poles() -> Result<()> {
             None,
             &canonical_lmb(graph, &host)?,
             &u_a_f,
+            None,
         )?;
         assert_precise(
             &quark,
@@ -5498,14 +5690,14 @@ fn integrated_add_backs_cancel_their_static_mode() -> Result<()> {
         )?)
         .map_err(|_| eyre!("{ring:?}: an ordinary prefix has one sector"))?;
         let graph = &spatial.graph;
-        let ctx = UVCtx::new(graph, &settings);
+        let ctx = UVCtx::new(graph, &graph.model, &settings);
         let orientation = spatial.cff.orientation(vacuum_subtraction);
         let support = graph.edge_subgraph(&support);
         let (_, chart) = coordinate_lmb(&ctx, &host, &node, None, &[], &support)?;
         let add_back = prefix_sector.active.multiply_key_mapped(
             orientation,
             graph,
-            &vertices,
+            &numerator_tensor(&vertices)?,
             DirectResidueBranches::numerator_scope(),
         )?;
         let image = -apply_taylor(
@@ -5516,6 +5708,7 @@ fn integrated_add_backs_cancel_their_static_mode() -> Result<()> {
             Some(support),
             &chart,
             &add_back,
+            None,
         )?;
         for (index, [q, _, _]) in LOOP_MOMENTA.into_iter().enumerate() {
             assert_static_mode_cancels(
@@ -5549,7 +5742,7 @@ fn vakint_integrated(
 ) -> Result<IntegratedCts> {
     let node = forest_node(graph, edges, ApproximationType::MUV, dod)?;
     let root = empty_forest_node(graph);
-    let ctx = UVCtx::new(graph, settings);
+    let ctx = UVCtx::new(graph, &graph.model, settings);
     let full = Full4dCts::recursion_input(
         &Local4dCts::root(),
         &IntegratedCts::root(),
@@ -5578,7 +5771,7 @@ fn final_ring_atom(graph: &Graph, integrands: FinalIntegrands) -> Result<Atom> {
         .with(Atom::one());
     Ok(normalize_local_operation(
         graph,
-        &contract_numerators(&atom)?,
+        &contract_numerators(&numerator_tensor(&atom)?)?,
     ))
 }
 
@@ -5587,7 +5780,7 @@ fn final_ring_atom(graph: &Graph, integrands: FinalIntegrands) -> Result<Atom> {
 struct ProductionAddBack {
     graph: Graph,
     /// The prefix's finite counterterm, as the add-back attaches it.
-    finite: Atom,
+    finite: SymbolicTensor<IndexedStructure>,
     add_back: Atom,
     image: Atom,
 }
@@ -5613,7 +5806,7 @@ fn production_add_back_and_image(
         ..Default::default()
     };
     let vakint_settings =
-        Wood::new(CutStructure::empty(&graph), &graph, &settings)?.vakint_settings;
+        Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?.vakint_settings;
     let regions = ring.expected_regions(&graph, vacuum_subtraction);
     let node = |edges: &[usize], dod| match regions.get(&edge_set(edges)) {
         Some(region) => host_node(&graph, edges, dod, region.clone()),
@@ -5628,8 +5821,10 @@ fn production_add_back_and_image(
         |edges: &[usize]| vakint_integrated(&graph, &settings.uv, &vakint_settings, edges, 2);
     let (integrated_first, integrated_second) =
         (integrated(&[2, 3])?, integrated(ring.second_loop_edges())?);
-    let finite = [&integrated_first, &integrated_second]
-        .map(IntegratedCts::physical_finite_counterterm_atom);
+    let finite = [
+        integrated_first.physical_finite_counterterm()?,
+        integrated_second.physical_finite_counterterm()?,
+    ];
     let (prefix_node, components, integrated) = match prefix {
         RingPrefix::First => (&first, vec![(&finite[0], &first)], integrated_first),
         RingPrefix::Second => (&second, vec![(&finite[1], &second)], integrated_second),
@@ -5659,7 +5854,7 @@ fn production_add_back_and_image(
     let image = final_ring_atom(&graph, image)?;
     Ok(ProductionAddBack {
         graph,
-        finite: integrated.physical_finite_counterterm_atom(),
+        finite: integrated.physical_finite_counterterm()?,
         add_back,
         image,
     })
@@ -5825,7 +6020,7 @@ fn gluon_ring_static_u_on_the_self_suffix_cancels_its_static_mode() -> Result<()
         ..Default::default()
     };
     let vakint_settings =
-        Wood::new(CutStructure::empty(&graph), &graph, &settings)?.vakint_settings;
+        Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?.vakint_settings;
     let mut regions = ring.expected_regions(&graph, vacuum_subtraction);
     let mut host = |edges: &[usize], dod| {
         let region = regions
@@ -5839,7 +6034,7 @@ fn gluon_ring_static_u_on_the_self_suffix_cancels_its_static_mode() -> Result<()
     let join = forest_node(&graph, &union, ApproximationType::MUV, 4)?;
     let root = empty_forest_node(&graph);
     let finite = vakint_integrated(&graph, &settings.uv, &vakint_settings, &[2, 3], 2)?
-        .physical_finite_counterterm_atom();
+        .physical_finite_counterterm()?;
     let cff = ThermalCff::production(&mut graph, vacuum_subtraction)?;
     let orientation = cff.orientation(vacuum_subtraction);
     let cutset = CutSet::empty(graph.n_hedges());
@@ -5992,11 +6187,11 @@ fn join_add_backs_are_the_matsubara_sums_of_the_gluon_loop() -> Result<()> {
         let cograph = graph.full_filter().subtract(&union);
         let numerator = normalize_local_operation(
             &graph,
-            &contract_numerators(
-                &(finite * physical_numerator(&graph, &cograph, &union) * graph.global_atom())
-                    .replace(GS.dim_epsilon)
-                    .with(Atom::Zero),
-            )?,
+            &contract_numerators(&at_zero_epsilon(
+                &finite
+                    .multiply(physical_numerator(&graph, &cograph, &union)?)?
+                    .multiply(graph.global_numerator()?)?,
+            )?)?,
         );
         let mut parameters = [&add_back, &numerator]
             .into_iter()
@@ -6050,7 +6245,7 @@ fn gluon_ring_join_add_back_needs_vacuum_subtraction() -> Result<()> {
         ..Default::default()
     };
     let vakint_settings =
-        Wood::new(CutStructure::empty(&graph), &graph, &settings)?.vakint_settings;
+        Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?.vakint_settings;
     let first = forest_node(&graph, &[2, 3], ApproximationType::MUV, 2)?;
     let second = forest_node(&graph, ring.second_loop_edges(), ApproximationType::MUV, 2)?;
     let union = [[2, 3].as_slice(), ring.second_loop_edges()].concat();
@@ -6058,7 +6253,7 @@ fn gluon_ring_join_add_back_needs_vacuum_subtraction() -> Result<()> {
     let [finite_first, finite_second] =
         [[2, 3].as_slice(), ring.second_loop_edges()].map(|edges| {
             vakint_integrated(&graph, &settings.uv, &vakint_settings, edges, 2)
-                .map(|integrated| integrated.physical_finite_counterterm_atom())
+                .and_then(|integrated| integrated.physical_finite_counterterm())
         });
     let components = [(&finite_first?, &first), (&finite_second?, &second)];
     let cutset = CutSet::empty(graph.n_hedges());
@@ -6121,23 +6316,24 @@ fn ghost_ring_production_self_suffix_is_the_static_vertex() -> Result<()> {
             ..Default::default()
         };
         let vakint_settings =
-            Wood::new(CutStructure::empty(&graph), &graph, &settings)?.vakint_settings;
+            Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?
+                .vakint_settings;
         let region = ring
             .expected_regions(&graph, vacuum_subtraction)
             .remove(&edge_set(&[2, 3]))
             .ok_or_else(|| eyre!("A is a connected host of the ghost ring"))?;
         let host = host_node(&graph, &[2, 3], 2, region)?;
         let finite = vakint_integrated(&graph, &settings.uv, &vakint_settings, &[2, 3], 2)?
-            .physical_finite_counterterm_atom();
+            .physical_finite_counterterm()?;
         // `C_A(0) N_0`: the cograph's numerator holds the ghost momenta k and
         // k - q, so the momentum q of the contracted vertex is its own.
         let static_vertex = normalize_local_operation(
             &graph,
-            &contract_numerators(
-                &(&finite * HostANumerators::new(&graph).vertices)
-                    .replace(GS.dim_epsilon)
-                    .with(Atom::Zero),
-            )?
+            &contract_numerators(&at_zero_epsilon(
+                &finite
+                    .clone()
+                    .multiply(HostANumerators::new(&graph)?.vertices)?,
+            )?)?
             .replace(function!(GS.emr_mom, 0, W_.x___))
             .with(Atom::Zero),
         );

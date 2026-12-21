@@ -13,6 +13,8 @@ use linnet::half_edge::swap::Swap;
 use thiserror::Error;
 
 #[cfg(feature = "symbolica")]
+use crate::network::library::symbolic::ETS;
+#[cfg(feature = "symbolica")]
 use crate::structure::slot::ParseableAind;
 #[cfg(feature = "symbolica")]
 use crate::{
@@ -56,13 +58,36 @@ pub mod representation;
 pub mod slot;
 pub use ordered::OrderedStructure;
 
+/// Explicit-index canonical storage with its original logical axis order.
+///
+/// Use the checked conversion from `PartialStructure` when unresolved ports
+/// must be rejected rather than assigned fresh indices.
+pub type IndexedStructure =
+    Canonicalized<OrderedStructure<representation::LibraryRep, abstract_index::AbstractIndex>>;
+
 pub mod smart_shadow;
 pub use smart_shadow::SmartShadowStructure;
 
 pub trait ScalarTensor: HasStructure<Structure: ScalarStructure> {
     fn new_scalar(scalar: Self::Scalar) -> Self;
+
+    /// Apply scalar power arithmetic while allowing the tensor owner to retain
+    /// scoped metadata. The argument must have a scalar structure.
+    fn scalar_power(self, _exponent: i8, power: impl FnOnce(Self::Scalar) -> Self::Scalar) -> Self
+    where
+        Self: Sized,
+    {
+        Self::new_scalar(power(
+            self.scalar_power_base()
+                .expect("scalar power requires a scalar tensor"),
+        ))
+    }
 }
 pub trait HasStructure {
+    /// Whether extracting a scalar would erase metadata needed by later tensor
+    /// operations. Such values stay in tensor storage during execution.
+    const PRESERVE_SCALAR_METADATA: bool = false;
+
     type Store<S>: HasStructure<Structure = S>
     where
         S: TensorStructure;
@@ -82,6 +107,14 @@ pub trait HasStructure {
     fn structure(&self) -> &Self::Structure;
     fn mut_structure(&mut self) -> &mut Self::Structure;
     fn scalar(self) -> Option<Self::Scalar>;
+
+    /// Extract a scalar while preserving contraction boundaries under powers.
+    fn scalar_power_base(self) -> Option<Self::Scalar>
+    where
+        Self: Sized,
+    {
+        self.scalar()
+    }
     fn scalar_ref(&self) -> Option<Self::ScalarRef<'_>>;
     fn map_same_structure(self, f: impl FnOnce(Self::Structure) -> Self::Structure) -> Self;
 
@@ -205,9 +238,10 @@ where
     T::Args: IntoArgs,
 {
     fn concrete_atom(&self, id: FlatIndex) -> ExpandedCoefficent<()> {
+        let name = self.name().map(|n| n.ref_into_symbol());
         ExpandedCoefficent {
-            name: self.name().map(|n| n.ref_into_symbol()),
-            index: self.co_expanded_index(id).unwrap(),
+            name,
+            index: self.component_label(name, id).unwrap(),
             args: None,
         }
     }
@@ -499,7 +533,13 @@ pub trait TensorStructure {
         first_pair.map(|(i, j)| (true, i, j)) // Maps the found pair to Some with true indicating a unique match, or None if no match was found
     }
 
-    /// Given two [`TensorStructure`]s, returns the index of the first matching slot in each external index list
+    /// Matches the external slots of `self` with their duals in `other`.
+    ///
+    /// Returns the matched-slot masks of `self` and `other` and the permutation
+    /// that reorders the matched slots of `other`, in `other`'s order, into the
+    /// order of their partners in `self`. Applying it to the matched axes of
+    /// `other` aligns them with those of `self`; aligning `self` with `other`
+    /// needs its inverse.
     fn match_indices(&self, other: &Self) -> Option<(Permutation, Vec<bool>, Vec<bool>)> {
         let mut self_matches = vec![false; self.order()];
         let mut perm = Vec::new();
@@ -742,6 +782,57 @@ pub trait TensorStructure {
         Ok(indices.into())
     }
 
+    /// Expands a flat index into the coordinates that label a component of a
+    /// symbolic tensor named `head`.
+    ///
+    /// An axis of a slice with a concrete offset is labelled by its root
+    /// coordinates, so restricting a tensor to a subspace keeps the labels of
+    /// its components: `k(mink(slice(4, 1, 3), x))` has the components `k(1)`,
+    /// `k(2)` and `k(3)` of `k(mink(4, mu))`. A symbolic offset cannot be added
+    /// to a coordinate, which then stays local. The coordinate selector `δ`
+    /// always counts within its own space.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the flat index is out of bounds or a dimension has
+    /// no concrete size.
+    ///
+    /// ```
+    /// use spenso::network::library::symbolic::ExplicitKey;
+    /// use spenso::structure::TensorStructure;
+    /// use spenso::structure::abstract_index::AbstractIndex;
+    /// use spenso::structure::concrete_index::DualConciousIndex;
+    /// use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
+    /// use symbolica::symbol;
+    ///
+    /// let space = LibraryRep::from(Minkowski {}).new_rep(4).slice(1, 3)?;
+    /// let k = symbol!("component_label_doc::k");
+    /// let key = ExplicitKey::<AbstractIndex>::from_iter([space], k, None).into_canonical();
+    /// let label = key.component_label(Some(k), 0.into())?;
+    /// assert_eq!(label[0], DualConciousIndex::SelfDual(1));
+    /// # Ok::<(), eyre::Report>(())
+    /// ```
+    #[cfg(feature = "symbolica")]
+    fn component_label(
+        &self,
+        head: Option<Symbol>,
+        flat_index: FlatIndex,
+    ) -> Result<DualConciousExpandedIndex> {
+        let index = self.co_expanded_index(flat_index)?;
+        if head == Some(ETS.delta) {
+            return Ok(index);
+        }
+        let label: Vec<_> = index
+            .iter()
+            .zip(self.external_reps_iter())
+            .map(|(index, space)| match space.dim.offset() {
+                Dimension::Concrete(offset) => index.shifted(offset),
+                _ => *index,
+            })
+            .collect();
+        Ok(label.into())
+    }
+
     /// yields an iterator over the indices of the tensor
     fn index_iter(&self) -> TensorStructureIndexIterator<'_, Self>
     where
@@ -854,6 +945,10 @@ pub enum StructureError {
     EmptyStructure(SlotError),
     #[error("wrong number of arguments {0}, expected {1}")]
     WrongNumberOfArguments(usize, usize),
+    #[error("axis {axis} is unresolved; slots() requires an explicit index on every axis")]
+    ExpectedExplicitSlot { axis: usize },
+    #[error("axis {axis} has an explicit index; representations() requires unresolved axes")]
+    ExpectedRepresentation { axis: usize },
     #[error("invalid pending index permutation: {0}")]
     InvalidIndexPermutation(String),
     // #[error("Non traced out indices before merger {0}")]
@@ -885,9 +980,10 @@ pub trait HasName {
         Self::Name: IntoSymbol,
         Self::Args: IntoArgs,
     {
+        let name = self.name().map(|n| n.ref_into_symbol());
         ExpandedCoefficent {
-            name: self.name().map(|n| n.ref_into_symbol()),
-            index: self.co_expanded_index(id).unwrap(),
+            name,
+            index: self.component_label(name, id).unwrap(),
             args: self.args(),
         }
     }

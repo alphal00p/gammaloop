@@ -134,6 +134,7 @@ pub(in crate::uv) fn medium(mode: MediumMode, vacuum_subtraction: bool) -> Mediu
     MediumSettings {
         mode,
         vacuum_subtraction,
+        ..Default::default()
     }
 }
 

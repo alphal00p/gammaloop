@@ -1,19 +1,16 @@
-#import "../../shared.typ": callout, boundary, developer-link, product-link
+#import "../../shared.typ": boundary, developer-link, product-link
 
 #let overview = [
-= Overview
+#context if target() == "html" {
+  html.elem("span", attrs: (id: "overview"))[]
+} else {
+  heading(level: 1)[Overview]
+}
 
 Spenso represents and evaluates tensors with abstract indices. It separates a tensor's
 structure—representations, slots, dimensions, names, and index order—from its stored data.
 Dense and sparse storage, symbolic and parametric values, automatic index matching, and
 network execution build on that separation.
-
-#callout("Two questions, two layers", [
-  Tensor structure answers “which indices and representations does this object carry?” Tensor
-  data answers “which values occupy that structure?” Contraction first matches compatible
-  slots, then combines data. Keep these phases distinct when diagnosing a shape, duality, or
-  contraction error.
-])
 
 == Choose a task
 
@@ -42,6 +39,11 @@ The core package supports three related levels of work:
 - tensor networks represent a collection of tensors and choose an execution or contraction
   strategy.
 
+Tensor structure answers “which indices and representations does this object carry?” Tensor
+data answers “which values occupy that structure?” Contraction first matches compatible
+slots, then combines data. Keep these phases distinct when diagnosing a shape, duality, or
+contraction error.
+
 Networks can be assembled directly. With the `symbolica` feature, they can also be inferred
 from Symbolica expressions whose functions carry recognizable tensor structure. Parsing is not
 mere string conversion: representation initialization, index variance, names, and the tensor
@@ -69,7 +71,11 @@ useful for typed tensors and contractions without that layer.
 
 Spenso uses #product-link("linnet", label: "Linnet") for the underlying network graph.
 #product-link("idenso", label: "Idenso") is the symbolic-identity layer for Spenso-formatted
-Symbolica expressions. #product-link("gammaloop", label: "GammaLoop") consumes these components
+Symbolica expressions. In Python, `spynso3` exposes these identities as `TensorExpression`
+methods and exports their settings from the same `symbolica.community.tensor` module.
+#product-link("feynkit", page: "guides/tensor-reduction/", label: "FeynKit") supplies vacuum tensor
+projection with explicit integrated-momentum selectors.
+#product-link("gammaloop", label: "GammaLoop") consumes these components
 inside a broader collider workflow.
 
 The #link("reference/interfaces/")[interface guide], native Rustdoc, and generated Python

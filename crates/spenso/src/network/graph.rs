@@ -1,42 +1,44 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::{Debug, Display},
-    marker::PhantomData,
-    ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
-    time::Instant,
-};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Debug, Display};
+use std::iter;
+use std::marker::PhantomData;
+use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
+use std::time::Instant;
 
 use bincode::{Decode, Encode};
-use linnet::{
-    half_edge::{
-        HedgeGraph, HedgeGraphError, NoData, NodeIndex,
-        builder::HedgeGraphBuilder,
-        involution::{EdgeData, Flow, Hedge},
-        nodestore::NodeStorageOps,
-        subgraph::{Inclusion, ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps},
-        tree::SimpleTraversalTree,
-    },
-    permutation::Permutation,
-    tree::{Forest, child_pointer::ParentChildStore, child_vec::ChildVecStore},
+use linnet::half_edge::builder::HedgeGraphBuilder;
+use linnet::half_edge::involution::{EdgeData, Flow, Hedge};
+use linnet::half_edge::remap::{NodeRemap, Renumbering};
+use linnet::half_edge::subgraph::{
+    Inclusion, ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps,
 };
+use linnet::half_edge::swap::partition_with;
+use linnet::half_edge::tree::SimpleTraversalTree;
+use linnet::half_edge::{HedgeGraph, HedgeGraphError, NodeIndex};
+use linnet::permutation::Permutation;
+use linnet::tree::child_pointer::ParentChildStore;
+use linnet::tree::child_vec::ChildVecStore;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{
-    network::NetworkState,
-    structure::{
-        ApplyPendingIndexPermutation, Canonicalized, HasStructure, TensorStructure,
-        abstract_index::AbstractIndex,
-        representation::{LibrarySlot, RepName},
-        slot::{AbsInd, DualSlotTo, IsAbstractSlot},
-    },
+use crate::network::NetworkState;
+use crate::structure::abstract_index::AbstractIndex;
+use crate::structure::representation::{LibrarySlot, RepName};
+use crate::structure::slot::{AbsInd, DualSlotTo, IsAbstractSlot};
+use crate::structure::{
+    ApplyPendingIndexPermutation, CanonicalLayout, Canonicalized, HasStructure, StructureError,
+    TensorStructure,
 };
 
-use super::{
-    TensorNetworkError,
-    library::{Library, LibraryTensor},
-    profile::{self, Counter, Timer},
-};
+use super::library::{Library, LibraryTensor};
+use super::profile::{Counter, Timer};
+use super::store::NetworkStoreAccess;
+use super::{TensorNetworkError, profile};
+
+/// Network graphs compact identifications before deleting or extracting
+/// half-edges and never open topology checkpoints.
+const SETTLED: &str = "network graphs renumber only without pending identifications";
 
 #[derive(
     Debug,
@@ -54,17 +56,19 @@ use super::{
 )]
 pub struct NetworkGraph<K, FK = i8, Aind = AbstractIndex> {
     pub graph: NetworkHedgeGraph<K, FK, Aind>,
+    /// Axes of the stored component payload; never changed by logical relabeling.
     pub slot_order: Vec<u8>,
+    /// Source logical positions, independent of storage axes. Newly computed
+    /// component results have no witness until their result owner installs one.
+    pub logical_slot_order: Vec<Option<u8>>,
     // #[bincode(with_serde)]
     // uncontracted: SuBitGraph,
 }
 
-type NetworkGraphBuilder<K, FK, Aind> =
+pub(super) type NetworkGraphBuilder<K, FK, Aind> =
     HedgeGraphBuilder<NetworkEdge<Aind>, NetworkNode<K, FK, Aind>>;
 
-pub type NetworkNodeStore<K, FK, Aind> = Forest<NetworkNode<K, FK, Aind>, ParentChildStore<()>>;
-pub type NetworkHedgeGraph<K, FK, Aind> =
-    HedgeGraph<NetworkEdge<Aind>, NetworkNode<K, FK, Aind>, NoData, NetworkNodeStore<K, FK, Aind>>;
+pub type NetworkHedgeGraph<K, FK, Aind> = HedgeGraph<NetworkEdge<Aind>, NetworkNode<K, FK, Aind>>;
 
 pub type ReadyNetworkOp<K, FK = i8, Aind = AbstractIndex> = (
     NetworkGraph<K, FK, Aind>,
@@ -208,6 +212,12 @@ pub enum NetworkEdge<Aind> {
     // Port,
     Head,
     Slot(LibrarySlot<Aind>),
+    /// An occurrence-local filled tensor port. Its payload lives in the existing
+    /// scalar store; this half-edge no longer participates in slot contraction.
+    BoundPort {
+        slot: LibrarySlot<Aind>,
+        value: ScalarRef,
+    },
 }
 
 impl<Aind: AbsInd> Display for NetworkEdge<Aind> {
@@ -215,6 +225,7 @@ impl<Aind: AbsInd> Display for NetworkEdge<Aind> {
         match self {
             NetworkEdge::Head => write!(f, "Head"),
             NetworkEdge::Slot(slot) => write!(f, "Slot({})", slot),
+            NetworkEdge::BoundPort { slot, value } => write!(f, "Bound({slot}, {value:?})"),
         }
     }
 }
@@ -298,7 +309,17 @@ impl<FunKey: Display> Display for NetworkOp<FunKey> {
 }
 
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Encode, bincode_trait_derive::Decode, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Encode,
+    bincode_trait_derive::Decode,
+    Serialize,
+    Deserialize,
 )]
 pub enum ScalarRef {
     Store(usize),
@@ -495,11 +516,13 @@ impl<K: Debug, FK: Debug, Aind: AbsInd>
         let graph: NetworkHedgeGraph<K, FK, Aind> = builder.build();
         let slot_order = vec![0; graph.n_hedges()];
         let mut g = Self {
+            logical_slot_order: slot_order.iter().copied().map(Some).collect(),
             slot_order,
             graph,
             // uncontracted,
         };
         g.sync_order();
+        g.logical_slot_order = g.slot_order.iter().copied().map(Some).collect();
         g
     }
 }
@@ -507,6 +530,14 @@ impl<K: Debug, FK: Debug, Aind: AbsInd>
 pub enum NetworkGraphError {
     #[error("Not head node")]
     NotHeadNode,
+    /// Two ports below the same power or function would be contracted with
+    /// each other inside it. Its ports are the ports of its argument, so the
+    /// contraction would act on the argument instead of on the result.
+    #[error(
+        "cannot contract two ports below the same power or function with each other: \
+         the contraction would apply to its argument, not to its result"
+    )]
+    PortsBelowNonlinearOp,
 }
 
 impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
@@ -550,8 +581,8 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         }
 
         self.graph[node] = node_data;
+        self.invalidate_logical_layout(node);
         self.delete(&traced_slots);
-        self.graph.node_store.check_and_set_nodes().unwrap();
     }
 
     pub(crate) fn replace_node_ignoring_self_loop_slots(
@@ -567,47 +598,278 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         }
 
         self.graph[node] = node_data;
-        self.graph.node_store.check_and_set_nodes().unwrap();
+        self.invalidate_logical_layout(node);
     }
 
-    fn set_tensor_slot_order(&mut self, node: NodeIndex, slots: &[LibrarySlot<Aind>]) {
-        let mut slot_hedges = self
+    /// Reconcile component axes using their established source storage order.
+    /// Internal edges share one payload for dual endpoints, so labels on the
+    /// sewn edge cannot identify each original component axis independently.
+    pub(crate) fn set_tensor_slot_order(
+        &mut self,
+        node: NodeIndex,
+        source: &[LibrarySlot<Aind>],
+        target: &[LibrarySlot<Aind>],
+    ) -> Result<(), StructureError> {
+        let mut hedges = self
             .graph
             .iter_crown(node)
             .filter(|hedge| matches!(self.graph[[hedge]], NetworkEdge::Slot(_)))
             .collect::<Vec<_>>();
-
-        for (order, slot) in slots.iter().enumerate() {
-            let Some(position) = slot_hedges
-                .iter()
-                .position(|hedge| self.graph[[hedge]] == NetworkEdge::Slot(*slot))
-            else {
-                panic!(
-                    "tensor graph is missing slot {slot} while assigning structural slot order; node crown: {:?}",
-                    self.graph
-                        .iter_crown(node)
-                        .map(|hedge| self.graph[[&hedge]])
-                        .collect::<Vec<_>>()
-                );
+        hedges.sort_by_key(|hedge| self.slot_order[hedge.0]);
+        if hedges.len() != source.len()
+            || source.len() != target.len()
+            || target.len() > usize::from(u8::MAX) + 1
+        {
+            return Err(StructureError::InvalidIndexPermutation(
+                "mapped occurrence has a different rank".into(),
+            ));
+        }
+        let mut available = source.iter().copied().zip(hedges).collect::<Vec<_>>();
+        let mut order = Vec::with_capacity(target.len());
+        for slot in target {
+            let Some(position) = available.iter().position(|(source, _)| source == slot) else {
+                return Err(StructureError::InvalidIndexPermutation(
+                    "mapped occurrence changed its ports".into(),
+                ));
             };
-            let hedge = slot_hedges.remove(position);
-            self.slot_order[hedge.0] = u8::try_from(order).unwrap_or_else(|_| {
-                panic!(
-                    "tensor graph slot order {order} for slot {slot} exceeds u8 storage; tensor has {} slots",
-                    slots.len()
-                )
-            });
+            order.push(available.remove(position).1);
+        }
+        for (position, hedge) in order.into_iter().enumerate() {
+            self.slot_order[hedge.0] = position as u8;
+        }
+        Ok(())
+    }
+
+    /// Point a store-backed leaf's ports at the axes of its stored payload.
+    ///
+    /// A merged result leaf keeps the surviving hedges of its sources, whose
+    /// ordinals still index the consumed tensors. Contracted self-loop hedges
+    /// awaiting deletion have no stored axis. Library keys and scalars keep
+    /// their ordinals.
+    pub(crate) fn set_stored_leaf_order<Store>(
+        &mut self,
+        node: NodeIndex,
+        store: &Store,
+        ignored: Option<&SuBitGraph>,
+    ) -> Result<(), StructureError>
+    where
+        Store: NetworkStoreAccess,
+        Store::Tensor: HasStructure,
+        <<Store::Tensor as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+    {
+        let tensor = match &self.graph[node] {
+            NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) => *index,
+            NetworkNode::Leaf(NetworkLeaf::ScaledTensor(term)) => term.tensor,
+            NetworkNode::Leaf(NetworkLeaf::TensorSum(indices)) => match indices.first() {
+                Some(index) => *index,
+                None => return Ok(()),
+            },
+            NetworkNode::Leaf(NetworkLeaf::ScaledTensorSum(terms)) => match terms.first() {
+                Some(term) => term.tensor,
+                None => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        let mut ports = self
+            .graph
+            .iter_crown(node)
+            .filter(|hedge| {
+                ignored.is_none_or(|ignored| !ignored.includes(hedge))
+                    && matches!(self.graph[[hedge]], NetworkEdge::Slot(_))
+            })
+            .collect::<Vec<_>>();
+        let storage = store.tensor(tensor).structure().external_structure_iter();
+        let mut assignments = Vec::new();
+        for (position, stored) in storage.map(|slot| slot.to_lib()).enumerate() {
+            // A sewn edge may carry its opposite endpoint's dual descriptor.
+            let port = ports
+                .iter()
+                .position(|hedge| {
+                    matches!(self.graph[[hedge]], NetworkEdge::Slot(slot)
+                        if slot == stored || slot.matches(&stored))
+                })
+                .ok_or_else(|| {
+                    StructureError::InvalidIndexPermutation(
+                        "stored tensor axis has no graph port".into(),
+                    )
+                })?;
+            let position = u8::try_from(position).map_err(|_| {
+                StructureError::InvalidIndexPermutation("tensor rank exceeds u8 storage".into())
+            })?;
+            assignments.push((ports.swap_remove(port), position));
+        }
+        if !ports.is_empty() {
+            return Err(StructureError::InvalidIndexPermutation(
+                "surviving graph port has no stored tensor axis".into(),
+            ));
+        }
+        for (hedge, position) in assignments {
+            self.slot_order[hedge.0] = position;
+        }
+        Ok(())
+    }
+
+    /// Carry the inference owner's source layout through stored hedge positions.
+    /// Self-loop sewing can replace dual endpoint labels with one edge payload;
+    /// the per-hedge storage ordinal still identifies each original occurrence.
+    pub fn set_logical_layout(
+        &mut self,
+        node: NodeIndex,
+        layout: &CanonicalLayout,
+    ) -> Result<(), StructureError> {
+        let mut hedges = self
+            .graph
+            .iter_crown(node)
+            .filter(|hedge| matches!(self.graph[[hedge]], NetworkEdge::Slot(_)))
+            .collect::<Vec<_>>();
+        hedges.sort_by_key(|hedge| self.slot_order[hedge.0]);
+        if layout.order() != hedges.len() {
+            return Err(StructureError::WrongNumberOfArguments(
+                layout.order(),
+                hedges.len(),
+            ));
+        }
+        if hedges
+            .iter()
+            .enumerate()
+            .any(|(position, hedge)| usize::from(self.slot_order[hedge.0]) != position)
+        {
+            return Err(StructureError::InvalidIndexPermutation(
+                "storage positions are not a complete tensor interface".into(),
+            ));
+        }
+        if hedges.len() > usize::from(u8::MAX) + 1 {
+            return Err(StructureError::InvalidIndexPermutation(
+                "logical port order exceeds u8 storage".into(),
+            ));
+        }
+        for (position, hedge) in layout.canonical_to_logical(&hedges).into_iter().enumerate() {
+            self.logical_slot_order[hedge.0] = Some(position as u8);
+        }
+        Ok(())
+    }
+
+    /// Read a structural leaf's established logical interface. Bound ports are
+    /// omitted because they no longer contribute an external slot.
+    pub fn logical_slots(&self, node: NodeIndex) -> Result<Vec<LibrarySlot<Aind>>, StructureError> {
+        Ok(self
+            .logical_port_hedges(node)?
+            .into_iter()
+            .filter_map(|hedge| match self.graph[[&hedge]] {
+                NetworkEdge::Slot(slot) => Some(slot),
+                _ => None,
+            })
+            .collect())
+    }
+
+    /// Storage positions in source logical order, including filled ports. This
+    /// witness lets symbolic occurrence mappers reuse inference instead of
+    /// rediscovering argument order in the expression.
+    pub fn logical_port_order(&self, node: NodeIndex) -> Result<Vec<usize>, StructureError> {
+        Ok(self
+            .logical_port_hedges(node)?
+            .into_iter()
+            .map(|hedge| usize::from(self.slot_order[hedge.0]))
+            .collect())
+    }
+
+    fn logical_port_hedges(&self, node: NodeIndex) -> Result<Vec<Hedge>, StructureError> {
+        if !matches!(self.graph[node], NetworkNode::Leaf(_)) {
+            return Err(StructureError::InvalidIndexPermutation(
+                "logical layout requires a tensor leaf".into(),
+            ));
+        }
+        let mut ports = Vec::new();
+        for hedge in self.graph.iter_crown(node) {
+            if !self.graph[[&hedge]].is_head() {
+                let position = self.logical_slot_order[hedge.0].ok_or_else(|| {
+                    StructureError::InvalidIndexPermutation(
+                        "component result has no established logical layout".into(),
+                    )
+                })?;
+                ports.push((position, hedge));
+            }
+        }
+        ports.sort_by_key(|(position, _)| *position);
+        if ports.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(StructureError::InvalidIndexPermutation(
+                "logical positions do not identify distinct tensor ports".into(),
+            ));
+        }
+        Ok(ports.into_iter().map(|(_, hedge)| hedge).collect())
+    }
+
+    /// Partition the supplied occurrences by existing slot edges. Expression
+    /// heads and compact port bindings are not contractions; scalar and foreign
+    /// disconnected leaves therefore remain independent components.
+    pub fn slot_components(
+        &self,
+        tree: &SimpleTraversalTree<linnet::tree::child_vec::ChildVecStore<()>>,
+        roots: &[NodeIndex],
+    ) -> Vec<Vec<NodeIndex>> {
+        let mut owner = BTreeMap::new();
+        let mut members = BTreeMap::new();
+        for &root in roots {
+            let nodes = tree
+                .iter_preorder_tree_nodes(&self.graph, root)
+                .collect::<Vec<_>>();
+            for &node in &nodes {
+                assert!(
+                    owner.insert(node, root).is_none(),
+                    "factor subtrees must be disjoint"
+                );
+            }
+            members.insert(root, nodes);
+        }
+        let mut seen = BTreeSet::new();
+        let mut components = Vec::new();
+        for &start in roots {
+            if !seen.insert(start) {
+                continue;
+            }
+            let mut component = vec![start];
+            let mut position = 0;
+            while position < component.len() {
+                for &node in &members[&component[position]] {
+                    for hedge in self.graph.iter_crown(node) {
+                        if self.graph[[&hedge]].is_slot() {
+                            let neighbor = self.graph.node_id(self.graph.inv(hedge));
+                            if let Some(&root) = owner.get(&neighbor)
+                                && seen.insert(root)
+                            {
+                                component.push(root);
+                            }
+                        }
+                    }
+                }
+                position += 1;
+            }
+            components.push(component);
+        }
+        components
+    }
+
+    /// Generic component execution knows the replacement's storage value, not
+    /// its source logical layout. Never inherit unrelated leaf-local ordinals.
+    pub(crate) fn invalidate_logical_layout(&mut self, node: NodeIndex) {
+        for hedge in self.graph.iter_crown(node) {
+            self.logical_slot_order[hedge.0] = None;
         }
     }
 
     pub fn slots(&self, nodeid: NodeIndex) -> Vec<LibrarySlot<Aind>> {
+        self.slots_in_order(nodeid, &self.slot_order)
+    }
+
+    fn slots_in_order(&self, nodeid: NodeIndex, order: &[u8]) -> Vec<LibrarySlot<Aind>> {
         let mut slots = Vec::new();
         let mut ord = Vec::new();
         if let NetworkNode::Leaf(_) = &self.graph[nodeid] {
             for n in self.graph.iter_crown(nodeid) {
                 if let NetworkEdge::Slot(s) = self.graph[[&n]] {
                     slots.push(s);
-                    ord.push(self.slot_order[n.0]);
+                    ord.push(order[n.0]);
                 }
             }
         }
@@ -714,6 +976,8 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         //     replacement.dot_simple()
         // );
         //
+        self.logical_slot_order
+            .extend(replacement.logical_slot_order);
         self.slot_order.extend(replacement.slot_order);
         self.graph
             .join_mut(
@@ -736,44 +1000,47 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
             .unwrap();
     }
 
+    /// Moves the slot orders of `subgraph`'s half-edges to the end with the same
+    /// swaps as [`HedgeGraph::delete_hedges`] and [`HedgeGraph::extract`] move the
+    /// half-edges, and returns the first moved position.
+    fn partition_slot_orders<S: SubSetLike>(&mut self, subgraph: &S) -> Hedge {
+        let n_hedges = Hedge(self.slot_order.len());
+        partition_with(
+            self,
+            Hedge(0),
+            n_hedges,
+            |_, h| !subgraph.includes(&h),
+            |s, kept, moved| {
+                s.slot_order.swap(kept.0, moved.0);
+                s.logical_slot_order.swap(kept.0, moved.0);
+            },
+        )
+    }
+
     pub fn extract<S: SubSetLike<Base = SuBitGraph>>(&mut self, subgraph: &S) -> Self
     where
         K: Clone + Display,
         FK: Clone + Display,
     {
         let _span = profile::span(Timer::GraphExtract);
-        let mut left = Hedge(0);
-        let mut extracted = Hedge(self.graph.n_hedges());
-        while left < extracted {
-            if !subgraph.includes(&left) {
-                //left is in the right place
-                left.0 += 1;
-            } else {
-                //left needs to be swapped
-                extracted.0 -= 1;
-                if !subgraph.includes(&extracted) {
-                    //only with an extracted that is in the wrong spot
-                    self.slot_order.swap(left.0, extracted.0);
-                    left.0 += 1;
-                }
-            }
-        }
-
-        let extracted = self.graph.extract(
-            subgraph,
-            |a| a.map(Clone::clone),
-            |a| a,
-            |a| {
-                // println!("a{a}");
-                a.clone()
-            },
-            |a| a,
-        );
+        let left = self.partition_slot_orders(subgraph);
+        let (extracted, _) = self
+            .graph
+            .extract(
+                subgraph,
+                |a| a.map(Clone::clone),
+                |a| a,
+                |a| a.clone(),
+                |a| a,
+            )
+            .expect(SETTLED);
 
         let slot_order = self.slot_order.split_off(left.0);
+        let logical_slot_order = self.logical_slot_order.split_off(left.0);
 
         Self {
             slot_order,
+            logical_slot_order,
             graph: extracted,
         }
     }
@@ -826,12 +1093,15 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
                 let mut builder = NetworkGraphBuilder::new();
                 let product = builder.add_node(NetworkNode::Op(NetworkOp::Product));
                 let mut slot_order = Vec::new();
+                let mut logical_slot_order = Vec::new();
                 let output = Hedge(slot_order.len());
                 builder.add_external_edge(product, NetworkEdge::Head, true, Flow::Source);
                 slot_order.push(0);
+                logical_slot_order.push(Some(0));
                 let input = Hedge(slot_order.len());
                 builder.add_external_edge(product, NetworkEdge::Head, true, Flow::Sink);
                 slot_order.push(0);
+                logical_slot_order.push(Some(0));
                 let mut closing_slots = BTreeMap::new();
 
                 // The leaves all meet this Sum exclusively. Copy only their
@@ -855,11 +1125,19 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
                                 self.slot_order[source_hedge.0],
                                 self.slot_order[sink_hedge.0],
                             ]);
+                            logical_slot_order.extend([
+                                self.logical_slot_order[source_hedge.0],
+                                self.logical_slot_order[sink_hedge.0],
+                            ]);
                         } else if self.graph.node_id(other) == tensor {
                             if self.graph.flow(hedge) == Flow::Source {
                                 builder.add_edge(copy, copy, *data.data, data.orientation);
                                 slot_order
                                     .extend([self.slot_order[hedge.0], self.slot_order[other.0]]);
+                                logical_slot_order.extend([
+                                    self.logical_slot_order[hedge.0],
+                                    self.logical_slot_order[other.0],
+                                ]);
                             }
                         } else {
                             let NetworkEdge::Slot(slot) = *data.data else {
@@ -878,6 +1156,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
                                 self.graph.flow(hedge),
                             );
                             slot_order.push(self.slot_order[hedge.0]);
+                            logical_slot_order.push(self.logical_slot_order[hedge.0]);
                         }
                     }
                 }
@@ -888,6 +1167,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
                 let closing = Self {
                     graph: builder.build(),
                     slot_order,
+                    logical_slot_order,
                 };
                 let arms: BTreeMap<_, _> = tree
                     .iter_children(sum, &self.graph)
@@ -1230,22 +1510,30 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         self.cache_expr_tree_roots_ignoring(&hidden)
     }
 
+    /// Caches the expression tree in the node anchors and returns how many
+    /// changed: each node the tree visits is anchored at the half-edge leading to
+    /// its parent, and the head node at the head.
     pub fn cache_expr_tree_roots_ignoring<S>(&mut self, hidden: &S) -> usize
     where
         S: SubSetLike<Base = SuBitGraph>,
     {
-        let new_roots = {
-            let tt = self.expr_tree_ignoring(hidden);
-            // Each visited node supplies one independent crown root. Discovery
-            // order therefore needs no child-vector copy of the traversal forest.
-            tt.node_order()
-                .into_iter()
-                .map(|node| tt.root_hedge(node).into())
-                .collect::<Vec<_>>()
-        };
-
-        // Release the traversal forest before converting the graph's node store.
-        self.graph.node_store.reroot_many(new_roots)
+        let tt = self.expr_tree_ignoring(hidden);
+        let head = self.head();
+        let head_node = self.graph.node_id(head);
+        let mut changed = 0;
+        // Each visited node has one independent anchor, so any order will do.
+        for node in tt.node_order() {
+            let anchor = if node == head_node {
+                head
+            } else {
+                tt.root_hedge(node)
+            };
+            if self.graph.node_store.anchor(node) != Some(anchor) {
+                self.graph.node_store.set_anchor(node, Some(anchor));
+                changed += 1;
+            }
+        }
+        changed
     }
 
     pub fn cached_expr_children(&self, node: NodeIndex) -> Vec<NodeIndex> {
@@ -1283,8 +1571,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
                     return None;
                 }
 
-                (self.graph.node_store.root_hedge_for_node(other_node) == other)
-                    .then_some(other_node)
+                (self.graph.node_store.anchor(other_node) == Some(other)).then_some(other_node)
             })
             .collect::<Vec<_>>();
 
@@ -1592,7 +1879,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         let ready_batch = self.ready_operation_batch_ignoring(hidden);
 
         NetworkOperationReadiness {
-            node_count: self.graph.n_nodes(),
+            node_count: self.graph.n_live(),
             hedge_count: self.graph.n_hedges(),
             hidden_hedge_count: hidden.n_included(),
             cached_expression_node_count: cached_expression_nodes.len(),
@@ -1632,7 +1919,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         let include_hedge = self
             .graph
             .iter_crown(nid)
-            .find(|i| !matches!(self.graph[[i]], NetworkEdge::Slot(_)));
+            .find(|i| matches!(self.graph[[i]], NetworkEdge::Head));
 
         let headgraph: SuBitGraph = self.graph.from_filter(|a| matches!(a, NetworkEdge::Head));
 
@@ -1664,6 +1951,18 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
                 leaf.map_scalar_refs(&mut f);
             }
         });
+        let bound = self
+            .graph
+            .iter_edges()
+            .filter_map(|(_, edge, data)| {
+                matches!(data.data, NetworkEdge::BoundPort { .. }).then_some(edge)
+            })
+            .collect::<Vec<_>>();
+        for edge in bound {
+            if let NetworkEdge::BoundPort { value, .. } = &mut self.graph[edge] {
+                *value = f(*value);
+            }
+        }
     }
 
     pub fn shift_tensors(&mut self, shift: usize) {
@@ -1680,28 +1979,32 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         });
     }
 
-    pub fn delete<S: SubSetLike<Base = SuBitGraph>>(&mut self, subgraph: &S) {
-        let mut left = Hedge(0);
-        let mut extracted = Hedge(self.graph.n_hedges());
-        while left < extracted {
-            if !subgraph.includes(&left) {
-                //left is in the right place
-                left.0 += 1;
-            } else {
-                //left needs to be swapped
-                extracted.0 -= 1;
-                if !subgraph.includes(&extracted) {
-                    // println!("{extracted}<=>{left}");
-                    //only with an extracted that is in the wrong spot
-                    self.slot_order.swap(left.0, extracted.0);
-                    left.0 += 1;
-                }
-            }
-        }
-        self.graph.delete_hedges(subgraph);
+    /// Deletes `subgraph` and returns where the remaining half-edges and nodes
+    /// went.
+    pub fn delete<S: SubSetLike<Base = SuBitGraph>>(&mut self, subgraph: &S) -> Renumbering {
+        let left = self.partition_slot_orders(subgraph);
+        let renumbering = self.graph.delete_hedges(subgraph).expect(SETTLED);
         self.slot_order.truncate(left.0);
+        self.logical_slot_order.truncate(left.0);
         debug_assert_eq!(self.slot_order.len(), self.graph.n_hedges());
+        renumbering
     }
+
+    /// Compacts identifications, deletes `sub` and returns the index `node`
+    /// has afterwards; every network node keeps its head port.
+    fn compact_identified(&mut self, node: NodeIndex, sub: &SuBitGraph) -> NodeIndex {
+        let compacted = self.graph.compact();
+        let deleted = self.delete(sub);
+        (compacted.get(node))
+            .and_then(|node| deleted.nodes.get(node))
+            .expect("an identified network node keeps its head port")
+    }
+
+    /// Identifies `nodes`, deletes the self-edges this creates and compacts
+    /// the graph. Pre-existing self-edges are kept.
+    ///
+    /// The returned index is valid after compaction; any other `NodeIndex`
+    /// taken before this call is not.
     pub fn identify_nodes_without_self_edges(
         &mut self,
         nodes: &[NodeIndex],
@@ -1711,17 +2014,8 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         let (n, sub) = self
             .graph
             .identify_nodes_without_self_edges::<SuBitGraph>(nodes, node_data);
-
-        self.graph.forget_identification_history();
-        self.graph.node_store.check_and_set_nodes().unwrap();
-        self.delete(&sub);
-
-        self.graph.node_store.check_and_set_nodes().unwrap();
-        // println!(
-        //     "identify_nodes_without_self_edges res:{}",
-        //     self.dot_simple()
-        // );
-        n
+        self.invalidate_logical_layout(n);
+        self.compact_identified(n, &sub)
     }
 
     pub fn identify_subgraph_nodes_without_deleting_self_edges(
@@ -1732,24 +2026,31 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
     ) -> Option<NodeIndex> {
         let _span = profile::span(Timer::IdentifyNodes);
         debug_assert!(hedges.windows(2).all(|pair| pair[0] < pair[1]));
-        self.graph.identify_nodes_of_subgraph_marking_self_edges(
+        let node = self.graph.identify_nodes_of_subgraph_marking_self_edges(
             hedges.iter().copied(),
             |hedge| hedges.binary_search(&hedge).is_ok(),
             node_data,
             ignored,
-        )
+        )?;
+        self.invalidate_logical_layout(node);
+        Some(node)
     }
 
+    /// Identifies `nodes` and marks the created self-edges and duplicate head
+    /// edges in `ignored` without deleting them.
+    ///
+    /// Callers finish with [`Self::finish_deferred_node_identifications`].
     pub fn identify_nodes_marking_self_edges_and_duplicate_heads(
         &mut self,
         nodes: &[NodeIndex],
         node_data: NetworkNode<K, FK, Aind>,
         ignored: &mut SuBitGraph,
-    ) -> NodeIndex {
+    ) {
         let _span = profile::span(Timer::IdentifyNodes);
         let (node, self_edges) = self
             .graph
             .identify_nodes_without_self_edges::<SuBitGraph>(nodes, node_data);
+        self.invalidate_logical_layout(node);
         ignored.union_with(&self_edges);
 
         let mut seen_head_neighbors = BTreeSet::new();
@@ -1769,52 +2070,15 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
                 ignored.add(other);
             }
         }
-
-        node
     }
 
-    pub fn finish_deferred_node_identifications(&mut self) {
-        self.graph.forget_identification_history();
-        self.graph.node_store.check_and_set_nodes().unwrap();
-    }
-
-    pub fn identify_nodes_without_self_edges_merge_heads(
-        &mut self,
-        nodes: &[NodeIndex],
-        node_data: NetworkNode<K, FK, Aind>,
-    ) -> NodeIndex {
-        // println!("Identifying:{:?}", nodes);
-        let (n, mut sub) = self
-            .graph
-            .identify_nodes_without_self_edges::<SuBitGraph>(nodes, node_data);
-
-        let mut first = true;
-        for h in self.graph.iter_crown(n) {
-            // println!("{h}");
-            if self.graph[[&h]].is_head() && self.graph.inv(h) != h {
-                if first {
-                    first = false;
-                } else {
-                    sub.add(h);
-                    sub.add(self.graph.inv(h));
-                }
-            }
-        }
-
-        // println!(
-        //     "Deleting: res:{}",
-        //     self.dot_impl_of(&sub, |i| i.to_string(), |_| "".into(), |i| i.to_string())
-        // );
-        self.graph.forget_identification_history();
-        self.graph.node_store.check_and_set_nodes().unwrap();
-        self.delete(&sub);
-        self.graph.node_store.check_and_set_nodes().unwrap();
-        // println!(
-        //     "identify_nodes_without_self_edges_merge_heads res:{}",
-        //     self.dot_simple()
-        // );
-
-        n
+    /// Drops the nodes absorbed by deferred identifications and returns where
+    /// every node went.
+    ///
+    /// This renumbers nodes: map a `NodeIndex` taken before through the
+    /// returned remap. Half-edges keep their positions.
+    pub fn finish_deferred_node_identifications(&mut self) -> NodeRemap {
+        self.graph.compact()
     }
 
     pub fn dot(&self) -> String
@@ -1866,7 +2130,9 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
     {
         self.graph.dot_impl(
             &self.graph.full_filter(),
-            format!("tree = {}", self.expression_subgraph().string_label()),
+            // Base62 labels may start with a digit; DOT otherwise splits `1H`
+            // into a numeric value and a spurious node named `H`.
+            format!("tree = \"{}\"", self.expression_subgraph().string_label()),
             &|_| None,
             &|e| {
                 if let NetworkEdge::Slot(s) = e {
@@ -1879,7 +2145,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
                     //     Some(format!(
                     //         "label=\"{s}={}\"",
                     //         s.to_atom()
-                    //             .printer(SpensoPrintSettings::compact().nice_symbolica())
+                    //             .render().with(&SpensoPrintSettings::compact().nice_symbolica())
                     //     ))
                     // }
                     // #[cfg(not(feature = "symbolica"))]
@@ -2070,6 +2336,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
             .map(|a| a.to_lib())
             .collect::<Vec<_>>();
 
+        let layout = key.layout().clone();
         let (mut graph, head) =
             Self::head_builder(NetworkNode::Leaf(NetworkLeaf::library_key(key)));
 
@@ -2078,7 +2345,12 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
             graph.add_external_edge(head, NetworkEdge::Slot(*lib), orientation, Flow::Source);
         }
         let mut graph = Self::from(graph);
-        graph.set_tensor_slot_order(head, &slots);
+        graph
+            .set_tensor_slot_order(head, &slots, &slots)
+            .expect("tensor slots must match their new graph crown");
+        graph
+            .set_logical_layout(head, &layout)
+            .expect("key layout matches its slots");
         graph.sew_internal_tensor_slots();
         graph
     }
@@ -2090,6 +2362,10 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
     where
         T::Slot: IsAbstractSlot<Aind = Aind>,
     {
+        let layout = match &node {
+            NetworkLeaf::LibraryKey { key, .. } => Some(key.layout().clone()),
+            _ => None,
+        };
         let (mut graph, head) = Self::head_builder(NetworkNode::Leaf(node));
         let mut slots = Vec::new();
 
@@ -2101,7 +2377,16 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
             graph.add_external_edge(head, NetworkEdge::Slot(lib), orientation, Flow::Source);
         }
         let mut graph = Self::from(graph);
-        graph.set_tensor_slot_order(head, &slots);
+        graph
+            .set_tensor_slot_order(head, &slots, &slots)
+            .expect("tensor slots must match their new graph crown");
+        // A mismatched library key remains the materialization owner's error.
+        // Its layout cannot describe this tensor's axes before that check.
+        if let Some(layout) = layout.filter(|layout| layout.order() == slots.len()) {
+            graph
+                .set_logical_layout(head, &layout)
+                .expect("tensor layout matches its slots");
+        }
         graph.sew_internal_tensor_slots();
         graph
     }
@@ -2181,29 +2466,499 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
             .collect()
     }
 
-    /// Relabel one exact dangling slot without changing its structural order.
+    /// Relabel external slots simultaneously, including their incidence through sums.
     ///
-    /// Returns `false` when the source slot is not a unique external edge.
-    pub fn relabel_dangling_slot(
+    /// Resolve every source in the original graph before changing an edge. Equal
+    /// labels on unrelated internal contractions are not part of that incidence.
+    pub fn relabel_dangling_slots(
         &mut self,
-        from: LibrarySlot<Aind>,
-        to: LibrarySlot<Aind>,
-    ) -> bool {
+        replacements: &[(LibrarySlot<Aind>, LibrarySlot<Aind>)],
+    ) -> Result<(), StructureError> {
         let external: SuBitGraph = self.graph.external_filter();
-        let matches = external
-            .included_iter()
-            .filter(|hedge| self.graph[[hedge]] == NetworkEdge::Slot(from))
+        let mut starts = Vec::new();
+        for &(from, to) in replacements {
+            if from == to {
+                continue;
+            }
+            if from.rep() != to.rep() {
+                return Err(StructureError::InvalidIndexPermutation(
+                    "relabeling changed a port representation".into(),
+                ));
+            }
+            let mut matches = external
+                .included_iter()
+                .filter(|hedge| self.graph[[hedge]] == NetworkEdge::Slot(from));
+            let Some(start) = matches.next() else {
+                return Err(StructureError::InvalidIndexPermutation(
+                    "source port is not external".into(),
+                ));
+            };
+            if matches.next().is_some() {
+                return Err(StructureError::InvalidIndexPermutation(
+                    "source port is not unique".into(),
+                ));
+            }
+            starts.push((start, to));
+        }
+        self.relabel_slot_components(&starts).map(|_| ())
+    }
+
+    /// Relabel selected slot incidences, following sewn edges and sum seams.
+    /// Each starting hedge identifies one scope; unrelated equal labels remain
+    /// untouched. All requests are resolved before mutation. The returned hedges
+    /// include identity requests, allowing a caller to protect boundary incidences
+    /// while freshening the remaining internal components.
+    pub fn relabel_slot_components(
+        &mut self,
+        replacements: &[(Hedge, LibrarySlot<Aind>)],
+    ) -> Result<BTreeSet<Hedge>, StructureError> {
+        let mut updates = BTreeMap::new();
+        for &(start, to) in replacements {
+            if start.0 >= self.graph.n_hedges() {
+                return Err(StructureError::InvalidIndexPermutation(
+                    "source hedge is outside the graph".into(),
+                ));
+            }
+            let NetworkEdge::Slot(from) = self.graph[[&start]] else {
+                return Err(StructureError::InvalidIndexPermutation(
+                    "source hedge is not a slot".into(),
+                ));
+            };
+            if from.rep() != to.rep() {
+                return Err(StructureError::InvalidIndexPermutation(
+                    "relabeling changed a port representation".into(),
+                ));
+            }
+            let mut pending = vec![start];
+            let mut visited = BTreeSet::new();
+            while let Some(hedge) = pending.pop() {
+                if !visited.insert(hedge) {
+                    continue;
+                }
+                let NetworkEdge::Slot(current) = self.graph[[&hedge]] else {
+                    unreachable!("slot components only follow slot incidences")
+                };
+                // A sewn Sum boundary can retain its opposite endpoint's
+                // descriptor. Preserve each edge's variance while relabelling
+                // the common index through every branch of that boundary.
+                let target = current.rep().slot(to.aind());
+                if let Some(previous) = updates.insert(hedge, target)
+                    && previous != target
+                {
+                    return Err(StructureError::InvalidIndexPermutation(
+                        "conflicting port replacements".into(),
+                    ));
+                }
+                let opposite = self.graph.inv(hedge);
+                if opposite != hedge {
+                    pending.push(opposite);
+                }
+                let node = self.graph.node_id(hedge);
+                if matches!(self.graph[node], NetworkNode::Op(NetworkOp::Sum)) {
+                    pending.extend(self.graph.iter_crown(node).filter(|candidate| {
+                        matches!(self.graph[[candidate]], NetworkEdge::Slot(slot)
+                                    if slot == from || slot.matches(&from))
+                    }));
+                }
+            }
+        }
+        let affected = updates.keys().copied().collect();
+        for (hedge, slot) in updates {
+            self.graph[[&hedge]] = NetworkEdge::Slot(slot);
+        }
+        Ok(affected)
+    }
+
+    /// Fill one external port of one leaf occurrence without rebuilding its payload.
+    ///
+    /// The port is identified by its established structural position. Internal edges,
+    /// including both endpoints of self-loops, are left for the contraction owner.
+    pub fn bind_dangling_port(&mut self, node: NodeIndex, port: usize, value: ScalarRef) -> bool {
+        if !matches!(
+            self.graph[node],
+            NetworkNode::Leaf(NetworkLeaf::LocalTensor(_))
+        ) {
+            return false;
+        }
+        let external: SuBitGraph = self.graph.external_filter();
+        let matching = self
+            .graph
+            .iter_crown(node)
+            .filter(|hedge| {
+                self.slot_order[hedge.0] as usize == port
+                    && external.includes(hedge)
+                    && matches!(self.graph[[hedge]], NetworkEdge::Slot(_))
+            })
             .collect::<Vec<_>>();
-        let [hedge] = matches.as_slice() else {
+        let [hedge] = matching.as_slice() else {
             return false;
         };
-        self.graph[[hedge]] = NetworkEdge::Slot(to);
+        let NetworkEdge::Slot(slot) = self.graph[[hedge]] else {
+            unreachable!()
+        };
+        self.graph[[hedge]] = NetworkEdge::BoundPort { slot, value };
         true
     }
 
+    /// Read all occurrence ports in their established structural order.
+    /// Bound values belong to this occurrence, not its shared tensor-store entry.
+    pub fn port_bindings(
+        &self,
+        node: NodeIndex,
+    ) -> Vec<(usize, LibrarySlot<Aind>, Option<ScalarRef>)> {
+        let mut ports = self
+            .graph
+            .iter_crown(node)
+            .filter_map(|hedge| {
+                let (slot, value) = match self.graph[[&hedge]] {
+                    NetworkEdge::Slot(slot) => (slot, None),
+                    NetworkEdge::BoundPort { slot, value } => (slot, Some(value)),
+                    NetworkEdge::Head => return None,
+                };
+                Some((self.slot_order[hedge.0] as usize, slot, value))
+            })
+            .collect::<Vec<_>>();
+        ports.sort_unstable_by_key(|(position, _, _)| *position);
+        ports
+    }
+
+    /// Read filled ports for diagnostics without exposing an additional graph.
+    pub fn bound_ports(&self, node: NodeIndex) -> Vec<(usize, LibrarySlot<Aind>, ScalarRef)> {
+        self.port_bindings(node)
+            .into_iter()
+            .filter_map(|(position, slot, value)| value.map(|value| (position, slot, value)))
+            .collect()
+    }
+
+    pub fn has_bound_ports(&self) -> bool {
+        self.graph
+            .iter_edges()
+            .any(|(_, _, edge)| matches!(edge.data, NetworkEdge::BoundPort { .. }))
+    }
+
+    /// Remove consumed bindings after occurrence-aware leaf materialization.
+    pub(crate) fn clear_bound_ports(&mut self) {
+        let bound: SuBitGraph = self
+            .graph
+            .from_filter(|edge| matches!(edge, NetworkEdge::BoundPort { .. }));
+        for (_, crown, _) in self.graph.iter_nodes() {
+            if !crown.clone().any(|hedge| bound.includes(&hedge)) {
+                continue;
+            }
+            let mut ports = crown
+                .clone()
+                .filter(|hedge| matches!(self.graph[[hedge]], NetworkEdge::Slot(_)))
+                .collect::<Vec<_>>();
+            ports.sort_unstable_by_key(|hedge| self.slot_order[hedge.0]);
+            for (position, hedge) in ports.iter().enumerate() {
+                self.slot_order[hedge.0] = position
+                    .try_into()
+                    .expect("materialization cannot increase the leaf rank");
+            }
+            if ports
+                .iter()
+                .all(|hedge| self.logical_slot_order[hedge.0].is_some())
+            {
+                ports.sort_unstable_by_key(|hedge| self.logical_slot_order[hedge.0]);
+                for (position, hedge) in ports.into_iter().enumerate() {
+                    self.logical_slot_order[hedge.0] = Some(
+                        position
+                            .try_into()
+                            .expect("materialization cannot increase the leaf rank"),
+                    );
+                }
+            }
+        }
+        self.delete(&bound);
+    }
+
     /// Sew any newly equal dangling slots after an intentional relabeling.
-    pub fn sew_dangling_slots(&mut self) {
+    ///
+    /// Sewing two external ports of a sum contracts the same pair in every
+    /// summand. That contraction is moved into the summands, so each summand
+    /// owns a graph edge for every label pair its payload contracts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NetworkGraphError::PortsBelowNonlinearOp`], leaving the graph
+    /// unchanged, when sewing would contract two ports below the same power or
+    /// function with each other, directly or in a summand of a traced sum. An
+    /// odd power `(T.T)^k T` or a function keeps the ports of its argument, so
+    /// such a contraction would trace or contract the argument instead of the
+    /// result. A port below a power or function whose partner lies outside it
+    /// contracts the result and is sewn.
+    pub fn sew_dangling_slots(&mut self) -> Result<(), NetworkGraphError> {
+        if self.sewing_contracts_inside_nonlinear_op() {
+            return Err(NetworkGraphError::PortsBelowNonlinearOp);
+        }
         self.sew_internal_tensor_slots();
+        self.distribute_sum_self_loops();
+        Ok(())
+    }
+
+    /// Whether sewing the matching dangling slots would contract two ports
+    /// below the same power or function with each other.
+    fn sewing_contracts_inside_nonlinear_op(&self) -> bool {
+        let dangling = self
+            .graph
+            .external_filter::<SuBitGraph>()
+            .included_iter()
+            .filter_map(|hedge| match self.graph[[&hedge]] {
+                NetworkEdge::Slot(slot) => Some((hedge, slot)),
+                NetworkEdge::Head | NetworkEdge::BoundPort { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        let parents = self.expression_parents();
+        let mut visited = BTreeSet::new();
+        dangling
+            .iter()
+            .enumerate()
+            .any(|(position, (hedge, slot))| {
+                dangling[position + 1..].iter().any(|(other, partner)| {
+                    slot.matches(partner)
+                        && self.pair_contracts_inside_nonlinear_op(
+                            [*hedge, *other],
+                            &parents,
+                            &mut visited,
+                        )
+                })
+            })
+    }
+
+    /// Whether contracting the ports `pair` contracts two ports below the same
+    /// power or function with each other.
+    ///
+    /// A pair on one sum is contracted in every summand, between the two
+    /// summand ports feeding it, as [`Self::distribute_sum_self_loops`] does;
+    /// any other pair is contracted between its own two ports. Each pair is
+    /// examined once across calls sharing `visited`, so nested sums are walked
+    /// once per summand rather than once per path through the nesting.
+    fn pair_contracts_inside_nonlinear_op(
+        &self,
+        pair: [Hedge; 2],
+        parents: &BTreeMap<NodeIndex, NodeIndex>,
+        visited: &mut BTreeSet<[Hedge; 2]>,
+    ) -> bool {
+        let mut pending = vec![pair];
+        while let Some(mut pair) = pending.pop() {
+            pair.sort();
+            if !visited.insert(pair) {
+                continue;
+            }
+            let [first, second] = pair.map(|hedge| self.graph.node_id(hedge));
+            if first != second || !matches!(self.graph[first], NetworkNode::Op(NetworkOp::Sum)) {
+                let above_first = self.nonlinear_ancestors(first, parents).collect::<Vec<_>>();
+                if self
+                    .nonlinear_ancestors(second, parents)
+                    .any(|above| above_first.contains(&above))
+                {
+                    return true;
+                }
+                continue;
+            }
+            let NetworkEdge::Slot(label) = self.graph[[&pair[0]]] else {
+                continue;
+            };
+            let mut summands: BTreeMap<NodeIndex, Vec<Hedge>> = BTreeMap::new();
+            for inner in self.graph.iter_crown(first) {
+                let port = self.graph.inv(inner);
+                let feeds_pair = !pair.contains(&inner)
+                    && port != inner
+                    && matches!(self.graph[[&inner]], NetworkEdge::Slot(slot)
+                        if slot == label || slot.matches(&label));
+                if let Some(summand) = feeds_pair
+                    .then(|| Self::child_towards(first, self.graph.node_id(port), parents))
+                    .flatten()
+                {
+                    summands.entry(summand).or_default().push(port);
+                }
+            }
+            for ports in summands.into_values() {
+                match ports.as_slice() {
+                    [left, right] => pending.push([*left, *right]),
+                    // The sum is not distributed and keeps its loop; refuse if
+                    // any of its contracted ports is below a power or function.
+                    _ => {
+                        if ports.iter().any(|port| {
+                            self.nonlinear_ancestors(self.graph.node_id(*port), parents)
+                                .next()
+                                .is_some()
+                        }) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// The strict ancestors of `node` that are powers or functions, nearest
+    /// first.
+    fn nonlinear_ancestors<'a>(
+        &'a self,
+        node: NodeIndex,
+        parents: &'a BTreeMap<NodeIndex, NodeIndex>,
+    ) -> impl Iterator<Item = NodeIndex> + 'a {
+        Self::ancestors(node, parents).filter(|above| {
+            matches!(
+                self.graph[*above],
+                NetworkNode::Op(NetworkOp::Power(_) | NetworkOp::Function(_))
+            )
+        })
+    }
+
+    /// The child of `ancestor` on the expression path to its descendant
+    /// `node`, or `None` when `node` does not lie below `ancestor`.
+    fn child_towards(
+        ancestor: NodeIndex,
+        node: NodeIndex,
+        parents: &BTreeMap<NodeIndex, NodeIndex>,
+    ) -> Option<NodeIndex> {
+        iter::once(node)
+            .chain(Self::ancestors(node, parents))
+            .find(|current| *current != ancestor && parents.get(current) == Some(&ancestor))
+    }
+
+    /// The parent of every node in the expression tree; the root is its own
+    /// parent.
+    fn expression_parents(&self) -> BTreeMap<NodeIndex, NodeIndex> {
+        let root = self.graph.node_id(self.head());
+        let mut parents = BTreeMap::from([(root, root)]);
+        let mut stack = vec![root];
+        while let Some(current) = stack.pop() {
+            for hedge in self.graph.iter_crown(current) {
+                let other = self.graph.inv(hedge);
+                if other == hedge || !self.graph[[&hedge]].is_head() {
+                    continue;
+                }
+                let next = self.graph.node_id(other);
+                if let Entry::Vacant(entry) = parents.entry(next) {
+                    entry.insert(current);
+                    stack.push(next);
+                }
+            }
+        }
+        parents
+    }
+
+    /// The strict ancestors of `node` in `parents`, nearest first.
+    fn ancestors(
+        node: NodeIndex,
+        parents: &BTreeMap<NodeIndex, NodeIndex>,
+    ) -> impl Iterator<Item = NodeIndex> + '_ {
+        iter::successors(Some(node), |current| {
+            parents
+                .get(current)
+                .copied()
+                .filter(|parent| parent != current)
+        })
+        .skip(1)
+    }
+
+    /// Replace each slot self-loop of a sum node by one edge per summand
+    /// between the summand ports that feed the two looped sum ports. A nested
+    /// sum receives a self-loop of its own and is distributed in turn. A sum
+    /// whose summands do not each feed exactly two matching ports is left
+    /// unchanged. [`Self::sew_dangling_slots`] has already refused summand
+    /// pairs below the same power or function.
+    fn distribute_sum_self_loops(&mut self) {
+        let mut removed: SuBitGraph = self.graph.empty_subgraph();
+        let mut visited: SuBitGraph = self.graph.empty_subgraph();
+        loop {
+            let next = self.graph.iter_nodes().find_map(|(node, crown, data)| {
+                if !matches!(data, NetworkNode::Op(NetworkOp::Sum)) {
+                    return None;
+                }
+                crown.into_iter().find(|hedge| {
+                    !visited.includes(hedge)
+                        && self.graph[[hedge]].is_slot()
+                        && self.graph.is_self_loop(*hedge)
+                        && self.graph.node_id(*hedge) == node
+                })
+            });
+            let Some(outer) = next else {
+                break;
+            };
+            let partner = self.graph.inv(outer);
+            visited.add(outer);
+            visited.add(partner);
+            let sum = self.graph.node_id(outer);
+            let NetworkEdge::Slot(label) = self.graph[[&outer]] else {
+                unreachable!("the selected self-loop is a slot edge")
+            };
+
+            let mut summands: BTreeMap<NodeIndex, Vec<Hedge>> = BTreeMap::new();
+            for inner in self.graph.iter_crown(sum) {
+                let NetworkEdge::Slot(slot) = self.graph[[&inner]] else {
+                    continue;
+                };
+                let port = self.graph.inv(inner);
+                if inner == outer
+                    || inner == partner
+                    || port == inner
+                    || removed.includes(&inner)
+                    || self.graph.node_id(port) == sum
+                    || !(slot == label || slot.matches(&label))
+                {
+                    continue;
+                }
+                summands
+                    .entry(self.summand_of(sum, self.graph.node_id(port)))
+                    .or_default()
+                    .push(inner);
+            }
+            if summands.is_empty() || summands.values().any(|inner| inner.len() != 2) {
+                continue;
+            }
+
+            for inner in summands.into_values() {
+                let ports = [self.graph.inv(inner[0]), self.graph.inv(inner[1])];
+                for hedge in inner {
+                    let data = self.graph.get_edge_data_full(hedge);
+                    let data = EdgeData {
+                        orientation: data.orientation,
+                        data: *data.data,
+                    };
+                    self.graph
+                        .split_edge(hedge, data)
+                        .expect("a summand port is paired with its sum");
+                    removed.add(hedge);
+                }
+                self.graph
+                    .connect_identities(ports[0], ports[1], Self::keep_first_edge);
+            }
+            removed.add(outer);
+            removed.add(partner);
+        }
+
+        if !removed.is_empty() {
+            self.delete(&removed);
+            self.graph
+                .node_store
+                .check_nodes()
+                .expect("distributing a sum self-loop keeps every node crown consistent");
+        }
+    }
+
+    /// The summand of `sum` whose expression subtree contains `node`, keyed by
+    /// the smallest node index of that subtree.
+    fn summand_of(&self, sum: NodeIndex, node: NodeIndex) -> NodeIndex {
+        let mut seen = BTreeSet::from([node]);
+        let mut stack = vec![node];
+        while let Some(current) = stack.pop() {
+            for hedge in self.graph.iter_crown(current) {
+                let other = self.graph.inv(hedge);
+                if !self.graph[[&hedge]].is_head() || other == hedge {
+                    continue;
+                }
+                let next = self.graph.node_id(other);
+                if next != sum && seen.insert(next) {
+                    stack.push(next);
+                }
+            }
+        }
+        *seen.first().expect("the start node belongs to its summand")
     }
 
     pub fn n_dangling(&self) -> usize {
@@ -2216,8 +2971,8 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
             .count()
     }
 
-    pub fn n_nodes(&self) -> usize {
-        self.graph.n_nodes()
+    pub fn n_live(&self) -> usize {
+        self.graph.n_live()
     }
 
     #[allow(clippy::result_large_err, clippy::type_complexity)]
@@ -2260,7 +3015,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         }
     }
 
-    fn join_heads(
+    pub(super) fn join_heads(
         self_flow: Flow,
         self_data: EdgeData<NetworkEdge<Aind>>,
         _other_flow: Flow,
@@ -2280,8 +3035,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
     }
 
     pub fn expression_subgraph(&self) -> SuBitGraph {
-        self.graph
-            .from_filter(|a| !matches!(a, NetworkEdge::Slot(_)))
+        self.graph.from_filter(|a| matches!(a, NetworkEdge::Head))
     }
 
     pub fn expression_subgraph_ignoring<S>(&self, hidden: &S) -> SuBitGraph
@@ -2340,7 +3094,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         if profile::enabled() && profile::verbose() {
             eprintln!(
                 "spenso_profile merge_ops.start nodes={} hedges={}",
-                self.graph.n_nodes(),
+                self.graph.n_live(),
                 self.graph.n_hedges()
             );
         }
@@ -2436,15 +3190,15 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
 
         // println!("{}", self.graph.dot(&to_del));
 
-        self.graph.forget_identification_history();
+        self.graph.compact();
         if profile::enabled() && profile::verbose() {
-            eprintln!("spenso_profile merge_ops.after_forget");
+            eprintln!("spenso_profile merge_ops.after_compact");
         }
         self.delete(&to_del);
         if profile::enabled() && profile::verbose() {
             eprintln!(
                 "spenso_profile merge_ops.end nodes={} hedges={}",
-                self.graph.n_nodes(),
+                self.graph.n_live(),
                 self.graph.n_hedges()
             );
         }
@@ -2472,9 +3226,9 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         let join_profile = profile::enabled().then(|| {
             (
                 Instant::now(),
-                self.graph.n_nodes(),
+                self.graph.n_live(),
                 self.graph.n_hedges(),
-                other.graph.n_nodes(),
+                other.graph.n_live(),
                 other.graph.n_hedges(),
             )
         });
@@ -2484,11 +3238,12 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
             if elapsed.as_millis() >= 50 {
                 eprintln!(
                     "spenso_profile slow graph.join elapsed={elapsed:.3?} self_nodes={self_nodes} self_hedges={self_hedges} other_nodes={other_nodes} other_hedges={other_hedges} out_nodes={} out_hedges={}",
-                    self.graph.n_nodes(),
+                    self.graph.n_live(),
                     self.graph.n_hedges(),
                 );
             }
         }
+        self.logical_slot_order.extend(other.logical_slot_order);
         self.slot_order.extend(other.slot_order);
         // self.uncontracted.join_mut(other.uncontracted);
         Ok(())
@@ -2500,6 +3255,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
     {
         let mut graphs = Vec::new();
         for other in others {
+            self.logical_slot_order.extend(other.logical_slot_order);
             self.slot_order.extend(other.slot_order);
             graphs.push(other.graph);
         }
@@ -2507,7 +3263,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         self.graph.append_disconnected_many_mut(graphs)
     }
 
-    fn connect_identities(&mut self, source: Hedge, sink: Hedge) {
+    pub(super) fn connect_identities(&mut self, source: Hedge, sink: Hedge) {
         self.graph
             .connect_identities(source, sink, NetworkGraph::<K, FK, Aind>::join_heads);
     }
@@ -2517,12 +3273,12 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         exts.included_iter()
             .filter_map(|hedge| match self.graph[[&hedge]] {
                 NetworkEdge::Slot(slot) => Some((slot, hedge)),
-                NetworkEdge::Head => None,
+                NetworkEdge::Head | NetworkEdge::BoundPort { .. } => None,
             })
             .collect()
     }
 
-    fn sum_input_hedges(
+    fn operator_input_hedges(
         &self,
         n_operands: usize,
     ) -> (Vec<Hedge>, BTreeMap<LibrarySlot<Aind>, Vec<Hedge>>) {
@@ -2538,6 +3294,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
             match self.graph[[&hedge]] {
                 NetworkEdge::Head => head_inputs.push(hedge),
                 NetworkEdge::Slot(slot) => slot_inputs.entry(slot).or_default().push(hedge),
+                NetworkEdge::BoundPort { .. } => {}
             }
         }
 
@@ -2585,30 +3342,46 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NMul for NetworkGraph<K, FK, Aind> {
         let _span = profile::span(Timer::GraphNMul);
         profile::bump(Counter::GraphNMul, 1);
         let all = iter.into_iter().collect::<Vec<_>>();
-        if profile::enabled() && (all.len() > 100 || self.graph.n_nodes() > 100) {
+        if profile::enabled() && (all.len() > 100 || self.graph.n_live() > 100) {
             eprintln!(
                 "spenso_profile graph.n_mul.start inputs={} self_nodes={} self_hedges={}",
                 all.len() + 1,
-                self.graph.n_nodes(),
+                self.graph.n_live(),
                 self.graph.n_hedges(),
             );
         }
         let mut mul = Self::mul_graph(all.len() + 1);
 
-        mul.join_mut(
-            self,
-            NetworkGraph::<K, FK, Aind>::match_heads,
-            NetworkGraph::<K, FK, Aind>::join_heads,
-        )
-        .unwrap();
-
-        for rhs in all {
-            mul.join_mut(
-                rhs,
-                NetworkGraph::<K, FK, Aind>::prod_match,
-                NetworkGraph::<K, FK, Aind>::join_heads,
-            )
-            .unwrap();
+        let (mut head_inputs, _) = mul.operator_input_hedges(all.len() + 1);
+        let operands = std::iter::once(self).chain(all).collect::<Vec<_>>();
+        let seams = operands
+            .iter()
+            .map(|operand| (operand.head(), operand.dangling_slot_hedges()))
+            .collect::<Vec<_>>();
+        let shifts = mul.append_disconnected_many_mut(operands).unwrap();
+        let mut pending: Vec<(LibrarySlot<Aind>, Hedge)> = Vec::new();
+        for ((head, slots), shift) in seams.into_iter().zip(shifts) {
+            let mut slots = slots
+                .into_iter()
+                .map(|(slot, hedge)| Some((slot, hedge + shift)))
+                .collect::<Vec<_>>();
+            // Match the sequential join's last old endpoint and first new
+            // endpoint. Only different operands can contract here; internal
+            // contractions already belong to each operand's graph.
+            for index in (0..pending.len()).rev() {
+                let (left, source) = pending[index];
+                if let Some(right) = slots
+                    .iter_mut()
+                    .find(|right| right.as_ref().is_some_and(|(right, _)| left.matches(right)))
+                {
+                    let (_, sink) = right.take().unwrap();
+                    mul.connect_identities(source, sink);
+                    pending.remove(index);
+                }
+            }
+            pending.extend(slots.into_iter().flatten());
+            // join_mut chooses the last remaining product head input too.
+            mul.connect_identities(head_inputs.pop().unwrap(), head + shift);
         }
 
         mul
@@ -2636,19 +3409,19 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NAdd for NetworkGraph<K, FK, Aind> {
         profile::bump(Counter::GraphNAdd, 1);
         let all = iter.into_iter().collect::<Vec<_>>();
         let slots = self.dangling_indices();
-        if profile::enabled() && (all.len() > 100 || self.graph.n_nodes() > 100) {
+        if profile::enabled() && (all.len() > 100 || self.graph.n_live() > 100) {
             eprintln!(
                 "spenso_profile graph.n_add.start inputs={} slots={} self_nodes={} self_hedges={}",
                 all.len() + 1,
                 slots.len(),
-                self.graph.n_nodes(),
+                self.graph.n_live(),
                 self.graph.n_hedges(),
             );
         }
 
         let n_operands = all.len() + 1;
         let mut add = Self::add_graph(n_operands, &slots);
-        let (head_inputs, mut slot_inputs) = add.sum_input_hedges(n_operands);
+        let (head_inputs, mut slot_inputs) = add.operator_input_hedges(n_operands);
         let mut operand_heads = Vec::with_capacity(n_operands);
         let mut operand_slots = Vec::with_capacity(n_operands);
         let mut operands = Vec::with_capacity(n_operands);
@@ -3009,36 +3782,252 @@ impl<K: Clone + Debug, FK: Clone + Debug, Aind: AbsInd> Sub<NetworkGraph<K, FK, 
 pub mod test {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use linnet::{
-        half_edge::subgraph::{Inclusion, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps},
-        tree::child_vec::ChildVecStore,
-    };
+    use linnet::half_edge::subgraph::{Inclusion, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps};
+    use linnet::tree::child_vec::ChildVecStore;
 
     #[cfg(feature = "symbolica")]
     use crate::network::TensorNetworkError;
-    use crate::{
-        network::graph::NetworkLeaf,
-        structure::{
-            Canonicalized, OrderedStructure,
-            representation::{Euclidean, Lorentz, Minkowski, RepName},
-            slot::IsAbstractSlot,
-        },
-    };
+    use crate::network::graph::NetworkLeaf;
+    use crate::structure::representation::{Euclidean, Lorentz, Minkowski, RepName};
+    use crate::structure::slot::IsAbstractSlot;
+    use crate::structure::{Canonicalized, OrderedStructure};
 
     use super::{NetworkGraph, NetworkNode, NetworkOp};
+
+    impl NetworkGraph<i8> {
+        /// The oracle for the cached expression tree: anchors the nodes in
+        /// preorder of the traversal, the head node at the head.
+        fn anchor_in_preorder(&mut self, hidden: &SuBitGraph) {
+            let tree = self.expr_tree_ignoring(hidden).cast::<ChildVecStore<()>>();
+            let head = self.head();
+            let root = self.graph.node_id(head);
+            let anchors: Vec<_> = (tree.iter_preorder_tree_nodes(&self.graph, root))
+                .map(|node| {
+                    (
+                        node,
+                        if node == root {
+                            head
+                        } else {
+                            tree.root_hedge(node)
+                        },
+                    )
+                })
+                .collect();
+            for (node, anchor) in anchors {
+                self.graph.node_store.set_anchor(node, Some(anchor));
+            }
+        }
+    }
+
+    #[test]
+    fn batch_product_preserves_sequential_join_endpoints_and_layouts() {
+        use super::{NMul, NetworkEdge};
+        use crate::structure::slot::DualSlotTo;
+
+        type Graph = NetworkGraph<i8>;
+        let tensor = |id, labels: &[usize]| {
+            let structure = Canonicalized::<OrderedStructure>::from_iter(
+                labels.iter().map(|&index| Minkowski {}.new_slot(4, index)),
+            )
+            .into_canonical();
+            Graph::tensor(&structure, NetworkLeaf::LocalTensor(id))
+        };
+        let self_loop = tensor(7, &[3, 3]);
+        let bound = {
+            let mut graph = tensor(8, &[4, 5]);
+            let node = graph.graph.node_id(graph.head());
+            assert!(graph.bind_dangling_port(node, 0, 2.into()));
+            graph
+        };
+        let upper = Lorentz {}.new_slot(4, 31).to_lib();
+        let lower = upper.dual();
+        let dual = |id, slot| {
+            Graph::tensor(
+                &Canonicalized::<OrderedStructure>::from_iter([slot]).into_canonical(),
+                NetworkLeaf::LocalTensor(id),
+            )
+        };
+        let mut fixtures = vec![
+            vec![Graph::scalar(0)],
+            vec![Graph::scalar(0), tensor(1, &[]), Graph::scalar(1)],
+            vec![tensor(0, &[1, 2]), tensor(1, &[2, 3]), tensor(2, &[3, 1])],
+            vec![tensor(0, &[1]), tensor(1, &[1]), tensor(2, &[1])],
+            vec![self_loop, bound, tensor(9, &[5])],
+            vec![dual(0, upper), dual(1, lower)],
+            vec![tensor(0, &[1]) + tensor(1, &[1]), tensor(2, &[1])],
+        ];
+        fixtures.push((0..32).map(Graph::scalar).collect());
+        for operands in fixtures {
+            let mut expected = Graph::mul_graph(operands.len());
+            for (index, operand) in operands.iter().cloned().enumerate() {
+                expected
+                    .join_mut(
+                        operand,
+                        if index == 0 {
+                            Graph::match_heads
+                        } else {
+                            Graph::prod_match
+                        },
+                        Graph::join_heads,
+                    )
+                    .unwrap();
+            }
+            let mut iter = operands.into_iter();
+            let actual = iter.next().unwrap().n_mul(iter);
+            assert_eq!(actual.graph.n_live(), expected.graph.n_live());
+            assert_eq!(actual.graph.n_hedges(), expected.graph.n_hedges());
+            assert_eq!(actual.slot_order, expected.slot_order);
+            assert_eq!(actual.logical_slot_order, expected.logical_slot_order);
+            for index in 0..actual.graph.n_hedges() {
+                let hedge = super::Hedge(index);
+                assert_eq!(actual.graph.inv(hedge), expected.graph.inv(hedge));
+                assert_eq!(actual.graph.flow(hedge), expected.graph.flow(hedge));
+                let actual_edge: &NetworkEdge<_> = &actual.graph[[&hedge]];
+                assert_eq!(actual_edge, &expected.graph[[&hedge]]);
+                assert_eq!(actual.graph.node_id(hedge), expected.graph.node_id(hedge));
+            }
+        }
+    }
+
+    #[test]
+    fn bound_ports_keep_occurrence_order_and_follow_scalar_remapping() {
+        use super::{NetworkEdge, ScalarRef};
+        let slots = [
+            Minkowski {}.new_slot(4, 17).to_lib(),
+            Minkowski {}.new_slot(4, 29).to_lib(),
+            Minkowski {}.new_slot(4, 83).to_lib(),
+        ];
+        let structure = Canonicalized::<OrderedStructure>::from_iter(slots).into_canonical();
+        let mut graph = NetworkGraph::<i8>::tensor(&structure, NetworkLeaf::LocalTensor(0));
+        let node = graph.graph.node_id(graph.head());
+        graph
+            .set_logical_layout(
+                node,
+                Canonicalized::<OrderedStructure>::from_iter([slots[2], slots[0], slots[1]])
+                    .layout(),
+            )
+            .unwrap();
+        assert!(graph.bind_dangling_port(node, 1, ScalarRef::Store(2)));
+        assert!(!graph.bind_dangling_port(node, 1, ScalarRef::Store(9)));
+        assert_eq!(graph.slots(node), vec![slots[0], slots[2]]);
+        assert_eq!(
+            graph.bound_ports(node),
+            vec![(1, slots[1], ScalarRef::Store(2))]
+        );
+        assert!(
+            graph
+                .expression_subgraph()
+                .included_iter()
+                .all(|hedge| matches!(graph.graph[[&hedge]], NetworkEdge::Head))
+        );
+        let mut other = graph.clone();
+        other.shift_scalars(5);
+        assert_eq!(
+            other.bound_ports(node),
+            vec![(1, slots[1], ScalarRef::Store(7))]
+        );
+        assert_eq!(
+            graph.bound_ports(node),
+            vec![(1, slots[1], ScalarRef::Store(2))]
+        );
+        let mut consumed = graph.clone();
+        consumed.clear_bound_ports();
+        let root = consumed.graph.node_id(consumed.head());
+        assert_eq!(consumed.slots(root), vec![slots[0], slots[2]]);
+        assert_eq!(
+            consumed.logical_slots(root).unwrap(),
+            vec![slots[2], slots[0]]
+        );
+        assert_eq!(consumed.logical_slot_order.len(), consumed.graph.n_hedges());
+        consumed.graph.check().unwrap();
+        let mut unavailable = graph.clone();
+        unavailable.invalidate_logical_layout(node);
+        unavailable.clear_bound_ports();
+        let root = unavailable.graph.node_id(unavailable.head());
+        assert!(unavailable.logical_slots(root).is_err());
+        assert_eq!(unavailable.slots(root), vec![slots[0], slots[2]]);
+        let remaining = graph.graph.external_filter::<SuBitGraph>();
+        let extracted = graph.extract(&remaining);
+        let bound = extracted
+            .graph
+            .iter_edges()
+            .filter_map(|(_, _, edge)| {
+                if let NetworkEdge::BoundPort { slot, value } = edge.data {
+                    Some((*slot, *value))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(bound, vec![(slots[1], ScalarRef::Store(2))]);
+        extracted.graph.check().unwrap();
+    }
+
+    #[test]
+    fn binding_does_not_erase_either_self_loop_port() {
+        use super::ScalarRef;
+        let slot = Minkowski {}.new_slot(4, 91).to_lib();
+        let structure = Canonicalized::<OrderedStructure>::from_iter([slot, slot]).into_canonical();
+        let mut graph = NetworkGraph::<i8>::tensor(&structure, NetworkLeaf::LocalTensor(0));
+        let node = graph.graph.node_id(graph.head());
+        let before = graph.clone();
+        assert!(!graph.bind_dangling_port(node, 0, ScalarRef::Store(0)));
+        assert!(!graph.bind_dangling_port(node, 1, ScalarRef::Store(0)));
+        assert_eq!(graph, before);
+        assert_eq!(graph.slots(node), vec![slot, slot]);
+        assert!(graph.bound_ports(node).is_empty());
+    }
+
+    #[test]
+    fn identified_node_index_survives_compaction() {
+        use super::NMul;
+
+        type Graph = NetworkGraph<i8>;
+        let tensor = |id, labels: &[usize]| {
+            let structure = Canonicalized::<OrderedStructure>::from_iter(
+                labels.iter().map(|&index| Minkowski {}.new_slot(4, index)),
+            )
+            .into_canonical();
+            Graph::tensor(&structure, NetworkLeaf::LocalTensor(id))
+        };
+        let leaf = |graph: &Graph, id| {
+            graph
+                .graph
+                .iter_nodes()
+                .find_map(|(node, _, data)| {
+                    matches!(data, NetworkNode::Leaf(NetworkLeaf::LocalTensor(found)) if *found == id)
+                        .then_some(node)
+                })
+                .unwrap()
+        };
+        let mut moved = false;
+        for (survivor, absorbed) in [(0, 1), (1, 0), (1, 2), (2, 1)] {
+            let mut graph = tensor(0, &[1, 2]).n_mul([tensor(1, &[2, 3]), tensor(2, &[3, 4])]);
+            let nodes = [leaf(&graph, survivor), leaf(&graph, absorbed)];
+            let node = graph.identify_nodes_without_self_edges(
+                &nodes,
+                NetworkNode::Leaf(NetworkLeaf::LocalTensor(3)),
+            );
+            graph.graph.check().unwrap();
+            assert_eq!(graph.graph.n_live(), 3);
+            assert_eq!(node, leaf(&graph, 3), "merging {nodes:?}");
+            // Two open ports and both product heads; the shared index is gone.
+            assert_eq!(graph.graph.iter_crown(node).count(), 4);
+            moved |= node != nodes[0];
+        }
+        assert!(moved, "compaction must move some survivor for this test");
+    }
 
     #[cfg(feature = "symbolica")]
     #[test]
     fn library_materialization_preserves_repeated_representation_axis_order() {
-        use crate::{
-            network::library::symbolic::{ExplicitKey, TensorLibrary},
-            structure::{
-                NamedStructure, TensorStructure, abstract_index::AbstractIndex,
-                representation::LibraryRep,
-            },
-            tensors::data::{DataTensor, DenseTensor},
-        };
-        use symbolica::{atom::Symbol, symbol};
+        use crate::network::library::symbolic::{ExplicitKey, TensorLibrary};
+        use crate::structure::abstract_index::AbstractIndex;
+        use crate::structure::representation::LibraryRep;
+        use crate::structure::{NamedStructure, TensorStructure};
+        use crate::tensors::data::{DataTensor, DenseTensor};
+        use symbolica::atom::Symbol;
+        use symbolica::symbol;
 
         let name = symbol!("library_materialization_axis_order_test");
         let stored_key = ExplicitKey::from_iter(
@@ -3125,6 +4114,13 @@ pub mod test {
         let mut graph = NetworkGraph::<i8>::tensor(&structure, NetworkLeaf::LocalTensor(0));
         let root = graph.graph.node_id(graph.head());
         let original_slots = graph.slots(root);
+        let logical = original_slots.iter().copied().rev().collect::<Vec<_>>();
+        graph
+            .set_logical_layout(
+                root,
+                Canonicalized::<OrderedStructure>::from_iter(logical.clone()).layout(),
+            )
+            .unwrap();
         let removed_slot = original_slots[1];
         let removed_hedge = graph.graph.iter_crown(root).find(|hedge| {
             matches!(graph.graph[[hedge]], super::NetworkEdge::Slot(slot) if slot == removed_slot)
@@ -3140,7 +4136,254 @@ pub mod test {
                 .filter(|slot| *slot != removed_slot)
                 .collect::<Vec<_>>()
         );
+        assert_eq!(
+            graph.logical_slots(root).unwrap(),
+            logical
+                .into_iter()
+                .filter(|slot| *slot != removed_slot)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(graph.logical_slot_order.len(), graph.graph.n_hedges());
         graph.graph.check().unwrap();
+    }
+
+    #[test]
+    fn extracted_sum_relabelling_preserves_dual_seams_and_other_ports() {
+        use super::NetworkEdge;
+        use crate::structure::abstract_index::AbstractIndex;
+        use crate::structure::slot::DualSlotTo;
+
+        type Graph = NetworkGraph<i8>;
+        let upper = Lorentz {}.new_slot(4, 31).to_lib();
+        let spectator = Minkowski {}.new_slot(4, 31).to_lib();
+        let target = AbstractIndex::Normal(47);
+        let tensor = |id, slots: Vec<_>| {
+            Graph::tensor(
+                &Canonicalized::<OrderedStructure>::from_iter(slots).into_canonical(),
+                NetworkLeaf::LocalTensor(id),
+            )
+        };
+        let mut mixed_seams = 0;
+        for slot in [upper, upper.dual()] {
+            for sum_first in [false, true] {
+                let sum = tensor(0, vec![slot, spectator]) + tensor(1, vec![slot, spectator]);
+                let partner = tensor(2, vec![slot.dual()]);
+                let mut whole = if sum_first {
+                    sum * partner
+                } else {
+                    partner * sum
+                };
+                let tree = whole.expr_tree().cast::<ChildVecStore<()>>();
+                let sum = whole
+                    .graph
+                    .iter_nodes()
+                    .find_map(|(node, _, data)| {
+                        matches!(data, NetworkNode::Op(NetworkOp::Sum)).then_some(node)
+                    })
+                    .unwrap();
+                let mut subset: SuBitGraph = whole.graph.empty_subgraph();
+                for node in tree.iter_preorder_tree_nodes(&whole.graph, sum) {
+                    for hedge in whole.graph.iter_crown(node) {
+                        subset.add(hedge);
+                    }
+                }
+                let mut graph = whole.extract(&subset);
+                let original = (0..graph.graph.n_hedges())
+                    .filter_map(|index| {
+                        let hedge = super::Hedge(index);
+                        if let NetworkEdge::Slot(value) = graph.graph[[&hedge]] {
+                            Some((hedge, value))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let (start, boundary) = original
+                    .iter()
+                    .copied()
+                    .find(|(hedge, value)| {
+                        graph.graph.inv(*hedge) == *hedge
+                            && (*value == slot || value.matches(&slot))
+                    })
+                    .unwrap();
+                mixed_seams +=
+                    usize::from(original.iter().any(|(_, value)| {
+                        value.aind() == boundary.aind() && value.matches(&boundary)
+                    }));
+                let unchanged = format!("{graph:?}");
+                assert!(
+                    graph
+                        .relabel_slot_components(&[(start, boundary.dual())])
+                        .is_err()
+                );
+                assert_eq!(format!("{graph:?}"), unchanged);
+                let visited = graph
+                    .relabel_slot_components(&[(start, boundary.rep().slot(target))])
+                    .unwrap();
+                let mut branch_nodes = BTreeSet::new();
+                for (hedge, original) in original {
+                    let NetworkEdge::Slot(actual) = graph.graph[[&hedge]] else {
+                        unreachable!()
+                    };
+                    assert_eq!(actual.rep(), original.rep());
+                    if original == slot || original.matches(&slot) {
+                        assert!(
+                            visited.contains(&hedge),
+                            "every Sum branch must share its boundary index"
+                        );
+                        assert_eq!(actual.aind(), target);
+                        let node = graph.graph.node_id(hedge);
+                        if matches!(graph.graph[node], NetworkNode::Leaf(_)) {
+                            branch_nodes.insert(node);
+                        }
+                    } else {
+                        assert_eq!(
+                            actual, spectator,
+                            "another representation with the same index is unrelated"
+                        );
+                        assert!(!visited.contains(&hedge));
+                    }
+                }
+                assert_eq!(branch_nodes.len(), 2);
+                graph.graph.check().unwrap();
+            }
+        }
+        assert!(
+            mixed_seams > 0,
+            "exercise an actual cut with opposite Sum descriptors"
+        );
+    }
+
+    #[test]
+    fn extracting_and_splicing_preserve_logical_port_witnesses() {
+        let structure = Canonicalized::<OrderedStructure>::from_iter([
+            Minkowski {}.new_slot(4, 31),
+            Minkowski {}.new_slot(4, 7),
+        ])
+        .into_canonical();
+        let mut graph = NetworkGraph::<i8>::tensor(&structure, NetworkLeaf::LocalTensor(0));
+        let root = graph.graph.node_id(graph.head());
+        let storage = graph.slots(root);
+        let logical = storage.iter().copied().rev().collect::<Vec<_>>();
+        graph
+            .set_logical_layout(
+                root,
+                Canonicalized::<OrderedStructure>::from_iter(logical.clone()).layout(),
+            )
+            .unwrap();
+        let entire = SuBitGraph::full(graph.graph.n_hedges());
+        let extracted = graph.extract(&entire);
+        let node = extracted.graph.node_id(extracted.head());
+        assert_eq!(extracted.slots(node), storage);
+        assert_eq!(extracted.logical_slots(node).unwrap(), logical);
+        let mut outer = NetworkGraph::<i8>::mul_graph(1);
+        outer.splice_descendents_of(extracted);
+        let leaf = outer
+            .graph
+            .iter_nodes()
+            .find_map(|(node, _, data)| {
+                matches!(data, NetworkNode::Leaf(NetworkLeaf::LocalTensor(0))).then_some(node)
+            })
+            .unwrap();
+        assert_eq!(outer.logical_slots(leaf).unwrap(), logical);
+        assert_eq!(outer.slots(leaf), storage);
+        assert_eq!(outer.logical_slot_order.len(), outer.graph.n_hedges());
+    }
+
+    #[test]
+    fn component_execution_does_not_expose_inherited_logical_positions() {
+        use crate::network::graph::NMul;
+        use crate::network::library::panicing::ErroringLibrary;
+        use crate::network::library::{DummyKey, DummyLibrary, DummyLibraryTensor};
+        use crate::network::store::NetworkStore;
+        use crate::network::{
+            ExecutionResult, Network, Sequential, SequentialExtract, SequentialRef, SmallestDegree,
+        };
+        use crate::structure::{HasStructure, TensorStructure};
+        use crate::tensors::data::DenseTensor;
+
+        type Tensor = DenseTensor<f64, OrderedStructure>;
+        type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+        type LibTensor = DummyLibraryTensor<Tensor>;
+        type Lib = DummyLibrary<Tensor, DummyKey>;
+        type FnLib = ErroringLibrary<DummyKey>;
+        let lib = Lib::new();
+        let fn_lib = FnLib::new();
+        let left_slot = Euclidean {}.new_slot(2, 31).to_lib();
+        let right_slot = Euclidean {}.new_slot(2, 7).to_lib();
+        let vector = |slot, data| {
+            Net::from_tensor(
+                DenseTensor::from_storage_data(
+                    data,
+                    OrderedStructure::new(vec![slot]).into_canonical(),
+                )
+                .unwrap(),
+            )
+        };
+        let left = vector(left_slot, vec![1.0, 2.0]);
+        let right = vector(right_slot, vec![3.0, 4.0]);
+        for net in [&left, &right] {
+            let node = net.graph.graph.node_id(net.graph.head());
+            assert_eq!(
+                net.graph.logical_slots(node).unwrap(),
+                net.graph.slots(node)
+            );
+        }
+        let product = left.n_mul([right]);
+        let trace_structure = OrderedStructure::new(vec![right_slot, right_slot, left_slot]);
+        let mut trace_data = vec![0.0; 8];
+        for linear in 0..8 {
+            let logical = vec![(linear >> 2) & 1, (linear >> 1) & 1, linear & 1];
+            let canonical = trace_structure.layout().logical_to_canonical(&logical);
+            let flat: usize = trace_structure
+                .canonical()
+                .flat_index(canonical)
+                .unwrap()
+                .into();
+            trace_data[flat] = (linear + 1) as f64;
+        }
+        let trace = Net::from_tensor(
+            DenseTensor::from_storage_data(trace_data, trace_structure.into_canonical()).unwrap(),
+        );
+
+        macro_rules! check {
+            ($strategy:ty) => {{
+                for (mut net, self_loop) in [(product.clone(), false), (trace.clone(), true)] {
+                    net.execute::<$strategy, SmallestDegree, LibTensor, Lib, FnLib>(&lib, &fn_lib)
+                        .unwrap();
+                    let ExecutionResult::Val(result) =
+                        net.result_tensor::<LibTensor, Lib>(&lib).unwrap()
+                    else {
+                        panic!("component operation must return a tensor");
+                    };
+                    if self_loop {
+                        assert_eq!(result.data, vec![8.0, 10.0]);
+                    } else {
+                        let slots = result.structure().external_structure();
+                        let expected = (0..4)
+                            .map(|linear| {
+                                slots.iter().enumerate().fold(1.0, |value, (axis, slot)| {
+                                    let component = (linear >> (1 - axis)) & 1;
+                                    value
+                                        * if *slot == left_slot {
+                                            [1.0, 2.0][component]
+                                        } else {
+                                            assert_eq!(*slot, right_slot);
+                                            [3.0, 4.0][component]
+                                        }
+                                })
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(result.data, expected);
+                    }
+                    let (_, node, _) = net.graph.result().unwrap();
+                    assert!(net.graph.logical_slots(node).is_err());
+                }
+            }};
+        }
+        check!(Sequential);
+        check!(SequentialRef);
+        check!(SequentialExtract);
     }
 
     #[test]
@@ -3195,7 +4438,7 @@ pub mod test {
                     .identify_nodes_without_self_edges::<SuBitGraph>(&nodes, NetworkNode::Op(op));
                 removed.union_with(&edges);
             }
-            expected.graph.forget_identification_history();
+            expected.graph.compact();
             expected.delete(&removed);
             graph.merge_ops();
             graph.graph.check().unwrap();
@@ -3356,15 +4599,7 @@ pub mod test {
             }
             for _ in 0..2 {
                 let mut oracle = graph.clone();
-                let roots = {
-                    let tree = oracle
-                        .expr_tree_ignoring(&hidden)
-                        .cast::<ChildVecStore<()>>();
-                    tree.iter_preorder_tree_nodes(&oracle.graph, root)
-                        .map(|node| tree.root_hedge(node).into())
-                        .collect::<Vec<_>>()
-                };
-                oracle.graph.node_store.reroot_many(roots);
+                oracle.anchor_in_preorder(&hidden);
                 graph.cache_expr_tree_roots_ignoring(&hidden);
                 assert_eq!(
                     graph
@@ -3471,7 +4706,7 @@ pub mod test {
         expr.merge_ops();
         expr.cache_expr_tree_roots();
 
-        let node_count = expr.n_nodes();
+        let node_count = expr.n_live();
         let hedge_count = expr.graph.n_hedges();
         let op_ref = expr.ready_operation_ref().unwrap();
 
@@ -3486,8 +4721,8 @@ pub mod test {
         let expected = expr.operation_hedges(op_ref.op_node(), op_ref.children());
         assert_eq!(op_ref.hedges(), &expected);
         assert!(op_ref.hedges().len() >= op_ref.leaf_count());
-        assert_eq!(op_ref.graph().n_nodes(), node_count);
-        assert_eq!(expr.n_nodes(), node_count);
+        assert_eq!(op_ref.graph().n_live(), node_count);
+        assert_eq!(expr.n_live(), node_count);
         assert_eq!(expr.graph.n_hedges(), hedge_count);
     }
 
@@ -3582,16 +4817,7 @@ pub mod test {
             }
             for _ in 0..2 {
                 let mut preorder_oracle = graph.clone();
-                let old_roots = {
-                    let tree = preorder_oracle
-                        .expr_tree_ignoring(&hidden)
-                        .cast::<ChildVecStore<()>>();
-                    let root = preorder_oracle.graph.node_id(preorder_oracle.head());
-                    tree.iter_preorder_tree_nodes(&preorder_oracle.graph, root)
-                        .map(|node| tree.root_hedge(node).into())
-                        .collect::<Vec<_>>()
-                };
-                preorder_oracle.graph.node_store.reroot_many(old_roots);
+                preorder_oracle.anchor_in_preorder(&hidden);
                 graph.cache_expr_tree_roots_ignoring(&hidden);
                 assert_eq!(
                     graph
@@ -3776,7 +5002,7 @@ pub mod test {
 
         assert_eq!(op_ref.op(), &op);
         assert_eq!(op_ref.leaf_count(), extracted_leaf_count);
-        assert_eq!(extracted.n_nodes(), op_ref.leaf_count() + 1);
+        assert_eq!(extracted.n_live(), op_ref.leaf_count() + 1);
     }
 
     #[test]
@@ -3861,6 +5087,6 @@ pub mod test {
 
         assert_eq!(legacy_op, ref_op);
         assert_eq!(legacy_leaf_count, ref_leaf_count);
-        assert_eq!(legacy_extracted.n_nodes(), ref_extracted.n_nodes());
+        assert_eq!(legacy_extracted.n_live(), ref_extracted.n_live());
     }
 }

@@ -320,7 +320,7 @@
           "$ref": "#/$defs/FeyGenSettings"
         },
         "force_cuts": {
-          "description": "Explicit particle-name sets forced to define graph cuts.",
+          "description": "Edge-name sets (`eN`) selecting the Cutkosky cuts used when integrands are built.\nGeneration and stored cut inventories ignore it; graphs without a selected cut\ncontribute zero.",
           "type": "array",
           "items": {
             "type": "array",
@@ -438,6 +438,10 @@
         "mode": {
           "description": "`vacuum`, `thermodynamic_equilibrium` at `runtime.general.inverse_temperature`, or its\n`zero_temperature_equilibrium` limit; equilibrium modes use the model's chemical potentials.",
           "$ref": "#/$defs/MediumMode"
+        },
+        "phase_quenched_difference": {
+          "description": "Generate the phase-quenched minus unquenched difference; requires a non-vacuum mode.\nEvery fermion must lie on a closed quark loop, and no boson, including the external\nlegs, may carry an adjustable chemical potential. This interpretation holds when\n`det D_f(-mu_f) = det D_f(mu_f)^*` for each quark flavor, as with vector gauge and\nscalar couplings; axial and pseudoscalar quark couplings (Z, G0) are accepted but\nneed separate justification. For QCD vacuum graphs this is the contribution to\n`p_PQ - p_QCD`, with the usual Minkowski pressure conversion.",
+          "type": "boolean"
         },
         "vacuum_subtraction": {
           "description": "Subtract each medium weight's vacuum limit, keeping only the medium-dependent part;\nrequires a non-vacuum mode.",
@@ -675,6 +679,15 @@
           "description": "Construct local counterterms by Taylor-expanding 4D integrands before CFF projection.\nRequires an explicit sum over all generated orientations.",
           "type": "boolean"
         },
+        "on_shell_subtraction_velocity": {
+          "description": "Fixed future-directed unit four-velocity of the OS subtraction point,\nwith metric (+---). Exact rational components keep p_OS = mass * velocity\nsymbolic under enclosing Taylor operators; this never follows a loop momentum.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 4
+        },
         "orchestrator": {
           "description": "Algorithm used to enumerate and combine nested ultraviolet counterterms.",
           "$ref": "#/$defs/UVOrchestrator"
@@ -769,9 +782,28 @@
             "string",
             "null"
           ]
+        },
+        "tensor_reduction_method": {
+          "description": "Numerator tensor reduction: native FeynKit by default, or the FORM-based AlphaLoop projector.",
+          "$ref": "#/$defs/VakintTensorReductionMethod"
         }
       },
       "additionalProperties": false
+    },
+    "VakintTensorReductionMethod": {
+      "description": "Numerator tensor-reduction backend used by Vakint.",
+      "oneOf": [
+        {
+          "description": "Historical FORM implementation shipped with AlphaLoop.",
+          "type": "string",
+          "const": "alphaloop"
+        },
+        {
+          "description": "Native, FORM-less FeynKit tensor projector.",
+          "type": "string",
+          "const": "feynkit"
+        }
+      ]
     },
     "VectorPolarizationSumGauge": {
       "type": "string",

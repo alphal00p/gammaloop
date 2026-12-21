@@ -7,24 +7,23 @@ pub mod thermal_rings;
 
 use color_eyre::Result;
 
-use gammaloop_api::{
-    CLISettings,
-    commands::CommandExecution,
-    commands::save::SaveState,
-    session::{CliSession, CliSessionState},
-    state::{CommandHistory, RunHistory, State, SyncSettings},
-};
+use gammaloop_api::commands::CommandExecution;
+use gammaloop_api::commands::save::SaveState;
+use gammaloop_api::session::{CliSession, CliSessionState};
+use gammaloop_api::state::{CommandHistory, RunHistory, State, SyncSettings};
+use gammaloop_api::{CLISettings, LoadedState};
 
-use gammalooprs::{
-    initialisation::initialise, integrands::HasIntegrand, utils::load_generic_model,
-};
-use std::{
-    env,
-    ffi::OsString,
-    ops::{ControlFlow, Deref, DerefMut},
-    path::{Path, PathBuf},
-    sync::{Once, OnceLock},
-};
+use gammalooprs::initialisation::initialise;
+use gammalooprs::integrands::HasIntegrand;
+use gammalooprs::processes::{GenerationTimings, ProcessCollection};
+use gammalooprs::utils::load_generic_model;
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::ops::{ControlFlow, Deref, DerefMut};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Once, OnceLock};
+use tempfile::Builder as TempDirBuilder;
 use tracing::{debug, warn};
 
 /// Serialize tests within one harness, retaining nested locking and panic recovery.
@@ -51,6 +50,12 @@ fn find_workspace_root_from(start: &Path) -> Option<PathBuf> {
 pub fn workspace_root() -> PathBuf {
     WORKSPACE_ROOT
         .get_or_init(|| {
+            if let Some(root) = env::var_os("GAMMALOOP_WORKSPACE_ROOT")
+                .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
+            {
+                return PathBuf::from(root);
+            }
+
             let mut candidates = Vec::new();
             if let Ok(current_dir) = env::current_dir() {
                 candidates.push(current_dir);
@@ -116,6 +121,20 @@ pub struct CLIState {
     pub default_runtime_settings: gammalooprs::settings::RuntimeSettings,
     pub run_history: RunHistory,
     pub session_state: CliSessionState,
+    workspace: Option<Arc<TestWorkspaceDir>>,
+}
+
+impl From<LoadedState> for CLIState {
+    fn from(loaded: LoadedState) -> Self {
+        Self {
+            state: loaded.state,
+            cli_settings: loaded.cli_settings,
+            default_runtime_settings: loaded.default_runtime_settings,
+            run_history: loaded.run_history,
+            session_state: loaded.session_state,
+            workspace: None,
+        }
+    }
 }
 
 impl Deref for CLIState {
@@ -192,6 +211,98 @@ impl CLIState {
             &self.cli_settings,
         )
     }
+
+    /// Numeric generation evidence for amplitude route comparisons. Expression
+    /// sizes count stored roots and function definitions without unfolding them.
+    pub fn generation_performance_report(
+        &self,
+        process_id: usize,
+        integrand_name: &str,
+    ) -> Result<serde_json::Value> {
+        let summary = self
+            .state
+            .generation_summary(process_id, integrand_name)
+            .ok_or_else(|| eyre::eyre!("missing generation summary for {integrand_name}"))?;
+        let process = self
+            .state
+            .process_list
+            .processes
+            .get(process_id)
+            .ok_or_else(|| eyre::eyre!("missing process {process_id}"))?;
+        let ProcessCollection::Amplitudes(amplitudes) = &process.collection else {
+            return Err(eyre::eyre!("route expression sizes require an amplitude"));
+        };
+        let amplitude = amplitudes
+            .get(integrand_name)
+            .ok_or_else(|| eyre::eyre!("missing amplitude {integrand_name}"))?;
+        let expressions = amplitude
+            .graphs
+            .iter()
+            .map(|graph| {
+                let mut root_bytes = 0;
+                let mut definition_bytes = 0;
+                let mut definition_count = 0usize;
+                for data in graph.derived_data.representations.values() {
+                    let integrand = &data.all_mighty_integrand;
+                    root_bytes += integrand
+                        .iter()
+                        .map(|(_, root)| root.as_view().get_byte_size())
+                        .sum::<usize>();
+                    for (call, body) in integrand.definitions() {
+                        definition_bytes +=
+                            call.as_view().get_byte_size() + body.as_view().get_byte_size();
+                        definition_count += 1;
+                    }
+                }
+                serde_json::json!({
+                    "graph_name": graph.graph.name,
+                    "root_bytes": root_bytes,
+                    "definition_bytes": definition_bytes,
+                    "definition_count": definition_count,
+                    "total_bytes": root_bytes + definition_bytes,
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut timings = GenerationTimings::default();
+        for report in &summary.reports {
+            timings.merge_in_place(&report.stats.timings);
+        }
+        #[cfg(target_os = "linux")]
+        let process_lifetime_peak_rss_bytes = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|status| {
+                let mut fields = status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("VmHWM:"))?
+                    .split_ascii_whitespace();
+                let kibibytes = fields.next()?.parse::<u64>().ok()?;
+                if fields.next()? != "kB" || fields.next().is_some() {
+                    return None;
+                }
+                kibibytes.checked_mul(1024)
+            });
+        #[cfg(not(target_os = "linux"))]
+        let process_lifetime_peak_rss_bytes: Option<u64> = None;
+        Ok(serde_json::json!({
+            "schema_version": 1,
+            "process_id": process_id,
+            "integrand_name": integrand_name,
+            // Correlate numeric evidence with the test process that generated it.
+            "measurement_process_id": std::process::id(),
+            "generation_peak_ram_bytes": summary.peak_ram_bytes,
+            "process_lifetime_peak_rss_bytes": process_lifetime_peak_rss_bytes,
+            "process_lifetime_peak_rss_scope": "process_start_through_report_capture_including_model_import",
+            "generation_native_seconds": timings.total_time.as_secs_f64(),
+            "generation_expression_seconds": timings.expression_build_time().as_secs_f64(),
+            "evaluator_build_seconds": timings.evaluator_build_time().as_secs_f64(),
+            "evaluator_spenso_seconds": timings.evaluator_spenso_time.as_secs_f64(),
+            "evaluator_symbolica_seconds": timings.evaluator_symbolica_time.as_secs_f64(),
+            "evaluator_compile_seconds": timings.evaluator_compile_time.as_secs_f64(),
+            "evaluator_count": timings.evaluator_count,
+            "expression_representation": "factorized_pre_evaluator_roots_and_function_definitions",
+            "expression_sizes": expressions,
+        }))
+    }
 }
 
 /// Yields a cli state for testing.
@@ -244,23 +355,19 @@ fn build_cli_for_run_history(
     }
     let mut state = new_cli_for_test(state_path, log_file_name);
 
-    if !run_history.commands.is_empty() {
-        let mut global_settings_for_running_cmds = run_history.cli_settings.clone();
-        global_settings_for_running_cmds.state.folder = state_path.to_path_buf();
-        global_settings_for_running_cmds.sync_settings()?;
-        let mut default_runtime_settings_for_running_cmds =
-            run_history.default_runtime_settings.clone();
-        _ = run_history.run(
-            &mut state,
-            &mut global_settings_for_running_cmds,
-            &mut default_runtime_settings_for_running_cmds,
-        )?;
-    }
-
     let mut global_settings = run_history.cli_settings.clone();
     global_settings.state.folder = state_path.to_path_buf();
     global_settings.sync_settings()?;
-    let default_runtime_settings = run_history.default_runtime_settings.clone();
+    let mut default_runtime_settings = run_history.default_runtime_settings.clone();
+    // As in the CLI, the card's commands act on the session's own settings, so its
+    // `set global` and `set default-runtime` commands reach the test's commands.
+    if !run_history.commands.is_empty() {
+        _ = run_history.run(
+            &mut state,
+            &mut global_settings,
+            &mut default_runtime_settings,
+        )?;
+    }
     SaveState {
         override_state: Some(true),
         ..Default::default()
@@ -278,6 +385,7 @@ fn build_cli_for_run_history(
         default_runtime_settings,
         run_history,
         session_state: CliSessionState::default(),
+        workspace: None,
     })
 }
 
@@ -323,6 +431,82 @@ pub fn get_tests_workspace_path() -> PathBuf {
     } else {
         workspace_root().join(TESTS_ARTIFACTS)
     }
+}
+
+/// Owns a directory created by [`unique_test_workspace`].
+pub struct TestWorkspaceDir {
+    path: PathBuf,
+}
+
+impl TestWorkspaceDir {
+    /// Returns the directory path for state and other test outputs.
+    /// See [`unique_test_workspace`] for an example.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Opens a test session whose lifetime owns this workspace, including any
+    /// clones of the session.
+    ///
+    /// ```no_run
+    /// use gammaloop_integration_tests::unique_test_workspace;
+    ///
+    /// # fn main() -> color_eyre::Result<()> {
+    /// let cli = unique_test_workspace("example")?.into_cli(None, None)?;
+    /// assert!(cli.cli_settings.state.folder.is_dir());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the run card fails to load or the session fails to
+    /// initialize or save.
+    pub fn into_cli(
+        self,
+        run_card_path: Option<PathBuf>,
+        log_file_name: Option<String>,
+    ) -> Result<CLIState> {
+        let mut cli = get_test_cli(run_card_path, self.path(), log_file_name, false)?;
+        cli.workspace = Some(Arc::new(self));
+        Ok(cli)
+    }
+}
+
+impl Drop for TestWorkspaceDir {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            clean_test(&self.path);
+        }
+    }
+}
+
+/// Creates an isolated directory under the test artifacts root. Dropping the
+/// directory removes its contents unless `GAMMALOOP_TESTS_NO_CLEAN_STATE` is set.
+///
+/// ```
+/// use gammaloop_integration_tests::unique_test_workspace;
+///
+/// # fn main() -> color_eyre::Result<()> {
+/// let workspace = unique_test_workspace("example")?;
+/// std::fs::write(workspace.path().join("result.txt"), "test output")?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// Returns an error if the artifacts root or the temporary directory cannot
+/// be created.
+pub fn unique_test_workspace(prefix: &str) -> Result<TestWorkspaceDir> {
+    let base = workspace_root().join(get_tests_workspace_path());
+    fs::create_dir_all(&base)?;
+    let base = base.canonicalize()?;
+    let path = TempDirBuilder::new()
+        .prefix(&format!("{prefix}-"))
+        .tempdir_in(base)?
+        .keep();
+    Ok(TestWorkspaceDir { path })
 }
 
 pub struct EnvVarGuard {
@@ -382,7 +566,7 @@ pub fn setup_sm_differential_lu_cli(test_name: &str) -> Result<CLIState> {
             "import model sm-default",
             r#"set default-runtime kv kinematics.externals='{"type":"constant","data":{"momenta":[[32.0,0.0,0.0,32.0],[32.0,0.0,0.0,-32.0]],"helicities":[1,1]}}'"#,
             "set default-runtime kv subtraction.disable_threshold_subtraction=true",
-            "generate xs e+ e- > d d~ g | e- a d g QED^2==4 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_sign --clear-existing-processes --only-diagrams",
+            "generate xs e+ e- > d d~ g | e- a d g QED^2==4 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_sign --clear-existing-processes --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0",
             "generate",
         ],
     )?;
@@ -411,4 +595,37 @@ pub fn default_momentum_space_point(cli: &CLIState) -> Result<Vec<f64>> {
     let n_dim = integrand.get_n_dim();
     let seed = [0.11, -0.07, 0.19, -0.13, 0.05, 0.29];
     Ok((0..n_dim).map(|index| seed[index % seed.len()]).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_card_set_commands_reach_the_test_session() -> Result<()> {
+        let mut run_history = RunHistory::default();
+        run_history.cli_settings.global.n_cores.feyngen = 10;
+        for raw in [
+            "set global kv global.n_cores.feyngen=1",
+            "set default-runtime kv subtraction.disable_threshold_subtraction=true",
+        ] {
+            run_history
+                .commands
+                .push(CommandHistory::from_raw_string(raw)?);
+        }
+        let state_path =
+            get_tests_workspace_path().join("run_card_set_commands_reach_the_test_session");
+
+        let cli = build_cli_for_run_history(run_history, &state_path, None, true)?;
+
+        // As when the CLI boots a card, its commands override its settings tables.
+        assert_eq!(cli.cli_settings.global.n_cores.feyngen, 1);
+        assert!(
+            cli.default_runtime_settings
+                .subtraction
+                .disable_threshold_subtraction
+        );
+        clean_test(&state_path);
+        Ok(())
+    }
 }

@@ -1,4 +1,5 @@
 use std::{collections::BTreeMap, fmt::Write};
+use symbolica::printer::RenderExt;
 
 use color_eyre::Result;
 use colored::Colorize;
@@ -8,11 +9,11 @@ use gammalooprs::{
         ProcessIntegrand, SamplingCatalogueEntry, SamplingChannelCatalogue,
         SamplingChannelSelector, SamplingMapDefinition,
     },
+    model::Model,
     processes::GraphGroupSelectionSpec,
     settings::runtime::{SamplingChannelWeight, SamplingSettingsParser, SumMode},
     utils::{serde_utils::ShowDefaultsGuard, symbolica_ext::LOGPRINTOPTS},
 };
-use symbolica::atom::AtomCore;
 use tabled::{
     builder::Builder,
     settings::{object::Columns, Modify, Style, Width},
@@ -33,7 +34,7 @@ pub(super) fn render(
         .process_list
         .get_integrand(process_id, integrand_name)?;
     let integrand = resolved.require_generated()?;
-    let metadata = SamplingMetadata::collect(integrand, requested_graphs)?;
+    let metadata = SamplingMetadata::collect(&state.model, integrand, requested_graphs)?;
     match format {
         MetadataDisplayFormat::Pretty => {
             let heading = format!(
@@ -67,7 +68,11 @@ struct GraphSamplingMetadata {
 }
 
 impl SamplingMetadata {
-    fn collect(integrand: &ProcessIntegrand, requested_graphs: &[String]) -> Result<Self> {
+    fn collect(
+        model: &Model,
+        integrand: &ProcessIntegrand,
+        requested_graphs: &[String],
+    ) -> Result<Self> {
         for name in requested_graphs {
             integrand.resolve_group_id_by_master_name(name)?;
         }
@@ -82,12 +87,13 @@ impl SamplingMetadata {
                 settings.selected_graph_names().to_vec(),
             );
             Some(match integrand {
-                ProcessIntegrand::Amplitude(amplitude) => selection
-                    .plan(&amplitude.data.graph_group_structure, |id| {
+                ProcessIntegrand::Amplitude(amplitude) => {
+                    selection.plan(model, &amplitude.data.graph_group_structure, |id| {
                         amplitude.data.graph_terms.get(id).map(|term| &term.graph)
-                    })?,
+                    })?
+                }
                 ProcessIntegrand::CrossSection(cross_section) => {
-                    selection.plan(&cross_section.data.graph_group_structure, |id| {
+                    selection.plan(model, &cross_section.data.graph_group_structure, |id| {
                         cross_section
                             .data
                             .graph_terms
@@ -406,7 +412,8 @@ impl SamplingMetadata {
                         SamplingCatalogueEntry::Surface { edges, .. } => {
                             SamplingMapDefinition::Surface(edges.clone())
                                 .to_atom()
-                                .printer(LOGPRINTOPTS.clone())
+                                .render()
+                                .with(&LOGPRINTOPTS)
                                 .to_string()
                         }
                     })
@@ -446,7 +453,8 @@ impl SamplingMetadata {
                         source.to_string(),
                         SamplingMapDefinition::Lmb(edges.clone())
                             .to_atom()
-                            .printer(LOGPRINTOPTS.clone())
+                            .render()
+                            .with(&LOGPRINTOPTS)
                             .to_string()
                             .magenta()
                             .to_string(),
@@ -459,7 +467,8 @@ impl SamplingMetadata {
                             "{}\nparent: {parent_lmb:?}",
                             SamplingMapDefinition::Surface(edges.clone())
                                 .to_atom()
-                                .printer(LOGPRINTOPTS.clone())
+                                .render()
+                                .with(&LOGPRINTOPTS)
                                 .to_string()
                                 .magenta()
                         ),
@@ -492,7 +501,8 @@ impl SamplingMetadata {
                             let target = block
                                 .target
                                 .to_atom()
-                                .printer(LOGPRINTOPTS.clone())
+                                .render()
+                                .with(&LOGPRINTOPTS)
                                 .to_string();
                             write!(
                                 detail,

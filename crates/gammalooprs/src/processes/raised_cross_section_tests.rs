@@ -1,44 +1,39 @@
 use crate::integrands::process::EvaluationTarget;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    io::Cursor,
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use crate::utils::test_utils::ModelFixtureExt;
+use feynkit_generator::GenerationType;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Cursor;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{
-    GammaLoopContextContainer,
-    cff::CutCFFIndex,
-    feyngen::GenerationType,
-    graph::{
-        Graph,
-        autogen::Autogen,
-        feynman_graph::FeynmanGraph,
-        parse::IntoGraph,
-        threshold_counterterms::{
-            THRESHOLD_COUNTERTERM_SCHEMA_VERSION, ThresholdCountertermCut,
-            ThresholdCountertermMultiplier, ThresholdCountertermSpec,
-            ThresholdCountertermThreshold, ThresholdCountertermVariant,
-        },
-    },
-    initialisation::test_initialise,
-    integrands::{evaluation::EvaluationResult, process::ProcessIntegrand},
-    model::Model,
-    observables::ThresholdCountertermComponentOccurrence,
-    processes::{
-        CrossSection, CutGroupId, ProcessDefinition,
-        threshold_counterterms::{
-            ThresholdCountertermComponentKind, ThresholdCountertermMetadataRegistry,
-            ThresholdCountertermSide, ThresholdCountertermVariantId,
-        },
-    },
-    settings::{GlobalSettings, RuntimeSettings, global::GenerationSettings},
-    utils::F,
+use crate::GammaLoopContextContainer;
+use crate::cff::CutCFFIndex;
+use crate::graph::Graph;
+use crate::graph::autogen::Autogen;
+use crate::graph::feynman_graph::FeynmanGraph;
+use crate::graph::threshold_counterterms::{
+    THRESHOLD_COUNTERTERM_SCHEMA_VERSION, ThresholdCountertermCut, ThresholdCountertermMultiplier,
+    ThresholdCountertermSpec, ThresholdCountertermThreshold, ThresholdCountertermVariant,
 };
+use crate::initialisation::test_initialise;
+use crate::integrands::evaluation::EvaluationResult;
+use crate::integrands::process::ProcessIntegrand;
+use crate::model::Model;
+use crate::observables::ThresholdCountertermComponentOccurrence;
+use crate::processes::threshold_counterterms::{
+    ThresholdCountertermComponentKind, ThresholdCountertermMetadataRegistry,
+    ThresholdCountertermSide, ThresholdCountertermVariantId,
+};
+use crate::processes::{CrossSection, CutGroupId, ProcessDefinition};
+use crate::settings::global::GenerationSettings;
+use crate::settings::{GlobalSettings, RuntimeSettings};
+use crate::utils::F;
 use linnet::half_edge::involution::EdgeIndex;
 use spenso::algebra::complex::Complex;
-use symbolica::{numerical_integration::Sample, state::State};
+use symbolica::numerical_integration::Sample;
+use symbolica::state::State;
 
 const TRIPLE_DOTTED_BUBBLE: &str =
     include_str!("../../../../tests/resources/graphs/ir_safe_thresholds/triple_dotted_bubble.dot");
@@ -123,8 +118,7 @@ fn preprocess_graph(
     )
     .unwrap();
     let mut cross_section =
-        CrossSection::from_graph_list("raised_cross_section".to_string(), vec![graph], model)
-            .unwrap();
+        CrossSection::from_graph_list("raised_cross_section".to_string(), vec![graph]).unwrap();
     cross_section
         .preprocess(
             model,
@@ -148,17 +142,19 @@ fn ltd_cross_section_rejects_runtime_coincident_poles_after_reload() -> eyre::Re
     test_initialise()?;
     for representations in [vec![Ltd, Cff], vec![Cff, Ltd]] {
         for shared_mass_parameter in [false, true] {
-            let mut model = Model::from_str(SCALARS_2P_3P_MODEL.to_string(), "json")?;
-            model.get_parameter_mut("mass_scalar_1")?.value = Some(Complex::new_re(F(1.0)));
-            model.get_parameter_mut("mass_scalar_2")?.value = Some(Complex::new_re(F(2.0)));
+            let mut model = Model::from_json(SCALARS_2P_3P_MODEL)?;
+            model.set_fixture_values([("mass_scalar_1", Complex::new_re(F(1.0)))])?;
+            model.set_fixture_values([("mass_scalar_2", Complex::new_re(F(2.0)))])?;
             let mut graph_text =
-                include_str!("../../../../tests/resources/graphs/bubble_dot_1t1b.dot")
-                    .replace("pdg=1001", "particle=scalar_1");
+                include_str!("../../../../tests/resources/graphs/bubble_dot_1t1b_compact.dot")
+                    .to_owned();
             if !shared_mass_parameter {
                 graph_text =
                     graph_text.replace("v2 -> v4 [id=2]", "v2 -> v4 [id=2, particle=scalar_2]");
             }
-            let graph = graph_text.as_str().into_graph(&model)?;
+            let mut graphs = Graph::from_dot(&graph_text, &model)?;
+            assert_eq!(graphs.len(), 1);
+            let graph = graphs.remove(0);
             let mut generation = generation_settings();
             generation.three_dimensional_representations = representations.clone();
             generation.uv.local_uv_cts_from_expanded_4d_integrands = true;
@@ -170,11 +166,8 @@ fn ltd_cross_section_rejects_runtime_coincident_poles_after_reload() -> eyre::Re
             runtime.stability.rotation_axis.clear();
             runtime.stability.levels = vec![StabilityLevelSetting::default_double()];
             let mut cross_section = preprocess_graph(graph, &model, &generation, &runtime);
-            let definition = ProcessDefinition::from_graph_list(
-                std::slice::from_ref(&cross_section.supergraphs[0].graph),
-                GenerationType::CrossSection,
-                &model,
-            )?;
+            let definition =
+                ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model)?;
             cross_section.build_integrand(
                 &model,
                 &definition,
@@ -209,7 +202,7 @@ fn ltd_cross_section_rejects_runtime_coincident_poles_after_reload() -> eyre::Re
             State::export(&mut state_bytes)?;
             let state_map = State::import(&mut Cursor::new(state_bytes), None)?;
             let context = GammaLoopContextContainer {
-                model: &model,
+                model: &Arc::new(model.clone()),
                 state_map: &state_map,
             };
             let mut loaded = CrossSection::load(save_root.0.join("raised_cross_section"), context)?;
@@ -235,8 +228,7 @@ fn ltd_cross_section_rejects_runtime_coincident_poles_after_reload() -> eyre::Re
                     assert!(error.to_string().contains("LTD supports only vacuum"));
                 }
                 for mass in [1.0, -1.0] {
-                    model.get_parameter_mut("mass_scalar_2")?.value =
-                        Some(Complex::new_re(F(mass)));
+                    model.set_fixture_values([("mass_scalar_2", Complex::new_re(F(mass)))])?;
                     for selection in [None, Some(Cff), Some(Ltd)] {
                         integrand.get_mut_settings().stability.levels =
                             vec![StabilityLevelSetting {
@@ -291,7 +283,7 @@ fn ltd_cross_section_rejects_runtime_coincident_poles_after_reload() -> eyre::Re
                         );
                     }
                 }
-                model.get_parameter_mut("mass_scalar_2")?.value = Some(Complex::new_re(F(2.0)));
+                model.set_fixture_values([("mass_scalar_2", Complex::new_re(F(2.0)))])?;
                 integrand.warm_up(&model)?;
             }
         }
@@ -567,8 +559,13 @@ fn raised_cross_section_rejects_different_groups_for_one_merged_variant() {
         .stack_size(64 * 1024 * 1024)
         .spawn(|| {
             test_initialise().unwrap();
-            let model = Model::from_str(SCALARS_2P_3P_MODEL.to_string(), "json").unwrap();
-            let mut graph: Graph = TRIPLE_DOTTED_BUBBLE.into_graph(&model).unwrap();
+            let model = Model::from_json(SCALARS_2P_3P_MODEL).unwrap();
+            let mut graph: Graph = crate::graph::Graph::from_dot(TRIPLE_DOTTED_BUBBLE, &model)
+                .map(|mut graphs| {
+                    assert_eq!(graphs.len(), 1);
+                    graphs.remove(0)
+                })
+                .unwrap();
             let generation = generation_settings();
             let runtime = runtime_settings();
             let baseline = preprocess_graph(graph.clone(), &model, &generation, &runtime);
@@ -606,12 +603,9 @@ fn raised_cross_section_rejects_different_groups_for_one_merged_variant() {
                 &model,
             )
             .unwrap();
-            let mut cross_section = CrossSection::from_graph_list(
-                "raised_group_conflict".to_string(),
-                vec![graph],
-                &model,
-            )
-            .unwrap();
+            let mut cross_section =
+                CrossSection::from_graph_list("raised_group_conflict".to_string(), vec![graph])
+                    .unwrap();
             let error = cross_section
                 .preprocess(
                     &model,
@@ -648,8 +642,13 @@ fn generalized_raised_cross_section_covers_derivative_components_and_roundtrips(
         .stack_size(64 * 1024 * 1024)
         .spawn(|| {
             test_initialise().unwrap();
-            let model = Model::from_str(SCALARS_2P_3P_MODEL.to_string(), "json").unwrap();
-            let graph: Graph = TRIPLE_DOTTED_BUBBLE.into_graph(&model).unwrap();
+            let model = Model::from_json(SCALARS_2P_3P_MODEL).unwrap();
+            let graph: Graph = crate::graph::Graph::from_dot(TRIPLE_DOTTED_BUBBLE, &model)
+                .map(|mut graphs| {
+                    assert_eq!(graphs.len(), 1);
+                    graphs.remove(0)
+                })
+                .unwrap();
             let generation = generation_settings();
             assert!(
                 generation.force_cuts.is_empty(),
@@ -757,9 +756,8 @@ fn generalized_raised_cross_section_covers_derivative_components_and_roundtrips(
             cross_section
                 .build_integrand(
                     &model,
-                    &ProcessDefinition::from_graph_list(
-                        std::slice::from_ref(&cross_section.supergraphs[0].graph),
-                        GenerationType::CrossSection,
+                    &ProcessDefinition::from_cross_section_graphs(
+                        &cross_section.supergraphs,
                         &model,
                     )
                     .unwrap(),
@@ -875,13 +873,11 @@ fn generalized_raised_cross_section_covers_derivative_components_and_roundtrips(
             // Jacobian must multiply the result and every event only after
             // residue differentiation, independently of the chosen profile.
             {
-                use crate::{
-                    integrands::process::{MomentumSpaceEvaluationInput, SamplingChannelId},
-                    momentum::ThreeMomentum,
-                    settings::runtime::{
-                        MultiChannelingSettings, SamplingChannelDefinition, SamplingRadialProfile,
-                        SamplingSettings, StabilityLevelSetting,
-                    },
+                use crate::integrands::process::{MomentumSpaceEvaluationInput, SamplingChannelId};
+                use crate::momentum::ThreeMomentum;
+                use crate::settings::runtime::{
+                    MultiChannelingSettings, SamplingChannelDefinition, SamplingRadialProfile,
+                    SamplingSettings, StabilityLevelSetting,
                 };
                 let mut matched = cross_section.integrand.as_ref().unwrap().clone();
                 let ProcessIntegrand::CrossSection(prepared) = &matched else {
@@ -1058,17 +1054,63 @@ fn generalized_raised_cross_section_covers_derivative_components_and_roundtrips(
                 assert_eq!(before_occurrences[component_id], expected);
             }
 
+            // A nonempty wire sentinel exercises both cross-section reference
+            // records without adding an OS operation to this scalar fixture.
+            // Install it only after the physical checks above, and remove it
+            // after the roundtrip before the unchanged physical checks below.
+            let fixed_reference = ["1/4", "1/2", "1/2"].map(str::to_owned);
+            let mut retained_cut_references = 0;
+            for graph in &mut cross_section.supergraphs {
+                for cut in graph
+                    .derived_data
+                    .cut_parametric_integrands
+                    .values_mut()
+                    .flat_map(|cuts| cuts.iter_mut())
+                {
+                    assert!(cut.fixed_on_shell_spatial_velocity.is_none());
+                    cut.fixed_on_shell_spatial_velocity = Some(fixed_reference.clone());
+                    retained_cut_references += 1;
+                }
+            }
+            assert!(retained_cut_references > 0);
+            let ProcessIntegrand::CrossSection(runtime) = cross_section.integrand.as_mut().unwrap()
+            else {
+                unreachable!("the generated scalar fixture is a cross section")
+            };
+            assert!(!runtime.data.graph_terms.is_empty());
+            for term in &mut runtime.data.graph_terms {
+                assert!(term.fixed_on_shell_spatial_velocity.is_none());
+                term.fixed_on_shell_spatial_velocity = Some(fixed_reference.clone());
+            }
+
             let save_root = TemporaryDirectory::new("raised-cross-section");
             cross_section.save(&save_root.0, true).unwrap();
             let mut state_bytes = Vec::new();
             State::export(&mut state_bytes).unwrap();
             let state_map = State::import(&mut Cursor::new(state_bytes), None).unwrap();
             let context = GammaLoopContextContainer {
-                model: &model,
+                model: &Arc::new(model.clone()),
                 state_map: &state_map,
             };
             let mut loaded =
                 CrossSection::load(save_root.0.join("raised_cross_section"), context).unwrap();
+            let mut restored_cut_references = 0;
+            for graph in &mut loaded.supergraphs {
+                for cut in graph
+                    .derived_data
+                    .cut_parametric_integrands
+                    .values_mut()
+                    .flat_map(|cuts| cuts.iter_mut())
+                {
+                    assert_eq!(
+                        cut.fixed_on_shell_spatial_velocity.as_ref(),
+                        Some(&fixed_reference)
+                    );
+                    cut.fixed_on_shell_spatial_velocity = None;
+                    restored_cut_references += 1;
+                }
+            }
+            assert_eq!(restored_cut_references, retained_cut_references);
             let loaded_integrand = loaded.integrand.as_mut().unwrap();
             let ProcessIntegrand::CrossSection(loaded_cross_section) = &*loaded_integrand else {
                 unreachable!("the saved synthetic topology is a cross section")
@@ -1079,6 +1121,30 @@ fn generalized_raised_cross_section_covers_derivative_components_and_roundtrips(
                     .unwrap(),
                 &metadata,
             );
+            assert!(loaded_cross_section.data.graph_terms.iter().all(|term| {
+                term.fixed_on_shell_spatial_velocity.as_ref() == Some(&fixed_reference)
+            }));
+            // Cloning/loading must not turn a generated frame into a runtime
+            // choice. Only this disposable clone uses an incompatible rotation.
+            let mut incompatible_probe = loaded_integrand.clone();
+            incompatible_probe
+                .get_mut_settings()
+                .stability
+                .rotation_axis = vec![crate::settings::runtime::RotationSetting::Pi2X {}];
+            let error = incompatible_probe
+                .warm_up(&model)
+                .expect_err("the loaded cross-section reference must survive cloning");
+            assert!(
+                error
+                    .to_string()
+                    .contains("fixed on-shell subtraction velocity")
+            );
+            let ProcessIntegrand::CrossSection(runtime) = &mut *loaded_integrand else {
+                unreachable!("the loaded scalar fixture is a cross section")
+            };
+            for term in &mut runtime.data.graph_terms {
+                term.fixed_on_shell_spatial_velocity = None;
+            }
             loaded_integrand.warm_up(&model).unwrap();
             let after_load = loaded_integrand
                 .evaluate_samples_raw(
@@ -1115,26 +1181,32 @@ fn standalone_cut_sampling_compiles_from_production_cut_and_mass_data() {
             use crate::settings::runtime::{ParameterizationSettings, SamplingChannelDefinition};
 
             test_initialise().unwrap();
-            let model = Model::from_str(SCALARS_2P_3P_MODEL.to_string(), "json").unwrap();
+            let model = Model::from_json(SCALARS_2P_3P_MODEL).unwrap();
             for (pdg, mass) in [(1001, 1.0), (1000, 0.0)] {
-                let graph: Graph = r#"digraph cut_sampling_bubble {
-                num=1; edge [pdg=PDG]; node [num=1];
+                let graph: Graph = crate::graph::Graph::from_dot(
+                    r#"digraph cut_sampling_bubble {
+                num=1; final_state="SCALAR,SCALAR"; edge [pdg=PDG]; node [num=1];
                 ext [style=invis, is_cut=0];
                 ext -> a [id=0];
                 a -> b [id=1, lmb_id=0];
                 a -> b [id=2];
                 b -> ext [id=3];
             }"#
-                .replace("PDG", &pdg.to_string())
-                .as_str()
-                .into_graph(&model)
+                    .replace("PDG", &pdg.to_string())
+                    .replace("SCALAR", &format!("scalar_{}", pdg - 1000))
+                    .as_str(),
+                    &model,
+                )
+                .map(|mut graphs| {
+                    assert_eq!(graphs.len(), 1);
+                    graphs.remove(0)
+                })
                 .unwrap();
                 let generation = generation_settings();
                 let runtime = runtime_settings();
                 let mut cross_section = preprocess_graph(graph, &model, &generation, &runtime);
-                let definition = ProcessDefinition::from_graph_list(
-                    std::slice::from_ref(&cross_section.supergraphs[0].graph),
-                    GenerationType::CrossSection,
+                let definition = ProcessDefinition::from_cross_section_graphs(
+                    &cross_section.supergraphs,
                     &model,
                 )
                 .unwrap();
@@ -1438,11 +1510,9 @@ fn standalone_cut_sampling_compiles_from_production_cut_and_mass_data() {
                 // physical body. Compare the retained draw with Double-only
                 // evaluation, including the complete physical event weights.
                 {
-                    use crate::{
-                        integrands::evaluation::{PreciseEvaluationResult, StabilityStatus},
-                        settings::runtime::{
-                            MultiChannelingSettings, SamplingSettings, StabilityLevelSetting,
-                        },
+                    use crate::integrands::evaluation::{PreciseEvaluationResult, StabilityStatus};
+                    use crate::settings::runtime::{
+                        MultiChannelingSettings, SamplingSettings, StabilityLevelSetting,
                     };
                     let mut runtime = ProcessIntegrand::CrossSection(integrand.clone());
                     let mut focused = parameterization.clone();
@@ -1559,13 +1629,9 @@ fn standalone_cut_sampling_compiles_from_production_cut_and_mass_data() {
 
 #[test]
 fn lu_h_sampling_preserves_normalization_and_raised_derivative_integrals() {
-    use crate::{
-        settings::runtime::{HFunction, HFunctionSettings},
-        utils::{
-            h, h_dual,
-            hyperdual_utils::{extract_t_derivatives, simple_n_deriv_shape},
-        },
-    };
+    use crate::settings::runtime::{HFunction, HFunctionSettings};
+    use crate::utils::hyperdual_utils::{extract_t_derivatives, simple_n_deriv_shape};
+    use crate::utils::{h, h_dual};
     use symbolica::domains::dual::HyperDual;
 
     test_initialise().unwrap();
@@ -1655,44 +1721,28 @@ fn conditional_cut_sampling_preserves_both_sides_and_raised_sum() {
         .name("conditional-cut-sampling".into())
         .stack_size(128 * 1024 * 1024)
         .spawn(|| {
-            use crate::{
-                DependentMomentaConstructor,
-                graph::{GroupId, LmbIndex},
-                integrands::process::{
-                    GaussianReferenceFunction, GraphTerm, MomentumSpaceEvaluationInput,
-                    SamplingChannelBridge, SamplingChannelBridgeAcceptanceReport, SamplingChannelId,
-                    sampling::maps::{SamplingEvaluationError, SamplingMapAffine},
-                },
-                momentum::{
-                    ThreeMomentum,
-                    sample::{LoopMomenta, SubspaceData},
-                },
-                settings::runtime::{
-                    DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, MultiChannelingSettings,
-                    ParameterizationSettings, SamplingChannelDefinition, SamplingRadialProfile,
-                    SamplingSettings, StabilityLevelSetting,
-                },
-                utils::{
-                    ArbPrec,
-                    newton_solver::{RadialRootDiagnostics, RadialRootIdentity},
-                },
-            };
-            use crate::{integrands::evaluation::StabilityStatus, observables::AdditionalWeightKey};
+            use crate::DependentMomentaConstructor;
+            use crate::graph::{GroupId, LmbIndex};
+            use crate::integrands::process::{GaussianReferenceFunction, GraphTerm, MomentumSpaceEvaluationInput, SamplingChannelBridge, SamplingChannelBridgeAcceptanceReport, SamplingChannelId};
+            use crate::integrands::process::sampling::maps::{SamplingEvaluationError, SamplingMapAffine};
+            use crate::momentum::ThreeMomentum;
+            use crate::momentum::sample::{LoopMomenta, SubspaceData};
+            use crate::settings::runtime::{DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, MultiChannelingSettings, ParameterizationSettings, SamplingChannelDefinition, SamplingRadialProfile, SamplingSettings, StabilityLevelSetting};
+            use crate::utils::ArbPrec;
+            use crate::utils::newton_solver::{RadialRootDiagnostics, RadialRootIdentity};
+            use crate::integrands::evaluation::StabilityStatus;
+            use crate::observables::AdditionalWeightKey;
             use itertools::Itertools;
             use symbolica::prelude::SingleFloat;
             use typed_index_collections::TiVec;
 
             test_initialise().unwrap();
-            let model = Model::from_str(SCALARS_2P_3P_MODEL.to_string(), "json").unwrap();
-            let graph = TRIPLE_DOTTED_BUBBLE.into_graph(&model).unwrap();
+            let model = Model::from_json(SCALARS_2P_3P_MODEL).unwrap();
+            let graph = crate::graph::Graph::from_dot(TRIPLE_DOTTED_BUBBLE, &model).map(|mut graphs| { assert_eq!(graphs.len(),1); graphs.remove(0) }).unwrap();
             let generation = generation_settings();
             let runtime = runtime_settings();
             let mut cross_section = preprocess_graph(graph, &model, &generation, &runtime);
-            let definition = ProcessDefinition::from_graph_list(
-                std::slice::from_ref(&cross_section.supergraphs[0].graph),
-                GenerationType::CrossSection,
-                &model,
-            )
+            let definition = ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model)
             .unwrap();
             cross_section
                 .build_integrand(
@@ -2441,36 +2491,26 @@ fn hosted_joint_kite_preserves_original_equations_and_physical_sum() {
         .name("hosted-joint-kite".into())
         .stack_size(128 * 1024 * 1024)
         .spawn(|| -> eyre::Result<()> {
-            use crate::{
-                DependentMomentaConstructor,
-                cff::esurface::{Esurface, EsurfaceRay},
-                graph::LmbIndex,
-                integrands::process::{
-                    GaussianReferenceFunction, GraphTerm, ProcessIntegrandImpl, SamplingChannelId, SamplingExpressionEvaluator,
-                    SamplingMapComponent, SharedEnergyJointMap, sampling::context::SamplingMapContext,
-                },
-                momentum::{
-                    ThreeMomentum,
-                    sample::{ExternalThreeMomenta, LoopMomenta, Subspace, SubspaceData},
-                },
-                settings::runtime::{
-                    SamplingChannelDefinition, SamplingChannelWeight, SamplingSettingsParser,
-                },
-                utils::{
-                    ArbPrec, FloatLike, QuadFloat, SamplingFloat,
-                    newton_solver::{RadialRootDiagnostics, RadialRootIdentity},
-                },
-            };
+            use crate::DependentMomentaConstructor;
+            use crate::cff::esurface::{Esurface, EsurfaceRay};
+            use crate::graph::LmbIndex;
+            use crate::integrands::process::{GaussianReferenceFunction, GraphTerm, ProcessIntegrandImpl, SamplingChannelId, SamplingExpressionEvaluator, SamplingMapComponent, SharedEnergyJointMap};
+            use crate::integrands::process::sampling::context::SamplingMapContext;
+            use crate::momentum::ThreeMomentum;
+            use crate::momentum::sample::{ExternalThreeMomenta, LoopMomenta, Subspace, SubspaceData};
+            use crate::settings::runtime::{SamplingChannelDefinition, SamplingChannelWeight, SamplingSettingsParser};
+            use crate::utils::{ArbPrec, FloatLike, QuadFloat, SamplingFloat};
+            use crate::utils::newton_solver::{RadialRootDiagnostics, RadialRootIdentity};
             use itertools::Itertools;
             use typed_index_collections::TiVec;
 
             test_initialise()?;
-            let mut model = Model::from_str(SCALARS_2P_3P_MODEL.to_string(), "json")?;
-            model.get_parameter_mut("mass_scalar_2")?.value = Some(Complex::new_re(F(3.0)));
+            let mut model = Model::from_json(SCALARS_2P_3P_MODEL)?;
+            crate::utils::test_utils::ModelFixtureExt::set_fixture_values(&mut model, [("mass_scalar_2", Complex::new(F(3.0), F(0.0)))])?;
             // Reuse the existing kite as a forward graph. Heavy fixed cut lines
             // permit two light varying energies on each side of their threshold.
             let mut graph_text = include_str!("../../../../tests/resources/graphs/massive_kite.dot")
-                .replace("massive_kite", "hosted_joint_kite")
+                .replace("massive_kite {", "hosted_joint_kite { final_state=\"scalar_1,scalar_1|scalar_2,scalar_2|scalar_1,scalar_1,scalar_2\";")
                 .replace("    ext_out [style=invis];\n", "")
                 .replace("ext_out", "ext_in")
                 .replace("ext_in [style=invis]", "ext_in [style=invis, is_cut=0]")
@@ -2484,7 +2524,7 @@ fn hosted_joint_kite_preserves_original_equations_and_physical_sum() {
                     &format!("id={original}, name=original_{original},"),
                 );
             }
-            let graph = graph_text.as_str().into_graph(&model)?;
+            let graph = crate::graph::Graph::from_dot(graph_text.as_str(), &model).map(|mut graphs| { assert_eq!(graphs.len(),1); graphs.remove(0) })?;
             let mut generation = generation_settings();
             generation.override_lmb_heuristics = true;
             let mut runtime = runtime_settings();
@@ -2495,11 +2535,7 @@ fn hosted_joint_kite_preserves_original_equations_and_physical_sum() {
             ))?;
             let mut cross_section = preprocess_graph(graph, &model, &generation, &runtime);
             assert_every_discovered_cut_is_grouped(&cross_section);
-            let definition = ProcessDefinition::from_graph_list(
-                std::slice::from_ref(&cross_section.supergraphs[0].graph),
-                GenerationType::CrossSection,
-                &model,
-            )?;
+            let definition = ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model)?;
             cross_section.build_integrand(
                 &model,
                 &definition,
@@ -3015,9 +3051,7 @@ fn hosted_joint_kite_preserves_original_equations_and_physical_sum() {
                 started.elapsed()
             );
 
-            use crate::settings::runtime::{
-                DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, SamplingSettings,
-            };
+            use crate::settings::runtime::{DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, SamplingSettings};
             let SamplingSettings::MultiChanneling(channels) = runtime.sampling.clone() else {
                 unreachable!()
             };

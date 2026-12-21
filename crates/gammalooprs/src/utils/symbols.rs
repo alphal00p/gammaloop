@@ -1,26 +1,33 @@
-use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
+use feynkit_graph::symbols as graph_symbols;
+use feynkit_kinematics::symbols as kinematics_symbols;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    sync::LazyLock,
+};
 
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeIndex, Orientation};
 
+use spenso::network::tags;
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
-    shadowing::symbolica_utils::SpensoPrintSettings,
     structure::{
         abstract_index::AIND_SYMBOLS,
         concrete_index::ExpandedIndex,
         representation::{Minkowski, RepName},
     },
-    utils::{to_subscript, to_superscript},
 };
+use symbolica::printer::{Precedence, PrintFragment, RenderOptions};
 use symbolica::{
     atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol},
     domains::rational::Rational,
-    function, get_symbol,
+    function,
     id::Replacement,
-    printer::{PrintState, PrintUserData},
+    printer::PrintUserData,
     symbol,
 };
+use symbolica_notation::{IndexDisplay, Notation};
 use symbolica_utils::{PrintSettingsExt, TypstMode};
 
 use crate::{cff::orientations::GraphOrientation, graph::LoopMomentumBasis};
@@ -164,7 +171,6 @@ pub struct GammaloopSymbols {
     pub linearize: Symbol,
     pub loop_mom: Symbol,
     pub edgeid: Symbol,
-    pub uvaind: Symbol,
     pub edgeaind: Symbol,
     pub dummyaind: Symbol,
     pub hedgeaind: Symbol,
@@ -249,6 +255,10 @@ pub struct GammaloopSymbols {
     pub delta_vec: Symbol,
     /// Canonical spatial component `Q(edge, index___)`.
     pub emr_mom: Symbol,
+    /// Component-local on-shell point: boundary owner, signed physical mass,
+    /// four fixed velocity components, and optionally a vector index.
+    /// The mass remains visible to outer jets.
+    pub(crate) os_mom: Symbol,
     /// UV-local provenance stored in the tag slot of `Q(...)` while applying a
     /// Taylor operator. Its arguments are the immutable source edge, its
     /// `UvMomentumProvenanceRole`, and the literal momentum payload. Hard roles
@@ -308,7 +318,7 @@ impl GammaloopSymbols {
         {
             return arg.into_owned();
         }
-        let mut collected = arg
+        let mut expression = arg
             .replace(self.sign_theta(W_.a_))
             .with(Symbol::IF.call(Atom::var(W_.a_) + 1))
             .replace(Symbol::IF.call(W_.a_) * Symbol::IF.call(W_.b_))
@@ -320,94 +330,105 @@ impl GammaloopSymbols {
             .with(Symbol::IF.call_args([Atom::var(W_.a_), Atom::one(), Atom::Zero]))
             .replace(Symbol::IF.call_args([Atom::var(W_.a_)]))
             .with(Symbol::IF.call_args([Atom::var(W_.a_), Atom::one(), Atom::Zero]));
-        // Tensor contractions are complete here. Residue-map deltas use
-        // IF(current_id-key, 0, body). Move complete scalar weights into their
-        // selected arms before merging same-key contributions. This
-        // keeps inactive inverses lazy and gives the evaluator one shared region.
-        // Collection can expose more weighted guards, so repeat until stable.
-        collected.repeat_map(Self::collect_orientation_if_terms);
-        collected
-    }
-
-    /// Absorb scalar weights into zero-arm guards without expanding products,
-    /// then merge same-key terms into one `IF(key, 0, sum of bodies)`. Unlike a
-    /// sweep of `.replace(IF(a_, 0, b_) + IF(a_, 0, c_)).with(IF(a_, 0, b_ + c_))`,
-    /// which merges one pair per sum, this merges all of them, so repeating it
-    /// does not retraverse the whole expression for every pair of a nested sum.
-    fn collect_orientation_if_terms(expr: AtomView<'_>) -> Atom {
-        fn key_and_body(term: AtomView<'_>) -> Option<(AtomView<'_>, AtomView<'_>)> {
-            let AtomView::Fun(call) = term else {
-                return None;
-            };
-            let (key, zero, body) = call.iter().collect_tuple()?;
-            (call.get_symbol() == Symbol::IF && zero == 0).then_some((key, body))
-        }
-
-        expr.replace_map(|term, _, out| {
-            if let AtomView::Fun(call) = term
-                && call.get_symbol() != Symbol::IF
-            {
-                // Function arguments can be literal parameter or alias tags.
-                // Keep the complete call as a factor so its lookup key survives.
-                out.set_from_view(&term);
-                return;
-            }
-            if let AtomView::Mul(product) = term {
-                let Some((key, _)) = product.iter().find_map(key_and_body) else {
+        loop {
+            // A zero-arm selector owns its complete scalar weight, including
+            // inverse factors which must remain inside the lazy selected arm.
+            // Function arguments can be literal alias tags: absorb weights only
+            // in arithmetic and IF bodies, without changing those lookup keys.
+            let weighted = expression.replace_map(|node, _, output| {
+                if let AtomView::Fun(call) = node
+                    && call.get_symbol() != Symbol::IF
+                {
+                    output.set_from_view(&node);
+                    return;
+                }
+                let AtomView::Mul(product) = node else { return };
+                let Some(condition) = product.iter().find_map(|factor| {
+                    if let AtomView::Fun(branch) = factor
+                        && branch.get_symbol() == Symbol::IF
+                        && branch.get_nargs() == 3
+                        && branch.get(1).is_zero()
+                    {
+                        Some(branch.get(0))
+                    } else {
+                        None
+                    }
+                }) else {
                     return;
                 };
-                // Same-key factors belong to one live arm. Different keys keep
-                // their own guards, and functions/powers remain complete factors.
-                let body = Atom::mul_many(product.iter().map(|factor| {
-                    key_and_body(factor)
-                        .filter(|(factor_key, _)| *factor_key == key)
-                        .map_or(factor, |(_, body)| body)
+                let body = Atom::product(product.iter().map(|factor| {
+                    if let AtomView::Fun(branch) = factor
+                        && branch.get_symbol() == Symbol::IF
+                        && branch.get_nargs() == 3
+                        && branch.get(0) == condition
+                        && branch.get(1).is_zero()
+                    {
+                        branch.get(2)
+                    } else {
+                        factor
+                    }
                 }));
-                let guarded = Symbol::IF.call_args([key, Atom::Zero.as_view(), body.as_view()]);
-                **out = Self::collect_orientation_if_terms(guarded.as_view());
-                return;
-            }
-            let AtomView::Add(sum) = term else {
-                return;
-            };
-            let mut groups = HashMap::<_, Vec<_>>::new();
-            for term in sum.iter() {
-                if let Some((key, _)) = key_and_body(term) {
-                    groups.entry(key).or_default().push(term);
+                **output = Symbol::IF.call_args([condition, Atom::Zero.as_view(), body.as_view()]);
+            });
+            // Ordinary same-key sums remain collectable inside functions. Their
+            // normalizers may create new sums, so both phases share this fixed
+            // point rather than rescanning the expression for each branch pair.
+            let collected = weighted.replace_map_bottom_up(|node, _, output| {
+                if let Some(collected) = Self::merge_orientation_branches(node) {
+                    **output = collected;
                 }
+            });
+            if collected == expression {
+                return collected;
             }
-            groups.retain(|_, group| group.len() > 1);
-            if groups.is_empty() {
-                return;
+            // Rebuilding a parent can invoke a normalizer that introduces new
+            // conditional sums after its children have already been visited.
+            expression = collected;
+        }
+    }
+
+    fn merge_orientation_branches(node: AtomView<'_>) -> Option<Atom> {
+        let AtomView::Add(sum) = node else {
+            return None;
+        };
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        let mut terms = Vec::<AtomOrView<'_>>::new();
+        for term in sum.iter() {
+            if let AtomView::Fun(branch) = term
+                && branch.get_symbol() == Symbol::IF
+                && branch.get_nargs() == 3
+                && branch.get(1).is_zero()
+            {
+                groups
+                    .entry(branch.get(0))
+                    .or_default()
+                    .push((term, branch.get(2)));
+            } else {
+                terms.push(term.into());
             }
-            let mut terms = sum
-                .iter()
-                .filter(|&term| {
-                    key_and_body(term).is_none_or(|(key, _)| !groups.contains_key(&key))
-                })
-                .map(AtomOrView::from)
-                .collect_vec();
-            for (key, mut group) in groups {
-                // Add bodies in the order of that pairwise replacement, which
-                // matches the first two same-key terms of the sorted sum, so
-                // floating-point coefficients round identically.
-                group.sort_by(|a, b| b.get_data().cmp(a.get_data()));
-                let mut group = group.into_iter().map(AtomOrView::from).collect_vec();
-                while group.len() > 1 {
-                    let pair = [group.pop().unwrap(), group.pop().unwrap()];
-                    let bodies = pair
-                        .iter()
-                        .map(|term| key_and_body(term.as_view()).unwrap().1);
-                    let body = Atom::add_many(bodies);
-                    let merged = Symbol::IF.call_args([key, Atom::Zero.as_view(), body.as_view()]);
-                    let data = merged.as_view().get_data();
-                    let at = group.partition_point(|term| term.as_view().get_data() > data);
-                    group.insert(at, merged.into());
-                }
-                terms.extend(group);
+        }
+        if groups.values().all(|group| group.len() == 1) {
+            return None;
+        }
+        // Group direct scalar branches after weight absorption. Powers and
+        // unrelated factors stay intact. One bulk sum avoids repeated matching
+        // and rebuilding a growing body.
+        for (condition, group) in groups {
+            if group.len() == 1 {
+                terms.push(group[0].0.into());
+                continue;
             }
-            **out = Self::collect_orientation_if_terms(Atom::add_many(terms).as_view());
-        })
+            let body = Atom::sum(group.into_iter().map(|(_, body)| body));
+            // Joining bodies can expose another sum of conditionals. Its
+            // children were already visited; only collect this new sum root.
+            let body = Self::merge_orientation_branches(body.as_view()).unwrap_or(body);
+            terms.push(
+                Symbol::IF
+                    .call_args([condition, Atom::Zero.as_view(), body.as_view()])
+                    .into(),
+            );
+        }
+        Some(Atom::sum(terms))
     }
 
     pub fn den<'a>(
@@ -536,153 +557,169 @@ pub static W_: LazyLock<WildCards> = LazyLock::new(|| WildCards {
     z___: symbol!("z___"),
 });
 
-macro_rules! spenso_print_scripted_indexed {
-    ($a:ident, $opt:ident, $symbol:expr) => {
-        spenso_print_scripted_indexed!($a, $opt, $symbol, $symbol)
-    };
-    ($a:ident, $opt:ident, $symbol:expr, $typst_symbol:expr) => {{
-        match $opt.custom_print_mode.get("spenso") {
-            Some(PrintUserData::Integer(i)) => {
-                let SpensoPrintSettings {
-                    parens,
-                    symbol_scripts,
-                    commas,
-                    with_dim,
-                    ..
-                } = SpensoPrintSettings::from(*i as usize);
-
-                let AtomView::Fun(f) = $a else {
-                    return None;
-                };
-
-                let mut argiter = f.iter();
-                let id = argiter.next()?;
-                let Ok(i) = usize::try_from(id) else {
-                    return None;
-                };
-
-                let is_typst = $opt.typst_mode().is_some();
-                let mut out = if is_typst {
-                    $typst_symbol.to_string()
-                } else {
-                    $symbol.to_string()
-                };
-                if is_typst {
-                    out.push('_');
-                    out.push_str(&i.to_string());
-                } else {
-                    out.push_str(&to_subscript(i as isize));
-                }
-                if $opt.color_builtin_symbols && !is_typst {
-                    out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                }
-
-                let mut printed_args = false;
-                for arg in argiter {
-                    let hidden_representation = matches!(
-                        arg,
-                        AtomView::Fun(a)
-                            if a.get_symbol().has_tag(&SPENSO_TAG.representation)
-                                && a.get_nargs() == 1
-                                && !with_dim
-                    );
-                    if hidden_representation {
-                        continue;
-                    }
-
-                    if printed_args {
-                        out.push(if commas { ',' } else { ' ' });
-                    } else {
-                        if symbol_scripts {
-                            out.push('^');
-                        }
-                        if parens {
-                            out.push('(');
-                        }
-                        printed_args = true;
-                    }
-
-                    arg.format(&mut out, $opt, PrintState::new()).unwrap();
-                }
-                if printed_args && parens {
-                    out.push(')');
-                }
-                Some(out)
-            }
-            _ => None,
-        }
-    }};
+/// Whether the options request Spenso presentation, which GammaLoop's shorthands
+/// follow. Without it, files and default strings keep the native, parsable calls.
+fn spenso_presentation(options: &RenderOptions) -> bool {
+    matches!(
+        options.custom_print_mode.get("spenso"),
+        Some(PrintUserData::Integer(_))
+    )
 }
 
-macro_rules! spenso_print_simple_indexed {
-    ($a:ident, $opt:ident, $symbol:expr) => {
-        spenso_print_simple_indexed!($a, $opt, $symbol, $symbol)
-    };
-    ($a:ident, $opt:ident, $symbol:expr, $typst_symbol:expr) => {{
-        match $opt.custom_print_mode.get("spenso") {
-            Some(PrintUserData::Integer(_)) => {
-                let AtomView::Fun(f) = $a else {
-                    return None;
-                };
-
-                let mut out = $symbol.to_string();
-                let mut args = f.iter();
-
-                let id = args.next().unwrap();
-                let Ok(i) = usize::try_from(id) else {
-                    return None;
-                };
-
-                if $opt.typst_mode().is_some() {
-                    out = $typst_symbol.to_string();
-                    out.push('_');
-                    out.push_str(&i.to_string());
-                } else {
-                    out.push_str(&to_subscript(i as isize));
-                }
-                let mut first = true;
-                for arg in args {
-                    if first {
-                        first = false;
-                        out.push('(');
-                    } else {
-                        out.push(',');
-                    }
-                    arg.format(&mut out, $opt, PrintState::new()).unwrap();
-                }
-                if !first {
-                    out.push(')');
-                }
-                Some(out)
-            }
-            _ => None,
-        }
-    }};
+/// Delimiters of a UV operation around its single argument, per output syntax.
+struct UvUnaryNotation {
+    plain: (&'static str, &'static str),
+    latex: (&'static str, &'static str),
+    /// Raw source, since Typst would quote a literal such as `⟨` as text.
+    typst: (&'static str, &'static str),
+    /// MathML head, if any, before the fence with these delimiters.
+    mathml: (Option<&'static str>, &'static str, &'static str),
 }
 
-macro_rules! spenso_print_uv_unary {
-    ($a:ident, $opt:ident, $prefix:expr, $suffix:expr) => {{
-        match $opt.custom_print_mode.get("spenso") {
-            Some(PrintUserData::Integer(_)) => {
-                let AtomView::Fun(f) = $a else {
-                    return None;
-                };
-                if f.get_nargs() != 1 {
-                    return None;
-                }
+const UV_APPROX: UvUnaryNotation = UvUnaryNotation {
+    plain: ("K[", "]"),
+    latex: ("K[", "]"),
+    typst: ("K[", "]"),
+    mathml: (Some("K"), "[", "]"),
+};
 
-                let mut out = $prefix.to_string();
-                f.iter()
-                    .next()
-                    .unwrap()
-                    .format(&mut out, $opt, PrintState::new())
-                    .unwrap();
-                out.push_str($suffix);
-                Some(out)
-            }
-            _ => None,
+const UV_INTEGRATE: UvUnaryNotation = UvUnaryNotation {
+    plain: ("⟨", "⟩"),
+    latex: (r"\langle ", r"\rangle "),
+    typst: ("⟨", "⟩"),
+    mathml: (None, "⟨", "⟩"),
+};
+
+const UV_SERIES: UvUnaryNotation = UvUnaryNotation {
+    plain: ("Σ(", ")"),
+    latex: (r"\Sigma(", ")"),
+    typst: ("Σ(", ")"),
+    mathml: (Some("Σ"), "(", ")"),
+};
+
+const UV_TRUNCATE: UvUnaryNotation = UvUnaryNotation {
+    plain: ("Tr(", ")"),
+    latex: (r"\operatorname{Tr}(", ")"),
+    typst: (r#"op("Tr")("#, ")"),
+    mathml: (Some("Tr"), "(", ")"),
+};
+
+impl UvUnaryNotation {
+    /// The operation around its argument as one self-contained form, or `None`
+    /// for the native call.
+    fn layout(&self, atom: AtomView<'_>, options: &RenderOptions) -> Option<PrintFragment> {
+        if !spenso_presentation(options) {
+            return None;
         }
-    }};
+        let AtomView::Fun(call) = atom else {
+            return None;
+        };
+        if call.get_nargs() != 1 {
+            return None;
+        }
+        let argument = PrintFragment::arg(0);
+        let layout = if options.mode.is_mathml() {
+            let (head, open, close) = self.mathml;
+            let fenced = PrintFragment::fenced(open, argument, close);
+            match head {
+                Some(head) => PrintFragment::sequence([PrintFragment::text(head), fenced]),
+                None => fenced,
+            }
+        } else {
+            let (open, close) = if options.mode.is_latex() {
+                self.latex
+            } else if options.mode.is_typst() {
+                self.typst
+            } else {
+                self.plain
+            };
+            PrintFragment::sequence([
+                PrintFragment::raw(open),
+                argument,
+                PrintFragment::raw(close),
+            ])
+        };
+        Some(layout.with_precedence(Precedence::Atom))
+    }
+}
+
+/// The label of a subgraph symbol `S_<label>`.
+fn subgraph_label(atom: AtomView<'_>) -> Option<String> {
+    let AtomView::Var(variable) = atom else {
+        return None;
+    };
+    variable
+        .get_symbol()
+        .get_stripped_name()
+        .strip_prefix("S_")
+        .map(str::to_owned)
+}
+
+/// `S_<current>⊛<given>` for a UV subgraph marker, or `None` for the native call.
+fn uv_subgraph_layout(atom: AtomView<'_>, options: &RenderOptions) -> Option<PrintFragment> {
+    if !spenso_presentation(options) {
+        return None;
+    }
+    let AtomView::Fun(call) = atom else {
+        return None;
+    };
+    if call.get_nargs() != 2 {
+        return None;
+    }
+    let current = subgraph_label(call.get(0));
+    let given = subgraph_label(call.get(1));
+    if options.mode.is_mathml() {
+        let current = current.map_or_else(|| PrintFragment::arg(0), PrintFragment::text);
+        let given = given.map_or_else(|| PrintFragment::arg(1), PrintFragment::text);
+        let current = PrintFragment::text("S").subscript(current);
+        // The one-part sequence keeps the operator's own operand binding, while the
+        // whole marker binds like a power, as in the flat syntaxes below.
+        let marker = PrintFragment::infix_between(current, "⊛", given);
+        return Some(PrintFragment::sequence([marker]).with_precedence(Precedence::Power));
+    }
+    // Raw labels and operator, since Typst would quote them as text.
+    let current = current.map_or_else(|| PrintFragment::arg(0), PrintFragment::raw);
+    let given = given.map_or_else(|| PrintFragment::arg(1), PrintFragment::raw);
+    let (open, operator) = if options.mode.is_latex() {
+        ("S_{", r"}\circledast ")
+    } else {
+        ("S_", "⊛")
+    };
+    let parts = [
+        PrintFragment::raw(open),
+        current,
+        PrintFragment::raw(operator),
+        given,
+    ];
+    // Juxtaposition already binds the marker in a product, but a power must enclose
+    // the operator, as in `(S_1⊛0)^2`.
+    Some(PrintFragment::sequence(parts).with_precedence(Precedence::Power))
+}
+
+/// The argument of a counterterm marker, magenta in a colored terminal and grouped as
+/// if the marker were not there.
+fn ct_marker_layout(atom: AtomView<'_>, options: &RenderOptions) -> Option<PrintFragment> {
+    if !spenso_presentation(options) {
+        return None;
+    }
+    let AtomView::Fun(call) = atom else {
+        return None;
+    };
+    (call.get_nargs() == 1).then(|| PrintFragment::arg(0).as_head())
+}
+
+/// Typst source for a scalar symbol, or `None` for its native name.
+fn typst_scalar(
+    atom: AtomView<'_>,
+    options: &RenderOptions,
+    source: &'static str,
+    precedence: Precedence,
+) -> Option<PrintFragment> {
+    let AtomView::Var(_) = atom else {
+        return None;
+    };
+    (spenso_presentation(options) && options.mode.is_typst())
+        .then(|| PrintFragment::raw(source).with_precedence(precedence))
 }
 
 spenso::symbolica_init_lazy_static! {
@@ -708,238 +745,41 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     ),
 
     localizing_integrand: symbol!("int_loc"),
-    uvaind: symbol!(
-        "uvind",
-        print = |a, opt, _state| {
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_i)) => {
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-
-                    let mut out = "ᵘ".to_string();
-                    let mut first = true;
-                    for arg in f.iter() {
-                        let Ok(i) = isize::try_from(arg) else {
-                            return None;
-                        };
-
-                        if !first {
-                            out.push('.');
-                        } else {
-                            first = false;
-                        }
-                        out.push_str(&to_superscript(i));
-                    }
-                    Some(out)
-                }
-                _ => None,
-            }
-        },
-        tags = [SPENSO_TAG.index.clone()]
-    ),
-    edgeaind: symbol!(
-        "edge",
-        print = |a, opt, _state| {
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_i)) => {
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-
-                    let mut out = "ᵉ".to_string();
-                    let mut first = true;
-                    for arg in f.iter() {
-                        let Ok(i) = isize::try_from(arg) else {
-                            return None;
-                        };
-
-                        if !first {
-                            out.push('.');
-                        }
-                        first = false;
-
-                        out.push_str(&to_superscript(i));
-                    }
-                    Some(out)
-                }
-                _ => None,
-            }
-        },
-        tags = [SPENSO_TAG.index.clone()]
-    ),
-    vertexaind: symbol!(
-        "vertex",
-        print = |a, opt, _state| {
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_i)) => {
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-
-                    let mut out = "ᵛ".to_string();
-
-                    let mut first = true;
-                    for arg in f.iter() {
-                        let Ok(i) = isize::try_from(arg) else {
-                            return None;
-                        };
-
-                        if !first {
-                            out.push('.');
-                        }
-                        first = false;
-
-                        out.push_str(&to_superscript(i));
-                    }
-                    Some(out)
-                }
-                _ => None,
-            }
-        },
-        tags = [SPENSO_TAG.index.clone()]
-    ),
-    dummyaind: symbol!(
+    edgeaind: feynkit_graph::symbols::edge_index(),
+    vertexaind: feynkit_graph::symbols::vertex_index(),
+    dummyaind: { let symbol = symbol!(
         "dummy",
-        print = |a, opt, _state| {
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_i)) => {
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-
-                    let mut out = "ᵈ".to_string();
-                    let mut first = true;
-                    for arg in f.iter() {
-                        let Ok(i) = isize::try_from(arg) else {
-                            return None;
-                        };
-
-                        if !first {
-                            out.push('.');
-                        }
-                        first = false;
-
-                        out.push_str(&to_superscript(i));
-                    }
-                    Some(out)
-                }
-                _ => None,
-            }
-        },
+        print = tags::tensor_print,
         tags = [SPENSO_TAG.index.clone()]
-    ),
-    hedgeaind: symbol!(
-        "hedge",
-        print = |a, opt, _state| {
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(i)) => {
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    let SpensoPrintSettings {
-                        index_subscripts, ..
-                    } = SpensoPrintSettings::from(*i as usize);
-
-                    let mut out = "".to_string();
-                    let mut first = true;
-                    for arg in f.iter() {
-                        let Ok(i) = isize::try_from(arg) else {
-                            return None;
-                        };
-
-                        if !first {
-                            out.push('.');
-                        }
-                        first = false;
-                        if index_subscripts {
-                            out.push_str(&to_superscript(i));
-                        } else {
-                            out.push_str(&to_subscript(i));
-                        }
-                    }
-                    Some(out)
-                }
-                _ => None,
-            }
-        },
-        tags = [SPENSO_TAG.index.clone()]
-    ),
+    );
+        Notation { index_label: Some(IndexDisplay::symbol("d").expect("the canonical index label is valid")), ..Notation::default() }
+            .register(symbol).expect("the canonical index symbol has one notation");
+        symbol
+    },
+    hedgeaind: feynkit_graph::symbols::hedge_index(),
     uv_subgraph: symbol!(
         "gammalooprs::uv::subgraph",
-        print = |a, opt, _state| {
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) => {
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 2 {
-                        return None;
-                    }
-
-                    let mut args = f.iter();
-                    let current = args.next().unwrap();
-                    let mut out = String::new();
-                    if let AtomView::Var(current) = current
-                        && current.get_symbol().get_stripped_name().starts_with("S_")
-                    {
-                        out.push_str(current.get_symbol().get_stripped_name());
-                    } else {
-                        out.push_str("S_");
-                        current
-                            .format(&mut out, opt, PrintState::new())
-                            .unwrap();
-                    }
-                    out.push('⊛');
-                    let given = args.next().unwrap();
-                    if let AtomView::Var(given) = given
-                        && let Some(label) =
-                            given.get_symbol().get_stripped_name().strip_prefix("S_")
-                    {
-                        out.push_str(label);
-                    } else {
-                        given.format(&mut out, opt, PrintState::new()).unwrap();
-                    }
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
+        print = |atom, ctx| uv_subgraph_layout(atom, ctx.options())
     ),
     uv_approx: symbol!(
         "Approx",
-        print = |a, opt, _state| spenso_print_uv_unary!(a, opt, "K[", "]")
+        print = |atom, ctx| UV_APPROX.layout(atom, ctx.options())
     ),
     uv_integrate: symbol!(
         "Integrate",
-        print = |a, opt, _state| spenso_print_uv_unary!(a, opt, "⟨", "⟩")
+        print = |atom, ctx| UV_INTEGRATE.layout(atom, ctx.options())
     ),
     uv_series: symbol!(
         "Series",
-        print = |a, opt, _state| spenso_print_uv_unary!(a, opt, "Σ(", ")")
+        print = |atom, ctx| UV_SERIES.layout(atom, ctx.options())
     ),
     uv_truncate: symbol!(
         "Truncate",
-        print = |a, opt, _state| {
-            let prefix = if opt.typst_mode().is_some() {
-                r#"op("Tr")("#
-            } else {
-                "Tr("
-            };
-            spenso_print_uv_unary!(a, opt, prefix, ")")
-        }
+        print = |atom, ctx| UV_TRUNCATE.layout(atom, ctx.options())
     ),
     ct_marker: symbol!(
         "CT",
-        print = |a, opt, _state| {
-            spenso_print_uv_unary!(a, opt, "", "").map(|out| {
-                if opt.color_builtin_symbols {
-                    nu_ansi_term::Color::Magenta.paint(out).to_string()
-                } else {
-                    out
-                }
-            })
-        }
+        print = |atom, ctx| ct_marker_layout(atom, ctx.options())
     ),
     is_function: symbol!("is_function"),
     is_symbol: symbol!("is_symbol"),
@@ -1008,180 +848,60 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     theta: symbol!("θ"),
     m_uv_expansion: symbol!(
         "mUVexp",
-        print = |a, opt, _state| {
-            let AtomView::Var(_a) = a else {
-                return None;
-            };
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) if opt.typst_mode().is_some() => {
-                    Some("m_\"UVexp\"".to_string())
-                }
-                _ => None,
-            }
+        print = |atom, ctx| {
+            typst_scalar(atom, ctx.options(), r#"m_"UVexp""#, Precedence::Atom)
         }
     ),
     m_uv_vacuum: symbol!(
         "mUV",
-        print = |a, opt, _state| {
-            let AtomView::Var(_a) = a else {
-                return None;
-            };
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) if opt.typst_mode().is_some() => {
-                    Some("m_\"UV\"".to_string())
-                }
-                _ => None,
-            }
-        }
+        print = |atom, ctx| typst_scalar(atom, ctx.options(), r#"m_"UV""#, Precedence::Atom)
     ),
     m_ir_expansion: symbol!(
         "mIRexp",
-        print = |a, opt, _state| {
-            let AtomView::Var(_a) = a else {
-                return None;
-            };
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) if opt.typst_mode().is_some() => {
-                    Some("m_\"IRexp\"".to_string())
-                }
-                _ => None,
-            }
+        print = |atom, ctx| {
+            typst_scalar(atom, ctx.options(), r#"m_"IRexp""#, Precedence::Atom)
         }
     ),
     m_ir_vacuum: symbol!(
         "mIR",
-        print = |a, opt, _state| {
-            let AtomView::Var(_a) = a else {
-                return None;
-            };
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) if opt.typst_mode().is_some() => {
-                    Some("m_\"IR\"".to_string())
-                }
-                _ => None,
-            }
-        }
+        print = |atom, ctx| typst_scalar(atom, ctx.options(), r#"m_"IR""#, Precedence::Atom)
     ),
+    // The script binds like a power, so a power of it keeps its parentheses.
     mu_r_sq: symbol!(
         "μᵣ²",
-        print = |a, opt, _state| {
-            let AtomView::Var(_a) = a else {
-                return None;
-            };
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) if opt.typst_mode().is_some() => {
-                    Some("mu_r^2".to_string())
-                }
-                _ => None,
-            }
-        }
+        print = |atom, ctx| typst_scalar(atom, ctx.options(), "mu_r^2", Precedence::Power)
     ),
     numerator_sampling_scale: symbol!("M"),
     delta_vec: ETS.delta,
     expr: symbol!(
         "expr",
-        print = |_, opt, _state| {
-            Some(match opt.typst_mode()? {
-                TypstMode::Math | TypstMode::Markup => "#expr".to_string(),
-                TypstMode::Code => "expr".to_string(),
-            })
+        print = |_, ctx| {
+            let source = match ctx.options().typst_mode()? {
+                TypstMode::Math | TypstMode::Markup => "#expr",
+                TypstMode::Code => "expr",
+            };
+            Some(PrintFragment::raw(source).with_precedence(Precedence::Atom))
         }
     ),
     num: symbol!("num"),
-    den: symbol!(
-        "denom",
-        der = |_, arg, out| {
-            if arg != 3 {
-                **out = Atom::Zero;
-            } else {
-                **out = Atom::num(1);
-            }
-        }
-    ),
-    ubar: symbol!(
-        "ubar",
-        print = |a, opt, _state| {
-            spenso_print_scripted_indexed!(a, opt, "u̅", "overline(u)")
-        },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
-    vbar: symbol!(
-        "vbar",
-        print = |a, opt, _state| {
-            spenso_print_scripted_indexed!(a, opt, "v̅", "overline(v)")
-        },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
+    den: feynkit_graph::symbols::denominator(),
+    ubar: feynkit_graph::symbols::ubar(),
+    vbar: feynkit_graph::symbols::vbar(),
     dot: symbol!("dot"),
-    dim: symbol!("dim"),
-    v: symbol!(
-        "v",
-        print = |a, opt, _state| { spenso_print_scripted_indexed!(a, opt, "v") },
+    dim: feynkit_graph::symbols::dimension(),
+    v: feynkit_graph::symbols::v(),
+    u: feynkit_graph::symbols::u(),
+    emr_mom: kinematics_symbols::momentum(),
+    // The original index-free momentum is provenance metadata, not a tensor child.
+    uv_momentum_provenance: symbol!("gammalooprs::uv::momentum_provenance"; Scalar),
+    os_mom: symbol!(
+        "gammalooprs::uv::on_shell_point",
         tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
     ),
-    u: symbol!(
-        "u",
-        print = |a, opt, _state| { spenso_print_scripted_indexed!(a, opt, "u") },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
-    emr_mom: symbol!(
-        "Q",
-        print = |a, opt, _state| { spenso_print_scripted_indexed!(a, opt, "q") },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
-    uv_momentum_provenance: symbol!("gammalooprs::uv::momentum_provenance"),
     uv_class: symbol!("gammalooprs::uv::class"),
     orientation_delta: symbol!("orientation_delta"),
-    emr_vec: symbol!(
-        "Q3",
-        norm = |f, out| {
-            if let AtomView::Fun(ff) = f
-                && ff.get_nargs() == 2
-            {
-                let mut iter = ff.iter();
-                let eid = iter.next().unwrap();
-                let structure = iter.next().unwrap();
-                let component = if let AtomView::Fun(cind) = structure
-                    && cind.get_symbol() == AIND_SYMBOLS.cind
-                    && cind.get_nargs() == 1
-                {
-                    cind.iter()
-                        .next()
-                        .and_then(|i| i64::try_from(i).ok())
-                        .and_then(|i| usize::try_from(i).ok())
-                } else {
-                    None
-                };
-                if i64::try_from(eid).is_ok_and(|eid| eid >= 0)
-                    && let Some(i @ 0..=3) = component
-                {
-                    if i == 0 {
-                        **out = Atom::Zero;
-                    } else {
-                        let cind = AIND_SYMBOLS.cind.call_args([i as i64]);
-                        **out = get_symbol!("Q")
-                            .unwrap()
-                            .call_args([eid, cind.as_view()])
-                    }
-                }
-            }
-        },
-        print = |a, opt, _state| {
-            spenso_print_scripted_indexed!(a, opt, "q⃗", "arrow(q)")
-        },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
-    ose: symbol!(
-        "OSE"; Scalar;
-        print = |a, opt, _state| {
-            spenso_print_simple_indexed!(a, opt, "Eᵒˢ", r#"E^("os")"#)
-        },
-            der = |_, arg, out| {
-                if arg == 1 {
-                    **out = Atom::num(1);
-                }
-            }
-    ),
+    emr_vec: graph_symbols::spatial_momentum(),
+    ose: feynkit_cff::symbols::on_shell(),
     on_shell_energy: symbol!(
         "OnShellEnergy"; Scalar;
         norm = |view, out| {
@@ -1244,7 +964,7 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
                 // Soft projections can make -(E1 + E2) + E1 + E2 vanish.
                 // Distribute numeric coefficients before determining its
                 // Laurent order; an opaque zero surface would divide by zero.
-                let sum = Atom::add_many(call.iter()).expand_num();
+                let sum = Atom::sum(call.iter()).expand_num();
                 if let AtomView::Add(terms) = sum.as_view() {
                     // Pull explicit Laurent monomials outside the function
                     // before series expansion. Otherwise a function callback
@@ -1293,34 +1013,13 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
                     .expect("a retained CFF surface has at least two summands")
             })
     ),
-    energy: symbol!(
-        "E",
-        print = |a, opt, _state| { spenso_print_simple_indexed!(a, opt, "E") }
-    ),
-    external_mom: symbol!(
-        "P",
-        print = |a, opt, _state| { spenso_print_scripted_indexed!(a, opt, "p") },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
-    loop_mom: symbol!(
-        "K",
-        print = |a, opt, _state| { spenso_print_scripted_indexed!(a, opt, "k") },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
-    epsilon: symbol!(
-        "ϵ",
-        print = |a, opt, _state| { spenso_print_scripted_indexed!(a, opt, "ϵ") },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
+    energy: feynkit_cff::symbols::energy(),
+    external_mom: kinematics_symbols::external_momentum(),
+    loop_mom: kinematics_symbols::loop_momentum(),
+    epsilon: feynkit_graph::symbols::epsilon(),
     pi: Symbol::PI,
     color_wrap: symbol!("color"),
-    epsilonbar: symbol!(
-        "ϵbar",
-        print = |a, opt, _state| {
-            spenso_print_scripted_indexed!(a, opt, "ϵ̅", "overline(epsilon.alt)")
-        },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
+    epsilonbar: feynkit_graph::symbols::epsilonbar(),
     coeff: symbol!("coef"),
     radius_left: symbol!("r_left"),
     radius_star_left: symbol!("r⃰_left"),
@@ -1505,8 +1204,18 @@ impl GammaloopSymbols {
             let AtomView::Fun(vector) = view else {
                 return;
             };
-            if vector.get_symbol() == self.emr_mom && vector.get_nargs() == 1 {
-                let mut component = FunctionBuilder::new(self.emr_mom).add_arg(vector.get(0));
+            let arity = if vector.get_symbol() == self.emr_mom {
+                1
+            } else if vector.get_symbol() == self.os_mom {
+                6
+            } else {
+                return;
+            };
+            if vector.get_nargs() == arity {
+                let mut component = FunctionBuilder::new(vector.get_symbol());
+                for argument in vector.iter() {
+                    component = component.add_arg(argument);
+                }
                 for index in indices {
                     component = component.add_arg(index);
                 }
@@ -1515,32 +1224,80 @@ impl GammaloopSymbols {
         })
     }
 
+    /// A fixed component-owned point. The signed physical mass is kept as one
+    /// scalar argument so enclosing Taylor operations also scale its four-vector.
+    pub(crate) fn on_shell_momentum(
+        &self,
+        owner: EdgeIndex,
+        signed_mass: &Atom,
+        velocity: &[Atom; 4],
+    ) -> Atom {
+        FunctionBuilder::new(self.os_mom)
+            .add_arg(usize::from(owner))
+            .add_arg(signed_mass)
+            .add_args(velocity)
+            .finish()
+    }
+
+    /// Lower indexed on-shell points, retaining bare vector metadata for
+    /// exact denominator reconstruction.
+    pub(crate) fn resolve_os_momenta(&self, atom: &Atom) -> Atom {
+        atom.replace_map(|view, _, output| {
+            if let Some(vector) = self.resolve_os_momentum(view) {
+                **output = vector;
+            }
+        })
+    }
+
+    /// Lower one indexed point while preserving its written vector port.
+    pub(crate) fn resolve_os_momentum(&self, view: AtomView<'_>) -> Option<Atom> {
+        let AtomView::Fun(point) = view else {
+            return None;
+        };
+        if point.get_symbol() != self.os_mom || point.get_nargs() != 7 {
+            return None;
+        }
+        let vector = Atom::sum((0..4).map(|component| {
+            point.get(component + 2).to_owned()
+                * self
+                    .delta_vec
+                    .call_args([self.cind(component), point.get(6).to_owned()])
+        }));
+        Some(point.get(1) * vector.as_view())
+    }
+
     /// Remove only the UV Taylor provenance from EMR tags. This is used at
     /// algebraic boundaries such as Vakint and by exact test oracles; the local
     /// 4D-to-CFF route deliberately retains the tag until energy ownership has
     /// been planned.
     pub(crate) fn erase_uv_momentum_provenance(&self, atom: &Atom) -> Atom {
         atom.replace_map(|view, _, output| {
-            let AtomView::Fun(momentum) = view else {
-                return;
-            };
-            if momentum.get_symbol() != self.emr_mom || momentum.get_nargs() < 1 {
-                return;
+            if let Some(erased) = self.momentum_without_uv_provenance(view) {
+                **output = erased;
             }
-            let AtomView::Fun(provenance) = momentum.get(0) else {
-                return;
-            };
-            if provenance.get_symbol() != self.uv_momentum_provenance || provenance.get_nargs() != 3
-            {
-                return;
-            }
-            let indices = momentum
-                .iter()
-                .skip(1)
-                .map(|index| index.to_owned())
-                .collect::<Vec<_>>();
-            **output = self.indexed_momentum(&provenance.get(2).to_owned(), &indices);
         })
+    }
+
+    /// Restore a tagged momentum's physical routing at its original component.
+    pub(crate) fn momentum_without_uv_provenance(&self, view: AtomView<'_>) -> Option<Atom> {
+        let AtomView::Fun(momentum) = view else {
+            return None;
+        };
+        if momentum.get_symbol() != self.emr_mom || momentum.get_nargs() == 0 {
+            return None;
+        }
+        let AtomView::Fun(provenance) = momentum.get(0) else {
+            return None;
+        };
+        if provenance.get_symbol() != self.uv_momentum_provenance || provenance.get_nargs() != 3 {
+            return None;
+        }
+        let indices = momentum
+            .iter()
+            .skip(1)
+            .map(|index| index.to_owned())
+            .collect::<Vec<_>>();
+        Some(self.indexed_momentum(&provenance.get(2).to_owned(), &indices))
     }
 
     pub(crate) fn localizing_integrand(&self, lmb: &LoopMomentumBasis) -> Atom {
@@ -1637,7 +1394,7 @@ impl GammaloopSymbols {
             if let AtomView::Fun(call) = view
                 && call.get_symbol() == self.esurface
             {
-                **out = Atom::add_many(call.iter());
+                **out = Atom::sum(call.iter());
             }
         })
     }
@@ -1706,10 +1463,128 @@ pub(crate) fn sign_atom(eid: EdgeIndex) -> Atom {
 
 #[cfg(test)]
 mod tests {
-    use insta::assert_snapshot;
-    use spenso::shadowing::symbolica_utils::LogPrint;
+    use std::ops::Deref;
+
+    use spenso::network::{ExecutionResult, Sequential, SmallestDegree};
+    use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
+    use symbolica::printer::{ColorMode, PrintMode, RenderExt};
 
     use super::*;
+    use crate::initialisation::test_initialise;
+    use crate::numerator::symbolica_ext::NumeratorAtomExt;
+    use crate::utils::{FUN_LIB, TENSORLIB};
+
+    /// Execute a closed tensor expression with GammaLoop's tensor library.
+    fn contract(expression: &Atom) -> Atom {
+        let mut network = expression.parse_into_net().unwrap();
+        network
+            .execute::<Sequential, SmallestDegree, _, _, _>(
+                TENSORLIB.read().unwrap().deref(),
+                FUN_LIB.deref(),
+            )
+            .unwrap();
+        match network.result_scalar().unwrap() {
+            ExecutionResult::One => Atom::one(),
+            ExecutionResult::Zero => Atom::Zero,
+            ExecutionResult::Val(value) => value.into_owned(),
+        }
+    }
+
+    #[test]
+    fn spatial_momentum_components_are_the_spatial_edge_momentum_components() {
+        test_initialise().unwrap();
+        let edge = EdgeIndex(4);
+        let other = EdgeIndex(5);
+        assert_eq!(GS.emr_vec(edge, GS.cind(0)), Atom::Zero);
+        for i in 1..=3 {
+            assert_eq!(GS.emr_vec(edge, GS.cind(i)), GS.emr_mom(edge, GS.cind(i)));
+        }
+        // Q3 = (0, q) in the mostly-minus metric: Q3.P = -q.p and Q3.Q3 = -|q|^2,
+        // while the temporal selector sees no Q3 component.
+        let index = Minkowski {}.new_rep(4).to_symbolic([Atom::num(1)]);
+        let spatial_dot = |a: EdgeIndex, b: EdgeIndex| {
+            -Atom::sum((1..=3).map(|i| GS.emr_mom(a, GS.cind(i)) * GS.emr_mom(b, GS.cind(i))))
+        };
+        let cases = [
+            (
+                GS.emr_vec(edge, &index) * GS.emr_mom(other, &index),
+                spatial_dot(edge, other),
+            ),
+            (
+                GS.emr_vec(edge, &index) * GS.emr_vec(edge, &index),
+                spatial_dot(edge, edge),
+            ),
+            (
+                (GS.emr_mom(edge, &index) - GS.emr_vec(edge, &index)) * GS.emr_mom(other, &index),
+                GS.emr_mom(edge, GS.cind(0)) * GS.emr_mom(other, GS.cind(0)),
+            ),
+            (
+                GS.emr_vec(edge, &index) * GS.energy_delta(&index),
+                Atom::Zero,
+            ),
+        ];
+        for (expression, expected) in cases {
+            assert_eq!(
+                (contract(&expression) - &expected).expand(),
+                Atom::Zero,
+                "{expression}"
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_on_shell_point_scales_with_its_physical_mass_in_every_component() {
+        crate::initialisation::test_initialise().unwrap();
+        let mass = symbol!("on_shell_point_scaling::mass"; Scalar);
+        let parameter = symbol!("on_shell_point_scaling::parameter"; Scalar);
+        let mass_atom = Atom::var(mass);
+        let scale = Atom::var(parameter);
+        // A unit timelike velocity with every spatial component nonzero.
+        let velocity = [
+            Atom::num((13, 8)),
+            Atom::num(1),
+            Atom::num((1, 2)),
+            Atom::num((5, 8)),
+        ];
+        for sign in [1, -1] {
+            let point =
+                GS.on_shell_momentum(EdgeIndex(7), &(Atom::num(sign) * &mass_atom), &velocity);
+            let scaled_point = point.replace(mass).with(&scale * &mass_atom);
+            assert_eq!(
+                scaled_point,
+                GS.on_shell_momentum(
+                    EdgeIndex(7),
+                    &(Atom::num(sign) * &scale * &mass_atom),
+                    &velocity
+                ),
+            );
+            assert_eq!(
+                GS.resolve_os_momenta(&point),
+                point,
+                "bare metadata stays available for denominator certificates"
+            );
+            for (component, value) in velocity.iter().enumerate() {
+                let indexed = GS.indexed_momentum(&point, &[GS.cind(component)]);
+                let resolved = GS.resolve_os_momenta(&indexed);
+                let expected = Atom::num(sign) * &mass_atom * value;
+                assert_eq!(resolved, expected);
+                assert_eq!(
+                    GS.resolve_os_momenta(
+                        &GS.indexed_momentum(&scaled_point, &[GS.cind(component)])
+                    ),
+                    &scale * &expected,
+                );
+                assert_eq!(
+                    resolved.replace(mass).with(&scale * &mass_atom),
+                    &scale * expected
+                );
+            }
+            assert_ne!(
+                point,
+                GS.on_shell_momentum(EdgeIndex(8), &(Atom::num(sign) * &mass_atom), &velocity)
+            );
+        }
+    }
 
     #[test]
     fn esurface_preserves_momentum_and_mass_substitutions() {
@@ -2033,16 +1908,235 @@ mod tests {
             + Symbol::IF.call_args([Atom::var(key) - 9, Atom::Zero, Atom::var(x).pow(-2)])
             + Symbol::IF.call_args([condition.clone(), Atom::var(a), Atom::Zero])
             + Symbol::IF.call_args([condition.clone(), Atom::var(b), Atom::var(c)]);
-        let expression = Atom::add_many(
+        let expression = Atom::sum(
             bodies
                 .iter()
                 .map(|body| Symbol::IF.call_args([condition.clone(), Atom::Zero, body.clone()])),
         ) + &unrelated;
-        let expected =
-            Symbol::IF.call_args([condition, Atom::Zero, Atom::add_many(bodies)]) + unrelated;
+        let expected = Symbol::IF.call_args([condition, Atom::Zero, Atom::sum(bodies)]) + unrelated;
         let collected = GS.collect_orientation_if(expression);
         assert_eq!(collected, expected);
         assert_eq!(GS.collect_orientation_if(collected.clone()), collected);
+    }
+
+    fn pairwise_orientation_branches(expression: &Atom) -> Atom {
+        expression
+            .replace(
+                Symbol::IF.call_args([Atom::var(W_.a_), Atom::Zero, Atom::var(W_.b_)])
+                    + Symbol::IF.call_args([Atom::var(W_.a_), Atom::Zero, Atom::var(W_.c_)]),
+            )
+            .repeat()
+            .with(Symbol::IF.call_args([Atom::var(W_.a_), Atom::Zero, Atom::var(W_.b_) + W_.c_]))
+    }
+
+    #[test]
+    fn orientation_collection_matches_pairwise_rule_for_nested_branches() {
+        let (key, nested, a, b, c, x, opaque) = symbol!(
+            "selector_nested_key",
+            "selector_nested_inner",
+            "selector_nested_a",
+            "selector_nested_b",
+            "selector_nested_c",
+            "selector_nested_x",
+            "selector_nested_opaque"
+        );
+        let branch =
+            |condition, body: Atom| Symbol::IF.call_args([Atom::var(condition), Atom::Zero, body]);
+        let inner = branch(nested, Atom::var(a)) + branch(nested, Atom::var(b));
+        let outer =
+            branch(key, branch(nested, Atom::var(a))) + branch(key, branch(nested, Atom::var(b)));
+        let spectators = Atom::var(x) * branch(key, Atom::var(a))
+            + 2 * branch(key, Atom::var(b))
+            + branch(key, Atom::var(c)).pow(2)
+            + Symbol::IF.call_args([Atom::var(key), Atom::var(a), Atom::Zero])
+            + Symbol::IF.call_args([Atom::var(key), Atom::var(b), Atom::var(c)]);
+        for expression in [
+            outer.clone(),
+            function!(opaque, &outer, &inner),
+            outer.pow(3),
+        ] {
+            let collected = GS.collect_orientation_if(&expression);
+            assert_eq!(collected, pairwise_orientation_branches(&expression));
+            assert_eq!(GS.collect_orientation_if(&collected), collected);
+        }
+        let spectator = (Atom::var(x) + c).pow(7);
+        let powered_branch = branch(key, Atom::var(c)).pow(2);
+        for expression in [&spectator * &outer, &inner + &spectators, spectators] {
+            let collected = GS.collect_orientation_if(&expression);
+            let previous = pairwise_orientation_branches(&expression);
+            // Weight absorption intentionally changes the old normal form.
+            // Exhaust every selector truth value, retaining symbolic payloads;
+            // only these small synthetic scalar oracle copies are distributed.
+            for key_value in [0, 1] {
+                for nested_value in [0, 1] {
+                    let select = |atom: &Atom| {
+                        atom.replace(key)
+                            .with(key_value)
+                            .replace(nested)
+                            .with(nested_value)
+                            .expand()
+                    };
+                    assert_eq!(select(&collected), select(&previous));
+                }
+            }
+            for retained in [&spectator, &powered_branch] {
+                if expression.contains(retained) {
+                    assert!(collected.contains(retained));
+                }
+            }
+            assert_eq!(GS.collect_orientation_if(&collected), collected);
+        }
+    }
+
+    #[test]
+    fn orientation_collection_revisits_callback_created_branches() {
+        let (key, nested, a, b, c, d, wrapper) = symbol!(
+            "selector_callback_key",
+            "selector_callback_nested",
+            "selector_callback_a",
+            "selector_callback_b",
+            "selector_callback_c",
+            "selector_callback_d",
+            "selector_callback_wrapper"
+        );
+        let branch =
+            |condition, body: Atom| Symbol::IF.call_args([Atom::var(condition), Atom::Zero, body]);
+        let introduced = function!(
+            wrapper,
+            branch(nested, Atom::var(c)) + branch(nested, Atom::var(d))
+        );
+        let callback = symbol!(
+            "selector_callback_parent",
+            norm = move |node, output| {
+                if let AtomView::Fun(parent) = node
+                    && parent.get_nargs() == 1
+                    && let AtomView::Fun(argument) = parent.get(0)
+                    && argument.get_symbol() == Symbol::IF
+                {
+                    **output = introduced.clone();
+                }
+            }
+        );
+        // The callback leaves the original sum alone, then creates a new sum
+        // below a fresh wrapper when its argument becomes one collected IF.
+        let expression = function!(
+            callback,
+            branch(key, Atom::var(a)) + branch(key, Atom::var(b))
+        );
+        let expected = function!(wrapper, branch(nested, Atom::var(c) + d));
+        let collected = GS.collect_orientation_if(&expression);
+        assert_eq!(collected, expected);
+        assert_eq!(collected, pairwise_orientation_branches(&expression));
+        assert_eq!(GS.collect_orientation_if(&collected), collected);
+    }
+
+    #[test]
+    fn orientation_collection_preserves_repeated_and_cancelling_payloads() {
+        let (key, a, b, x) = symbol!(
+            "selector_cancel_key",
+            "selector_cancel_a",
+            "selector_cancel_b",
+            "selector_cancel_x"
+        );
+        let branch = |body: Atom| Symbol::IF.call_args([Atom::var(key), Atom::Zero, body]);
+        let first = (Atom::var(a) + b).pow(5);
+        let second = Atom::var(x).pow(-1);
+        for expression in [
+            branch(first.clone()) + branch(-&first),
+            branch(first.clone()) + branch(second.clone()) + branch(&first + &second),
+            2 * branch(first.clone()) + branch(second.clone()) + branch(-second),
+        ] {
+            let collected = GS.collect_orientation_if(&expression);
+            let previous = pairwise_orientation_branches(&expression);
+            // Pairwise normalization may turn two equal calls into 2*IF and
+            // stop matching them. Bulk collection can keep that 2 inside the
+            // selected body instead. Expand only these small synthetic scalar
+            // branches for an exact oracle, never a graph numerator.
+            let pattern = Symbol::IF
+                .call_args([Atom::var(key), Atom::var(W_.a_), Atom::var(W_.b_)])
+                .to_pattern();
+            for selected in [W_.a_, W_.b_] {
+                assert_eq!(
+                    collected
+                        .replace(&pattern)
+                        .with(Atom::var(selected))
+                        .expand(),
+                    previous
+                        .replace(&pattern)
+                        .with(Atom::var(selected))
+                        .expand(),
+                );
+            }
+            assert_eq!(GS.collect_orientation_if(&collected), collected);
+        }
+    }
+
+    #[test]
+    fn orientation_collection_bulk_groups_many_branches_without_expansion() {
+        let (key, body, a, b, spectator) = symbol!(
+            "selector_bulk_key",
+            "selector_bulk_body",
+            "selector_bulk_a",
+            "selector_bulk_b",
+            "selector_bulk_spectator"
+        );
+        let factor = (Atom::var(a) + b).pow(7);
+        let branches = (0..3004)
+            .map(|index| {
+                let condition = function!(key, index % 4);
+                let payload = function!(body, index) * &factor;
+                Symbol::IF.call_args([condition, Atom::Zero, payload])
+            })
+            .collect::<Vec<_>>();
+        let unrelated = function!(spectator, &factor).pow(-1);
+        let expected = Atom::sum((0..4).map(|group| {
+            Symbol::IF.call_args([
+                function!(key, group),
+                Atom::Zero,
+                Atom::sum(
+                    (group..3004)
+                        .step_by(4)
+                        .map(|index| function!(body, index) * &factor),
+                ),
+            ])
+        })) + &unrelated;
+        for expression in [
+            Atom::sum(branches.iter()) + &unrelated,
+            Atom::sum(branches.iter().rev()) + &unrelated,
+        ] {
+            let collected = GS.collect_orientation_if(expression);
+            assert_eq!(collected, expected);
+            assert_eq!(GS.collect_orientation_if(&collected), collected);
+        }
+    }
+
+    #[test]
+    fn uv_provenance_is_scalar_metadata_with_exact_momentum_roundtrip() {
+        use idenso::tensor::SymbolicTensor;
+        use spenso::structure::representation::{Minkowski, RepName};
+
+        crate::initialisation::test_initialise().unwrap();
+        let momentum = GS.emr_mom.call(2) - GS.emr_mom.call(3);
+        let provenance =
+            GS.uv_momentum_provenance_tag(7, UvMomentumProvenanceRole::TaylorFixed, &momentum);
+        assert_eq!(
+            GS.uv_momentum_provenance_data(provenance.as_view()),
+            Some((
+                EdgeIndex(7),
+                UvMomentumProvenanceRole::TaylorFixed,
+                momentum.clone()
+            ))
+        );
+        let mink = Minkowski {}.new_rep(GS.dim);
+        for slot in [mink.to_symbolic([]), mink.to_symbolic([Atom::num(1)])] {
+            let tagged = function!(GS.emr_mom, &provenance, &slot);
+            let typed = SymbolicTensor::infer(tagged.clone()).unwrap();
+            assert_eq!(typed.expression(), &tagged);
+            assert_eq!(
+                GS.erase_uv_momentum_provenance(typed.expression()),
+                GS.indexed_momentum(&momentum, &[slot])
+            );
+        }
     }
 
     #[test]
@@ -2203,7 +2297,19 @@ mod tests {
     fn test_print() {
         let p = GS.emr_mom(EdgeIndex(1), Atom::Zero);
 
-        assert_snapshot!(p.log_print(None),@"[35mq₁[0m(0)")
+        let printed = |color_mode| {
+            p.render()
+                .with(
+                    &SpensoPrintSettings::compact()
+                        .nice_symbolica()
+                        .color_mode(color_mode)
+                        .color_builtin_symbols(true)
+                        .bracket_level_colors(None),
+                )
+                .to_string()
+        };
+        assert_eq!(printed(ColorMode::Always), "\u{1b}[0;38;5;5mq₁\u{1b}[0m(0)");
+        assert_eq!(printed(ColorMode::Never), "q₁(0)");
     }
 
     #[test]
@@ -2211,34 +2317,32 @@ mod tests {
         let expressions = [
             (
                 GS.ubar.call_args([Atom::num(1), Atom::num(11)]),
-                "overline(u)_1^(11)",
+                "overline(u)_(1)^(11)",
             ),
             (
                 GS.vbar.call_args([Atom::num(2), Atom::num(12)]),
-                "overline(v)_2^(12)",
+                "overline(v)_(2)^(12)",
             ),
-            (
-                GS.ose.call_args([Atom::num(3), Atom::num(13)]),
-                r#"E^("os")_3(13)"#,
-            ),
+            (GS.ose.call_args([Atom::num(3)]), r#"E^("os")_(3)"#),
             (
                 GS.emr_vec(EdgeIndex(4), Minkowski {}.new_rep(4).to_symbolic([])),
-                "arrow(q)_4",
+                "arrow(q)_(4)",
             ),
             (
                 GS.epsilonbar.call_args([Atom::num(5), Atom::num(15)]),
-                "overline(epsilon.alt)_5^(15)",
+                "overline(epsilon.alt)_(5)^(15)",
             ),
             (
                 GS.emr_mom.call_args([Atom::num(6), Atom::num(16)]),
-                "q_6^(16)",
+                "q_(6)^(16)",
             ),
         ];
 
         for (expression, expected) in expressions {
             assert_eq!(
                 expression
-                    .printer(SpensoPrintSettings::typst_options())
+                    .render()
+                    .with(&SpensoPrintSettings::typst_options())
                     .to_string(),
                 expected
             );
@@ -2248,49 +2352,182 @@ mod tests {
     #[test]
     fn typst_syntax_requires_real_typst_mode() {
         let mut symbolica = SpensoPrintSettings::typst().nice_symbolica();
-        symbolica.color_builtin_symbols = false;
+        symbolica.style.color_builtin_symbols = false;
 
         assert_eq!(
             GS.ubar
                 .call_args([Atom::num(1), Atom::num(11)])
-                .printer(symbolica.clone())
+                .render()
+                .with(&symbolica)
                 .to_string(),
             "u̅₁^(11)"
         );
         assert_eq!(
-            Atom::var(GS.m_uv_vacuum).printer(symbolica).to_string(),
+            Atom::var(GS.m_uv_vacuum)
+                .render()
+                .with(&symbolica)
+                .to_string(),
             "mUV"
         );
 
         assert_eq!(
             Atom::var(GS.m_uv_expansion)
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             r#"m_"UVexp""#
         );
         assert_eq!(
             Atom::var(GS.m_uv_vacuum)
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             r#"m_"UV""#
         );
         assert_eq!(
             Atom::var(GS.m_ir_expansion)
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             r#"m_"IRexp""#
         );
         assert_eq!(
             Atom::var(GS.m_ir_vacuum)
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             r#"m_"IR""#
         );
         assert_eq!(
             Atom::var(GS.mu_r_sq)
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             "mu_r^2"
         );
+    }
+
+    #[test]
+    fn typst_scalars_compose_and_stay_native_in_files() {
+        let typst = SpensoPrintSettings::typst_options();
+        let x = Atom::var(symbol!("x"));
+        let mu = Atom::var(GS.mu_r_sq);
+
+        // The scripted source binds like a power.
+        assert_eq!(mu.pow(2).render().with(&typst).to_string(), "(mu_r^2)^2");
+        assert_eq!((&mu * &x).render().with(&typst).to_string(), "mu_r^2 x");
+        assert_eq!(
+            (Atom::var(GS.expr) * &x).render().with(&typst).to_string(),
+            "#expr x"
+        );
+        let mut code = typst.clone();
+        code.set_typst_mode(TypstMode::Code);
+        assert_eq!(Atom::var(GS.expr).render().with(&code).to_string(), "expr");
+        // Typst source never enters files or default strings.
+        for symbol in [GS.mu_r_sq, GS.m_uv_vacuum, GS.m_uv_expansion] {
+            let file = Atom::var(symbol).render().file().to_string();
+            assert!(file.ends_with(symbol.get_stripped_name()), "{file}");
+            assert_eq!(Atom::var(symbol).to_string(), symbol.get_stripped_name());
+        }
+    }
+
+    /// `text` without ANSI SGR escapes.
+    fn strip_ansi(text: &str) -> String {
+        let mut stripped = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find("\u{1b}[") {
+            stripped.push_str(&rest[..start]);
+            let escape = &rest[start..];
+            let end = escape.find('m').expect("an SGR escape ends with m");
+            rest = &escape[end + 1..];
+        }
+        stripped.push_str(rest);
+        stripped
+    }
+
+    /// Spenso presentation in `mode`, without colors.
+    fn presentation(mode: PrintMode) -> RenderOptions {
+        RenderOptions::new()
+            .mode(mode)
+            .custom_print_mode(SpensoPrintSettings::compact().print_mode())
+            .color_mode(ColorMode::Never)
+    }
+
+    #[test]
+    fn uv_subgraph_marker_binds_like_a_power() {
+        let marker = function!(GS.uv_subgraph, Atom::var(symbol!("S_47")), Atom::num(0));
+        let a = Atom::var(symbol!("a"));
+        let squared = marker.pow(2);
+        let scaled = &a * &marker;
+        let printed = |atom: &Atom, mode| atom.render().with(&presentation(mode)).to_string();
+
+        // A power fences the operator, while a product juxtaposes the marker.
+        for (mode, expected_squared, expected_scaled) in [
+            (PrintMode::Symbolica, "(S_47⊛0)^2", "a*S_47⊛0"),
+            (
+                PrintMode::Latex,
+                r"(S_{47}\circledast 0)^{2}",
+                r"a S_{47}\circledast 0",
+            ),
+            (PrintMode::Typst, "(S_47⊛0)^2", "a S_47⊛0"),
+        ] {
+            assert_eq!(printed(&squared, mode), expected_squared, "{mode:?}");
+            assert_eq!(printed(&scaled, mode), expected_scaled, "{mode:?}");
+        }
+
+        let marker_mathml = "<msub><mi>S</mi><mi>47</mi></msub><mo>⊛</mo><mrow><mn>0</mn></mrow>";
+        let squared = printed(&squared, PrintMode::MathML);
+        assert!(squared.starts_with("<msup>"), "{squared}");
+        let fence = squared.find("<mo>(</mo>").expect(&squared);
+        let operand = squared.find(marker_mathml).expect(&squared);
+        let close = squared.find("<mo>)</mo>").expect(&squared);
+        assert!(fence < operand && operand < close, "{squared}");
+        let scaled = printed(&scaled, PrintMode::MathML);
+        assert!(scaled.contains(marker_mathml), "{scaled}");
+        assert!(!scaled.contains("<mo>(</mo>"), "{scaled}");
+    }
+
+    #[test]
+    fn colored_counterterms_group_like_uncolored_ones() {
+        let [a, b, c, p, q] = ["a", "b", "c", "p", "q"].map(|name| Atom::var(symbol!(name)));
+        // A static infix display, whose binding the atom kind does not reveal.
+        let dot = symbol!(
+            "gammalooprs_ct_test::dot",
+            print = PrintFragment::infix("·")
+        );
+        let counterterm = |argument: Atom| function!(GS.ct_marker, argument);
+        let printed = |atom: &Atom, color_mode| {
+            atom.render()
+                .with(
+                    &presentation(PrintMode::Symbolica)
+                        .color_mode(color_mode)
+                        .color_builtin_symbols(true),
+                )
+                .to_string()
+        };
+        for (expression, expected) in [
+            (counterterm(&a + &b) * &c, "c*(a+b)"),
+            (counterterm(counterterm(&a + &b)) * &c, "c*(a+b)"),
+            (counterterm(function!(dot, &p, &q)).pow(2), "(p·q)^2"),
+            (
+                counterterm(counterterm(function!(dot, &p, &q))).pow(2),
+                "(p·q)^2",
+            ),
+            (counterterm(p.clone()).pow(2), "p^2"),
+            (
+                counterterm(function!(GS.uv_subgraph, Atom::var(symbol!("S_47")), 0)).pow(2),
+                "(S_47⊛0)^2",
+            ),
+        ] {
+            let colored = printed(&expression, ColorMode::Always);
+            let uncolored = printed(&expression, ColorMode::Never);
+            assert_eq!(uncolored, expected);
+            assert_eq!(strip_ansi(&colored), uncolored, "{colored:?}");
+        }
+        // The color starts before the parentheses, which keep their own bracket color.
+        let colored = printed(&(counterterm(&a + &b) * &c), ColorMode::Always);
+        let head = "\u{1b}[0;38;5;5m";
+        assert!(colored.starts_with(&format!("c*{head}")), "{colored:?}");
+        assert!(colored.contains(&format!("{head}a+b")), "{colored:?}");
     }
 }

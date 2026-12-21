@@ -1,10 +1,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = [
+#     "symbolica==3.0.1",
 #     "anywidget==0.9.18",
-#     "linnet-py==0.1.0",
-#     "marimo==0.24.0",
-#     "typst==0.15.0",
+#     "marimo==0.25.1",
 # ]
 # ///
 
@@ -19,14 +18,15 @@ app = marimo.App(width="medium")
 @app.cell(hide_code=True)
 def _():
     import asyncio
+    import importlib
+    import importlib.util
     import sys
+    from uuid import uuid4
 
-    import anywidget
-    import linnet_py as lp
     import marimo as mo
-    import traitlets
+    from symbolica.community import graph as lp
 
-    return anywidget, asyncio, lp, mo, sys, traitlets
+    return asyncio, importlib, lp, mo, sys, uuid4
 
 
 @app.cell(hide_code=True)
@@ -39,7 +39,7 @@ def _(mo):
     updates their coordinates. **Pause** stops the solver between batches.
 
     This is a geometry preview: blue circles are nodes; small amber points are
-    the solver's edge positions. Typst typography and final label placement are
+    the solver's edge positions. Browser typography and final label placement are
     left to the finished drawing.
     """)
     return
@@ -96,13 +96,13 @@ def _(mo):
         20,
         600,
         step=20,
-        value=200,
+        value=100,
         show_value=True,
         debounce=True,
         label="Steps per epoch",
     )
     epochs = mo.ui.slider(
-        1, 24, value=8, show_value=True, debounce=True, label="Epochs"
+        1, 60, value=30, show_value=True, debounce=True, label="Epochs"
     )
     every = mo.ui.slider(
         1, 24, value=4, show_value=True, debounce=True, label="Steps per frame"
@@ -201,14 +201,8 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(anywidget, traitlets):
-    class LayoutView(anywidget.AnyWidget):
-        """Retain graph topology in the browser and synchronize position frames."""
-
-        topology = traitlets.Dict().tag(sync=True)
-        frame = traitlets.Dict().tag(sync=True)
-        paused = traitlets.Bool(False).tag(sync=True)
-        _esm = r"""
+def _(importlib, uuid4):
+    _ESM = r"""
         export default {
           render({model, el}) {
             const ns = "http://www.w3.org/2000/svg";
@@ -219,12 +213,12 @@ def _(anywidget, traitlets):
             };
             el.innerHTML = '<div data-linnet-render-ready="stream"></div>';
             const root = el.firstElementChild;
-            root.style.cssText = "border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;background:#f8fafc;color:#0f172a";
+            root.style.cssText = "border:1px solid var(--border, #cbd5e1);border-radius:12px;overflow:hidden;background:var(--background, #f8fafc);color:var(--foreground, #0f172a)";
             const bar = document.createElement("div");
-            bar.style.cssText = "display:flex;gap:16px;align-items:center;padding:12px 16px;border-bottom:1px solid #e2e8f0;font:13px system-ui";
+            bar.style.cssText = "display:flex;gap:16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border, #e2e8f0);font:13px system-ui";
             const pause = document.createElement("button");
             pause.textContent = "Pause";
-            pause.style.cssText = "padding:5px 14px;border:1px solid #94a3b8;border-radius:6px;background:white;color:#0f172a;cursor:pointer";
+            pause.style.cssText = "padding:5px 14px;border:1px solid var(--border, #94a3b8);border-radius:6px;background:var(--card, #ffffff);color:var(--foreground, #0f172a);cursor:pointer";
             const status = document.createElement("span");
             status.setAttribute("role", "status");
             bar.append(pause, status);
@@ -235,7 +229,7 @@ def _(anywidget, traitlets):
             root.append(bar, svg);
             const topology = model.get("topology");
             const paths = topology.endpoints.map(() => {
-              const path = make("path", {fill:"none", stroke:"#64748b", "stroke-width":1.6});
+              const path = make("path", {fill:"none", stroke:"var(--muted-foreground, #64748b)", "stroke-width":1.6});
               graph.append(path);
               return path;
             });
@@ -246,8 +240,8 @@ def _(anywidget, traitlets):
             });
             const nodes = topology.node_names.map((name) => {
               const group = make("g");
-              const circle = make("circle", {r:8, fill:"#2563eb", stroke:"white", "stroke-width":2});
-              const label = make("text", {y:25, "text-anchor":"middle", fill:"#0f172a", "font-size":13, "font-family":"system-ui"});
+              const circle = make("circle", {r:8, fill:"#2563eb", stroke:"var(--background, #ffffff)", "stroke-width":2});
+              const label = make("text", {y:25, "text-anchor":"middle", fill:"var(--foreground, #0f172a)", "font-size":13, "font-family":"system-ui"});
               label.textContent = name;
               group.append(circle, label);
               graph.append(group);
@@ -310,6 +304,103 @@ def _(anywidget, traitlets):
           }
         };
         """
+
+    if (
+        importlib.util.find_spec("anywidget") is not None
+        and importlib.util.find_spec("traitlets") is not None
+    ):
+        _anywidget = importlib.import_module("anywidget")
+        _traitlets = importlib.import_module("traitlets")
+
+        class LayoutView(_anywidget.AnyWidget):
+            """Retain graph topology in the browser and synchronize position frames."""
+
+            topology = _traitlets.Dict().tag(sync=True)
+            frame = _traitlets.Dict().tag(sync=True)
+            paused = _traitlets.Bool(False).tag(sync=True)
+            _esm = _ESM
+    else:
+        from marimo._plugins.ui._impl.anywidget.init import (
+            WIDGET_COMM_MANAGER,
+            CommLifecycleItem,
+        )
+        from marimo._plugins.ui._impl.comm import MarimoComm
+        from marimo._runtime.context import ContextNotInitializedError, get_context
+
+        class LayoutView:
+            """Retain graph topology over MarimoComm without requiring anywidget."""
+
+            _esm = _ESM
+
+            def __init__(self, *, topology, frame=None, paused=False):
+                self._state = {
+                    "topology": dict(topology),
+                    "frame": dict(frame or {}),
+                    "paused": bool(paused),
+                }
+                self._model_id = uuid4().hex
+                init_state = {
+                    **self._state,
+                    "_esm": self._esm,
+                    "_model_module": "anywidget",
+                }
+                self.comm = MarimoComm(
+                    comm_id=self._model_id,
+                    comm_manager=WIDGET_COMM_MANAGER,
+                    target_name="jupyter.widget",
+                    data={"state": init_state, "buffer_paths": [], "method": "open"},
+                    buffers=[],
+                )
+                self.comm.on_msg(self._handle_comm_msg)
+                try:
+                    get_context().cell_lifecycle_registry.add(
+                        CommLifecycleItem(self.comm)
+                    )
+                except ContextNotInitializedError:
+                    pass
+
+            @property
+            def topology(self):
+                return self._state["topology"]
+
+            @property
+            def frame(self):
+                return self._state["frame"]
+
+            @frame.setter
+            def frame(self, value):
+                self._set_trait("frame", value)
+
+            @property
+            def paused(self):
+                return self._state["paused"]
+
+            @paused.setter
+            def paused(self, value):
+                self._set_trait("paused", bool(value))
+
+            def _set_trait(self, name, value):
+                self._state[name] = value
+                self.comm.send(
+                    data={
+                        "method": "update",
+                        "state": {name: value},
+                        "buffer_paths": [],
+                    },
+                    buffers=[],
+                )
+
+            def get_state(self):
+                return dict(self._state)
+
+            def set_state(self, state):
+                if isinstance(state, dict):
+                    self._state.update(state)
+
+            def _handle_comm_msg(self, msg):
+                data = (msg.get("content") or {}).get("data") or {}
+                if data.get("method") == "update":
+                    self.set_state(data.get("state"))
 
     return (LayoutView,)
 

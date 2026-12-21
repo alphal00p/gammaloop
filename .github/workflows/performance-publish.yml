@@ -40,6 +40,20 @@ jobs:
           SOURCE_ATTEMPT: ${{ inputs.attempt || github.event.workflow_run.run_attempt }}
         run: |
           set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ && "$SOURCE_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          # Only the PR and queue readiness runs can opt into identical skips.
+          source=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/attempts/$SOURCE_ATTEMPT")
+          if jq -e '.path == ".github/workflows/nixci-readiness.yml"
+              and (.event == "pull_request" or .event == "merge_group")' <<< "$source" >/dev/null; then
+            marker=$(gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" |
+              jq -r --arg name "gammabench-identical-$SOURCE_RUN-$SOURCE_ATTEMPT" \
+                '.[].artifacts[] | select(.name == $name and .expired == false) | .id')
+            if [[ -n "$marker" ]]; then
+              echo 'The two revisions used the same CLI store path and benchmark inputs. No measurement to publish.'
+              exit 0
+            fi
+          fi
           test -n "$GAMMABENCH_PUBLISH_TOKEN"
           PYTHONPATH="$PWD/gammabench/src" python3 gammabench/scripts/publish-ci.py \
             --run-id "$SOURCE_RUN" --attempt "$SOURCE_ATTEMPT"

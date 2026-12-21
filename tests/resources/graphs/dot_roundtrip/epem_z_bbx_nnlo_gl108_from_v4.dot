@@ -1,0 +1,27 @@
+digraph GL108 {
+    final_state = "b,b~|g,b,b~|g,g,b,b~";
+    group_id = "0";
+    is_group_master = "true";
+    overall_factor = "(feynkit_generator_factor::{}::AutG(1))^(-1)*feynkit_generator_factor::{}::AntiFermionSpinSumSign(-1)*feynkit_generator_factor::{}::ExternalFermionOrderingSign(-1)*feynkit_generator_factor::{}::InternalFermionLoopSign(-1)";
+
+	v4 [id=0];
+	v5 [id=1];
+	v6 [id=2];
+	v7 [id=3];
+	v8 [id=4];
+	v9 [id=5];
+	v10 [id=6];
+	v11 [id=7];
+	v9:22	-> v10:0	 [id=0 dir=back  is_cut="0" name="e0" particle="e+"];
+	v9:23	-> v10:1	 [id=1  is_cut="1" name="e1" particle="e-"];
+	v5:2	-> v4:3	 [id=2  particle="b"];
+	v4:4	-> v7:5	 [id=3  particle="b"];
+	v4:6	-> v10:7	 [id=4 dir=none  particle="Z"];
+	v8:8	-> v5:9	 [id=5  particle="b"];
+	v5:10	-> v9:11	 [id=6 dir=none  particle="Z"];
+	v7:12	-> v6:13	 [id=7  particle="b"];
+	v6:14	-> v8:15	 [id=8  particle="b"];
+	v6:16	-> v11:17	 [id=9 dir=none  particle="g"];
+	v7:18	-> v11:19	 [id=10 dir=none  particle="g"];
+	v8:20	-> v11:21	 [id=11 dir=none  particle="g"];
+}

@@ -1,11 +1,11 @@
-use std::{
-    env,
-    ffi::OsString,
-    path::Path,
-    process::{Command, Output},
-};
+use std::collections::BTreeSet;
+use std::env;
+use std::ffi::OsString;
+use std::path::Path;
+use std::process::{Command, Output};
 
-use color_eyre::{Result, eyre::eyre};
+use color_eyre::Result;
+use color_eyre::eyre::eyre;
 use gammaloop_integration_tests::{new_test_artifact_dir, workspace_root};
 use serde_json::Value as JsonValue;
 
@@ -176,7 +176,7 @@ fn base_setup_commands() -> Vec<String> {
         r#"set default-runtime kv kinematics.externals='{"type":"constant","data":{"momenta":[[32.0,0.0,0.0,32.0],[32.0,0.0,0.0,-32.0]],"helicities":[1,1]}}'"#
             .to_string(),
         "set default-runtime kv subtraction.disable_threshold_subtraction=true".to_string(),
-        "generate xs e+ e- > d d~ g | e- a d g QED^2==4 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_sign --clear-existing-processes --only-diagrams".to_string(),
+        "generate xs e+ e- > d d~ g | e- a d g QED^2==4 [{{2}} QCD=0] --numerator-grouping group_identical_graphs_up_to_sign --clear-existing-processes --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0".to_string(),
         "generate".to_string(),
     ]
 }
@@ -437,29 +437,45 @@ payload = {{
         ),
     )?;
 
-    assert_eq!(
-        payload["group_sizes"].as_array().unwrap(),
-        &vec![JsonValue::from(1_u64), JsonValue::from(2_u64)]
-    );
+    let mut group_sizes = payload["group_sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|size| size.as_u64().unwrap())
+        .collect::<Vec<_>>();
+    group_sizes.sort_unstable();
+    assert_eq!(group_sizes, vec![1, 2]);
     assert_eq!(payload["generated_event_count"].as_u64(), Some(3));
     assert_eq!(payload["accepted_event_count"].as_u64(), Some(3));
 
     let groups = payload["groups"].as_array().unwrap();
-    assert_eq!(groups[0][0]["graph_id"].as_u64(), Some(0));
-    assert_eq!(groups[0][0]["cut_id"].as_u64(), Some(0));
-    assert_eq!(
-        groups[0][0]["incoming_pdgs"]
-            .as_array()
-            .unwrap()
+    let mut graph_ids = BTreeSet::new();
+    for group in groups {
+        let events = group.as_array().unwrap();
+        let graph_id = events[0]["graph_id"].as_u64().unwrap();
+        graph_ids.insert(graph_id);
+        let cut_ids = events
             .iter()
-            .filter_map(|value| value.as_i64())
-            .collect::<Vec<_>>(),
-        vec![-11, 11]
-    );
-    assert_eq!(groups[1][0]["graph_id"].as_u64(), Some(1));
-    assert_eq!(groups[1][0]["cut_id"].as_u64(), Some(0));
-    assert_eq!(groups[1][1]["graph_id"].as_u64(), Some(1));
-    assert_eq!(groups[1][1]["cut_id"].as_u64(), Some(1));
+            .map(|event| {
+                assert_eq!(event["graph_id"].as_u64(), Some(graph_id));
+                assert_eq!(
+                    event["incoming_pdgs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|value| value.as_i64())
+                        .collect::<Vec<_>>(),
+                    vec![-11, 11]
+                );
+                event["cut_id"].as_u64().unwrap()
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            cut_ids,
+            BTreeSet::from_iter((0..events.len()).map(|cut_id| cut_id as u64))
+        );
+    }
+    assert_eq!(graph_ids, BTreeSet::from([0, 1]));
     let formatted = payload["formatted"].as_str().unwrap();
     assert!(formatted.contains("Kinematics"));
     assert!(formatted.contains("PDG"));
@@ -701,6 +717,51 @@ except Exception as exc:
 points = np.array([{}, {}], dtype=float)
 raw_batch = api.evaluate_samples(points)
 batch = summarize_batch_result(raw_batch)
+definition = api.observable_bundle_definition()
+receiver = api.observable_bundle()
+sparse = api.evaluate_samples(points, return_observables=True)
+assert sparse.observable_delta.sample_count == 2
+assert all(not sample.event_groups for sample in sparse.samples)
+receiver.merge_delta(gammaloop.ObservableBatchDelta.from_json(sparse.observable_delta.to_json()))
+assert all(hist.sample_count == 2 for hist in receiver.snapshot().values())
+delta = api.evaluate_observables(points)
+assert isinstance(delta, gammaloop.ObservableBatchDelta)
+assert not hasattr(delta, "samples")
+assert json.loads(delta.to_json()) == json.loads(sparse.observable_delta.to_json())
+delta_receiver = api.observable_bundle()
+delta_receiver.merge_delta(delta)
+assert delta_receiver.snapshot_json() == receiver.snapshot_json()
+assert api.evaluate_observables(points[:1]).sample_count == 1
+assert api.evaluate_observables(points[:0]).sample_count == 0
+assert isinstance(delta.to_bytes(), bytes)
+assert gammaloop.ObservableBatchDelta.from_bytes(delta.to_bytes()).to_json() == delta.to_json()
+histogram = receiver.snapshot()["leading_jet_pt_hist"]
+options = histogram.rebinning_descriptor()
+assert options.uniform_factors() == [1, len(histogram.bins)]
+assert options.allows([0, options.bin_count])
+assert not options.allows([0, 3, options.bin_count])
+assert options.rejection_reason([0, 3, options.bin_count])
+coarse = histogram.rebin_at([0, options.bin_count])
+assert len(coarse.bins) == 1 and coarse.sample_count == 2
+assert coarse.covariance(0, 0) >= 0
+worker = api.observable_accumulator()
+part = worker.prepare_sample(raw_batch.samples[0], 1.0)
+empty = worker.prepare_sample(raw_batch.samples[0], 0.0)
+complete = worker.combine_same_draw([gammaloop.ObservableSample.from_bytes(part.to_bytes()), empty])
+assert complete.to_json() == part.to_json()
+worker.accumulate_contribution(complete)
+assert worker.take_delta().sample_count == 1
+independent_receiver = gammaloop.ObservableBundle.from_definition_json(json.dumps(definition))
+single_sparse = api.evaluate_sample(points[0].tolist(), return_observables=True)
+assert single_sparse.observable_delta.sample_count == 1
+independent_receiver.merge_delta(single_sparse.observable_delta)
+assert all(hist.sample_count == 1 for hist in independent_receiver.snapshot().values())
+try:
+    api.observable_accumulator().add_sample(sparse.samples[0], 1.0)
+except Exception:
+    pass
+else:
+    raise AssertionError("elided event buffers were silently accumulated as zero")
 left = api.observable_accumulator()
 right = api.observable_accumulator()
 for sample in raw_batch.samples:
@@ -784,7 +845,7 @@ payload = {{
 #[test]
 fn python_residue_map_preserves_native_affine_maps_and_saved_selection() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-    let graph = workspace_root().join("tests/resources/graphs/scalar_box.dot");
+    let graph = workspace_root().join("tests/resources/graphs/scalar_box_scalar_compact.dot");
     let commands = vec![
         "import model scalars-default.json".to_string(),
         "set global kv global.display_directive=warn global.generation.three_dimensional_representations='[\"ltd\",\"cff\"]' global.generation.uv.local_uv_cts_from_expanded_4d_integrands=true global.generation.uv.subtract_uv=false global.generation.uv.generate_integrated=false global.generation.threshold_subtraction.enable_thresholds=false global.generation.evaluator.compile=false global.generation.evaluator.iterative_orientation_optimization=false global.generation.tropical_subgraph_table.disable_tropical_generation=true".to_string(),
@@ -1001,7 +1062,7 @@ fn python_residue_map_keeps_raised_cross_section_denominator_structure() -> Resu
         r#"set default-runtime kv kinematics.externals='{"type":"constant","data":{"momenta":[[4.0,0.0,0.0,0.0]],"helicities":[0]}}' subtraction.disable_threshold_subtraction=true"#.to_string(),
         format!(
             "import graphs '{}' -p residue_dotted -i scalar",
-            root.join("tests/resources/graphs/dotted_bubble.dot").display()
+            root.join("tests/resources/graphs/dotted_bubble_scalar_compact.dot").display()
         ),
         "generate existing -p residue_dotted -i scalar".to_string(),
     ];
@@ -1076,7 +1137,7 @@ payload = {"native_counts": counts, "max_denominator_poles": max_poles,
 #[test]
 fn python_residue_map_preserves_thermal_weights_and_rejects_ltd() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-    let graph = workspace_root().join("tests/resources/graphs/scalar_box.dot");
+    let graph = workspace_root().join("tests/resources/graphs/scalar_box_scalar_compact.dot");
     let commands = vec![
         "import model scalars-default.json".to_string(),
         "set global kv global.display_directive=warn global.generation.uv.subtract_uv=false global.generation.uv.generate_integrated=false global.generation.threshold_subtraction.enable_thresholds=false global.generation.evaluator.compile=false global.generation.evaluator.iterative_orientation_optimization=false global.generation.tropical_subgraph_table.disable_tropical_generation=true".to_string(),
@@ -1150,6 +1211,60 @@ payload = {"modes": modes}
     assert_eq!(
         payload["modes"],
         serde_json::json!(["thermodynamic_equilibrium", "zero_temperature_equilibrium"])
+    );
+    Ok(())
+}
+
+#[test]
+fn python_graph_imports_accept_compact_canonical_and_runtime_dot() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    let root = workspace_root();
+    let model = root.join("assets/models/json/scalars/scalars_2p_3p.json");
+    let graphs = root.join("tests/resources/graphs");
+    let commands = vec![format!("import model '{}'", model.display())];
+    let payload = run_python_case(
+        "python_graph_import_formats",
+        &commands,
+        &format!(
+            r#"
+import pathlib
+import shutil
+import tempfile
+
+cases = [
+    ("compact", r"{compact}"),
+    ("canonical", r"{canonical}"),
+    ("runtime", r"{runtime}"),
+]
+lmb_graph_counts = dict()
+for label, path in cases:
+    with open(path) as source:
+        text = source.read()
+    api.import_graphs(path, process_name=label + "_path", integrand_name="scalar")
+    api.import_graphs(
+        text, process_name=label + "_string", integrand_name="scalar", format="string"
+    )
+    from_path = api.get_lmbs(path)
+    from_string = api.get_lmbs(text, format="string")
+    assert from_path == from_string, label
+    assert from_path and all(from_path), label
+    with tempfile.TemporaryDirectory() as directory:
+        shutil.copyfile(path, pathlib.Path(directory) / (label + ".dot"))
+        api.import_graphs(
+            directory, process_name=label + "_directory", integrand_name="scalar"
+        )
+        assert api.get_lmbs(directory) == from_path, label
+    lmb_graph_counts[label] = len(from_path)
+payload = dict(lmb_graph_counts=lmb_graph_counts)
+"#,
+            compact = graphs.join("scalar_box_scalar_compact.dot").display(),
+            canonical = graphs.join("bubble_dot_1t1b.dot").display(),
+            runtime = graphs.join("decagon_ltd.dot").display(),
+        ),
+    )?;
+    assert_eq!(
+        payload["lmb_graph_counts"],
+        serde_json::json!({"compact": 1, "canonical": 1, "runtime": 1})
     );
     Ok(())
 }

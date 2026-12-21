@@ -1,11 +1,12 @@
 use crate::{network::tags::SPENSO_TAG, structure::concrete_index::ConcreteIndex};
-use ahash::HashMap;
 use derive_more::Display;
+use nu_ansi_term::Color;
 use serde::{Deserialize, Serialize};
+use symbolica::printer::{RenderExt, RenderOptions};
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol},
     id::ReplaceBuilder,
-    printer::{CanonicalOrderingSettings, PrintOptions, PrintUserData},
+    printer::{AnsiWrap, CanonicalOrderingSettings, PrintUserData},
     symbol,
 };
 
@@ -38,6 +39,10 @@ pub struct SpensoPrintSettings {
     pub commas: bool,
     pub index_subscripts: bool,
     pub symbol_scripts: bool,
+    /// Display concrete coordinates as array indices instead of a superscript.
+    pub array_components: bool,
+    /// Show the invariant degree and representation instead of quadratic aliases.
+    pub explicit_invariants: bool,
 }
 
 /// Output syntax selected by Symbolica's print mode.
@@ -67,21 +72,6 @@ impl ResolvedSpensoPrintSettings {
     }
 }
 
-impl From<SpensoPrintSettings> for HashMap<String, PrintUserData> {
-    fn from(settings: SpensoPrintSettings) -> Self {
-        HashMap::from_iter([(
-            "spenso".to_string(),
-            PrintUserData::Integer(settings.to_usize() as i64),
-        )])
-    }
-}
-
-impl From<&SpensoPrintSettings> for HashMap<String, PrintUserData> {
-    fn from(settings: &SpensoPrintSettings) -> Self {
-        (*settings).into()
-    }
-}
-
 impl From<usize> for SpensoPrintSettings {
     fn from(flag: usize) -> Self {
         Self::from_usize(flag)
@@ -96,7 +86,29 @@ impl SpensoPrintSettings {
             with_dim: (x & 0b00100) != 0,
             symbol_scripts: (x & 0b01000) != 0,
             index_subscripts: (x & 0b10000) != 0,
+            array_components: (x & 0b100000) != 0,
+            explicit_invariants: (x & 0b1000000) != 0,
         }
+    }
+
+    /// The entry of [`RenderOptions::custom_print_mode`] that selects this presentation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
+    /// use symbolica::printer::RenderOptions;
+    ///
+    /// let settings = SpensoPrintSettings::compact();
+    /// let options = RenderOptions::latex().custom_print_mode(settings.print_mode());
+    /// let resolved = SpensoPrintSettings::resolve(&options).expect("the settings are present");
+    /// assert_eq!(resolved.presentation, settings);
+    /// ```
+    pub fn print_mode(self) -> [(String, PrintUserData); 1] {
+        [(
+            "spenso".to_owned(),
+            PrintUserData::Integer(self.to_usize() as i64),
+        )]
     }
 
     fn to_usize(self) -> usize {
@@ -105,6 +117,8 @@ impl SpensoPrintSettings {
             | ((self.with_dim as usize) << 2)
             | ((self.symbol_scripts as usize) << 3)
             | ((self.index_subscripts as usize) << 4)
+            | ((self.array_components as usize) << 5)
+            | ((self.explicit_invariants as usize) << 6)
     }
 
     /// Resolve Spenso presentation and backend syntax from Symbolica options.
@@ -112,12 +126,12 @@ impl SpensoPrintSettings {
     /// Typst automatically enables Spenso's semantic printers, allowing an
     /// ordinary Symbolica expression containing tensor atoms to render without
     /// callers knowing about Spenso's private custom-print flag.
-    pub fn resolve(options: &PrintOptions) -> Option<ResolvedSpensoPrintSettings> {
-        let presentation = match options.custom_print_mode.get("spenso") {
-            Some(PrintUserData::Integer(encoded)) => Self::from_usize(*encoded as usize),
-            _ if options.mode.is_typst() => Self::typst(),
-            _ => return None,
-        };
+    pub fn resolve(options: &RenderOptions) -> Option<ResolvedSpensoPrintSettings> {
+        // Text-only callbacks must decline rather than inject plain syntax into MathML.
+        if options.mode.is_mathml() {
+            return None;
+        }
+        let presentation = Self::presentation(options)?;
         let backend = if options.mode.is_typst() {
             SpensoPrintBackend::Typst
         } else if options.mode.is_latex() {
@@ -132,6 +146,14 @@ impl SpensoPrintSettings {
         })
     }
 
+    pub(crate) fn presentation(options: &RenderOptions) -> Option<Self> {
+        match options.custom_print_mode.get("spenso") {
+            Some(PrintUserData::Integer(encoded)) => Some(Self::from_usize(*encoded as usize)),
+            _ if options.mode.is_typst() => Some(Self::typst()),
+            _ => None,
+        }
+    }
+
     pub fn typst() -> Self {
         Self {
             parens: true,
@@ -139,6 +161,8 @@ impl SpensoPrintSettings {
             with_dim: false,
             symbol_scripts: true,
             index_subscripts: true,
+            array_components: false,
+            explicit_invariants: false,
         }
     }
 
@@ -155,30 +179,42 @@ impl SpensoPrintSettings {
             with_dim: false,
             symbol_scripts: false,
             index_subscripts: false,
+            array_components: false,
+            explicit_invariants: false,
         }
     }
 
-    pub fn nice_symbolica(&self) -> PrintOptions {
-        PrintOptions {
-            custom_print_mode: self.into(),
-            color_builtin_symbols: true,
-            terms_on_new_line: true,
-            max_line_length: Some(120),
-            color_namespace: false,
-            multiplication_operator: '·',
-            hide_all_namespaces: true,
-            color_top_level_sum: true,
-            num_exp_as_superscript: true,
-            ..Default::default()
+    /// Highlight a built-in name or bracket in the terminal, as Symbolica does for its own.
+    ///
+    /// Escape codes appear only in Symbolica's own syntax, and only when both
+    /// `color_builtin_symbols` and the color mode allow them.
+    pub(crate) fn highlight(options: &RenderOptions, color: Color, text: &str) -> String {
+        if options.mode.is_symbolica()
+            && options.style.color_builtin_symbols
+            && AnsiWrap::<&str>::should_colorize_with_mode(options.style.color_mode)
+        {
+            color.paint(text).to_string()
+        } else {
+            text.to_owned()
         }
+    }
+
+    pub fn nice_symbolica(&self) -> RenderOptions {
+        RenderOptions::new()
+            .custom_print_mode(self.print_mode())
+            .color_builtin_symbols(true)
+            .terms_on_new_line(true)
+            .max_line_length(120)
+            .color_namespace(false)
+            .multiplication_operator('·')
+            .hide_all_namespaces(true)
+            .color_top_level_sum(true)
+            .num_exp_as_superscript(true)
     }
 
     /// Use Symbolica's Typst arithmetic while retaining Spenso's tensor and index notation.
-    pub fn typst_options() -> PrintOptions {
-        PrintOptions {
-            custom_print_mode: Self::typst().into(),
-            ..PrintOptions::typst()
-        }
+    pub fn typst_options() -> RenderOptions {
+        RenderOptions::typst().custom_print_mode(Self::typst().print_mode())
     }
 }
 
@@ -289,8 +325,8 @@ pub trait LogPrint {
 impl<A: AtomCore> LogPrint for A {
     fn log_print(&self, max: Option<usize>) -> String {
         let mut settings = SpensoPrintSettings::compact().nice_symbolica();
-        settings.max_line_length = max;
-        self.printer(settings).to_string()
+        settings.layout.max_line_length = max;
+        self.as_atom_view().render().with(&settings).to_string()
     }
 }
 
@@ -465,7 +501,7 @@ impl IntoSymbol for std::string::String {
 #[cfg(test)]
 mod tests {
     use super::{SpensoPrintBackend, SpensoPrintSettings};
-    use symbolica::printer::{PrintOptions, PrintUserData};
+    use symbolica::printer::{PrintUserData, RenderOptions};
 
     #[test]
     fn typst_options_use_typst_mode() {
@@ -487,10 +523,21 @@ mod tests {
 
     #[test]
     fn native_typst_mode_automatically_enables_spenso_printing() {
-        let resolved = SpensoPrintSettings::resolve(&PrintOptions::typst()).unwrap();
+        let resolved = SpensoPrintSettings::resolve(&RenderOptions::typst()).unwrap();
 
         assert_eq!(resolved.backend, SpensoPrintBackend::Typst);
         assert_eq!(resolved.presentation, SpensoPrintSettings::typst());
+    }
+
+    #[test]
+    fn text_backends_decline_mathml_without_discarding_presentation_settings() {
+        let options =
+            RenderOptions::mathml().custom_print_mode(SpensoPrintSettings::typst().print_mode());
+        assert!(SpensoPrintSettings::resolve(&options).is_none());
+        assert_eq!(
+            SpensoPrintSettings::presentation(&options),
+            Some(SpensoPrintSettings::typst())
+        );
     }
 
     #[test]

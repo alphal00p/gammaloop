@@ -1,7 +1,8 @@
 {
   "normal_dependencies": {
     "alphal00p-docs-builder": [
-      "alphal00p-docs-schema"
+      "alphal00p-docs-schema",
+      "linnest"
     ],
     "alphal00p-docs-catalogs": [
       "alphal00p-docs-macros",
@@ -16,15 +17,108 @@
     ],
     "alphal00p-docs-macros": [],
     "alphal00p-docs-python-exporter": [
+      "feynkit-py",
       "gammaloop-api",
-      "idenso",
       "linnet-py",
       "spynso3",
       "vakint"
     ],
     "alphal00p-docs-schema": [],
     "clinnet": [],
+    "feynkit": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo"
+    ],
+    "feynkit-amplitude": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "idenso",
+      "linnet",
+      "spenso"
+    ],
+    "feynkit-cff": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "linnet",
+      "spenso",
+      "symbolica-notation",
+      "three-dimensional-reps"
+    ],
+    "feynkit-generator": [
+      "feynkit-amplitude",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib"
+    ],
+    "feynkit-graph": [
+      "feynkit-kinematics",
+      "feynkit-model",
+      "idenso",
+      "linnest",
+      "linnet",
+      "spenso",
+      "symbolica-notation"
+    ],
+    "feynkit-kinematics": [
+      "linnet",
+      "spenso",
+      "symbolica-notation"
+    ],
+    "feynkit-model": [
+      "linnet",
+      "symbolica-notation"
+    ],
+    "feynkit-observables": [
+      "feynkit-kinematics",
+      "spenso",
+      "symbolica-utils"
+    ],
+    "feynkit-py": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo",
+      "idenso",
+      "linnest",
+      "linnet",
+      "linnet-py",
+      "linnet-render-py",
+      "spenso",
+      "spenso-macros",
+      "spynso3"
+    ],
+    "feynkit-tensor": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "idenso",
+      "linnet",
+      "spenso"
+    ],
+    "feynkit-ufo": [
+      "feynkit-model"
+    ],
     "gammaloop-api": [
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-ufo",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "gammalooprs",
@@ -34,9 +128,15 @@
       "three-dimensional-reps"
     ],
     "gammaloop-integration-tests": [
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
       "gammaloop-api",
       "gammaloop-workspace-hack",
       "gammalooprs",
+      "idenso",
       "linnet",
       "spenso",
       "three-dimensional-reps",
@@ -50,12 +150,20 @@
     "gammaloop-tracing-filter-macros": [],
     "gammaloop-workspace-hack": [],
     "gammalooprs": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "idenso",
       "linnet",
       "spenso",
       "spenso-hep-lib",
+      "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
       "vakint"
@@ -64,10 +172,12 @@
       "linnet",
       "spenso",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "kurvst": [],
     "linnest": [
+      "kurvst",
       "linnet"
     ],
     "linnet": [
@@ -75,36 +185,57 @@
       "symbolica-utils"
     ],
     "linnet-py": [
-      "kurvst",
       "linnest",
-      "linnet"
+      "linnet",
+      "linnet-render-py"
+    ],
+    "linnet-render-py": [
+      "linnest",
+      "linnet",
+      "symbolica-data",
+      "symbolica-notation"
     ],
     "spenso": [
       "gammaloop-workspace-hack",
       "linnet",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "spenso-hep-lib": [
-      "gammaloop-workspace-hack",
       "idenso",
       "spenso"
     ],
     "spenso-macros": [],
     "spynso3": [
       "idenso",
+      "linnest",
+      "linnet",
+      "linnet-render-py",
       "spenso",
-      "spenso-hep-lib"
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-notation"
     ],
+    "symbolica-data": [],
+    "symbolica-notation": [],
     "symbolica-utils": [],
     "three-dimensional-reps": [
       "linnet"
     ],
-    "vakint": []
+    "vakint": [
+      "feynkit-tensor",
+      "idenso",
+      "spenso",
+      "spenso-macros"
+    ]
   },
   "normal_dependency_features": {
     "alphal00p-docs-builder": {
-      "alphal00p-docs-schema": []
+      "alphal00p-docs-schema": [],
+      "linnest": [
+        "svg"
+      ]
     },
     "alphal00p-docs-catalogs": {
       "alphal00p-docs-macros": [],
@@ -121,10 +252,10 @@
     },
     "alphal00p-docs-macros": {},
     "alphal00p-docs-python-exporter": {
-      "gammaloop-api": [
+      "feynkit-py": [
         "python-stubs"
       ],
-      "idenso": [
+      "gammaloop-api": [
         "python-stubs"
       ],
       "linnet-py": [
@@ -134,19 +265,145 @@
         "python-stubs"
       ],
       "vakint": [
+        "python",
         "python-stubs"
       ]
     },
     "alphal00p-docs-schema": {},
     "clinnet": {},
+    "feynkit": {
+      "feynkit-amplitude": [],
+      "feynkit-cff": [],
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-observables": [],
+      "feynkit-tensor": [],
+      "feynkit-ufo": []
+    },
+    "feynkit-amplitude": {
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "idenso": [],
+      "linnet": [],
+      "spenso": [
+        "symbolica"
+      ]
+    },
+    "feynkit-cff": {
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "linnet": [
+        "bincode",
+        "serde"
+      ],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-notation": [],
+      "three-dimensional-reps": []
+    },
+    "feynkit-generator": {
+      "feynkit-amplitude": [],
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "idenso": [],
+      "linnet": [
+        "bincode",
+        "rayon",
+        "serde",
+        "symbolica"
+      ],
+      "spenso": [
+        "symbolica"
+      ],
+      "spenso-hep-lib": []
+    },
+    "feynkit-graph": {
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "idenso": [],
+      "linnest": [
+        "svg"
+      ],
+      "linnet": [
+        "serde"
+      ],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-notation": []
+    },
+    "feynkit-kinematics": {
+      "linnet": [],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-notation": []
+    },
+    "feynkit-model": {
+      "linnet": [],
+      "symbolica-notation": []
+    },
+    "feynkit-observables": {
+      "feynkit-kinematics": [],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-utils": []
+    },
+    "feynkit-py": {
+      "feynkit-amplitude": [],
+      "feynkit-cff": [],
+      "feynkit-generator": [],
+      "feynkit-graph": [
+        "svg"
+      ],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-observables": [],
+      "feynkit-tensor": [],
+      "feynkit-ufo": [],
+      "idenso": [],
+      "linnest": [
+        "svg"
+      ],
+      "linnet": [],
+      "linnet-py": [],
+      "linnet-render-py": [],
+      "spenso": [
+        "symbolica"
+      ],
+      "spenso-macros": [],
+      "spynso3": []
+    },
+    "feynkit-tensor": {
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "idenso": [],
+      "linnet": [],
+      "spenso": [
+        "symbolica"
+      ]
+    },
+    "feynkit-ufo": {
+      "feynkit-model": []
+    },
     "gammaloop-api": {
+      "feynkit-cff": [],
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-ufo": [],
       "gammaloop-tracing-filter": [
         "clap"
       ],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
       "idenso": [
-        "native"
+        "default"
       ],
       "linnet": [
         "bincode",
@@ -154,7 +411,7 @@
         "symbolica"
       ],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ],
       "three-dimensional-reps": [
@@ -163,12 +420,18 @@
       ]
     },
     "gammaloop-integration-tests": {
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-observables": [],
       "gammaloop-api": [],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
+      "idenso": [],
       "linnet": [],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ],
       "three-dimensional-reps": [
@@ -181,19 +444,27 @@
       "gammaloop-tracing-filter-macros": [],
       "gammaloop-workspace-hack": [],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ]
     },
     "gammaloop-tracing-filter-macros": {},
     "gammaloop-workspace-hack": {},
     "gammalooprs": {
+      "feynkit-amplitude": [],
+      "feynkit-cff": [],
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-observables": [],
       "gammaloop-tracing-filter": [
         "symbolica"
       ],
       "gammaloop-workspace-hack": [],
       "idenso": [
-        "native"
+        "bincode",
+        "default"
       ],
       "linnet": [
         "bincode",
@@ -205,10 +476,11 @@
         "symbolica"
       ],
       "spenso-hep-lib": [
-        "native"
+        "default"
       ],
+      "symbolica-notation": [],
       "symbolica-utils": [
-        "native"
+        "default"
       ],
       "three-dimensional-reps": [
         "json_schema"
@@ -223,10 +495,12 @@
         "symbolica"
       ],
       "spenso-macros": [],
+      "symbolica-notation": [],
       "symbolica-utils": []
     },
     "kurvst": {},
     "linnest": {
+      "kurvst": [],
       "linnet": [
         "drawing",
         "rkyv",
@@ -238,11 +512,21 @@
       "symbolica-utils": []
     },
     "linnet-py": {
-      "kurvst": [],
-      "linnest": [],
+      "linnest": [
+        "svg"
+      ],
       "linnet": [
         "serde"
-      ]
+      ],
+      "linnet-render-py": []
+    },
+    "linnet-render-py": {
+      "linnest": [
+        "svg"
+      ],
+      "linnet": [],
+      "symbolica-data": [],
+      "symbolica-notation": []
     },
     "spenso": {
       "gammaloop-workspace-hack": [],
@@ -251,29 +535,34 @@
         "serde"
       ],
       "spenso-macros": [],
+      "symbolica-notation": [],
       "symbolica-utils": []
     },
     "spenso-hep-lib": {
-      "gammaloop-workspace-hack": [],
-      "idenso": [
-        "reference-cases"
-      ],
+      "idenso": [],
       "spenso": [
         "symbolica"
       ]
     },
     "spenso-macros": {},
     "spynso3": {
-      "idenso": [
-        "python"
+      "idenso": [],
+      "linnest": [
+        "svg"
       ],
+      "linnet": [],
+      "linnet-render-py": [],
       "spenso": [
         "portable-payload",
         "python",
         "symbolica"
       ],
-      "spenso-hep-lib": []
+      "spenso-hep-lib": [],
+      "spenso-macros": [],
+      "symbolica-notation": []
     },
+    "symbolica-data": {},
+    "symbolica-notation": {},
     "symbolica-utils": {},
     "three-dimensional-reps": {
       "linnet": [
@@ -282,7 +571,12 @@
         "symbolica"
       ]
     },
-    "vakint": {}
+    "vakint": {
+      "feynkit-tensor": [],
+      "idenso": [],
+      "spenso": [],
+      "spenso-macros": []
+    }
   },
   "package_dirs": {
     "alphal00p-docs-builder": "crates/alphal00p-docs-builder",
@@ -292,6 +586,17 @@
     "alphal00p-docs-python-exporter": "crates/alphal00p-docs-python-exporter",
     "alphal00p-docs-schema": "crates/alphal00p-docs-schema",
     "clinnet": "crates/clinnet",
+    "feynkit": "crates/feynkit",
+    "feynkit-amplitude": "crates/feynkit-amplitude",
+    "feynkit-cff": "crates/feynkit-cff",
+    "feynkit-generator": "crates/feynkit-generator",
+    "feynkit-graph": "crates/feynkit-graph",
+    "feynkit-kinematics": "crates/feynkit-kinematics",
+    "feynkit-model": "crates/feynkit-model",
+    "feynkit-observables": "crates/feynkit-observables",
+    "feynkit-py": "crates/feynkit-py",
+    "feynkit-tensor": "crates/feynkit-tensor",
+    "feynkit-ufo": "crates/feynkit-ufo",
     "gammaloop-api": "crates/gammaloop-api",
     "gammaloop-integration-tests": "tests",
     "gammaloop-tracing-filter": "crates/gammaloop-tracing-filter",
@@ -303,10 +608,13 @@
     "linnest": "crates/linnest",
     "linnet": "crates/linnet",
     "linnet-py": "crates/linnet-py",
+    "linnet-render-py": "crates/linnet-render-py",
     "spenso": "crates/spenso",
     "spenso-hep-lib": "crates/spenso-hep-lib",
     "spenso-macros": "crates/spenso-macros",
     "spynso3": "crates/spynso3",
+    "symbolica-data": "crates/symbolica-data",
+    "symbolica-notation": "crates/symbolica-notation",
     "symbolica-utils": "crates/symbolica-utils",
     "three-dimensional-reps": "crates/three-dimensional-reps",
     "vakint": "crates/vakint"
@@ -319,6 +627,17 @@
     "alphal00p-docs-python-exporter",
     "alphal00p-docs-schema",
     "clinnet",
+    "feynkit",
+    "feynkit-amplitude",
+    "feynkit-cff",
+    "feynkit-generator",
+    "feynkit-graph",
+    "feynkit-kinematics",
+    "feynkit-model",
+    "feynkit-observables",
+    "feynkit-py",
+    "feynkit-tensor",
+    "feynkit-ufo",
     "gammaloop-api",
     "gammaloop-integration-tests",
     "gammaloop-tracing-filter",
@@ -330,17 +649,23 @@
     "linnest",
     "linnet",
     "linnet-py",
+    "linnet-render-py",
     "spenso",
     "spenso-hep-lib",
     "spenso-macros",
     "spynso3",
+    "symbolica-data",
+    "symbolica-notation",
     "symbolica-utils",
     "three-dimensional-reps",
     "vakint"
   ],
   "resolved_normal_dependencies": {
     "alphal00p-docs-builder": [
-      "alphal00p-docs-schema"
+      "alphal00p-docs-schema",
+      "kurvst",
+      "linnest",
+      "linnet"
     ],
     "alphal00p-docs-catalogs": [
       "alphal00p-docs-macros",
@@ -355,7 +680,151 @@
     "alphal00p-docs-python-exporter": [],
     "alphal00p-docs-schema": [],
     "clinnet": [],
+    "feynkit": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils",
+      "three-dimensional-reps"
+    ],
+    "feynkit-amplitude": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-cff": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils",
+      "three-dimensional-reps"
+    ],
+    "feynkit-generator": [
+      "feynkit-amplitude",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-graph": [
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "kurvst",
+      "linnest",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-kinematics": [
+      "gammaloop-workspace-hack",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-model": [
+      "linnet",
+      "symbolica-notation"
+    ],
+    "feynkit-observables": [
+      "feynkit-kinematics",
+      "gammaloop-workspace-hack",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-py": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "kurvst",
+      "linnest",
+      "linnet",
+      "linnet-py",
+      "linnet-render-py",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "spynso3",
+      "symbolica-data",
+      "symbolica-notation",
+      "symbolica-utils",
+      "three-dimensional-reps"
+    ],
+    "feynkit-tensor": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-ufo": [
+      "feynkit-model",
+      "linnet",
+      "symbolica-notation"
+    ],
     "gammaloop-api": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
@@ -365,11 +834,20 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
       "vakint"
     ],
     "gammaloop-integration-tests": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
       "gammaloop-api",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
@@ -380,6 +858,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
       "vakint"
@@ -390,11 +869,20 @@
       "linnet",
       "spenso",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "gammaloop-tracing-filter-macros": [],
     "gammaloop-workspace-hack": [],
     "gammalooprs": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
@@ -403,6 +891,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
       "vakint"
@@ -412,10 +901,12 @@
       "linnet",
       "spenso",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "kurvst": [],
     "linnest": [
+      "kurvst",
       "linnet"
     ],
     "linnet": [
@@ -425,12 +916,23 @@
     "linnet-py": [
       "kurvst",
       "linnest",
-      "linnet"
+      "linnet",
+      "linnet-render-py",
+      "symbolica-data",
+      "symbolica-notation"
+    ],
+    "linnet-render-py": [
+      "kurvst",
+      "linnest",
+      "linnet",
+      "symbolica-data",
+      "symbolica-notation"
     ],
     "spenso": [
       "gammaloop-workspace-hack",
       "linnet",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "spenso-hep-lib": [
@@ -439,28 +941,52 @@
       "linnet",
       "spenso",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "spenso-macros": [],
     "spynso3": [
       "gammaloop-workspace-hack",
       "idenso",
+      "kurvst",
+      "linnest",
       "linnet",
+      "linnet-render-py",
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-data",
+      "symbolica-notation",
       "symbolica-utils"
     ],
+    "symbolica-data": [],
+    "symbolica-notation": [],
     "symbolica-utils": [],
     "three-dimensional-reps": [
+      "gammaloop-workspace-hack",
       "linnet",
       "symbolica-utils"
     ],
-    "vakint": []
+    "vakint": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-tensor",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ]
   },
   "resolved_test_dependencies": {
     "alphal00p-docs-builder": [
-      "alphal00p-docs-schema"
+      "alphal00p-docs-schema",
+      "kurvst",
+      "linnest",
+      "linnet"
     ],
     "alphal00p-docs-catalogs": [
       "alphal00p-docs-macros",
@@ -470,6 +996,16 @@
       "alphal00p-docs-catalogs",
       "alphal00p-docs-macros",
       "alphal00p-docs-schema",
+      "feynkit",
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo",
       "gammaloop-api",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
@@ -480,6 +1016,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
       "vakint"
@@ -490,7 +1027,151 @@
     "alphal00p-docs-python-exporter": [],
     "alphal00p-docs-schema": [],
     "clinnet": [],
+    "feynkit": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils",
+      "three-dimensional-reps"
+    ],
+    "feynkit-amplitude": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-cff": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils",
+      "three-dimensional-reps"
+    ],
+    "feynkit-generator": [
+      "feynkit-amplitude",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-graph": [
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "kurvst",
+      "linnest",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-kinematics": [
+      "gammaloop-workspace-hack",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-model": [
+      "linnet",
+      "symbolica-notation"
+    ],
+    "feynkit-observables": [
+      "feynkit-kinematics",
+      "gammaloop-workspace-hack",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-py": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "kurvst",
+      "linnest",
+      "linnet",
+      "linnet-py",
+      "linnet-render-py",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "spynso3",
+      "symbolica-data",
+      "symbolica-notation",
+      "symbolica-utils",
+      "three-dimensional-reps"
+    ],
+    "feynkit-tensor": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
+    "feynkit-ufo": [
+      "feynkit-model",
+      "linnet",
+      "symbolica-notation"
+    ],
     "gammaloop-api": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
@@ -500,11 +1181,20 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
       "vakint"
     ],
     "gammaloop-integration-tests": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
       "gammaloop-api",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
@@ -515,6 +1205,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
       "vakint"
@@ -525,11 +1216,20 @@
       "linnet",
       "spenso",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "gammaloop-tracing-filter-macros": [],
     "gammaloop-workspace-hack": [],
     "gammalooprs": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
@@ -538,6 +1238,7 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
       "vakint"
@@ -547,10 +1248,12 @@
       "linnet",
       "spenso",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "kurvst": [],
     "linnest": [
+      "kurvst",
       "linnet"
     ],
     "linnet": [
@@ -560,12 +1263,23 @@
     "linnet-py": [
       "kurvst",
       "linnest",
-      "linnet"
+      "linnet",
+      "linnet-render-py",
+      "symbolica-data",
+      "symbolica-notation"
+    ],
+    "linnet-render-py": [
+      "kurvst",
+      "linnest",
+      "linnet",
+      "symbolica-data",
+      "symbolica-notation"
     ],
     "spenso": [
       "gammaloop-workspace-hack",
       "linnet",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "spenso-hep-lib": [
@@ -574,26 +1288,58 @@
       "linnet",
       "spenso",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "spenso-macros": [],
     "spynso3": [
       "gammaloop-workspace-hack",
       "idenso",
+      "kurvst",
+      "linnest",
       "linnet",
+      "linnet-render-py",
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
+      "symbolica-data",
+      "symbolica-notation",
       "symbolica-utils"
     ],
+    "symbolica-data": [],
+    "symbolica-notation": [],
     "symbolica-utils": [],
     "three-dimensional-reps": [
+      "gammaloop-workspace-hack",
       "linnet",
       "symbolica-utils"
     ],
-    "vakint": []
+    "vakint": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-tensor",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ]
   },
   "symbolica_normal_packages": [
+    "feynkit",
+    "feynkit-amplitude",
+    "feynkit-cff",
+    "feynkit-generator",
+    "feynkit-graph",
+    "feynkit-kinematics",
+    "feynkit-model",
+    "feynkit-observables",
+    "feynkit-py",
+    "feynkit-tensor",
+    "feynkit-ufo",
     "gammaloop-api",
     "gammaloop-integration-tests",
     "gammaloop-tracing-filter",
@@ -601,15 +1347,29 @@
     "gammalooprs",
     "idenso",
     "linnet",
+    "linnet-py",
+    "linnet-render-py",
     "spenso",
     "spenso-hep-lib",
     "spynso3",
+    "symbolica-notation",
     "symbolica-utils",
     "three-dimensional-reps",
     "vakint"
   ],
   "symbolica_test_packages": [
     "alphal00p-docs-examples",
+    "feynkit",
+    "feynkit-amplitude",
+    "feynkit-cff",
+    "feynkit-generator",
+    "feynkit-graph",
+    "feynkit-kinematics",
+    "feynkit-model",
+    "feynkit-observables",
+    "feynkit-py",
+    "feynkit-tensor",
+    "feynkit-ufo",
     "gammaloop-api",
     "gammaloop-integration-tests",
     "gammaloop-tracing-filter",
@@ -617,16 +1377,20 @@
     "gammalooprs",
     "idenso",
     "linnet",
+    "linnet-py",
+    "linnet-render-py",
     "spenso",
     "spenso-hep-lib",
     "spynso3",
+    "symbolica-notation",
     "symbolica-utils",
     "three-dimensional-reps",
     "vakint"
   ],
   "test_dependencies": {
     "alphal00p-docs-builder": [
-      "alphal00p-docs-schema"
+      "alphal00p-docs-schema",
+      "linnest"
     ],
     "alphal00p-docs-catalogs": [
       "alphal00p-docs-macros",
@@ -638,6 +1402,15 @@
     "alphal00p-docs-examples": [
       "alphal00p-docs-catalogs",
       "alphal00p-docs-schema",
+      "feynkit",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo",
       "gammaloop-api",
       "gammalooprs",
       "idenso",
@@ -651,15 +1424,110 @@
       "alphal00p-docs-schema"
     ],
     "alphal00p-docs-python-exporter": [
+      "feynkit-py",
       "gammaloop-api",
-      "idenso",
       "linnet-py",
       "spynso3",
       "vakint"
     ],
     "alphal00p-docs-schema": [],
     "clinnet": [],
+    "feynkit": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo"
+    ],
+    "feynkit-amplitude": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "idenso",
+      "linnet",
+      "spenso"
+    ],
+    "feynkit-cff": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "linnet",
+      "spenso",
+      "symbolica-notation",
+      "three-dimensional-reps"
+    ],
+    "feynkit-generator": [
+      "feynkit-amplitude",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib"
+    ],
+    "feynkit-graph": [
+      "feynkit-kinematics",
+      "feynkit-model",
+      "idenso",
+      "linnest",
+      "linnet",
+      "spenso",
+      "symbolica-notation"
+    ],
+    "feynkit-kinematics": [
+      "linnet",
+      "spenso",
+      "symbolica-notation"
+    ],
+    "feynkit-model": [
+      "linnet",
+      "symbolica-notation"
+    ],
+    "feynkit-observables": [
+      "feynkit-kinematics",
+      "spenso",
+      "symbolica-utils"
+    ],
+    "feynkit-py": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
+      "feynkit-tensor",
+      "feynkit-ufo",
+      "idenso",
+      "linnest",
+      "linnet",
+      "linnet-py",
+      "linnet-render-py",
+      "spenso",
+      "spenso-macros",
+      "spynso3"
+    ],
+    "feynkit-tensor": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "idenso",
+      "linnet",
+      "spenso"
+    ],
+    "feynkit-ufo": [
+      "feynkit-model"
+    ],
     "gammaloop-api": [
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-ufo",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "gammalooprs",
@@ -669,9 +1537,15 @@
       "three-dimensional-reps"
     ],
     "gammaloop-integration-tests": [
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
       "gammaloop-api",
       "gammaloop-workspace-hack",
       "gammalooprs",
+      "idenso",
       "linnet",
       "spenso",
       "three-dimensional-reps",
@@ -685,12 +1559,20 @@
     "gammaloop-tracing-filter-macros": [],
     "gammaloop-workspace-hack": [],
     "gammalooprs": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-observables",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "idenso",
       "linnet",
       "spenso",
       "spenso-hep-lib",
+      "symbolica-notation",
       "symbolica-utils",
       "three-dimensional-reps",
       "vakint"
@@ -699,10 +1581,12 @@
       "linnet",
       "spenso",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "kurvst": [],
     "linnest": [
+      "kurvst",
       "linnet"
     ],
     "linnet": [
@@ -711,36 +1595,57 @@
       "symbolica-utils"
     ],
     "linnet-py": [
-      "kurvst",
       "linnest",
-      "linnet"
+      "linnet",
+      "linnet-render-py"
+    ],
+    "linnet-render-py": [
+      "linnest",
+      "linnet",
+      "symbolica-data",
+      "symbolica-notation"
     ],
     "spenso": [
       "gammaloop-workspace-hack",
       "linnet",
       "spenso-macros",
+      "symbolica-notation",
       "symbolica-utils"
     ],
     "spenso-hep-lib": [
-      "gammaloop-workspace-hack",
       "idenso",
       "spenso"
     ],
     "spenso-macros": [],
     "spynso3": [
       "idenso",
+      "linnest",
+      "linnet",
+      "linnet-render-py",
       "spenso",
-      "spenso-hep-lib"
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-notation"
     ],
+    "symbolica-data": [],
+    "symbolica-notation": [],
     "symbolica-utils": [],
     "three-dimensional-reps": [
       "linnet"
     ],
-    "vakint": []
+    "vakint": [
+      "feynkit-tensor",
+      "idenso",
+      "spenso",
+      "spenso-macros"
+    ]
   },
   "test_dependency_features": {
     "alphal00p-docs-builder": {
-      "alphal00p-docs-schema": []
+      "alphal00p-docs-schema": [],
+      "linnest": [
+        "svg"
+      ]
     },
     "alphal00p-docs-catalogs": {
       "alphal00p-docs-macros": [],
@@ -754,11 +1659,19 @@
     "alphal00p-docs-examples": {
       "alphal00p-docs-catalogs": [],
       "alphal00p-docs-schema": [],
-      "gammaloop-api": [
-        "cli"
-      ],
+      "feynkit": [],
+      "feynkit-cff": [],
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-observables": [],
+      "feynkit-tensor": [],
+      "feynkit-ufo": [],
+      "gammaloop-api": [],
       "gammalooprs": [],
       "idenso": [
+        "bincode",
         "reference-cases"
       ],
       "linnet": [
@@ -771,7 +1684,7 @@
         "symbolica"
       ],
       "spenso-hep-lib": [
-        "native"
+        "default"
       ],
       "spenso-macros": [],
       "vakint": []
@@ -780,10 +1693,10 @@
       "alphal00p-docs-schema": []
     },
     "alphal00p-docs-python-exporter": {
-      "gammaloop-api": [
+      "feynkit-py": [
         "python-stubs"
       ],
-      "idenso": [
+      "gammaloop-api": [
         "python-stubs"
       ],
       "linnet-py": [
@@ -793,19 +1706,147 @@
         "python-stubs"
       ],
       "vakint": [
+        "python",
         "python-stubs"
       ]
     },
     "alphal00p-docs-schema": {},
     "clinnet": {},
+    "feynkit": {
+      "feynkit-amplitude": [],
+      "feynkit-cff": [],
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-observables": [],
+      "feynkit-tensor": [],
+      "feynkit-ufo": []
+    },
+    "feynkit-amplitude": {
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "idenso": [],
+      "linnet": [],
+      "spenso": [
+        "symbolica"
+      ]
+    },
+    "feynkit-cff": {
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "linnet": [
+        "bincode",
+        "serde"
+      ],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-notation": [],
+      "three-dimensional-reps": []
+    },
+    "feynkit-generator": {
+      "feynkit-amplitude": [],
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "idenso": [],
+      "linnet": [
+        "bincode",
+        "rayon",
+        "serde",
+        "symbolica"
+      ],
+      "spenso": [
+        "symbolica"
+      ],
+      "spenso-hep-lib": []
+    },
+    "feynkit-graph": {
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "idenso": [],
+      "linnest": [
+        "svg"
+      ],
+      "linnet": [
+        "serde"
+      ],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-notation": []
+    },
+    "feynkit-kinematics": {
+      "linnet": [],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-notation": []
+    },
+    "feynkit-model": {
+      "linnet": [],
+      "symbolica-notation": []
+    },
+    "feynkit-observables": {
+      "feynkit-kinematics": [],
+      "spenso": [
+        "symbolica"
+      ],
+      "symbolica-utils": []
+    },
+    "feynkit-py": {
+      "feynkit-amplitude": [],
+      "feynkit-cff": [],
+      "feynkit-generator": [],
+      "feynkit-graph": [
+        "svg"
+      ],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-observables": [],
+      "feynkit-tensor": [],
+      "feynkit-ufo": [],
+      "idenso": [],
+      "linnest": [
+        "svg"
+      ],
+      "linnet": [],
+      "linnet-py": [],
+      "linnet-render-py": [],
+      "spenso": [
+        "symbolica"
+      ],
+      "spenso-macros": [],
+      "spynso3": []
+    },
+    "feynkit-tensor": {
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "idenso": [],
+      "linnet": [],
+      "spenso": [
+        "symbolica"
+      ]
+    },
+    "feynkit-ufo": {
+      "feynkit-model": []
+    },
     "gammaloop-api": {
+      "feynkit-cff": [],
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-ufo": [],
       "gammaloop-tracing-filter": [
         "clap"
       ],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
       "idenso": [
-        "native"
+        "default"
       ],
       "linnet": [
         "bincode",
@@ -813,7 +1854,7 @@
         "symbolica"
       ],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ],
       "three-dimensional-reps": [
@@ -822,12 +1863,18 @@
       ]
     },
     "gammaloop-integration-tests": {
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-observables": [],
       "gammaloop-api": [],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
+      "idenso": [],
       "linnet": [],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ],
       "three-dimensional-reps": [
@@ -840,19 +1887,27 @@
       "gammaloop-tracing-filter-macros": [],
       "gammaloop-workspace-hack": [],
       "spenso": [
-        "native",
+        "default",
         "symbolica"
       ]
     },
     "gammaloop-tracing-filter-macros": {},
     "gammaloop-workspace-hack": {},
     "gammalooprs": {
+      "feynkit-amplitude": [],
+      "feynkit-cff": [],
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-kinematics": [],
+      "feynkit-model": [],
+      "feynkit-observables": [],
       "gammaloop-tracing-filter": [
         "symbolica"
       ],
       "gammaloop-workspace-hack": [],
       "idenso": [
-        "native"
+        "bincode",
+        "default"
       ],
       "linnet": [
         "bincode",
@@ -864,10 +1919,11 @@
         "symbolica"
       ],
       "spenso-hep-lib": [
-        "native"
+        "default"
       ],
+      "symbolica-notation": [],
       "symbolica-utils": [
-        "native"
+        "default"
       ],
       "three-dimensional-reps": [
         "json_schema"
@@ -882,10 +1938,12 @@
         "symbolica"
       ],
       "spenso-macros": [],
+      "symbolica-notation": [],
       "symbolica-utils": []
     },
     "kurvst": {},
     "linnest": {
+      "kurvst": [],
       "linnet": [
         "drawing",
         "rkyv",
@@ -896,17 +1954,28 @@
       "gammaloop-workspace-hack": [],
       "linnet": [
         "drawing",
+        "rayon",
         "rkyv",
         "serde"
       ],
       "symbolica-utils": []
     },
     "linnet-py": {
-      "kurvst": [],
-      "linnest": [],
+      "linnest": [
+        "svg"
+      ],
       "linnet": [
         "serde"
-      ]
+      ],
+      "linnet-render-py": []
+    },
+    "linnet-render-py": {
+      "linnest": [
+        "svg"
+      ],
+      "linnet": [],
+      "symbolica-data": [],
+      "symbolica-notation": []
     },
     "spenso": {
       "gammaloop-workspace-hack": [],
@@ -915,10 +1984,10 @@
         "serde"
       ],
       "spenso-macros": [],
+      "symbolica-notation": [],
       "symbolica-utils": []
     },
     "spenso-hep-lib": {
-      "gammaloop-workspace-hack": [],
       "idenso": [
         "reference-cases"
       ],
@@ -928,16 +1997,23 @@
     },
     "spenso-macros": {},
     "spynso3": {
-      "idenso": [
-        "python"
+      "idenso": [],
+      "linnest": [
+        "svg"
       ],
+      "linnet": [],
+      "linnet-render-py": [],
       "spenso": [
         "portable-payload",
         "python",
         "symbolica"
       ],
-      "spenso-hep-lib": []
+      "spenso-hep-lib": [],
+      "spenso-macros": [],
+      "symbolica-notation": []
     },
+    "symbolica-data": {},
+    "symbolica-notation": {},
     "symbolica-utils": {},
     "three-dimensional-reps": {
       "linnet": [
@@ -946,7 +2022,12 @@
         "symbolica"
       ]
     },
-    "vakint": {}
+    "vakint": {
+      "feynkit-tensor": [],
+      "idenso": [],
+      "spenso": [],
+      "spenso-macros": []
+    }
   },
   "workspace_root": "."
 }

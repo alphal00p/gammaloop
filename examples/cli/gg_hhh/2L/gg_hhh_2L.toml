@@ -1,3 +1,4 @@
+# Graph selections use canonical-form names assigned before numerator grouping.
 commands = []
 
 [[command_blocks]]
@@ -17,6 +18,11 @@ name = "generate"
 commands = [
 
     "import model sm-default.json",
+    # check_esurface_at_generation decides at generation which threshold counterterms
+    # exist, and later model changes are refused: generate at the integration point.
+    # The default is the physical point; use `run generate -D mt=1000.0` for the
+    # euclidean one.
+    "set model MT=$(mt:173.0) WT=0.0 ymt=$(mt:173.0)",
     "set global kv global.n_cores.feyngen=10",
 
     "remove processes",
@@ -24,13 +30,13 @@ commands = [
            --veto-vertex-interactions V_6 V_9 V_36 V_37
            --number-of-fermion-loops 1 1
            --only-diagrams
-           --numerator-grouping only_detect_zeroes
+           --filter-zero-color --numerator-grouping no_grouping
            --select-graphs GL303
-           --global-prefactor-projector 'gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0)))
-                                           * gammalooprs::ϵ(1,spenso::mink(4,gammalooprs::hedge(1)))
-                                           * (1/8)*spenso::g(spenso::coad(8,gammalooprs::hedge(0)),spenso::coad(8,gammalooprs::hedge(1)))'
+           --global-prefactor-projector 'gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0,1)))
+                                           * gammalooprs::ϵ(1,spenso::mink(4,gammalooprs::hedge(1,1)))
+                                           * (1/8)*spenso::g(spenso::coad(8,gammalooprs::hedge(0,1)),spenso::coad(8,gammalooprs::hedge(1,1)))'
            -p gg_hhh
-           -i 2L
+           -i 2L --filter-selfenergies true --filter-snails true --filter-tadpoles true
     """,
     "generate",
     "save dot",
@@ -41,6 +47,7 @@ commands = [
 [[command_blocks]]
 name = "setup_euclidean_configuration"
 commands = [
+    # Requires a state generated at this point: `run generate -D mt=1000.0`.
     "set model MT=1000.0",
     "set model WT=0.0",
     "set model ymt=1000.0",

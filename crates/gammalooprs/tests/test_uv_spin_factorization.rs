@@ -1,5 +1,5 @@
 use gammalooprs::{
-    graph::{Graph, parse::IntoGraph},
+    graph::Graph,
     initialisation::test_initialise,
     processes::Amplitude,
     utils::load_generic_model,
@@ -27,7 +27,7 @@ fn massive_fermion_bubble_matches_contracted_numerator_after_uv_integration() {
     for prescription in [ApproximationType::PolePart, ApproximationType::MUV] {
         let mut results = Vec::new();
         for (edges, vertices) in [(spin_edges, spin_vertices), (["1", "1"], [scalar, "1"])] {
-            let graph: Graph = format!(
+            let source = format!(
                 r#"digraph fermion_bubble {{
                     overall_factor="1"; projector="1";
                     edge [particle="scalar_1", num="1", mass="0"];
@@ -41,24 +41,26 @@ fn massive_fermion_bubble_matches_contracted_numerator_after_uv_integration() {
                     b [num="{}"];
                 }}"#,
                 edges[0], edges[1], vertices[0], vertices[1],
-            )
-            .into_graph(&model)
-            .unwrap();
+            );
+            let graph = Graph::from_dot(&source, &model).unwrap().remove(0);
             let mut amplitude = Amplitude::from_graph_list("fermion_bubble", vec![graph]).unwrap();
             let result = amplitude.graphs[0]
-                .renormalization_part(&UVgenerationSettings {
-                    softct: false,
-                    renormalization_prescription: RenormalizationPrescriptionSettings {
-                        log_divergent: prescription,
-                        massive_power_divergent: prescription,
-                        massless_power_divergent: prescription,
+                .renormalization_part(
+                    &model,
+                    &UVgenerationSettings {
+                        softct: false,
+                        renormalization_prescription: RenormalizationPrescriptionSettings {
+                            log_divergent: prescription,
+                            massive_power_divergent: prescription,
+                            massless_power_divergent: prescription,
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
-                    ..Default::default()
-                })
+                )
                 .unwrap();
             assert!(!result.is_zero());
-            results.push(result.expression);
+            results.push(result.into_expression());
         }
         assert_eq!(
             results[0].collect_factors(),

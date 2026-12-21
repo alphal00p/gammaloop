@@ -29,6 +29,13 @@ class ProducerTests(unittest.TestCase):
         )
         self.hyperfine_read.start()
         self.addCleanup(self.hyperfine_read.stop)
+        self.hyperfine_peak_ram = patch.object(
+            producer,
+            "read_hyperfine_peak_ram_bytes",
+            return_value=200 * 1024**2,
+        )
+        self.hyperfine_peak_ram.start()
+        self.addCleanup(self.hyperfine_peak_ram.stop)
         self.hyperfine_resolve = patch(
             "gammabench.hyperfine.resolve",
             return_value={
@@ -357,7 +364,9 @@ class ProducerTests(unittest.TestCase):
             )
         self.assertEqual(len(calls), 2)
         self.assertEqual(sum("--clean-state" in command for command in calls), 1)
-        self.assertEqual(metrics["generation_peak_ram_bytes"], 128 * 1024**2)
+        self.assertEqual(metrics["generation_peak_ram_bytes"], 200 * 1024**2)
+        self.assertEqual(metadata["generation_peak_ram_bytes"], 200 * 1024**2)
+        self.assertEqual(metadata["generation_sampled_peak_ram_bytes"], 128 * 1024**2)
         for index, method in enumerate(producer.EVALUATOR_METHODS):
             self.assertAlmostEqual(
                 metrics[f"warm_runtime_seconds_per_sample.{method}"],
@@ -442,6 +451,71 @@ class ProducerTests(unittest.TestCase):
                     )
                 self.assertEqual(run.call_count, 1)
 
+    def test_read_hyperfine_peak_ram_bytes_validates_export(self):
+        self.hyperfine_peak_ram.stop()
+        export = self.directory / "generation-hyperfine.json"
+        producer.write_json(
+            export,
+            {
+                "results": [
+                    {
+                        "measurements": [
+                            {
+                                "memory_peak_resident": {
+                                    "value": 212074496.0,
+                                    "unit": "byte",
+                                }
+                            }
+                        ]
+                    }
+                ]
+            },
+        )
+        self.assertEqual(producer.read_hyperfine_peak_ram_bytes(export), 212074496)
+
+        invalid_entries = (
+            {},
+            {"memory_peak_resident": {"value": 1024, "unit": "kibibyte"}},
+            {"memory_peak_resident": {"value": 0, "unit": "byte"}},
+            {"memory_peak_resident": {"value": -1, "unit": "byte"}},
+            {"memory_peak_resident": {"value": True, "unit": "byte"}},
+            {"memory_peak_resident": {"value": 0.5, "unit": "byte"}},
+            {"memory_peak_resident": {"value": 2**64, "unit": "byte"}},
+        )
+        for index, measurement in enumerate(invalid_entries):
+            with self.subTest(index=index, measurement=measurement):
+                bad = self.directory / f"bad-{index}.json"
+                producer.write_json(bad, {"results": [{"measurements": [measurement]}]})
+                with self.assertRaisesRegex(
+                    ValueError, "peak RAM|memory_peak_resident"
+                ):
+                    producer.read_hyperfine_peak_ram_bytes(bad)
+
+        directory = self.directory / "bad-hyperfine-ram-run"
+
+        def write_bad_export(*_args, **_kwargs):
+            producer.write_json(
+                directory / "generation-hyperfine.json",
+                {"results": [{"measurements": [{}]}]},
+            )
+            producer.write_json(
+                directory / "state" / "generation_summary.json",
+                self.generation_summary,
+            )
+
+        with (
+            patch.object(producer, "run_cli", side_effect=write_bad_export) as run,
+            self.assertRaisesRegex(ValueError, "memory_peak_resident"),
+        ):
+            producer.measure(
+                sys.executable,
+                self.repository,
+                directory,
+                self.fixture,
+                time.monotonic() + 10,
+            )
+        self.assertEqual(run.call_count, 1)
+
     def test_prepared_case_hands_pins_and_original_budget_to_gammabench(self):
         args = SimpleNamespace(
             baseline_commit="a" * 40,
@@ -519,7 +593,12 @@ class ProducerTests(unittest.TestCase):
         cases = producer.Fixture.cases(self.suite)
         expected = {"gl15"} | {
             f"{probe}-{route}"
-            for probe in ("gl04-q1-squared", "gl16-q7-squared", "gl02-energy-quartic")
+            for probe in (
+                "gl04-q1-squared",
+                "gl16-q7-squared",
+                "gl02-energy-quartic",
+                "scalar-3l-corpus",
+            )
             for route in ("orientation-3d", "explicit-3d", "projected-4d")
         }
         self.assertEqual(
@@ -648,10 +727,11 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(fixture.config["reference_method"], "SingleParametric")
 
     @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
-    def test_all_thirteen_cases_run_through_real_hyperfine_and_seal(self):
+    def test_all_sixteen_cases_run_through_real_hyperfine_and_seal(self):
         from gammabench.snapshot import load, verify
 
         self.hyperfine_read.stop()
+        self.hyperfine_peak_ram.stop()
         self.hyperfine_resolve.stop()
         binary = self.directory / "synthetic-cli"
         binary.write_text(
@@ -667,10 +747,17 @@ state = Path(args[args.index('-s') + 1])
 print('PRIVATE-SYNTHETIC-CLI-OUTPUT')
 if '--clean-state' in args:
     state.mkdir()
+    graph_names = fixture['corpus'].get('graph_names') or [fixture['corpus']['graph_name']]
+    if len(graph_names) > 1:
+        combined = state.parent / 'corpus-graphs.dot'
+        assert combined.is_file(), 'missing combined multi-graph dot file'
+        text = combined.read_text()
+        for name in graph_names:
+            assert f'digraph {name}' in text, f'missing {name} in combined dot'
     stats = {'evaluator_count': 1, **{name: {'secs': 0, 'nanos': 1} for name in
              ('total_time', 'evaluator_spenso_time', 'evaluator_symbolica_time', 'evaluator_compile_time')}}
     (state / 'generation_summary.json').write_text(json.dumps({'peak_ram_bytes': 128 * 1024**2,
-        'reports': [{'graph_name': fixture['corpus']['graph_name'], 'stats': stats}]}))
+        'reports': [{'graph_name': name, 'stats': stats} for name in graph_names]}))
     if 'evaluator_build_seconds' in fixture['config']['required_metrics']:
         logs = state / 'logs'
         logs.mkdir()
@@ -721,7 +808,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 13)
+        self.assertEqual(len(main_cases), 16)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -730,10 +817,24 @@ else:
         for case in main_cases:
             snapshot = self.directory / "public" / case / "discovery"
             verify(snapshot)
-            self.assertEqual(len(load(snapshot)["records"]), 10)
+            records = load(snapshot)["records"]
+            self.assertEqual(len(records), 10)
             self.assertEqual(
                 len(list((snapshot / "records").glob("*-generation.json"))), 10
             )
+            for record in records:
+                hyperfine_peak = producer.read_hyperfine_peak_ram_bytes(
+                    snapshot / record["raw"]["generation"]
+                )
+                self.assertEqual(
+                    record["result"]["metadata"]["generation_peak_ram_bytes"],
+                    hyperfine_peak,
+                )
+                if "generation_peak_ram_bytes" in record["metrics"]:
+                    self.assertEqual(
+                        record["metrics"]["generation_peak_ram_bytes"],
+                        hyperfine_peak,
+                    )
             self.assertNotIn(
                 "PRIVATE-SYNTHETIC-CLI-OUTPUT",
                 "".join(p.read_text() for p in snapshot.rglob("*.json")),
@@ -745,7 +846,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 14)
+        self.assertEqual(len(names), 17)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -1670,7 +1771,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 14), ("slow", 1), ("all", 15)):
+        for lane, count in (("fast", 17), ("slow", 1), ("all", 18)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
@@ -1702,6 +1803,146 @@ disable_threshold_subtraction = false
                 "paper-massless-soft-cff4d-arb" in selected, lane != "fast"
             )
             self.assertTrue(set(selected) <= cases.keys())
+
+    def test_multigraph_scalar_fixture_hashes_all_inputs_and_combines_dot(self):
+        for route in ("orientation-3d", "explicit-3d", "projected-4d"):
+            with self.subTest(route=route):
+                fixture = producer.Fixture.from_suite(
+                    self.suite, f"scalar-3l-corpus-{route}", self.repository
+                )
+                self.assertEqual(
+                    fixture.expected_graph_names(), ["GL04", "GL16", "GL02"]
+                )
+                self.assertNotIn("graph_name", fixture.corpus)
+                self.assertEqual(
+                    fixture.corpus["graph_names"], ["GL04", "GL16", "GL02"]
+                )
+                for graph_file in (
+                    "benchmarks/performance/scalar-3l-gl04-q1-squared.dot",
+                    "benchmarks/performance/scalar-3l-gl16-q7-squared.dot",
+                    "benchmarks/performance/scalar-3l-gl02-energy-quartic.dot",
+                ):
+                    self.assertIn(graph_file, fixture.corpus["inputs"])
+                card = producer.tomllib.loads(fixture.card)
+                imports = [
+                    cmd for cmd in card["commands"] if cmd.startswith("import graphs ")
+                ]
+                self.assertEqual(len(imports), 1)
+                self.assertIn("corpus-graphs.dot", imports[0])
+                self.assertIsNotNone(fixture.combined_dot)
+                for name in ("GL04", "GL16", "GL02"):
+                    self.assertIn(f"digraph {name}", fixture.combined_dot)
+
+    def test_multigraph_validation_rejects_ambiguous_or_invalid_declarations(self):
+        base = json.loads(json.dumps(self.suite))
+        bad_both_names = json.loads(json.dumps(base))
+        bad_both_names["workloads"]["scalar-3l-corpus"]["graph_name"] = "GL04"
+        with self.assertRaisesRegex(ValueError, "graph_name or graph_names"):
+            producer.Fixture.from_suite(
+                bad_both_names, "scalar-3l-corpus-projected-4d", self.repository
+            )
+
+        bad_dup_names = json.loads(json.dumps(base))
+        bad_dup_names["workloads"]["scalar-3l-corpus"]["graph_names"] = [
+            "GL04",
+            "GL04",
+        ]
+        with self.assertRaisesRegex(ValueError, "Invalid corpus graph_names"):
+            producer.Fixture.from_suite(
+                bad_dup_names, "scalar-3l-corpus-projected-4d", self.repository
+            )
+
+        bad_both_files = json.loads(json.dumps(base))
+        bad_both_files["workloads"]["scalar-3l-corpus"]["graph"] = (
+            "scalar-3l-gl04-q1-squared.dot"
+        )
+        with self.assertRaisesRegex(ValueError, "graph or graphs"):
+            producer.Fixture.from_suite(
+                bad_both_files, "scalar-3l-corpus-projected-4d", self.repository
+            )
+
+        bad_comparison = json.loads(json.dumps(base))
+        bad_comparison["representation_comparisons"]["bad-ltd-vs-cff"] = {
+            "case": "scalar-3l-corpus-projected-4d",
+            "comparison": "ltd_vs_cff",
+        }
+        with self.assertRaisesRegex(ValueError, "Invalid representation comparison"):
+            producer.Fixture.cases(bad_comparison)
+
+    def test_multigraph_generate_sums_reports_and_rejects_partial_or_duplicate(self):
+        fixture = producer.Fixture.from_suite(
+            self.suite, "scalar-3l-corpus-projected-4d", self.repository
+        )
+
+        def make_stats(eval_count, secs, nanos):
+            return {
+                "evaluator_count": eval_count,
+                "total_time": {"secs": secs, "nanos": nanos},
+                "evaluator_spenso_time": {"secs": 0, "nanos": nanos},
+                "evaluator_symbolica_time": {"secs": 0, "nanos": nanos},
+                "evaluator_compile_time": {"secs": 0, "nanos": 0},
+            }
+
+        def run_with_reports(reports, name):
+            directory = self.directory / name
+
+            def fake_cli(command, repository, log_path, deadline, **_):
+                state = directory / "state"
+                state.mkdir()
+                self.assertTrue((directory / "corpus-graphs.dot").is_file())
+                (state / "generation_summary.json").write_text(
+                    json.dumps({"peak_ram_bytes": 64 * 1024**2, "reports": reports})
+                )
+
+            with patch.object(producer, "run_cli", side_effect=fake_cli):
+                return producer.generate(
+                    Path("/bin/true"),
+                    self.repository,
+                    directory,
+                    fixture,
+                    producer.time.monotonic() + 60,
+                )
+
+        _, _, metadata = run_with_reports(
+            [
+                {"graph_name": "GL04", "stats": make_stats(7, 1, 200_000_000)},
+                {"graph_name": "GL16", "stats": make_stats(4, 0, 500_000_000)},
+                {"graph_name": "GL02", "stats": make_stats(7, 2, 300_000_000)},
+            ],
+            "multi-ok",
+        )
+        self.assertEqual(metadata["evaluator_count"], 18)
+        self.assertAlmostEqual(metadata["generation_total_seconds"], 4.0)
+        self.assertAlmostEqual(metadata["generation_evaluator_spenso_seconds"], 1.0)
+
+        with self.assertRaisesRegex(ValueError, "requested graph"):
+            run_with_reports(
+                [
+                    {"graph_name": "GL04", "stats": make_stats(7, 1, 0)},
+                    {"graph_name": "GL16", "stats": make_stats(4, 1, 0)},
+                ],
+                "multi-missing",
+            )
+
+        with self.assertRaisesRegex(ValueError, "requested graph"):
+            run_with_reports(
+                [
+                    {"graph_name": "GL04", "stats": make_stats(7, 1, 0)},
+                    {"graph_name": "GL04", "stats": make_stats(4, 1, 0)},
+                    {"graph_name": "GL02", "stats": make_stats(7, 1, 0)},
+                ],
+                "multi-duplicate",
+            )
+
+        with self.assertRaisesRegex(ValueError, "did not build any evaluators"):
+            run_with_reports(
+                [
+                    {"graph_name": "GL04", "stats": make_stats(7, 1, 0)},
+                    {"graph_name": "GL16", "stats": make_stats(0, 1, 0)},
+                    {"graph_name": "GL02", "stats": make_stats(7, 1, 0)},
+                ],
+                "multi-zero-eval",
+            )
 
 
 if __name__ == "__main__":

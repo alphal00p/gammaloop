@@ -317,6 +317,7 @@ impl TypstRenderer {
             .arg(prepared.root());
         self.run_typst(
             &mut command,
+            output,
             &format!("rendering {}", output.display()),
             Some(RenderContext {
                 input: &prepared.dot_path,
@@ -458,6 +459,7 @@ impl TypstRenderer {
             .arg(root);
         self.run_typst(
             &mut command,
+            output,
             &format!("compiling template {}", output.display()),
             None,
         )
@@ -666,9 +668,16 @@ impl TypstRenderer {
     fn run_typst(
         &self,
         command: &mut Command,
+        output_path: &Path,
         description: &str,
         context: Option<RenderContext<'_>>,
     ) -> Result<()> {
+        if output_path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+        {
+            command.args(["--input", "linnest-identity-targets=true"]);
+        }
         let output = command
             .output()
             .with_context(|| format!("failed to run typst while {description}"))?;
@@ -678,7 +687,7 @@ impl TypstRenderer {
             let stderr = String::from_utf8_lossy(&output.stderr);
 
             // Build detailed error message
-            let mut error_msg = format!("typst failed while {description}");
+            let mut error_msg = format!("typst failed while {description} ({})", output.status);
 
             // Show the command that was executed
             let cmd_str = format!("{:?}", command);
@@ -747,6 +756,7 @@ impl TypstRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     fn value_dict(fields: impl IntoIterator<Item = (impl Into<String>, TypstValue)>) -> TypstValue {
         TypstValue::Dictionary(
@@ -844,7 +854,7 @@ mod tests {
         fs::write(
             &executable,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo 'typst 0.15.0'\nelse\n  [ \"$1\" = \"compile\" ] || exit 2\n  for arg in \"$@\"; do\n    [ \"$arg\" = \"--input\" ] && exit 3\n  done\n  cp \"$2\" '{}'\n  printf '<svg>rendered</svg>' > \"$3\"\nfi\n",
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo 'typst 0.15.0'\nelse\n  [ \"$1\" = \"compile\" ] || exit 2\n  [ \"$#\" = 7 ] && [ \"$6\" = \"--input\" ] && [ \"$7\" = \"linnest-identity-targets=true\" ] || exit 3\n  cp \"$2\" '{}'\n  printf '<svg>rendered</svg>' > \"$3\"\nfi\n",
                 captured.display()
             ),
         )
@@ -890,6 +900,15 @@ mod tests {
                 .is_some()
         );
         assert!(KURVST_PACKAGE_ASSETS.get_file("src/impl.typ").is_some());
+        for name in ["ec-layout.wasm", "LICENSE.ec-layout"] {
+            assert!(
+                !LINNEST_PACKAGE_ASSETS
+                    .get_file(name)
+                    .unwrap()
+                    .contents()
+                    .is_empty()
+            );
+        }
         for package in [&LINNEST_PACKAGE_ASSETS, &KURVST_PACKAGE_ASSETS] {
             assert!(package.files().all(|file| {
                 let path = file.path();
@@ -897,7 +916,13 @@ mod tests {
                     && path.extension().is_some_and(|extension| extension == "typ"))
                     || matches!(
                         path.to_str(),
-                        Some("typst.toml" | "linnest.wasm" | "kurvst.wasm")
+                        Some(
+                            "typst.toml"
+                                | "linnest.wasm"
+                                | "kurvst.wasm"
+                                | "ec-layout.wasm"
+                                | "LICENSE.ec-layout"
+                        )
                     )
             }));
         }
@@ -1082,6 +1107,9 @@ mod tests {
             .to_svg(&TypstRenderRequest::new(dot, config))
             .unwrap();
         assert!(svg.contains("<svg"));
+        for kind in ["node", "edge", "halfedge"] {
+            assert!(svg.contains(&format!("#linnet-{kind}-")));
+        }
 
         let templates = base.join(DEFAULT_TEMPLATE_SUBDIR);
         let assertions = templates.join("generic-assertions.typ");
@@ -1278,22 +1306,52 @@ mod tests {
             .compile_template(&assertions, base.join("generic-assertions.pdf"), &[])
             .unwrap();
 
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let gamma_assertions = manifest.join("tests/resources/gamma-style-behavior.typ");
-        // The fixture imports across the workspace, so root the compilation there.
-        let workspace = manifest.join("../..").canonicalize().unwrap();
-        let imports = [
-            "crates/linnest/typst/src/lib.typ",
-            "assets/embedded/drawing/templates/layout-core.typ",
-            "docs/assets/typst/portal-graphs/edge-style.typ",
-        ]
-        .map(|import| workspace.join(import));
+        let repository = env::var_os("GAMMALOOP_WORKSPACE_ROOT")
+            .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                env::var_os("CARGO_MANIFEST_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+                    .join("../..")
+            });
+        let gamma_assertions =
+            repository.join("crates/clinnet/tests/resources/gamma-style-behavior.typ");
         renderer
             .compile_template(
                 &gamma_assertions,
                 base.join("gamma-style-assertions.pdf"),
-                &imports.each_ref().map(PathBuf::as_path),
+                &[&repository],
             )
+            .unwrap();
+
+        let preparation_assertions =
+            repository.join("crates/clinnet/tests/resources/preparation-behavior.typ");
+        renderer
+            .compile_template(
+                &preparation_assertions,
+                base.join("preparation-assertions.pdf"),
+                &[&repository],
+            )
+            .unwrap();
+
+        // Drawing supplied geometry must not load the unused EC seed plugin.
+        fs::remove_file(templates.join(LINNEST_PACKAGE_DIR).join("ec-layout.wasm")).unwrap();
+        let precomputed = templates.join("precomputed-without-ec.typ");
+        fs::write(
+            &precomputed,
+            r#"#import "crates/linnest/typst/src/graph.typ" as graph
+#import "crates/linnest/typst/src/render/layout.typ": layout-graph
+#let g = graph.build({
+  graph.node(<v>, pos: graph.pos(x: 0, y: 0))
+  graph.edge(graph.source(<v>), pos: graph.pos(x: 2, y: 0))
+})
+#context layout-graph((layouts: none, draw: (title: none)), g)
+"#,
+        )
+        .unwrap();
+        renderer
+            .compile_template(&precomputed, base.join("precomputed-without-ec.pdf"), &[])
             .unwrap();
 
         fs::remove_dir_all(base).unwrap();

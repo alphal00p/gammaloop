@@ -3,6 +3,7 @@ use crate::graph::LoopMomentumBasis;
 use crate::momentum::sample::{ExternalFourMomenta, ExternalThreeMomenta};
 use crate::utils::{F, cut_energy, external_energy_atom_from_index, ose_atom_from_index};
 use bincode_trait_derive::{Decode, Encode};
+use feynkit_cff::HSurface;
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeIndex, EdgeVec};
 use rug::Rational;
@@ -40,40 +41,19 @@ impl Eq for Hsurface {}
 
 impl Hsurface {
     pub(crate) fn to_atom(&self, cut_edges: &[EdgeIndex]) -> Atom {
-        let (symbolic_positive_energies, symbolic_negative_energies) =
-            [&self.positive_energies, &self.negative_energies]
-                .iter()
-                .map(|energies| {
-                    energies
-                        .iter()
-                        .map(|i| {
-                            if cut_edges.contains(i) {
-                                cut_energy(*i)
-                            } else {
-                                ose_atom_from_index(*i)
-                            }
-                        })
-                        .collect_vec()
-                })
-                .collect_tuple()
-                .unwrap_or_else(|| unreachable!());
-
-        let symbolic_shift = self
-            .external_shift
-            .iter()
-            .fold(Atom::new(), |sum, (i, sign)| {
-                Atom::num(*sign) * external_energy_atom_from_index(*i) + &sum
-            });
-
-        let symbolic_sum_positive_energies = symbolic_positive_energies
-            .iter()
-            .fold(Atom::new(), |sum, e| sum + e);
-
-        let symbolic_sum_negative_energies = symbolic_negative_energies
-            .iter()
-            .fold(Atom::new(), |sum, e| sum + e);
-
-        symbolic_sum_positive_energies - &symbolic_sum_negative_energies + &symbolic_shift
+        HSurface::terms_to_atom_with(
+            &self.positive_energies,
+            &self.negative_energies,
+            self.external_shift.iter().map(|(edge, sign)| (edge, sign)),
+            |edge| {
+                if cut_edges.contains(&edge) {
+                    cut_energy(edge)
+                } else {
+                    ose_atom_from_index(edge)
+                }
+            },
+            external_energy_atom_from_index,
+        )
     }
 
     /// Whether the surface vanishes for every loop momentum, so that a denominator

@@ -1,23 +1,19 @@
-use eyre::Context;
+use feynkit_graph::expressions::evaluate_overall_factor;
 use linnet::parser::GlobalData;
 use symbolica::atom::Atom;
 
-use crate::{
-    feyngen::diagram_generator::evaluate_overall_factor,
-    graph::{GroupId, threshold_counterterms::ThresholdCountertermSpec},
-};
+use crate::graph::GroupId;
+use crate::graph::dot_keys::RuntimeDotKeys;
+use crate::graph::threshold_counterterms::ThresholdCountertermSpec;
 
-use super::{
-    Graph,
-    parse::{ParseGraph, StripParse, ToQuoted},
-};
+use super::Graph;
+use super::parse::ToQuoted;
 
+/// Graph-level payloads of a diagram converted from FeynKit.
 #[derive(Clone, Debug)]
 pub struct ParseData {
     pub name: String,
     pub overall_factor: Atom,
-    pub projectors: Option<Atom>,
-    pub num: Atom,
     pub parameters: Vec<Atom>,
     pub group_id: Option<GroupId>,
     pub is_group_master: bool,
@@ -29,9 +25,7 @@ impl Default for ParseData {
         ParseData {
             name: String::new(),
             overall_factor: Atom::one(),
-            projectors: None,
             parameters: Vec::new(),
-            num: Atom::one(),
             group_id: None,
             is_group_master: false,
             threshold_counterterms: None,
@@ -39,137 +33,29 @@ impl Default for ParseData {
     }
 }
 
-impl ParseData {
-    pub(crate) fn with_overall_factor(self, overall_factor: Atom) -> Self {
-        ParseData {
-            name: self.name,
-            overall_factor,
-            projectors: self.projectors,
-            num: self.num,
-            parameters: self.parameters,
-            group_id: self.group_id,
-            is_group_master: self.is_group_master,
-            threshold_counterterms: self.threshold_counterterms,
-        }
-    }
-
-    pub(crate) fn with_projectors(self, polarizations: Atom) -> Self {
-        ParseData {
-            name: self.name,
-            overall_factor: self.overall_factor,
-            projectors: Some(polarizations),
-            num: self.num,
-            parameters: self.parameters,
-            group_id: self.group_id,
-            is_group_master: self.is_group_master,
-            threshold_counterterms: self.threshold_counterterms,
-        }
-    }
-
-    pub(crate) fn with_num(self, num: Atom) -> Self {
-        ParseData {
-            name: self.name,
-            overall_factor: self.overall_factor,
-            projectors: self.projectors,
-            num,
-            parameters: self.parameters,
-            group_id: self.group_id,
-            is_group_master: self.is_group_master,
-            threshold_counterterms: self.threshold_counterterms,
-        }
-    }
-}
-
-impl TryFrom<linnet::parser::GlobalData> for ParseData {
-    type Error = color_eyre::Report;
-
-    fn try_from(value: linnet::parser::GlobalData) -> color_eyre::Result<Self> {
-        let mut parse_data = ParseData {
-            name: value.name,
-            ..Default::default()
-        };
-
-        if let Some(factor) = value.statements.get("overall_factor") {
-            parse_data = parse_data
-                .with_overall_factor(factor.strip_parse().context("overall_factor").unwrap());
-        }
-
-        if let Some(polarizations) = value.statements.get("projector") {
-            parse_data = parse_data
-                .with_projectors(polarizations.strip_parse().context("projector").unwrap());
-        }
-
-        if let Some(factor) = value.statements.get("num") {
-            parse_data = parse_data.with_num(factor.strip_parse().context("num").unwrap());
-        }
-
-        if let Some(is_group_master) = value.statements.get("is_group_master") {
-            parse_data.is_group_master = is_group_master
-                .strip_parse()
-                .context("is_group_master")
-                .unwrap();
-        }
-
-        if let Some(group_id) = value.statements.get("group_id") {
-            parse_data.group_id =
-                Some(GroupId(group_id.strip_parse().context("group_id").unwrap()));
-        }
-
-        if let Some(params) = value.statements.get("params") {
-            let params: String = params.strip_parse().context("params").unwrap();
-            parse_data.parameters = params
-                .split(';')
-                .map(str::trim)
-                .filter(|param| !param.is_empty())
-                .map(|param| {
-                    param
-                        .strip_parse()
-                        .with_context(|| format!("params entry {param}"))
-                        .unwrap()
-                })
-                .collect();
-        }
-
-        if let Some(threshold_counterterms) = value.statements.get("threshold_counterterms") {
-            // Linnet decodes the quoted-string layer. Unknown Graphviz escapes remain
-            // literal, preserving meaningful TOML backslashes for its own parser.
-            parse_data.threshold_counterterms = Some(
-                ThresholdCountertermSpec::parse_toml(threshold_counterterms)
-                    .context("threshold_counterterms graph attribute")?,
-            );
-        }
-
-        Ok(parse_data)
-    }
-}
-
 impl Graph {
-    pub(crate) fn global_data(&self, include_autogenerated_fields: bool) -> GlobalData {
-        let mut g = GlobalData::from(());
-
-        // println!("Name: {}", self.name);
-        g.add_name(self.name.clone());
-
-        g.statements
-            .insert("num".to_string(), self.global_prefactor.num.to_quoted());
-
-        g.statements.insert(
-            "projector".to_string(),
-            self.global_prefactor.projector.to_quoted(),
-        );
-        // g.statements.insert(
-        //     "overall_factor".to_string(),
-        //     self.global_prefactor.color.to_canonical_string(),
-        // );
-        g.statements.insert(
-            "overall_factor".to_string(),
-            self.overall_factor.to_quoted(),
-        );
-
-        g.statements.insert(
-            "overall_factor_evaluated".to_string(),
+    /// Add GammaLoop's graph keys of [`RuntimeDotKeys`] to `global`: the group, the
+    /// additional parameters and the threshold-counterterm directives when they are set,
+    /// and the display key `overall_factor_evaluated`. On a group master or an ungrouped
+    /// graph, directives equal to the generated default are written only when
+    /// `include_autogenerated_fields` asks for them; a group member writes only explicit
+    /// directives.
+    pub(crate) fn add_runtime_dot_statements(
+        &self,
+        global: &mut GlobalData,
+        include_autogenerated_fields: bool,
+    ) {
+        let statements = &mut global.statements;
+        statements.insert(
+            RuntimeDotKeys::OVERALL_FACTOR_EVALUATED.to_owned(),
             evaluate_overall_factor(self.overall_factor.as_view()).to_quoted(),
         );
+        if let Some(group_id) = self.group_id {
+            statements.insert(RuntimeDotKeys::GROUP_ID.to_owned(), group_id.0.to_string());
+        }
+        if self.is_group_master {
+            statements.insert(RuntimeDotKeys::IS_GROUP_MASTER.to_owned(), true.to_string());
+        }
 
         if !self.param_builder.pairs.additional_params.params.is_empty() {
             let params = self
@@ -181,126 +67,91 @@ impl Graph {
                 .map(ToQuoted::to_quoted)
                 .collect::<Vec<_>>()
                 .join(";");
-            g.statements.insert("params".to_string(), params);
+            statements.insert(RuntimeDotKeys::PARAMS.to_owned(), params);
         }
 
-        // Preserve native implicit defaults on group members; serializing them as explicit
-        // master-topology directives would change their meaning on reimport.
-        if !self.threshold_counterterms.autogenerated
-            || (include_autogenerated_fields && (self.group_id.is_none() || self.is_group_master))
-        {
-            let threshold_counterterms = self
-                .threshold_counterterms
+        let thresholds = &self.threshold_counterterms;
+        let written = if ThresholdCountertermSpec::owned_by(self.group_id, self.is_group_master) {
+            // Import generates the default when the key is absent, so the short level omits
+            // directives equal to it. Invariant: for an owner, import flags exactly the
+            // directives equal to the default as generated (`Autogen::read_or_recognize`),
+            // so the flag carries nothing that this value comparison drops.
+            include_autogenerated_fields || thresholds.value != ThresholdCountertermSpec::default()
+        } else {
+            // Preserve native implicit defaults on group members; serializing them as
+            // explicit master-topology directives would change their meaning on reimport.
+            !thresholds.autogenerated
+        };
+        if written {
+            let threshold_counterterms = thresholds
                 .to_toml()
                 .expect("validated threshold_counterterms should serialize to TOML");
-            g.statements.insert(
-                "threshold_counterterms".to_string(),
+            statements.insert(
+                RuntimeDotKeys::THRESHOLD_COUNTERTERMS.to_owned(),
                 // Keep line breaks literal for readable embedded text; Linnet supplies
                 // the outer quotes and escapes the semantic statement value.
                 format!("\n{threshold_counterterms}"),
             );
         }
-
-        g
-    }
-}
-
-impl ParseGraph {
-    pub(crate) fn global_data(&self) -> GlobalData {
-        let mut g = GlobalData::from(());
-
-        // println!("Name: {}", self.name);
-        g.add_name(self.global_data.name.clone());
-
-        g.statements
-            .insert("num".to_string(), self.global_data.num.to_quoted());
-        if let Some(proj) = &self.global_data.projectors {
-            g.statements
-                .insert("projector".to_string(), proj.to_quoted());
-        }
-
-        // g.statements.insert(
-        //     "overall_factor".to_string(),
-        //     self.global_prefactor.color.to_canonical_string(),
-        // );
-        g.statements.insert(
-            "overall_factor".to_string(),
-            self.global_data.overall_factor.to_quoted(),
-        );
-
-        if !self.global_data.parameters.is_empty() {
-            let params = self
-                .global_data
-                .parameters
-                .iter()
-                .map(ToQuoted::to_quoted)
-                .collect::<Vec<_>>()
-                .join(";");
-            g.statements.insert("params".to_string(), params);
-        }
-
-        if let Some(threshold_counterterms) = &self.global_data.threshold_counterterms {
-            let threshold_counterterms = threshold_counterterms
-                .to_toml()
-                .expect("validated threshold_counterterms should serialize to TOML");
-            g.statements.insert(
-                "threshold_counterterms".to_string(),
-                format!("\n{threshold_counterterms}"),
-            );
-        }
-
-        g
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use linnet::{
-        half_edge::nodestore::NodeStorageVec,
-        parser::{DotGraph, DotVertexData},
-    };
+    use linnet::half_edge::nodestore::NodeForest;
+    use linnet::parser::DotGraph;
+    use symbolica::atom::Atom;
+    use symbolica::parser::ParseSettings;
 
-    use crate::{
-        dot,
-        graph::{Graph, parse::IntoGraph},
-        initialisation::test_initialise,
-        processes::DotExportSettings,
-    };
+    use super::evaluate_overall_factor;
+
+    use crate::dot;
+    use crate::graph::Graph;
+    use crate::initialisation::test_initialise;
+    use crate::processes::DotExportSettings;
+
+    #[test]
+    fn evaluates_canonical_feynkit_factor_namespace() {
+        test_initialise().unwrap();
+        let factor = Atom::parse(
+            "InternalFermionLoopSign(-1)*CouplingsMultiplicity(2)/AutG(4)\
+             +NumeratorDependentGrouping(7,2,3)",
+            "feynkit_generator_factor",
+            ParseSettings::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            evaluate_overall_factor(factor.as_view()),
+            Atom::parse("11/2", "factor_expected", ParseSettings::default()).unwrap()
+        );
+    }
 
     #[test]
     fn params_roundtrip_in_global_data() {
         test_initialise().unwrap();
-        match dot!(digraph params_roundtrip {
+        let graph: Graph = dot!(digraph params_roundtrip {
             graph [
                 overall_factor = 1;
                 multiplicity_factor = 1;
                 params = "a;b;c";
+                projector = 1;
             ]
-            edge [pdg=1000]
+            edge [pdg=1000 num=1]
+            node [num=1]
             ext [style=invis]
             ext -> v4
             ext -> v5
             v6 -> ext
-            v5 -> v4 [lmb_index=0];
-            v6 -> v5;
-            v4 -> v6;
+            v5 -> v4 [lmb_id=0];
+            v6 -> v5 ;
+            v4 -> v6 ;
         },"scalars")
-        {
-            Ok(g) => {
-                let g: Graph = g;
-                // g.to_dot_graph_with_settings().dot()
-                let serialized = g.dot_serialize(&DotExportSettings::default());
-                let parsed: DotGraph<NodeStorageVec<DotVertexData>> =
-                    DotGraph::from_string(serialized).unwrap();
-
-                assert_eq!(
-                    parsed.global_data.statements.get("params"),
-                    Some(&"a;b;c".to_string())
-                );
-            }
-            Err(e) => {
-                eprintln!("Graph parsing failed: {:?}", e);
-            }
-        }
+        .unwrap();
+        let serialized = graph.dot_serialize(&DotExportSettings::default()).unwrap();
+        let parsed: DotGraph<NodeForest> = DotGraph::from_string(serialized).unwrap();
+        assert_eq!(
+            parsed.global_data.statements["params"],
+            "gammalooprs::a;gammalooprs::b;gammalooprs::c"
+        );
     }
 }

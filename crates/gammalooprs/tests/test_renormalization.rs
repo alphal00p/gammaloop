@@ -1,10 +1,9 @@
 use gammalooprs::{
-    dot,
-    graph::{Graph, parse::IntoGraph},
+    graph::Graph,
     initialisation::test_initialise,
-    model::{InputParamCard, Model},
+    model::{InputParamCard, Model, ModelGammaLoopExt},
     numerator::{aind::Aind, symbolica_ext::NumeratorAtomExt},
-    processes::{Amplitude, AmplitudeGraph},
+    processes::{Amplitude, AmplitudeGraph, DotExportSettings},
     utils::{GS, load_generic_model},
     uv::{
         ApproximationType, RenormalizationPart, RenormalizationPrescriptionSettings,
@@ -13,16 +12,16 @@ use gammalooprs::{
     },
 };
 use idenso::{
-    Cookable, IndexTooling, coad, cof,
-    color::{CS, ColorSimplifier},
-    color_idx,
-    dirac::GammaSimplifier,
-    shorthands::{metric::MetricSimplifier, schoonschip::Schoonschip},
+    CookMode, CookSettings, IndexTooling, coad, cof,
+    color::{CS, ColorSimplifier, ColorSimplifySettings},
+    color_cas, color_idx,
+    dirac::GammaSimplifySettings,
+    tensor::{ContractSettings, SymbolicTensor},
 };
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
     shadowing::symbolica_utils::LogPrint,
-    structure::abstract_index::AbstractIndex,
+    structure::{abstract_index::AbstractIndex, representation::RepName},
 };
 use symbolica::{
     atom::{Atom, AtomCore, Symbol},
@@ -58,21 +57,51 @@ fn pole_part_uv_settings() -> UVgenerationSettings {
 // Their ghost-gluon momentum and color conventions differ as well, so the net
 // graph sign cannot be inferred from the ghost-edge count or applied globally.
 pub fn align_to_rqft(atom: &Atom, model: &Model) -> Atom {
-    (model
-        .apply_parameter_replacement_rules(
-            &model.apply_coupling_replacement_rules(&atom.simplify_color().expand()),
-        )
+    let cooking = CookSettings::indices()
+        .with_mode(CookMode::ReversibleEncoding)
+        .with_representation_payloads(true, true);
+    let color = SymbolicTensor::infer(cooking.try_cook(atom.as_view()).unwrap())
+        .unwrap()
+        .simplify_algebra(&idenso::tensor::AlgebraSettings {
+            color: Some(ColorSimplifySettings::default()),
+            ..Default::default()
+        })
+        .unwrap()
+        .contract(idenso::tensor::ContractSettings {
+            collect_chains: false,
+            collect_traces: false,
+            ..Default::default()
+        })
+        .unwrap();
+    let color = cooking.uncook(color.expression().as_view());
+    let expression = model
+        .apply_parameter_replacement_rules(&model.expand_couplings(&color))
         .replace(parse_lit!(gammalooprs::dim))
         .with(parse_lit!(4))
-        .collect_factors()
-        .simplify_metrics()
-        .simplify_gamma()
-        .simplify_color()
+        .collect_factors();
+    let expression = SymbolicTensor::infer(cooking.try_cook(expression.as_view()).unwrap())
+        .unwrap()
+        .contract(ContractSettings::default().without_rank_one_tensors())
+        .unwrap()
+        .simplify_algebra(&idenso::tensor::AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default()),
+            color: Some(ColorSimplifySettings::default()),
+            epsilon: true,
+            ..Default::default()
+        })
+        .unwrap()
+        .contract(idenso::tensor::ContractSettings {
+            collect_chains: false,
+            collect_traces: false,
+            ..Default::default()
+        })
+        .unwrap()
         .to_dots()
-        .replace(CS.tr)
-        .with(Atom::num((1, 2)))
+        .unwrap();
+    (cooking
+        .uncook(expression.expression().as_view())
         .replace(CS.nc)
-        .with(CS.ca)
+        .with(color_cas!(2, coad!(8)))
         // RQFT closed-quark-loop references write the flavor-summed index as
         // T_F = n_f / 2. External projection traces must first be restored to C_F.
         .replace(color_idx!(2, cof!(3)))
@@ -249,13 +278,15 @@ fn rqft_alignment_normalizes_positive_uv_scale_logs() {
 #[test]
 fn scalar_pole_part() {
     test_initialise().unwrap();
-    let sunrise: Vec<Graph> = dot!( digraph sunrise{
-        edge [particle=scalar_1]
-        A -> B    [ id=0]
-        A -> B     [ id=1]
-        A -> B   [ id=2]
-
-    },"scalars")
+    let sunrise: Vec<Graph> = Graph::from_dot(
+        stringify!(digraph sunrise {
+            edge [particle=scalar_1]
+            A -> B [id=0]
+            A -> B [id=1]
+            A -> B [id=2]
+        }),
+        &load_generic_model("scalars"),
+    )
     .unwrap();
 
     let mut results = Vec::new();
@@ -283,14 +314,32 @@ fn scalar_pole_part() {
             },
             ..Default::default()
         };
-        let a = amp.graphs[0].renormalization_part(&settings).unwrap();
+        let a = amp.graphs[0]
+            .renormalization_part(&model, &settings)
+            .unwrap();
 
         println!("ren part: {:>}", a);
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let color = a
+            .cooked_tensor()
+            .unwrap()
+            .simplify_algebra(&idenso::tensor::AlgebraSettings {
+                color: Some(ColorSimplifySettings::default()),
+                ..Default::default()
+            })
+            .unwrap()
+            .contract(idenso::tensor::ContractSettings {
+                collect_chains: false,
+                collect_traces: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let color = cooking.uncook(color.expression().as_view());
         println!(
             "ren part: {:>}",
-            model.apply_parameter_replacement_rules(
-                &model.apply_coupling_replacement_rules(&a.simplify_color().expand())
-            )
+            model.apply_parameter_replacement_rules(&model.expand_couplings(&color))
         );
         assert!(
             !a.is_zero(),
@@ -298,19 +347,22 @@ fn scalar_pole_part() {
         );
         let mut pole_amp = Amplitude::from_graph_list("bub_poles", sunrise.clone()).unwrap();
         let poles = pole_amp.graphs[0]
-            .renormalization_part(&UVgenerationSettings {
-                renormalization_prescription: RenormalizationPrescriptionSettings {
-                    log_divergent: ApproximationType::PolePart,
-                    massive_power_divergent: ApproximationType::PolePart,
-                    massless_power_divergent: ApproximationType::PolePart,
-                    ..Default::default()
+            .renormalization_part(
+                &model,
+                &UVgenerationSettings {
+                    renormalization_prescription: RenormalizationPrescriptionSettings {
+                        log_divergent: ApproximationType::PolePart,
+                        massive_power_divergent: ApproximationType::PolePart,
+                        massless_power_divergent: ApproximationType::PolePart,
+                        ..Default::default()
+                    },
+                    ..settings
                 },
-                ..settings
-            })
+            )
             .unwrap();
         assert!(!poles.is_zero());
         assert!(poles.contains_symbol(GS.dim_epsilon));
-        results.push((a.expression, poles.expression));
+        results.push((a.into_expression(), poles.into_expression()));
     }
     assert!((&results[0].0 - &results[1].0).expand().is_zero());
     assert!((&results[0].1 - &results[1].1).expand().is_zero());
@@ -326,9 +378,10 @@ fn finite_part_quark_lo() {
     )
     .unwrap();
     model.simplify(&mut restriction).unwrap();
-    let g: Vec<Graph> = dot!(digraph d1 {
+    let g: Vec<Graph> = Graph::from_dot(
+        r#"digraph d1 {
           overall_factor= "+1"
-          projector = "spenso::g(spenso::cof(3,hedge(2)),spenso::dind(spenso::cof(3,hedge(1))))/4/3*(Q(0,spenso::mink(4,1))*spenso::gamma(spenso::bis(4,hedge(1)),spenso::bis(4,hedge(2)),spenso::mink(4,1)))"
+          projector = "spenso::g(spenso::cof(3,hedge(2,1)),spenso::dind(spenso::cof(3,hedge(1,1))))/4/3*(Q(0,spenso::mink(4,1))*spenso::gamma(spenso::bis(4,hedge(1,1)),spenso::bis(4,hedge(2,1)),spenso::mink(4,1)))"
 
           in1 [style=invis];
           in1 -> v1:1
@@ -340,7 +393,8 @@ fn finite_part_quark_lo() {
 
           v1 -> v2 [particle= "d"];
           v2 -> v1 [particle= "g"];
-        }, &model
+        }"#,
+        &model,
     )
     .unwrap();
 
@@ -366,10 +420,13 @@ fn finite_part_quark_lo() {
         };
 
         let a = amp.graphs[0]
-            .renormalization_part(&UVgenerationSettings {
-                project_integrated_uv_cts_onto_tensor_integrals,
-                ..pole_part_uv_settings()
-            })
+            .renormalization_part(
+                &model,
+                &UVgenerationSettings {
+                    project_integrated_uv_cts_onto_tensor_integrals,
+                    ..pole_part_uv_settings()
+                },
+            )
             .unwrap();
 
         println!("ren part: {:>}", a.log_print(Some(80)));
@@ -386,11 +443,14 @@ fn finite_part_quark_lo() {
         assert!((&aligned_pole - expected).expand().is_zero());
 
         let muv = amp.graphs[0]
-            .renormalization_part(&UVgenerationSettings {
-                softct: false,
-                project_integrated_uv_cts_onto_tensor_integrals,
-                ..Default::default()
-            })
+            .renormalization_part(
+                &model,
+                &UVgenerationSettings {
+                    softct: false,
+                    project_integrated_uv_cts_onto_tensor_integrals,
+                    ..Default::default()
+                },
+            )
             .unwrap();
         let muv = align_external_quark(&muv).replace(GS.dim_epsilon).with(0);
         assert!(!aligned_pole.is_zero());
@@ -400,9 +460,18 @@ fn finite_part_quark_lo() {
         // also covers equivalent forms such as log(mUV²/μ_R²), without imposing
         // a particular logarithm spelling or rewriting complex branches.
         let log_coefficient = Atom::var(GS.mu_r_sq) * muv.derivative(GS.mu_r_sq);
-        let contracted_log_coefficient = log_coefficient
-            .normalize_dots()
-            .metric_shorthand_to_dot()
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let contracted_log_coefficient =
+            SymbolicTensor::infer(cooking.try_cook(log_coefficient.as_view()).unwrap())
+                .unwrap()
+                .contract(ContractSettings::default())
+                .unwrap()
+                .to_dots()
+                .unwrap();
+        let contracted_log_coefficient = cooking
+            .uncook(contracted_log_coefficient.expression().as_view())
             .collect_factors();
         // Vakint can leave a repeated Lorentz dummy as an indexed momentum squared. After
         // contracting it and stripping the standard i/(16 pi^2) loop normalization,
@@ -425,9 +494,11 @@ fn finite_part_quark_lo() {
 #[test]
 fn finite_part_ghost_2loop() {
     test_initialise().unwrap();
-    let g: Vec<Graph> = dot!(digraph d1 {//0
+    let model = load_generic_model("sm");
+    let g: Vec<Graph> = Graph::from_dot(
+        r#"digraph d1 {//0
       overall_factor= "+1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -444,7 +515,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d2 {//1
       overall_factor= "+1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
 
       in1 [style=invis];
       in1 -> v1:0
@@ -462,7 +533,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d3 {//2
       overall_factor= "+1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
 
       in1 [style=invis];
       in1 -> v1:0
@@ -480,7 +551,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d4 {//3
       overall_factor= "-1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -497,7 +568,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d5 {//4
       overall_factor= "+1/2"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -514,7 +585,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d6 {//5
       overall_factor= "-1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -531,11 +602,11 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL00{//6
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         1:2	-> 0:3	 [id=2 particle="c"];
         0:4	-> 1:5	 [id=3 particle="c"];
         0:6	-> 3:7	 [id=4 particle="g"];
@@ -544,78 +615,78 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL01{//7
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         1:2	-> 0:3	 [id=2  particle="t"];
         0:4	-> 1:5	 [id=3 particle="t"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 2:11	 [id=6 dir=none particle="ghG"];
+        3:10	-> 2:11	 [id=6 particle="ghG"];
     }
 
     digraph GL02{//8
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         0:2	-> 1:3	 [id=2 dir=none particle="g"];
-        0:4	-> 1:5	 [id=3 dir=none particle="ghG"];
-        3:6	-> 0:7	 [id=4 dir=none particle="ghG"];
-        1:8	-> 2:9	 [id=5 dir=none particle="ghG"];
+        0:4	-> 1:5	 [id=3 particle="ghG"];
+        3:6	-> 0:7	 [id=4 particle="ghG"];
+        1:8	-> 2:9	 [id=5 particle="ghG"];
         2:10-> 3:11	 [id=6 dir=none particle="g"];
     }
 
     digraph GL03{//9
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none particle="ghG"];
-        0:4	-> 1:5	 [id=3 dir=none particle="ghG"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
+        0:4	-> 1:5	 [id=3 particle="ghG"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 2:11	 [id=6 dir=none particle="ghG"];
+        3:10	-> 2:11	 [id=6 particle="ghG"];
     }
 
     digraph GL04{//10
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none  particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none particle="ghG"];
-        0:4	-> 2:5	 [id=3 dir=none particle="ghG"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
+        0:4	-> 2:5	 [id=3 particle="ghG"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 1:11	 [id=6 dir=none particle="ghG"];
+        3:10	-> 1:11	 [id=6 particle="ghG"];
     }
 
 
     digraph GL05{//11
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 2:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 2:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        1:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        0:2	-> 1:3	 [id=2 dir=none particle="ghG"];
-        2:4	-> 0:5	 [id=3 dir=none particle="ghG"];
+        1:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        0:2	-> 1:3	 [id=2 particle="ghG"];
+        2:4	-> 0:5	 [id=3 particle="ghG"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 3:9	 [id=5 dir=none particle="g"];
         2:10	-> 3:11	 [id=6 dir=none particle="g"];
     }
 
     digraph GL06{//12
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
           exte0	 [style=invis];
-        exte0	-> 1:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
+        exte0	-> 1:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        0:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none  particle="ghG"];
+        0:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
         0:4	-> 3:5	 [id=3 dir=none  particle="g"];
         1:6	-> 2:7	 [id=4 dir=none  particle="g"];
         3:8	-> 2:9	 [id=5 particle="u"];
@@ -623,29 +694,31 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL07{//13
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 1:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
+        exte0	-> 1:0	 [id=0 particle="ghG" pin="x:@-left"];
            exte1	 [style=invis];
-        0:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none   particle="ghG"];
+        0:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
         0:4	-> 3:5	 [id=3 dir=none    particle="g"];
         1:6	-> 2:7	 [id=4 dir=none    particle="g"];
         2:8	-> 3:9	 [id=5 dir=none   particle="g"];
         2:10	-> 3:11	 [id=6 dir=none  particle="g"];
     }
     digraph GL10{//14
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         1:2	-> 0:3	 [id=2  particle="b"];
         0:4	-> 1:5	 [id=3  particle="b"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 2:11	 [id=6 dir=none   particle="ghG"];
-    })
+        3:10	-> 2:11	 [id=6 particle="ghG"];
+    }"#,
+        &model,
+    )
     .unwrap();
 
     let mut amp = Amplitude::from_graph_list("bub", g).unwrap();
@@ -660,26 +733,45 @@ fn finite_part_ghost_2loop() {
         ..settings.clone()
     };
 
-    let model = load_generic_model("sm");
-
     fn assert_new_paths_match_legacy(
         amp: &mut AmplitudeGraph,
+        model: &Model,
         a: RenormalizationPart,
         new_settings: &UVgenerationSettings,
     ) {
         let normalize = |atom: &Atom| {
-            atom.replace(parse_lit!(gammalooprs::dim))
-                .with(parse_lit!(4))
-                .simplify_metrics()
+            let atom = atom
+                .replace(parse_lit!(gammalooprs::dim))
+                .with(parse_lit!(4));
+            let cooking = CookSettings::indices()
+                .with_mode(CookMode::ReversibleEncoding)
+                .with_representation_payloads(true, true);
+            let atom = SymbolicTensor::infer(cooking.try_cook(atom.as_view()).unwrap())
+                .unwrap()
+                .contract(ContractSettings::default())
+                .unwrap()
                 .to_dots()
-                .simplify_color()
+                .unwrap()
+                .simplify_algebra(&idenso::tensor::AlgebraSettings {
+                    color: Some(ColorSimplifySettings::default()),
+                    ..Default::default()
+                })
+                .unwrap()
+                .contract(idenso::tensor::ContractSettings {
+                    collect_chains: false,
+                    collect_traces: false,
+                    ..Default::default()
+                })
+                .unwrap();
+            cooking
+                .uncook(atom.expression().as_view())
                 .expand_num()
                 .collect_factors()
         };
-        let new_part = amp.renormalization_part(new_settings).unwrap();
+        let new_part = amp.renormalization_part(model, new_settings).unwrap();
         assert_eq!(
-            normalize(&new_part.expression),
-            normalize(&a.expression),
+            normalize(new_part.expression()),
+            normalize(a.expression()),
             "New renormalization for graph {} gives:\n{}\n vs old\n{}",
             amp.graph.name,
             new_part.log_print(Some(120)),
@@ -689,7 +781,9 @@ fn finite_part_ghost_2loop() {
 
     // Each F_i below follows the summand order in the corresponding RQFT
     // `Fill forest(0)` definition.
-    let a = amp.graphs[0].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[0]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // RQFT ghost_nlo_0_in.h, H = p1.p1*i_*gs^4*ca^2:
     // F0 (140 -> 0) / H = +3/16*ep^-2 + 5/32*ep^-1.
     // F1 (140 -> DM -> 0) / H = -3/16*ep^-2.
@@ -704,9 +798,11 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[0], a, &new_settings);
+    assert_new_paths_match_legacy(&mut amp.graphs[0], &model, a, &new_settings);
 
-    let a = amp.graphs[1].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[1]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // RQFT ghost_nlo_1_in.h, H = p1.p1*i_*gs^4*ca^2:
     // F0 (140 -> 0) / H = +1/16*ep^-2 + 1/32*ep^-1.
     // F1 (140 -> oW -> 0) / H = -1/16*ep^-2.
@@ -719,9 +815,11 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[1], a, &new_settings);
+    assert_new_paths_match_legacy(&mut amp.graphs[1], &model, a, &new_settings);
 
-    let a = amp.graphs[2].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[2]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // RQFT ghost_nlo_2_in.h, H = p1.p1*i_*gs^4*ca^2:
     // F0 (140 -> 0) / H = +1/8*ep^-2 - 1/48*ep^-1.
     // F1 (not emitted by GammaLoop) / H = 0.
@@ -734,9 +832,11 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[2], a, &new_settings);
+    assert_new_paths_match_legacy(&mut amp.graphs[2], &model, a, &new_settings);
 
-    let a = amp.graphs[3].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[3]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // RQFT ghost_nlo_3_in.h, H = p1.p1*i_*gs^4*ca*nf:
     // F0 (140 -> 0) / H = -1/4*ep^-2 - 13/24*ep^-1.
     // F1 (140 -> zw -> 0) / H = +1/2*ep^-2 + 1/3*ep^-1.
@@ -748,9 +848,11 @@ fn finite_part_ghost_2loop() {
          *gs^4*nf*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[3], a, &new_settings);
+    assert_new_paths_match_legacy(&mut amp.graphs[3], &model, a, &new_settings);
 
-    let a = amp.graphs[4].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[4]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // RQFT ghost_nlo_4_in.h, H = p1.p1*i_*gs^4*ca^2:
     // F0 (140 -> 0) / H = +5/8*ep^-2 - 77/48*ep^-1.
     // F1 (not emitted by GammaLoop) / H = 0.
@@ -764,9 +866,11 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[4], a, &new_settings);
+    assert_new_paths_match_legacy(&mut amp.graphs[4], &model, a, &new_settings);
 
-    let a = amp.graphs[5].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[5]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // RQFT ghost_nlo_5_in.h, H = p1.p1*i_*gs^4*ca^2:
     // F0 (140 -> 0) / H = +5/24*ep^-1.
     // F1 (not emitted by GammaLoop) / H = 0.
@@ -779,16 +883,18 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-1)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[5], a, &new_settings);
+    assert_new_paths_match_legacy(&mut amp.graphs[5], &model, a, &new_settings);
 }
 
 #[test]
 fn finit_part_ghlo() {
     test_initialise().unwrap();
 
-    let g: Vec<Graph> = dot!(digraph d1 {
+    let model = load_generic_model("sm");
+    let g: Vec<Graph> = Graph::from_dot(
+        r#"digraph d1 {
 
-        projector = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        projector = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
 
           in1 [style=invis];
           in1 -> v1:0
@@ -800,15 +906,15 @@ fn finit_part_ghlo() {
 
           v1:2 -> v2:3 [id=2 particle= "g"];
           v2:4 -> v1:5 [id=3 particle= "ghG~"];
-        }
+        }"#,
+        &model,
     )
     .unwrap();
 
     let mut amp = Amplitude::from_graph_list("bub", g).unwrap();
 
-    let model = load_generic_model("sm");
     let a = amp.graphs[0]
-        .renormalization_part(&pole_part_uv_settings())
+        .renormalization_part(&model, &pole_part_uv_settings())
         .unwrap();
 
     println!("ren part: {:>}", a);
@@ -857,19 +963,17 @@ fn rqft_3loop_settings() -> UVgenerationSettings {
     }
 }
 
+const RQFT_GHOST_3LOOP_DOT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/resources/graphs/uv_tests/rqft_ghG_3l.dot"
+));
+
 #[test]
 fn finite_part_ghost_3loop_developed() {
     test_initialise().unwrap();
 
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::from_path(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/resources/graphs/uv_tests/rqft_ghG_3l.dot"
-        ),
-        &model,
-    )
-    .unwrap();
+    let g: Vec<Graph> = Graph::from_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
 
     let mut amp = Amplitude::from_graph_list("bub", g).unwrap();
     assert_eq!(amp.graphs.len(), 78);
@@ -879,7 +983,9 @@ fn finite_part_ghost_3loop_developed() {
 
     let settings = rqft_3loop_settings();
 
-    let a = amp.graphs[0].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[0]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // `Fi` denotes textual summand i of RQFT's `Fill forest(0)`. These values
     // come from FORM runs with each summand tagged before the forest reduction;
     // they already include the diagram's overall prefactor.
@@ -904,7 +1010,9 @@ fn finite_part_ghost_3loop_developed() {
        align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-3/8+29/32*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-2)"
     );
 
-    let a = amp.graphs[1].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[1]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // d2: RQFT `ghost_nnlo_1`.
     // H = p1.p1*gs^6*ca^3
     // F0/H = rat(1/32*ep^-2 + 5/192*ep^-1)
@@ -915,20 +1023,30 @@ fn finite_part_ghost_3loop_developed() {
     // native GammaLoop / RQFT = +1.
     // The two remaining six-f terms have an odd signed graph automorphism and
     // vanish independently during tensor canonicalization.
-    let aligned = align_to_rqft(&a, &model)
-        .expand()
-        .map_terms_single_core(|term| {
-            term.cook_indices()
-                .canonize::<AbstractIndex>(AbstractIndex::Dummy)
-                .expect("test expression should canonicalize")
-        })
-        .collect_factors()
-        .to_dots();
+    let aligned = align_to_rqft(&a, &model);
+    let cooking = CookSettings::indices()
+        .with_mode(CookMode::ReversibleEncoding)
+        .with_representation_payloads(true, true);
+    let aligned = cooking
+        .try_cook(aligned.as_view())
+        .unwrap()
+        .canonize::<AbstractIndex>(AbstractIndex::Dummy)
+        .expect("test expression should canonicalize")
+        .collect_factors();
+    let aligned = SymbolicTensor::infer(aligned)
+        .unwrap()
+        .contract(ContractSettings::default())
+        .unwrap()
+        .to_dots()
+        .unwrap();
+    let aligned = cooking.uncook(aligned.expression().as_view());
     insta::assert_snapshot!(
        aligned.to_bare_ordered_string(),@"(-1/16+5/192*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-2)"
     );
 
-    let a = amp.graphs[2].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[2]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // d3: RQFT `ghost_nnlo_2`.
     // H = p1.p1*gs^6*ca^3
     // F0/H = rat(9/128*ep^-3 + 15/256*ep^-2 + 27/512*ep^-1)
@@ -952,26 +1070,10 @@ fn finite_part_ghost_3loop_developed() {
        align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-39/256*ε+9/128+9/128*ε^2)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-3)"
     );
 
-    let a = amp.graphs[3].renormalization_part(&settings).unwrap();
-    // d4: SM-UFO counterpart of RQFT `ghost_nnlo_4` (RQFT d5).
-    // H = p1.p1*gs^6*ca^3
-    // F0/H = rat(9/32*ep^-2 + 33/64*ep^-1)
-    //        + cl2*sqrt3*rat(-3/4*ep^-1)
-    // F7/H = rat(-27/64*ep^-2 - 45/128*ep^-1)
-    //        + cl2*sqrt3*rat(3/4*ep^-1)
-    // F1..F6, F8..F13 = 0
-    // sum(Fi)/H = rat(-9/64*ep^-2 + 21/128*ep^-1)
-    // RQFT uses the ghost momentum at a ghost-gluon vertex, whereas the SM UFO
-    // now uses the antighost momentum. This still exchanges the mirror pair d4/d5:
-    // Hedge terminals {H2y}=F0 and {Fyy}{H2y}=F7, while the others are zero.
-    // Their historical common i*GC_10^4*GC_12 gave a relative -1.
-    // Correcting the three UUV1 vertices gives native GammaLoop / RQFT = +1.
-    insta::assert_snapshot!(
-       align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-9/64+21/128*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-2)"
-    );
-
-    let a = amp.graphs[4].renormalization_part(&settings).unwrap();
-    // d5: SM-UFO counterpart of RQFT `ghost_nnlo_3` (RQFT d4).
+    let a = amp.graphs[3]
+        .renormalization_part(&model, &settings)
+        .unwrap();
+    // d4: RQFT `ghost_nnlo_3`.
     // H = p1.p1*gs^6*ca^3
     // F0/H = rat(9/128*ep^-3 + 15/256*ep^-2 + 99/512*ep^-1)
     //        + cl2*sqrt3*rat(-3/32*ep^-1)
@@ -986,13 +1088,32 @@ fn finite_part_ghost_3loop_developed() {
     // F1..F4, F6, F8..F12 = 0
     // sum(Fi)/H = rat(9/128*ep^-3 - 39/256*ep^-2 + 27/128*ep^-1)
     // Hedge terminals {H2y}=F0, {GqO}{H2y}=F5, {Fyy}{H2y}=F7, and
-    // {Fyy}{GqO}{H2y}=F13. The mirror mapping and three corrected UUV1
-    // vertices give native GammaLoop / RQFT = +1.
+    // {Fyy}{GqO}{H2y}=F13. The FeynRules ghost vertex gives
+    // native GammaLoop / RQFT = +1.
     insta::assert_snapshot!(
        align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-39/256*ε+27/128*ε^2+9/128)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-3)"
     );
 
-    let a = amp.graphs[5].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[4]
+        .renormalization_part(&model, &settings)
+        .unwrap();
+    // d5: RQFT `ghost_nnlo_4`.
+    // H = p1.p1*gs^6*ca^3
+    // F0/H = rat(9/32*ep^-2 + 33/64*ep^-1)
+    //        + cl2*sqrt3*rat(-3/4*ep^-1)
+    // F7/H = rat(-27/64*ep^-2 - 45/128*ep^-1)
+    //        + cl2*sqrt3*rat(3/4*ep^-1)
+    // F1..F6, F8..F13 = 0
+    // sum(Fi)/H = rat(-9/64*ep^-2 + 21/128*ep^-1)
+    // Hedge terminals {H2y}=F0 and {Fyy}{H2y}=F7. The other terms vanish.
+    // The FeynRules ghost vertex gives native GammaLoop / RQFT = +1.
+    insta::assert_snapshot!(
+       align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-9/64+21/128*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-2)"
+    );
+
+    let a = amp.graphs[5]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // d6: RQFT `ghost_nnlo_5`.
     // H = p1.p1*gs^6*ca^3
     // F0/H = rat(3/64*ep^-3 - 451/128*ep^-2 - 2767/256*ep^-1)
@@ -1016,7 +1137,9 @@ fn finite_part_ghost_3loop_developed() {
        align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-1*ε^2+3/64+35/128*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-3)"
     );
 
-    let a = amp.graphs[6].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[6]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // d7: RQFT `ghost_nnlo_6`.
     // H = p1.p1*gs^6*ca^3
     // F0/H = rat(3/64*ep^-3 - 451/128*ep^-2 - 2767/256*ep^-1)
@@ -1040,7 +1163,9 @@ fn finite_part_ghost_3loop_developed() {
        align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-1*ε^2+3/64+35/128*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-3)"
     );
 
-    let a = amp.graphs[7].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[7]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // d8: RQFT `ghost_nnlo_7`.
     // H = p1.p1*gs^6*ca^3
     // F0/H = rat(27/32*ep^-3 + 9/32*ep^-2 - 63/64*ep^-1)
@@ -1065,7 +1190,9 @@ fn finite_part_ghost_3loop_developed() {
        align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-63/64*ε+-99/128*ε^2+27/32)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-3)"
     );
 
-    let a = amp.graphs[8].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[8]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // d9: RQFT `ghost_nnlo_8`.
     // H = p1.p1*gs^6*ca^3
     // F0..F25 = 0
@@ -1074,7 +1201,9 @@ fn finite_part_ghost_3loop_developed() {
        align_to_rqft(&a,&model).to_bare_ordered_string(),@"0"
     );
 
-    let a = amp.graphs[9].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[9]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // d10: RQFT `ghost_nnlo_9`.
     // H = p1.p1*gs^6*ca^3
     // F0..F25 = 0
@@ -1084,11 +1213,49 @@ fn finite_part_ghost_3loop_developed() {
     );
 }
 
-// RQFT 6ac3a8a56b4e supplies an independent forest for each diagram. The
-// current-UFO replay changes only certified primitive conventions; the exact
-// polynomials below never come from GammaLoop's numerical or symbolic output.
-// Adjacent Fi comments retain the original RQFT convention; each literal uses
-// the independently replayed current-UFO forest sum.
+// The fixture puts each graph header and closing brace on their own lines.
+fn rqft_ghost_diagram_dot(diagram: usize) -> &'static str {
+    let header = format!("digraph d{diagram} {{\n");
+    let start = RQFT_GHOST_3LOOP_DOT
+        .find(&header)
+        .expect("missing RQFT diagram");
+    let graph = &RQFT_GHOST_3LOOP_DOT[start..];
+    let end = graph.find("\n}").expect("unterminated RQFT diagram");
+    &graph[..end + 2]
+}
+
+#[test]
+fn rqft_single_ghost_diagram_import_matches_full_fixture() {
+    test_initialise().unwrap();
+    let model = load_generic_model("sm");
+    let full_graphs = Graph::from_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
+    assert_eq!(full_graphs.len(), 78);
+    let dot_settings = DotExportSettings {
+        include_autogenerated_fields: true,
+        ..Default::default()
+    };
+    for (index, full) in full_graphs.iter().enumerate() {
+        let diagram = index + 1;
+        let single = Graph::from_dot(rqft_ghost_diagram_dot(diagram), &model).unwrap();
+        let [single] = single.as_slice() else {
+            panic!("expected one graph for d{diagram}");
+        };
+        assert_eq!(full.name, format!("d{diagram}"));
+        assert_eq!(single.name, full.name);
+        assert_eq!(single.global_prefactor, full.global_prefactor);
+        // The DOT includes the ordered edges, vertices, and their local numerators.
+        assert_eq!(
+            single.dot_serialize(&dot_settings).unwrap(),
+            full.dot_serialize(&dot_settings).unwrap(),
+            "d{diagram}",
+        );
+    }
+}
+
+// RQFT 6ac3a8a56b4e supplies an independent forest for each diagram.
+// The FeynRules ghost vertex uses the momentum sum P(3,2) + P(3,3).
+// Each literal uses the corresponding independent forest sum, with the
+// color conventions documented beside the individual diagrams.
 macro_rules! rqft_ghost_reference {
     (@expression $reference:literal) => {
         parse!($reference)
@@ -1106,21 +1273,12 @@ macro_rules! rqft_ghost_reference {
         fn $name() {
             test_initialise().unwrap();
             let model = load_generic_model("sm");
-            let graphs: Vec<Graph> = Graph::from_path(
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../tests/resources/graphs/uv_tests/rqft_ghG_3l.dot"
-                ),
-                &model,
-            )
-            .unwrap();
+            let graphs = Graph::from_dot(rqft_ghost_diagram_dot($diagram), &model).unwrap();
             let mut amp = Amplitude::from_graph_list("bub", graphs).unwrap();
-            assert_eq!(amp.graphs.len(), 78);
-            for (index, graph) in amp.graphs.iter().enumerate() {
-                assert_eq!(graph.graph.name, format!("d{}", index + 1));
-            }
-            let a = amp.graphs[$diagram - 1]
-                .renormalization_part(&rqft_3loop_settings())
+            assert_eq!(amp.graphs.len(), 1);
+            assert_eq!(amp.graphs[0].graph.name, format!("d{}", $diagram));
+            let a = amp.graphs[0]
+                .renormalization_part(&model, &rqft_3loop_settings())
                 .unwrap();
             let momentum = function!(GS.external_mom, 0, spenso::mink!(4));
             let expected = function!(SPENSO_TAG.dot, &momentum, &momentum)
@@ -1129,7 +1287,7 @@ macro_rules! rqft_ghost_reference {
             let difference = (aligned - expected).expand();
             assert!(
                 difference.is_zero(),
-                "d{} disagrees with its independent current-UFO forest sum: {}",
+                "d{} disagrees with its independent RQFT forest sum: {}",
                 $diagram,
                 difference.to_plain_string(),
             );
@@ -1202,13 +1360,24 @@ fn rqft_photon_projection_preserves_regulated_dimension() {
         function!(GS.external_mom, 0, spenso::mink!(GS.dim)),
         function!(GS.external_mom, 0, spenso::mink!(GS.dim))
     );
-    let projected_metric = metric.pow(2).schoonschip_with_net_full::<Aind>().unwrap();
-    assert_eq!(projected_metric, dimension);
-    let projected_momentum =
-        (metric * function!(GS.external_mom, 0, left) * function!(GS.external_mom, 0, right))
-            .schoonschip_with_net_full::<Aind>()
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+    let projected_metric =
+        SymbolicTensor::infer(cooking.try_cook(metric.pow(2).as_view()).unwrap())
             .unwrap()
-            .to_dots();
+            .contract(ContractSettings::default())
+            .unwrap();
+    let projected_metric = cooking.uncook(projected_metric.expression().as_view());
+    assert_eq!(projected_metric, dimension);
+    let contracted_momentum =
+        metric * function!(GS.external_mom, 0, left) * function!(GS.external_mom, 0, right);
+    let projected_momentum =
+        SymbolicTensor::infer(cooking.try_cook(contracted_momentum.as_view()).unwrap())
+            .unwrap()
+            .contract(ContractSettings::default())
+            .unwrap()
+            .to_dots()
+            .unwrap();
+    let projected_momentum = cooking.uncook(projected_momentum.expression().as_view());
     assert_eq!(projected_momentum, momentum_squared);
 
     // RQFT feynman_rules.h declares D=4-2*ep. This exact Laurent identity
@@ -1237,12 +1406,18 @@ mod slow {
     fn finite_part_photon_3loop_no_ghost() {
         test_initialise().unwrap();
 
-        let model = load_generic_model("sm");
-        let g: Vec<Graph> = Graph::from_path(
-            concat!(
+        // The RQFT forest uses massless quarks. Restrict the model before
+        // building the numerator and propagators.
+        let mut model = load_generic_model("sm");
+        let mut parameters = model.default_param_card();
+        parameters.insert("MD".into(), Default::default());
+        model.simplify(&mut parameters).unwrap();
+        assert!(model.particle_is_massless(model.get_particle("d")));
+        let g: Vec<Graph> = Graph::from_dot(
+            include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../tests/resources/graphs/uv_tests/rqft_a_3l_no_ghost.dot"
-            ),
+            )),
             &model,
         )
         .unwrap();
@@ -1290,28 +1465,63 @@ mod slow {
         let adjoint_dimension = parse!("rqft_dA");
         let fundamental = function!(CS.fundamental_rep, &fundamental_dimension);
         let adjoint = function!(CS.adjoint_rep, &adjoint_dimension);
-        let parametrize = |atom: &mut Atom| {
-            let original = atom.clone();
-            *atom = atom
-                .to_param_color()
-                .replace(CS.nc * CS.nc - 1)
-                .with(adjoint_dimension.clone())
-                .replace(CS.nc)
-                .with(fundamental_dimension.clone());
-            assert_eq!(
-                atom.replace(fundamental_dimension.as_view().to_pattern())
-                    .with(Atom::num(3))
-                    .replace(adjoint_dimension.as_view().to_pattern())
-                    .with(Atom::num(8)),
-                original,
-                "parametric color changes a primitive at N_c = 3"
-            );
-        };
+        let parametrize_tensor =
+            |tensor: &mut idenso::tensor::SymbolicTensor<spenso::structure::IndexedStructure>| {
+                let original = tensor.clone();
+                let mapped = tensor
+                    .map_representation_dimensions(|representation, dimension| {
+                        if representation.base()
+                            == (idenso::representations::ColorFundamental {}).into()
+                        {
+                            fundamental_dimension.clone()
+                        } else if representation.base()
+                            == (idenso::representations::ColorAdjoint {}).into()
+                        {
+                            adjoint_dimension.clone()
+                        } else {
+                            dimension.to_owned()
+                        }
+                    })
+                    .unwrap();
+                let expression = mapped
+                    .expression()
+                    .replace(CS.nc * CS.nc - 1)
+                    .with(adjoint_dimension.clone())
+                    .replace(CS.nc)
+                    .with(fundamental_dimension.clone());
+                let mapped = mapped.with_checked_expression(expression).unwrap();
+                let restored = mapped
+                    .map_representation_dimensions(|_, dimension| {
+                        dimension
+                            .replace(fundamental_dimension.as_view().to_pattern())
+                            .with(Atom::num(3))
+                            .replace(adjoint_dimension.as_view().to_pattern())
+                            .with(Atom::num(8))
+                    })
+                    .unwrap();
+                let restored = restored
+                    .with_checked_expression(
+                        restored
+                            .expression()
+                            .replace(fundamental_dimension.as_view().to_pattern())
+                            .with(Atom::num(3))
+                            .replace(adjoint_dimension.as_view().to_pattern())
+                            .with(Atom::num(8)),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    restored.expression(),
+                    original.expression(),
+                    "parametric color changes a primitive at N_c = 3"
+                );
+                assert_eq!(restored.structure(), original.structure());
+                *tensor = mapped;
+            };
 
         for index in [21, 24] {
             let graph = &mut amp.graphs[index];
             for (_, _, vertex) in graph.graph.underlying.iter_nodes_mut() {
-                parametrize(&mut vertex.num.value);
+                parametrize_tensor(&mut vertex.num.value);
             }
             let edges: Vec<_> = graph
                 .graph
@@ -1320,24 +1530,33 @@ mod slow {
                 .map(|(_, index, _)| index)
                 .collect();
             for edge in edges {
-                parametrize(&mut graph.graph.underlying[edge].num.value);
+                parametrize_tensor(&mut graph.graph.underlying[edge].num.value);
             }
-            parametrize(&mut graph.graph.global_prefactor.num);
-            parametrize(&mut graph.graph.global_prefactor.projector);
+            parametrize_tensor(&mut graph.graph.global_prefactor.num);
+            parametrize_tensor(&mut graph.graph.global_prefactor.projector);
             // RQFT projects in d=4-2ε, using the same open Lorentz domain as
             // the integrated tensor. A fixed four-dimensional projector would
             // lose its ε-dependent contribution to the finite coefficient.
-            graph.graph.global_prefactor.projector =
-                graph.graph.global_prefactor.projector.map_mink_dim(GS.dim);
+            graph.graph.global_prefactor.projector = graph
+                .graph
+                .global_prefactor
+                .projector
+                .with_lorentz_dimension(GS.dim.into())
+                .unwrap();
 
-            let renormalized = graph
-                .renormalization_part(&settings)
-                .unwrap()
-                // Contract only this completed integrated tensor and its
-                // projector; the graph numerator remains factorized.
-                .schoonschip_with_net_full::<Aind>()
-                .unwrap()
-                .to_dots()
+            let renormalized = graph.renormalization_part(&model, &settings).unwrap();
+            // Contract only this completed integrated tensor and its projector;
+            // the graph numerator remains factorized.
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+            let renormalized =
+                SymbolicTensor::infer(cooking.try_cook(renormalized.as_view()).unwrap())
+                    .unwrap()
+                    .contract(ContractSettings::default())
+                    .unwrap()
+                    .to_dots()
+                    .unwrap();
+            let renormalized = cooking
+                .uncook(renormalized.expression().as_view())
                 .to_color_casimir(fundamental.as_view(), adjoint.as_view())
                 .replace(fundamental.as_view().to_pattern())
                 .with(cof!(3))
@@ -1366,14 +1585,7 @@ fn finite_part_ghost_3loop_quark_bubble() {
     test_initialise().unwrap();
 
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::from_path(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/resources/graphs/uv_tests/rqft_ghG_3l.dot"
-        ),
-        &model,
-    )
-    .unwrap();
+    let g: Vec<Graph> = Graph::from_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
 
     let mut amp = Amplitude::from_graph_list("bub", g).unwrap();
     assert_eq!(amp.graphs.len(), 78);
@@ -1383,7 +1595,9 @@ fn finite_part_ghost_3loop_quark_bubble() {
 
     let settings = rqft_3loop_settings();
 
-    let a = amp.graphs[10].renormalization_part(&settings).unwrap();
+    let a = amp.graphs[10]
+        .renormalization_part(&model, &settings)
+        .unwrap();
     // d11: RQFT `ghost_nnlo_10`.
     // H = p1.p1*gs^6*ca^2*nf
     // F0/H = rat(1/12*ep^-3 + 1/6*ep^-2 + 1/72*ep^-1)
@@ -1533,11 +1747,10 @@ rqft_ghost_reference!(
 //         + pi^2*rat(-1/512*ep^-1)
 // F3, F6..F8, F12..F14 = 0
 // sum(Fi)/H = rat(-1/64*ep^-3 + 1/384*ep^-2 - 17/1536*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d16,
     16,
-    "gs^6*ca^3*( - 1/64*ep^-3 + 7/384*ep^-2 - 9/512*ep^-1)"
+    "gs^6*ca^3*(-1/64*ep^-3 + 1/384*ep^-2 - 17/1536*ep^-1)"
 );
 
 // d17: RQFT `ghost_nnlo_16`.
@@ -1563,11 +1776,10 @@ rqft_ghost_reference!(
 //         + pi^2*rat(-1/512*ep^-1)
 // F3, F6..F8, F12..F14 = 0
 // sum(Fi)/H = rat(-1/64*ep^-3 + 7/384*ep^-2 - 9/512*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d17,
     17,
-    "gs^6*ca^3*( - 1/64*ep^-3 + 1/384*ep^-2 - 17/1536*ep^-1)"
+    "gs^6*ca^3*(-1/64*ep^-3 + 7/384*ep^-2 - 9/512*ep^-1)"
 );
 
 // d18: RQFT `ghost_nnlo_17`.
@@ -1640,11 +1852,10 @@ rqft_ghost_reference!(
 //         + pi^2*rat(-1/512*ep^-1)
 // F2..F4, F6..F7, F9..F10, F12..F16, F18 = 0
 // sum(Fi)/H = rat(-1/128*ep^-3 + 1/768*ep^-2 - 5/128*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d20,
     20,
-    "gs^6*ca^3*( - 1/128*ep^-3 + 1/768*ep^-2 - 1/128*ep^-1)"
+    "gs^6*ca^3*(-1/128*ep^-3 + 1/768*ep^-2 - 5/128*ep^-1)"
 );
 
 // d21: RQFT `ghost_nnlo_20`.
@@ -1689,11 +1900,10 @@ rqft_ghost_reference!(
 //         + pi^2*rat(-1/512*ep^-1)
 // F2..F4, F6..F7, F9..F10, F12..F16, F18 = 0
 // sum(Fi)/H = rat(-1/128*ep^-3 + 1/768*ep^-2 - 1/128*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d22,
     22,
-    "gs^6*ca^3*( - 1/128*ep^-3 + 1/768*ep^-2 - 5/128*ep^-1)"
+    "gs^6*ca^3*(-1/128*ep^-3 + 1/768*ep^-2 - 1/128*ep^-1)"
 );
 
 // d23: RQFT `ghost_nnlo_22`.
@@ -1892,11 +2102,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(1/192*ep^-1)
 // F4, F7 = 0
 // sum(Fi)/H = rat(1/48*ep^-3 - 1/48*ep^-2 - 1/48*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d30,
     30,
-    "gs^6*ca^2*nf*(1/48*ep^-3 - 1/96*ep^-2 - 5/192*ep^-1)"
+    "gs^6*ca^2*nf*(1/48*ep^-3 - 1/48*ep^-2 - 1/48*ep^-1)"
 );
 
 // d31: RQFT `ghost_nnlo_30`.
@@ -1918,11 +2127,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(-5/384*ep^-1)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-19/384*ep^-3 + 15/256*ep^-2 + 19/384*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d31,
     31,
-    "gs^6*ca^3*( - 19/384*ep^-3 + 23/768*ep^-2 + 65/768*ep^-1)"
+    "gs^6*ca^3*(-19/384*ep^-3 + 15/256*ep^-2 + 19/384*ep^-1)"
 );
 
 // d32: RQFT `ghost_nnlo_31`.
@@ -1942,11 +2150,10 @@ rqft_ghost_reference!(
 // F9/H = rat(-1/48*ep^-2)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-1/384*ep^-3 + 1/256*ep^-2 - 1/384*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d32,
     32,
-    "gs^6*ca^3*( - 1/384*ep^-3 + 5/768*ep^-2 - 1/256*ep^-1)"
+    "gs^6*ca^3*(-1/384*ep^-3 + 1/256*ep^-2 - 1/384*ep^-1)"
 );
 
 // d33: RQFT `ghost_nnlo_32`.
@@ -1991,11 +2198,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(1/64*ep^-1)
 // F4, F7 = 0
 // sum(Fi)/H = rat(1/16*ep^-3 - 5/48*ep^-2 - 1/24*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d34,
     34,
-    "gs^6*ca^2*nf*(1/12*ep^-3 - 5/48*ep^-2 - 1/192*ep^-1)"
+    "gs^6*ca^2*nf*(1/16*ep^-3 - 5/48*ep^-2 - 1/24*ep^-1)"
 );
 
 // d35: RQFT `ghost_nnlo_34`.
@@ -2017,11 +2223,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(-5/128*ep^-1)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-19/128*ep^-3 + 211/768*ep^-2 + 11/384*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d35,
     35,
-    "gs^6*ca^3*( - 79/384*ep^-3 + 81/256*ep^-2 - 31/768*ep^-1)"
+    "gs^6*ca^3*(-19/128*ep^-3 + 211/768*ep^-2 + 11/384*ep^-1)"
 );
 
 // d36: RQFT `ghost_nnlo_35`.
@@ -2041,11 +2246,10 @@ rqft_ghost_reference!(
 // F9/H = rat(-1/16*ep^-2)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-1/128*ep^-3 + 13/768*ep^-2 - 3/128*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d36,
     36,
-    "gs^6*ca^3*( - 1/384*ep^-3 + 13/768*ep^-2 - 11/768*ep^-1)"
+    "gs^6*ca^3*(-1/128*ep^-3 + 13/768*ep^-2 - 3/128*ep^-1)"
 );
 
 // d37: RQFT `ghost_nnlo_36`.
@@ -2090,11 +2294,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(1/192*ep^-1)
 // F4, F7 = 0
 // sum(Fi)/H = rat(1/48*ep^-3 - 1/96*ep^-2 - 5/192*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d38,
     38,
-    "gs^6*ca^2*nf*(1/48*ep^-3 - 1/48*ep^-2 - 1/48*ep^-1)"
+    "gs^6*ca^2*nf*(1/48*ep^-3 - 1/96*ep^-2 - 5/192*ep^-1)"
 );
 
 // d39: RQFT `ghost_nnlo_38`.
@@ -2116,11 +2319,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(-5/384*ep^-1)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-19/384*ep^-3 + 23/768*ep^-2 + 65/768*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d39,
     39,
-    "gs^6*ca^3*( - 19/384*ep^-3 + 15/256*ep^-2 + 19/384*ep^-1)"
+    "gs^6*ca^3*(-19/384*ep^-3 + 23/768*ep^-2 + 65/768*ep^-1)"
 );
 
 // d40: RQFT `ghost_nnlo_39`.
@@ -2140,11 +2342,10 @@ rqft_ghost_reference!(
 // F9/H = rat(-1/48*ep^-2)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-1/384*ep^-3 + 5/768*ep^-2 - 1/256*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d40,
     40,
-    "gs^6*ca^3*( - 1/384*ep^-3 + 1/256*ep^-2 - 1/384*ep^-1)"
+    "gs^6*ca^3*(-1/384*ep^-3 + 5/768*ep^-2 - 1/256*ep^-1)"
 );
 
 // d41: RQFT `ghost_nnlo_40`.
@@ -2191,11 +2392,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(1/64*ep^-1)
 // F4, F7 = 0
 // sum(Fi)/H = rat(1/12*ep^-3 - 5/48*ep^-2 - 1/192*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d42,
     42,
-    "gs^6*ca^2*nf*(1/16*ep^-3 - 5/48*ep^-2 - 1/24*ep^-1)"
+    "gs^6*ca^2*nf*(1/12*ep^-3 - 5/48*ep^-2 - 1/192*ep^-1)"
 );
 
 // d43: RQFT `ghost_nnlo_42`.
@@ -2217,11 +2417,10 @@ rqft_ghost_reference!(
 //        + pi^2*rat(-5/128*ep^-1)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-79/384*ep^-3 + 81/256*ep^-2 - 31/768*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d43,
     43,
-    "gs^6*ca^3*( - 19/128*ep^-3 + 211/768*ep^-2 + 11/384*ep^-1)"
+    "gs^6*ca^3*(-79/384*ep^-3 + 81/256*ep^-2 - 31/768*ep^-1)"
 );
 
 // d44: RQFT `ghost_nnlo_43`.
@@ -2241,11 +2440,10 @@ rqft_ghost_reference!(
 // F9/H = rat(-1/16*ep^-2)
 // F3, F5..F6, F8, F10..F11 = 0
 // sum(Fi)/H = rat(-1/384*ep^-3 + 13/768*ep^-2 - 11/768*ep^-1)
-// Current-UFO primitive conventions alter the original RQFT sum above.
 rqft_ghost_reference!(
     finite_part_ghost_3loop_d44,
     44,
-    "gs^6*ca^3*( - 1/128*ep^-3 + 13/768*ep^-2 - 3/128*ep^-1)"
+    "gs^6*ca^3*(-1/384*ep^-3 + 13/768*ep^-2 - 11/768*ep^-1)"
 );
 
 // d45: RQFT `ghost_nnlo_44`.

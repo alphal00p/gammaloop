@@ -5,37 +5,31 @@
 //! [`crate::contraction::Contract`], and replaces those operands with the
 //! result.
 
-use std::{
-    env,
-    fmt::{Debug, Display},
-    ops::{AddAssign, MulAssign},
-    sync::OnceLock,
-};
+use std::env;
+use std::fmt::{Debug, Display};
+use std::ops::{AddAssign, MulAssign};
+use std::sync::OnceLock;
 
 use eyre::eyre;
-use linnet::half_edge::{
-    NodeIndex,
-    subgraph::{SuBitGraph, SubSetLike},
-};
+use linnet::half_edge::NodeIndex;
+use linnet::half_edge::involution::Hedge;
+use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 
-use crate::{
-    algebra::ScalarMul,
-    contraction::Contract,
-    network::graph::{NetworkLeaf, NetworkNode, NetworkOp, NetworkOperation, ScaledTensorRef},
-    structure::{
-        Canonicalized, HasStructure, StructureContract, TensorStructure,
-        permuted::ApplyPendingIndexPermutation,
-        slot::{AbsInd, IsAbstractSlot},
-    },
+use crate::algebra::ScalarMul;
+use crate::contraction::Contract;
+use crate::network::graph::{
+    NetworkLeaf, NetworkNode, NetworkOp, NetworkOperation, ScaledTensorRef,
 };
+use crate::structure::permuted::ApplyPendingIndexPermutation;
+use crate::structure::slot::{AbsInd, IsAbstractSlot};
+use crate::structure::{Canonicalized, HasStructure, StructureContract, TensorStructure};
 
+use super::graph::NetworkGraph;
+use super::library::{Library, LibraryTensor};
+use super::store::NetworkStoreAccess;
 use super::{
     AtomComponentOptimizable, FastTensorSum, FastTensorSumContract, FastTensorSumContractible, Ref,
-    TensorCommonFactor, TensorContractionProfile, TensorNetworkError,
-    graph::NetworkGraph,
-    library::{Library, LibraryTensor},
-    profile,
-    store::NetworkStoreAccess,
+    TensorCommonFactor, TensorContractionProfile, TensorNetworkError, profile,
 };
 
 const MAX_LAZY_TENSOR_SUM_DISTRIBUTED_TERMS: usize = 96;
@@ -407,25 +401,6 @@ pub struct SingleSmallestDegree<const D: bool, CStrat = (), COpt = ()> {
     phantom: std::marker::PhantomData<(CStrat, COpt)>,
 }
 
-/// Incremental policy that contracts one maximum-degree pair per invocation.
-///
-/// `D` enables pair diagnostics on the legacy owned-product path.
-pub struct SingleLargestDegree<const D: bool, CStrat = (), COpt = ()> {
-    phantom: std::marker::PhantomData<(CStrat, COpt)>,
-}
-
-/// Names the two complete built-in pair-selection families.
-///
-/// [`Network::execute`](super::Network::execute) selects a concrete strategy by
-/// generic type; this descriptive enum is not itself passed to that method and
-/// does not contain a stored plan.
-pub enum ContractionMode {
-    /// Minimize the number of matched slots contracted in the next pair.
-    SmallestDegree,
-    /// Minimize the configured result-rank score.
-    MinResultRank,
-}
-
 /// Selects and evaluates tensor pairs inside one ready product operation.
 ///
 /// The execution strategy owns graph scheduling. A contraction strategy sees
@@ -482,11 +457,13 @@ pub trait ContractionStrategy<E, L, K, FK, Aind>: Sized {
 #[derive(Debug, Clone)]
 /// One current operand in a ready product contraction.
 ///
-/// `source` identifies an original or incrementally rewritten graph node when
-/// one exists. A materialized intermediate may have no source node yet.
+/// `source` is a half-edge of the original or incrementally rewritten graph
+/// node when one exists. A materialized intermediate may have no source node
+/// yet. In-place rewrites renumber nodes but keep half-edges in place, so the
+/// node is resolved from this half-edge on use.
 pub struct ProductOperand<K, Aind> {
     leaf: NetworkLeaf<K, Aind>,
-    source: Option<NodeIndex>,
+    source: Option<Hedge>,
 }
 
 impl<K, Aind> ProductOperand<K, Aind> {
@@ -496,8 +473,8 @@ impl<K, Aind> ProductOperand<K, Aind> {
     }
 
     /// Returns the graph node from which this operand came, if retained.
-    pub fn source(&self) -> Option<NodeIndex> {
-        self.source
+    pub fn source<FK>(&self, graph: &NetworkGraph<K, FK, Aind>) -> Option<NodeIndex> {
+        self.source.map(|hedge| graph.graph.node_id(hedge))
     }
 }
 
@@ -512,7 +489,7 @@ pub struct ProductContraction<K, Aind> {
 }
 
 struct ProductPairReplacement<K, Aind> {
-    nodes: [NodeIndex; 2],
+    sources: [Hedge; 2],
     position: usize,
     leaf: NetworkLeaf<K, Aind>,
 }
@@ -558,7 +535,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             match &graph.graph[*child] {
                 NetworkNode::Leaf(leaf) => operands.push(ProductOperand {
                     leaf: leaf.clone(),
-                    source: Some(*child),
+                    source: graph.graph.iter_crown(*child).next(),
                 }),
                 NetworkNode::Op(op) => {
                     return Err(TensorNetworkError::Other(eyre!(
@@ -684,7 +661,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     {
         for operand in &mut self.operands {
             if matches!(operand.leaf, NetworkLeaf::LibraryKey { .. }) {
-                let source = operand.source.ok_or_else(|| {
+                let source = operand.source(graph).ok_or_else(|| {
                     TensorNetworkError::Other(eyre!("library product operand lost source node"))
                 })?;
                 let tensor = graph.get_lib_data(lib, source)?;
@@ -736,6 +713,77 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         ScaledTensorRef::scaled(term.tensor, scalar)
     }
 
+    /// A product of closed tensor carriers keeps their metadata while the
+    /// scalar-only strategy collapses the whole operation in one step.
+    #[allow(clippy::result_large_err)]
+    fn closed_tensor_product<T, Sc, CStrat, FK, Store>(
+        &self,
+        executor: &mut Store,
+    ) -> Result<Option<NetworkLeaf<K, Aind>>, TensorNetworkError<K, FK>>
+    where
+        K: Display,
+        FK: Display,
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        T: HasStructure
+            + Clone
+            + Ref
+            + FastTensorSum
+            + Contract<T, CStrat, LCM = T>
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<T::Ref<'a>>,
+        Sc: Clone + Ref + for<'a> MulAssign<Sc::Ref<'a>>,
+    {
+        if !T::PRESERVE_SCALAR_METADATA {
+            return Ok(None);
+        }
+        let mut tensors = Vec::new();
+        let mut coefficient: Option<Sc> = None;
+        for (pos, operand) in self.operands.iter().enumerate() {
+            if let NetworkLeaf::Scalar(index) = &operand.leaf {
+                let factor = executor.scalar_ref(*index);
+                if let Some(coefficient) = &mut coefficient {
+                    *coefficient *= factor.refer();
+                } else {
+                    coefficient = Some(factor.clone());
+                }
+            } else if let Some(terms) = self.scaled_tensors(pos)
+                && !terms.is_empty()
+                && terms
+                    .iter()
+                    .all(|term| executor.tensor(term.tensor).structure().is_scalar())
+            {
+                tensors.push(terms);
+            } else {
+                return Ok(None);
+            }
+        }
+        let mut product: Option<T> = None;
+        for terms in tensors {
+            let index = match terms.as_slice() {
+                [term] if term.scale.is_none() => term.tensor,
+                _ => Self::materialize_scaled_tensors(executor, &terms),
+            };
+            let factor = executor.tensor(index);
+            product = Some(match product {
+                None => factor.clone(),
+                Some(product) => product.contract(factor)?,
+            });
+        }
+        let Some(product) = product else {
+            return Ok(None);
+        };
+        let product = if let Some(coefficient) = coefficient {
+            product
+                .scalar_mul(&coefficient)
+                .expect("a scalar tensor supports its own coefficients")
+        } else {
+            product
+        };
+        Ok(Some(NetworkLeaf::LocalTensor(
+            executor.push_tensor(product),
+        )))
+    }
+
     #[allow(clippy::result_large_err)]
     pub fn contract_scalars<LT, T, L, Sc, FK, Store>(
         &mut self,
@@ -776,7 +824,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     true
                 }
                 NetworkLeaf::LocalTensor(index) => {
-                    if let Some(scalar) = executor.tensor(*index).scalar_ref() {
+                    if !T::PRESERVE_SCALAR_METADATA
+                        && let Some(scalar) = executor.tensor(*index).scalar_ref()
+                    {
                         if let Some(accumulator) = &mut accumulator {
                             *accumulator *= scalar;
                         } else {
@@ -789,7 +839,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     }
                 }
                 NetworkLeaf::ScaledTensor(term) => {
-                    if let Some(tensor_scalar) = executor.tensor(term.tensor).scalar_ref() {
+                    if !T::PRESERVE_SCALAR_METADATA
+                        && let Some(tensor_scalar) = executor.tensor(term.tensor).scalar_ref()
+                    {
                         if let Some(term_scalar) = term.scale {
                             if let Some(accumulator) = &mut accumulator {
                                 *accumulator *= executor.scalar_ref(term_scalar).refer();
@@ -902,6 +954,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             ScalarMul<Sc, Output = T> + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
         <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
             IsAbstractSlot<Aind = Aind>,
+        <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
     {
         let mut accumulator = None;
         let mut scalar_positions = Vec::new();
@@ -918,7 +971,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     true
                 }
                 NetworkLeaf::LocalTensor(index) => {
-                    if let Some(scalar) = executor.tensor(*index).scalar_ref() {
+                    if !T::PRESERVE_SCALAR_METADATA
+                        && let Some(scalar) = executor.tensor(*index).scalar_ref()
+                    {
                         if let Some(accumulator) = &mut accumulator {
                             *accumulator *= scalar;
                         } else {
@@ -931,7 +986,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     }
                 }
                 NetworkLeaf::ScaledTensor(term) => {
-                    if let Some(tensor_scalar) = executor.tensor(term.tensor).scalar_ref() {
+                    if !T::PRESERVE_SCALAR_METADATA
+                        && let Some(tensor_scalar) = executor.tensor(term.tensor).scalar_ref()
+                    {
                         if let Some(term_scalar) = term.scale {
                             if let Some(accumulator) = &mut accumulator {
                                 *accumulator *= executor.scalar_ref(term_scalar).refer();
@@ -964,11 +1021,12 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             }
         }
 
-        let collapse_product = |graph: &mut NetworkGraph<K, FK, Aind>,
+        let collapse_product = |executor: &Store,
+                                graph: &mut NetworkGraph<K, FK, Aind>,
                                 ignored: &mut SuBitGraph,
                                 leaf: NetworkLeaf<K, Aind>|
          -> Result<(), TensorNetworkError<K, FK>> {
-            graph
+            let node = graph
                 .identify_subgraph_nodes_without_deleting_self_edges(
                     operation.hedges(),
                     NetworkNode::Leaf(leaf),
@@ -979,13 +1037,14 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                         "ready operation subgraph did not contain any nodes"
                     ))
                 })?;
+            graph.set_stored_leaf_order(node, executor, Some(ignored))?;
             graph.finish_deferred_node_identifications();
             Ok(())
         };
 
         let Some(accumulator) = accumulator else {
             if self.operands.len() == 1 {
-                collapse_product(graph, ignored, self.operands[0].leaf.clone())?;
+                collapse_product(&*executor, graph, ignored, self.operands[0].leaf.clone())?;
                 return Ok(ProductRewriteProgress::CollapsedProduct);
             }
             return Ok(ProductRewriteProgress::NoProgress);
@@ -1002,7 +1061,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 } else {
                     NetworkLeaf::Scalar(executor.push_scalar(accumulator).into())
                 };
-                collapse_product(graph, ignored, leaf)?;
+                collapse_product(&*executor, graph, ignored, leaf)?;
                 Ok(ProductRewriteProgress::CollapsedProduct)
             }
             1 => {
@@ -1013,7 +1072,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     graph,
                     lib,
                 )?;
-                collapse_product(graph, ignored, leaf)?;
+                collapse_product(&*executor, graph, ignored, leaf)?;
                 Ok(ProductRewriteProgress::CollapsedProduct)
             }
             _ if scalar_positions.len() > 1 => {
@@ -1021,24 +1080,26 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 let scalar_nodes = scalar_positions
                     .iter()
                     .map(|position| {
-                        self.operands[*position].source.ok_or_else(|| {
+                        self.operands[*position].source(graph).ok_or_else(|| {
                             TensorNetworkError::Other(eyre!(
                                 "scalar product operand lost source node"
                             ))
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let node = graph.identify_nodes_marking_self_edges_and_duplicate_heads(
+                graph.identify_nodes_marking_self_edges_and_duplicate_heads(
                     &scalar_nodes,
                     NetworkNode::Leaf(NetworkLeaf::Scalar(scalar)),
                     ignored,
                 );
                 graph.finish_deferred_node_identifications();
+                // Every merged source half-edge now belongs to the merged node.
+                let source = self.operands[scalar_positions[0]].source;
                 self.replace_operands(
                     &scalar_positions,
                     ProductOperand {
                         leaf: NetworkLeaf::Scalar(scalar),
-                        source: Some(node),
+                        source,
                     },
                 );
                 Ok(ProductRewriteProgress::UpdatedProduct)
@@ -1097,7 +1158,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 return Ok(NetworkLeaf::ScaledTensorSum(scaled));
             }
             NetworkLeaf::LibraryKey { .. } => {
-                let source = self.operands[operand].source.ok_or_else(|| {
+                let source = self.operands[operand].source(graph).ok_or_else(|| {
                     TensorNetworkError::Other(eyre!("library product operand lost source node"))
                 })?;
                 let tensor = graph.get_lib_data(lib, source)?;
@@ -1687,10 +1748,10 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         let Some((left, right, degree)) = self.best_degree_pair::<Store, LARGEST>(executor) else {
             return Ok(None);
         };
-        let left_node = self.operands[left].source.ok_or_else(|| {
+        let left_source = self.operands[left].source.ok_or_else(|| {
             TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
         })?;
-        let right_node = self.operands[right].source.ok_or_else(|| {
+        let right_source = self.operands[right].source.ok_or_else(|| {
             TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
         })?;
 
@@ -1739,7 +1800,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         }
 
         Ok(Some(ProductPairReplacement {
-            nodes: [left_node, right_node],
+            sources: [left_source, right_source],
             position: replacement_position,
             leaf: self.operands[replacement_position].leaf.clone(),
         }))
@@ -1787,6 +1848,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         LT::WithIndices: ApplyPendingIndexPermutation<Output = LT::WithIndices>,
         <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
             IsAbstractSlot<Aind = Aind>,
+        <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
     {
         let Some(replacement) = self
             .contract_one_by_degree_replacement::<
@@ -1805,13 +1867,18 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             return Ok(false);
         };
 
-        let node = graph.identify_nodes_marking_self_edges_and_duplicate_heads(
-            &replacement.nodes,
+        graph.identify_nodes_marking_self_edges_and_duplicate_heads(
+            &replacement
+                .sources
+                .map(|source| graph.graph.node_id(source)),
             NetworkNode::Leaf(replacement.leaf),
             ignored,
         );
+        // Both source half-edges now belong to the merged node.
+        let node = graph.graph.node_id(replacement.sources[0]);
+        graph.set_stored_leaf_order(node, &*executor, Some(ignored))?;
         graph.finish_deferred_node_identifications();
-        self.operands[replacement.position].source = Some(node);
+        self.operands[replacement.position].source = Some(replacement.sources[0]);
         Ok(true)
     }
 
@@ -2541,6 +2608,7 @@ where
         + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
     <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
         IsAbstractSlot<Aind = Aind>,
+    <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
 {
     const SUPPORTS_PARTIAL_GRAPH_REWRITE: bool = true;
 
@@ -2555,6 +2623,9 @@ where
         FK: Display,
     {
         let mut product = ProductContraction::from_operation(graph, operation)?;
+        if let Some(leaf) = product.closed_tensor_product::<T, Sc, CStrat, FK, _>(executor)? {
+            return Ok(leaf);
+        }
         product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
     }
@@ -2572,6 +2643,19 @@ where
         Aind: AbsInd,
     {
         let mut product = ProductContraction::from_operation(graph, operation)?;
+        if let Some(leaf) = product.closed_tensor_product::<T, Sc, CStrat, FK, _>(executor)? {
+            graph
+                .identify_subgraph_nodes_without_deleting_self_edges(
+                    operation.hedges(),
+                    NetworkNode::Leaf(leaf),
+                    ignored,
+                )
+                .ok_or_else(|| {
+                    TensorNetworkError::Other(eyre!("ready scalar product has no nodes"))
+                })?;
+            graph.finish_deferred_node_identifications();
+            return Ok(true);
+        }
         product
             .contract_scalars_in_place::<LT, T, L, Sc, FK, Store>(
                 executor, graph, operation, lib, ignored,
@@ -2677,6 +2761,7 @@ where
     T::Structure: Display,
     <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
         IsAbstractSlot<Aind = Aind>,
+    <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
 {
     const SUPPORTS_PARTIAL_GRAPH_REWRITE: bool = true;
 
@@ -2887,6 +2972,7 @@ where
     T::Structure: Display,
     <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
         IsAbstractSlot<Aind = Aind>,
+    <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
 {
     const SUPPORTS_PARTIAL_GRAPH_REWRITE: bool = true;
 
@@ -2921,85 +3007,19 @@ where
         Aind: AbsInd,
     {
         let mut product = ProductContraction::from_operation(graph, operation)?;
-        product.contract_one_by_degree_in_place::<D, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            executor, graph, lib, ignored,
-        )
-    }
-}
-
-impl<
-    CStrat,
-    COpt,
-    LT: LibraryTensor + Clone,
-    T: HasStructure
-        + TensorStructure
-        + Clone
-        + Contract<T, CStrat, LCM = T>
-        + AtomComponentOptimizable<COpt>
-        + ScalarMul<Sc, Output = T>
-        + Contract<LT::WithIndices, LCM = T>
-        + From<LT::WithIndices>
-        + Ref
-        + FastTensorSum
-        + FastTensorSumContractible<Sc>
-        + TensorCommonFactor<Sc>
-        + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
-    L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
-    Sc: for<'a> MulAssign<Sc::Ref<'a>>
-        + Clone
-        + for<'a> MulAssign<T::ScalarRef<'a>>
-        + From<T::Scalar>
-        + Ref,
-    Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
-    K: Display + Debug + Clone,
-    FK: Display + Debug + Clone,
-    Aind: AbsInd,
-    const D: bool,
-> ContractionStrategy<Store, L, K, FK, Aind> for SingleLargestDegree<D, CStrat, COpt>
-where
-    LT::WithIndices: Contract<LT::WithIndices, LCM = T>
-        + ScalarMul<Sc, Output = T>
-        + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
-    <LT::WithIndices as HasStructure>::Structure: Display,
-    T::Structure: Display,
-    <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
-        IsAbstractSlot<Aind = Aind>,
-{
-    const SUPPORTS_PARTIAL_GRAPH_REWRITE: bool = true;
-
-    fn contract(
-        executor: &mut Store,
-        graph: &NetworkGraph<K, FK, Aind>,
-        operation: &NetworkOperation<FK>,
-        lib: &L,
-    ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
-    where
-        K: Display,
-        FK: Display,
-    {
-        let mut product = ProductContraction::from_operation(graph, operation)?;
-        product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        product.contract_one_by_degree::<D, true, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            executor, graph, lib,
-        )?;
-        product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
-    }
-
-    fn contract_product_in_place(
-        executor: &mut Store,
-        graph: &mut NetworkGraph<K, FK, Aind>,
-        operation: &NetworkOperation<FK>,
-        lib: &L,
-        ignored: &mut SuBitGraph,
-    ) -> Result<bool, TensorNetworkError<K, FK>>
-    where
-        K: Display + Debug,
-        FK: Display + Debug,
-        Aind: AbsInd,
-    {
-        let mut product = ProductContraction::from_operation(graph, operation)?;
-        product.contract_one_by_degree_in_place::<D, true, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            executor, graph, lib, ignored,
-        )
+        let paired = product
+            .contract_one_by_degree_in_place::<D, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
+                executor, graph, lib, ignored,
+            )?;
+        if paired && product.operands.len() > 1 {
+            return Ok(true);
+        }
+        // Preserve single-pair steps while operands remain. Once no pair is
+        // available, finish the residual unary or scalar product.
+        product
+            .contract_scalars_in_place::<LT, T, L, Sc, FK, Store>(
+                executor, graph, operation, lib, ignored,
+            )
+            .map(|progress| paired || progress.made_progress())
     }
 }

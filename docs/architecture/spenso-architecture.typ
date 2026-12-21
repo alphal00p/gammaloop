@@ -2,12 +2,20 @@
 
 #quote(block: true)[
 #strong[Status:] Current implementation architecture, audited against the Spenso source on
-2026-10-01.
+2026-10-01; changed source scopes reviewed 2026-10-12.
 
 This note covers the `spenso` Rust crate. `spenso-macros`, `spenso-hep-lib`, and `spynso3` are
 separate packages: they provide derives, concrete physics tensors, and a Python adapter rather
 than a second tensor engine.
 ]
+
+== Shared display notation
+
+`symbolica-notation` owns `IndexDisplay`, its validation, escaped rendering and
+existing `spenso::index-display-v1` encoding. It depends only on Symbolica and
+`thiserror` and is shared with graph presentation without a Spenso dependency.
+Representation metadata, palettes, classes and row placement remain in Spenso.
+The extraction preserves rendered bytes and portable math-display attachments.
 
 == Boundaries
 
@@ -37,6 +45,16 @@ implementation owns duality, matching, ordering, and any negative-metric convent
 contract only when their dimensions and representation orientations match and their abstract
 indices are equal after dualization.
 
+A `Dimension` is concrete, a symbol, a composite algebraic expression, or a slice
+`slice(root, offset, len)`: an orthogonal coordinate subspace of a non-slice root. Equality is
+identity, not cardinality, so `mink(slice(d, 0, 4))` and the native `mink(4)` never contract
+although both have four coordinates. Slicing a slice composes offsets onto the root, and metric
+signs follow root coordinates. Slots of different slices of one space are related only by the
+projection `ETS.proj`, printed `Π`: the identity on shared coordinates, normalizing to the
+metric for equal spaces and to zero for disjoint ones, and restricting compact vectors of a
+containing space. Its explicit components come from the library factory
+`TensorLibrary::try_slice_projection`.
+
 `TensorStructure` exposes an ordered external slot sequence and the conversions derived from it:
 shape, size, flat and expanded indices, duality, permutations, and repeated-index traces.
 Concrete implementations choose different ownership policies: `OrderedStructure` owns an
@@ -45,6 +63,27 @@ ordered slot vector, `NamedStructure` adds a global name and arguments, and
 canonical order alongside its immutable `CanonicalLayout`; `reindex_storage` instead returns
 `Reindexed`, with a checked pending index permutation to apply to the payload. `HasStructure`
 keeps metadata separate from that payload.
+
+For partial interfaces, `slots()` requires every axis to have an explicit index;
+`representations()` requires every axis to remain unresolved. Mixed or unsuitable
+interfaces return `ExpectedExplicitSlot` or `ExpectedRepresentation` at the first
+offending axis, rather than silently dropping the other axes.
+
+`IndexedStructure` names
+`Canonicalized<OrderedStructure<LibraryRep, AbstractIndex>>`. Its
+`logical_slots()` applies the retained layout to recover the declared axis order.
+The alias alone does not exclude `AbstractIndex::Open`; the strict `TryFrom`
+conversion from `PartialStructure` rejects unresolved ports, including open
+indices nested in scopes. It allocates no indices and preserves canonical slot
+order, representation partitions and both layout permutations without sorting
+again. This matters when symbolic dimensions compare equal during ordering.
+
+`PartialStructure` keeps the same layout with `PartialIndex<AbstractIndex>` for
+general symbolic and positional composition. Indexed-to-partial metadata
+projection wraps each index as explicit and retains the existing order. These
+structure operations do not rewrite tensor payloads; Idenso owns checked carrier
+conversion and proof preservation. Neither layout-bearing wrapper implements the
+canonical-storage `TensorStructure` contract of bare `OrderedStructure`.
 
 The principal materialized payloads are:
 
@@ -81,7 +120,12 @@ promotion traits. Representation-specific negative entries can therefore change 
 signs without changing the structural matching rule. Dense–dense, dense–sparse, and
 sparse–dense `DataTensor` contractions produce dense output; sparse–sparse preserves sparse
 output. Internal pairs on one tensor use `Trace::internal_contract` instead of the two-operand
-path.
+path. Before contracting, both paths check every matched slot: a zero-length space reports
+`ContractionError::NoComponents`, and a slice with a symbolic offset of a representation with
+coordinate-dependent metric signs reports its unresolved signature. Network execution uses the
+same checked trace for library and stored leaves. Components of a symbolic tensor on a slice with
+a concrete offset are labelled by root coordinates (`TensorStructure::component_label`), so a
+restriction keeps the labels of the original components.
 
 == Network representation and execution
 
@@ -101,6 +145,23 @@ or a caller-owned library key with its canonical layout. Live indices belong to 
 not a duplicate leaf cache. The graph never embeds the external library value. Materialization
 occurs through the supplied `Library`, while opaque function nodes delegate to the supplied
 `FunctionLibrary`.
+
+`map_occurrences` materializes each graph occurrence against its current port
+bindings while reusing untouched stored aliases with the same logical layout.
+It checks surviving storage slots and records any storage permutation separately
+from the logical-position witness. `reindex_ports` applies simultaneous external
+port assignments through this boundary; it does not relabel unrelated internal
+contractions with matching labels. Concrete execution rejects unmaterialized
+bound ports. Network arithmetic refreshes its state from the resulting graph,
+and component execution invalidates logical layout observations it cannot retain.
+
+`NetworkGraph::to_expression_at_with_operation` exposes native expression emission
+through separate value and operation callbacks. The value callback can intercept
+a whole node before descent; otherwise children are emitted in tree order and the
+operation callback sees their completed expressions. Unary arity is checked before
+that callback. Returning `None` uses the native constructor, callback errors
+propagate, and generated syntax is not visited again. This output operation does
+not admit a typed tensor or publish its retained metadata.
 
 Execution follows one semantic path with interchangeable policies:
 
@@ -126,8 +187,8 @@ is disabled or the contraction strategy performs partial graph rewrites.
 === Symbolic parallelism and optimized sums
 
 With `symbolica`, the process-wide `SymbolicParallelism` policy controls Rayon work involving
-Symbolica atoms. `Auto` checks the Symbolica license once and uses a workload heuristic where an
-operation provides one; `Serial` disables Rayon; `Parallel` forces Rayon and bypasses `Auto`'s
+Symbolica atoms. `Auto` keeps WebAssembly kernels serial; on native targets it checks the
+Symbolica license once and uses a workload heuristic where an operation provides one; `Serial` disables Rayon; `Parallel` forces Rayon and bypasses `Auto`'s
 license safety check. Configure the policy before tensor work: changing it concurrently with an
 active operation is unsupported.
 
@@ -137,7 +198,10 @@ Separately, `FastTensorSum`, `FastTensorSumContractible`, balanced scalar/tensor
 contraction profiles, and pair estimates provide optional optimized paths inside the same
 network semantics. Unsupported shapes or unprofitable cases use the ordinary sum and
 contraction paths. Network counters and timers are opt-in diagnostic instrumentation; they do
-not change the execution result. `SPENSO_NETWORK_PROFILE` records cumulative
+not change the execution result. Sparse pair estimates and finite sum attachments
+align right-hand matched coordinates with the left-hand slot order through
+`match_indices`; storage positions need not correspond when base and dual slots
+are grouped separately. `SPENSO_NETWORK_PROFILE` records cumulative
 counters and timers with periodic reports and slow-operation diagnostics.
 Per-operation starts, batch completion and merge-progress lines additionally
 require `SPENSO_NETWORK_PROFILE_VERBOSE`.
@@ -154,16 +218,26 @@ structure discovery, recursion depth, shorthand expansion versus opaque leaves, 
 handling, and how strictly a function must be tagged as a tensor. The tensor library resolves
 known keys; `TensorFromExpression` owns construction of an opaque tensor leaf; the function
 library owns supported opaque operations. A parse-local `ParseState` reserves written slot-index
-names before allocating dummies, and parser clones share that reservation set and allocator.
+spellings before allocating dummies, without reserializing typed labels. Parser clones
+share that reservation set and allocator. Dot validation uses the shared matcher
+for two compatible compact rank-one operands; metric partial contractions may
+retain spectator ports. Component realization and `ParamNet::simple_execute` use
+sequential `MinIntermediateCost` execution.
 Positive powers that lower shorthand with internal dummies reparse each copy from the original
 base, giving it fresh internal indices while retaining explicit boundary slots. Callers combining
 independently parsed expressions must still manage index namespaces deliberately.
 
-Scalar precontraction applies to both products and sums. For a mixed sum, parsing
-collects the pure-scalar terms and combines them in one n-ary addition; a fully
-scalar sum reuses the original normalized atom. It does not grow an intermediate
-scalar sum by repeated pairwise copying. Closed lazy tensor leaves are converted
-to their scalar entries before execution adds them, independently of leaf order.
+Trusted shallow planning uses `Network::try_from_admitted_view` with opaque
+shorthand and depth one. It shares the ordinary parser's construction and
+dispatch, while reusing established syntax and dummy-scope admission instead of
+validating and reserving the whole input again. `LeafInterfaceCache` stores exact
+boundary expressions' tensor classification and logical slots. Unchanged leaves
+reuse these facts across graph replacements, including scalar interfaces with
+internal contractions. The cache requires unchanged classification policy and
+admission facts; callbacks and materialized rewrites leave the trusted path.
+No live occurrence binding is stored in this cache: graph ports still own it.
+The profiler records misses, hits, actual syntactic visits, and uncached inference
+time separately from general structure-attempt time.
 
 The detailed dispatch and shorthand behavior are recorded in the
 #link("parsing-flow.typ")[Symbolica-to-network parsing flow]. Syntax and rewrite ownership across
@@ -185,7 +259,7 @@ Under `symbolica`, selected types also decode through Symbolica's state map. The
 encodings, not a versioned checkpoint protocol: Spenso provides no state directory, database,
 schema migration, or cross-version compatibility promise. The optional `portable-payload`
 module carries representation and math-display declarations beside native Atom bytes through
-`symbolica-typst-atom-payload`; Spenso-aware consumers validate and register these before Atom import.
+`symbolica-typst-plugin`; Spenso-aware consumers validate and register these before Atom import.
 The caller still owns byte storage, format versioning, Symbolica-state availability, and
 library-key reconstruction.
 
@@ -248,5 +322,52 @@ separate from the core crate described here.
 Parsing retains scalar spectators and compatible sum boundaries. Fallible `Concretize` methods
 separate target construction from canonical layout: symbolic tensors may retain symbolic dimensions,
 while finite-component targets report errors. This uses the same `CanonicalLayout` as library leaves.
+`TensorFromExpression` returns that layout together with the resulting tensor.
+An eager opaque-word realization can contract repeated spectator ports before
+the outer network is assembled; its layout therefore describes the realized
+coordinate order. Symbolic targets retain the source layout because their
+contractions still belong to the outer network. The parser never reattaches a
+pre-contraction layout to a tensor with a smaller interface.
+The eager boundary also resolves completed lazy scaled tensors and tensor sums
+through `result_tensor`, preserving their coefficients and logical coordinates.
 Odd tensor powers preserve the remaining base after paired contractions. Completed execution waves
 release unused store payloads while retaining live aliases and tensor handles.
+
+== Process-local notation registry
+
+The shared notation crate also owns `Notation`: an optional structured index
+label, an optional structured head, and bounded plain/LaTeX/Typst display text.
+`Notation::register` is idempotent for equal values and rejects conflicts;
+`Notation::lookup` returns a shared immutable handle. An empty lazy map makes no
+Symbolica calls during initialization. Locks cover only lookup and insertion,
+never print callbacks, and poisoned locks fail explicitly. Renderers offer the
+symbol callback first, then registered notation, then an escaped symbol name.
+Display-only tags and tensor-head user data are never read for presentation.
+The callback ownership flag distinguishes user callbacks from Spenso callbacks
+that delegate back into the renderer. No tags or user data change on registration.
+Python print mappings validate display text and parse allowlisted MathML into a
+private escaped presentation tree, bounded by bytes, depth and node count.
+Typst source exports populate document settings keyed by full symbol name:
+`tensor-labels` contains head visuals, `index-labels` contains records with
+`label` and `visual`, and `callback-symbols` lists callback-owned functions.
+`print-heads` and `print-calls` retain target-specific overrides. Endpoint labels
+`s` and `t` still suppress their ordinary slot one.
+Notation is never implicitly serialized by Symbolica `Expression.save` or
+`State::export`. Spenso-aware portable exports explicitly collect referenced
+registry entries in `spenso.notation`, version 1. Each fully qualified symbol
+identity keys a CBOR map with optional `index-label`, `head`, `plain`, `latex`,
+`typst`, and `mathml`. Callback code and callback ownership markers remain
+process-local; imports preserve identical existing local registrations. Structured labels reuse the bounded `spenso.math-display` tree
+encoding; display-identity index symbols retain that separate identity schema.
+Notation maps are limited to 64 KiB each and 128 declarations per set, within
+the common attachment limits of 256 records and 1 MiB total. Text overrides
+are limited to 4096 UTF-8 bytes; display trees share a 64-node budget and depth
+16; MathML is parsed through the 4096-byte, 256-node, depth-16 allowlist.
+Import validates all declarations and conflicts before atom import, then
+registers names atomically without guessing symbol tags or attributes. Equal
+imports are idempotent; conflicting local notation produces a named typed error.
+Tydenso regenerates attachments only for output references, and its Typst layer
+turns validated structured labels into content and treats transported Typst
+overrides as text, never executable source. Imported `DisplayText` values retain
+a literal mode so subsequent Rust and Python Typst or LaTeX source exports also
+escape them. Trusted local source overrides retain their existing behavior.

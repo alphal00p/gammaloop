@@ -1,4 +1,4 @@
-//! Build and validate the five independently rendered product manuals.
+//! Build and validate the six independently rendered product manuals.
 
 #[cfg(feature = "watch")]
 mod server;
@@ -12,6 +12,11 @@ mod provenance_tests;
 #[cfg(feature = "watch")]
 pub use watch::WatchRequest;
 
+use std::fs::File;
+use std::io::{Error as IoError, ErrorKind};
+use std::process::ExitStatus;
+use std::thread;
+use std::time::Duration;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     env, fs,
@@ -19,6 +24,7 @@ use std::{
     ops::Range,
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, OnceLock},
 };
 
 use alphal00p_docs_schema::{
@@ -36,12 +42,19 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tempfile::{Builder as TempDirBuilder, TempDir};
+use tempfile::{Builder as TempDirBuilder, TempDir, TempPath};
 use typst_render::{CliTypstRenderer, TypstRenderJob, TypstRenderer};
 use walkdir::WalkDir;
 
-const PRODUCT_IDS: [&str; 5] = ["gammaloop", "linnet", "spenso", "idenso", "vakint"];
-const PORTAL_SCHEMA_VERSION: u32 = 2;
+const PRODUCT_IDS: [&str; 6] = [
+    "gammaloop",
+    "linnet",
+    "spenso",
+    "idenso",
+    "vakint",
+    "feynkit",
+];
+const PORTAL_SCHEMA_VERSION: u32 = 3;
 const TALKS_SCHEMA_VERSION: u32 = 1;
 const DEVELOPER_SCHEMA_VERSION: u32 = 3;
 const LEGACY_PROSE_SCHEMA_VERSION: u32 = 1;
@@ -49,6 +62,13 @@ const PUBLICATION_SCHEMA_VERSION: u32 = 1;
 const PUBLISHED_DOCS_ROOT: &str = "https://alphal00p.github.io/gammaloop";
 const STRICT_RUSTDOC_FLAGS: &str = "-D rustdoc::broken_intra_doc_links \
     -D rustdoc::invalid_html_tags -D rustdoc::bare_urls";
+/// HTML elements that have no content or end tag.
+const VOID_HTML_ELEMENTS: [&str; 14] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+/// HTML elements whose content is never searched for outline headings.
+const OPAQUE_HTML_ELEMENTS: [&str; 5] = ["code", "pre", "script", "style", "textarea"];
 
 fn portal_graph_assets(graphs: &[String]) -> impl Iterator<Item = String> + '_ {
     graphs.iter().flat_map(|graph| {
@@ -58,9 +78,15 @@ fn portal_graph_assets(graphs: &[String]) -> impl Iterator<Item = String> + '_ {
     })
 }
 
+/// Cutkosky cuts of the double triangle rendered by Linnest for the portal.
+const DOUBLE_TRIANGLE_CUTS: [&str; 4] = ["0", "1", "2", "3"];
+
 fn about_assets() -> impl Iterator<Item = String> {
+    let cut_frames = DOUBLE_TRIANGLE_CUTS.map(|cut| format!("double-triangle-cut-{cut}"));
     ["double-triangle", "local-unitarity-equation"]
+        .map(str::to_owned)
         .into_iter()
+        .chain(cut_frames)
         .flat_map(|asset| {
             ["light", "dark"]
                 .into_iter()
@@ -125,9 +151,23 @@ pub(crate) enum ReferencePageCache<'a> {
     Reuse(&'a Path),
 }
 
+enum CatalogExporter<'a> {
+    Prebuilt(&'a Path),
+    Private(TempPath),
+}
+
+impl AsRef<Path> for CatalogExporter<'_> {
+    fn as_ref(&self) -> &Path {
+        match self {
+            Self::Prebuilt(path) => path,
+            Self::Private(path) => path.as_ref(),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ComponentCatalogSource<'a> {
-    Generate(&'a Path),
+    Generate { root: &'a Path, exporter: &'a Path },
     Reuse(&'a Path),
 }
 
@@ -263,7 +303,6 @@ struct ProductConfig {
     id: String,
     title: String,
     tagline: String,
-    logo: Option<String>,
     source: PathBuf,
     citation: CitationConfig,
     #[serde(default)]
@@ -289,7 +328,6 @@ struct CitationConfig {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct PortalConfig {
     schema: u32,
-    eyebrow: String,
     title: String,
     summary: String,
     funding: String,
@@ -297,7 +335,9 @@ struct PortalConfig {
     #[serde(default)]
     graphs: Vec<String>,
     #[serde(default)]
-    task: Vec<PortalTask>,
+    topic: Vec<PortalTopic>,
+    #[serde(default)]
+    example: Vec<PortalExample>,
     #[serde(default)]
     pillar: Vec<PortalPillar>,
     #[serde(default)]
@@ -307,15 +347,40 @@ struct PortalConfig {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-struct PortalTask {
-    label: String,
+struct PortalDestination {
     product: String,
-    role: String,
+    page: String,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct PortalTopic {
+    id: String,
+    title: String,
+    summary: String,
+    products: Vec<String>,
+    guide: PortalDestination,
+    examples: PortalDestination,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct PortalExample {
+    title: String,
+    summary: String,
+    target: PortalDestination,
+    runtime: NotebookRuntime,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum NotebookRuntime {
+    Browser,
+    Native,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct PortalPillar {
-    label: String,
     title: String,
     summary: String,
 }
@@ -326,7 +391,8 @@ struct PortalPerson {
     name: String,
     initials: String,
     role: String,
-    url: String,
+    #[serde(default)]
+    url: Option<String>,
     github: String,
     portrait: Option<String>,
     portrait_source: Option<String>,
@@ -337,6 +403,8 @@ struct PortalPerson {
     publications: bool,
     #[serde(default)]
     featured: bool,
+    #[serde(default)]
+    past: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -426,6 +494,16 @@ struct DeveloperNote {
     captured_at: Option<String>,
     #[serde(default)]
     evidence_command: Option<String>,
+}
+
+impl DeveloperNote {
+    /// Whether the kind already names the status, as "Design proposal" names
+    /// "Proposal", so that one label states both.
+    fn kind_names_status(&self) -> bool {
+        self.kind
+            .to_lowercase()
+            .contains(&self.status.to_lowercase())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -558,12 +636,94 @@ impl SitePage {
     }
 }
 
-fn supplemental_reference(product: &str) -> Option<(&'static str, &'static str)> {
+/// A product-specific generated reference beyond its language APIs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SupplementalReference {
+    route: &'static str,
+    title: &'static str,
+    summary: &'static str,
+}
+
+fn supplemental_reference(product: &str) -> Option<SupplementalReference> {
     match product {
-        "gammaloop" => Some(("reference/cli/", "CLI commands and settings")),
-        "vakint" => Some(("reference/topologies/", "Topologies and dependencies")),
+        "gammaloop" => Some(SupplementalReference {
+            route: "reference/cli/",
+            title: "CLI commands and settings",
+            summary: "Command syntax, options, and settings.",
+        }),
+        "vakint" => Some(SupplementalReference {
+            route: "reference/topologies/",
+            title: "Topologies and dependencies",
+            summary: "Built-in vacuum topologies and the external tools they require.",
+        }),
         _ => None,
     }
+}
+
+/// Search entries for the generated reference landing pages of `product`
+/// that exist under `site` and that no configured page already covers. Each
+/// title is the page's own title, so an exact query finds it first.
+fn generated_reference_landing_search(
+    product: &ProductConfig,
+    site: &Path,
+    include_rustdoc: bool,
+) -> Vec<SearchEntry> {
+    let mut landings = vec![
+        (
+            "reference/",
+            "Reference".to_owned(),
+            format!(
+                "Language APIs and generated references for {}.",
+                product.title
+            ),
+        ),
+        (
+            "reference/python/",
+            "Python API".to_owned(),
+            "Python modules with classes, functions, signatures, and type-checker stubs."
+                .to_owned(),
+        ),
+    ];
+    if include_rustdoc {
+        landings.push((
+            "reference/rust/",
+            "Rust API".to_owned(),
+            "Rustdoc crates for the compiled public Rust surface.".to_owned(),
+        ));
+    }
+    if let Some(supplemental) = supplemental_reference(&product.id) {
+        landings.push((
+            supplemental.route,
+            supplemental.title.to_owned(),
+            supplemental.summary.to_owned(),
+        ));
+    }
+    if product.id == "gammaloop" {
+        landings.push((
+            "reference/cli/settings/",
+            "Settings namespaces".to_owned(),
+            "GammaLoop settings grouped by namespace.".to_owned(),
+        ));
+    }
+    landings
+        .into_iter()
+        .filter(|(route, _, _)| {
+            !product.pages.iter().any(|page| page.route == *route)
+                && site.join(route).join("index.html").is_file()
+        })
+        .map(|(route, title, summary)| SearchEntry {
+            title,
+            summary,
+            href: route.to_owned(),
+            kind: "reference".to_owned(),
+            text: String::new(),
+        })
+        .collect()
+}
+
+/// Formats a count with its noun, adding a plural "s" unless the count is one.
+fn counted(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
 fn python_display_module(component: &ComponentConfig) -> &str {
@@ -609,8 +769,12 @@ fn product_site_pages(product: &ProductConfig) -> Vec<SitePage> {
         )
     }));
     reference.push(SitePage::new("reference/rust/", "Rust API", "Reference"));
-    if let Some((route, title)) = supplemental_reference(&product.id) {
-        reference.push(SitePage::new(route, title, "Reference"));
+    if let Some(supplemental) = supplemental_reference(&product.id) {
+        reference.push(SitePage::new(
+            supplemental.route,
+            supplemental.title,
+            "Reference",
+        ));
     }
     group_order
         .into_iter()
@@ -633,6 +797,8 @@ struct LeadingDeveloperTitle {
 #[derive(Clone)]
 pub struct SiteBuilder {
     root: PathBuf,
+    rendered_svgs: OnceLock<Arc<TempDir>>,
+    prebuilt_catalog_exporter: Option<PathBuf>,
     documented_commit: Option<String>,
     documented_timestamp: Option<u64>,
     watching: bool,
@@ -656,12 +822,33 @@ fn interface_guide_title(product_title: &str, surface: &str) -> String {
 }
 
 impl SiteBuilder {
+    /// Load documentation from `NEXTEST_WORKSPACE_ROOT`, then
+    /// `GAMMALOOP_WORKSPACE_ROOT`, falling back to this crate's build-time workspace.
+    /// Set an absolute workspace root when running a relocated binary from any directory.
+    ///
+    /// # Errors
+    /// Returns an error if the selected workspace's documentation configuration cannot be read
+    /// or parsed.
+    ///
+    /// # Examples
+    /// ```no_run
+    /// use alphal00p_docs_builder::SiteBuilder;
+    /// # use eyre::Report;
+    ///
+    /// let builder = SiteBuilder::discover()?;
+    /// # Ok::<(), Report>(())
+    /// ```
     pub fn discover() -> Result<Self> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .context("documentation builder is not inside a workspace")?
-            .to_path_buf();
+        let root = match env::var_os("NEXTEST_WORKSPACE_ROOT")
+            .or_else(|| env::var_os("GAMMALOOP_WORKSPACE_ROOT"))
+        {
+            Some(root) => PathBuf::from(root),
+            None => Path::new(env!("CARGO_MANIFEST_DIR"))
+                .ancestors()
+                .nth(2)
+                .context("documentation builder is not inside a workspace")?
+                .to_path_buf(),
+        };
         Self::load(root)
     }
 
@@ -702,6 +889,10 @@ impl SiteBuilder {
             .unwrap_or_else(|| root.join("docs/api"));
         Ok(Self {
             root,
+            rendered_svgs: OnceLock::new(),
+            prebuilt_catalog_exporter: env::var_os("ALPHAL00P_DOCS_CATALOG_EXPORTER")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
             documented_commit: None,
             documented_timestamp: None,
             watching: false,
@@ -721,9 +912,10 @@ impl SiteBuilder {
         let catalogs = TempDirBuilder::new()
             .prefix("alphal00p-catalog-check-")
             .tempdir_in(target)?;
-        for warning in
-            self.check_with_catalogs(ComponentCatalogSource::Generate(catalogs.path()))?
-        {
+        for warning in self.check_with_catalogs(ComponentCatalogSource::Generate {
+            root: catalogs.path(),
+            exporter: self.catalog_exporter()?.as_ref(),
+        })? {
             eprintln!("warning: {warning}");
         }
         Ok(())
@@ -747,7 +939,7 @@ impl SiteBuilder {
             .map(|product| product.id.as_str())
             .collect::<BTreeSet<_>>();
         ensure!(
-            ids == PRODUCT_IDS.into_iter().collect(),
+            ids == PRODUCT_IDS.into_iter().collect::<BTreeSet<_>>(),
             "registry must contain exactly: {}",
             PRODUCT_IDS.join(", ")
         );
@@ -1081,9 +1273,7 @@ impl SiteBuilder {
                 .collect::<Vec<_>>()
         );
         ensure!(
-            !self.portal.title.trim().is_empty()
-                && !self.portal.summary.trim().is_empty()
-                && !self.portal.eyebrow.trim().is_empty(),
+            !self.portal.title.trim().is_empty() && !self.portal.summary.trim().is_empty(),
             "portal identity metadata must not be empty"
         );
         ensure!(
@@ -1093,21 +1283,68 @@ impl SiteBuilder {
                 && !self.portal.graphs.is_empty(),
             "portal must define research pillars, people, affiliations, and graph assets"
         );
-        let task_products = self
+        let topic_products = self
             .portal
-            .task
+            .topic
             .iter()
-            .map(|task| task.product.as_str())
+            .flat_map(|topic| topic.products.iter().map(String::as_str))
             .collect::<BTreeSet<_>>();
         ensure!(
-            task_products == ids && self.portal.task.len() == ids.len(),
-            "portal tasks must cover every product exactly once"
+            topic_products == ids,
+            "portal topics must cover every registered library"
         );
-        for task in &self.portal.task {
+        let mut topic_ids = BTreeSet::new();
+        for topic in &self.portal.topic {
+            validate_route_segment(&topic.id)?;
             ensure!(
-                !task.label.trim().is_empty() && !task.role.trim().is_empty(),
-                "portal task for {} is incomplete",
-                task.product
+                topic_ids.insert(&topic.id),
+                "duplicate portal topic {}",
+                topic.id
+            );
+            ensure!(
+                !topic.title.trim().is_empty()
+                    && !topic.summary.trim().is_empty()
+                    && !topic.products.is_empty()
+                    && topic.products.iter().collect::<BTreeSet<_>>().len() == topic.products.len()
+                    && topic
+                        .guide
+                        .label
+                        .as_deref()
+                        .is_some_and(|label| !label.trim().is_empty())
+                    && topic
+                        .examples
+                        .label
+                        .as_deref()
+                        .is_some_and(|label| !label.trim().is_empty()),
+                "portal topic {} is incomplete or repeats a library",
+                topic.id
+            );
+        }
+        ensure!(
+            !self.portal.example.is_empty(),
+            "portal must define worked examples"
+        );
+        for example in &self.portal.example {
+            ensure!(
+                !example.title.trim().is_empty() && !example.summary.trim().is_empty(),
+                "portal example metadata must not be empty"
+            );
+        }
+        for destination in self
+            .portal
+            .topic
+            .iter()
+            .flat_map(|topic| [&topic.guide, &topic.examples])
+            .chain(self.portal.example.iter().map(|example| &example.target))
+        {
+            ensure!(
+                self.registry.product.iter().any(|product| {
+                    product.id == destination.product
+                        && product.pages.iter().any(|page| page.id == destination.page)
+                }),
+                "portal destination {}/{} is not a registered page",
+                destination.product,
+                destination.page
             );
         }
         ensure!(
@@ -1147,7 +1384,10 @@ impl SiteBuilder {
                 person.id
             );
             ensure!(
-                person.url.starts_with("https://")
+                person
+                    .url
+                    .as_deref()
+                    .is_none_or(|url| url.starts_with("https://"))
                     && person.github.starts_with("https://github.com/"),
                 "person {} must have HTTPS profile and GitHub URLs",
                 person.id
@@ -1247,7 +1487,7 @@ impl SiteBuilder {
             .portal
             .people
             .iter()
-            .map(|person| person.url.as_str())
+            .filter_map(|person| person.url.as_deref())
             .chain(
                 self.portal
                     .affiliation
@@ -1262,19 +1502,34 @@ impl SiteBuilder {
             );
         }
         self.require_file(Path::new("docs/assets/site.css"))?;
+        self.require_file(Path::new("docs/assets/fonts.css"))?;
+        self.require_file(Path::new("docs/assets/code.css"))?;
+        self.require_file(Path::new("docs/assets/documentation-full.css"))?;
+        self.require_file(Path::new("docs/assets/code-blocks.js"))?;
+        self.require_file(Path::new("docs/assets/alphalooplogo-light.svg"))?;
+        self.require_file(Path::new("docs/assets/alphalooplogo-dark.svg"))?;
+        ensure!(
+            self.root.join("docs/assets/fonts").is_dir(),
+            "documentation fonts directory is missing"
+        );
         self.require_file(Path::new("docs/assets/site.js"))?;
         self.require_file(Path::new("docs/assets/showcase.css"))?;
         self.require_file(Path::new("docs/assets/showcase.js"))?;
+        self.require_file(Path::new("docs/assets/lu-showcase.css"))?;
+        self.require_file(Path::new("docs/assets/lu-showcase.js"))?;
         self.require_file(Path::new("docs/assets/showcase-hard-boiled.mp3"))?;
         self.require_file(Path::new("docs/assets/rustdoc.css"))?;
-        self.require_file(Path::new("docs/assets/STIXTwoMath-Regular.woff2"))?;
-        self.require_file(Path::new("docs/assets/STIX-Two-OFL.txt"))?;
+        self.require_file(Path::new(
+            "crates/linnet-render-py/fonts/STIXTwoMath-Regular.woff2",
+        ))?;
+        self.require_file(Path::new("crates/linnet-render-py/fonts/STIX-Two-OFL.txt"))?;
         self.require_file(Path::new("scripts/render-docs-svg-assets.sh"))?;
         for source in [
             "docs/portal/main.typ",
             "docs/portal/shared.typ",
             "docs/portal/components.typ",
             "docs/portal/index.typ",
+            "docs/portal/libraries.typ",
             "docs/portal/about.typ",
             "docs/portal/people.typ",
             "docs/portal/talks.typ",
@@ -1290,6 +1545,7 @@ impl SiteBuilder {
             "docs/assets/typst/portal-graphs/layout.typ",
             "docs/assets/typst/portal-graphs/edge-style.typ",
             "docs/assets/typst/about/double-triangle.typ",
+            "docs/assets/typst/about/double-triangle-cut.typ",
             "docs/assets/typst/about/local-unitarity-equation.typ",
         ] {
             self.require_file(Path::new(source))?;
@@ -1301,12 +1557,6 @@ impl SiteBuilder {
                 &Path::new("docs/assets/typst/portal-graphs/graphs")
                     .join(format!("portal-graph-{graph}.typ")),
             )?;
-        }
-        for graph in portal_graph_assets(&self.portal.graphs) {
-            self.require_file(&Path::new("docs/assets/graphs").join(&graph))?;
-        }
-        for asset in about_assets() {
-            self.require_file(&Path::new("docs/assets").join(&asset))?;
         }
         self.require_file(Path::new("docs/assets/spensologo.svg"))?;
         self.require_file(Path::new("assets/gammalooplogo-light.svg"))?;
@@ -1336,14 +1586,6 @@ impl SiteBuilder {
                     product.id
                 );
             }
-            ensure!(
-                product
-                    .logo
-                    .as_deref()
-                    .is_none_or(|logo| matches!(logo, "gammaloop" | "spenso")),
-                "{} has an unknown product logo",
-                product.id
-            );
             self.require_file(&product.source)?;
             ensure!(
                 product
@@ -1774,6 +2016,18 @@ impl SiteBuilder {
                 source.display(),
                 typst.display()
             );
+            // Preserve upstream package metadata and executable HTML interfaces.
+            // These exact assets are not authored repository prose; neighboring
+            // documentation still follows the Typst-only policy.
+            if matches!(
+                source.to_str(),
+                Some(
+                    "crates/feynkit-py/src/cff/display.html"
+                        | "examples/layout/impred/playground.html"
+                )
+            ) {
+                continue;
+            }
             if !matches!(
                 source.file_name().and_then(|name| name.to_str()),
                 Some("AGENTS.md" | "README.md")
@@ -1830,15 +2084,17 @@ impl SiteBuilder {
             .tempdir_in(target)?;
         let component_catalogs = match catalog_cache {
             ComponentCatalogCache::Temporary => {
-                self.check_with_catalogs(ComponentCatalogSource::Generate(
-                    generated_catalogs.path(),
-                ))?;
+                self.check_with_catalogs(ComponentCatalogSource::Generate {
+                    root: generated_catalogs.path(),
+                    exporter: self.catalog_exporter()?.as_ref(),
+                })?;
                 generated_catalogs.path()
             }
             ComponentCatalogCache::Refresh(cache) => {
-                self.check_with_catalogs(ComponentCatalogSource::Generate(
-                    generated_catalogs.path(),
-                ))?;
+                self.check_with_catalogs(ComponentCatalogSource::Generate {
+                    root: generated_catalogs.path(),
+                    exporter: self.catalog_exporter()?.as_ref(),
+                })?;
                 replace_cached_tree(generated_catalogs.path(), cache)?;
                 cache
             }
@@ -2074,7 +2330,14 @@ impl SiteBuilder {
             .tempdir_in(&staging_root)?;
         let site = staging.path().join("site");
         fs::create_dir_all(&site)?;
-        self.write_site_assets(&site)?;
+        self.write_site_assets(&site, options.include_typst)?;
+        let notebooks = self.root.join(format!(
+            "docs/generated/notebooks/products/{}/latest/assets/notebooks",
+            product.id
+        ));
+        if notebooks.is_dir() {
+            copy_tree(&notebooks, &site.join("assets/notebooks"))?;
+        }
 
         let metadata = self.metadata(product, options.channel, options.tag, &channel_path)?;
         fs::write(
@@ -2149,6 +2412,64 @@ impl SiteBuilder {
             }
             self.write_rust_reference_with_availability(product, &site, options.include_rustdoc)?;
             self.write_reference_hub(product, &site)?;
+        }
+        if options.include_rustdoc {
+            // Refresh presentation even when the Rustdoc or reference tree is reused.
+            let theme = site.join("reference/rust/theme.css");
+            fs::remove_file(&theme)?;
+            fs::copy(self.root.join("docs/assets/rustdoc.css"), theme)?;
+            let script = r#"<script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script>"#;
+            for entry in WalkDir::new(site.join("reference/rust")) {
+                let entry = entry?;
+                let path = entry.path();
+                if !entry.file_type().is_file()
+                    || path.extension().is_none_or(|value| value != "html")
+                {
+                    continue;
+                }
+                let html = fs::read_to_string(path)?;
+                let relative = path.strip_prefix(site.join("reference/rust"))?;
+                let mut rust_root = "../".repeat(relative.components().count().saturating_sub(1));
+                if rust_root.is_empty() {
+                    rust_root.push_str("./");
+                }
+                let product_root = format!("{rust_root}../../");
+                let portal_root = if options.scope == BuildScope::ProductPreview {
+                    format!("{PUBLISHED_DOCS_ROOT}/")
+                } else if metadata.channel == BuildChannel::Snapshot {
+                    format!("{product_root}../../../../")
+                } else {
+                    format!("{product_root}../../../")
+                };
+                let header = SiteHeader {
+                    portal_root: &portal_root,
+                    assets_root: &format!("{product_root}assets/"),
+                }
+                .render();
+                let bar = format!("<div class=\"alphal00p-rustdoc-bar\">{header}</div>");
+                let mut updated = html.clone();
+                if let Some(start) = updated.find("<nav class=\"alphal00p-rustdoc-bar\"") {
+                    if let Some(end) = updated[start..].find("</nav>") {
+                        updated.replace_range(start..start + end + "</nav>".len(), &bar);
+                    }
+                } else if let Some(start) = updated.find("<div class=\"alphal00p-rustdoc-bar\"")
+                    && let Some(end) = updated[start..].find("</header></div>")
+                {
+                    updated.replace_range(start..start + end + "</header></div>".len(), &bar);
+                }
+                // Font requests use CORS; preload with the same credentials mode.
+                updated = updated.replace(
+                    "rel=\"preload\" as=\"font\"",
+                    "rel=\"preload\" crossorigin as=\"font\"",
+                );
+                if updated.contains("class=\"rustdoc") && !updated.contains("data-source-frames") {
+                    updated = updated.replacen("</body>", &format!("{script}</body>"), 1);
+                }
+                if updated != html {
+                    fs::remove_file(path)?;
+                    fs::write(path, updated)?;
+                }
+            }
         }
         self.decorate_site_pages_with_generated(
             product,
@@ -2243,23 +2564,68 @@ impl SiteBuilder {
         })
     }
 
-    fn write_site_assets(&self, destination: &Path) -> Result<()> {
+    fn svg_asset_root(&self) -> Result<PathBuf> {
+        if let Some(root) = env::var_os("ALPHAL00P_DOCS_SVG_ROOT") {
+            return Ok(PathBuf::from(root).join("docs/assets"));
+        }
+        // Share one private render among the products in this build or watch generation.
+        let rendered = if let Some(rendered) = self.rendered_svgs.get() {
+            rendered
+        } else {
+            let rendered = tempfile::tempdir()?;
+            let status = Command::new("bash")
+                .arg(self.root.join("scripts/render-docs-svg-assets.sh"))
+                .arg(rendered.path())
+                .status()
+                .wrap_err("failed to run the documentation SVG renderer")?;
+            ensure!(
+                status.success(),
+                "documentation SVG renderer failed: {status}"
+            );
+            self.rendered_svgs.get_or_init(|| Arc::new(rendered))
+        };
+        Ok(rendered.path().join("docs/assets"))
+    }
+
+    fn write_site_assets(&self, destination: &Path, include_typst: bool) -> Result<()> {
         let assets = destination.join("assets");
         fs::create_dir_all(&assets)?;
         for (source, name) in [
             ("docs/assets/site.css", "site.css"),
+            ("docs/assets/fonts.css", "fonts.css"),
+            ("docs/assets/code.css", "code.css"),
+            (
+                "docs/assets/documentation-full.css",
+                "documentation-full.css",
+            ),
+            ("docs/assets/code-blocks.js", "code-blocks.js"),
+            (
+                "docs/assets/alphalooplogo-light.svg",
+                "alphalooplogo-light.svg",
+            ),
+            (
+                "docs/assets/alphalooplogo-dark.svg",
+                "alphalooplogo-dark.svg",
+            ),
             ("docs/assets/site.js", "site.js"),
+            ("docs/assets/site-header.css", "site-header.css"),
+            ("docs/assets/navigation.js", "navigation.js"),
             ("docs/assets/showcase.css", "showcase.css"),
             ("docs/assets/showcase.js", "showcase.js"),
+            ("docs/assets/lu-showcase.css", "lu-showcase.css"),
+            ("docs/assets/lu-showcase.js", "lu-showcase.js"),
             (
                 "docs/assets/showcase-hard-boiled.mp3",
                 "showcase-hard-boiled.mp3",
             ),
             (
-                "docs/assets/STIXTwoMath-Regular.woff2",
+                "crates/linnet-render-py/fonts/STIXTwoMath-Regular.woff2",
                 "STIXTwoMath-Regular.woff2",
             ),
-            ("docs/assets/STIX-Two-OFL.txt", "STIX-Two-OFL.txt"),
+            (
+                "crates/linnet-render-py/fonts/STIX-Two-OFL.txt",
+                "STIX-Two-OFL.txt",
+            ),
             (
                 "docs/assets/local-unitarity-light.svg",
                 "local-unitarity-light.svg",
@@ -2289,6 +2655,12 @@ impl SiteBuilder {
             fs::copy(self.root.join(source), target)
                 .wrap_err_with(|| format!("failed to copy documentation asset {source}"))?;
         }
+        replace_cached_tree(&self.root.join("docs/assets/fonts"), &assets.join("fonts"))?;
+        // A metadata-only product preview has no illustrated About pages.
+        if !include_typst && env::var_os("ALPHAL00P_DOCS_SVG_ROOT").is_none() {
+            return Ok(());
+        }
+        let svg_root = self.svg_asset_root()?;
         for asset in about_assets() {
             let target = assets.join(&asset);
             match fs::remove_file(&target) {
@@ -2296,7 +2668,7 @@ impl SiteBuilder {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
-            fs::copy(self.root.join("docs/assets").join(&asset), target)
+            fs::copy(svg_root.join(&asset), target)
                 .wrap_err_with(|| format!("failed to copy About asset {asset}"))?;
         }
         Ok(())
@@ -2305,12 +2677,10 @@ impl SiteBuilder {
     fn write_portal_assets(&self, destination: &Path) -> Result<()> {
         let graphs = destination.join("assets/graphs");
         fs::create_dir_all(&graphs)?;
+        let svg_graphs = self.svg_asset_root()?.join("graphs");
         for graph in portal_graph_assets(&self.portal.graphs) {
-            fs::copy(
-                self.root.join("docs/assets/graphs").join(&graph),
-                graphs.join(&graph),
-            )
-            .wrap_err_with(|| format!("failed to copy portal graph {graph}"))?;
+            fs::copy(svg_graphs.join(&graph), graphs.join(&graph))
+                .wrap_err_with(|| format!("failed to copy portal graph {graph}"))?;
         }
         let people = destination.join("assets/people");
         fs::create_dir_all(&people)?;
@@ -2529,7 +2899,10 @@ impl SiteBuilder {
             product,
             language,
             component,
-            ComponentCatalogSource::Generate(temporary.path()),
+            ComponentCatalogSource::Generate {
+                root: temporary.path(),
+                exporter: self.catalog_exporter()?.as_ref(),
+            },
         )
     }
 
@@ -2541,14 +2914,16 @@ impl SiteBuilder {
         catalogs: ComponentCatalogSource<'_>,
     ) -> Result<DocCatalog> {
         let root = match catalogs {
-            ComponentCatalogSource::Generate(root) | ComponentCatalogSource::Reuse(root) => root,
+            ComponentCatalogSource::Generate { root, .. } | ComponentCatalogSource::Reuse(root) => {
+                root
+            }
         };
         let output = root
             .join(&product.id)
             .join(format!("{}.json", component.id));
-        if matches!(catalogs, ComponentCatalogSource::Generate(_)) {
+        if let ComponentCatalogSource::Generate { exporter, .. } = catalogs {
             fs::create_dir_all(output.parent().context("catalog has no parent")?)?;
-            self.export_component_catalog(product, language, component, &output)?;
+            self.export_component_catalog(exporter, product, language, component, &output)?;
         }
         serde_json::from_slice(&fs::read(&output)?)
             .wrap_err_with(|| format!("failed to merge isolated catalog {}", component.id))
@@ -2556,6 +2931,7 @@ impl SiteBuilder {
 
     fn export_component_catalog(
         &self,
+        exporter: &Path,
         product: &ProductConfig,
         language: ApiLanguage,
         component: &ComponentConfig,
@@ -2568,19 +2944,8 @@ impl SiteBuilder {
                 bail!("unsupported component catalog language {language:?}");
             }
         };
-        let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-        command
-            .current_dir(&self.root)
-            .args(["run", "--locked", "--quiet"]);
-        if let Some(profile) = env::var_os("ALPHAL00P_DOCS_CARGO_PROFILE") {
-            command.arg("--profile").arg(profile);
-        }
-        command.args([
-            "-p",
-            "alphal00p-docs-catalogs",
-            "--bin",
-            "alphal00p-docs-catalogs",
-            "--",
+        let mut command = Command::new(exporter);
+        command.current_dir(&self.root).args([
             "--product",
             &product.id,
             "--product-title",
@@ -2617,10 +2982,8 @@ impl SiteBuilder {
                 .arg("--source-file")
                 .arg(format!("docs/api/python/{}.pyi", component.id));
         }
-        let status = command
-            .arg("--output")
-            .arg(output)
-            .status()
+        command.arg("--output").arg(output);
+        let status = Self::status_of_private_executable(&mut command)
             .wrap_err_with(|| format!("failed to launch catalog exporter {}", component.id))?;
         ensure!(
             status.success(),
@@ -2628,6 +2991,97 @@ impl SiteBuilder {
             component.id
         );
         Ok(())
+    }
+
+    /// Borrows the prebuilt exporter or builds a private copy for this catalog pass.
+    ///
+    /// Cargo refreshes the exporter in the shared target directory on every
+    /// build, even when it is up to date, so concurrent runs (parallel tests or
+    /// builders) must not execute that binary directly. Building and copying
+    /// happen under an exclusive lock on the target directory; the caller
+    /// executes the copy after the lock is released. The copy is removed when
+    /// the returned path drops.
+    fn catalog_exporter(&self) -> Result<CatalogExporter<'_>> {
+        if let Some(path) = self.prebuilt_catalog_exporter.as_deref() {
+            return Ok(CatalogExporter::Prebuilt(path));
+        }
+
+        let target = env::var_os("CARGO_TARGET_DIR").map_or_else(
+            || self.root.join("target"),
+            |directory| self.root.join(directory),
+        );
+        fs::create_dir_all(&target)?;
+        let lock_path = target.join("alphal00p-docs-catalogs.lock");
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .wrap_err_with(|| format!("failed to open exporter lock {}", lock_path.display()))?;
+        lock.lock()
+            .wrap_err_with(|| format!("failed to lock exporter {}", lock_path.display()))?;
+        let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        command.current_dir(&self.root).args([
+            "build",
+            "--locked",
+            "--quiet",
+            "--message-format=json-render-diagnostics",
+        ]);
+        if let Some(profile) = env::var_os("ALPHAL00P_DOCS_CARGO_PROFILE") {
+            command.arg("--profile").arg(profile);
+        }
+        let build = command
+            .args([
+                "-p",
+                "alphal00p-docs-catalogs",
+                "--bin",
+                "alphal00p-docs-catalogs",
+            ])
+            .stderr(Stdio::inherit())
+            .output()
+            .wrap_err("failed to launch the catalog exporter build")?;
+        ensure!(build.status.success(), "the catalog exporter build failed");
+        let executable = String::from_utf8(build.stdout)?
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|message| {
+                message["reason"] == "compiler-artifact"
+                    && message["target"]["name"] == "alphal00p-docs-catalogs"
+            })
+            .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+            .context("Cargo reported no catalog exporter executable")?;
+        let private = executable
+            .parent()
+            .context("catalog exporter has no parent directory")?
+            .join("alphal00p-docs-catalogs-exec");
+        fs::create_dir_all(&private)?;
+        // Close the temporary file before copying so that no writable handle remains.
+        let copy = TempDirBuilder::new()
+            .prefix("alphal00p-docs-catalogs-")
+            .tempfile_in(&private)?
+            .into_temp_path();
+        fs::copy(&executable, &copy).wrap_err_with(|| {
+            format!("failed to copy catalog exporter {}", executable.display())
+        })?;
+        drop(lock);
+        Ok(CatalogExporter::Private(copy))
+    }
+
+    /// Runs a freshly written private executable.
+    ///
+    /// A concurrent fork in this process can briefly inherit the descriptor that
+    /// wrote the copy, so the kernel may report the file as busy for a moment.
+    fn status_of_private_executable(command: &mut Command) -> Result<ExitStatus, IoError> {
+        let mut attempts = 0;
+        loop {
+            match command.status() {
+                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy && attempts < 50 => {
+                    attempts += 1;
+                    thread::sleep(Duration::from_millis(10));
+                }
+                result => return result,
+            }
+        }
     }
 
     fn catalog_reference_typst(
@@ -2687,7 +3141,7 @@ impl SiteBuilder {
             let page_title = typst_string(&format!("{} · {}", product.title, page.title));
             page_imports.push_str(&format!("#import \"/{page_source}\" as chapter{index}\n"));
             page_documents.push_str(&format!(
-                "#document(\"{}index.html\", title: [{page_title}])[#chapter{index}.{}]\n",
+                "#document(\"{}index.html\", format: \"html\", title: [{page_title}])[#chapter{index}.{}]\n",
                 page.route, page.symbol
             ));
         }
@@ -2764,10 +3218,21 @@ impl SiteBuilder {
             cache_mode == RustdocCacheMode::Disabled || persistent_target_root.is_some(),
             "Rustdoc caching requires a persistent target"
         );
+        let prebuilt = env::var_os("ALPHAL00P_DOCS_PREBUILT_RUSTDOC")
+            .filter(|v| !v.is_empty())
+            .is_some();
         let target_root = self.root.join("target");
         fs::create_dir_all(&target_root)?;
         let temporary_target;
-        let target = if let Some(root) = persistent_target_root {
+        let target = if prebuilt {
+            ensure!(
+                cache_mode == RustdocCacheMode::Disabled,
+                "prebuilt Rustdoc requires a read-only target"
+            );
+            persistent_target_root
+                .context("prebuilt Rustdoc requires a target root")?
+                .join(&product.id)
+        } else if let Some(root) = persistent_target_root {
             // Share Cargo's compiled artifacts across products and watch
             // generations. The Rustdoc output itself is cleared per product so
             // each published sidecar contains only that product's root crates.
@@ -2778,13 +3243,24 @@ impl SiteBuilder {
                 .tempdir_in(target_root)?;
             temporary_target.path().to_path_buf()
         };
-        let rustdoc = target.join("doc");
+        let rustdoc = if prebuilt {
+            target.clone()
+        } else {
+            target.join("doc")
+        };
         let cache = prepare_persistent_rustdoc_cache(cache_mode, &target)?
             .map(|cache| cache.join(&product.id));
         let cached = cache.as_ref().filter(|cache| {
             cache_mode == RustdocCacheMode::Reuse && rustdoc_tree_complete(product, cache)
         });
-        let rustdoc_source = if let Some(cache) = cached {
+        let rustdoc_source = if prebuilt {
+            ensure!(
+                rustdoc_tree_complete(product, &rustdoc),
+                "prebuilt Rustdoc sidecar is incomplete for {}",
+                product.id
+            );
+            rustdoc
+        } else if let Some(cache) = cached {
             eprintln!("reusing cached Rustdoc for {}", product.id);
             cache.clone()
         } else {
@@ -2802,7 +3278,7 @@ impl SiteBuilder {
             fs::write(
                 &rustdoc_before_content,
                 format!(
-                    "<nav class=\"alphal00p-rustdoc-bar\" aria-label=\"αLoop documentation\"><a href=\"{PUBLISHED_DOCS_ROOT}/\">αLoop docs</a><span aria-hidden=\"true\">/</span><span>{} · Rust API</span></nav>",
+                    "<nav class=\"alphal00p-rustdoc-bar\" aria-label=\"αLoop documentation\"><span>{} · Rust API</span></nav>",
                     escape_html(&product.title),
                 ),
             )?;
@@ -2943,14 +3419,17 @@ impl SiteBuilder {
             );
             let export_count = routes.len();
             cards.push_str(&format!(
-                "<article class=\"api-component-card\"><h2><a href=\"reference/python/{}/\"><code>{}</code></a></h2><p>{} documented exports · version {}</p><p>{}</p></article>",
+                "<article class=\"api-component-card\"><h2><a href=\"reference/python/{}/\"><code>{}</code></a></h2><p>{} · version {}</p>{}</article>",
                 escape_html(&component.id),
                 escape_html(module),
-                export_count,
+                counted(export_count, "documented export"),
                 escape_html(&self.component_version(component)?),
-                escape_html(&catalog.root.summary.clone().unwrap_or_else(|| {
-                    format!("Supported Python surface for {}.", component.id)
-                })),
+                catalog
+                    .root
+                    .summary
+                    .as_deref()
+                    .map(|summary| format!("<p>{}</p>", escape_html(summary)))
+                    .unwrap_or_default(),
             ));
             let component_page = destination.join(&component.id);
             fs::create_dir_all(&component_page)?;
@@ -3090,7 +3569,7 @@ impl SiteBuilder {
                 &product.title,
                 "Rust API",
                 &format!(
-                    "<p>Rustdoc is the canonical Rust API reference. It already provides the familiar crate hierarchy, exact signatures, trait implementations, feature-gated items, source links, and native symbol search without translating those structures into a second UI.</p><p>Use the authored interface guide for product-level boundaries and choose a crate below when you need item-level detail. Presence in Rustdoc describes the compiled public surface; it is not by itself a compatibility promise. The structured catalogs remain build artifacts for coverage and consistency checks, not a competing public reference.</p><nav class=\"reference-guide-links\" aria-label=\"Related Rust documentation\"><a href=\"reference/interfaces/\">Understand the Rust interfaces</a><a href=\"quickstart/rust/\">{}</a></nav><div class=\"api-component-grid\">{cards}</div>",
+                    "<p>Rustdoc is the canonical Rust API reference.</p><p>Use the authored interface guide for product-level boundaries and choose a crate below when you need item-level detail. Presence in Rustdoc describes the compiled public surface; it is not by itself a compatibility promise.</p><nav class=\"reference-guide-links\" aria-label=\"Related Rust documentation\"><a href=\"reference/interfaces/\">Understand the Rust interfaces</a><a href=\"quickstart/rust/\">{}</a></nav><div class=\"api-component-grid\">{cards}</div>",
                     escape_html(&interface_guide_title(&product.title, "rust")),
                 ),
             ),
@@ -3105,7 +3584,7 @@ impl SiteBuilder {
             .find(|page| page.route == "reference/interfaces/")
             .map(|page| {
                 format!(
-                    "<article class=\"reference-hub-card\"><p class=\"portal-kicker\">Choose an interface</p><h2><a href=\"{}\">{}</a></h2><p>{}</p></article>",
+                    "<article class=\"reference-hub-card\"><h2><a href=\"{}\">{}</a></h2><p>{}</p></article>",
                     escape_html(&page.route),
                     escape_html(&page.title),
                     escape_html(&page.summary),
@@ -3113,21 +3592,23 @@ impl SiteBuilder {
             })
             .unwrap_or_default();
         cards.push_str(&format!(
-            "<article class=\"reference-hub-card\"><p class=\"portal-kicker\">Canonical Rustdoc</p><h2><a href=\"reference/rust/\">Rust API</a></h2><p>{} crates in their native Rust documentation interface, with authored guidance for choosing the right boundary.</p></article><article class=\"reference-hub-card\"><p class=\"portal-kicker\">Python-native reference</p><h2><a href=\"reference/python/\">Python API</a></h2><p>{} modules with one flat page per supported class, function, or constant; stubs remain downloadable for type checkers.</p></article>",
-            product.rust_components.len(),
-            product.python_components.len(),
+            "<article class=\"reference-hub-card\"><h2><a href=\"reference/rust/\">Rust API</a></h2><p>{}: types, traits, and functions in Rustdoc.</p></article><article class=\"reference-hub-card\"><h2><a href=\"reference/python/\">Python API</a></h2><p>{}: classes, functions, and constants, with type-checker stubs.</p></article>",
+            counted(product.rust_components.len(), "crate"),
+            counted(product.python_components.len(), "module"),
         ));
         let has_typst = product
             .pages
             .iter()
             .any(|page| page.route == "reference/typst/");
         if has_typst {
-            cards.push_str("<article class=\"reference-hub-card\"><p class=\"portal-kicker\">Typst-native reference</p><h2><a href=\"reference/typst/\">Typst API</a></h2><p>Package exports grouped by graph construction, layout, drawing, domain templates, and subgraph operations.</p></article>");
+            cards.push_str("<article class=\"reference-hub-card\"><h2><a href=\"reference/typst/\">Typst API</a></h2><p>Package exports grouped by graph construction, layout, drawing, domain templates, and subgraph operations.</p></article>");
         }
-        if let Some((route, title)) = supplemental_reference(&product.id) {
+        if let Some(supplemental) = supplemental_reference(&product.id) {
             cards.push_str(&format!(
-                "<article class=\"reference-hub-card\"><p class=\"portal-kicker\">Generated from the implementation</p><h2><a href=\"{route}\">{}</a></h2><p>Version-specific reference data, also available as JSON for tooling.</p></article>",
-                escape_html(title),
+                "<article class=\"reference-hub-card\"><h2><a href=\"{}\">{}</a></h2><p>{}</p></article>",
+                supplemental.route,
+                escape_html(supplemental.title),
+                escape_html(supplemental.summary),
             ));
         }
         let destination = site.join("reference");
@@ -3164,8 +3645,10 @@ impl SiteBuilder {
         if checked_in.is_file() {
             return Some(checked_in);
         }
-        if component.package == "linnet-py" {
-            let path = self.root.join("crates/linnet-py/linnet_py.pyi");
+        if component.package == "linnet" {
+            let path = self
+                .root
+                .join("crates/linnet-py/python/symbolica/community/graph/__init__.pyi");
             if path.is_file() {
                 return Some(path);
             }
@@ -3200,6 +3683,23 @@ impl SiteBuilder {
         metadata: &SnapshotMetadata<'_>,
         site: &Path,
     ) -> Result<()> {
+        for page in &product.pages {
+            let destination = site.join(&page.route).join("index.html");
+            if page.route.is_empty() || destination.is_file() {
+                continue;
+            }
+            let published = format!("{PUBLISHED_DOCS_ROOT}{}{}", metadata.route, page.route);
+            let body = format!(
+                "<p>{}</p><p><a href=\"{}\">Read the published page</a></p>",
+                escape_html(&page.summary),
+                escape_html(&published),
+            );
+            fs::create_dir_all(site.join(&page.route))?;
+            fs::write(
+                destination,
+                reference_page(&product.title, &page.title, &body),
+            )?;
+        }
         let versions = metadata
             .components
             .iter()
@@ -3304,31 +3804,35 @@ impl SiteBuilder {
         let path = site.join(&page.route).join("index.html");
         let source = fs::read_to_string(&path)?;
         let mut body = extract_html_body(&source)?.to_owned();
+        // Typst's inline frames carry Linnest's inspection protocol as SVG
+        // links. The drawing owner turns these into accessible controls before
+        // document navigation and link validation see the page.
+        let svg = Regex::new(r"(?s)<svg\b.*?</svg>")?;
+        let frames = svg
+            .find_iter(&body)
+            .map(|frame| {
+                linnest::svg::Scene::interactive_svg(frame.as_str())
+                    .map(|interactive| (frame.range(), interactive))
+                    .map_err(|error| eyre::eyre!("{}: {error}", path.display()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (range, interactive) in frames.into_iter().rev() {
+            body.replace_range(range, &interactive);
+        }
         body = body.replace("<nav><a href=\"../../\">Documentation home</a></nav>", "");
+        promote_heading_hierarchy(&mut body);
+        if page.route.starts_with("version-history/") {
+            body = omit_empty_release_headings(&body)?;
+        }
         if page.route.is_empty() {
             body = format!("{}{body}", product_hero(product));
-        } else {
-            promote_heading_hierarchy(&mut body);
         }
         let docs_root = page_root_prefix(&page.route);
         body = rewrite_page_links(&body, &docs_root)?;
         if scope == BuildScope::ProductPreview {
             body = self.rewrite_product_preview_links(&body, metadata, page)?;
         }
-        for (color, class) in [
-            ("#4b69c6", "syntax-call"),
-            ("#d73948", "syntax-keyword"),
-            ("#b60157", "syntax-number"),
-            ("#198810", "syntax-string"),
-            ("#6b6b6f", "syntax-raw"),
-            ("#8b41b1", "syntax-property"),
-            ("#1d6c76", "syntax-label"),
-        ] {
-            body = body.replace(
-                &format!("<span style=\"color: {color}\">"),
-                &format!("<span class=\"{class}\">"),
-            );
-        }
+        body = typst_syntax_classes(&body);
         let invalid_parameter =
             Regex::new(r#"(?s)<p>(?P<heading><h5\b[^>]*>.*?</h5>)(?P<details>.*?)</p>"#)?;
         body = invalid_parameter
@@ -3395,47 +3899,54 @@ impl SiteBuilder {
         }
         let (body, headings) = inject_heading_ids(&body)?;
         let dense_reference = matches!(page.group.as_str(), "Python API" | "CLI reference");
-        let toc_links = headings
+        let toc_headings = headings
             .iter()
             .filter(|heading| heading.level == 2 || heading.level == 3 && !dense_reference)
-            .map(|heading| {
-                format!(
-                    "<a class=\"toc-link\" data-level=\"{}\" href=\"#{}\">{}</a>",
-                    heading.level,
-                    escape_html(&heading.id),
-                    escape_html(&heading.title)
-                )
-            })
             .collect::<Vec<_>>();
-        let toc = if toc_links.len() >= 3 || dense_reference && !toc_links.is_empty() {
-            toc_links.concat()
+        let first_toc_heading = toc_headings
+            .first()
+            .copied()
+            .filter(|_| toc_headings.len() >= 3 || dense_reference);
+        let toc = if first_toc_heading.is_some() {
+            toc_headings
+                .iter()
+                .map(|heading| {
+                    format!(
+                        "<a class=\"toc-link\" data-level=\"{}\" href=\"#{}\">{}</a>",
+                        heading.level,
+                        escape_html(&heading.id),
+                        escape_html(&heading.title)
+                    )
+                })
+                .collect::<String>()
         } else {
             String::new()
         };
-        let inline_toc = if toc.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "<details class=\"docs-inline-toc\"><summary>On this page</summary><nav aria-label=\"On this page\">{toc}</nav></details>"
-            )
+        let body = match first_toc_heading {
+            Some(first) => insert_inline_outline(
+                body,
+                first,
+                &format!(
+                    "<details class=\"docs-inline-toc\"><summary>On this page</summary><nav aria-label=\"On this page\">{toc}</nav></details>"
+                ),
+            ),
+            None => body,
         };
         let sidebar =
             self.site_sidebar(product, metadata, page, &docs_root, scope, generated_pages);
-        let product_options = self.product_options(product, metadata, &docs_root, scope);
         let page_navigation = render_page_navigation(previous, next, &docs_root);
         let product_root = if docs_root.is_empty() {
             "./"
         } else {
             &docs_root
         };
-        let portal = match metadata.channel {
-            BuildChannel::Latest => format!("{docs_root}../../../"),
-            BuildChannel::Snapshot => format!("{docs_root}../../../../"),
-        };
-        let site_home = if scope == BuildScope::FullSite {
-            &portal
+        let portal = if scope == BuildScope::ProductPreview {
+            format!("{PUBLISHED_DOCS_ROOT}/")
         } else {
-            product_root
+            match metadata.channel {
+                BuildChannel::Latest => format!("{docs_root}../../../"),
+                BuildChannel::Snapshot => format!("{docs_root}../../../../"),
+            }
         };
         let version = match metadata.channel {
             BuildChannel::Latest => "latest".to_owned(),
@@ -3499,11 +4010,15 @@ impl SiteBuilder {
         } else {
             "View page source at this revision"
         };
-        let feedback = format!(
-            "<nav class=\"page-feedback\" aria-label=\"Documentation feedback\"><a href=\"{}\">{} <span aria-hidden=\"true\">↗</span></a><a href=\"{}\">Report a documentation issue <span aria-hidden=\"true\">↗</span></a></nav>",
-            escape_html(&source_url),
-            escape_html(source_label),
-            escape_html(&issue_url),
+        let footer = render_page_footer(
+            (&source_url, source_label),
+            &issue_url,
+            Some(&format!("{docs_root}manual.pdf")),
+            &format!(
+                "{} · documented revision <code>{}</code>",
+                escape_html(&version),
+                escape_html(&metadata.git_commit.chars().take(12).collect::<String>()),
+            ),
         );
         let toc_markup = if toc.is_empty() {
             String::new()
@@ -3523,14 +4038,19 @@ impl SiteBuilder {
         } else {
             ""
         };
-        let breadcrumb_page = if page.group == page.title {
-            String::new()
-        } else {
-            format!(" / {}", escape_html(&page.title))
-        };
+        // The product root already names the product in its hero and local bar.
+        let breadcrumbs =
+            render_product_breadcrumbs(product, page, product_root, &docs_root, generated_pages);
+        let header = SiteHeader {
+            portal_root: &portal,
+            assets_root: &format!("{docs_root}assets/"),
+        }
+        .render();
+        let local_navigation =
+            SiteHeader::local_navigation(&format!("{} · {version}", product.title));
         let favicon = favicon_links(&format!("{docs_root}assets/"));
         let html = format!(
-            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"description\" content=\"{}\">{favicon}<title>{} · {}</title><link rel=\"stylesheet\" href=\"{}assets/site.css\"><script defer src=\"{}assets/site.js\"></script></head><body data-reference-language=\"{}\" data-has-toc=\"{}\" data-docs-root=\"{}\" data-search-index=\"{}search-index.json\" data-search-root=\"{}\"><a class=\"skip-link\" href=\"#main-content\">Skip to content</a><header class=\"site-header\"><button class=\"header-button menu-button\" type=\"button\" data-menu-toggle aria-label=\"Open navigation\" aria-controls=\"docs-sidebar\" aria-expanded=\"false\">☰</button><a class=\"site-brand\" href=\"{}\"><span class=\"site-brand-mark\">α</span><span class=\"site-brand-name\">αLoop docs</span></a><div class=\"site-header-tools\"><select class=\"product-select\" data-product-select aria-label=\"Select project\">{}</select><button class=\"header-button\" type=\"button\" data-search-open aria-label=\"Search all documentation\"><span class=\"header-search-label\">Search</span> <span class=\"header-button-label\">⌘K</span><span class=\"header-search-icon\" aria-hidden=\"true\">⌕</span></button><button class=\"header-button\" type=\"button\" data-theme-toggle aria-label=\"Toggle color theme\">◐</button></div></header><div class=\"docs-shell\">{sidebar}<main class=\"docs-main\" id=\"main-content\"><nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"{}\">{}</a> / {}{}</nav>{inline_toc}<article class=\"docs-article\">{body}</article>{page_navigation}{feedback}<footer class=\"page-footer\">{} · <a href=\"{}manual.pdf\">Complete PDF manual</a> · documented revision <code>{}</code></footer></main>{toc_markup}</div><button class=\"sidebar-backdrop\" type=\"button\" data-sidebar-backdrop aria-label=\"Close navigation\"></button><dialog class=\"search-dialog\" data-search-dialog><form class=\"search-form\" method=\"dialog\"><input class=\"search-input\" type=\"search\" data-search-input placeholder=\"Search all projects and developer notes\" aria-label=\"Search all documentation\"><button class=\"header-button\" value=\"close\">Close</button></form><ul class=\"search-results\" data-search-results aria-live=\"polite\"></ul></dialog></body></html>",
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"description\" content=\"{}\">{favicon}<title>{} · {}</title><script>document.documentElement.classList.add(\"js\")</script><link rel=\"stylesheet\" href=\"{}assets/site.css\"><script defer src=\"{}assets/site.js\"></script></head><body data-reference-language=\"{}\" data-has-toc=\"{}\" data-docs-root=\"{}\" data-search-index=\"{}search-index.json\" data-search-root=\"{}\"><a class=\"skip-link\" href=\"#main-content\">Skip to content</a>{header}{local_navigation}<div class=\"docs-shell\">{sidebar}<main class=\"docs-main\" id=\"main-content\">{breadcrumbs}<article class=\"docs-article\">{body}</article>{page_navigation}{footer}</main>{toc_markup}</div><button class=\"sidebar-backdrop\" type=\"button\" data-sidebar-backdrop aria-label=\"Close navigation\"></button><dialog class=\"search-dialog\" data-search-dialog aria-label=\"Search documentation\"><form class=\"search-form\" method=\"dialog\"><input class=\"search-input\" type=\"search\" data-search-input placeholder=\"Search manuals and notes\" aria-label=\"Search all documentation\"><button class=\"header-button\" type=\"button\" data-search-close>Close</button></form><ul class=\"search-results\" data-search-results></ul></dialog></body></html>",
             escape_html(&format!("{} — {}", product.tagline, page.title)),
             escape_html(&product.title),
             escape_html(&page.title),
@@ -3541,16 +4061,26 @@ impl SiteBuilder {
             escape_html(&docs_root),
             escape_html(search_root),
             escape_html(search_root),
-            escape_html(site_home),
-            product_options,
-            escape_html(product_root),
-            escape_html(&product.title),
-            escape_html(&page.group),
-            breadcrumb_page,
-            escape_html(&version),
-            escape_html(&docs_root),
-            escape_html(&metadata.git_commit.chars().take(12).collect::<String>()),
         );
+        let html = if scope == BuildScope::ProductPreview && !site.join("manual.pdf").is_file() {
+            let published = format!("{PUBLISHED_DOCS_ROOT}{}", metadata.route);
+            let mut html = html.replace(
+                &format!("href=\"{docs_root}manual.pdf\""),
+                &format!("href=\"{published}manual.pdf\""),
+            );
+            // Authored section anchors exist only in the typeset chapters.
+            for route in product.pages.iter().map(|page| &page.route) {
+                if !route.is_empty() {
+                    let chapter = format!("href=\"{docs_root}{route}#");
+                    if html.contains(&chapter) {
+                        html = html.replace(&chapter, &format!("href=\"{published}{route}#"));
+                    }
+                }
+            }
+            html
+        } else {
+            html
+        };
         fs::write(path, html)?;
         Ok(())
     }
@@ -3567,11 +4097,16 @@ impl SiteBuilder {
         let mut groups = BTreeMap::<String, Vec<(String, String)>>::new();
         let mut group_order = Vec::new();
         for page in &product.pages {
-            if !groups.contains_key(&page.group) {
-                group_order.push(page.group.clone());
+            let group = if page.group == "Getting started" {
+                "Start here"
+            } else {
+                &page.group
+            };
+            if !groups.contains_key(group) {
+                group_order.push(group.to_owned());
             }
             groups
-                .entry(page.group.clone())
+                .entry(group.to_owned())
                 .or_default()
                 .push((page.route.clone(), page.title.clone()));
         }
@@ -3582,8 +4117,8 @@ impl SiteBuilder {
         reference.push(("reference/".to_owned(), "Reference overview".to_owned()));
         reference.push(("reference/python/".to_owned(), "Python API".to_owned()));
         reference.push(("reference/rust/".to_owned(), "Rust API".to_owned()));
-        if let Some((route, title)) = supplemental_reference(&product.id) {
-            reference.push((route.to_owned(), title.to_owned()));
+        if let Some(supplemental) = supplemental_reference(&product.id) {
+            reference.push((supplemental.route.to_owned(), supplemental.title.to_owned()));
         }
 
         let python_navigation = product
@@ -3605,7 +4140,10 @@ impl SiteBuilder {
                     .map(|page| {
                         let label = page.route[module_route.len()..]
                             .trim_end_matches('/')
-                            .replace('/', ".");
+                            .split('/')
+                            .map(|segment| segment.strip_suffix("-function").map_or_else(|| segment.to_owned(), |name| format!("{name}()")))
+                            .collect::<Vec<_>>()
+                            .join(".");
                         format!(
                             "<a class=\"sidebar-link sidebar-python-symbol\" href=\"{}{}\"{}><code>{}</code></a>",
                             escape_html(docs_root),
@@ -3770,8 +4308,18 @@ impl SiteBuilder {
                 })
                 .collect::<String>();
             navigation.push_str(&format!(
-                "<section class=\"sidebar-group\"><p class=\"sidebar-group-title\">{}</p>{links}</section>",
-                escape_html(&group)
+                "<section class=\"sidebar-group\">{}{links}</section>",
+                if groups
+                    .get(&group)
+                    .is_some_and(|pages| pages.len() == 1 && pages[0].1 == group)
+                {
+                    String::new()
+                } else {
+                    format!(
+                        "<p class=\"sidebar-group-title\">{}</p>",
+                        escape_html(&group)
+                    )
+                }
             ));
             if group == "Reference" {
                 navigation.push_str(&python_navigation);
@@ -3789,10 +4337,11 @@ impl SiteBuilder {
             BuildChannel::Latest => "latest".to_owned(),
             BuildChannel::Snapshot => metadata.snapshot_tag.unwrap_or("unknown").to_owned(),
         };
+        let product_options = self.product_options(product, metadata, docs_root, scope);
         format!(
-            "<aside class=\"docs-sidebar\" id=\"docs-sidebar\" aria-label=\"{} manual\">{navigation}<p class=\"sidebar-meta\"><strong>{}</strong><br><code>{}</code><br><a href=\"{}manual.pdf\">Download PDF</a></p></aside>",
+            "<aside class=\"docs-sidebar\" id=\"docs-sidebar\" aria-label=\"{} manual\"><div class=\"sidebar-project\"><select id=\"project-select\" class=\"product-select\" data-product-select aria-label=\"Select project\">{product_options}</select><a class=\"sidebar-version\" href=\"{}version-history/\" title=\"Version history\">{}</a></div>{navigation}<p class=\"sidebar-meta\"><a href=\"{}manual.pdf\">Download PDF</a></p></aside>",
             escape_html(&product.title),
-            escape_html(&product.title),
+            escape_html(docs_root),
             escape_html(&version),
             escape_html(docs_root),
         )
@@ -3958,6 +4507,11 @@ impl SiteBuilder {
                 append_rendered_page_search(product, page, &page_href, &html, &mut entries)?;
             }
         }
+        entries.extend(generated_reference_landing_search(
+            product,
+            site,
+            include_rustdoc,
+        ));
         for (language, component) in product
             .rust_components
             .iter()
@@ -4152,7 +4706,8 @@ impl SiteBuilder {
             let product_entries = serde_json::from_slice::<Vec<SearchEntry>>(&fs::read(&path)?)
                 .wrap_err_with(|| format!("failed to parse {}", path.display()))?;
             entries.extend(product_entries.into_iter().map(|mut entry| {
-                entry.href = format!("products/{}/{channel_route}/{}", product.id, entry.href);
+                let href = entry.href.strip_suffix("index.html").unwrap_or(&entry.href);
+                entry.href = format!("products/{}/{channel_route}/{href}", product.id);
                 entry.kind = format!("{} · {}", product.title, entry.kind);
                 entry
             }));
@@ -4230,7 +4785,7 @@ impl SiteBuilder {
         let mut documents = String::new();
         for (index, note) in notes.iter().enumerate() {
             documents.push_str(&format!(
-                "#document(\"note-{index}.html\", title: [#raw(\"{}\")])[#include \"/{}\"]\n",
+                "#document(\"note-{index}.html\", format: \"html\", title: [#raw(\"{}\")])[#include \"/{}\"]\n",
                 typst_string(&note.title),
                 typst_string(&note.source.to_string_lossy().replace('\\', "/")),
             ));
@@ -4262,6 +4817,40 @@ impl SiteBuilder {
         Ok(Some(work))
     }
 
+    /// Turns one compiled developer note into its article body and the safe
+    /// compiler head styles that accompany it.
+    fn developer_note_body(
+        &self,
+        rendered: &str,
+        note: &DeveloperNote,
+        commit: &str,
+        note_routes: &BTreeMap<PathBuf, String>,
+        channel: BuildChannel,
+        snapshot_tag: Option<&str>,
+    ) -> Result<(String, String)> {
+        let mut body = extract_html_body(rendered)?.to_owned();
+        validate_developer_typst_body(&body)?;
+        let source_title = leading_developer_title(&body)?;
+        ensure!(
+            source_title.title == note.title,
+            "developer Typst title {:?} does not match registry title {:?}",
+            source_title.title,
+            note.title
+        );
+        body.replace_range(source_title.range, "");
+        promote_heading_hierarchy(&mut body);
+        let body = rewrite_developer_source_links(
+            &typst_syntax_classes(&body),
+            &note.source,
+            commit,
+            note_routes,
+            &self.root,
+            channel,
+            snapshot_tag,
+        )?;
+        Ok((body, extract_typst_head_styles(rendered)?))
+    }
+
     fn write_developer_docs(
         &self,
         output: &Path,
@@ -4278,7 +4867,7 @@ impl SiteBuilder {
             .tempdir_in(&staging_root)?;
         let developer_root = staging.path().join("developers");
         fs::create_dir_all(&developer_root)?;
-        self.write_site_assets(&developer_root)?;
+        self.write_site_assets(&developer_root, include_typst)?;
 
         let commit = self.git_commit()?;
         ensure!(
@@ -4329,131 +4918,36 @@ impl SiteBuilder {
             );
             let (body, extra_head) = if let Some(bundle) = &typst_bundle {
                 let rendered = fs::read_to_string(bundle.join(format!("note-{index}.html")))?;
-                let mut body = extract_html_body(&rendered)?.to_owned();
-                validate_developer_typst_body(&body)?;
-                let source_title = leading_developer_title(&body)?;
-                ensure!(
-                    source_title.title == note.title,
-                    "developer Typst title {:?} does not match registry title {:?}",
-                    source_title.title,
-                    note.title
-                );
-                body.replace_range(source_title.range, "");
-                promote_heading_hierarchy(&mut body);
-                let body = rewrite_developer_source_links(
-                    &body,
-                    &note.source,
+                self.developer_note_body(
+                    &rendered,
+                    note,
                     &commit,
                     &note_routes,
-                    &self.root,
                     channel,
                     snapshot_tag,
-                )?;
-                (body, extract_typst_head_styles(&rendered)?)
+                )?
             } else {
                 (
                     "<p>Typst rendering was disabled for this metadata-only build.</p>".to_owned(),
                     String::new(),
                 )
             };
-            let status_class = slug(&note.status);
             let owner = self
                 .developers
                 .owner
                 .iter()
                 .find(|owner| owner.id == note.owner)
                 .expect("developer owners were validated before rendering");
-            let review_age = note.reviewed_at.as_deref().and_then(|date| {
-                NaiveDate::parse_from_str(date, "%Y-%m-%d")
-                    .ok()
-                    .map(|date| {
-                        Utc::now()
-                            .date_naive()
-                            .signed_duration_since(date)
-                            .num_days()
-                    })
-            });
-            let freshness = match (note.lifecycle.as_str(), review_age) {
-                ("current", Some(age)) if age > 90 => "stale",
-                ("current", Some(age)) if age > 60 => "review-due",
-                ("proposal", Some(age)) if age > 180 => "disposition-due",
-                ("current" | "proposal", Some(_)) => "reviewed",
-                ("current" | "proposal", None) => "unreviewed",
-                _ => "frozen-evidence",
-            };
-            let review = note.reviewed_at.as_deref().map_or_else(
-                || "No review record".to_owned(),
-                |date| {
-                    format!(
-                        "{} · <code>{}</code>",
-                        escape_html(date),
-                        escape_html(note.review_ref.as_deref().unwrap_or("missing review ref"))
-                    )
-                },
-            );
-            let evidence = if matches!(note.lifecycle.as_str(), "investigation" | "archived") {
-                format!(
-                    "{}{}",
-                    note.captured_at
-                        .as_deref()
-                        .map(|date| format!("captured {}", escape_html(date)))
-                        .unwrap_or_else(|| "capture date unavailable".to_owned()),
-                    note.evidence_revision
-                        .as_deref()
-                        .map_or_else(String::new, |revision| {
-                            format!(" · <code>{}</code>", escape_html(revision))
-                        })
-                )
-            } else {
-                "Not an evidence record".to_owned()
-            };
-            let scopes = if note.scope.is_empty() {
-                "<span class=\"developer-missing\">No verified code scopes recorded</span>"
-                    .to_owned()
-            } else {
-                let items = note
-                    .scope
-                    .iter()
-                    .map(|scope| {
-                        let range = scope.end_anchor.as_ref().map_or_else(
-                            || "entire file".to_owned(),
-                            |end| format!(
-                                "from <code>{}</code> up to <code>{}</code> (excluded)",
-                                escape_html(&scope.anchor),
-                                escape_html(end),
-                            ),
-                        );
-                        format!(
-                            "<li><code>{}</code><br><span>{}</span> · digest <code>{}</code><br>{range}</li>",
-                            escape_html(&scope.symbol),
-                            escape_html(&scope.path.to_string_lossy()),
-                            escape_html(&scope.digest.chars().take(12).collect::<String>()),
-                        )
-                    })
-                    .collect::<String>();
-                format!("<ul>{items}</ul>")
-            };
-            let record = format!(
-                "<dl class=\"developer-record-meta\" data-freshness=\"{}\"><div><dt>Lifecycle</dt><dd>{}</dd></div><div><dt>Owner</dt><dd><a href=\"{}\">{}</a></dd></div><div><dt>Review</dt><dd>{review}</dd></div><div><dt>Freshness</dt><dd>{}</dd></div><div><dt>Evidence</dt><dd>{evidence}</dd></div><div class=\"developer-record-scopes\"><dt>Verified scopes</dt><dd>{scopes}</dd></div></dl>",
-                escape_html(freshness),
-                escape_html(&note.lifecycle),
-                escape_html(&owner.contact),
-                escape_html(&owner.name),
-                escape_html(freshness),
-            );
+            let freshness = DeveloperFreshness::of(note, Utc::now().date_naive());
             let article = format!(
-                "<header class=\"developer-note-hero\"><p class=\"product-eyebrow\">For developers</p><div class=\"developer-note-title\"><h1>{}</h1><div class=\"developer-note-badges\"><span class=\"developer-status developer-status-{}\">{}</span><span class=\"developer-kind\">{}</span><span class=\"developer-lifecycle\">{}</span></div></div><p>{}</p><p class=\"developer-source\"><a href=\"{}\">View the source note <span aria-hidden=\"true\">↗</span></a></p></header>{record}{body}",
+                "<header class=\"developer-note-hero\"><h1>{}</h1>{}<p>{}</p></header>{}{body}",
                 escape_html(&note.title),
-                escape_html(&status_class),
-                escape_html(&note.status),
-                escape_html(&note.kind),
-                escape_html(&note.lifecycle),
+                developer_status_line(note, freshness),
                 escape_html(&note.summary),
-                escape_html(&source_url),
+                developer_record_details(note, owner, freshness),
             );
-            let (article, headings) = inject_heading_ids(&article)?;
+            let (article, headings) = outline_developer_note(&article)?;
             let toc = developer_toc(&headings);
-            let inline_toc = developer_inline_toc(&headings);
             let sidebar = self.developer_sidebar(Some(&note.id), &docs_root);
             let page_navigation = render_page_navigation(
                 index
@@ -4469,17 +4963,20 @@ impl SiteBuilder {
                 &format!("developers/{}", page.route),
                 &commit,
             );
-            let feedback = format!(
-                "<nav class=\"page-feedback\" aria-label=\"Documentation feedback\"><a href=\"{}\">View page source at this revision <span aria-hidden=\"true\">↗</span></a><a href=\"{}\">Report a documentation issue <span aria-hidden=\"true\">↗</span></a></nav>",
-                escape_html(&source_url),
-                escape_html(&issue_url),
+            let footer = render_page_footer(
+                (&source_url, "View the source note"),
+                &issue_url,
+                None,
+                &format!(
+                    "Developer architecture · documented revision <code>{}</code>",
+                    escape_html(&commit.chars().take(12).collect::<String>()),
+                ),
             );
             let main = format!(
-                "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"{}\">αLoop</a> / <a href=\"{}\">Developers</a> / {}</nav>{inline_toc}<article class=\"docs-article developer-article\">{article}</article>{page_navigation}{feedback}<footer class=\"page-footer\">Developer architecture · documented revision <code>{}</code></footer>",
+                "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"{}\">αLoop</a> / <a href=\"{}\">Developers</a> / {}</nav><article class=\"docs-article developer-article\">{article}</article>{page_navigation}{footer}",
                 escape_html(&portal_root),
                 escape_html(&docs_root),
                 escape_html(&note.title),
-                escape_html(&commit.chars().take(12).collect::<String>()),
             );
             fs::write(
                 destination.join("index.html"),
@@ -4538,16 +5035,25 @@ impl SiteBuilder {
             .iter()
             .map(|section| {
                 let render_card = |note: &DeveloperNote| {
+                    let is_default_implemented = section.id == "implemented"
+                        && note.lifecycle == "current"
+                        && note.status.starts_with("Implemented");
+                    let meta = if is_default_implemented {
+                        String::new()
+                    } else {
+                        format!(
+                            "<div class=\"developer-card-meta\"><span class=\"developer-status developer-status-{}\">{}</span><span class=\"developer-lifecycle\">{}</span><span>{}</span></div>",
+                            escape_html(&slug(&note.status)),
+                            escape_html(&note.status),
+                            escape_html(&note.lifecycle),
+                            escape_html(&note.kind),
+                        )
+                    };
                     format!(
-                        "<article class=\"developer-card\"><div class=\"developer-card-meta\"><span class=\"developer-status developer-status-{}\">{}</span><span class=\"developer-lifecycle\">{}</span><span>{}</span></div><h3><a href=\"architecture/{}/\">{}</a></h3><p>{}</p><a class=\"portal-text-link\" href=\"architecture/{}/\">Read note <span aria-hidden=\"true\">→</span></a></article>",
-                        escape_html(&slug(&note.status)),
-                        escape_html(&note.status),
-                        escape_html(&note.lifecycle),
-                        escape_html(&note.kind),
+                        "<article class=\"developer-card\">{meta}<h3><a href=\"architecture/{}/\">{}</a></h3><p>{}</p></article>",
                         escape_html(&note.id),
                         escape_html(&note.title),
                         escape_html(&note.summary),
-                        escape_html(&note.id),
                     )
                 };
                 let notes = section
@@ -4570,7 +5076,7 @@ impl SiteBuilder {
                     )
                 };
                 format!(
-                    "<section class=\"developer-section\" id=\"{}\"><div class=\"developer-section-heading\"><p class=\"portal-kicker\">Developer notes</p><h2>{}</h2><p>{}</p></div><div class=\"developer-card-grid\">{notes}{superseded}</div></section>",
+                    "<section class=\"developer-section\" id=\"{}\"><div class=\"developer-section-heading\"><h2>{}</h2><p>{}</p></div><div class=\"developer-card-grid\">{notes}{superseded}</div></section>",
                     escape_html(&section.id),
                     escape_html(&section.title),
                     escape_html(&section.summary),
@@ -4581,21 +5087,24 @@ impl SiteBuilder {
         let source_url =
             format!("https://github.com/alphal00p/gammaloop/blob/{commit}/docs/developers.toml");
         let issue_url = documentation_issue_url("Developer architecture", "developers/", commit);
-        let feedback = format!(
-            "<nav class=\"page-feedback\" aria-label=\"Documentation feedback\"><a href=\"{}\">View page source at this revision <span aria-hidden=\"true\">↗</span></a><a href=\"{}\">Report a documentation issue <span aria-hidden=\"true\">↗</span></a></nav>",
-            escape_html(&source_url),
-            escape_html(&issue_url),
+        let footer = render_page_footer(
+            (&source_url, "View page source at this revision"),
+            &issue_url,
+            None,
+            &format!(
+                "{} classified notes · documented revision <code>{}</code>",
+                self.developers
+                    .section
+                    .iter()
+                    .map(|section| section.note.len())
+                    .sum::<usize>(),
+                escape_html(&commit.chars().take(12).collect::<String>()),
+            ),
         );
         let main = format!(
-            "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"../\">αLoop</a> / Developers</nav><article class=\"docs-article developer-article\"><header class=\"developer-hero\"><span class=\"developer-hero-logo\" role=\"img\" aria-label=\"Construction of the GammaLoop logo\"></span><p class=\"product-eyebrow\">For developers</p><h1>{}</h1><p>{}</p><aside class=\"developer-audience\" aria-label=\"Documentation audience\"><strong>Looking for usage documentation?</strong><span>Product guides and reference live with each research project. This area documents implementation details, design work, and engineering investigations for contributors.</span><a href=\"../#projects\">Browse project documentation <span aria-hidden=\"true\">→</span></a></aside></header>{sections}</article>{feedback}<footer class=\"page-footer\">{} classified notes · documented revision <code>{}</code></footer>",
+            "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"../\">αLoop</a> / Developers</nav><article class=\"docs-article developer-article\"><header class=\"developer-hero\"><h1>{}</h1><p>{}</p><p class=\"developer-hero-link\"><a href=\"../libraries/\">Browse product documentation</a></p></header>{sections}</article>{footer}",
             escape_html(&self.developers.title),
             escape_html(&self.developers.summary),
-            self.developers
-                .section
-                .iter()
-                .map(|section| section.note.len())
-                .sum::<usize>(),
-            escape_html(&commit.chars().take(12).collect::<String>()),
         );
         fs::write(
             developer_root.join("index.html"),
@@ -4652,7 +5161,7 @@ impl SiteBuilder {
             ));
         }
         format!(
-            "<aside class=\"docs-sidebar developer-sidebar\" id=\"docs-sidebar\" aria-label=\"Developer architecture\">{navigation}<p class=\"sidebar-meta\"><strong>For developers</strong><br>Implementation and engineering notes.<br><a href=\"{}../#projects\">Product guides and reference</a></p></aside>",
+            "<aside class=\"docs-sidebar developer-sidebar\" id=\"docs-sidebar\" aria-label=\"Developer architecture\">{navigation}<p class=\"sidebar-meta\"><a href=\"{}../libraries/\">Product documentation</a></p></aside>",
             escape_html(docs_root),
         )
     }
@@ -4665,7 +5174,7 @@ impl SiteBuilder {
         dependency_output: Option<&Path>,
         renderer: &mut dyn TypstRenderer,
     ) -> Result<()> {
-        self.write_site_assets(output)?;
+        self.write_site_assets(output, true)?;
         self.write_portal_assets(output)?;
 
         let target = self.root.join("target");
@@ -4709,6 +5218,7 @@ impl SiteBuilder {
             "people/index.html",
             "talks/index.html",
             "publications/index.html",
+            "libraries/index.html",
         ] {
             ensure!(
                 bundle.join(page).is_file(),
@@ -5492,7 +6002,7 @@ fn developer_inline_toc(headings: &[HeadingLink]) -> String {
         .filter(|heading| matches!(heading.level, 2 | 3))
         .map(|heading| {
             format!(
-                "<a data-level=\"{}\" href=\"#{}\">{}</a>",
+                "<a class=\"toc-link\" data-level=\"{}\" href=\"#{}\">{}</a>",
                 heading.level,
                 escape_html(&heading.id),
                 escape_html(&heading.title),
@@ -5506,6 +6016,177 @@ fn developer_inline_toc(headings: &[HeadingLink]) -> String {
             "<details class=\"developer-inline-toc\"><summary>On this page</summary><nav aria-label=\"On this page\">{links}</nav></details>"
         )
     }
+}
+
+/// Review state of a developer note, derived from its lifecycle and last review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum DeveloperFreshness {
+    Reviewed,
+    ReviewDue,
+    Stale,
+    DispositionDue,
+    Unreviewed,
+    FrozenEvidence,
+}
+
+impl DeveloperFreshness {
+    fn of(note: &DeveloperNote, today: NaiveDate) -> Self {
+        let review_age = note
+            .reviewed_at
+            .as_deref()
+            .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+            .map(|date| today.signed_duration_since(date).num_days());
+        match (note.lifecycle.as_str(), review_age) {
+            ("current", Some(age)) if age > 90 => Self::Stale,
+            ("current", Some(age)) if age > 60 => Self::ReviewDue,
+            ("proposal", Some(age)) if age > 180 => Self::DispositionDue,
+            ("current" | "proposal", Some(_)) => Self::Reviewed,
+            ("current" | "proposal", None) => Self::Unreviewed,
+            _ => Self::FrozenEvidence,
+        }
+    }
+
+    fn slug(self) -> &'static str {
+        match self {
+            Self::Reviewed => "reviewed",
+            Self::ReviewDue => "review-due",
+            Self::Stale => "stale",
+            Self::DispositionDue => "disposition-due",
+            Self::Unreviewed => "unreviewed",
+            Self::FrozenEvidence => "frozen-evidence",
+        }
+    }
+
+    /// Readers must see these states without opening the review record.
+    fn warning(self) -> Option<&'static str> {
+        match self {
+            Self::Stale => Some("Review overdue"),
+            Self::ReviewDue => Some("Review due"),
+            Self::DispositionDue => Some("Disposition overdue"),
+            Self::Unreviewed => Some("Not yet reviewed"),
+            Self::Reviewed | Self::FrozenEvidence => None,
+        }
+    }
+}
+
+/// Names a developer note's state once: the more specific of its kind and
+/// status, its lifecycle unless current or already named, and any review
+/// warning, which stays visible while the review record is closed.
+fn developer_status_line(note: &DeveloperNote, freshness: DeveloperFreshness) -> String {
+    let label = if note.kind_names_status() {
+        &note.kind
+    } else {
+        &note.status
+    };
+    let lifecycle = match note.lifecycle.as_str() {
+        "current" => None,
+        lifecycle if label.to_lowercase().contains(lifecycle) => None,
+        "proposal" => Some("Proposal"),
+        "investigation" => Some("Investigation"),
+        "archived" => Some("Archived"),
+        "superseded" => Some("Superseded"),
+        lifecycle => unreachable!("developer lifecycle {lifecycle:?} was validated"),
+    }
+    .map_or_else(String::new, |lifecycle| {
+        format!(" · <span class=\"developer-lifecycle\">{lifecycle}</span>")
+    });
+    let warning = freshness.warning().map_or_else(String::new, |warning| {
+        format!(" · <strong class=\"developer-freshness\">{warning}</strong>")
+    });
+    format!(
+        "<p class=\"developer-status-line\" data-freshness=\"{}\"><span class=\"developer-status developer-status-{}\">{}</span>{lifecycle}{warning}</p>",
+        freshness.slug(),
+        escape_html(&slug(&note.status)),
+        escape_html(label),
+    )
+}
+
+/// Collects a developer note's review, ownership, evidence, and verified
+/// scopes in a closed disclosure so that the authored content leads the page.
+fn developer_record_details(
+    note: &DeveloperNote,
+    owner: &DeveloperOwner,
+    freshness: DeveloperFreshness,
+) -> String {
+    let review = note.reviewed_at.as_deref().map_or_else(
+        || "No review record".to_owned(),
+        |date| {
+            format!(
+                "{} · <code>{}</code>",
+                escape_html(date),
+                escape_html(note.review_ref.as_deref().unwrap_or("missing review ref"))
+            )
+        },
+    );
+    let kind = if note.kind_names_status() {
+        String::new()
+    } else {
+        format!(
+            "<div><dt>Record type</dt><dd>{}</dd></div>",
+            escape_html(&note.kind)
+        )
+    };
+    let evidence = if matches!(note.lifecycle.as_str(), "investigation" | "archived") {
+        format!(
+            "<div><dt>Evidence</dt><dd>{}{}</dd></div>",
+            note.captured_at.as_deref().map_or_else(
+                || "Capture date unavailable".to_owned(),
+                |date| format!("Captured {}", escape_html(date))
+            ),
+            note.evidence_revision
+                .as_deref()
+                .map_or_else(String::new, |revision| {
+                    format!(" · <code>{}</code>", escape_html(revision))
+                })
+        )
+    } else {
+        String::new()
+    };
+    let scopes = if note.scope.is_empty() {
+        "<span class=\"developer-missing\">No verified code scopes recorded</span>".to_owned()
+    } else {
+        let items = note
+            .scope
+            .iter()
+            .map(|scope| {
+                let range = scope.end_anchor.as_ref().map_or_else(
+                    || "entire file".to_owned(),
+                    |end| {
+                        format!(
+                            "from <code>{}</code> up to <code>{}</code> (excluded)",
+                            escape_html(&scope.anchor),
+                            escape_html(end),
+                        )
+                    },
+                );
+                format!(
+                    "<li><code>{}</code><br><span>{}</span> · digest <code>{}</code><br>{range}</li>",
+                    escape_html(&scope.symbol),
+                    escape_html(&scope.path.to_string_lossy()),
+                    escape_html(&scope.digest.chars().take(12).collect::<String>()),
+                )
+            })
+            .collect::<String>();
+        format!("<ul>{items}</ul>")
+    };
+    format!(
+        "<details class=\"developer-record-details\" data-freshness=\"{}\"><summary>Review and evidence</summary><dl class=\"developer-record-meta\"><div><dt>Review</dt><dd>{review}</dd></div><div><dt>Owner</dt><dd><a href=\"{}\">{}</a></dd></div>{kind}{evidence}<div class=\"developer-record-scopes\"><dt>Verified scopes</dt><dd>{scopes}</dd></div></dl></details>",
+        freshness.slug(),
+        escape_html(&owner.contact),
+        escape_html(&owner.name),
+    )
+}
+
+/// Injects heading IDs into a developer note article and places its inline
+/// outline after the title, status, and summary, which form the article's first
+/// header, and before the closed review record.
+fn outline_developer_note(article: &str) -> Result<(String, Vec<HeadingLink>)> {
+    let (mut article, headings) = inject_heading_ids(article)?;
+    let hero_end = article
+        .find("</header>")
+        .map_or(0, |start| start + "</header>".len());
+    article.insert_str(hero_end, &developer_inline_toc(&headings));
+    Ok((article, headings))
 }
 
 fn developer_search_classification(note: &DeveloperNote) -> String {
@@ -5538,6 +6219,51 @@ fn developer_heading_search_entry(
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SiteHeader<'a> {
+    portal_root: &'a str,
+    assets_root: &'a str,
+}
+
+impl SiteHeader<'_> {
+    fn render(self) -> String {
+        let portal = escape_html(self.portal_root);
+        let assets = escape_html(self.assets_root);
+        let links = [
+            (portal.as_str(), "libraries/", "Documentation"),
+            (
+                "",
+                "https://alphal00p.github.io/gammabench/ci-history/",
+                "Benchmarks",
+            ),
+            (&portal, "about/", "About"),
+            (&portal, "people/", "People"),
+            (&portal, "talks/", "Talks"),
+            (&portal, "publications/", "Publications"),
+        ]
+        .into_iter()
+        .map(|(root, route, label)| {
+            let current = if route == "libraries/" {
+                " aria-current=\"location\""
+            } else {
+                ""
+            };
+            format!("<a href=\"{root}{route}\"{current}>{label}</a>")
+        })
+        .collect::<String>();
+        format!(
+            r#"<header class="portal-header site-header"><a class="portal-brand" href="{portal}" aria-label="αLoop home"><img class="site-brand-logo site-brand-logo-light" src="{assets}alphalooplogo-light.svg" alt="" aria-hidden="true"><img class="site-brand-logo site-brand-logo-dark" src="{assets}alphalooplogo-dark.svg" alt="" aria-hidden="true"></a><nav class="portal-nav" id="portal-navigation" aria-label="Primary">{links}</nav><div class="portal-header-actions"><button class="portal-search-button" type="button" data-search-open aria-label="Search all documentation" title="Search (⌘/Ctrl+K)"><span class="header-search-icon" aria-hidden="true"></span></button><button class="portal-theme-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button><button class="portal-menu-button" type="button" data-portal-menu-toggle aria-controls="portal-navigation" aria-expanded="false" aria-label="Open site navigation"><span aria-hidden="true">☰</span></button></div></header>"#
+        )
+    }
+
+    fn local_navigation(label: &str) -> String {
+        format!(
+            r#"<div class="docs-local-bar"><span>{}</span><button class="menu-button" type="button" data-menu-toggle aria-controls="docs-sidebar" aria-expanded="false" aria-label="Open documentation contents">Contents</button></div>"#,
+            escape_html(label)
+        )
+    }
+}
+
 fn developer_document(
     metadata: (&str, &str),
     docs_root: &str,
@@ -5548,14 +6274,15 @@ fn developer_document(
     toc: &str,
 ) -> String {
     let (title, description) = metadata;
-    let home = if docs_root.is_empty() {
-        "./"
-    } else {
-        docs_root
-    };
+    let header = SiteHeader {
+        portal_root,
+        assets_root: &format!("{docs_root}assets/"),
+    }
+    .render();
+    let local_navigation = SiteHeader::local_navigation("Developer notes");
     let favicon = favicon_links(&format!("{docs_root}assets/"));
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"description\" content=\"{}\"><meta name=\"theme-color\" content=\"#f9f6f0\">{favicon}<title>{}</title><link rel=\"stylesheet\" href=\"{}assets/site.css\">{extra_head}<script defer src=\"{}assets/site.js\"></script></head><body class=\"developer-body\" data-docs-root=\"{}\" data-search-index=\"{}search-index.json\" data-search-root=\"{}\"><a class=\"skip-link\" href=\"#main-content\">Skip to content</a><header class=\"site-header\"><button class=\"header-button menu-button\" type=\"button\" data-menu-toggle aria-label=\"Open navigation\" aria-controls=\"docs-sidebar\" aria-expanded=\"false\">☰</button><a class=\"site-brand\" href=\"{}\"><span class=\"site-brand-mark\">α</span><span class=\"site-brand-name\">Developer notes</span></a><div class=\"site-header-tools\"><a class=\"header-button header-link\" href=\"{}\" aria-label=\"Research documentation\"><span class=\"header-link-label\">Research docs</span><span aria-hidden=\"true\">←</span></a><button class=\"header-button\" type=\"button\" data-search-open aria-label=\"Search all documentation\"><span class=\"header-search-label\">Search</span> <span class=\"header-button-label\">⌘K</span><span class=\"header-search-icon\" aria-hidden=\"true\">⌕</span></button><button class=\"header-button\" type=\"button\" data-theme-toggle aria-label=\"Toggle color theme\">◐</button></div></header><div class=\"docs-shell\">{sidebar}<main class=\"docs-main developer-main\" id=\"main-content\">{main}</main>{toc}</div><button class=\"sidebar-backdrop\" type=\"button\" data-sidebar-backdrop aria-label=\"Close navigation\"></button><dialog class=\"search-dialog\" data-search-dialog><form class=\"search-form\" method=\"dialog\"><input class=\"search-input\" type=\"search\" data-search-input placeholder=\"Search all projects and developer notes\" aria-label=\"Search all documentation\"><button class=\"header-button\" value=\"close\">Close</button></form><ul class=\"search-results\" data-search-results aria-live=\"polite\"></ul></dialog></body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"description\" content=\"{}\"><meta name=\"theme-color\" content=\"#ffffff\">{favicon}<title>{}</title><script>document.documentElement.classList.add(\"js\")</script><link rel=\"stylesheet\" href=\"{}assets/site.css\">{extra_head}<script defer src=\"{}assets/site.js\"></script></head><body class=\"developer-body\" data-docs-root=\"{}\" data-search-index=\"{}search-index.json\" data-search-root=\"{}\"><a class=\"skip-link\" href=\"#main-content\">Skip to content</a>{header}{local_navigation}<div class=\"docs-shell\">{sidebar}<main class=\"docs-main developer-main\" id=\"main-content\">{main}</main>{toc}</div><button class=\"sidebar-backdrop\" type=\"button\" data-sidebar-backdrop aria-label=\"Close navigation\"></button><dialog class=\"search-dialog\" data-search-dialog aria-label=\"Search documentation\"><form class=\"search-form\" method=\"dialog\"><input class=\"search-input\" type=\"search\" data-search-input placeholder=\"Search manuals and notes\" aria-label=\"Search all documentation\"><button class=\"header-button\" type=\"button\" data-search-close>Close</button></form><ul class=\"search-results\" data-search-results></ul></dialog></body></html>",
         escape_html(description),
         escape_html(title),
         escape_html(docs_root),
@@ -5563,9 +6290,31 @@ fn developer_document(
         escape_html(docs_root),
         escape_html(portal_root),
         escape_html(portal_root),
-        escape_html(home),
-        escape_html(portal_root),
     )
+}
+
+/// Replaces Typst's light-theme inline syntax colors with the theme-aware
+/// syntax classes from `code.css`, so code reads correctly in both themes.
+fn typst_syntax_classes(body: &str) -> String {
+    let mut body = body.to_owned();
+    for (color, class) in [
+        ("#4b69c6", "syntax-call"),
+        ("#d73948", "syntax-keyword"),
+        ("#b60157", "syntax-number"),
+        ("#198810", "syntax-string"),
+        ("#6b6b6f", "syntax-raw"),
+        ("#8b41b1", "syntax-property"),
+        ("#1d6c76", "syntax-label"),
+        ("#16718d", "syntax-label"),
+        ("#74747c", "syntax-comment"),
+        ("#301414", "syntax-attribute"),
+    ] {
+        body = body.replace(
+            &format!("<span style=\"color: {color}\">"),
+            &format!("<span class=\"{class}\">"),
+        );
+    }
+    body
 }
 
 fn extract_html_body(html: &str) -> Result<&str> {
@@ -5623,25 +6372,202 @@ fn product_hero(product: &ProductConfig) -> String {
         .iter()
         .find(|page| page.id == "quickstart")
         .expect("product quickstart was validated before rendering");
-    let first_guide = product
-        .pages
-        .iter()
-        .find(|page| page.group == "Guides")
-        .map(|page| page.route.as_str())
-        .unwrap_or("guides/");
-    let logo = product.logo.as_deref().map_or_else(String::new, |logo| {
-        format!(
-            "<span class=\"product-hero-logo product-logo-{}\" role=\"img\" aria-label=\"{} logo\"></span>",
-            escape_html(logo),
-            escape_html(&product.title),
-        )
-    });
     format!(
-        "<header class=\"product-hero\">{logo}<p class=\"product-eyebrow\">Research software documentation</p><h1>{}</h1><p>{}</p><div class=\"hero-actions\"><a class=\"hero-action primary\" href=\"{}\">Get started</a><a class=\"hero-action\" href=\"{}\">Read the guides</a><a class=\"hero-action\" href=\"reference/\">Browse reference</a></div></header>",
+        "<header class=\"product-hero\"><h1>{}</h1><p>{}</p><div class=\"hero-actions\"><a class=\"hero-action primary\" href=\"{}\">Get started</a><a class=\"hero-link\" href=\"reference/\">Reference</a></div></header>",
         escape_html(&product.title),
         escape_html(&product.tagline),
         escape_html(&quickstart.route),
-        escape_html(first_guide),
+    )
+}
+
+/// Places a page outline after the introduction as a direct child of the
+/// article: before the top-level element of `body` that is, or contains,
+/// `first`, the first heading the outline lists. Without that heading the
+/// outline opens the article.
+fn insert_inline_outline(mut body: String, first: &HeadingLink, outline: &str) -> String {
+    let position = top_level_heading_container(&body, first).unwrap_or(0);
+    body.insert_str(position, outline);
+    body
+}
+
+/// Returns the start of the top-level element of `body` that is, or contains,
+/// the `heading` element. Comments, attribute values, and the content of
+/// code-like elements never match the heading.
+fn top_level_heading_container(body: &str, heading: &HeadingLink) -> Option<usize> {
+    let heading_name = format!("h{}", heading.level);
+    let escaped_id = escape_html(&heading.id);
+    let mut depth = 0_usize;
+    let mut container_start = 0;
+    let mut cursor = 0;
+    while let Some(offset) = body[cursor..].find('<') {
+        let start = cursor + offset;
+        let rest = &body[start..];
+        if rest.starts_with("<!--") {
+            cursor = rest.find("-->").map_or(body.len(), |end| start + end + 3);
+            continue;
+        }
+        let Some(tag) = HtmlTag::parse(body, start) else {
+            cursor = if rest.starts_with("<!") || rest.starts_with("<?") {
+                rest.find('>').map_or(body.len(), |end| start + end + 1)
+            } else {
+                start + 1
+            };
+            continue;
+        };
+        cursor = tag.end;
+        if tag.closing {
+            depth = depth.saturating_sub(1);
+            continue;
+        }
+        if depth == 0 {
+            container_start = start;
+        }
+        if tag.name.eq_ignore_ascii_case(&heading_name)
+            && tag
+                .id
+                .is_some_and(|id| id == heading.id || id == escaped_id)
+        {
+            return Some(container_start);
+        }
+        if OPAQUE_HTML_ELEMENTS
+            .iter()
+            .any(|name| tag.name.eq_ignore_ascii_case(name))
+        {
+            cursor = closing_html_tag_end(body, tag.end, tag.name)?;
+        } else if !tag.self_closing
+            && !VOID_HTML_ELEMENTS
+                .iter()
+                .any(|name| tag.name.eq_ignore_ascii_case(name))
+        {
+            depth += 1;
+        }
+    }
+    None
+}
+
+/// Returns the end of the first `</name>` tag at or after `from`.
+fn closing_html_tag_end(body: &str, from: usize, name: &str) -> Option<usize> {
+    let mut cursor = from;
+    while let Some(offset) = body[cursor..].find("</") {
+        let name_start = cursor + offset + 2;
+        let name_end = name_start + name.len();
+        if body
+            .get(name_start..name_end)
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))
+            && body[name_end..].starts_with(|next: char| next == '>' || next.is_ascii_whitespace())
+        {
+            return body[name_end..].find('>').map(|end| name_end + end + 1);
+        }
+        cursor = name_start;
+    }
+    None
+}
+
+/// An HTML start or end tag located by [`HtmlTag::parse`].
+struct HtmlTag<'a> {
+    name: &'a str,
+    id: Option<&'a str>,
+    closing: bool,
+    self_closing: bool,
+    /// Byte offset just past the tag's closing `>`.
+    end: usize,
+}
+
+impl<'a> HtmlTag<'a> {
+    /// Parses the tag opening at byte `start` of `html`, honouring quoted
+    /// attribute values. Returns `None` when no complete element tag opens there.
+    fn parse(html: &'a str, start: usize) -> Option<Self> {
+        let bytes = html.as_bytes();
+        let mut index = start + 1;
+        let closing = bytes.get(index) == Some(&b'/');
+        if closing {
+            index += 1;
+        }
+        let name_start = index;
+        if !bytes.get(index)?.is_ascii_alphabetic() {
+            return None;
+        }
+        while bytes
+            .get(index)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        {
+            index += 1;
+        }
+        let name = &html[name_start..index];
+        let mut id = None;
+        let mut self_closing = false;
+        loop {
+            match *bytes.get(index)? {
+                b'>' => break,
+                b'/' => {
+                    self_closing = true;
+                    index += 1;
+                }
+                byte if byte.is_ascii_whitespace() => index += 1,
+                _ => {
+                    self_closing = false;
+                    let attribute_start = index;
+                    while bytes.get(index).is_some_and(|byte| {
+                        !byte.is_ascii_whitespace() && !matches!(byte, b'=' | b'>' | b'/')
+                    }) {
+                        index += 1;
+                    }
+                    let attribute = &html[attribute_start..index];
+                    if bytes.get(index) != Some(&b'=') {
+                        continue;
+                    }
+                    index += 1;
+                    let value = match *bytes.get(index)? {
+                        quote @ (b'"' | b'\'') => {
+                            let value_start = index + 1;
+                            let value_end =
+                                value_start + html[value_start..].find(char::from(quote))?;
+                            index = value_end + 1;
+                            &html[value_start..value_end]
+                        }
+                        _ => {
+                            let value_start = index;
+                            while bytes
+                                .get(index)
+                                .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'>')
+                            {
+                                index += 1;
+                            }
+                            &html[value_start..index]
+                        }
+                    };
+                    if attribute.eq_ignore_ascii_case("id") {
+                        id = Some(value);
+                    }
+                }
+            }
+        }
+        Some(Self {
+            name,
+            id,
+            closing,
+            self_closing,
+            end: index + 1,
+        })
+    }
+}
+
+/// Renders the shared page ending: revision-pinned feedback links, an
+/// optional PDF manual link, and the already-escaped `provenance` markup.
+fn render_page_footer(
+    (source_url, source_label): (&str, &str),
+    issue_url: &str,
+    manual_href: Option<&str>,
+    provenance: &str,
+) -> String {
+    let manual = manual_href.map_or_else(String::new, |href| {
+        format!("<a href=\"{}\">Complete PDF manual</a>", escape_html(href))
+    });
+    format!(
+        "<footer class=\"page-footer\"><nav class=\"page-feedback\" aria-label=\"Documentation feedback\"><a href=\"{}\">{} <span aria-hidden=\"true\">↗</span></a><a href=\"{}\">Report a documentation issue <span aria-hidden=\"true\">↗</span></a>{manual}</nav><p class=\"page-provenance\">{provenance}</p></footer>",
+        escape_html(source_url),
+        escape_html(source_label),
+        escape_html(issue_url),
     )
 }
 
@@ -5654,6 +6580,27 @@ fn promote_heading_hierarchy(body: &mut String) {
             .replace(&format!("<h{level}"), &format!("<h{}", level - 1))
             .replace(&format!("</h{level}>"), &format!("</h{}>", level - 1));
     }
+}
+
+fn omit_empty_release_headings(body: &str) -> Result<String> {
+    let heading = Regex::new(r"(?s)<h(?P<level>[1-6])\b[^>]*>.*?</h[1-6]>")?;
+    let headings = heading.captures_iter(body).collect::<Vec<_>>();
+    let mut rendered = body.to_owned();
+    for (index, current) in headings.iter().enumerate().rev() {
+        let whole = current.get(0).expect("release heading capture");
+        let next = headings.get(index + 1);
+        let end = next.map_or(body.len(), |next| {
+            next.get(0).expect("next release heading capture").start()
+        });
+        // A deeper heading belongs to this release. Keep that parent even when
+        // its content starts immediately with a Fixed/Added/etc. subsection.
+        if next.is_none_or(|next| next["level"] <= current["level"])
+            && body[whole.end()..end].trim().is_empty()
+        {
+            rendered.replace_range(whole.range(), "");
+        }
+    }
+    Ok(rendered)
 }
 
 fn rewrite_page_links(body: &str, docs_root: &str) -> Result<String> {
@@ -5743,8 +6690,10 @@ fn rendered_article_search_text(html: &str) -> Result<String> {
         .rfind("</article>")
         .context("rendered page has no documentation article end")?;
     ensure!(start <= end, "rendered documentation article is malformed");
+    // Inline outlines repeat the headings and add an "On this page" label;
+    // disclosure labels for module notes are navigation, not content.
     let ignored = Regex::new(
-        r"(?is)<nav\b[^>]*>.*?</nav>|<pre\b[^>]*>.*?</pre>|<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>",
+        r#"(?is)<details\b[^>]*\bclass="(?:docs|developer)-inline-toc"[^>]*>.*?</details>|<details\b[^>]*\bclass="reference-module-notes"[^>]*>\s*<summary\b[^>]*>.*?</summary>|<nav\b[^>]*>.*?</nav>|<pre\b[^>]*>.*?</pre>|<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>"#,
     )?;
     let tags = Regex::new(r"(?is)<[^>]+>")?;
     let without_noise = ignored.replace_all(&html[start..end], " ");
@@ -5809,6 +6758,65 @@ fn append_rendered_page_search(
     Ok(())
 }
 
+fn render_product_breadcrumbs(
+    product: &ProductConfig,
+    page: &SitePage,
+    product_root: &str,
+    docs_root: &str,
+    generated_pages: &[SitePage],
+) -> String {
+    if page.route.is_empty() {
+        return String::new();
+    }
+    let site_pages = product_site_pages(product);
+    let find_route_title = |route: &str| -> Option<&str> {
+        site_pages
+            .iter()
+            .chain(generated_pages.iter())
+            .find(|candidate| candidate.route == route)
+            .map(|candidate| candidate.title.as_str())
+    };
+    let mut parts = vec![format!(
+        "<a href=\"{}\">{}</a>",
+        escape_html(product_root),
+        escape_html(&product.title)
+    )];
+    let segments = page
+        .route
+        .trim_end_matches('/')
+        .split('/')
+        .collect::<Vec<_>>();
+    let mut matched_ancestor = false;
+    let mut prefix = String::new();
+    for segment in &segments[..segments.len().saturating_sub(1)] {
+        prefix.push_str(segment);
+        prefix.push('/');
+        if let Some(title) = find_route_title(&prefix) {
+            let label = if prefix.starts_with("reference/python/") && prefix != "reference/python/"
+            {
+                title.strip_suffix(" Python API").unwrap_or(title)
+            } else {
+                title
+            };
+            parts.push(format!(
+                "<a href=\"{}{}\">{}</a>",
+                escape_html(docs_root),
+                escape_html(&prefix),
+                escape_html(label)
+            ));
+            matched_ancestor = true;
+        }
+    }
+    if !matched_ancestor && page.group != page.title {
+        parts.push(escape_html(&page.group));
+    }
+    parts.push(escape_html(&page.title));
+    format!(
+        "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\">{}</nav>",
+        parts.join(" / ")
+    )
+}
+
 fn render_page_navigation(
     previous: Option<&SitePage>,
     next: Option<&SitePage>,
@@ -5817,44 +6825,24 @@ fn render_page_navigation(
     if previous.is_none() && next.is_none() {
         return String::new();
     }
-    let previous = previous.map_or_else(
-        || "<span></span>".to_owned(),
-        |page| {
-            format!(
-                "<a class=\"page-nav-link\" href=\"{}{}\"><span class=\"page-nav-label\">← Previous</span>{}</a>",
-                escape_html(docs_root),
-                escape_html(&page.route),
-                escape_html(&page.title)
-            )
-        },
-    );
-    let next = next.map_or_else(
-        || "<span></span>".to_owned(),
-        |page| {
-            format!(
-                "<a class=\"page-nav-link next\" href=\"{}{}\"><span class=\"page-nav-label\">Next →</span>{}</a>",
-                escape_html(docs_root),
-                escape_html(&page.route),
-                escape_html(&page.title)
-            )
-        },
-    );
+    // Only existing neighbours are emitted; CSS keeps a lone Next link at the end.
+    let link = |page: &SitePage, class: &str, label: &str| {
+        format!(
+            "<a class=\"{class}\" href=\"{}{}\"><span class=\"page-nav-label\">{label}</span><span class=\"page-nav-title\">{}</span></a>",
+            escape_html(docs_root),
+            escape_html(&page.route),
+            escape_html(&page.title)
+        )
+    };
+    let previous = previous.map_or_else(String::new, |page| {
+        link(page, "page-nav-link previous", "← Previous")
+    });
+    let next = next.map_or_else(String::new, |page| {
+        link(page, "page-nav-link next", "Next →")
+    });
     format!(
         "<nav class=\"page-nav\" aria-label=\"Documentation pagination\">{previous}{next}</nav>"
     )
-}
-
-fn count_catalog_surface_items(scope: &DocScope, supported: bool) -> usize {
-    scope
-        .items
-        .values()
-        .filter(|item| item.supported == supported)
-        .count()
-        + scope
-            .scopes
-            .values()
-            .map(|scope| count_catalog_surface_items(scope, supported))
-            .sum::<usize>()
 }
 
 fn catalog_surface_items(scope: &DocScope, supported: bool) -> Vec<(Vec<String>, &DocItem)> {
@@ -6040,7 +7028,13 @@ fn link_python_symbols(html: &str, links: &BTreeMap<String, String>) -> String {
 }
 
 fn render_signature_code(signature: &str, links: &BTreeMap<String, String>) -> String {
-    link_python_symbols(&escape_html(signature), links)
+    // Break qualified names and nested types at syntax boundaries. Insert these
+    // before linking so markup and destinations never acquire break elements.
+    let escaped = escape_html(signature)
+        .replace('.', ".<wbr>")
+        .replace('[', "[<wbr>")
+        .replace(',', ",<wbr>");
+    link_python_symbols(&escaped, links)
 }
 
 fn python_human_callable_signature(signature: &str) -> String {
@@ -6195,6 +7189,35 @@ fn python_associated_function_label(member: &DocMember) -> &'static str {
     }
 }
 
+/// Splits a multi-paragraph module docstring into its leading summary paragraph
+/// and the remaining extended documentation. Single-paragraph docstrings, and
+/// docstrings that open with a heading or example, stay whole.
+fn split_module_docstring_summary(
+    docs: &alphal00p_docs_schema::DocText,
+) -> Option<(
+    alphal00p_docs_schema::DocText,
+    alphal00p_docs_schema::DocText,
+)> {
+    let lines = docs.body.lines().collect::<Vec<_>>();
+    let start = lines.iter().position(|line| !line.trim().is_empty())?;
+    let end = lines[start..]
+        .iter()
+        .position(|line| line.trim().is_empty())
+        .map(|offset| start + offset)?;
+    let opening = lines[start].trim_start();
+    if opening.starts_with('#') || opening.starts_with(">>>") || opening.starts_with("```") {
+        return None;
+    }
+    let notes = lines[end..].join("\n");
+    if notes.trim().is_empty() {
+        return None;
+    }
+    Some((
+        alphal00p_docs_schema::DocText::new(docs.format, lines[start..end].join("\n")),
+        alphal00p_docs_schema::DocText::new(docs.format, notes.trim_matches('\n')),
+    ))
+}
+
 fn render_python_catalog_for_module(
     catalog: &DocCatalog,
     module: &str,
@@ -6202,29 +7225,37 @@ fn render_python_catalog_for_module(
     git_commit: &str,
 ) -> String {
     let supported = catalog_surface_items(&catalog.root, true);
-    let implementation_count = count_catalog_surface_items(&catalog.root, false);
     let routes = python_item_routes(catalog);
     let item_links = python_item_links(catalog, &routes);
     let mut body = format!(
-        "<p><code>{}</code> · version {}</p><p>Choose a public class, function, or constant below. Each symbol has its own page with a conventional signature-first layout, flat member sections, stable links, and source-backed details.</p><section class=\"reference-coverage\" aria-labelledby=\"python-inventory-title\"><h2 id=\"python-inventory-title\">API inventory</h2><p>The generated inventory distinguishes the supported module API from names that are merely reachable through the extension.</p><div class=\"reference-coverage-grid\"><article><strong>{}</strong><span>supported exports</span><small>one page per supported class, function, or constant</small></article><article><strong>{}</strong><span>implementation-detail exports</span><small>checked for drift but intentionally omitted from the public reference</small></article></div></section>",
+        "<p><code>{}</code> · version {}</p>",
         escape_html(module),
         escape_html(&catalog.component.version),
-        supported.len(),
-        implementation_count,
     );
-    if let Some(summary) = &catalog.root.summary {
+    // The module docstring already opens with its summary sentence. Extended
+    // prose and examples follow in a closed disclosure so the symbol filter
+    // stays near the top of the page.
+    if let Some(docs) = &catalog.root.docs {
+        if let Some((summary, notes)) = split_module_docstring_summary(docs) {
+            let notes = render_doc_text(&notes, 2);
+            let label = if notes.contains("<pre") {
+                "Module notes and example"
+            } else {
+                "Module notes"
+            };
+            body.push_str(&render_doc_text(&summary, 2));
+            body.push_str(&format!(
+                "<details class=\"reference-module-notes\"><summary>{label}</summary>{notes}</details>"
+            ));
+        } else {
+            body.push_str(&render_doc_text(docs, 2));
+        }
+    } else if let Some(summary) = &catalog.root.summary {
         body.push_str(&format!("<p>{}</p>", escape_html(summary)));
     }
-    if let Some(docs) = &catalog.root.docs {
-        body.push_str(&render_doc_text(docs, 2));
-    }
-    body.push_str(&format!(
-        "<nav class=\"reference-guide-links\" aria-label=\"Related Python guides\"><a href=\"quickstart/python/\">{}</a><a href=\"reference/interfaces/\">Python interface guide</a><a href=\"reference/python/\">All Python modules</a></nav>",
-        escape_html(&interface_guide_title(&catalog.product.title, "python")),
-    ));
     let filter_id = format!("{}-symbol-filter", slug(&catalog.component.id));
     body.push_str(&format!(
-        "<div data-reference-filter-root><div class=\"reference-tools\"><label for=\"{}\">Filter public classes, functions, and constants</label><input id=\"{}\" type=\"search\" data-reference-filter placeholder=\"Try a class, function, or constant name\"><output data-reference-filter-count aria-live=\"polite\"></output></div><div class=\"api-symbol-list\" data-reference-filter-scope>",
+        "<section id=\"python-inventory-title\" aria-label=\"Module symbols\" data-reference-filter-root><div class=\"reference-tools\"><label for=\"{}\">Filter symbols</label><input id=\"{}\" type=\"search\" data-reference-filter data-reference-filter-noun=\"symbols\" placeholder=\"Try a class, function, or constant name\"><output data-reference-filter-count aria-live=\"polite\"></output></div><div class=\"api-symbol-list\" data-reference-filter-scope>",
         escape_html(&filter_id),
         escape_html(&filter_id),
     ));
@@ -6232,17 +7263,7 @@ fn render_python_catalog_for_module(
         let anchor = api_item_anchor(path, item);
         let route = &routes[&anchor];
         let kind = api_item_kind_label(item.kind);
-        let anchored_members = anchored_api_members(&item.members, &anchor);
-        let (_, paired_setters) = paired_property_setters(&anchored_members);
-        let member_count = anchored_members
-            .iter()
-            .enumerate()
-            .filter(|(index, (member, _))| {
-                member.kind != DocMemberKind::Overload
-                    && member.name != "__new__"
-                    && !paired_setters.contains(index)
-            })
-            .count();
+        let member_count = python_member_count(&item.members, &anchor);
         let member_meta = if member_count == 0 {
             String::new()
         } else {
@@ -6276,11 +7297,17 @@ fn render_python_catalog_for_module(
                 .unwrap_or_default(),
         ));
     }
-    body.push_str("</div></div>");
-    let source_build_provenance = if catalog.component.features.is_empty() {
-        String::new()
-    } else {
-        format!(
+    body.push_str("</div></section>");
+    body.push_str(&format!(
+        "<nav class=\"reference-guide-links\" aria-label=\"Python module resources\"><a href=\"quickstart/python/\">{}</a><a href=\"reference/interfaces/\">Python interface guide</a><a href=\"reference/python/\">All Python modules</a><a href=\"reference/python/{}\" download>Download <code>{}</code></a><a href=\"https://github.com/alphal00p/gammaloop/blob/{}/docs/api/python/{}\">Stub source</a></nav>",
+        escape_html(&interface_guide_title(&catalog.product.title, "python")),
+        escape_html(stub_name),
+        escape_html(stub_name),
+        escape_html(git_commit),
+        escape_html(stub_name),
+    ));
+    if !catalog.component.features.is_empty() {
+        body.push_str(&format!(
             "<p><strong>Source-build provenance:</strong> this catalog was generated with {}. These are binding build inputs, not Python call arguments.</p>",
             catalog
                 .component
@@ -6289,15 +7316,8 @@ fn render_python_catalog_for_module(
                 .map(|feature| format!("<code>{}</code>", escape_html(feature)))
                 .collect::<Vec<_>>()
                 .join(", "),
-        )
-    };
-    body.push_str(&format!(
-        "<aside class=\"stub-source\" aria-label=\"Type-checker stub\"><strong>Type-checker stub source</strong><p><a href=\"reference/python/{}\" download>Download <code>{}</code></a> or <a href=\"https://github.com/alphal00p/gammaloop/blob/{}/docs/api/python/{}\">view its generated source</a>. The structured reference above is the human-facing documentation.</p>{source_build_provenance}</aside>",
-        escape_html(stub_name),
-        escape_html(stub_name),
-        escape_html(git_commit),
-        escape_html(stub_name),
-    ));
+        ));
+    }
     link_python_symbols(&body, &item_links)
 }
 
@@ -6320,7 +7340,56 @@ fn append_python_legacy_member_links(
 
 type ReferenceSibling<'a> = Option<(&'a str, &'a str)>;
 
-fn render_python_member_index(members: &[DocMember], parent_anchor: &str) -> String {
+/// Member count at which a Python symbol page gains a member filter.
+const PYTHON_MEMBER_FILTER_THRESHOLD: usize = 10;
+
+/// Counts the member detail cards a Python symbol page renders: overloads,
+/// the constructor, and setters folded into their property are not cards.
+fn python_member_count(members: &[DocMember], parent_anchor: &str) -> usize {
+    let anchored = anchored_api_members(members, parent_anchor);
+    let (_, paired_setters) = paired_property_setters(&anchored);
+    anchored
+        .iter()
+        .enumerate()
+        .filter(|(index, (member, _))| {
+            member.kind != DocMemberKind::Overload
+                && member.name != "__new__"
+                && !paired_setters.contains(index)
+        })
+        .count()
+}
+
+/// Filter text for a member detail card: its name, kind, and summary,
+/// falling back to the setter's summary for a property.
+fn python_member_search_text(member: &DocMember, kind: &str, setter: Option<&DocMember>) -> String {
+    let summary = python_member_summary(member, setter).unwrap_or_default();
+    format!("{} {kind} {summary}", member.name)
+        .trim()
+        .to_owned()
+}
+
+fn python_member_summary(member: &DocMember, setter: Option<&DocMember>) -> Option<String> {
+    member
+        .docs
+        .as_ref()
+        .map(|docs| compact_help_summary(&docs.body))
+        .filter(|summary| !summary.is_empty())
+        .or_else(|| {
+            setter
+                .and_then(|setter| setter.docs.as_ref())
+                .map(|docs| compact_help_summary(&docs.body))
+                .filter(|summary| !summary.is_empty())
+        })
+}
+
+/// Renders the member jump overview. With `filtered`, each group and link
+/// names the member detail card it follows, so a member filter hides them
+/// in lockstep with the cards.
+fn render_python_member_index(
+    members: &[DocMember],
+    parent_anchor: &str,
+    filtered: bool,
+) -> String {
     let anchored = anchored_api_members(members, parent_anchor);
     let (property_setters, paired_setters) = paired_property_setters(&anchored);
     let mut attributes = Vec::new();
@@ -6337,7 +7406,7 @@ fn render_python_member_index(members: &[DocMember], parent_anchor: &str) -> Str
         }
         let setter = property_setters
             .get(&index)
-            .map(|setter| &anchored[*setter].0);
+            .map(|setter| (anchored[*setter].0, anchored[*setter].1.as_str()));
         let entry = (member, anchor, setter);
         match member.kind {
             DocMemberKind::Getter | DocMemberKind::Setter | DocMemberKind::Field => {
@@ -6366,7 +7435,12 @@ fn render_python_member_index(members: &[DocMember], parent_anchor: &str) -> Str
             continue;
         }
         body.push_str(&format!(
-            "<section class=\"reference-jump-group\"><h3>{title}</h3><ul class=\"reference-jump-list\">"
+            "<section class=\"reference-jump-group\"{}><h3>{title}</h3><ul class=\"reference-jump-list\">",
+            if filtered {
+                " data-reference-jump-group"
+            } else {
+                ""
+            },
         ));
         for (member, anchor, setter) in members {
             let label = match member.kind {
@@ -6380,17 +7454,7 @@ fn render_python_member_index(members: &[DocMember], parent_anchor: &str) -> Str
                 DocMemberKind::Method => "method",
                 _ => "member",
             };
-            let summary = member
-                .docs
-                .as_ref()
-                .map(|docs| compact_help_summary(&docs.body))
-                .filter(|summary| !summary.is_empty())
-                .or_else(|| {
-                    setter
-                        .and_then(|setter| setter.docs.as_ref())
-                        .map(|docs| compact_help_summary(&docs.body))
-                        .filter(|summary| !summary.is_empty())
-                })
+            let summary = python_member_summary(member, setter.map(|(setter, _)| setter))
                 .map(|summary| {
                     format!(
                         "<span class=\"reference-jump-summary\">{}</span>",
@@ -6398,8 +7462,18 @@ fn render_python_member_index(members: &[DocMember], parent_anchor: &str) -> Str
                     )
                 })
                 .unwrap_or_default();
+            // A read/write property card sits inside its setter's anchor
+            // alias wrapper, which is then the filter entry.
+            let jump_target = if filtered {
+                format!(
+                    " data-reference-jump-target=\"{}\"",
+                    escape_html(setter.map_or(anchor.as_str(), |(_, setter_anchor)| setter_anchor)),
+                )
+            } else {
+                String::new()
+            };
             body.push_str(&format!(
-                "<li><a href=\"#{}\"><span><code>{}</code>{summary}</span><small>{}</small></a></li>",
+                "<li><a href=\"#{}\"{jump_target}><span><code>{}</code>{summary}</span><small>{}</small></a></li>",
                 escape_html(anchor),
                 escape_html(&member.name),
                 escape_html(label),
@@ -6446,11 +7520,10 @@ fn render_python_item_page(
         _ => ("quickstart/", "Getting started"),
     };
     let mut body = format!(
-        "<span id=\"{}\" aria-hidden=\"true\"></span><p class=\"reference-context\"><a href=\"{}\"><code>{}</code></a> <span aria-hidden=\"true\">/</span> {kind}</p><nav class=\"reference-guide-links\" aria-label=\"Python reference navigation\"><a href=\"{}\">All module symbols</a><a href=\"reference/interfaces/\">Python interface guide</a><a href=\"{}\">{}</a></nav>",
+        "<span id=\"{}\" aria-hidden=\"true\"></span><p class=\"reference-context\"><a href=\"{}\"><code>{}</code></a> <span aria-hidden=\"true\">/</span> {kind}</p><nav class=\"reference-guide-links\" aria-label=\"Python reference navigation\"><a href=\"reference/interfaces/\">Python interface guide</a><a href=\"{}\">{}</a></nav>",
         escape_html(&anchor),
         escape_html(&module_route),
         escape_html(module),
-        escape_html(&module_route),
         escape_html(workflow_route),
         escape_html(workflow_title),
     );
@@ -6520,7 +7593,7 @@ fn render_python_item_page(
         body.push_str("</section>");
     }
     if !item.params.is_empty() {
-        body.push_str("<h2>Parameters</h2><div class=\"reference-table-wrap\"><table class=\"api-parameter-table\"><thead><tr><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead><tbody>");
+        body.push_str("<h2>Parameters</h2><div class=\"reference-table-wrap\"><table class=\"api-parameter-table\" role=\"table\"><thead role=\"rowgroup\"><tr role=\"row\"><th scope=\"col\">Name</th><th scope=\"col\">Type</th><th scope=\"col\">Default</th><th scope=\"col\">Description</th></tr></thead><tbody role=\"rowgroup\">");
         for parameter in &item.params {
             let default = match parameter.default.as_deref() {
                 Some("...") => "runtime default",
@@ -6535,7 +7608,7 @@ fn render_python_item_page(
                     "<span aria-label=\"No description available\">—</span>".to_owned()
                 });
             body.push_str(&format!(
-                "<tr><td><code>{}</code>{}</td><td><code>{}</code></td><td><code>{}</code></td><td>{}</td></tr>",
+                "<tr role=\"row\"><th scope=\"row\" role=\"rowheader\"><span class=\"api-parameter-label\" aria-hidden=\"true\">Name</span><code>{}</code>{}</th><td role=\"cell\"><span class=\"api-parameter-label\" aria-hidden=\"true\">Type</span><code>{}</code></td><td role=\"cell\"><span class=\"api-parameter-label\" aria-hidden=\"true\">Default</span><code>{}</code></td><td role=\"cell\"><span class=\"api-parameter-label\" aria-hidden=\"true\">Description</span>{}</td></tr>",
                 escape_html(&parameter.name),
                 if parameter.required {
                     " <span class=\"api-kind\">required</span>"
@@ -6561,14 +7634,39 @@ fn render_python_item_page(
             escape_html(&example.code),
         ));
     }
-    body.push_str(&render_python_member_index(&item.members, &anchor));
-    if item
+    let has_member_details = item
         .members
         .iter()
-        .any(|member| member.kind != DocMemberKind::Parameter && member.name != "__new__")
-    {
-        body.push_str("<h2>Member details</h2><div class=\"api-member-list\">");
-        render_api_members_flat(&item.members, &anchor, 2, &item_links, &mut body);
+        .any(|member| member.kind != DocMemberKind::Parameter && member.name != "__new__");
+    let member_count = python_member_count(&item.members, &anchor);
+    // Dense symbols get a member filter over the jump overview and the detail
+    // cards. The filter root is a direct child of the article, so the page
+    // outline still lands before it.
+    let filtered = has_member_details && member_count >= PYTHON_MEMBER_FILTER_THRESHOLD;
+    if filtered {
+        body.push_str(&format!(
+            "<div data-reference-filter-root><div class=\"reference-tools\"><label for=\"member-filter\">Filter members</label><input id=\"member-filter\" type=\"search\" data-reference-filter data-reference-filter-noun=\"members\" placeholder=\"Filter by name or summary\"><output data-reference-filter-count aria-live=\"polite\">{member_count} members</output></div>"
+        ));
+    }
+    body.push_str(&render_python_member_index(
+        &item.members,
+        &anchor,
+        filtered,
+    ));
+    if has_member_details {
+        body.push_str(if filtered {
+            "<div data-reference-filter-scope><section data-reference-group><h2>Member details</h2><div class=\"api-member-list\">"
+        } else {
+            "<h2>Member details</h2><div class=\"api-member-list\">"
+        });
+        render_api_members_flat(&item.members, &anchor, 2, &item_links, filtered, &mut body);
+        body.push_str(if filtered {
+            "</div></section></div>"
+        } else {
+            "</div>"
+        });
+    }
+    if filtered {
         body.push_str("</div>");
     }
     if let Some(source) = &item.source {
@@ -6607,11 +7705,14 @@ fn render_python_item_page(
     link_python_symbols(&body, &item_links)
 }
 
+/// Renders member detail cards. With `filter_entries`, each top-level card
+/// (or its setter anchor alias wrapper) is a member filter entry.
 fn render_api_members_flat(
     members: &[DocMember],
     parent_anchor: &str,
     level: usize,
     item_links: &BTreeMap<String, String>,
+    filter_entries: bool,
     body: &mut String,
 ) {
     let member_kind_label = |member: &DocMember| match member.kind {
@@ -6647,14 +7748,31 @@ fn render_api_members_flat(
         } else {
             member_kind_label(member)
         };
+        let entry = if filter_entries {
+            format!(
+                " data-reference-entry data-reference-search=\"{}\"",
+                escape_html(&python_member_search_text(
+                    member,
+                    kind,
+                    setter.map(|(setter, _)| *setter),
+                )),
+            )
+        } else {
+            String::new()
+        };
+        let (alias_entry, card_entry) = if setter.is_some() {
+            (entry.as_str(), "")
+        } else {
+            ("", entry.as_str())
+        };
         if let Some((_, setter_anchor)) = setter {
             body.push_str(&format!(
-                "<div class=\"api-member-anchor-alias\" id=\"{}\">",
+                "<div class=\"api-member-anchor-alias\" id=\"{}\"{alias_entry}>",
                 escape_html(setter_anchor),
             ));
         }
         body.push_str(&format!(
-            "<section class=\"api-member api-member-flat\" id=\"{}\"><header class=\"api-member-heading\"><h{heading}><code>{}</code></h{heading}><span class=\"api-kind\">{kind}</span></header><div class=\"api-member-body\">",
+            "<section class=\"api-member api-member-flat\" id=\"{}\"{card_entry}><header class=\"api-member-heading\"><h{heading}><code>{}</code></h{heading}><span class=\"api-kind\">{kind}</span>",
             escape_html(anchor),
             escape_html(&member.name),
         ));
@@ -6668,6 +7786,7 @@ fn render_api_members_flat(
                 escape_html(&member.name),
             )),
         ));
+        body.push_str("</header><div class=\"api-member-body\">");
         if let Some(signature) = python_member_display_signature(member) {
             body.push_str(&format!(
                 "<pre class=\"api-member-signature\"><code data-lang=\"python\">{}</code></pre>",
@@ -6704,7 +7823,7 @@ fn render_api_members_flat(
             ));
         }
         render_member_parameters(&member.members, heading, item_links, body);
-        render_api_members_flat(&member.members, anchor, heading, item_links, body);
+        render_api_members_flat(&member.members, anchor, heading, item_links, false, body);
         if let Some((setter, setter_anchor)) = setter {
             let setter_heading = (heading + 1).clamp(4, 6);
             body.push_str(&format!(
@@ -6738,6 +7857,7 @@ fn render_api_members_flat(
                 setter_anchor,
                 setter_heading,
                 item_links,
+                false,
                 body,
             );
             body.push_str("</section>");
@@ -6786,7 +7906,7 @@ fn render_api_overloads(
         if let Some(docs) = &overload.docs {
             body.push_str(&render_doc_text_omitting_parameters(
                 docs,
-                6,
+                (overload_heading + 1).clamp(5, 6),
                 overload
                     .members
                     .iter()
@@ -6854,7 +7974,7 @@ fn render_member_parameters(
     }
     let heading = (level + 1).clamp(3, 6);
     body.push_str(&format!(
-        "<h{heading}>Parameters</h{heading}><div class=\"reference-table-wrap\"><table class=\"api-parameter-table\"><thead><tr><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead><tbody>"
+        "<h{heading}>Parameters</h{heading}><div class=\"reference-table-wrap\"><table class=\"api-parameter-table\" role=\"table\"><thead role=\"rowgroup\"><tr role=\"row\"><th scope=\"col\">Name</th><th scope=\"col\">Type</th><th scope=\"col\">Default</th><th scope=\"col\">Description</th></tr></thead><tbody role=\"rowgroup\">"
     ));
     for parameter in parameters {
         let default = match parameter.default.as_deref() {
@@ -6868,7 +7988,7 @@ fn render_member_parameters(
             .map(|docs| render_doc_text(docs, (heading + 1).clamp(5, 6)))
             .unwrap_or_else(|| "<span class=\"reference-missing\">—</span>".to_owned());
         body.push_str(&format!(
-            "<tr><td><code>{}</code></td><td><code>{}</code></td><td><code>{}</code></td><td>{}</td></tr>",
+            "<tr role=\"row\"><th scope=\"row\" role=\"rowheader\"><span class=\"api-parameter-label\" aria-hidden=\"true\">Name</span><code>{}</code></th><td role=\"cell\"><span class=\"api-parameter-label\" aria-hidden=\"true\">Type</span><code>{}</code></td><td role=\"cell\"><span class=\"api-parameter-label\" aria-hidden=\"true\">Default</span><code>{}</code></td><td role=\"cell\"><span class=\"api-parameter-label\" aria-hidden=\"true\">Description</span>{}</td></tr>",
             escape_html(&parameter.name),
             render_signature_code(parameter.signature.as_deref().unwrap_or("—"), item_links),
             escape_html(default),
@@ -6900,6 +8020,10 @@ fn render_doc_inline(text: &str, format: DocFormat) -> String {
                 .into_owned()
         }
         DocFormat::PythonDocstring => {
+            let roles =
+                Regex::new(r":(?:py:)?(?:class|meth|attr|func|mod|obj|data|const|exc):`([^`]+)`")
+                    .expect("static Python role regex");
+            rendered = roles.replace_all(&rendered, "<code>$1</code>").into_owned();
             let code = Regex::new(r"``([^`]+)``").expect("static Python code regex");
             rendered = code.replace_all(&rendered, "<code>$1</code>").into_owned();
             let code = Regex::new(r"`([^`]+)`").expect("static Python code regex");
@@ -7142,19 +8266,33 @@ fn render_python_example(content: &[&str]) -> String {
     }
 
     if content
-        .first()
-        .is_some_and(|line| line.trim_start().starts_with(">>>"))
+        .iter()
+        .any(|line| line.trim_start().starts_with(">>>"))
     {
-        let source = content
-            .iter()
-            .filter_map(|line| {
-                let line = line.trim_start();
-                line.strip_prefix(">>>")
-                    .or_else(|| line.strip_prefix("..."))
-                    .map(|line| line.strip_prefix(' ').unwrap_or(line))
+        return content
+            .split(|line| line.trim().is_empty())
+            .map(|paragraph| {
+                let code_start = paragraph
+                    .iter()
+                    .position(|line| line.trim_start().starts_with(">>>"));
+                let Some(code_start) = code_start else {
+                    return render_prose_blocks(paragraph, DocFormat::PythonDocstring);
+                };
+                let mut rendered =
+                    render_prose_blocks(&paragraph[..code_start], DocFormat::PythonDocstring);
+                let source = paragraph[code_start..]
+                    .iter()
+                    .filter_map(|line| {
+                        let line = line.trim_start();
+                        line.strip_prefix(">>>")
+                            .or_else(|| line.strip_prefix("..."))
+                            .map(|line| line.strip_prefix(' ').unwrap_or(line))
+                    })
+                    .collect::<Vec<_>>();
+                rendered.push_str(&render_code(&source));
+                rendered
             })
-            .collect::<Vec<_>>();
-        return render_code(&source);
+            .collect();
     }
     if let Some(code_start) = content
         .iter()
@@ -7164,7 +8302,7 @@ fn render_python_example(content: &[&str]) -> String {
         rendered.push_str(&render_code(&content[code_start..]));
         return rendered;
     }
-    render_code(content)
+    render_prose_blocks(content, DocFormat::PythonDocstring)
 }
 
 fn render_doc_text(docs: &alphal00p_docs_schema::DocText, heading_level: usize) -> String {
@@ -7189,7 +8327,16 @@ fn render_doc_text_omitting_parameters(
         );
     }
 
-    let render_paragraphs = |lines: &[&str]| render_prose_blocks(lines, docs.format);
+    let render_paragraphs = |lines: &[&str]| {
+        if lines
+            .iter()
+            .any(|line| line.trim_start().starts_with(">>>"))
+        {
+            render_python_example(lines)
+        } else {
+            render_prose_blocks(lines, docs.format)
+        }
+    };
 
     let lines = docs.body.lines().collect::<Vec<_>>();
     let mut sections = vec![];
@@ -7864,7 +9011,7 @@ fn reference_page_tree_complete(product: &ProductConfig, root: &Path, pages: &[S
                 .is_file()
         })
         && supplemental_reference(&product.id)
-            .is_none_or(|(route, _)| root.join(route).join("index.html").is_file())
+            .is_none_or(|supplemental| root.join(supplemental.route).join("index.html").is_file())
         && pages.iter().all(|page| {
             !Path::new(&page.route)
                 .components()
@@ -8451,11 +9598,11 @@ fn render_gammaloop_reference_index(product: &str, reference: &GammaLoopReferenc
         .count();
     let namespaces = cli_setting_namespaces(reference);
     let mut body = format!(
-        "<p>This version-specific reference is generated from the compiled Clap parser and serialized settings schemas. Commands use one manpage-style page each; settings follow their native namespace hierarchy. <a href=\"reference/generated/gammaloop-reference.json\">Download the schema-v{} JSON</a>.</p><p class=\"reference-summary\">{} public commands · {argument_count} public arguments · {} settings · {} settings namespaces</p><nav class=\"reference-guide-links\" aria-label=\"Related task guides\"><a href=\"quickstart/cli/\">{}</a><a href=\"guides/process-generation/\">Generate a process</a><a href=\"guides/diagnostics/\">Diagnose a run</a><a href=\"reference/cli/settings/\">Browse settings namespaces</a></nav><div data-reference-filter-root><div class=\"reference-tools\"><label for=\"cli-reference-filter\">Filter commands, aliases, and options</label><input id=\"cli-reference-filter\" type=\"search\" data-reference-filter placeholder=\"Try generate, integrate, or --help\"><output data-reference-filter-count aria-live=\"polite\"></output></div><div data-reference-filter-scope>",
-        reference.schema_version,
+        "<p class=\"reference-summary\">{} public commands · {argument_count} public arguments · {} settings · {} settings namespaces · <a href=\"reference/generated/gammaloop-reference.json\">schema v{} JSON</a></p><nav class=\"reference-guide-links\" aria-label=\"Related task guides\"><a href=\"quickstart/cli/\">{}</a><a href=\"guides/process-generation/\">Generate a process</a><a href=\"guides/diagnostics/\">Diagnose a run</a><a href=\"reference/cli/settings/\">Browse settings namespaces</a></nav><div data-reference-filter-root><div class=\"reference-tools\"><label for=\"cli-reference-filter\">Filter commands, aliases, and options</label><input id=\"cli-reference-filter\" type=\"search\" data-reference-filter data-reference-filter-noun=\"commands\" placeholder=\"Try generate, integrate, or --help\"><output data-reference-filter-count aria-live=\"polite\"></output></div><div data-reference-filter-scope>",
         commands.len(),
         reference.settings.len(),
         namespaces.len(),
+        reference.schema_version,
         escape_html(&interface_guide_title(product, "cli")),
     );
     let mut families = BTreeMap::<String, Vec<&CliCommand>>::new();
@@ -8469,10 +9616,20 @@ fn render_gammaloop_reference_index(product: &str, reference: &GammaLoopReferenc
         families.entry(family).or_default().push(command);
     }
     for (family, commands) in families {
+        let (family_slug, family_heading) = if family == "!" {
+            (
+                "shell".to_owned(),
+                "<h2 id=\"shell\"><code>!</code> (shell)</h2>".to_owned(),
+            )
+        } else {
+            (
+                slug(&family),
+                format!("<h2><code>{}</code></h2>", escape_html(&family)),
+            )
+        };
         body.push_str(&format!(
-            "<section class=\"cli-command-family\" id=\"command-family-{}\" data-reference-group><h2><code>{}</code></h2><div class=\"cli-command-list\">",
-            escape_html(&slug(&family)),
-            escape_html(&family),
+            "<section class=\"cli-command-family\" id=\"command-family-{}\" data-reference-group>{family_heading}<div class=\"cli-command-list\">",
+            escape_html(&family_slug),
         ));
         for command in commands {
             let route = cli_command_route(&command.path);
@@ -8525,7 +9682,7 @@ fn render_gammaloop_reference_index(product: &str, reference: &GammaLoopReferenc
         }
         body.push_str("</div></section>");
     }
-    body.push_str("</div></div><section class=\"cli-settings-callout\"><p class=\"portal-kicker\">Configuration reference</p><h2><a href=\"reference/cli/settings/\">Settings namespaces</a></h2><p>Browse parent and child namespaces instead of searching one monolithic settings list.</p></section>");
+    body.push_str("</div></div><section class=\"cli-settings-callout\"><h2><a href=\"reference/cli/settings/\">Settings namespaces</a></h2><p>Every configurable setting, grouped by namespace.</p></section>");
     let mut legacy_setting_groups = BTreeMap::new();
     for setting in &reference.settings {
         let namespace = cli_setting_namespace(&setting.path);
@@ -8851,7 +10008,7 @@ fn render_cli_command_page(
         _ => "",
     };
     let mut body = format!(
-        "<span id=\"{}\" aria-hidden=\"true\"></span><p class=\"reference-context\"><a href=\"reference/cli/\">CLI reference</a> <span aria-hidden=\"true\">/</span> Command</p><nav class=\"reference-guide-links\" aria-label=\"CLI reference navigation\"><a href=\"reference/cli/\">All commands</a><a href=\"reference/cli/settings/\">Settings namespaces</a><a href=\"{}\">{}</a>{}</nav>",
+        "<span id=\"{}\" aria-hidden=\"true\"></span><p class=\"reference-context\"><a href=\"reference/cli/\">CLI reference</a> <span aria-hidden=\"true\">/</span> Command</p><nav class=\"reference-guide-links\" aria-label=\"CLI reference navigation\"><a href=\"reference/cli/settings/\">Settings namespaces</a><a href=\"{}\">{}</a>{}</nav>",
         escape_html(&command_anchor),
         escape_html(workflow_route),
         escape_html(workflow_title),
@@ -8955,7 +10112,7 @@ fn render_cli_command_page(
 fn render_cli_settings_index(product: &str, reference: &GammaLoopReference) -> String {
     let namespaces = cli_setting_namespaces(reference);
     let mut body = format!(
-        "<p>The {} generated settings are organized by their actual schema namespaces. Open a namespace to see its direct settings and child namespaces.</p><nav class=\"reference-guide-links\" aria-label=\"CLI settings navigation\"><a href=\"reference/cli/\">All commands</a><a href=\"guides/diagnostics/\">Precedence and live reload</a></nav><div data-reference-filter-root><div class=\"reference-tools\"><label for=\"settings-namespace-filter\">Filter settings namespaces</label><input id=\"settings-namespace-filter\" type=\"search\" data-reference-filter placeholder=\"Try runtime.integrator or cli.global\"><output data-reference-filter-count aria-live=\"polite\"></output></div><div class=\"settings-namespace-list\" data-reference-filter-scope>",
+        "<p>{} settings, grouped by namespace. Open a namespace to see its settings and child namespaces.</p><nav class=\"reference-guide-links\" aria-label=\"CLI settings navigation\"><a href=\"reference/cli/\">CLI commands</a><a href=\"guides/diagnostics/\">Precedence and live reload</a></nav><div data-reference-filter-root><div class=\"reference-tools\"><label for=\"settings-namespace-filter\">Filter settings namespaces</label><input id=\"settings-namespace-filter\" type=\"search\" data-reference-filter data-reference-filter-noun=\"namespaces\" placeholder=\"Try runtime.integrator or cli.global\"><output data-reference-filter-count aria-live=\"polite\"></output></div><div class=\"settings-namespace-list\" data-reference-filter-scope>",
         reference.settings.len(),
     );
     for namespace in namespaces {
@@ -9045,7 +10202,7 @@ fn render_cli_settings_namespace_page(
         .iter()
         .filter(|setting| cli_setting_namespace(&setting.path) == namespace)
         .collect::<Vec<_>>();
-    let mut body = "<p class=\"reference-context\"><a href=\"reference/cli/settings/\">Settings namespaces</a> <span aria-hidden=\"true\">/</span> Namespace</p><nav class=\"reference-guide-links\" aria-label=\"Settings reference navigation\"><a href=\"reference/cli/\">All commands</a><a href=\"reference/cli/settings/\">All namespaces</a><a href=\"guides/diagnostics/\">Configuration and diagnostics guide</a></nav>".to_owned();
+    let mut body = "<p class=\"reference-context\"><a href=\"reference/cli/settings/\">Settings namespaces</a> <span aria-hidden=\"true\">/</span> Namespace</p><nav class=\"reference-guide-links\" aria-label=\"Settings reference navigation\"><a href=\"reference/cli/\">CLI commands</a><a href=\"guides/diagnostics/\">Configuration and diagnostics guide</a></nav>".to_owned();
     if parent.is_some() || !children.is_empty() {
         body.push_str("<section class=\"settings-hierarchy\"><h2>Namespace hierarchy</h2><nav aria-label=\"Related settings namespaces\">");
         if let Some(parent) = parent {
@@ -9576,6 +10733,25 @@ fn validate_local_target(
             return Ok(());
         }
     }
+    if link.rustdoc
+        && link.href == "index.html#insert-and-complex-keys"
+        && let Some(attribute) = &link.attribute
+    {
+        // Deref-inherited BTreeMap/BTreeSet prose retains this relative link
+        // to std::collections even when Rustdoc inlines it into another crate.
+        let target = "https://doc.rust-lang.org/std/collections/index.html#insert-and-complex-keys";
+        link_rewrites
+            .entry(link.source.to_path_buf())
+            .or_default()
+            .push(LinkRewrite {
+                range: attribute.target_range.clone(),
+                expected: link.href.to_owned(),
+                replacement: target.to_owned(),
+                target_before: link.href.to_owned(),
+                target_after: Some(target.to_owned()),
+            });
+        return Ok(());
+    }
     failures.push(format!(
         "{source_display} -> {} (missing fragment)",
         link.href
@@ -9651,6 +10827,58 @@ fn resolve_local_link(
 mod tests {
     use super::*;
 
+    #[test]
+    fn discovers_relocated_workspace_from_temporary_cwd() {
+        const EXPECTED_ROOT: &str = "ALPHAL00P_DOCS_DISCOVERY_TEST_ROOT";
+        if let Some(expected) = env::var_os(EXPECTED_ROOT) {
+            let builder = SiteBuilder::discover().unwrap();
+            assert_eq!(builder.root, PathBuf::from(expected));
+            assert_eq!(builder.api_root, builder.root.join("docs/api"));
+            return;
+        }
+
+        let source = SiteBuilder::discover().unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("staged workspace");
+        for file in [
+            "docs/products/registry.toml",
+            "docs/portal.toml",
+            "docs/talks.toml",
+            "docs/developers.toml",
+            "docs/legacy-prose.toml",
+            "docs/data/publications.json",
+        ] {
+            let destination = root.join(file);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(source.root.join(file), destination).unwrap();
+        }
+
+        // Subprocesses isolate both the working directory and environment from parallel tests.
+        for case in ["nextest", "docs", "precedence"] {
+            let mut command = Command::new(env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "tests::discovers_relocated_workspace_from_temporary_cwd",
+                    "--nocapture",
+                ])
+                .current_dir(temporary.path())
+                .env(EXPECTED_ROOT, &root)
+                .env_remove("NEXTEST_WORKSPACE_ROOT")
+                .env_remove("GAMMALOOP_WORKSPACE_ROOT")
+                .env_remove("ALPHAL00P_DOCS_API_ROOT");
+            if case != "docs" {
+                command.env("NEXTEST_WORKSPACE_ROOT", &root);
+            }
+            if case == "docs" {
+                command.env("GAMMALOOP_WORKSPACE_ROOT", &root);
+            } else if case == "precedence" {
+                command.env("GAMMALOOP_WORKSPACE_ROOT", temporary.path().join("missing"));
+            }
+            assert!(command.status().unwrap().success(), "case: {case}");
+        }
+    }
+
     fn write_test_portal(
         builder: &SiteBuilder,
         output: &Path,
@@ -9665,6 +10893,7 @@ mod tests {
 
     fn generated_component_catalogs(builder: &SiteBuilder, product: &ProductConfig) -> TempDir {
         let catalogs = tempfile::tempdir().unwrap();
+        let exporter = builder.catalog_exporter().unwrap();
         for (language, component) in product
             .rust_components
             .iter()
@@ -9681,7 +10910,10 @@ mod tests {
                     product,
                     language,
                     component,
-                    ComponentCatalogSource::Generate(catalogs.path()),
+                    ComponentCatalogSource::Generate {
+                        root: catalogs.path(),
+                        exporter: exporter.as_ref(),
+                    },
                 )
                 .unwrap();
         }
@@ -9940,6 +11172,13 @@ mod tests {
             .collect::<String>();
 
         assert!(index.contains(&format!("{} public commands", commands.len())));
+        assert!(index.contains(&format!(
+            "<a href=\"reference/generated/gammaloop-reference.json\">schema v{} JSON</a>",
+            reference.schema_version
+        )));
+        assert!(index.contains("data-reference-filter-noun=\"commands\""));
+        assert!(!index.contains("Clap parser"));
+        assert!(!index.contains("portal-kicker"));
         assert!(index.contains("class=\"cli-command-link\""));
         assert!(index.contains("data-reference-filter"));
         assert!(
@@ -9961,6 +11200,10 @@ mod tests {
         assert!(command_page.contains("sets true; no value"));
         assert!(command_page.contains("Copy usage"));
         assert!(!command_page.contains("Copy command"));
+        // The contextual parent link is not repeated in the navigation row.
+        assert!(command_page.contains("<a href=\"reference/cli/\">CLI reference</a>"));
+        assert!(!command_page.contains(">All commands</a>"));
+        assert!(command_page.contains("href=\"reference/cli/settings/\">Settings namespaces</a>"));
         assert!(!command_page.contains("--clean-state &lt;"));
         assert!(!command_page.contains("<details"));
         assert!(!command_page.contains("data-reference-entry"));
@@ -10069,6 +11312,12 @@ mod tests {
 
         assert!(settings_index.contains(&format!("href=\"{route}\"")));
         assert!(settings_index.contains("data-reference-entry data-reference-search"));
+        assert!(settings_index.contains("data-reference-filter-noun=\"namespaces\""));
+        assert!(!settings_index.contains("actual schema namespaces"));
+        assert!(namespace_page.contains(
+            "<a href=\"reference/cli/settings/\">Settings namespaces</a> <span aria-hidden=\"true\">/</span> Namespace"
+        ));
+        assert!(!namespace_page.contains(">All namespaces</a>"));
         assert!(namespace_page.contains("<h2>Settings</h2>"));
         assert!(namespace_page.contains("href=\"guides/diagnostics/\""));
         assert!(namespace_page.contains(&format!(
@@ -10116,7 +11365,7 @@ mod tests {
             (None, None),
         );
 
-        assert_eq!(module, "symbolica.community.spenso");
+        assert_eq!(module, "symbolica.community.tensor");
         assert_ne!(module, catalog.component.package);
         assert_eq!(item.required_features.as_slice(), ["python-stubs"]);
         assert!(rendered.contains(&format!("<p><code>{module}</code> · version")));
@@ -10129,6 +11378,24 @@ mod tests {
         ));
         assert!(!symbol.contains("api-feature-requirement"));
         assert!(symbol.contains("href=\"guides/python/\""));
+        // Only the summary paragraph precedes the symbol filter; the extended
+        // module prose and its example wait in a closed disclosure.
+        assert_in_order(
+            &rendered,
+            &[
+                "<p>Symbolic and component-based tensor manipulation.</p></div>",
+                "<details class=\"reference-module-notes\"><summary>Module notes and example</summary>",
+                "AUTO (also exported as _)",
+                "<pre><code data-lang=\"python\">",
+                "</details><section id=\"python-inventory-title\"",
+                ">Filter symbols</label>",
+            ],
+        );
+        assert!(!rendered.contains("<details class=\"reference-module-notes\" open"));
+        assert_eq!(
+            rendered.matches("class=\"reference-module-notes\"").count(),
+            1
+        );
     }
 
     #[test]
@@ -10207,6 +11474,13 @@ mod tests {
         assert!(python.contains("<code data-lang=\"python\">engine.run()</code>"));
         assert!(python.contains("<p>Reuse the engine.</p>"));
         assert!(!python.contains("```"));
+        assert_eq!(
+            render_doc_inline(
+                "Use :class:`Particle`, :meth:`Model.particle`, and :attr:`name`.",
+                DocFormat::PythonDocstring,
+            ),
+            "Use <code>Particle</code>, <code>Model.particle</code>, and <code>name</code>."
+        );
     }
 
     #[test]
@@ -10256,6 +11530,13 @@ mod tests {
             "<code data-lang=\"python\">for name, values in groups.items():\n    for value in values:\n        print(name, value)</code>"
         ));
         assert!(!rendered.contains("<code data-lang=\"python\">Iterate over grouped values"));
+
+        let prose =
+            render_python_example(&["Leave ``model`` as the final expression in a notebook cell."]);
+        assert!(prose.contains(
+            "<p>Leave <code>model</code> as the final expression in a notebook cell.</p>"
+        ));
+        assert!(!prose.contains("data-lang=\"python\""));
     }
 
     #[test]
@@ -10290,6 +11571,38 @@ mod tests {
         ));
         assert!(!rendered.contains("&gt;&gt;&gt;"));
         assert!(!rendered.contains("\n3</code>"));
+
+        let mixed = render_python_example(&[
+            "Load a model:",
+            "",
+            ">>> model = Model(path)",
+            "",
+            "Then generate diagrams:",
+            "",
+            ">>> model.generate_diagrams(incoming, outgoing)",
+        ]);
+        assert!(mixed.contains("<p>Load a model:</p>"));
+        assert!(mixed.contains("<code data-lang=\"python\">model = Model(path)</code>"));
+        assert!(mixed.contains("<p>Then generate diagrams:</p>"));
+        assert!(mixed.contains(
+            "<code data-lang=\"python\">model.generate_diagrams(incoming, outgoing)</code>"
+        ));
+        assert!(!mixed.contains("&gt;&gt;&gt;"));
+    }
+
+    #[test]
+    fn python_doctests_without_an_examples_heading_render_as_source() {
+        let rendered = render_doc_text(
+            &alphal00p_docs_schema::DocText::new(
+                DocFormat::PythonDocstring,
+                "Call with a value:\n\n>>> value = 2\n>>> value * value\n4",
+            ),
+            3,
+        );
+
+        assert!(rendered.contains("<p>Call with a value:</p>"));
+        assert!(rendered.contains("<code data-lang=\"python\">value = 2\nvalue * value</code>"));
+        assert!(!rendered.contains("&gt;&gt;&gt;"));
     }
 
     #[test]
@@ -10374,6 +11687,47 @@ mod tests {
     }
 
     #[test]
+    fn developer_note_code_uses_theme_aware_syntax_classes() {
+        let builder = SiteBuilder::discover().unwrap();
+        let note = builder
+            .developers
+            .section
+            .iter()
+            .flat_map(|section| &section.note)
+            .next()
+            .unwrap();
+        let rendered = format!(
+            "<html><head><title>Note</title></head><body><h2>{}</h2><pre><code><span style=\"color: #d73948\">let</span> x = <span style=\"color: #4b69c6\">call</span>(<span style=\"color: #198810\">\"text\"</span>, <span style=\"color: #b60157\">1</span>) <span style=\"color: #74747c\">// note</span> <span style=\"color: #16718d\">slot!</span><span style=\"color: #301414\">derive</span></code></pre></body></html>",
+            escape_html(&note.title),
+        );
+        let (body, _) = builder
+            .developer_note_body(
+                &rendered,
+                note,
+                "0123456789abcdef",
+                &BTreeMap::new(),
+                BuildChannel::Latest,
+                None,
+            )
+            .unwrap();
+        assert!(!body.contains("style=\"color:"), "{body}");
+        for class in [
+            "syntax-keyword",
+            "syntax-call",
+            "syntax-string",
+            "syntax-number",
+            "syntax-comment",
+            "syntax-label",
+            "syntax-attribute",
+        ] {
+            assert!(
+                body.contains(&format!("<span class=\"{class}\">")),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
     fn developer_typst_preserves_safe_compiler_head_styles() {
         let html = "<html><head><title>Note</title><style>math { display: block; }</style></head><body></body></html>";
         assert_eq!(
@@ -10406,6 +11760,26 @@ mod tests {
         builder.legacy_prose.source.clear();
         fs::write(temporary.path().join("new-note.typ"), "= New prose").unwrap();
         assert!(builder.check_prose_sources().is_err());
+    }
+
+    #[test]
+    fn prose_source_gate_distinguishes_runtime_assets_from_neighboring_prose() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut builder = SiteBuilder::discover().unwrap();
+        builder.root = temporary.path().to_path_buf();
+        for asset in [
+            "crates/feynkit-py/src/cff/display.html",
+            "examples/layout/impred/playground.html",
+        ] {
+            let path = temporary.path().join(asset);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "Asset").unwrap();
+            assert!(builder.check_prose_sources().is_ok(), "{asset}");
+            let prose = path.parent().unwrap().join("new-note.html");
+            fs::write(&prose, "New prose").unwrap();
+            assert!(builder.check_prose_sources().is_err(), "{asset}");
+            fs::remove_file(prose).unwrap();
+        }
     }
 
     #[test]
@@ -10798,10 +12172,8 @@ mod tests {
 
     #[test]
     fn persistent_rustdoc_targets_reject_workspace_and_arbitrary_roots() {
-        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .unwrap();
+        let builder = SiteBuilder::discover().unwrap();
+        let workspace = &builder.root;
         let arbitrary = workspace
             .parent()
             .unwrap()
@@ -10823,10 +12195,7 @@ mod tests {
         let temporary = tempfile::tempdir().unwrap();
         let workspace = temporary.path().join("workspace");
         fs::create_dir_all(workspace.join("target")).unwrap();
-        let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .unwrap();
+        let repository = SiteBuilder::discover().unwrap().root;
         let escape = temporary.path().join("escape");
         symlink(repository, &escape).unwrap();
 
@@ -11268,6 +12637,17 @@ mod tests {
     }
 
     #[test]
+    fn release_headings_omit_only_empty_sections() {
+        let body = "<h1>Versions</h1>\n<h2>Unreleased</h2>\n<h2>0.5.6</h2>\n<h3>Fixed</h3><ul><li>Metric initialization</li></ul>\n<h2>0.5.5</h2><p>Kept notes</p>\n<h2>Empty tail</h2>\n";
+        let rendered = omit_empty_release_headings(body).unwrap();
+        assert!(!rendered.contains("Unreleased"));
+        assert!(!rendered.contains("Empty tail"));
+        assert!(rendered.contains("<h2>0.5.6</h2>\n<h3>Fixed</h3>"));
+        assert!(rendered.contains("<li>Metric initialization</li>"));
+        assert!(rendered.contains("<h2>0.5.5</h2><p>Kept notes</p>"));
+    }
+
+    #[test]
     fn pagination_keeps_generated_reference_before_version_history() {
         let builder = SiteBuilder::discover().unwrap();
         for product in &builder.registry.product {
@@ -11316,6 +12696,23 @@ mod tests {
         assert_eq!(
             text,
             "Install Linnet Install Linnet for graph work. Version 0.6 is current."
+        );
+    }
+
+    #[test]
+    fn rendered_search_text_omits_inline_outlines() {
+        let html = concat!(
+            "<!doctype html><html><body><article class=\"docs-article\"><p>Persisted state.</p>",
+            "<details class=\"docs-inline-toc\"><summary>On this page</summary>",
+            "<nav aria-label=\"On this page\"><a href=\"#choose-a-task\">Choose a task</a></nav></details>",
+            "<h2 id=\"choose-a-task\">Choose a task</h2><p>Pick one.</p>",
+            "<details class=\"developer-inline-toc\"><summary>On this page</summary></details>",
+            "<details><summary>Show details</summary><p>Kept.</p></details></article></body></html>",
+        );
+
+        assert_eq!(
+            rendered_article_search_text(html).unwrap(),
+            "Persisted state. Choose a task Pick one. Show details Kept."
         );
     }
 
@@ -11722,6 +13119,169 @@ mod tests {
     }
 
     #[test]
+    fn python_overload_doc_sections_follow_their_parent_heading() {
+        use alphal00p_docs_schema::DocText;
+
+        let mut overload = DocMember::new("choose", DocMemberKind::Overload);
+        overload.signature = Some("def choose(value: int) -> int:".to_owned());
+        overload.docs = Some(DocText::new(
+            DocFormat::PythonDocstring,
+            "Choose one value.\n\nParameters\n----------\nvalue : int\n    Input value.\n\nReturns\n-------\nint\n    Selected value.\n\nNotes\n-----\nKeep `value` unchanged.\n\nExamples\n--------\n```python\n# This stays source.\nvalue = 1 < 2\n```",
+        ));
+        let mut parameter = DocMember::new("value", DocMemberKind::Parameter);
+        parameter.signature = Some("int".to_owned());
+        parameter.docs = Some(DocText::new(DocFormat::PythonDocstring, "Input value."));
+        overload.members.push(parameter);
+        let headings = Regex::new(r"<h([1-6])>").unwrap();
+
+        // Free functions and nested methods have different overload parents.
+        for (parent_level, expected_levels, section_level) in
+            [(2, [3, 4, 5, 5, 5, 5], 5), (3, [4, 5, 6, 6, 6, 6], 6)]
+        {
+            let mut rendered = String::new();
+            render_api_overloads(
+                std::slice::from_ref(&overload),
+                "choose",
+                parent_level,
+                &BTreeMap::new(),
+                &mut rendered,
+            );
+            let actual_levels = headings
+                .captures_iter(&rendered)
+                .map(|capture| capture[1].parse::<usize>().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(actual_levels, expected_levels);
+            for title in ["Returns", "Notes", "Examples", "Parameters"] {
+                assert!(
+                    rendered.contains(&format!("<h{section_level}>{title}</h{section_level}>"))
+                );
+            }
+            assert_eq!(rendered.matches(">Parameters</h").count(), 1);
+            assert!(rendered.contains("choose(value: int)"));
+            assert!(rendered.contains("<p>Choose one value.</p>"));
+            assert!(rendered.contains("Selected value."));
+            assert!(rendered.contains("Input value."));
+            assert!(rendered.contains("Keep <code>value</code> unchanged."));
+            assert!(rendered.contains(
+                "<pre><code data-lang=\"python\"># This stays source.\nvalue = 1 &lt; 2</code></pre>"
+            ));
+        }
+    }
+
+    #[test]
+    fn dense_python_symbol_pages_filter_members_below_the_outline() {
+        use alphal00p_docs_schema::{
+            DocComponent, DocMemberKind, DocProduct, DocText, SCHEMA_VERSION,
+        };
+
+        let mut root = DocScope::new("module", "Module exports");
+        let mut item = DocItem::new(
+            "Diagram",
+            "Diagram",
+            "Diagram",
+            alphal00p_docs_schema::DocItemKind::PythonClass,
+        );
+        item.summary = Some("A dense class.".to_owned());
+        for index in 0..PYTHON_MEMBER_FILTER_THRESHOLD {
+            let mut method = DocMember::new(format!("step_{index}"), DocMemberKind::Method);
+            method.signature = Some(format!("def step_{index}(self) -> None:"));
+            method.docs = Some(DocText::new(
+                DocFormat::PythonDocstring,
+                format!("Advances stage {index}."),
+            ));
+            item.members.push(method);
+        }
+        let mut getter = DocMember::new("label", DocMemberKind::Getter);
+        getter.signature = Some("def label(self) -> str:".to_owned());
+        getter.docs = Some(DocText::new(DocFormat::PythonDocstring, "Display label."));
+        item.members.push(getter);
+        let mut setter = DocMember::new("label", DocMemberKind::Setter);
+        setter.signature = Some("def label(self, value: str) -> None:".to_owned());
+        item.members.push(setter);
+        root.define_item(item).unwrap();
+        let catalog = DocCatalog {
+            schema_version: SCHEMA_VERSION,
+            product: DocProduct::new("example", "Example"),
+            component: DocComponent::new(
+                "example-python",
+                "example",
+                "Example Python",
+                "1.0.0",
+                ApiLanguage::Python,
+            ),
+            root,
+        };
+        let routes = python_item_routes(&catalog);
+        let supported = catalog_surface_items(&catalog.root, true);
+        let (path, item) = supported
+            .iter()
+            .find(|(_, item)| item.name == "Diagram")
+            .map(|(path, item)| (path.as_slice(), *item))
+            .unwrap();
+        let page = render_python_item_page(
+            &catalog,
+            "public.example",
+            (path, item),
+            "example-python.pyi",
+            "0123456789abcdef",
+            &routes,
+            (None, None),
+        );
+
+        let member_count = PYTHON_MEMBER_FILTER_THRESHOLD + 1;
+        assert_eq!(
+            python_member_count(&item.members, &api_item_anchor(path, item)),
+            member_count
+        );
+        assert_in_order(
+            &page,
+            &[
+                "<div data-reference-filter-root><div class=\"reference-tools\">",
+                "<label for=\"member-filter\">Filter members</label>",
+                "data-reference-filter-noun=\"members\"",
+                &format!(">{member_count} members</output></div>"),
+                "<section class=\"reference-jump-group\" data-reference-jump-group>",
+                "<div data-reference-filter-scope><section data-reference-group><h2>Member details</h2><div class=\"api-member-list\">",
+            ],
+        );
+        let ids = |pattern: &str| {
+            Regex::new(pattern)
+                .unwrap()
+                .captures_iter(&page)
+                .map(|capture| capture[1].to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        let entries = ids(r#"id="([^"]+)" data-reference-entry data-reference-search=""#);
+        let targets = ids(r#"data-reference-jump-target="([^"]+)""#);
+        assert_eq!(entries.len(), member_count);
+        assert_eq!(entries, targets);
+        assert_eq!(page.matches("data-reference-entry").count(), member_count);
+        // A read/write property filters as its setter alias wrapper.
+        assert!(page.contains(
+            "<div class=\"api-member-anchor-alias\" id=\"diagram-label-setter\" data-reference-entry data-reference-search=\"label Property · read/write Display label.\">"
+        ));
+        assert!(page.contains("data-reference-search=\"step_3 Method Advances stage 3.\""));
+
+        // Decorate as `decorate_site_pages_with_generated` does for Python API pages.
+        let (body, headings) = inject_heading_ids(&page).unwrap();
+        let first = headings.iter().find(|heading| heading.level == 2).unwrap();
+        let body = insert_inline_outline(
+            body.clone(),
+            first,
+            "<details class=\"docs-inline-toc\"><summary>On this page</summary></details>",
+        );
+        let html = format!("<article class=\"docs-article\">{body}</article>");
+        assert_eq!(inline_outline_depths(&html), [0]);
+        assert_in_order(
+            &html,
+            &[
+                "<details class=\"docs-inline-toc\">",
+                "</details><div data-reference-filter-root>",
+            ],
+        );
+    }
+
+    #[test]
     fn python_symbol_pages_and_search_use_canonical_routes() {
         use alphal00p_docs_schema::{
             DocComponent, DocExample, DocMemberKind, DocProduct, DocText, SCHEMA_VERSION,
@@ -11883,7 +13443,28 @@ mod tests {
         );
         assert!(module_page.contains("data-reference-filter"));
         assert!(module_page.contains("data-reference-entry data-reference-search"));
-        assert!(module_page.contains("id=\"python-inventory-title\">API inventory"));
+        // The symbol filter leads the page; inventory bookkeeping stays internal.
+        assert_in_order(
+            &module_page,
+            &[
+                "<p><code>public.example</code> · version 1.0.0</p>",
+                "<section id=\"python-inventory-title\"",
+                ">Filter symbols</label>",
+                "data-reference-filter-noun=\"symbols\"",
+                "class=\"api-symbol-card\"",
+                "aria-label=\"Python module resources\"",
+                "href=\"reference/python/example-python.pyi\" download",
+            ],
+        );
+        for boilerplate in [
+            "API inventory",
+            "supported exports",
+            "implementation-detail exports",
+            "signature-first",
+            "reference-coverage",
+        ] {
+            assert!(!module_page.contains(boilerplate), "{boilerplate}");
+        }
         assert!(!module_page.contains("<progress"));
         assert!(!module_page.contains("full descriptions"));
         assert_eq!(module_page.matches("class=\"api-symbol-card\"").count(), 2);
@@ -11907,6 +13488,19 @@ mod tests {
             "id=\"engine-run-method\" href=\"{engine_route}#engine-run-method\" data-reference-redirect tabindex=\"-1\" aria-hidden=\"true\""
         )));
 
+        let member = engine_page
+            .split("id=\"engine-run-method\"")
+            .nth(1)
+            .unwrap();
+        let heading = member.split("</header>").next().unwrap();
+        assert!(heading.contains("reference-permalink"));
+        assert!(
+            !member
+                .split("api-member-body")
+                .nth(1)
+                .unwrap()
+                .starts_with("\"><a class=\"reference-permalink")
+        );
         assert!(engine_page.contains("Engine(state: str = None)"));
         assert!(!engine_page.contains("class Engine:"));
         assert!(engine_page.contains(
@@ -11914,6 +13508,10 @@ mod tests {
         ));
         assert!(!engine_page.contains("<code>binding</code> is enabled"));
         assert!(!engine_page.contains("data-reference-entry"));
+        assert!(engine_page.contains(
+            "<p class=\"reference-context\"><a href=\"reference/python/example-python/\"><code>public.example</code></a>"
+        ));
+        assert!(!engine_page.contains("All module symbols"));
         assert!(!engine_page.contains("data-reference-search"));
         assert!(engine_page.contains("Construct one engine and reuse it."));
         assert!(engine_page.contains("href=\"quickstart/\">Getting started</a>"));
@@ -11946,7 +13544,10 @@ mod tests {
         )));
         assert!(!engine_page.contains(&format!("href=\"{engine_route}\">Engine</a>")));
         assert!(engine_page.contains("class=\"api-parameter-table\""));
-        assert!(engine_page.contains("<td><code>value</code></td><td><code>int</code></td>"));
+        assert!(engine_page.contains("<th scope=\"col\">Type</th>"));
+        assert!(engine_page.contains("scope=\"row\" role=\"rowheader\""));
+        assert!(engine_page.contains("aria-hidden=\"true\">Name</span><code>value</code></th>"));
+        assert!(engine_page.contains("aria-hidden=\"true\">Type</span><code>int</code></td>"));
         assert!(engine_page.contains("class=\"api-doc-section api-doc-returns\""));
         assert!(engine_page.contains("class=\"api-doc-section api-doc-raises\""));
         assert!(engine_page.contains("class=\"api-doc-section api-doc-examples\""));
@@ -12222,6 +13823,24 @@ mod tests {
             .find(|page| page.id == "quickstart")
             .unwrap();
         quickstart.id = "getting-started".to_owned();
+        // Keep portal links valid so this fixture reaches the quickstart invariant.
+        for destination in builder
+            .portal
+            .topic
+            .iter_mut()
+            .flat_map(|topic| [&mut topic.guide, &mut topic.examples])
+            .chain(
+                builder
+                    .portal
+                    .example
+                    .iter_mut()
+                    .map(|example| &mut example.target),
+            )
+        {
+            if destination.product == "gammaloop" && destination.page == "quickstart" {
+                destination.page = "getting-started".to_owned();
+            }
+        }
 
         let error = builder.check().unwrap_err();
         assert!(format!("{error:#}").contains("has no quickstart page"));
@@ -12252,20 +13871,77 @@ mod tests {
     }
 
     #[test]
+    fn developer_header_shares_site_destinations_and_one_named_brand() {
+        for docs_root in ["", "../../"] {
+            let html = developer_document(
+                ("Developer notes", "Architecture"),
+                docs_root,
+                "../../../",
+                "",
+                "",
+                "<h1>Architecture</h1>",
+                "",
+            );
+            assert!(html.contains(&format!(
+                "href=\"{docs_root}assets/local-unitarity-light.svg\""
+            )));
+            assert!(html.contains("href=\"../../../libraries/\" aria-current=\"location\""));
+            assert_eq!(html.matches("aria-label=\"αLoop home\"").count(), 1);
+            assert!(html.contains("class=\"portal-nav\""));
+            for route in ["about", "people", "talks", "publications"] {
+                assert!(html.contains(&format!("href=\"../../../{route}/\"")));
+            }
+            assert!(!html.contains("data-product-select"));
+            assert!(html.contains("aria-label=\"αLoop home\""));
+            assert!(html.contains("data-search-open"));
+            assert!(html.contains("data-menu-toggle"));
+        }
+    }
+
+    #[test]
     fn site_assets_replace_read_only_generated_files() {
         let builder = SiteBuilder::discover().unwrap();
         let output = tempfile::tempdir().unwrap();
-        builder.write_site_assets(output.path()).unwrap();
+        builder.write_site_assets(output.path(), true).unwrap();
+        let source_fonts = builder.root.join("docs/assets/fonts");
+        for entry in WalkDir::new(&source_fonts) {
+            let entry = entry.unwrap();
+            if entry.file_type().is_file() {
+                let relative = entry.path().strip_prefix(&source_fonts).unwrap();
+                let copied = output.path().join("assets/fonts").join(relative);
+                assert_eq!(fs::read(&copied).unwrap(), fs::read(entry.path()).unwrap());
+                let mut permissions = fs::metadata(&copied).unwrap().permissions();
+                permissions.set_readonly(true);
+                fs::set_permissions(&copied, permissions).unwrap();
+            }
+        }
+        fs::write(output.path().join("assets/fonts/obsolete.woff2"), "stale").unwrap();
         let font = output.path().join("assets/STIXTwoMath-Regular.woff2");
         let mut permissions = fs::metadata(&font).unwrap().permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&font, permissions).unwrap();
 
-        builder.write_site_assets(output.path()).unwrap();
+        builder.write_site_assets(output.path(), true).unwrap();
 
+        assert!(!output.path().join("assets/fonts/obsolete.woff2").exists());
+        for entry in WalkDir::new(&source_fonts) {
+            let entry = entry.unwrap();
+            if entry.file_type().is_file() {
+                let relative = entry.path().strip_prefix(&source_fonts).unwrap();
+                assert_eq!(
+                    fs::read(output.path().join("assets/fonts").join(relative)).unwrap(),
+                    fs::read(entry.path()).unwrap()
+                );
+            }
+        }
         assert_eq!(
             fs::read(font).unwrap(),
-            fs::read(builder.root.join("docs/assets/STIXTwoMath-Regular.woff2")).unwrap()
+            fs::read(
+                builder
+                    .root
+                    .join("crates/linnet-render-py/fonts/STIXTwoMath-Regular.woff2")
+            )
+            .unwrap()
         );
     }
 
@@ -12289,16 +13965,31 @@ mod tests {
         scope.end_anchor = Some("review-end\n".to_owned());
         scope.digest = "42446349c33c38def204961159a7530e81db9dbc".to_owned();
 
-        for outside in ["original", "unrelated edit"] {
+        let catalogs = tempfile::tempdir().unwrap();
+        let exporter = builder.catalog_exporter().unwrap();
+        for (outside, catalog_source) in [
+            (
+                "original",
+                ComponentCatalogSource::Generate {
+                    root: catalogs.path(),
+                    exporter: exporter.as_ref(),
+                },
+            ),
+            (
+                "unrelated edit",
+                ComponentCatalogSource::Reuse(catalogs.path()),
+            ),
+        ] {
             fs::write(
                 &path,
                 format!("{outside}\nreview-start\nowned declaration\nreview-end\n{outside}\n"),
             )
             .unwrap();
-            builder.check().unwrap();
+            builder.check_with_catalogs(catalog_source).unwrap();
         }
         fs::write(&path, "review-start\nchanged declaration\nreview-end\n").unwrap();
-        let error = builder.check().unwrap_err();
+        let cached = ComponentCatalogSource::Reuse(catalogs.path());
+        let error = builder.check_with_catalogs(cached).unwrap_err();
         assert!(format!("{error:#}").contains("owner review or an explicit no-impact attestation"));
         let error = builder
             .build(BuildRequest {
@@ -12316,7 +14007,7 @@ mod tests {
         assert!(format!("{error:#}").contains("owner review or an explicit no-impact attestation"));
 
         builder.watching = true;
-        builder.check().unwrap();
+        builder.check_with_catalogs(cached).unwrap();
     }
 
     #[test]
@@ -12386,6 +14077,7 @@ mod tests {
             "people/index.html",
             "talks/index.html",
             "publications/index.html",
+            "libraries/index.html",
         ] {
             let html = fs::read_to_string(output.path().join(page)).unwrap();
             assert!(html.contains("assets/site.css"));
@@ -12399,6 +14091,8 @@ mod tests {
             "about-double-triangle-dark.svg",
             "about-local-unitarity-equation-light.svg",
             "about-local-unitarity-equation-dark.svg",
+            "lu-showcase.css",
+            "lu-showcase.js",
             "local-unitarity-light.svg",
             "local-unitarity-dark.svg",
             "gammalooplogo-light.svg",
@@ -12408,19 +14102,42 @@ mod tests {
             "spensologo.svg",
             "STIXTwoMath-Regular.woff2",
             "STIX-Two-OFL.txt",
+            "fonts.css",
+            "code.css",
+            "documentation-full.css",
+            "code-blocks.js",
+            "alphalooplogo-light.svg",
+            "alphalooplogo-dark.svg",
             "publications.json",
         ] {
             assert!(output.path().join("assets").join(asset).is_file());
         }
+        // Keep the same framing across every cut and theme.
+        let frame_boxes = DOUBLE_TRIANGLE_CUTS
+            .into_iter()
+            .flat_map(|cut| ["light", "dark"].map(|theme| (cut, theme)))
+            .map(|(cut, theme)| {
+                let frame = output.path().join(format!(
+                    "assets/about-double-triangle-cut-{cut}-{theme}.svg"
+                ));
+                let svg = fs::read_to_string(&frame).unwrap();
+                svg.split_once("viewBox=\"")
+                    .and_then(|(_, rest)| rest.split_once('"'))
+                    .map(|(view_box, _)| view_box.to_owned())
+                    .unwrap_or_else(|| panic!("missing viewBox in {}", frame.display()))
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            frame_boxes.len(),
+            1,
+            "Cut Explorer frames differ: {frame_boxes:?}"
+        );
         let mut svg_assets = portal_graph_assets(&builder.portal.graphs)
             .map(|graph| output.path().join("assets/graphs").join(graph))
             .collect::<Vec<_>>();
+        svg_assets.extend(about_assets().map(|asset| output.path().join("assets").join(asset)));
         svg_assets.extend(
             [
-                "about-double-triangle-light.svg",
-                "about-double-triangle-dark.svg",
-                "about-local-unitarity-equation-light.svg",
-                "about-local-unitarity-equation-dark.svg",
                 "local-unitarity-light.svg",
                 "local-unitarity-dark.svg",
                 "gammalooplogo-light.svg",
@@ -12452,8 +14169,19 @@ mod tests {
             }
         }
         let people = fs::read_to_string(output.path().join("people/index.html")).unwrap();
+        let (active_section, past_section) = people
+            .split_once("class=\"past-collaborators\"")
+            .expect("past collaborators section should render when past people exist");
+        assert!(people.contains("id=\"past-collaborators\""));
+        assert!(!past_section.contains("itp.unibe.ch"));
         for person in &builder.portal.people {
             assert!(people.contains(&format!("id=\"{}\"", person.id)));
+            if person.past {
+                assert!(past_section.contains(&format!("id=\"{}\"", person.id)));
+                assert!(!active_section.contains(&format!("id=\"{}\"", person.id)));
+            } else {
+                assert!(active_section.contains(&format!("id=\"{}\"", person.id)));
+            }
             if let Some(portrait) = &person.portrait {
                 assert!(output.path().join("assets/people").join(portrait).is_file());
             }
@@ -12466,7 +14194,7 @@ mod tests {
     }
 
     #[test]
-    fn portal_task_chooser_routes_each_goal_to_the_registered_quickstart() {
+    fn portal_topics_and_examples_follow_registered_pages_in_each_channel() {
         let builder = SiteBuilder::discover().unwrap();
         for (channel, tag, channel_route) in [
             (BuildChannel::Latest, None, "latest"),
@@ -12475,26 +14203,105 @@ mod tests {
             let output = tempfile::tempdir().unwrap();
             write_test_portal(&builder, output.path(), channel, tag);
             let html = fs::read_to_string(output.path().join("index.html")).unwrap();
-
-            for task in &builder.portal.task {
-                let product_id = &task.product;
+            assert!(html.contains("Software for perturbative quantum field theory"));
+            assert_eq!(
+                html.matches("class=\"portal-topic-card plate-card\"")
+                    .count(),
+                builder.portal.topic.len()
+            );
+            // Unbounded interactive Linnet Chalk-Slice hero pile + compact LU equation on landing.
+            assert_eq!(html.matches("class=\"hero-slice-stage\"").count(), 1);
+            assert_eq!(html.matches("data-hero-slice-mode").count(), 1);
+            assert_eq!(html.matches("data-hero-slice-scatter").count(), 1);
+            assert_eq!(html.matches("data-hero-slice-heal").count(), 1);
+            assert!(html.contains("src=\"assets/about-local-unitarity-equation-light.svg\""));
+            assert!(!html.contains("data-lu-workbench"));
+            let about = fs::read_to_string(output.path().join("about/index.html")).unwrap();
+            assert_eq!(about.matches("data-lu-workbench").count(), 1);
+            let (_, workbench) = about.split_once("data-lu-workbench").unwrap();
+            let (workbench, _) = workbench.split_once("</figure>").unwrap();
+            assert_eq!(
+                workbench.matches("data-lu-cut=").count(),
+                DOUBLE_TRIANGLE_CUTS.len()
+            );
+            for theme in ["light", "dark"] {
+                for asset in ["double-triangle-cut-1", "local-unitarity-equation"] {
+                    assert!(
+                        workbench.contains(&format!("src=\"../assets/about-{asset}-{theme}.svg\""))
+                    );
+                }
+            }
+            // Every library has a package mark, and the tensor plate is interactive.
+            for product in &builder.registry.product {
+                assert!(html.contains(&format!("data-pkg=\"{}\"", product.title)));
+            }
+            assert!(html.contains("data-tensor-stage"));
+            for example in &builder.portal.example {
+                let (runtime, label) = match example.runtime {
+                    NotebookRuntime::Browser => ("browser", "Browser example"),
+                    NotebookRuntime::Native => ("native", "Run locally"),
+                };
+                assert!(html.contains(&format!("data-runtime=\"{runtime}\"")));
+                assert!(html.contains(label));
+            }
+            for destination in builder
+                .portal
+                .topic
+                .iter()
+                .flat_map(|topic| [&topic.guide, &topic.examples])
+                .chain(builder.portal.example.iter().map(|example| &example.target))
+            {
                 let product = builder
                     .registry
                     .product
                     .iter()
-                    .find(|product| product.id == task.product)
+                    .find(|product| product.id == destination.product)
                     .unwrap();
-                let quickstart = product
+                let page = product
                     .pages
                     .iter()
-                    .find(|page| page.id == "quickstart")
+                    .find(|page| page.id == destination.page)
                     .unwrap();
                 assert!(html.contains(&format!(
-                    "href=\"products/{product_id}/{channel_route}/{}\"",
-                    quickstart.route
+                    "href=\"products/{}/{channel_route}/{}\"",
+                    product.id, page.route
                 )));
+                if let Some(label) = &destination.label {
+                    assert!(html.contains(label));
+                }
+            }
+            assert!(!html.contains("Read the guide"));
+            assert!(!html.contains("class=\"portal-kicker\""));
+            let libraries = fs::read_to_string(output.path().join("libraries/index.html")).unwrap();
+            for product in &builder.registry.product {
+                for route in ["quickstart/", "reference/rust/", "reference/python/"] {
+                    assert!(libraries.contains(&format!(
+                        "href=\"../products/{}/{channel_route}/{route}\"",
+                        product.id
+                    )));
+                }
             }
         }
+    }
+
+    #[test]
+    fn portal_topics_reject_unknown_destinations_and_duplicate_ids() {
+        let mut builder = SiteBuilder::discover().unwrap();
+        builder.portal.topic[0].guide.page = "missing-page".to_owned();
+        assert!(format!("{:#}", builder.check().unwrap_err()).contains("is not a registered page"));
+
+        let mut builder = SiteBuilder::discover().unwrap();
+        builder.portal.topic[0]
+            .products
+            .push("missing-library".to_owned());
+        assert!(
+            format!("{:#}", builder.check().unwrap_err())
+                .contains("must cover every registered library")
+        );
+
+        let mut builder = SiteBuilder::discover().unwrap();
+        builder.portal.topic[1].id = builder.portal.topic[0].id.clone();
+        assert!(format!("{:#}", builder.check().unwrap_err()).contains("duplicate portal topic"));
     }
 
     #[test]
@@ -12504,7 +14311,7 @@ mod tests {
         for product in &builder.registry.product {
             let site = output.path().join(&product.id);
             fs::create_dir_all(&site).unwrap();
-            builder.write_site_assets(&site).unwrap();
+            builder.write_site_assets(&site, true).unwrap();
             let catalogs = generated_component_catalogs(&builder, product);
             builder
                 .write_component_catalogs(product, &site, catalogs.path())
@@ -12525,6 +14332,19 @@ mod tests {
             let hub = fs::read_to_string(site.join("reference/index.html")).unwrap();
             assert!(hub.contains("Rust API"), "{}", product.id);
             assert!(hub.contains("Python API"), "{}", product.id);
+            assert!(
+                hub.contains(&format!(
+                    "<p>{}: classes, functions, and constants, with type-checker stubs.</p>",
+                    counted(product.python_components.len(), "module"),
+                )),
+                "{}",
+                product.id
+            );
+            assert!(!hub.contains(">1 modules") && !hub.contains(">1 crates"));
+            assert!(!hub.contains("Version-specific reference data"));
+            if let Some(supplemental) = supplemental_reference(&product.id) {
+                assert!(hub.contains(&format!("<p>{}</p>", supplemental.summary)));
+            }
             if product
                 .pages
                 .iter()
@@ -12626,12 +14446,39 @@ mod tests {
                 .join("vakint/reference/topologies/index.html")
                 .is_file()
         );
-        assert!(product_hero(&builder.registry.product[0]).contains("product-logo-gammaloop"));
-        assert!(product_hero(&builder.registry.product[2]).contains("product-logo-spenso"));
         for product in &builder.registry.product {
             let hero = product_hero(product);
+            // The text heading names the product; a wordmark beside it would repeat it.
+            assert!(
+                hero.starts_with(&format!(
+                    "<header class=\"product-hero\"><h1>{}</h1><p>",
+                    escape_html(&product.title)
+                )),
+                "{}",
+                product.id
+            );
+            assert!(!hero.contains("logo"), "{}", product.id);
             assert!(hero.contains("href=\"quickstart/\""), "{}", product.id);
-            assert!(hero.contains("Get started"), "{}", product.id);
+            assert!(
+                hero.contains(
+                    "<a class=\"hero-action primary\" href=\"quickstart/\">Get started</a>"
+                ),
+                "{}",
+                product.id
+            );
+            assert_eq!(
+                hero.matches("<a class=\"hero-action").count(),
+                1,
+                "{}",
+                product.id
+            );
+            assert!(
+                hero.contains("<a class=\"hero-link\" href=\"reference/\">Reference</a>"),
+                "{}",
+                product.id
+            );
+            assert!(!hero.contains("Read the guides"), "{}", product.id);
+            assert!(!hero.contains("role=\"img\""), "{}", product.id);
         }
     }
 
@@ -12649,6 +14496,17 @@ mod tests {
         builder
             .write_component_catalogs(product, site.path(), catalogs.path())
             .unwrap();
+        // Generated landing pages are indexed only when they were rendered.
+        for route in [
+            "reference/",
+            "reference/python/",
+            "reference/cli/",
+            "reference/cli/settings/",
+        ] {
+            let directory = site.path().join(route);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join("index.html"), "<!doctype html>").unwrap();
+        }
         builder
             .write_search_index(product, site.path(), false)
             .unwrap();
@@ -12656,6 +14514,24 @@ mod tests {
             &fs::read(site.path().join("search-index.json")).unwrap(),
         )
         .unwrap();
+        for (title, route) in [
+            ("CLI commands and settings", "reference/cli/"),
+            ("Settings namespaces", "reference/cli/settings/"),
+            ("Reference", "reference/"),
+            ("Python API", "reference/python/"),
+        ] {
+            assert_eq!(
+                entries
+                    .iter()
+                    .filter(|entry| entry.href == route)
+                    .map(|entry| (entry.title.as_str(), entry.kind.as_str()))
+                    .collect::<Vec<_>>(),
+                [(title, "reference")],
+                "{route}"
+            );
+        }
+        // Rustdoc is excluded from this build and its landing page is absent.
+        assert!(!entries.iter().any(|entry| entry.href == "reference/rust/"));
         let (reference, _) = builder.generated_references().unwrap();
         let command = visible_cli_commands(&reference).into_iter().next().unwrap();
         let setting = reference.settings.first().unwrap();
@@ -12705,7 +14581,7 @@ mod tests {
         let developer_root = output.path().join("developers");
         assert!(!stale.exists());
         let hub = fs::read_to_string(developer_root.join("index.html")).unwrap();
-        assert!(hub.contains("For developers"));
+        assert!(!hub.contains("class=\"product-eyebrow\""));
         assert!(hub.contains("href=\"assets/local-unitarity-light.svg\""));
         assert!(hub.contains("Implemented architecture"));
         assert!(hub.contains("Design proposals"));
@@ -12722,13 +14598,96 @@ mod tests {
             expected_notes
         );
         assert!(hub.contains("GammaLoop drawing style migration"));
+        assert!(!hub.contains("<article class=\"developer-card\"><div class=\"developer-card-meta\"><span class=\"developer-status developer-status-implemented\">Implemented</span><span class=\"developer-lifecycle\">current</span><span>System architecture</span></div><h3><a href=\"architecture/gammaloop-architecture/\">"));
+        assert!(hub.contains("<article class=\"developer-card\"><h3><a href=\"architecture/gammaloop-architecture/\">GammaLoop architecture</a></h3>"));
+        assert!(hub.contains("Partially current"));
+        assert!(!hub.contains("developer-audience"));
+        assert!(hub.contains(
+            "<p class=\"developer-hero-link\"><a href=\"../libraries/\">Browse product documentation</a></p></header>"
+        ));
 
         let current = fs::read_to_string(
             developer_root.join("architecture/gammaloop-architecture/index.html"),
         )
         .unwrap();
         assert!(current.contains("developer-status-implemented"));
+        let current_note = builder
+            .developers
+            .section
+            .iter()
+            .flat_map(|section| &section.note)
+            .find(|note| note.id == "gammaloop-architecture")
+            .unwrap();
+        let freshness = DeveloperFreshness::of(current_note, Utc::now().date_naive());
+        // A compact hero leads; review and evidence stay in a closed disclosure
+        // while any review warning remains visible in the hero.
+        assert_in_order(
+            &current,
+            &[
+                "<header class=\"developer-note-hero\"><h1 id=\"gammaloop-architecture\">GammaLoop architecture</h1>",
+                &developer_status_line(current_note, freshness),
+                &format!("<p>{}</p></header>", escape_html(&current_note.summary)),
+                &format!(
+                    "<details class=\"developer-record-details\" data-freshness=\"{}\"><summary>Review and evidence</summary>",
+                    freshness.slug()
+                ),
+                "<dt>Owner</dt><dd><a href=\"https://github.com/alphal00p/gammaloop/issues\">Ownership decision required</a>",
+                "<dt>Verified scopes</dt>",
+                "</details>",
+                "Typst rendering was disabled",
+            ],
+        );
+        assert_eq!(
+            current.contains("class=\"developer-freshness\""),
+            freshness.warning().is_some()
+        );
+        for removed in [
+            "developer-note-badges",
+            "developer-kind",
+            "<dt>Lifecycle</dt>",
+            "<dt>Freshness</dt>",
+            "Not an evidence record",
+            "<details class=\"developer-record-details\" open",
+        ] {
+            assert!(!current.contains(removed), "{removed}");
+        }
+
+        let proposal = fs::read_to_string(
+            developer_root.join("architecture/tensor-engine-consolidation-plan/index.html"),
+        )
+        .unwrap();
+        assert!(proposal.contains(
+            "<span class=\"developer-status developer-status-proposal\">Design proposal</span>"
+        ));
+        assert!(!proposal.contains("<dt>Record type</dt>"));
+        assert!(!proposal.contains("<dt>Evidence</dt>"));
+        let superseded = fs::read_to_string(
+            developer_root
+                .join("architecture/gammaloop-drawing-evaluated-fields-history/index.html"),
+        )
+        .unwrap();
+        assert!(superseded.contains(
+            "<span class=\"developer-status developer-status-archived-superseded\">Archived · superseded</span></p>"
+        ));
+        assert!(superseded.contains("<dt>Record type</dt><dd>Superseded drawing proposal</dd>"));
+        assert!(superseded.contains("<dt>Evidence</dt>"));
         assert!(current.contains("View the source note"));
+        assert_eq!(
+            current
+                .matches("/docs/architecture/architecture-current.typ\"")
+                .count(),
+            1
+        );
+        assert!(!current.contains("class=\"developer-source\""));
+        assert_in_order(
+            &current,
+            &[
+                "<footer class=\"page-footer\">",
+                "View the source note",
+                "Report a documentation issue",
+                "Developer architecture · documented revision",
+            ],
+        );
         assert!(current.contains("architecture-current.typ"));
         assert!(current.contains("Typst rendering was disabled"));
         assert!(current.contains("aria-label=\"Developer note pagination\""));
@@ -12742,7 +14701,7 @@ mod tests {
         let parsing =
             fs::read_to_string(developer_root.join("architecture/schoonschip-network/index.html"))
                 .unwrap();
-        assert!(parsing.contains("For developers"));
+        assert!(!parsing.contains("class=\"product-eyebrow\""));
         assert!(parsing.contains("schoonschip-net-parsing.typ"));
 
         let search = serde_json::from_slice::<Vec<SearchEntry>>(
@@ -12756,6 +14715,13 @@ mod tests {
         assert!(search.iter().any(|entry| {
             entry.href == "architecture/documentation-improvement-plan/"
                 && entry.kind == "developer proposal in progress"
+        }));
+        assert!(!search.iter().any(|entry| {
+            [&entry.title, &entry.summary, &entry.text]
+                .iter()
+                .any(|field| {
+                    field.contains("Review and evidence") || field.contains("On this page")
+                })
         }));
 
         let heading = HeadingLink {
@@ -12907,11 +14873,74 @@ mod tests {
             let rendered = fs::read_to_string(destination.join("index.html")).unwrap();
             assert!(rendered.contains(&format!("data-search-index=\"{expected_search}\"")));
             assert!(!rendered.contains("citations/"));
+            assert_eq!(rendered.matches("aria-label=\"αLoop home\"").count(), 1);
+            let header_start = rendered.find("<header class=\"portal-header").unwrap();
+            let header_end = rendered[header_start..].find("</header>").unwrap() + header_start;
+            assert!(!rendered[header_start..header_end].contains("data-product-select"));
+            assert!(rendered.contains("class=\"sidebar-project\""));
+            let expected_home = expected_search.replace("search-index.json", "libraries/");
+            assert!(rendered.contains(&format!(
+                "href=\"{expected_home}\" aria-current=\"location\""
+            )));
             assert!(rendered.contains(&format!(
                 "https://github.com/alphal00p/gammaloop/blob/0123456789abcdef/{expected_source}"
             )));
             assert!(rendered.contains("issues/new?labels=documentation&amp;title="));
         }
+    }
+
+    #[test]
+    fn inline_graph_frames_use_inspection_controls_and_preserve_document_links() {
+        let builder = SiteBuilder::discover().unwrap();
+        let product = builder
+            .registry
+            .product
+            .iter()
+            .find(|p| p.id == "linnet")
+            .unwrap();
+        let page = SitePage::new("guides/linnest/", "Linnest", "Guide");
+        let site = tempfile::tempdir().unwrap();
+        let destination = site.path().join(&page.route);
+        fs::create_dir_all(&destination).unwrap();
+        let ordinary = r##"<svg xmlns="http://www.w3.org/2000/svg"><a href="#topic"><path d="M 1 2 L 3 4"/></a></svg>"##;
+        let drawing = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 50"><a href="#linnet-node-2?{&quot;name&quot;:&quot;v&quot;}"><path d="M 0 0 L 1 1"/></a></svg>"##;
+        fs::write(destination.join("index.html"), format!(
+            "<!doctype html><html><body><h1>Linnest</h1><h2 id=\"topic\">Topic</h2>{ordinary}{drawing}{drawing}</body></html>"
+        )).unwrap();
+        let metadata = SnapshotMetadata {
+            schema: SCHEMA_VERSION,
+            product: &product.id,
+            title: &product.title,
+            channel: BuildChannel::Latest,
+            snapshot_tag: None,
+            git_commit: "0123456789abcdef".to_owned(),
+            git_timestamp: 1,
+            route: "products/linnet/latest/".to_owned(),
+            components: Vec::new(),
+        };
+        builder
+            .decorate_html_page(
+                product,
+                &metadata,
+                site.path(),
+                &page,
+                (None, None),
+                (BuildScope::FullSite, &[]),
+            )
+            .unwrap();
+        let rendered = fs::read_to_string(destination.join("index.html")).unwrap();
+        assert!(rendered.contains(ordinary));
+        assert_eq!(
+            rendered.matches("data-linnet-interactive=\"true\"").count(),
+            2
+        );
+        assert_eq!(rendered.matches("viewBox=\"0 0 40 50\"").count(), 2);
+        assert_eq!(rendered.matches("<path d=\"M 0 0 L 1 1\"/>").count(), 2);
+        assert_eq!(
+            rendered.matches("role=\"button\" tabindex=\"0\"").count(),
+            2
+        );
+        assert!(!rendered.contains("href=\"#linnet-node-"));
     }
 
     #[test]
@@ -12967,6 +14996,16 @@ mod tests {
         assert!(!rendered.contains("<a class=\"toc-link\" data-level=\"3\" href=\"#run\">run</a>"));
         assert!(rendered.contains("<h3 id=\"run\">run</h3>"));
         assert!(!rendered.contains("aria-label=\"Documentation pagination\""));
+        assert_in_order(
+            &rendered,
+            &[
+                "<h1",
+                "<details class=\"docs-inline-toc\">",
+                "<h2 id=\"members\">",
+            ],
+        );
+        assert_eq!(inline_outline_depths(&rendered), [0]);
+        assert!(rendered.contains("View generated type stub at this revision"));
     }
 
     #[test]
@@ -13013,6 +15052,424 @@ mod tests {
 
         assert!(rendered.contains("<aside class=\"docs-toc\" aria-label=\"On this page\">"));
         assert!(rendered.contains("<details class=\"docs-inline-toc\">"));
+        assert_in_order(
+            &rendered,
+            &[
+                "<nav class=\"breadcrumbs\"",
+                "<article class=\"docs-article\">",
+                "<h1",
+                "<details class=\"docs-inline-toc\">",
+                "<h2 id=\"concepts\">",
+            ],
+        );
+        assert_eq!(inline_outline_depths(&rendered), [0]);
+    }
+
+    /// Returns the element depth of each inline outline below the
+    /// documentation article in `html`; 0 is a direct child of the article.
+    fn inline_outline_depths(html: &str) -> Vec<usize> {
+        const ARTICLE: &str = "<article class=\"docs-article\">";
+        let mut cursor = html.find(ARTICLE).expect("documentation article") + ARTICLE.len();
+        let mut depth = 0_usize;
+        let mut depths = Vec::new();
+        while let Some(offset) = html[cursor..].find('<') {
+            let start = cursor + offset;
+            let Some(tag) = HtmlTag::parse(html, start) else {
+                cursor = start + 1;
+                continue;
+            };
+            cursor = tag.end;
+            if tag.closing {
+                let Some(parent) = depth.checked_sub(1) else {
+                    break;
+                };
+                depth = parent;
+            } else if OPAQUE_HTML_ELEMENTS.contains(&tag.name) {
+                cursor = closing_html_tag_end(html, tag.end, tag.name).expect("closed element");
+            } else {
+                if html[start..].starts_with("<details class=\"docs-inline-toc\">") {
+                    depths.push(depth);
+                }
+                if !tag.self_closing && !VOID_HTML_ELEMENTS.contains(&tag.name) {
+                    depth += 1;
+                }
+            }
+        }
+        depths
+    }
+
+    #[test]
+    fn inline_outline_is_an_article_child_before_its_first_listed_heading() {
+        const OUTLINE: &str = "<details class=\"docs-inline-toc\"></details>";
+        let heading = |level, id: &str| HeadingLink {
+            level,
+            title: String::new(),
+            id: id.to_owned(),
+        };
+        // Decoys in a comment, an attribute value, and code must not match;
+        // void and self-closing elements must not deepen the nesting.
+        let body = concat!(
+            "<h1>Title</h1><!-- <h3 id=\"early\">comment</h3> -->",
+            "<p data-note=\"<h3 id='early'>\">Intro<br>line<img src=\"a.svg\" alt=\"a > b\"></p>",
+            "<pre><code><h3 id=\"early\">code</h3></code></pre><hr/>",
+            "<div class=\"intro\"><input type=\"text\"><wbr><br /></div>",
+            "<section class=\"card\"><div><h3 id=\"early\">Early</h3></div>",
+            "<h2 id=\"later\">Later</h2></section><h2 id=\"top\">Top</h2>",
+        );
+
+        let wrapped = insert_inline_outline(body.to_owned(), &heading(3, "early"), OUTLINE);
+        assert!(
+            wrapped.contains(&format!("<br /></div>{OUTLINE}<section class=\"card\">")),
+            "{wrapped}"
+        );
+        assert_eq!(wrapped.matches(OUTLINE).count(), 1);
+
+        let direct = insert_inline_outline(body.to_owned(), &heading(2, "top"), OUTLINE);
+        assert!(direct.contains(&format!("</section>{OUTLINE}<h2 id=\"top\">")));
+
+        // Only the listed heading counts, not another heading of its level.
+        let missing = insert_inline_outline(body.to_owned(), &heading(2, "early"), OUTLINE);
+        assert!(missing.starts_with(OUTLINE));
+    }
+
+    #[test]
+    fn generated_reference_outlines_are_article_children() {
+        let builder = SiteBuilder::discover().unwrap();
+        let product = builder
+            .registry
+            .product
+            .iter()
+            .find(|product| product.id == "gammaloop")
+            .unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let site = output.path();
+        let catalogs = generated_component_catalogs(&builder, product);
+        builder
+            .write_component_catalogs(product, site, catalogs.path())
+            .unwrap();
+        let mut generated_pages = builder.write_generated_reference(product, site).unwrap();
+        let metadata = builder
+            .metadata(product, BuildChannel::Latest, None, Path::new("latest"))
+            .unwrap();
+        generated_pages.extend(
+            builder
+                .write_python_reference(product, &metadata, site)
+                .unwrap(),
+        );
+        builder.write_reference_hub(product, site).unwrap();
+        builder
+            .decorate_site_pages_with_generated(
+                product,
+                &metadata,
+                site,
+                BuildScope::FullSite,
+                &generated_pages,
+                false,
+            )
+            .unwrap();
+
+        let mut outlined = 0;
+        for entry in WalkDir::new(site) {
+            let entry = entry.unwrap();
+            if entry.file_name() != "index.html" {
+                continue;
+            }
+            let html = fs::read_to_string(entry.path()).unwrap();
+            if !html.contains("<article class=\"docs-article\">") {
+                continue;
+            }
+            let depths = inline_outline_depths(&html);
+            assert!(
+                depths.iter().all(|depth| *depth == 0),
+                "{}: {depths:?}",
+                entry.path().display()
+            );
+            outlined += depths.len();
+        }
+        assert!(outlined > 50, "{outlined}");
+
+        let page = |route: &str| fs::read_to_string(site.join(route).join("index.html")).unwrap();
+        // Filtering the command list must never hide the outline.
+        assert_in_order(
+            &page("reference/cli/"),
+            &[
+                "<details class=\"docs-inline-toc\">",
+                "<div data-reference-filter-root>",
+                "<section class=\"cli-command-family\"",
+            ],
+        );
+        assert_in_order(
+            &page("reference/cli/settings/runtime/"),
+            &[
+                "</nav><details class=\"docs-inline-toc\">",
+                "</details><section class=\"settings-hierarchy\">",
+                "<h2 id=\"namespace-hierarchy\">",
+            ],
+        );
+        let python_route = format!(
+            "reference/python/{}/",
+            product.python_components.first().unwrap().id
+        );
+        let python_pages = WalkDir::new(site.join(&python_route))
+            .into_iter()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_name() == "index.html")
+            .map(|entry| inline_outline_depths(&fs::read_to_string(entry.path()).unwrap()))
+            .filter(|depths| !depths.is_empty())
+            .collect::<Vec<_>>();
+        assert!(!python_pages.is_empty());
+        assert!(python_pages.iter().all(|depths| depths == &[0]));
+    }
+
+    /// Asserts that each marker occurs in `html`, in the given order.
+    fn assert_in_order(html: &str, markers: &[&str]) {
+        let mut cursor = 0;
+        for marker in markers {
+            let offset = html[cursor..]
+                .find(marker)
+                .unwrap_or_else(|| panic!("{marker:?} is missing after byte {cursor}"));
+            cursor += offset + marker.len();
+        }
+    }
+
+    #[test]
+    fn product_roots_omit_breadcrumbs_and_outline_after_the_introduction() {
+        let builder = SiteBuilder::discover().unwrap();
+        let product = builder
+            .registry
+            .product
+            .iter()
+            .find(|product| product.id == "gammaloop")
+            .unwrap();
+        let root = SitePage::new("", &product.title, "Overview");
+        let nested = SitePage::new("guides/conventions/", "Conventions", "Guides");
+        for (channel, snapshot_tag, route) in [
+            (BuildChannel::Latest, None, "products/gammaloop/latest/"),
+            (
+                BuildChannel::Snapshot,
+                Some("v1.2.3"),
+                "products/gammaloop/snapshots/v1.2.3/",
+            ),
+        ] {
+            let site = tempfile::tempdir().unwrap();
+            // Typst exports `==` sections as h3; the builder promotes them.
+            for page in [&root, &nested] {
+                let destination = site.path().join(&page.route);
+                fs::create_dir_all(&destination).unwrap();
+                fs::write(
+                    destination.join("index.html"),
+                    "<!doctype html><html><body><p>Introduction.</p><h3>Choose a task</h3><p>Tasks.</p><h3>A stateful run</h3><h4>Resume</h4></body></html>",
+                )
+                .unwrap();
+            }
+            let metadata = SnapshotMetadata {
+                schema: SCHEMA_VERSION,
+                product: &product.id,
+                title: &product.title,
+                channel,
+                snapshot_tag,
+                git_commit: "0123456789abcdef".to_owned(),
+                git_timestamp: 1,
+                route: route.to_owned(),
+                components: Vec::new(),
+            };
+            for page in [&root, &nested] {
+                builder
+                    .decorate_html_page(
+                        product,
+                        &metadata,
+                        site.path(),
+                        page,
+                        (None, None),
+                        (BuildScope::FullSite, &[]),
+                    )
+                    .unwrap();
+            }
+            let root_html = fs::read_to_string(site.path().join("index.html")).unwrap();
+            let nested_html =
+                fs::read_to_string(site.path().join(&nested.route).join("index.html")).unwrap();
+
+            assert!(!root_html.contains("class=\"breadcrumbs\""), "{route}");
+            assert!(
+                root_html.contains("<div class=\"docs-local-bar\">"),
+                "{route}"
+            );
+            assert!(
+                root_html.contains("aria-controls=\"docs-sidebar\""),
+                "{route}"
+            );
+            assert!(root_html.contains("class=\"skip-link\""), "{route}");
+            assert_in_order(
+                &root_html,
+                &[
+                    "<article class=\"docs-article\">",
+                    "<header class=\"product-hero\">",
+                    "<h1",
+                    "</header>",
+                    "<p>Introduction.</p>",
+                    "<details class=\"docs-inline-toc\">",
+                    "<h2 id=\"choose-a-task\">",
+                ],
+            );
+            assert_eq!(inline_outline_depths(&root_html), [0], "{route}");
+            assert_eq!(inline_outline_depths(&nested_html), [0], "{route}");
+            assert_in_order(
+                &nested_html,
+                &[
+                    "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\">",
+                    "Conventions</nav>",
+                    "<article class=\"docs-article\">",
+                    "<p>Introduction.</p>",
+                    "<details class=\"docs-inline-toc\">",
+                    "<h2 id=\"choose-a-task\">",
+                ],
+            );
+            assert_in_order(
+                &root_html,
+                &[
+                    "<footer class=\"page-footer\">",
+                    "<nav class=\"page-feedback\" aria-label=\"Documentation feedback\">",
+                    "View page source at this revision",
+                    "Report a documentation issue",
+                    "Complete PDF manual",
+                    "documented revision <code>0123456789ab</code>",
+                    "</footer>",
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn page_navigation_emits_only_existing_neighbours() {
+        let first = SitePage::new("quickstart/", "Quickstart", "Start");
+        let middle = SitePage::new("tutorial/", "Tutorial", "Start");
+        let last = SitePage::new("guides/", "Guides", "Guides");
+        for (previous, next, links) in [
+            (None, Some(&middle), 1),
+            (Some(&first), Some(&last), 2),
+            (Some(&middle), None, 1),
+        ] {
+            let navigation = render_page_navigation(previous, next, "../");
+            assert!(!navigation.contains("<span></span>"), "{navigation}");
+            assert_eq!(
+                navigation.matches("<a class=\"page-nav-link").count(),
+                links
+            );
+            assert_eq!(
+                navigation.contains("page-nav-link previous"),
+                previous.is_some()
+            );
+            assert_eq!(navigation.contains("page-nav-link next"), next.is_some());
+        }
+        assert!(render_page_navigation(None, None, "").is_empty());
+    }
+
+    #[test]
+    fn counted_nouns_agree_with_their_count() {
+        assert_eq!(counted(0, "module"), "0 modules");
+        assert_eq!(counted(1, "module"), "1 module");
+        assert_eq!(counted(2, "crate"), "2 crates");
+    }
+
+    #[test]
+    fn developer_status_line_names_each_state_once() {
+        let builder = SiteBuilder::discover().unwrap();
+        let note = |id: &str| {
+            builder
+                .developers
+                .section
+                .iter()
+                .flat_map(|section| &section.note)
+                .find(|note| note.id == id)
+                .unwrap()
+                .clone()
+        };
+
+        let current = note("gammaloop-architecture");
+        let stale = developer_status_line(&current, DeveloperFreshness::Stale);
+        assert_eq!(
+            stale,
+            "<p class=\"developer-status-line\" data-freshness=\"stale\"><span class=\"developer-status developer-status-implemented\">Implemented</span> · <strong class=\"developer-freshness\">Review overdue</strong></p>"
+        );
+        let proposal = developer_status_line(
+            &note("tensor-engine-consolidation-plan"),
+            DeveloperFreshness::Reviewed,
+        );
+        assert_eq!(
+            proposal,
+            "<p class=\"developer-status-line\" data-freshness=\"reviewed\"><span class=\"developer-status developer-status-proposal\">Design proposal</span></p>"
+        );
+        let superseded = developer_status_line(
+            &note("gammaloop-drawing-evaluated-fields-history"),
+            DeveloperFreshness::FrozenEvidence,
+        );
+        assert_eq!(
+            superseded,
+            "<p class=\"developer-status-line\" data-freshness=\"frozen-evidence\"><span class=\"developer-status developer-status-archived-superseded\">Archived · superseded</span></p>"
+        );
+        let in_progress = developer_status_line(
+            &note("on-shell-counterterms"),
+            DeveloperFreshness::DispositionDue,
+        );
+        assert!(in_progress.contains(
+            ">Implementation in progress</span> · <span class=\"developer-lifecycle\">Proposal</span> · <strong class=\"developer-freshness\">Disposition overdue</strong>"
+        ));
+
+        let reviewed = |note: &DeveloperNote, reviewed_at: Option<&str>, today: &str| {
+            let mut note = note.clone();
+            note.reviewed_at = reviewed_at.map(str::to_owned);
+            DeveloperFreshness::of(&note, NaiveDate::parse_from_str(today, "%Y-%m-%d").unwrap())
+        };
+        let proposal = note("tensor-engine-consolidation-plan");
+        let archived = note("gammaloop-drawing-evaluated-fields-history");
+        assert_eq!(
+            reviewed(&current, Some("2026-01-01"), "2026-02-15"),
+            DeveloperFreshness::Reviewed
+        );
+        assert_eq!(
+            reviewed(&current, Some("2026-01-01"), "2026-03-15"),
+            DeveloperFreshness::ReviewDue
+        );
+        assert_eq!(
+            reviewed(&current, Some("2026-01-01"), "2026-05-01"),
+            DeveloperFreshness::Stale
+        );
+        assert_eq!(
+            reviewed(&current, None, "2026-05-01"),
+            DeveloperFreshness::Unreviewed
+        );
+        assert_eq!(
+            reviewed(&proposal, Some("2026-01-01"), "2026-08-01"),
+            DeveloperFreshness::DispositionDue
+        );
+        assert_eq!(
+            reviewed(&archived, Some("2020-01-01"), "2026-08-01"),
+            DeveloperFreshness::FrozenEvidence
+        );
+    }
+
+    #[test]
+    fn developer_note_outline_follows_the_title_and_summary() {
+        let (article, headings) = outline_developer_note(
+            "<header class=\"developer-note-hero\"><h1>Note</h1><p class=\"developer-status-line\" data-freshness=\"reviewed\"><span class=\"developer-status developer-status-implemented\">Implemented</span></p><p>Summary.</p></header><details class=\"developer-record-details\" data-freshness=\"reviewed\"><summary>Review and evidence</summary><dl class=\"developer-record-meta\"></dl></details><h2>Scope</h2><h3>Detail</h3>",
+        )
+        .unwrap();
+
+        assert_eq!(headings.len(), 3);
+        assert_in_order(
+            &article,
+            &[
+                "<h1",
+                "developer-status-line",
+                "<p>Summary.</p></header><details class=\"developer-inline-toc\">",
+                "</details><details class=\"developer-record-details\" data-freshness=\"reviewed\"><summary>Review and evidence</summary>",
+                "<h2 id=\"scope\">",
+            ],
+        );
+        assert!(article.contains(
+            "<a class=\"toc-link\" data-level=\"2\" href=\"#scope\">Scope</a><a class=\"toc-link\" data-level=\"3\" href=\"#detail\">Detail</a>"
+        ));
+        assert!(!article.contains("<a data-level="));
     }
 
     #[test]
@@ -13114,5 +15571,56 @@ mod tests {
         assert!(note.contains("data-search-index=\"../../../search-index.json\""));
         assert!(note.contains("architecture-current.typ"));
         assert!(note.contains("issues/new?labels=documentation&amp;title="));
+    }
+
+    #[test]
+    fn product_breadcrumbs_link_existing_ancestors() {
+        let builder = SiteBuilder::discover().unwrap();
+        let feynkit = builder
+            .registry
+            .product
+            .iter()
+            .find(|p| p.id == "feynkit")
+            .unwrap();
+        let generated = vec![
+            SitePage::new("reference/", "Reference", "Reference"),
+            SitePage::new("reference/python/", "Python API", "Reference"),
+            SitePage::new(
+                "reference/python/feynkit-community/",
+                "symbolica.community.hepkit Python API",
+                "Reference",
+            ),
+        ];
+        let symbol = SitePage::new(
+            "reference/python/feynkit-community/FeynmanDiagram/",
+            "FeynmanDiagram",
+            "Python API",
+        );
+        let crumbs = render_product_breadcrumbs(
+            feynkit,
+            &symbol,
+            "../../../../",
+            "../../../../",
+            &generated,
+        );
+        assert_eq!(
+            crumbs,
+            "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"../../../../\">FeynKit</a> / <a href=\"../../../../reference/\">Reference</a> / <a href=\"../../../../reference/python/\">Python API</a> / <a href=\"../../../../reference/python/feynkit-community/\">symbolica.community.hepkit</a> / FeynmanDiagram</nav>"
+        );
+
+        let quickstart = SitePage::new("quickstart/python/", "Python quickstart", "Start here");
+        let linked =
+            render_product_breadcrumbs(feynkit, &quickstart, "../../", "../../", &generated);
+        assert_eq!(
+            linked,
+            "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"../../\">FeynKit</a> / <a href=\"../../quickstart/\">Generate your first FeynKit diagram</a> / Python quickstart</nav>"
+        );
+
+        let guide = SitePage::new("guides/models/", "Models", "Guides");
+        let fallback = render_product_breadcrumbs(feynkit, &guide, "../../", "../../", &generated);
+        assert_eq!(
+            fallback,
+            "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"../../\">FeynKit</a> / Guides / Models</nav>"
+        );
     }
 }

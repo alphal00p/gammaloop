@@ -1,10 +1,8 @@
 use super::utils::*;
 use super::*;
 use gammaloop_api::commands::integrate::RendererOption;
-use gammalooprs::{
-    graph::FeynmanGraph,
-    processes::{CutId, ProcessCollection},
-};
+use gammalooprs::graph::FeynmanGraph;
+use gammalooprs::processes::{CutId, ProcessCollection};
 use std::f64::consts::PI;
 
 #[test]
@@ -63,6 +61,7 @@ fn scalar_virtual_triangle_mirrors_match_signed_born_interference() -> Result<()
             // over the mirror: each graph is tested against its own target.
             let dot = format!(
                 r#"digraph virtual_triangle {{
+                final_state="scalar_0,scalar_0";
                 overall_factor="1/2";
                 edge [particle=scalar_0];
                 ext0 [style=invis is_cut=0];
@@ -98,6 +97,9 @@ graphs = "summed"
 orientations = "summed"
 lmb_multichanneling = false
 lmb_channels = "summed"
+# Basis zero retains the explicitly ordered cut/virtual momenta.
+# Automatic optimized-basis ordering depends on incidental edge identifiers.
+lmb_basis_ids = {{ virtual_triangle = [0] }}
 coordinate_system = "spherical"
 mapping = "linear"
 b = 1.0
@@ -123,7 +125,7 @@ target_relative_accuracy = 0.02
                         !above_threshold
                     ),
                     &format!(
-                        "import graphs --inline-dot \"\"\"{dot}\"\"\" --process-spec 'scalar_2 > scalar_0 scalar_0' -p interference -i virtual -o"
+                        "import graphs --inline-dot \"\"\"{dot}\"\"\" --process-spec 'scalar_2 > scalar_0 scalar_0 [{{{{2}}}}]' -p interference -i virtual -o"
                     ),
                     "generate existing -p interference -i virtual",
                 ],

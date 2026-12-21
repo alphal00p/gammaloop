@@ -31,9 +31,7 @@ use crate::{
     },
 };
 
-#[path = "overlap_numerators.rs"]
-mod numerators;
-use numerators::NumeratorJetCache;
+use crate::uv::overlap_numerators::NumeratorJetCache;
 
 const LAST_FORBIDDEN_POWER: i64 = -2;
 const MAX_GROUPS: usize = 32768;
@@ -74,7 +72,7 @@ impl PhysicalSoftMap {
             .map(|(_, edge, data)| {
                 Replacement::new(
                     GS.ose(edge).to_pattern(),
-                    GS.ose_full(edge, 0.into(), data.data.mass_atom(), None),
+                    GS.ose_full(edge, 0.into(), data.data.mass_atom(&graph.model), None),
                 )
             })
             .collect();
@@ -181,10 +179,10 @@ fn split_linear(
                 AtomView::Mul(product) => {
                     let (selected, spectators): (Vec<_>, Vec<_>) =
                         product.iter().partition(|part| contains(*part));
-                    let scalar = scalar * Atom::mul_many(spectators);
+                    let scalar = scalar * Atom::product(spectators);
                     if selected.iter().all(|part| literal(*part)) {
                         groups
-                            .entry(Atom::mul_many(selected))
+                            .entry(Atom::product(selected))
                             .or_default()
                             .push(scalar);
                     } else {
@@ -212,7 +210,7 @@ fn split_linear(
     visit(atom.as_view(), Atom::one(), contains, literal, &mut groups)?;
     Ok(groups
         .into_iter()
-        .map(|(key, terms)| (key, Atom::add_many(terms)))
+        .map(|(key, terms)| (key, Atom::sum(terms)))
         .collect())
 }
 
@@ -286,7 +284,10 @@ pub(super) fn check(input: &PhysicalOverlapInput) -> Result<()> {
             "Replayable physical-map input with separately retained numerator bodies");
         let terms = terms
             .fallible_map(|atom| map.apply(atom, &mut algebra))?
-            .map_numerators(|atom| map.apply(atom, &mut algebra))?;
+            .map_numerators(|tensor| {
+                Ok(tensor
+                    .with_produced_expression(map.apply(tensor.expression(), &mut algebra)?)?)
+            })?;
         let branches = DirectResidueBranches::production(OrientationID::from(0), terms)?;
         let jets = branches
             .series_preserving_numerators_exact(
@@ -346,8 +347,8 @@ pub(super) fn check(input: &PhysicalOverlapInput) -> Result<()> {
     let mut zero_rows = BTreeMap::<i64, usize>::new();
     let mut control_rows = BTreeMap::<i64, Vec<(Atom, Atom)>>::new();
     for ((power, numerator), contributions) in rows {
-        let sum = Atom::add_many(contributions.iter().map(|(_, coefficient)| coefficient));
-        let omitted = Atom::add_many(
+        let sum = Atom::sum(contributions.iter().map(|(_, coefficient)| coefficient));
+        let omitted = Atom::sum(
             contributions
                 .iter()
                 .filter(|(node, _)| *node != input.negative_control_node)

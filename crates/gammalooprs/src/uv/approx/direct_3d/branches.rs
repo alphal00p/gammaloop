@@ -1,39 +1,34 @@
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
-    ops::Neg,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Neg;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use color_eyre::Result;
 use eyre::{ensure, eyre};
+use idenso::tensor::SymbolicTensor;
 use linnet::half_edge::involution::EdgeIndex;
 use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView, Indeterminate, Symbol, SymbolAttribute, SymbolBuilder},
-    domains::{atom::AtomField, rational::Rational},
-    id::Replacement,
-    poly::series::{Series, SeriesDepth},
-    symbol,
+use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
+use symbolica::atom::{
+    Atom, AtomCore, AtomView, Indeterminate, Symbol, SymbolAttribute, SymbolBuilder,
 };
+use symbolica::domains::atom::AtomField;
+use symbolica::domains::rational::Rational;
+use symbolica::id::Replacement;
+use symbolica::poly::series::{Series, SeriesDepth};
+use symbolica::symbol;
 
-use crate::{
-    cff::{
-        expression::{OrientationID, energy_map_replacements_gs},
-        surface::LinearEnergyExpr,
-    },
-    graph::Graph,
-    integrands::process::param_builder::FnMapEntry,
-    numerator::symbolica_ext::NumeratorAtomExt,
-    utils::{GS, external_energy_atom_from_index, ose_atom_from_index},
-    uv::{
-        Integrands,
-        approx::{OrientationProjection, local_3d::OrientationIntegrands},
-    },
-};
+use crate::cff::expression::{OrientationID, energy_map_replacements_gs};
+use crate::cff::surface::LinearEnergyExpr;
+use crate::debug_tags;
+use crate::graph::Graph;
+use crate::integrands::process::param_builder::{FnMapEntry, NumeratorDefinition};
+use crate::numerator::symbolica_ext::NumeratorAtomExt;
+use crate::utils::{GS, external_energy_atom_from_index, ose_atom_from_index};
+use crate::uv::Integrands;
+use crate::uv::approx::OrientationProjection;
+use crate::uv::approx::local_3d::OrientationIntegrands;
 
 use super::coefficients::{ScalarCoefficients, is_factor_call, numerator_family_calls};
 
@@ -279,9 +274,13 @@ impl DirectResidueBranches {
         &self,
         orientation: OrientationProjection<'_>,
         graph: &Graph,
-        numerator: &Atom,
+        numerator: &SymbolicTensor<IndexedStructure>,
         scope: usize,
-    ) -> Result<(Atom, Vec<Atom>, Vec<(DirectResidueKey, Vec<Atom>)>)> {
+    ) -> Result<(
+        SymbolicTensor<IndexedStructure>,
+        Vec<Atom>,
+        Vec<(DirectResidueKey, Vec<Atom>)>,
+    )> {
         let maps = self
             .iter_keys()
             .map(|(key, _)| key.edge_energy_map(orientation))
@@ -295,7 +294,7 @@ impl DirectResidueBranches {
 
         let coefficient = symbol!("gammalooprs::uv::numerator_coefficient"; Scalar);
         let mut captured = false;
-        for atom in std::iter::once(numerator).chain(
+        for atom in std::iter::once(numerator.expression()).chain(
             self.iter_keys()
                 .flat_map(|(_, integrands)| integrands.iter().map(|(_, atom)| atom)),
         ) {
@@ -368,9 +367,33 @@ impl DirectResidueBranches {
                 arguments.push(value);
             }
         }
-        let numerator = numerator.replace_multiple(energy_map_replacements_gs(energies, graph));
+        let mapped = numerator
+            .expression()
+            .replace_multiple(energy_map_replacements_gs(energies, graph));
+        // Forest-history markers remain visible to enclosing Approx/prefix
+        // operations. Hiding them in the shared body would create a second,
+        // incomplete CT history on the outer scalar weight. Pass each complete
+        // marker as an actual argument, just like the affine map coefficients.
+        let mut markers = BTreeMap::<Atom, Atom>::new();
+        let mapped = mapped.replace_map(|view, _, output| {
+            if let AtomView::Fun(function) = view
+                && function.get_symbol() == GS.ct_marker
+            {
+                let marker = view.to_owned();
+                let parameter = markers.entry(marker.clone()).or_insert_with(|| {
+                    let parameter =
+                        coefficient.call_args([Atom::num(scope), Atom::num(parameters.len())]);
+                    parameters.push(parameter.clone());
+                    for (_, arguments) in &mut rows {
+                        arguments.push(marker.clone());
+                    }
+                    parameter
+                });
+                **output = parameter.clone();
+            }
+        });
         let mut used = vec![false; parameters.len()];
-        let _ = numerator.replace_map(|view, _, _| {
+        let _ = mapped.replace_map(|view, _, _| {
             if let AtomView::Fun(function) = view
                 && function.get_symbol() == coefficient
                 && function.get_nargs() == 2
@@ -393,7 +416,19 @@ impl DirectResidueBranches {
                 .filter_map(|(argument, used)| used.then_some(argument))
                 .collect();
         }
-        Ok((numerator, parameters, rows))
+        debug_tags!(#uv, #local, #trace;
+            stage = "direct_3d_prepared_numerator",
+            scope,
+            source_interface = ?numerator.structure(),
+            file.source = %numerator.expression().to_plain_string(),
+            file.mapped = %mapped.to_plain_string(),
+            "Prepared a shared numerator before checking its retained tensor interface"
+        );
+        Ok((
+            numerator.with_produced_expression(mapped)?,
+            parameters,
+            rows,
+        ))
     }
 
     /// Build the multiplicative identity on this branch family's exact cut
@@ -442,11 +477,8 @@ impl DirectResidueBranches {
     }
 
     pub(crate) fn zip_mul_unmapped(&self, other: &Integrands) -> Result<Self> {
-        Self::from_keyed(
-            self.iter_keys()
-                .map(|(key, integrands)| Ok((key.clone(), integrands.zip_mul(other)?)))
-                .collect::<Result<Vec<_>>>()?,
-        )
+        let products = Integrands::zip_mul_rows(self.0.iter().map(|(_, row)| row), other)?;
+        Self::from_keyed(self.0.iter().map(|(key, _)| key.clone()).zip(products))
     }
 
     pub(crate) fn map(&self, mut map: impl FnMut(&Atom) -> Atom) -> Self {
@@ -479,7 +511,15 @@ impl DirectResidueBranches {
             self.iter_keys()
                 .flat_map(|(_, integrands)| integrands.scalar_definitions().iter().cloned()),
         )?;
-        let mut resolved = self.map_expressions(&mut resolve)?;
+        // A scalar template may be instantiated with unknown actual arguments;
+        // validate that user binding before publishing the retained tensor.
+        let mut resolved = self
+            .map_numerators(|entry| {
+                Ok(entry
+                    .rhs
+                    .with_checked_expression(resolve(entry.rhs.expression())?)?)
+            })?
+            .fallible_map(|_, atom| resolve(atom))?;
         for (_, integrands) in &mut resolved.0 {
             integrands.scalars.clear();
         }
@@ -501,9 +541,9 @@ impl DirectResidueBranches {
     /// Transform each shared definition once, preserving its formal binding.
     pub(crate) fn map_numerators(
         &self,
-        mut map: impl FnMut(&FnMapEntry) -> Result<Atom>,
+        mut map: impl FnMut(&NumeratorDefinition) -> Result<SymbolicTensor<IndexedStructure>>,
     ) -> Result<Self> {
-        let mut definitions: BTreeMap<Atom, Arc<FnMapEntry>> = BTreeMap::new();
+        let mut definitions: BTreeMap<Atom, Arc<NumeratorDefinition>> = BTreeMap::new();
         let mut transformed = BTreeMap::new();
         for (_, integrands) in self.iter_keys() {
             for entry in integrands.numerators() {
@@ -518,7 +558,7 @@ impl DirectResidueBranches {
                 let rhs = map(entry)?;
                 transformed.insert(
                     entry.lhs.clone(),
-                    if rhs == entry.rhs {
+                    if rhs == entry.rhs && rhs.same_reduction_state(&entry.rhs) {
                         Arc::clone(entry)
                     } else {
                         Arc::new(FnMapEntry {
@@ -547,13 +587,20 @@ impl DirectResidueBranches {
         )
     }
 
-    /// Apply a substitution to both scalar roots and their shared tensor bodies.
+    /// Apply an internal free-index-preserving substitution to both scalar roots
+    /// and their shared tensor bodies. Callers retain existing index identities:
+    /// scalar weights, energy substitutions and momentum splits do not allocate
+    /// new dummies. Tensor materializers must publish their occurrence history.
     pub(crate) fn map_expressions(
         &self,
         mut map: impl FnMut(&Atom) -> Result<Atom>,
     ) -> Result<Self> {
-        self.map_numerators(|entry| map(&entry.rhs))?
-            .fallible_map(|_, atom| map(atom))
+        self.map_numerators(|entry| {
+            Ok(entry
+                .rhs
+                .with_produced_expression(map(entry.rhs.expression())?)?)
+        })?
+        .fallible_map(|_, atom| map(atom))
     }
 
     /// Homogeneous factors of an earlier operation were transformed with
@@ -563,7 +610,7 @@ impl DirectResidueBranches {
     /// expansion extracts again. The others stay shared.
     pub(crate) fn inline_factors(
         &self,
-        select: impl Fn(&FnMapEntry) -> bool,
+        select: impl Fn(&NumeratorDefinition) -> bool,
     ) -> Result<Cow<'_, Self>> {
         let inlined = self
             .factor_definitions()
@@ -585,17 +632,14 @@ impl DirectResidueBranches {
                         .iter()
                         .filter(|entry| !inlined.contains_key(&entry.lhs))
                         .map(|entry| {
-                            let rhs = entry.rhs.replace_multiple(&factor_inline);
-                            if rhs == entry.rhs {
+                            let rhs = entry.rhs.expression().replace_multiple(&factor_inline);
+                            Ok(if &rhs == entry.rhs.expression() {
                                 Arc::clone(entry)
                             } else {
-                                Arc::new(FnMapEntry {
-                                    rhs,
-                                    ..entry.as_ref().clone()
-                                })
-                            }
+                                Arc::new(entry.with_rhs(entry.rhs.with_checked_expression(rhs)?))
+                            })
                         })
-                        .collect::<Vec<_>>();
+                        .collect::<Result<Vec<_>>>()?;
                     Ok((
                         key.clone(),
                         roots
@@ -610,7 +654,7 @@ impl DirectResidueBranches {
 
     /// One definition per distinct numerator family, keyed by its binding;
     /// a family repeated across residue rows keeps its last definition.
-    pub(super) fn numerator_definitions(&self) -> BTreeMap<&Atom, &FnMapEntry> {
+    pub(super) fn numerator_definitions(&self) -> BTreeMap<&Atom, &NumeratorDefinition> {
         self.iter_keys()
             .flat_map(|(_, roots)| roots.numerators().iter())
             .map(|entry| (&entry.lhs, entry.as_ref()))
@@ -618,7 +662,7 @@ impl DirectResidueBranches {
     }
 
     /// [`Self::numerator_definitions`] of the homogeneous-factor families.
-    fn factor_definitions(&self) -> BTreeMap<&Atom, &FnMapEntry> {
+    fn factor_definitions(&self) -> BTreeMap<&Atom, &NumeratorDefinition> {
         let mut definitions = self.numerator_definitions();
         definitions.retain(|lhs, _| is_factor_call(lhs.as_view()));
         definitions
@@ -628,14 +672,48 @@ impl DirectResidueBranches {
         &self,
         orientation: OrientationProjection<'_>,
         graph: &Graph,
-        factor: &Atom,
+        factor: &SymbolicTensor<IndexedStructure>,
         scope: (usize, Atom),
     ) -> Result<Self> {
-        if matches!(factor.as_view(), AtomView::Num(_)) || factor.is_zero() {
-            return Ok(self.map(|atom| atom * factor));
+        if factor.is_scalar() && matches!(factor.expression().as_view(), AtomView::Num(_)) {
+            return Ok(self.map(|atom| atom * factor.expression()));
         }
-        let (rhs, parameters, rows) =
+        let (mut rhs, parameters, rows) =
             self.prepare_numerator(orientation, graph, factor, scope.0)?;
+        let mut existing_defs: BTreeMap<Atom, Arc<NumeratorDefinition>> = BTreeMap::new();
+        for (_, integrands) in self.iter_keys() {
+            for existing in integrands.numerators() {
+                existing_defs
+                    .entry(existing.lhs.clone())
+                    .or_insert_with(|| Arc::clone(existing));
+            }
+        }
+        let mut updated_existing: BTreeMap<Atom, Arc<NumeratorDefinition>> = BTreeMap::new();
+        if !existing_defs.is_empty() {
+            let existing_list = existing_defs.values().cloned().collect::<Vec<_>>();
+            let existing_refs = existing_list.iter().map(|def| &def.rhs).collect::<Vec<_>>();
+            let (resolved_left, mut resolved_right) =
+                SymbolicTensor::resolve_private_collisions_between(&existing_refs, &[&rhs])?;
+            for (def, resolved) in existing_list.iter().zip(resolved_left) {
+                if let Cow::Owned(new_rhs) = resolved {
+                    updated_existing.insert(
+                        def.lhs.clone(),
+                        Arc::new(FnMapEntry {
+                            rhs: new_rhs,
+                            ..def.as_ref().clone()
+                        }),
+                    );
+                }
+            }
+            let new_rhs = match resolved_right.pop() {
+                Some(Cow::Owned(updated_rhs)) => Some(updated_rhs),
+                _ => None,
+            };
+            drop(resolved_right);
+            if let Some(updated_rhs) = new_rhs {
+                rhs = updated_rhs;
+            }
+        }
         let lhs = symbol!("gammalooprs::uv::numerator_family")
             .call_args(std::iter::once(scope.1.clone()).chain(parameters.iter().cloned()));
         let entry = Arc::new(FnMapEntry {
@@ -672,7 +750,12 @@ impl DirectResidueBranches {
                             integrands
                                 .numerators()
                                 .iter()
-                                .cloned()
+                                .map(|def| {
+                                    updated_existing
+                                        .get(&def.lhs)
+                                        .cloned()
+                                        .unwrap_or_else(|| Arc::clone(def))
+                                })
                                 .chain([Arc::clone(&entry)]),
                         )?,
                     ))
@@ -831,11 +914,13 @@ impl DirectResidueBranches {
         )?;
         let family = Integrands::family_symbol();
         let incoming_factors = self.factor_definitions().len();
-        let mut scalar_sources = BTreeMap::<Atom, Arc<FnMapEntry>>::new();
+        let mut scalar_sources = BTreeMap::<Atom, Arc<NumeratorDefinition>>::new();
         let mut scalar_families = BTreeSet::new();
-        let sources = self
-            .inline_factors(|_| true)?
-            .map_numerators(|entry| resolve(&entry.rhs))?;
+        let sources = self.inline_factors(|_| true)?.map_numerators(|entry| {
+            Ok(entry
+                .rhs
+                .with_checked_expression(resolve(entry.rhs.expression())?)?)
+        })?;
         let sources = Self::from_keyed(
             sources
                 .iter_keys()
@@ -856,6 +941,20 @@ impl DirectResidueBranches {
                                         Ok(rhs) => rhs,
                                         Err(err) => {
                                             error = Some(err);
+                                            return;
+                                        }
+                                    };
+                                    // Formal arithmetic validation cannot certify
+                                    // arbitrary user-supplied actual arguments.
+                                    let rhs = match SymbolicTensor::from_indexed_parts(
+                                        rhs,
+                                        IndexedStructure::identity(
+                                            OrderedStructure::scalar_structure(),
+                                        ),
+                                    ) {
+                                        Ok(rhs) => rhs,
+                                        Err(err) => {
+                                            error = Some(err.into());
                                             return;
                                         }
                                     };
@@ -969,7 +1068,7 @@ impl DirectResidueBranches {
                 |atom: AtomView<'_>| parameters.iter().any(|parameter| atom.contains(parameter));
             let mut invalid = None;
             let mut inert_heads = std::collections::BTreeSet::new();
-            entry.rhs.visitor(&mut |atom| {
+            entry.rhs.expression().visitor(&mut |atom| {
                 if invalid.is_some()
                     || parameters
                         .iter()
@@ -1025,14 +1124,17 @@ impl DirectResidueBranches {
             }
             // Normalize only multilinear argument slots, never distribute the
             // surrounding numerator product or expand projector permutations.
-            let normalized = entry.rhs.replace_map_bottom_up(|atom, _, out| {
-                if let AtomView::Fun(call) = atom
-                    && atom.contains_symbol(variable)
-                    && let Some(linear) = linear_heads.get(&call.get_symbol())
-                {
-                    **out = linear.call_args(call.iter());
-                }
-            });
+            let normalized = entry
+                .rhs
+                .expression()
+                .replace_map_bottom_up(|atom, _, out| {
+                    if let AtomView::Fun(call) = atom
+                        && atom.contains_symbol(variable)
+                        && let Some(linear) = linear_heads.get(&call.get_symbol())
+                    {
+                        **out = linear.call_args(call.iter());
+                    }
+                });
             let normalized = normalized.replace_map_bottom_up(|atom, _, out| {
                 if let AtomView::Fun(call) = atom
                     && let Some((original, _)) = linear_heads
@@ -1091,7 +1193,7 @@ impl DirectResidueBranches {
             }
             crate::debug_tags!(#generation, #profile, #uv, #numerator, #summary;
                 stage = "shared_taylor_body_probe_start", scope = %scope, index,
-                source_bytes = entry.rhs.as_view().get_byte_size(),
+                source_bytes = entry.rhs.expression().as_view().get_byte_size(),
                 normalized_bytes = normalized.as_view().get_byte_size(),
                 independent_bytes = independent.as_view().get_byte_size(),
                 dependent_bytes,
@@ -1116,15 +1218,13 @@ impl DirectResidueBranches {
                 probe.absolute_order() - probe.relative_order()
             };
             probes.push(
-                FnMapEntry {
-                    rhs: if normalized.is_zero() {
+                entry
+                    .with_rhs(if normalized.is_zero() {
                         Atom::Zero
                     } else {
                         &entry.lhs * delta.pow(Atom::num(bound.clone()))
-                    },
-                    ..entry.as_ref().clone()
-                }
-                .replacement(),
+                    })
+                    .replacement(),
             );
             bodies.push((independent, dependent, bound, probe));
         }
@@ -1149,9 +1249,14 @@ impl DirectResidueBranches {
                                         .all(|(i, tag)| call.get(i) == tag.as_view())
                             });
                             let valid = entry.is_some_and(|entry| {
-                                (entry.tags.len()..call.get_nargs())
-                                    .all(|i| Rational::try_from(call.get(i)).is_ok())
-                                    && !view.contains_symbol(variable)
+                                (entry.tags.len()..call.get_nargs()).all(|i| {
+                                    let argument = call.get(i);
+                                    Rational::try_from(argument).is_ok()
+                                        || (matches!(argument, AtomView::Fun(marker)
+                                                if marker.get_symbol() == GS.ct_marker
+                                                    && marker.get_nargs() == 1)
+                                            && !argument.contains_symbol(family))
+                                }) && !view.contains_symbol(variable)
                             });
                             if !valid {
                                 invalid = Some(view.to_owned());
@@ -1172,7 +1277,7 @@ impl DirectResidueBranches {
                 });
                 ensure!(
                     invalid.is_none(),
-                    "invalid retained numerator occurrence (expected numeric arguments and polynomial use): {:?}",
+                    "invalid retained numerator occurrence (expected constant numeric or UV-marker arguments and polynomial use): {:?}",
                     invalid
                 );
                 let proxy = atom.replace_multiple(&probes);
@@ -1292,20 +1397,14 @@ impl DirectResidueBranches {
                 rhs += &lhs * delta.pow(Atom::num(&exponent - &bound));
                 retained.push(Arc::new(FnMapEntry {
                     lhs,
-                    rhs: coefficient,
+                    rhs: entry.rhs.with_produced_expression(coefficient)?,
                     args: entry.args.clone(),
                     tags: vec![tag],
                     inlining: entry.inlining,
                     is_alias: entry.is_alias,
                 }));
             }
-            replacements.push(
-                FnMapEntry {
-                    rhs,
-                    ..entry.as_ref().clone()
-                }
-                .replacement(),
-            );
+            replacements.push(entry.with_rhs(rhs).replacement());
             coefficients.insert(entry.lhs.clone(), retained);
         }
         crate::debug_tags!(#generation, #profile, #uv, #numerator, #summary;
@@ -1313,11 +1412,11 @@ impl DirectResidueBranches {
             source_families = definitions.len(),
             residue_rows = self.0.len(),
             coefficient_families = coefficients.values().map(Vec::len).sum::<usize>(),
-            source_body_bytes = definitions.iter().map(|entry| entry.rhs.as_view().get_byte_size()).sum::<usize>(),
-            coefficient_body_bytes = coefficients.values().flatten().map(|entry| entry.rhs.as_view().get_byte_size()).sum::<usize>(),
+            source_body_bytes = definitions.iter().map(|entry| entry.rhs.expression().as_view().get_byte_size()).sum::<usize>(),
+            coefficient_body_bytes = coefficients.values().flatten().map(|entry| entry.rhs.expression().as_view().get_byte_size()).sum::<usize>(),
             incoming_factors,
             factor_count = scalar_coefficients.factor_definitions().len(),
-            factor_body_bytes = scalar_coefficients.factor_definitions().iter().map(|entry| entry.rhs.as_view().get_byte_size()).sum::<usize>(),
+            factor_body_bytes = scalar_coefficients.factor_definitions().iter().map(|entry| entry.rhs.expression().as_view().get_byte_size()).sum::<usize>(),
             scalar_definition_bytes = scalar_coefficients.definitions().iter().map(|entry| entry.rhs.as_view().get_byte_size()).sum::<usize>(),
             "Retained shared Taylor coefficients before residue specialization"
         );
@@ -1423,22 +1522,123 @@ impl Neg for DirectResidueBranches {
 mod tests {
     use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
     use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
-    use symbolica::{domains::rational::Rational, function, id::Replacement};
+    use symbolica::domains::rational::Rational;
+    use symbolica::function;
+    use symbolica::id::Replacement;
     use typed_index_collections::TiVec;
 
-    use crate::{
-        cff::{
-            CutCFFIndex,
-            expression::{OrientationData, OrientationExpression},
-        },
-        dot,
-        graph::{Graph, parse::IntoGraph},
-        initialisation::test_initialise,
-        settings::global::OrientationPattern,
-        utils::GS,
-    };
+    use crate::cff::CutCFFIndex;
+    use crate::cff::expression::{OrientationData, OrientationExpression};
+    use crate::dot;
+    use crate::graph::Graph;
+    use crate::initialisation::test_initialise;
+    use crate::settings::global::OrientationPattern;
+    use crate::utils::GS;
 
     use super::*;
+    use crate::numerator::AppliedFeynmanRule;
+
+    #[test]
+    fn no_op_contraction_keeps_retained_completion_certificates() -> Result<()> {
+        test_initialise()?;
+        let body = Atom::var(symbol!("retained_tensor_proof_test::x"; Scalar));
+        let tag = DirectResidueBranches::numerator_scope().1;
+        let lhs = symbol!("gammalooprs::uv::numerator_family").call_args([tag.clone()]);
+        let definition = Arc::new(NumeratorDefinition::try_from(FnMapEntry {
+            lhs: lhs.clone(),
+            rhs: body,
+            args: vec![],
+            tags: vec![tag],
+            inlining: symbolica::evaluate::InliningPolicy::Always,
+            is_alias: false,
+        })?);
+        assert!(!definition.rhs.contraction_complete());
+        let roots = Integrands::from_iter([(CutCFFIndex::new_all_none(), lhs)])
+            .with_numerators([Arc::clone(&definition)])?;
+        let rows = DirectResidueBranches::from_keyed((0..2).map(|row| {
+            (
+                DirectResidueKey::production(OrientationID(row)),
+                roots.clone(),
+            )
+        }))?;
+        let contracted_rows =
+            rows.map_numerators(|entry| Ok(entry.rhs.contract(Default::default())?))?;
+        assert!(Arc::ptr_eq(
+            &contracted_rows.0[0].1.numerators()[0],
+            &contracted_rows.0[1].1.numerators()[0],
+        ));
+        for contracted in [
+            roots.map_numerators(|tensor| Ok(tensor.contract(Default::default())?))?,
+            contracted_rows.0[0].1.clone(),
+        ] {
+            let retained = &contracted.numerators()[0];
+            assert_eq!(retained.rhs, definition.rhs, "the scalar body is unchanged");
+            assert!(retained.rhs.contraction_complete());
+            assert!(!Arc::ptr_eq(retained, &definition));
+            let unchanged = contracted.map_numerators(|tensor| Ok(tensor.clone()))?;
+            assert!(Arc::ptr_eq(retained, &unchanged.numerators()[0]));
+        }
+        assert!(!definition.rhs.contraction_complete());
+        Ok(())
+    }
+
+    #[test]
+    fn retained_tensor_bodies_keep_interfaces_and_shared_identity() -> Result<()> {
+        test_initialise()?;
+        let variable = symbol!("retained_tensor_body_test::t");
+        let t = Atom::var(variable);
+        let port = spenso::mink!(4, symbol!("retained_tensor_body_test::mu"));
+        let vector = GS.emr_vec(EdgeIndex(0), &port);
+        let tensor = AppliedFeynmanRule::new((Atom::one() + &t) * &vector)?.expr;
+        assert_eq!(tensor.rank(), 1);
+        let tag = DirectResidueBranches::numerator_scope().1;
+        let lhs = symbol!("gammalooprs::uv::numerator_family").call_args([tag.clone()]);
+        let definition = Arc::new(NumeratorDefinition {
+            lhs: lhs.clone(),
+            rhs: tensor,
+            args: vec![],
+            tags: vec![tag],
+            inlining: symbolica::evaluate::InliningPolicy::Always,
+            is_alias: false,
+        });
+        let branches = DirectResidueBranches::from_keyed(
+            (0..2)
+                .map(|row| {
+                    Ok((
+                        DirectResidueKey::production(OrientationID(row)),
+                        Integrands::from_iter([(CutCFFIndex::new_all_none(), lhs.clone())])
+                            .with_numerators([Arc::clone(&definition)])?,
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?,
+        )?;
+        let unchanged = branches.map_expressions(|atom| Ok(atom.clone()))?;
+        for (_, roots) in unchanged.iter_keys() {
+            assert!(Arc::ptr_eq(&definition, &roots.numerators()[0]));
+        }
+
+        let zero = branches
+            .map_numerators(|entry| Ok(entry.rhs.with_checked_expression(Atom::Zero)?))?;
+        let first_zero = &zero.0[0].1.numerators()[0];
+        assert!(first_zero.rhs.is_zero());
+        assert_eq!(first_zero.rhs.structure(), definition.rhs.structure());
+        assert!(Arc::ptr_eq(first_zero, &zero.0[1].1.numerators()[0]));
+
+        let coefficients = branches.series_preserving_numerators(
+            variable,
+            Atom::Zero.as_view(),
+            1,
+            DirectResidueBranches::numerator_scope().1,
+        )?;
+        for (_, roots) in coefficients.iter_keys() {
+            assert_eq!(roots.numerators().len(), 2);
+            for coefficient in roots.numerators() {
+                assert_eq!(coefficient.rhs.structure(), definition.rhs.structure());
+                assert_eq!(coefficient.rhs.expression(), &vector);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn scalar_resolution_shares_bindings_and_numerator_bodies_across_residue_rows() -> Result<()> {
@@ -1462,7 +1662,7 @@ mod tests {
         });
         let numerator_definition = Arc::new(FnMapEntry {
             lhs: function!(family, &numerator_tag, parameter),
-            rhs: nested(&Atom::var(parameter)),
+            rhs: AppliedFeynmanRule::new(nested(&Atom::var(parameter)))?.expr,
             args: vec![parameter.into()],
             tags: vec![numerator_tag.clone()],
             inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -1493,7 +1693,10 @@ mod tests {
                 roots.iter().next().unwrap().1,
                 &(function!(family, &numerator_tag, argument) * expected(argument) + expected(&x))
             );
-            assert_eq!(roots.numerators()[0].rhs, expected(&Atom::var(parameter)));
+            assert_eq!(
+                roots.numerators()[0].rhs.expression(),
+                &expected(&Atom::var(parameter))
+            );
             assert!(Arc::ptr_eq(
                 &resolved.0[0].1.numerators()[0],
                 &roots.numerators()[0]
@@ -1540,7 +1743,7 @@ mod tests {
             LibraryRep::from(idenso::representations::Bispinor {}).symbol(),
             4
         );
-        let linear = symbol!("shared_multilinear_test::linear"; Linear);
+        let linear = spenso::tensor_symbol!("shared_multilinear_test::linear"; Linear);
         for (head, closed) in [
             (GS.dot, false),
             (*CYCLIC, false),
@@ -1575,7 +1778,7 @@ mod tests {
                 let tag = DirectResidueBranches::numerator_scope().1;
                 let definition = Arc::new(FnMapEntry {
                     lhs: function!(family, &tag, s, z),
-                    rhs: body,
+                    rhs: AppliedFeynmanRule::new(body)?.expr,
                     args: vec![s.into(), z.into()],
                     tags: vec![tag.clone()],
                     inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -1617,9 +1820,9 @@ mod tests {
                     assert_eq!(expanded.0.len(), rows.len());
                     for ((_, integrands), [sign, node]) in expanded.iter_keys().zip(rows) {
                         for entry in integrands.numerators() {
-                            assert!(!entry.rhs.contains_symbol(Symbol::DERIVATIVE));
-                            assert!(entry.rhs.contains_symbol(head));
-                            entry.rhs.visitor(&mut |atom| {
+                            assert!(!entry.rhs.expression().contains_symbol(Symbol::DERIVATIVE));
+                            assert!(entry.rhs.expression().contains_symbol(head));
+                            entry.rhs.expression().visitor(&mut |atom| {
                                 if let AtomView::Fun(call) = atom {
                                     assert!(
                                         !call
@@ -1643,7 +1846,12 @@ mod tests {
                         let actual = integrands.resolved()?;
                         assert!(
                             (actual.iter().next().unwrap().1 - &expected)
-                                .expand()
+                                .cancel_scalar_poles(&[
+                                    apply(a, c),
+                                    apply(a, d),
+                                    apply(b, c),
+                                    apply(b, d)
+                                ])
                                 .is_zero(),
                             "multilinear owner {head}, center {center}, row [{sign}, {node}]"
                         );
@@ -1698,7 +1906,7 @@ mod tests {
             );
         let definition = Arc::new(FnMapEntry {
             lhs: function!(family, &tag, parameter),
-            rhs: body,
+            rhs: AppliedFeynmanRule::new(body)?.expr,
             args: vec![parameter.into()],
             tags: vec![tag.clone()],
             inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -1726,12 +1934,11 @@ mod tests {
                 .is_zero()
         );
         assert!(
-            expanded.0[0]
-                .1
-                .numerators()
-                .iter()
-                .all(|entry| entry.rhs.contains_symbol(occupied)
-                    && entry.rhs.contains_symbol(alias_owner))
+            expanded.0[0].1.numerators().iter().all(|entry| entry
+                .rhs
+                .expression()
+                .contains_symbol(occupied)
+                && entry.rhs.expression().contains_symbol(alias_owner))
         );
         Ok(())
     }
@@ -1745,11 +1952,16 @@ mod tests {
                 format!("shared_series_factor_test::{name}").as_str()
             ))
         });
-        let index = LibraryRep::from(Minkowski {})
-            .to_symbolic([Atom::var(symbol!("shared_series_factor_test::mu"))]);
+        let dimension = Atom::var(symbol!("shared_series_factor_test::mu"));
+        let compact = LibraryRep::from(Minkowski {}).to_symbolic([&dimension]);
+        let index = LibraryRep::from(Minkowski {}).to_symbolic([dimension, Atom::num(87601)]);
         let g = (GS.emr_vec(EdgeIndex(0), &index) + GS.emr_vec(EdgeIndex(1), &index))
             * (Atom::var(symbol!("shared_series_factor_test::u"))
                 + Atom::var(symbol!("shared_series_factor_test::v")));
+        // The authored positive fixture has one explicit free axis. Preserve
+        // rejection of its original compact spelling at the same boundary.
+        let anonymous = g.replace(index.to_pattern()).with(compact);
+        assert!(AppliedFeynmanRule::new(anonymous).is_err());
         let family = symbol!("gammalooprs::uv::numerator_family");
         let cut = CutCFFIndex::new_all_none();
         let expected_coefficients = [&g * &a * &c, &g * (&a * &d + &b * &c), &g * &b * &d]
@@ -1762,7 +1974,7 @@ mod tests {
             let body = &g * (&a + &b * &delta) * (&c + &d * &delta);
             let definition = Arc::new(FnMapEntry {
                 lhs: call.clone(),
-                rhs: body.clone(),
+                rhs: AppliedFeynmanRule::new(body.clone())?.expr,
                 args: vec![],
                 tags: vec![tag],
                 inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -1785,18 +1997,29 @@ mod tests {
                     integrands
                         .numerators()
                         .iter()
-                        .map(|entry| entry.rhs.clone())
+                        .map(|entry| entry.rhs.expression().clone())
                         .collect::<std::collections::BTreeSet<_>>(),
                     expected_coefficients,
                     "independent tensor sums must remain factored in every shared coefficient",
                 );
-                let expected = (&body / delta.pow(2))
-                    .series(variable, &center, SeriesDepth::absolute(0))?
-                    .to_atom();
-                let actual = integrands.resolved()?;
+                // Compare the scalar Laurent weights while the tensor sums
+                // stay in their independently checked shared bodies above.
+                let expected = Atom::sum(integrands.numerators().iter().map(|entry| {
+                    let order = [&g * &a * &c, &g * (&a * &d + &b * &c), &g * &b * &d]
+                        .iter()
+                        .position(|coefficient| *coefficient == *entry.rhs.expression())
+                        .expect("each body is an explicit polynomial coefficient");
+                    &entry.lhs * delta.pow(order as i64 - 2)
+                }));
+                let keys = integrands
+                    .numerators()
+                    .iter()
+                    .map(|entry| entry.lhs.clone())
+                    .collect::<Vec<_>>();
+                let actual = integrands.resolved_scalars()?;
                 assert!(
                     (actual.iter().next().unwrap().1 - &expected)
-                        .expand()
+                        .cancel_scalar_poles(&keys)
                         .is_zero()
                 );
                 if round == 0 {
@@ -1814,7 +2037,7 @@ mod tests {
                 OrientationID(0),
                 Integrands::from_iter([(cut, &call / delta.pow(2))]).with_numerators([
                     Arc::new(FnMapEntry {
-                        rhs: zero_body,
+                        rhs: definition.rhs.with_checked_expression(zero_body)?,
                         ..definition.as_ref().clone()
                     }),
                 ])?,
@@ -1863,7 +2086,7 @@ mod tests {
                         lhs: family.call_args(
                             std::iter::once(tags[index].clone()).chain(parameters.iter().cloned()),
                         ),
-                        rhs,
+                        rhs: AppliedFeynmanRule::new(rhs).unwrap().expr,
                         args: parameters
                             .iter()
                             .cloned()
@@ -1927,11 +2150,13 @@ mod tests {
                             .series(variable, &center, SeriesDepth::absolute(depth))?
                             .to_atom())
                     })?;
-                    let difference = actual
-                        .resolved()?
-                        .checked_zip(&oracle, |_, actual, expected| {
-                            Ok((actual - expected).expand())
-                        })?;
+                    let difference =
+                        actual
+                            .resolved()?
+                            .checked_zip(&oracle, |_, actual, expected| {
+                                // These fixtures contain only scalar rational functions.
+                                Ok((actual - expected).together())
+                            })?;
                     assert!(
                         difference.iter().all(|(_, atom)| atom.is_zero()),
                         "center {center}, depth {depth}: {difference:?}"
@@ -1994,7 +2219,7 @@ mod tests {
         assert!(probe_derivatives > 0);
         let entry = Arc::new(FnMapEntry {
             lhs: call,
-            rhs: Atom::one() + &t + t.pow(2),
+            rhs: AppliedFeynmanRule::new(Atom::one() + &t + t.pow(2))?.expr,
             args: vec![],
             tags: vec![tag],
             inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -2015,9 +2240,11 @@ mod tests {
         let expected = ((Atom::one() + &t + t.pow(2)) / (t.pow(2) * (Atom::one() + &t).pow(3)))
             .series(variable, Atom::Zero, SeriesDepth::absolute(0))?
             .to_atom();
-        assert_eq!(
-            expanded.0[0].1.resolved()?.iter().next().unwrap().1,
-            &expected
+        let resolved = expanded.0[0].1.resolved()?;
+        assert!(
+            (resolved.iter().next().unwrap().1 - &expected)
+                .together()
+                .is_zero()
         );
         Ok(())
     }
@@ -2040,7 +2267,7 @@ mod tests {
             let call = family.call_args([tag.clone()]);
             let entry = Arc::new(FnMapEntry {
                 lhs: call.clone(),
-                rhs: body,
+                rhs: AppliedFeynmanRule::new(body)?.expr,
                 args: vec![],
                 tags: vec![tag],
                 inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -2098,7 +2325,7 @@ mod tests {
                 Integrands::from_iter([(cut, &spectator * &lhs / t.pow(2))]).with_numerators([
                     Arc::new(FnMapEntry {
                         lhs,
-                        rhs: body.clone(),
+                        rhs: AppliedFeynmanRule::new(body.clone())?.expr,
                         args: Vec::new(),
                         tags: vec![tag],
                         inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -2120,7 +2347,7 @@ mod tests {
             assert!(!actual.is_zero());
             // This small scalar oracle uses the explicit geometric coefficients;
             // neither the oracle nor the tested path uses native series.
-            assert!((actual - &expected).cancel().is_zero());
+            assert!((actual - &expected).together().is_zero());
             assert!(
                 branches
                     .series_preserving_numerators_exact(
@@ -2159,7 +2386,7 @@ mod tests {
                 Integrands::from_iter([(cut, &lhs * scalar)]).with_numerators([Arc::new(
                     FnMapEntry {
                         lhs,
-                        rhs: body,
+                        rhs: AppliedFeynmanRule::new(body)?.expr,
                         args: Vec::new(),
                         tags: vec![tag],
                         inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -2209,7 +2436,7 @@ mod tests {
         for (rhs, root) in cases {
             let entry = Arc::new(FnMapEntry {
                 lhs: lhs.clone(),
-                rhs,
+                rhs: AppliedFeynmanRule::new(rhs)?.expr,
                 args: vec![parameter.into()],
                 tags: vec![tag.clone()],
                 inlining: symbolica::evaluate::InliningPolicy::Always,
@@ -2238,9 +2465,10 @@ mod tests {
         test_initialise()?;
         let graph: Graph = dot!(
             digraph G {
-                edge [particle="scalar_1"];
+                projector=1;
+                edge [particle="scalar_1" num=1];
                 node [num=1];
-                a -> b [id=0];
+                a -> b [id=0 lmb_id=0];
                 a -> b [id=1];
             },
             "scalars"
@@ -2305,8 +2533,12 @@ mod tests {
         let q0 = GS.emr_mom(EdgeIndex(0), GS.cind(0));
         let numerator = (q0.clone() + Atom::var(symbol!("direct_3d_test::a")))
             * (q0 + Atom::var(symbol!("direct_3d_test::b")));
-        let (template, parameters, rows) =
-            branches.prepare_numerator(orientation, &graph, &numerator, 21)?;
+        let (template, parameters, rows) = branches.prepare_numerator(
+            orientation,
+            &graph,
+            &AppliedFeynmanRule::new(numerator.clone())?.expr,
+            21,
+        )?;
 
         assert_eq!(
             parameters.len(),
@@ -2319,9 +2551,13 @@ mod tests {
             "equal hosts must not merge different maps"
         );
         assert!(
-            matches!(template.as_view(), AtomView::Mul(product) if product.iter().count() == 2)
+            matches!(template.expression().as_view(), AtomView::Mul(product) if product.iter().count() == 2)
         );
-        assert!(template.contains_symbol(GS.numerator_sampling_scale));
+        assert!(
+            template
+                .expression()
+                .contains_symbol(GS.numerator_sampling_scale)
+        );
         for ((key, arguments), expected_key) in rows.iter().zip(&keys) {
             assert_eq!(key, expected_key);
             assert_eq!(arguments.len(), parameters.len());
@@ -2330,11 +2566,14 @@ mod tests {
                     .iter()
                     .all(|argument| matches!(argument.as_view(), AtomView::Num(_)))
             );
-            let specialized = template.replace_multiple(parameters.iter().zip(arguments).map(
-                |(parameter, argument)| {
-                    Replacement::new(parameter.to_pattern(), argument.to_pattern())
-                },
-            ));
+            let specialized =
+                template
+                    .expression()
+                    .replace_multiple(parameters.iter().zip(arguments).map(
+                        |(parameter, argument)| {
+                            Replacement::new(parameter.to_pattern(), argument.to_pattern())
+                        },
+                    ));
             assert_eq!(
                 specialized,
                 key.map_numerator(orientation, &graph, &numerator)?
@@ -2367,7 +2606,12 @@ mod tests {
         ])?;
         assert!(
             mismatched
-                .prepare_numerator(orientation, &graph, &numerator, 22)
+                .prepare_numerator(
+                    orientation,
+                    &graph,
+                    &AppliedFeynmanRule::new(numerator.clone())?.expr,
+                    22
+                )
                 .is_err()
         );
         Ok(())
@@ -2377,13 +2621,14 @@ mod tests {
     fn prepared_numerator_reuses_vector_loop_and_external_mapping_rules() -> Result<()> {
         test_initialise()?;
         let graph: Graph = dot!(digraph G {
+            projector=1;
             edge [num=1 mass=0]
             node [num=1]
             ext [style=invis]
-            ext -> a [id=0]
-            a -> b [id=1 lmb_id=0]
-            a -> b [id=2]
-            b -> ext [id=3]
+            ext -> a:0 [particle=H id=0]
+            a -> b [particle=H id=1 lmb_id=0]
+            a -> b [particle=H id=2]
+            b:1 -> ext [particle=H id=3]
         })?;
         let production = vec![OrientationExpression {
             data: OrientationData::new(EdgeVec::from_iter([
@@ -2412,18 +2657,41 @@ mod tests {
                 .into_iter()
                 .collect(),
         )?;
-        let index =
-            LibraryRep::from(Minkowski {}).to_symbolic([Atom::var(symbol!("direct_3d_test::mu"))]);
-        let external = GS.emr_mom(EdgeIndex(0), &index);
-        let numerator = &external
-            * (GS.emr_mom(EdgeIndex(1), &index) + function!(GS.loop_mom, 0, &index))
+        let dimension = Atom::var(symbol!("direct_3d_test::mu"));
+        let compact = LibraryRep::from(Minkowski {}).to_symbolic([&dimension]);
+        let anonymous = GS.emr_mom(EdgeIndex(0), &compact)
+            * (GS.emr_mom(EdgeIndex(1), &compact) + function!(GS.loop_mom, 0, &compact))
             * function!(GS.loop_mom, 0, GS.cind(1));
-        let (template, parameters, rows) =
-            branches.prepare_numerator(orientation, &graph, &numerator, 23)?;
+        assert!(AppliedFeynmanRule::new(anonymous).is_err());
+        // The two free axes are independent; use explicit identities while
+        // retaining the same dimension, affine vector sum and component oracle.
+        let external_index =
+            LibraryRep::from(Minkowski {}).to_symbolic([dimension.clone(), Atom::num(811)]);
+        let loop_index = LibraryRep::from(Minkowski {}).to_symbolic([dimension, Atom::num(812)]);
+        let external = GS.emr_mom(EdgeIndex(0), &external_index);
+        let numerator = &external
+            * (GS.emr_mom(EdgeIndex(1), &loop_index) + function!(GS.loop_mom, 0, &loop_index))
+            * function!(GS.loop_mom, 0, GS.cind(1));
+        let (template, parameters, rows) = branches.prepare_numerator(
+            orientation,
+            &graph,
+            &AppliedFeynmanRule::new(numerator.clone())?.expr,
+            23,
+        )?;
         assert_eq!(parameters.len(), 1);
-        let specialized = template.replace_multiple(parameters.iter().zip(&rows[0].1).map(
-            |(parameter, argument)| Replacement::new(parameter.to_pattern(), argument.to_pattern()),
-        ));
+        assert_eq!(template.rank(), 2);
+        assert_eq!(
+            template.structure(),
+            AppliedFeynmanRule::new(numerator.clone())?.expr.structure(),
+        );
+        let specialized =
+            template
+                .expression()
+                .replace_multiple(parameters.iter().zip(&rows[0].1).map(
+                    |(parameter, argument)| {
+                        Replacement::new(parameter.to_pattern(), argument.to_pattern())
+                    },
+                ));
         assert_eq!(
             specialized,
             rows[0].0.map_numerator(orientation, &graph, &numerator)?
@@ -2442,9 +2710,10 @@ mod tests {
         test_initialise()?;
         let graph: Graph = dot!(
             digraph G {
-                edge [particle="scalar_1"];
+                projector=1;
+                edge [particle="scalar_1" num=1];
                 node [num=1];
-                a -> b [id=0];
+                a -> b [id=0 lmb_id=0];
                 a -> b [id=1];
             },
             "scalars"
@@ -2529,7 +2798,7 @@ mod tests {
         let mapped = branches.multiply_key_mapped(
             orientation,
             &graph,
-            &factor,
+            &AppliedFeynmanRule::new(factor.clone())?.expr,
             DirectResidueBranches::numerator_scope(),
         )?;
         let expected_sum = [2, 3].into_iter().fold(Atom::Zero, |sum, scale| {
@@ -2597,10 +2866,14 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/resources/uv_parametric_numerator/gl1-source140-pre-taylor.json"
         )))?;
-        let graph: Graph = fixture["graph"]
-            .as_str()
-            .unwrap()
-            .into_graph(&crate::utils::load_generic_model("sm"))?;
+        // The historical graph records model vertices rather than finalized
+        // numerator/port metadata. Import it through that source's owner.
+        let graph = Graph::from_dot(
+            fixture["graph"].as_str().unwrap(),
+            &crate::utils::load_generic_model("sm"),
+        )?
+        .pop()
+        .expect("the captured source contains one graph");
         let mut internal_edges = graph
             .underlying
             .iter_edges()
@@ -2674,12 +2947,15 @@ mod tests {
         let shared = source.multiply_key_mapped(
             orientation,
             &graph,
-            &numerator,
+            &AppliedFeynmanRule::new(numerator.clone())?.expr,
             DirectResidueBranches::numerator_scope(),
         )?;
         let definition = &shared.0[0].1.numerators()[0];
         assert_eq!(definition.args.len(), 5);
-        assert!(matches!(definition.rhs.as_view(), AtomView::Mul(_)));
+        assert!(matches!(
+            definition.rhs.expression().as_view(),
+            AtomView::Mul(_)
+        ));
         let mut expected = Vec::new();
         for ((key, integrands), (id, _, weight)) in shared.iter_keys().zip(&rows) {
             assert_eq!(key.selector_host, *id);
@@ -2721,7 +2997,7 @@ mod tests {
             let selectors = case["selectors"].as_array().unwrap();
             assert!(selectors.len() <= 1);
             active += selectors.len();
-            let oracle = Atom::add_many(
+            let oracle = Atom::sum(
                 selectors
                     .iter()
                     .map(|id| &expected[id.as_u64().unwrap() as usize]),
@@ -2737,7 +3013,7 @@ mod tests {
                 .next()
                 .unwrap()
                 .1,
-            &Atom::add_many(expected)
+            &Atom::sum(expected)
         );
         Ok(())
     }

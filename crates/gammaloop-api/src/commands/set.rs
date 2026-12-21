@@ -1,39 +1,40 @@
-use std::{collections::BTreeMap, fs, path::PathBuf, str::FromStr};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::str::FromStr;
 
 use clap::Subcommand;
 use color_eyre::{Result, Section};
 use eyre::{eyre, Context, Report};
-use figment::{
-    providers::{Format, Serialized},
-    value::{Dict, Value as FigmentValue},
-    Figment,
-};
-use gammalooprs::{
-    model::{ParameterNature, UFOSymbol},
-    processes::ProcessCollection,
-    settings::RuntimeSettings,
-    utils::F,
-};
+use figment::providers::{Format, Serialized};
+use figment::value::{Dict, Value as FigmentValue};
+use figment::Figment;
+use gammalooprs::model::{ModelGammaLoopExt, ParameterNature, UFOSymbol};
+use gammalooprs::processes::ProcessCollection;
+use gammalooprs::settings::runtime::SamplingSettingsParser;
+use gammalooprs::settings::RuntimeSettings;
+use gammalooprs::utils::F;
 use schemars::JsonSchema;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use spenso::algebra::complex::Complex;
 use tracing::warn;
 
-use crate::{
-    commands::generate::ProcessArgs,
-    commands::process_settings::{
-        observable_template, parse_quantity_kind, parse_selector_kind, quantity_template,
-        selector_template,
-    },
-    commands::Commands,
-    model_parameters::{
-        external_model_parameter_type, parse_model_parameter_value, validate_model_parameter_type,
-    },
-    state::{State, SyncSettings},
-    tracing::{clear_file_log_filter_override_on_settings_change, file_log_boot_disabled_reason},
-    CLISettings,
+use crate::commands::generate::ProcessArgs;
+use crate::commands::process_settings::{
+    observable_template, parse_quantity_kind, parse_selector_kind, quantity_template,
+    selector_template,
 };
+use crate::commands::Commands;
+use crate::model_parameters::{
+    external_model_parameter_type, parse_model_parameter_value, validate_model_parameter_type,
+};
+use crate::state::{State, SyncSettings};
+use crate::tracing::{
+    clear_file_log_filter_override_on_settings_change, file_log_boot_disabled_reason,
+};
+use crate::CLISettings;
 
 // Keep Figment's source metadata and profile handling while sharing the TOML
 // parser used by the rest of the API.
@@ -244,6 +245,15 @@ fn apply_process_settings_transactionally(
             default_runtime_settings,
             Some(runtime_model_validation),
         )?;
+        // Kinematic and model-overlay edits must keep a value-dependent
+        // integrand at its generation point.
+        state.ensure_generation_point_kept(
+            *process_id,
+            integrand_name,
+            &state.model,
+            &state.model_parameters,
+            &settings,
+        )?;
         updated_settings.push(settings);
     }
 
@@ -349,27 +359,41 @@ impl Set {
                 let assignments = parse_model_assignments(state, values)?;
 
                 if let Some(targets) = targets {
-                    let default_model_parameters = state.model_parameters.clone();
-                    if let Some(assignments) = assignments.as_ref() {
-                        for (process_id, integrand_name) in targets {
-                            let settings = state
-                                .process_list
-                                .get_integrand_mut(process_id, &integrand_name)?
-                                .get_mut_settings();
+                    // Resolve every target's new settings and check them before
+                    // committing any, so a refused target leaves all unchanged.
+                    let mut updated_settings = Vec::with_capacity(targets.len());
+                    for (process_id, integrand_name) in &targets {
+                        let mut settings = state
+                            .process_list
+                            .get_integrand(*process_id, integrand_name)?
+                            .require_generated()?
+                            .get_settings()
+                            .clone();
+                        if let Some(assignments) = assignments.as_ref() {
                             apply_model_assignments(
-                                settings,
-                                &default_model_parameters,
+                                &mut settings,
+                                &state.model_parameters,
                                 assignments,
                             )?;
-                        }
-                    } else {
-                        for (process_id, integrand_name) in targets {
-                            let settings = state
-                                .process_list
-                                .get_integrand_mut(process_id, &integrand_name)?
-                                .get_mut_settings();
+                        } else {
                             settings.model = default_runtime_settings.model.clone();
                         }
+                        state.ensure_generation_point_kept(
+                            *process_id,
+                            integrand_name,
+                            &state.model,
+                            &state.model_parameters,
+                            &settings,
+                        )?;
+                        updated_settings.push(settings);
+                    }
+                    for ((process_id, integrand_name), settings) in
+                        targets.into_iter().zip(updated_settings)
+                    {
+                        *state
+                            .process_list
+                            .get_integrand_mut(process_id, &integrand_name)?
+                            .get_mut_settings() = settings;
                     }
                 } else {
                     let Some(assignments) = assignments else {
@@ -378,10 +402,10 @@ impl Set {
                         ));
                     };
 
+                    let mut card = state.model_parameters.clone();
                     for (parameter_name, value) in assignments {
-                        if let Some(parameter) = state
-                            .model_parameters
-                            .get_mut(&UFOSymbol::from(parameter_name.as_str()))
+                        if let Some(parameter) =
+                            card.get_mut(&UFOSymbol::from(parameter_name.as_str()))
                         {
                             *parameter = value;
                             continue;
@@ -399,7 +423,8 @@ impl Set {
                                 )
                             });
                     }
-                    state.model_parameters.apply_to_model(&mut state.model)?;
+                    // Applies the card to the session model and to the graphs sharing it.
+                    state.replace_model(state.model.clone(), card)?;
                 }
             }
             Set::BaseDir { path } => {
@@ -1036,11 +1061,7 @@ fn merge_runtime_settings_input(
     // Normalize aliases before merging with serialized settings: Serde only sees
     // one spelling per field, even when the stored value uses the canonical name.
     if let Some(FigmentValue::Dict(_, sampling)) = updates.get_mut("sampling") {
-        for (alias, canonical) in [
-            ("lmb_multichanneling", "sampling_multichanneling"),
-            ("lmb_channels", "sampling_channels"),
-            ("lmb_channel_weight", "sampling_channel_weight"),
-        ] {
+        for (alias, canonical) in SamplingSettingsParser::FIELD_ALIASES {
             if let Some(value) = sampling.remove(alias) {
                 if sampling.contains_key(canonical) {
                     return Err(eyre!(
@@ -1074,7 +1095,7 @@ fn normalize_runtime_quantities(settings: &mut RuntimeSettings) -> Result<()> {
     settings.quantities = std::mem::take(&mut settings.quantities)
         .into_iter()
         .map(|(name, quantity)| quantity.try_normalized().map(|quantity| (name, quantity)))
-        .collect::<Result<_>>()?;
+        .collect::<Result<_, _>>()?;
     Ok(())
 }
 
@@ -1128,46 +1149,46 @@ mod test {
     use std::str::FromStr;
 
     use clap::Parser;
-    use figment::{providers::Serialized, Figment};
-    use gammalooprs::{
-        graph::Graph,
-        initialisation::test_initialise,
-        model::InputParamCard,
-        model::{ParameterNature, ParameterType, UFOSymbol},
-        observables::{
-            FilterQuantity, PairQuantity, QuantityComputation, QuantityOrder, QuantityOrdering,
-            QuantitySettings, SelectorDefinitionSettings,
-        },
-        settings::{global::OrientationPattern, RuntimeSettings},
-        utils::{load_generic_model, F},
+    use figment::providers::Serialized;
+    use figment::Figment;
+    use gammalooprs::graph::Graph;
+    use gammalooprs::initialisation::test_initialise;
+    use gammalooprs::model::{ModelGammaLoopExt, ParameterNature, ParameterType, UFOSymbol};
+    use gammalooprs::observables::{
+        FilterQuantity, PairQuantity, QuantityComputation, QuantityOrder, QuantityOrdering,
+        QuantitySettings, SelectorDefinitionSettings,
     };
+    use gammalooprs::settings::global::OrientationPattern;
+    use gammalooprs::settings::RuntimeSettings;
+    use gammalooprs::utils::{load_generic_model, F};
     use serde::{Deserialize, Serialize};
     use spenso::algebra::complex::Complex;
 
-    use crate::{
-        model_parameters::{
-            model_value_format_hint, parse_model_parameter_value, MODEL_COMPLEX_VALUE_FORMAT_HINT,
-            MODEL_REAL_VALUE_FORMAT_HINT,
-        },
-        state::{ProcessRef, State},
-        tracing::{get_stderr_log_filter, set_stderr_log_filter, set_stderr_log_filter_override},
-        CLISettings, Repl,
+    use crate::model_parameters::{
+        model_value_format_hint, parse_model_parameter_value, MODEL_COMPLEX_VALUE_FORMAT_HINT,
+        MODEL_REAL_VALUE_FORMAT_HINT,
     };
+    use crate::state::{ProcessRef, State};
+    use crate::tracing::{
+        get_stderr_log_filter, set_stderr_log_filter, set_stderr_log_filter_override,
+    };
+    use crate::{CLISettings, Repl};
 
+    use super::super::Commands;
     use super::{
-        super::Commands, apply_process_set_args, validate_model_parameter_type, KvPair,
-        ModelSetValue, ProcessAddTarget, ProcessArgs, ProcessRemoveTarget, ProcessSetArgs,
-        ProcessUpdateTarget, Set, SetArgs,
+        apply_process_set_args, validate_model_parameter_type, KvPair, ModelSetValue,
+        ProcessAddTarget, ProcessArgs, ProcessRemoveTarget, ProcessSetArgs, ProcessUpdateTarget,
+        Set, SetArgs,
     };
 
     fn build_generated_scalar_bubble_state(process_names: &[&str]) -> State {
         test_initialise().expect("test initialisation should succeed");
         let mut state = State::new_test();
         state.model = load_generic_model("scalars");
-        state.model_parameters = InputParamCard::default_from_model(&state.model);
+        state.model_parameters = state.model.default_param_card();
         let graph_path =
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot");
-        let graphs = Graph::from_path(&graph_path, &state.model)
+        let graphs = Graph::from_dot_path(&graph_path, &state.model)
             .expect("scalar bubble graph fixture should load");
 
         for process_name in process_names {
@@ -1242,7 +1263,7 @@ mod test {
             MODEL_REAL_VALUE_FORMAT_HINT
         );
         assert_eq!(
-            model_value_format_hint(Some(ParameterType::Imaginary)),
+            model_value_format_hint(Some(ParameterType::Complex)),
             MODEL_COMPLEX_VALUE_FORMAT_HINT
         );
         assert_eq!(
@@ -1269,7 +1290,7 @@ mod test {
     fn validate_model_parameter_type_accepts_complex_values_for_imaginary_parameters() {
         validate_model_parameter_type(
             "alpha",
-            ParameterType::Imaginary,
+            ParameterType::Complex,
             &Complex::new(F(1.0), F(2.0)),
         )
         .unwrap();
@@ -1446,15 +1467,16 @@ lmb_channel_weight = "map_density"
     fn process_settings_reject_non_overridable_model_parameters() {
         let mut state = State::new_test();
         state.model = load_generic_model("sm");
-        state.model_parameters =
-            gammalooprs::model::InputParamCard::default_from_model(&state.model);
+        state.model_parameters = state.model.default_param_card();
         let removable_parameter = state
             .model
-            .parameters
-            .values()
+            .parameters()
+            .iter()
             .find(|parameter| {
                 parameter.nature == ParameterNature::External
-                    && state.model_parameters.contains_key(&parameter.name)
+                    && state
+                        .model_parameters
+                        .contains_key(&UFOSymbol::from(parameter.name.as_str()))
             })
             .expect("SM model must contain at least one overridable external parameter")
             .name
@@ -1487,12 +1509,11 @@ lmb_channel_weight = "map_density"
     fn process_settings_reject_invalid_model_value_types() {
         let mut state = State::new_test();
         state.model = load_generic_model("sm");
-        state.model_parameters =
-            gammalooprs::model::InputParamCard::default_from_model(&state.model);
+        state.model_parameters = state.model.default_param_card();
         let parameter = state
             .model
-            .parameters
-            .values()
+            .parameters()
+            .iter()
             .find(|parameter| {
                 parameter.nature == ParameterNature::External
                     && parameter.parameter_type == ParameterType::Real
@@ -2609,8 +2630,8 @@ integrate = 10
     fn set_model_rejects_internal_parameters() {
         let model = load_generic_model("sm");
         let internal_param = model
-            .parameters
-            .values()
+            .parameters()
+            .iter()
             .find(|param| param.nature == ParameterNature::Internal)
             .expect("SM model must contain internal parameters")
             .name
@@ -2618,8 +2639,7 @@ integrate = 10
 
         let mut state = State::new_test();
         state.model = model;
-        state.model_parameters =
-            gammalooprs::model::InputParamCard::default_from_model(&state.model);
+        state.model_parameters = state.model.default_param_card();
         assert!(!state
             .model_parameters
             .contains_key(&UFOSymbol::from(internal_param.as_str())));
@@ -2649,12 +2669,11 @@ integrate = 10
     fn set_model_rejects_imaginary_component_for_real_parameters() {
         let mut state = State::new_test();
         state.model = load_generic_model("sm");
-        state.model_parameters =
-            gammalooprs::model::InputParamCard::default_from_model(&state.model);
+        state.model_parameters = state.model.default_param_card();
         let parameter = state
             .model
-            .parameters
-            .values()
+            .parameters()
+            .iter()
             .find(|parameter| {
                 parameter.nature == ParameterNature::External
                     && parameter.parameter_type == ParameterType::Real

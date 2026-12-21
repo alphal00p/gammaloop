@@ -2,31 +2,30 @@
 //! below are independent component oracles, with no tensor conjugation API.
 
 use std::collections::BTreeMap;
+use symbolica::function;
 
-use linnet::half_edge::involution::HedgePair;
+use linnet::half_edge::involution::{Flow, HedgePair};
 
-use spenso::{
-    iterators::IteratableTensor,
-    network::{
-        ExecutionResult, Sequential, SmallestDegree,
-        library::symbolic::{ExplicitKey, TensorLibrary},
-        parsing::ParseSettings,
-    },
-    structure::{TensorStructure, representation::Minkowski, slot::IsAbstractSlot},
-    tensors::parametric::ParamTensor,
-};
-use symbolica::{
-    atom::{Atom, AtomCore},
-    id::Replacement,
-};
+use spenso::iterators::IteratableTensor;
+use spenso::network::library::symbolic::{ExplicitKey, TensorLibrary};
+use spenso::network::parsing::ParseSettings;
+use spenso::network::{ExecutionResult, Sequential, SmallestDegree};
+use spenso::structure::TensorStructure;
+use spenso::structure::representation::Minkowski;
+use spenso::structure::slot::IsAbstractSlot;
+use spenso::tensors::parametric::ParamTensor;
+use symbolica::atom::{Atom, AtomCore};
+use symbolica::id::Replacement;
 
-use crate::{
-    graph::Graph,
-    initialisation::test_initialise,
-    model::{Model, UFOSymbol},
-    numerator::{ParsingNet, aind::Aind},
-    utils::{FUN_LIB, GS, load_generic_model},
+use crate::graph::parse::NumeratorInterface;
+use crate::graph::{Graph, LMBext};
+use crate::initialisation::test_initialise;
+use crate::model::{
+    Model, ModelGammaLoopExt, ParticleIdGammaLoopExt, UFOSymbol, VertexRuleIdGammaLoopExt,
 };
+use crate::numerator::ParsingNet;
+use crate::numerator::aind::Aind;
+use crate::utils::{FUN_LIB, GS, load_generic_model};
 
 type Matrix = [[Atom; 4]; 4];
 
@@ -85,7 +84,7 @@ fn vertex_matrix(
                 || vertex
                     .vertex_rule
                     .as_ref()
-                    .is_some_and(|rule| rule.name == vertex_name)
+                    .is_some_and(|rule| rule.resolve(model).name == vertex_name)
         })
         .unwrap();
     let mut index_rules = Vec::new();
@@ -117,7 +116,7 @@ fn vertex_matrix(
         }
     }
     let mut expression = model
-        .apply_coupling_replacement_rules(&vertex.num.value)
+        .expand_couplings(&NumeratorInterface::export(&vertex.num.value).0)
         .replace_multiple(&index_rules);
     // Fix the two quark colors to the same component: delta_00=1. This
     // color-singlet metric otherwise remains symbolic in the tensor library.
@@ -129,24 +128,29 @@ fn vertex_matrix(
     }
     // The older quark vertices use one layer of I1x--I4x flavor coefficients;
     // retain the Yukawa and CKM inputs for the independent component probes.
-    for parameter in model.parameters.values().filter(|parameter| {
+    for parameter in model.parameters().iter().filter(|parameter| {
         ["I1x", "I2x", "I3x", "I4x"]
             .iter()
-            .any(|prefix| parameter.name.namespaceless_string().starts_with(*prefix))
+            .any(|prefix| parameter.name.as_str().starts_with(*prefix))
     }) {
         expression = expression
-            .replace(Atom::from(parameter.name).to_pattern())
+            .replace(Atom::from(UFOSymbol::from(parameter.name.as_str())).to_pattern())
             .with(parameter.expression.as_ref().unwrap().to_pattern());
+    }
+    let ckm = model.get_parameter("CKM1x3");
+    if !parameter_values
+        .iter()
+        .any(|(name, _)| *name == ckm.name.as_str())
+    {
+        expression = expression
+            .replace(Atom::from(UFOSymbol::from(ckm.name.as_str())).to_pattern())
+            .with(ckm.expression.as_ref().unwrap().to_pattern());
     }
     for (name, value) in parameter_values {
         expression = expression
             .replace(Atom::from(UFOSymbol::from(*name)).to_pattern())
             .with(value.clone());
     }
-    let ckm = model.get_parameter("CKM1x3");
-    expression = expression
-        .replace(Atom::from(ckm.name).to_pattern())
-        .with(ckm.expression.as_ref().unwrap().to_pattern());
     for (name, value) in [
         ("ytau", tau_yukawa),
         ("ee", Atom::one()),
@@ -212,7 +216,7 @@ fn tensor_matrix(expression: Atom, vector_component: usize) -> Matrix {
 fn generated_charged_scalar_forward_vertex_is_already_the_hermitian_partner() {
     test_initialise().unwrap();
     let model = load_generic_model("sm");
-    let graphs = Graph::from_string(
+    let graphs = Graph::from_dot(
         r#"
         digraph direct {
             ext [style=invis];
@@ -221,6 +225,7 @@ fn generated_charged_scalar_forward_vertex_is_already_the_hermitian_partner() {
             amplitude -> ext [particle="ta+"];
         }
         digraph forward {
+            final_state="vt,ta+";
             ext [style=invis];
             ext -> left [particle="G+", is_cut=0];
             right -> ext [particle="G+", is_cut=0];
@@ -246,7 +251,7 @@ fn generated_charged_scalar_forward_vertex_is_already_the_hermitian_partner() {
 fn generated_complex_charged_current_preserves_the_ckm_norm() {
     test_initialise().unwrap();
     let model = load_generic_model("sm");
-    let graphs = Graph::from_string(
+    let graphs = Graph::from_dot(
         r#"
         digraph direct {
             ext [style=invis];
@@ -255,6 +260,7 @@ fn generated_complex_charged_current_preserves_the_ckm_norm() {
             amplitude -> ext [particle="u~"];
         }
         digraph forward {
+            final_state="b,u~";
             ext [style=invis];
             ext -> left [particle="W-", is_cut=0];
             right -> ext [particle="W-", is_cut=0];
@@ -295,8 +301,8 @@ fn generated_sm_quark_higgs_and_neutral_goldstone_vertices_follow_the_action() {
         ("b", "yb", -1),
     ] {
         for scalar in ["H", "G0"] {
-            let graphs = Graph::from_string(
-                format!(
+            let graphs = Graph::from_dot(
+                &format!(
                     r#"
                     digraph decay {{
                         ext [style=invis];
@@ -355,8 +361,8 @@ fn generated_sm_quark_charged_yukawas_satisfy_hermiticity_and_ward_identities() 
             .into_iter()
             .enumerate()
         {
-            let graphs = Graph::from_string(
-                format!(
+            let graphs = Graph::from_dot(
+                &format!(
                     r#"
                     digraph scalar_plus {{
                         ext [style=invis];
@@ -481,12 +487,12 @@ fn generated_sm_quark_charged_yukawas_satisfy_hermiticity_and_ward_identities() 
 }
 
 #[test]
-fn generated_sm_charged_ward_and_ghost_momentum_follow_the_action() {
+fn generated_sm_charged_ward_follows_the_action() {
     test_initialise().unwrap();
     // The approved canonical model carries the action-consistent Lorentz rules;
     // loading it rebuilds the vertex rules and their shared Lorentz references.
     let model = load_generic_model("sm");
-    let graphs = Graph::from_string(
+    let graphs = Graph::from_dot(
         r#"
             digraph goldstone {
                 ext [style=invis];
@@ -499,12 +505,6 @@ fn generated_sm_charged_ward_and_ghost_momentum_follow_the_action() {
                 ext -> amplitude [particle="W+"];
                 amplitude -> ext [particle="vt"];
                 amplitude -> ext [particle="ta+"];
-            }
-            digraph charged_ghost {
-                ext [style=invis];
-                ext -> amplitude [particle="ghWp"];
-                ext -> amplitude [particle="ghWp~"];
-                ext -> amplitude [particle="a"];
             }
             "#,
         &model,
@@ -558,47 +558,101 @@ fn generated_sm_charged_ward_and_ghost_momentum_follow_the_action() {
     }
     assert_eq!(ward_residual, Atom::Zero);
     assert_eq!(goldstone_amplitude, yukawa);
+}
 
-    let graph = &graphs[2];
-    let (node, _, vertex) = graph
-        .underlying
-        .iter_nodes()
-        .find(|(_, _, vertex)| {
-            vertex
-                .vertex_rule
-                .as_ref()
-                .is_some_and(|rule| rule.name == "V_26")
-        })
-        .unwrap();
-    let mut expression = model.apply_coupling_replacement_rules(&vertex.num.value);
-    let mut antighost_edge = None;
-    for hedge in graph.underlying.iter_crown(node) {
-        match graph.underlying[hedge].ufo_order.value {
-            1 => antighost_edge = Some(graph.underlying[&hedge]),
-            2 => {
-                for slot in graph.underlying[hedge]
-                    .num_indices
-                    .spin_indices
-                    .vertex_indices
-                    .external_structure_iter()
-                {
-                    expression = expression
-                        .replace(slot.to_atom().to_pattern())
-                        .with(GS.cind(0));
-                }
+#[test]
+fn generated_sm_ghost_momenta_follow_the_ordered_incoming_state() {
+    test_initialise().unwrap();
+    let model = load_generic_model("sm");
+    let momenta = [[5, 1, 2, 3], [3, -2, 1, 4], [-8, 1, -3, -7]];
+    for component in 0..4 {
+        assert_eq!(momenta.iter().map(|p| p[component]).sum::<i64>(), 0);
+    }
+    // In the ordered incoming (ghost, antighost, vector) state, the Grassmann
+    // contraction of barc c supplies a minus. With D=partial-ieA, V_26 is
+    // -ie(p2+p3)=+ie p1. The independent V_13 coupling has the opposite sign.
+    for (vertex_name, particles, coefficient) in [
+        ("V_26", ["ghWp", "ghWp~", "a"], 1),
+        ("V_13", ["ghA", "ghWp~", "W+"], -1),
+    ] {
+        let dot = format!(
+            r#"digraph ghost {{
+                ext [style=invis];
+                ext -> amplitude [particle="{}"];
+                ext -> amplitude [particle="{}"];
+                ext -> amplitude [particle="{}"];
+            }}"#,
+            particles[0], particles[1], particles[2]
+        );
+        let graphs = Graph::from_dot(&dot, &model).unwrap();
+        let graph = &graphs[0];
+        assert_eq!(graph.overall_factor, Atom::one());
+        let (node, _, vertex) = graph
+            .underlying
+            .iter_nodes()
+            .find(|(_, _, vertex)| {
+                vertex
+                    .vertex_rule
+                    .as_ref()
+                    .is_some_and(|rule| rule.resolve(&model).name == vertex_name)
+            })
+            .unwrap();
+        let mut slots = BTreeMap::new();
+        let mut vector_indices = Vec::new();
+        for hedge in graph.underlying.iter_crown(node) {
+            assert_eq!(graph.underlying.flow(hedge), Flow::Sink);
+            let order = usize::from(graph.underlying[hedge].ufo_order.value);
+            let edge = graph.underlying[&hedge];
+            let particle = graph.underlying[edge].particle.particle().resolve(&model);
+            assert_eq!(particle.name, particles[order]);
+            assert_eq!(particle.ghost_number, [1, -1, 0][order]);
+            assert!(slots.insert(order, edge).is_none());
+            if order == 2 {
+                vector_indices.extend(
+                    graph.underlying[hedge]
+                        .num_indices
+                        .spin_indices
+                        .vertex_indices
+                        .external_structure_iter()
+                        .map(|slot| slot.to_atom()),
+                );
             }
-            _ => {}
+        }
+        assert_eq!(slots.keys().copied().collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(vector_indices.len(), 1);
+        let expression = model
+            .expand_couplings(&NumeratorInterface::export(&vertex.num.value).0)
+            .replace(Atom::from(UFOSymbol::from("ee")).to_pattern())
+            .with(Atom::one());
+        for (component, &first) in momenta[0].iter().enumerate() {
+            let index = GS.cind(component);
+            let mut raw = expression
+                .replace(vector_indices[0].to_pattern())
+                .with(index.clone());
+            let mut routed = raw.replace_multiple(graph.integrand_replacement(
+                &graph.full_filter(),
+                &graph.loop_momentum_basis,
+                std::slice::from_ref(&index),
+            ));
+            for (&order, &edge) in &slots {
+                let value = Atom::num(momenta[order][component]);
+                raw = raw.replace(GS.emr_mom(edge, &index)).with(value.clone());
+                let external = graph.loop_momentum_basis.ext_from(edge).unwrap();
+                routed = routed
+                    .replace(function!(GS.external_mom, external.0, &index))
+                    .with(value);
+            }
+            let expected = Atom::num(coefficient * first) * Atom::i();
+            assert_eq!(raw, expected, "{vertex_name} raw component {component}");
+            assert_eq!(
+                routed, expected,
+                "{vertex_name} routed component {component}"
+            );
+            if vertex_name == "V_26" {
+                assert_ne!(raw, Atom::num(-momenta[1][component]) * Atom::i());
+            }
         }
     }
-    // The antighost flows into this vertex. With e=1 and pbar^0=3,
-    // -barc partial D c, D=partial-ieA, requires -3i. Slot assignment
-    // and incoming-momentum conversion above are the actual Graph pipeline.
-    let ghost_value = expression
-        .replace(Atom::from(UFOSymbol::from("ee")).to_pattern())
-        .with(Atom::one())
-        .replace(GS.emr_mom(antighost_edge.unwrap(), GS.cind(0)).to_pattern())
-        .with(Atom::num(3));
-    assert_eq!(ghost_value, Atom::num(-3) * Atom::i());
 }
 
 #[test]
@@ -621,8 +675,8 @@ fn generated_sm_virtual_vector_and_goldstone_exchange_matches_unitary_current() 
         } else {
             ("Z", "G0", "ta-", "MZ")
         };
-        let graphs = Graph::from_string(
-            format!(
+        let graphs = Graph::from_dot(
+            &format!(
                 r#"
                 digraph vector_exchange {{
                     ext [style=invis];
@@ -733,7 +787,7 @@ fn generated_sm_virtual_vector_and_goldstone_exchange_matches_unitary_current() 
         let HedgePair::Paired { source, sink } = pair else {
             panic!("the vector exchange must be internal");
         };
-        let mut numerator = edge.data.num.value.clone();
+        let mut numerator = NumeratorInterface::export(&edge.data.num.value).0;
         for (order, hedge) in [source, sink].into_iter().enumerate() {
             for slot in graphs[0].underlying[hedge]
                 .num_indices
@@ -750,7 +804,7 @@ fn generated_sm_virtual_vector_and_goldstone_exchange_matches_unitary_current() 
         let mass = edge
             .data
             .particle
-            .mass_atom()
+            .mass_atom(&model)
             .replace(Atom::from(UFOSymbol::from(mass_name)).to_pattern())
             .with(Atom::num(3));
         assert_eq!(mass, Atom::num(3));
@@ -761,10 +815,11 @@ fn generated_sm_virtual_vector_and_goldstone_exchange_matches_unitary_current() 
             .iter_edges()
             .find(|(_, _, edge)| edge.data.name.value == "exchange")
             .unwrap();
-        assert_eq!(scalar_edge.data.num.value, Atom::i());
+        let scalar_numerator = NumeratorInterface::export(&scalar_edge.data.num.value).0;
+        assert_eq!(scalar_numerator, Atom::i());
         assert_eq!(
-            scalar_edge.data.particle.mass_atom(),
-            edge.data.particle.mass_atom()
+            scalar_edge.data.particle.mass_atom(&model),
+            edge.data.particle.mass_atom(&model)
         );
 
         let mut covariant_vector = Atom::Zero;
@@ -792,8 +847,7 @@ fn generated_sm_virtual_vector_and_goldstone_exchange_matches_unitary_current() 
                         / &denominator;
             }
         }
-        let scalar_exchange =
-            scalar_left * &scalar_edge.data.num.value * scalar_right / denominator;
+        let scalar_exchange = scalar_left * &scalar_numerator * scalar_right / denominator;
         let expected_vector = if charged { (1, 100) } else { (63, 1250) };
         let expected_scalar = if charged { (-1, 72) } else { (-25, 144) };
         let expected_total = if charged { (-7, 1800) } else { (-11089, 90000) };

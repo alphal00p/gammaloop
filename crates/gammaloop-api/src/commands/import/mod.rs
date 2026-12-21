@@ -1,7 +1,6 @@
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use std::env;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use clap::Subcommand;
 use gammalooprs::graph::Graph;
@@ -10,12 +9,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
-use crate::{
-    commands::generate::parse_process_spec_string,
-    completion::CompletionArgExt,
-    state::{GraphImportOptions, ProcessRef, State},
-    CLISettings,
-};
+use crate::commands::generate::parse_process_spec_string;
+use crate::completion::CompletionArgExt;
+use crate::state::{GraphImportOptions, ProcessRef, State};
+use crate::CLISettings;
 use color_eyre::Result;
 use eyre::{eyre, Context};
 
@@ -108,7 +105,8 @@ impl Import {
                 };
 
                 info!("Loading graphs from {}", source.display_name());
-                let graphs = source.load(&state.model)?;
+                // One model handle for every source file, shared with the graphs already held.
+                let graphs = source.load(&state.shared_graph_model())?;
                 let generation_type = State::infer_graph_list_generation_type(&graphs)?;
                 let process_definition = process_spec
                     .as_deref()
@@ -204,7 +202,9 @@ impl Import {
     }
 }
 
-enum GraphImportSource {
+/// Graph input shared by the CLI and Python imports. Loading accepts canonical,
+/// runtime and compact DOT through [`Graph::from_dot`].
+pub(crate) enum GraphImportSource {
     Path(PathBuf),
     String(String),
 }
@@ -235,7 +235,7 @@ impl GraphImportSource {
         )?))
     }
 
-    fn default_process_name(&self) -> Result<String> {
+    pub(crate) fn default_process_name(&self) -> Result<String> {
         match self {
             Self::Path(path) => path
                 .file_stem()
@@ -257,10 +257,94 @@ impl GraphImportSource {
         }
     }
 
-    fn load(self, model: &gammalooprs::model::Model) -> Result<Vec<Graph>> {
+    pub(crate) fn load(self, model: &Arc<gammalooprs::model::Model>) -> Result<Vec<Graph>> {
         match self {
-            Self::Path(path) => Graph::from_path(&path, model),
-            Self::String(dot_string) => Graph::from_string(dot_string, model),
+            Self::Path(path) => Graph::from_dot_path(&path, model),
+            Self::String(dot_string) => Graph::from_dot(&dot_string, model),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::Arc;
+
+    use feynkit_generator::{Cuts, Loops, Naming, NumeratorOptions, Process, Run, TopologyRules};
+    use feynkit_graph::FeynmanDiagram;
+
+    use super::*;
+
+    #[test]
+    fn imports_canonical_feynkit_dot_sets_with_typed_cuts() -> Result<()> {
+        let model = gammalooprs::model::Model::from_json(include_str!(
+            "../../../../../assets/models/json/scalars/scalars_2p_3p.json"
+        ))?;
+        let generated = Process::new(["scalar_1"], ["scalar_1", "scalar_1"])
+            .cross_section(Loops::forward(1..=1))
+            .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=0))
+            .with_topology(
+                TopologyRules::new()
+                    .with_self_loops(false)
+                    .with_max_vertices(4),
+            )
+            .generate(Arc::new(model.clone()), &Run::default().threads(1))?
+            .build(
+                &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+                &Run::default().threads(1),
+            )?;
+        assert!(!generated.diagrams().is_empty());
+        let dot = generated
+            .diagrams()
+            .iter()
+            .map(FeynmanDiagram::to_dot)
+            .collect::<Result<Vec<_>, _>>()?
+            .join("\n");
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("canonical.dot");
+        fs::write(&path, &dot)?;
+
+        let imported = Graph::from_dot_path(&path, &model)?;
+
+        assert_eq!(imported.len(), generated.diagrams().len());
+        // The canonical cuts are exactly the generated ones.
+        for (graph, diagram) in imported.iter().zip(generated.diagrams()) {
+            assert!(!graph.finalized_cuts.is_empty());
+            assert_eq!(graph.finalized_cuts.len(), diagram.cuts().len());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn imports_every_dot_file_of_a_directory_in_name_order() -> Result<()> {
+        let model = gammalooprs::model::Model::from_json(include_str!(
+            "../../../../../assets/models/json/scalars/scalars_2p_3p.json"
+        ))?;
+        let directory = tempfile::tempdir()?;
+        assert!(Graph::from_dot_path(directory.path(), &model).is_err());
+        let bubble = |name: &str| {
+            format!(
+                r#"digraph {name} {{
+                    ext [style=invis];
+                    ext -> a [particle="scalar_1"];
+                    a -> b [particle="scalar_1"];
+                    a -> b [particle="scalar_1"];
+                    b -> ext [particle="scalar_1"];
+                }}"#
+            )
+        };
+        fs::write(directory.path().join("b.dot"), bubble("second"))?;
+        fs::write(
+            directory.path().join("a.dot"),
+            bubble("first") + bubble("also_first").as_str(),
+        )?;
+        fs::write(directory.path().join("ignored.txt"), bubble("ignored"))?;
+
+        let names = Graph::from_dot_path(directory.path(), &model)?
+            .into_iter()
+            .map(|graph| graph.name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["first", "also_first", "second"]);
+        Ok(())
     }
 }

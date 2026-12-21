@@ -221,7 +221,7 @@ pub fn assert_ring_structure(cli: &CLIState, ring: &ThermalRing) -> Result<()> {
     for &edge in ring.second_loop_edges {
         assert_eq!(
             graph[EdgeIndex::from(edge)]
-                .particle_pdg_code()
+                .particle_pdg_code(&graph.model)
                 .expect("ring edges retain their model particles"),
             ring.second_loop_pdg,
             "{name} must contain the requested second polarization loop"
