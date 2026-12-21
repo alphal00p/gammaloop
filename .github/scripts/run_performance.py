@@ -2,6 +2,7 @@
 """Measure paired fresh generation and warmed fixed-point CLI benchmarks."""
 
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -146,6 +147,25 @@ class Fixture:
         "cff": "0f8c5dd2aff1e5ad3991ea5441a8203fa56faa06a73de9554d5c8862e728bfbc",
         "ltd": "2f8adf3a299964b374ca84b0a3897003f6217bd6dfb42e9c2c2d1f1e3cbbd1b8",
     }
+    # Candidate-only integrated-UV comparison: the historical executable has
+    # no RustRed. Baseline/candidate roles select these explicit Vakint orders.
+    VAKINT_BACKENDS: ClassVar[dict[str, list[str]]] = {
+        "form": ["alphaloop", "matad", "fmft"],
+        "rustred": ["rustred"],
+    }
+    VAKINT_ROLES: ClassVar[dict[str, str]] = {
+        "baseline": "form",
+        "candidate": "rustred",
+    }
+    VAKINT_METRICS: ClassVar[list[str]] = [
+        "generation_seconds",
+        "generation_peak_ram_bytes",
+        "warm_runtime_seconds_per_sample",
+    ]
+    COMPARISONS: ClassVar[dict[str, tuple[str, str]]] = {
+        "representation_comparisons": ("ltd_vs_cff", "representation"),
+        "vakint_comparisons": ("rustred_vs_form", "Vakint backend"),
+    }
 
     @staticmethod
     def cases(suite):
@@ -154,18 +174,21 @@ class Fixture:
             for name, workload in suite["workloads"].items()
             for route in (suite["routes"] if workload["family"] == "scalar" else [None])
         }
-        for name, comparison in suite.get("representation_comparisons", {}).items():
-            workload, route = cases[comparison["case"]]
-            if (
-                name in cases
-                or set(comparison) != {"case", "comparison"}
-                or comparison["comparison"] != "ltd_vs_cff"
-                or workload["family"] != "scalar"
-                or route != "projected-4d"
-                or "graph_name" not in workload
-            ):
-                raise ValueError("Invalid representation comparison")
-            cases[name] = (workload | {"comparison": "ltd_vs_cff"}, route)
+        base = dict(cases)
+        for section, (kind, label) in Fixture.COMPARISONS.items():
+            for name, comparison in suite.get(section, {}).items():
+                workload, route = base.get(comparison.get("case"), (None, None))
+                if (
+                    workload is None
+                    or name in cases
+                    or set(comparison) != {"case", "comparison"}
+                    or comparison["comparison"] != kind
+                    or workload["family"] != "scalar"
+                    or route != "projected-4d"
+                    or "graph_name" not in workload
+                ):
+                    raise ValueError(f"Invalid {label} comparison")
+                cases[name] = (workload | {"comparison": kind}, route)
         if not cases or any(
             not re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in cases
         ):
@@ -185,7 +208,9 @@ class Fixture:
         return source
 
     @classmethod
-    def from_suite(cls, suite, name, input_root, representation=None):
+    def from_suite(
+        cls, suite, name, input_root, representation=None, vakint_backend=None
+    ):
         workload, route = cls.cases(suite)[name]
         family = suite[workload["family"]]
         config = suite["settings"] | {
@@ -243,6 +268,33 @@ class Fixture:
                     for key, value in values.items()
                 }
             )
+        if workload.get("comparison") == "rustred_vs_form":
+            if representation is not None or vakint_backend not in (
+                None,
+                *cls.VAKINT_BACKENDS,
+            ):
+                raise ValueError("Unknown Vakint backend")
+            # The shared card, corpus and route stay identical; both explicit
+            # backend orders are part of the shared configuration identity.
+            config |= {
+                "comparison": "rustred_vs_form",
+                "required_metrics": list(cls.VAKINT_METRICS),
+                "vakint_evaluation_methods": copy.deepcopy(cls.VAKINT_BACKENDS),
+            }
+            shared = cls(card, corpus, config, input_root)
+            selected = vakint_backend or "form"
+            fixture = cls(
+                cls.vakint_card(card, config["vakint_evaluation_methods"][selected]),
+                corpus,
+                config,
+                input_root,
+            )
+            fixture.vakint_backend = selected
+            fixture.hashes["shared_fixture_sha256"] = shared.hashes["fixture_sha256"]
+            fixture.shared_card = card
+            return fixture
+        if vakint_backend is not None:
+            raise ValueError("Vakint backend overrides require a declared comparison")
         if workload.get("comparison") == "ltd_vs_cff":
             if representation not in (None, "cff", "ltd"):
                 raise ValueError("Unknown representation")
@@ -288,6 +340,17 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
             raise ValueError("Representation overrides require a declared comparison")
         return cls(card, corpus, config, input_root)
 
+    @staticmethod
+    def vakint_card(card, methods):
+        # GlobalSettings.generation.uv.vakint.evaluation_methods: the only
+        # difference between the two roles of a Vakint backend comparison.
+        return (
+            card
+            + "\n[cli_settings.global.generation.uv.vakint]\nevaluation_methods = "
+            + json.dumps(methods)
+            + "\n"
+        )
+
     def __init__(self, card, corpus, config, input_root):
         self.card = card
         self.input_root = input_root.resolve()
@@ -295,6 +358,7 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         self.config = config
         self.precise = config.get("family") == "precise"
         self.representation = None
+        self.vakint_backend = None
         self.certified_imaginary_zero = None
         self.shared_card = None
         self.combined_dot = None
@@ -927,6 +991,18 @@ def generate(binary, repository, directory, fixture, deadline):
         raise ValueError("Generation CLI failed")
     generation_seconds = measured["process_wall_ns"] / 1e9
     peak_ram = read_hyperfine_peak_ram_bytes(export)
+    if fixture.vakint_backend is not None:
+        uv = tomllib.loads((state / "global_settings.toml").read_text())["global"][
+            "generation"
+        ]["uv"]
+        if (
+            uv["generate_integrated"] is not True
+            or uv["vakint"]["evaluation_methods"]
+            != fixture.config["vakint_evaluation_methods"][fixture.vakint_backend]
+        ):
+            raise ValueError(
+                "Generated state did not use the requested integrated Vakint backend"
+            )
     if fixture.certified_imaginary_zero is not None:
         # Check implicit native defaults after the generation timer. The frozen
         # card/model hashes alone cannot constrain a changed native default.
@@ -1238,9 +1314,10 @@ def run_case(args, suite, name):
     from gammabench.snapshot import sha256
 
     fixture = Fixture.from_suite(suite, name, args.input_root)
-    if fixture.representation:
-        # The historical executable has no LTD. Both roles deliberately use the
-        # same candidate binary; only their explicit representation differs.
+    if fixture.representation or fixture.vakint_backend:
+        # The historical executable has no LTD or RustRed. Both roles use the
+        # same candidate binary; only their explicit representation or Vakint
+        # backend differs.
         args = argparse.Namespace(
             **(
                 vars(args)
@@ -1283,6 +1360,18 @@ def run_case(args, suite, name):
             "config": fixture.config,
             "representation_hashes": representation_hashes,
             "certified_imaginary_zero": fixture.certified_imaginary_zero,
+            **(
+                {
+                    "vakint_backend_hashes": {
+                        backend: Fixture.from_suite(
+                            suite, name, args.input_root, vakint_backend=backend
+                        ).hashes["fixture_sha256"]
+                        for backend in Fixture.VAKINT_BACKENDS
+                    }
+                }
+                if fixture.vakint_backend
+                else {}
+            ),
         },
     )
     shutil.copyfile(__file__, prepared / "adapter.py")
@@ -1438,6 +1527,11 @@ def run_case(args, suite, name):
             for side in ("baseline", "candidate")
         ],
     }
+    if fixture.vakint_backend:
+        for task in definition["tasks"]:
+            task["argv"].extend(
+                ["--vakint-backend", Fixture.VAKINT_ROLES[task["variant"]]]
+            )
     if fixture.precise:
         for task in definition["tasks"]:
             side = task["variant"]
@@ -1498,16 +1592,38 @@ def sample_main():
     parser.add_argument("--side", choices=("baseline", "candidate"), required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--producer", type=Path)
+    parser.add_argument("--vakint-backend", choices=tuple(Fixture.VAKINT_BACKENDS))
     args = parser.parse_args(sys.argv[2:])
     value = json.loads(args.fixture.read_text())
     card = value["card"]
     representation = None
+    vakint_backend = None
     if value["config"].get("comparison") == "ltd_vs_cff":
         representation = "cff" if args.side == "baseline" else "ltd"
         card = Template(card).substitute(representation=representation)
+    if value["config"].get("comparison") == "rustred_vs_form":
+        vakint_backend = Fixture.VAKINT_ROLES[args.side]
+        if args.vakint_backend != vakint_backend:
+            raise ValueError("Vakint backend does not match its gate role")
+        card = Fixture.vakint_card(
+            card, value["config"]["vakint_evaluation_methods"][vakint_backend]
+        )
+    elif args.vakint_backend is not None:
+        raise ValueError("Vakint backend overrides require a declared comparison")
     fixture = Fixture(
         card, value["corpus"], value["config"], args.fixture.parent / "inputs"
     )
+    if vakint_backend:
+        shared = Fixture(
+            value["card"], value["corpus"], value["config"], fixture.input_root
+        )
+        fixture.hashes["shared_fixture_sha256"] = shared.hashes["fixture_sha256"]
+        if (
+            fixture.hashes["fixture_sha256"]
+            != value["vakint_backend_hashes"][vakint_backend]
+        ):
+            raise ValueError("Prepared Vakint backend fixture identity changed")
+        fixture.vakint_backend = vakint_backend
     if representation:
         shared = Fixture(
             value["card"], value["corpus"], value["config"], fixture.input_root
@@ -1612,6 +1728,8 @@ def sample_main():
             row["native_residue_count"] for row in evidence
         ]
         metadata["representation_is_ltd"] = int(representation == "ltd")
+    if vakint_backend:
+        metadata["vakint_backend_is_rustred"] = int(vakint_backend == "rustred")
     result = {"metrics": metrics, "outputs": outputs, "metadata": metadata}
     qualification = fixture.qualification_policy()
     if qualification:
@@ -1639,7 +1757,7 @@ def main():
         "--lane",
         choices=("fast", "slow", "all"),
         default="fast",
-        help="Default: seventeen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
+        help="Default: seventeen revision comparisons, one LTD/CFF and one RustRed/FORM comparison; slow generation needs a >=30GB host",
     )
     parser.add_argument(
         "--work-dir",

@@ -212,3 +212,14 @@ graph_name = "paper_figure_b1_double_triangle_soft_ir"
 [representation_comparisons.gl04-q1-squared-ltd-vs-cff-4d]
 case = "gl04-q1-squared-projected-4d"
 comparison = "ltd_vs_cff"
+
+# One candidate executable, RustRed vs FORM (AlphaLoop/MATAD/FMFT) on 3L integrated UV.
+# Both roles share the scalar card, route and corpus; the adapter appends only
+# `[cli_settings.global.generation.uv.vakint] evaluation_methods` and gates
+# generation time, generation peak RAM and warmed runtime.
+# Prerequisite before enabling live CI runs: expose `"rustred"` in
+# `crates/gammalooprs/src/uv/settings.rs` and wire `evaluate_scalar_vacuum_fast`
+# into `VakintExpression::evaluate_integral` (see PR #460 review).
+[vakint_comparisons.gl04-q1-squared-rustred-vs-form]
+case = "gl04-q1-squared-projected-4d"
+comparison = "rustred_vs_form"

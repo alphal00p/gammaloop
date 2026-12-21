@@ -611,6 +611,7 @@ class ProducerTests(unittest.TestCase):
                 "gamma-star-ddbar-top-bubble",
                 "paper-massless-soft-cff4d-arb",
                 "gl04-q1-squared-ltd-vs-cff-4d",
+                "gl04-q1-squared-rustred-vs-form",
             },
         )
         for name in expected:
@@ -1079,6 +1080,414 @@ else:
             outputs[0]["metadata"]["physical_inventory_sha256_words"],
             outputs[1]["metadata"]["physical_inventory_sha256_words"],
         )
+
+    def test_rustred_form_fixture_changes_only_the_vakint_backend(self):
+        name = "gl04-q1-squared-rustred-vs-form"
+        fixtures = {
+            backend: producer.Fixture.from_suite(
+                self.suite, name, self.repository, vakint_backend=backend
+            )
+            for backend in ("form", "rustred")
+        }
+        self.assertEqual(
+            producer.Fixture.from_suite(self.suite, name, self.repository).hashes,
+            fixtures["form"].hashes,
+        )
+        plain = producer.Fixture.from_suite(
+            self.suite, "gl04-q1-squared-projected-4d", self.repository
+        )
+        self.assertIsNone(plain.vakint_backend)
+        self.assertNotIn("comparison", plain.config)
+        # The verified GlobalSettings path of the only role difference.
+        schema = json.loads(
+            (self.repository / "assets/schemas/global.json").read_text()
+        )
+
+        def resolve(node):
+            while "$ref" in node:
+                node = schema["$defs"][node["$ref"].rsplit("/", 1)[-1]]
+            return resolve(node["allOf"][0]) if "allOf" in node else node
+
+        node = schema
+        for key in ("generation", "uv", "vakint", "evaluation_methods"):
+            node = resolve(node["properties"][key])
+        self.assertEqual(node["type"], "array")
+        cards = {}
+        for backend, fixture in fixtures.items():
+            with self.subTest(backend=backend):
+                self.assertEqual(fixture.vakint_backend, backend)
+                self.assertIsNone(fixture.representation)
+                self.assertIsNone(fixture.certified_imaginary_zero)
+                self.assertEqual(fixture.timeout, 240)
+                self.assertEqual(fixture.corpus, plain.corpus)
+                self.assertEqual(fixture.shared_card, plain.card)
+                self.assertEqual(
+                    fixture.hashes["shared_fixture_sha256"],
+                    plain.hashes["fixture_sha256"],
+                )
+                self.assertEqual(fixture.config["comparison"], "rustred_vs_form")
+                self.assertEqual(
+                    fixture.config["vakint_evaluation_methods"],
+                    {"form": ["alphaloop", "matad", "fmft"], "rustred": ["rustred"]},
+                )
+                self.assertEqual(
+                    fixture.metrics,
+                    [
+                        "generation_seconds",
+                        "generation_peak_ram_bytes",
+                        "warm_runtime_seconds_per_sample.SingleParametric",
+                    ],
+                )
+                card = producer.tomllib.loads(fixture.card)
+                # The appended table is the card's only generation section.
+                self.assertEqual(
+                    card["cli_settings"]["global"].pop("generation"),
+                    {
+                        "uv": {
+                            "vakint": {
+                                "evaluation_methods": producer.Fixture.VAKINT_BACKENDS[
+                                    backend
+                                ]
+                            }
+                        }
+                    },
+                )
+                self.assertEqual(card, producer.tomllib.loads(plain.card))
+                for setting in (
+                    "subtract_uv=true",
+                    "generate_integrated=true",
+                    "local_uv_cts_from_expanded_4d_integrands=true",
+                ):
+                    self.assertIn(setting, card["commands"][2])
+                cards[backend] = fixture.card
+        self.assertNotEqual(
+            fixtures["form"].hashes["fixture_sha256"],
+            fixtures["rustred"].hashes["fixture_sha256"],
+        )
+        for key in ("shared_fixture_sha256", "corpus_sha256", "config_sha256"):
+            self.assertEqual(
+                fixtures["form"].hashes[key], fixtures["rustred"].hashes[key]
+            )
+        for case, overrides in (
+            (name, {"vakint_backend": "pysecdec"}),
+            (name, {"representation": "ltd"}),
+            ("gl04-q1-squared-projected-4d", {"vakint_backend": "rustred"}),
+            ("gl04-q1-squared-ltd-vs-cff-4d", {"vakint_backend": "form"}),
+            ("gl15", {"vakint_backend": "form"}),
+        ):
+            with (
+                self.subTest(case=case, overrides=overrides),
+                self.assertRaises(ValueError),
+            ):
+                producer.Fixture.from_suite(
+                    self.suite, case, self.repository, **overrides
+                )
+
+    def test_vakint_comparison_rejects_malformed_declarations(self):
+        valid = {
+            "case": "gl04-q1-squared-projected-4d",
+            "comparison": "rustred_vs_form",
+        }
+        for label, name, comparison in (
+            ("unknown comparison", "bad", valid | {"comparison": "ltd_vs_cff"}),
+            ("extra key", "bad", valid | {"required_metrics": []}),
+            ("missing case", "bad", {"comparison": "rustred_vs_form"}),
+            ("unknown case", "bad", valid | {"case": "gl04-q1-squared"}),
+            ("multi-graph", "bad", valid | {"case": "scalar-3l-corpus-projected-4d"}),
+            ("route", "bad", valid | {"case": "gl04-q1-squared-explicit-3d"}),
+            ("family", "bad", valid | {"case": "gl16-evaluator-aliases"}),
+            (
+                "comparison case",
+                "bad",
+                valid | {"case": "gl04-q1-squared-ltd-vs-cff-4d"},
+            ),
+            ("workload name", "gl15", valid),
+            ("route case name", "gl16-q7-squared-projected-4d", valid),
+            ("representation name", "gl04-q1-squared-ltd-vs-cff-4d", valid),
+        ):
+            with self.subTest(label):
+                suite = copy.deepcopy(self.suite)
+                suite["vakint_comparisons"][name] = comparison
+                with self.assertRaisesRegex(
+                    ValueError, "Invalid Vakint backend comparison"
+                ):
+                    producer.Fixture.cases(suite)
+        suite = copy.deepcopy(self.suite)
+        suite["vakint_comparisons"]["gl16-q7-squared-rustred-vs-form"] = valid | {
+            "case": "gl16-q7-squared-projected-4d"
+        }
+        self.assertEqual(
+            producer.Fixture.cases(suite)["gl16-q7-squared-rustred-vs-form"],
+            (
+                suite["workloads"]["gl16-q7-squared"]
+                | {"comparison": "rustred_vs_form"},
+                "projected-4d",
+            ),
+        )
+
+    def test_rustred_generation_checks_the_saved_vakint_backend(self):
+        for backend, saved, integrated, valid in (
+            ("form", ["alphaloop", "matad", "fmft"], "true", True),
+            ("rustred", ["rustred"], "true", True),
+            ("rustred", ["alphaloop", "matad", "fmft"], "true", False),
+            ("form", ["rustred"], "true", False),
+            ("rustred", ["rustred"], "false", False),
+        ):
+            fixture = producer.Fixture.from_suite(
+                self.suite,
+                "gl04-q1-squared-rustred-vs-form",
+                self.repository,
+                vakint_backend=backend,
+            )
+            directory = self.directory / f"{backend}-{saved[0]}-{integrated}"
+
+            def generate(
+                *_, directory=directory, saved=saved, integrated=integrated, **__
+            ):
+                state = directory / "state"
+                state.mkdir()
+                (state / "global_settings.toml").write_text(
+                    "[global.generation.uv]\n"
+                    f"generate_integrated = {integrated}\n"
+                    "[global.generation.uv.vakint]\n"
+                    f"evaluation_methods = {json.dumps(saved)}\n"
+                )
+                stats = self.generation_summary["reports"][0]["stats"]
+                (state / "generation_summary.json").write_text(
+                    json.dumps(
+                        self.generation_summary
+                        | {"reports": [{"graph_name": "GL04", "stats": stats}]}
+                    )
+                )
+
+            with (
+                self.subTest(backend=backend, saved=saved, integrated=integrated),
+                patch.object(producer, "run_cli", side_effect=generate),
+            ):
+                arguments = (
+                    Path(sys.executable),
+                    self.repository,
+                    directory,
+                    fixture,
+                    time.monotonic() + 10,
+                )
+                if valid:
+                    _, _, metadata = producer.generate(*arguments)
+                    self.assertEqual(
+                        set(metadata["metrics"]),
+                        {"generation_seconds", "generation_peak_ram_bytes"},
+                    )
+                else:
+                    with self.assertRaisesRegex(ValueError, "Vakint backend"):
+                        producer.generate(*arguments)
+
+    def test_rustred_preparation_pins_one_candidate_and_both_backend_roles(self):
+        from gammabench.gate import validate_policy
+
+        name = "gl04-q1-squared-rustred-vs-form"
+        args = Namespace(
+            baseline_commit="a" * 40,
+            candidate_commit="b" * 40,
+            baseline_binary=Path("never-run-old-main-for-rustred"),
+            candidate_binary=Path(sys.executable),
+            input_root=self.repository,
+            work_dir=self.directory / "private",
+            output_dir=self.directory / "public",
+        )
+        with patch("gammabench.gate.run", return_value=0) as run:
+            self.assertEqual(producer.run_case(args, self.suite, name), 0)
+        definition = json.loads(run.call_args.args[0].read_text())
+        policy = json.loads(run.call_args.kwargs["policy_path"].read_text())
+        self.assertEqual(
+            definition["tools"]["baseline"], definition["tools"]["candidate"]
+        )
+        self.assertEqual(definition["tools"]["candidate"]["path"], sys.executable)
+        self.assertEqual(
+            definition["gate"]["baseline"], definition["gate"]["candidate"]
+        )
+        self.assertEqual(definition["gate"]["baseline"]["commit"], "b" * 40)
+        self.assertEqual(policy["budget_seconds"], 240)
+        self.assertEqual(policy["pairs"], 5)
+        self.assertEqual(
+            policy["thresholds"],
+            {
+                "generation_seconds": [0.20, 0.5],
+                "generation_peak_ram_bytes": [0.20, 64 * 1024**2],
+                "warm_runtime_seconds_per_sample.SingleParametric": [0.15, 1e-6],
+            },
+        )
+        self.assertNotIn("certified_zero", policy)
+        self.assertEqual(validate_policy(policy, definition), policy)
+        roles = {}
+        for task in definition["tasks"]:
+            argv = task["argv"]
+            self.assertEqual(argv[argv.index("--side") + 1], task["variant"])
+            self.assertEqual(argv[argv.index("--commit") + 1], "b" * 40)
+            roles[task["variant"]] = argv[argv.index("--vakint-backend") + 1]
+        self.assertEqual(roles, {"baseline": "form", "candidate": "rustred"})
+        prepared = run.call_args.args[0].parent
+        fixture = json.loads((prepared / "fixture.json").read_text())
+        self.assertEqual(fixture["representation_hashes"], {})
+        self.assertIsNone(fixture["certified_imaginary_zero"])
+        self.assertEqual(
+            fixture["vakint_backend_hashes"],
+            {
+                backend: producer.Fixture.from_suite(
+                    self.suite, name, self.repository, vakint_backend=backend
+                ).hashes["fixture_sha256"]
+                for backend in ("form", "rustred")
+            },
+        )
+        self.assertNotEqual(
+            fixture["vakint_backend_hashes"]["form"],
+            fixture["vakint_backend_hashes"]["rustred"],
+        )
+        self.assertNotIn("evaluation_methods", fixture["card"])
+        self.assertEqual((prepared / "card.toml").read_text(), fixture["card"])
+        # Ordinary cases keep their prepared fixture records unchanged.
+        plain_args = Namespace(
+            **(
+                vars(args)
+                | {
+                    "baseline_binary": Path(sys.executable),
+                    "work_dir": self.directory / "plain-private",
+                    "output_dir": self.directory / "plain-public",
+                }
+            )
+        )
+        with patch("gammabench.gate.run", return_value=0) as plain_run:
+            producer.run_case(plain_args, self.suite, "gl04-q1-squared-projected-4d")
+        plain = plain_run.call_args.args[0]
+        self.assertNotIn(
+            "vakint_backend_hashes",
+            json.loads((plain.parent / "fixture.json").read_text()),
+        )
+        self.assertNotIn(
+            "--vakint-backend",
+            json.loads(plain.read_text())["tasks"][0]["argv"],
+        )
+
+        def sample(side, backend, index):
+            work = self.directory / "capture" / "discovery" / str(index) / side
+            work.mkdir(parents=True)
+            arguments = [
+                "adapter.py",
+                "sample",
+                "--fixture",
+                str(prepared / "fixture.json"),
+                "--binary",
+                sys.executable,
+                "--work-dir",
+                str(work),
+                "--result",
+                str(work / "result.json"),
+                "--deadline",
+                str(time.monotonic() + 240),
+                "--side",
+                side,
+                "--commit",
+                "b" * 40,
+                *(["--vakint-backend", backend] if backend else []),
+            ]
+            with (
+                patch.object(sys, "argv", arguments),
+                patch.object(
+                    producer,
+                    "measure",
+                    return_value=(
+                        {
+                            "generation_seconds": 1.0,
+                            "generation_peak_ram_bytes": 200 * 1024**2,
+                            "warm_runtime_seconds_per_sample.SingleParametric": 0.001,
+                        },
+                        {"SingleParametric": [1.0, 0.0] * 4},
+                        {"evaluator_count": 7},
+                    ),
+                ) as measure,
+            ):
+                self.assertEqual(producer.sample_main(), 0)
+            measured = measure.call_args.args[3]
+            return measured, json.loads((work / "result.json").read_text())
+
+        for index, (side, backend) in enumerate(roles.items()):
+            with self.subTest(side=side):
+                measured, output = sample(side, backend, index)
+                self.assertEqual(measured.vakint_backend, backend)
+                self.assertEqual(
+                    measured.hashes["fixture_sha256"],
+                    fixture["vakint_backend_hashes"][backend],
+                )
+                self.assertEqual(
+                    producer.tomllib.loads(measured.card)["cli_settings"]["global"][
+                        "generation"
+                    ]["uv"]["vakint"]["evaluation_methods"],
+                    producer.Fixture.VAKINT_BACKENDS[backend],
+                )
+                self.assertEqual(
+                    output["metadata"],
+                    {
+                        "evaluator_count": 7,
+                        "vakint_backend_is_rustred": int(backend == "rustred"),
+                    },
+                )
+                self.assertNotIn("certificate", output)
+        for index, (side, backend) in enumerate(
+            (("baseline", "rustred"), ("candidate", "form"), ("candidate", None)),
+            start=len(roles),
+        ):
+            with (
+                self.subTest(side=side, backend=backend),
+                self.assertRaisesRegex(ValueError, "gate role"),
+            ):
+                sample(side, backend, index)
+        changed = json.loads((prepared / "fixture.json").read_text())
+        changed["vakint_backend_hashes"]["rustred"] = "0" * 64
+        (prepared / "fixture.json").write_text(json.dumps(changed))
+        with self.assertRaisesRegex(ValueError, "fixture identity changed"):
+            sample("candidate", "rustred", 10)
+
+    def test_ordinary_cases_reject_a_vakint_backend_role(self):
+        args = SimpleNamespace(
+            baseline_commit="a" * 40,
+            candidate_commit="b" * 40,
+            baseline_binary=Path(sys.executable),
+            candidate_binary=Path(sys.executable),
+            input_root=self.repository,
+            work_dir=self.directory / "private",
+            output_dir=self.directory / "public",
+        )
+        with patch("gammabench.gate.run", return_value=0) as run:
+            producer.run_case(args, self.suite, "gl15")
+        prepared = run.call_args.args[0].parent
+        work = self.directory / "capture" / "discovery" / "0" / "candidate"
+        work.mkdir(parents=True)
+        arguments = [
+            "adapter.py",
+            "sample",
+            "--fixture",
+            str(prepared / "fixture.json"),
+            "--binary",
+            sys.executable,
+            "--work-dir",
+            str(work),
+            "--result",
+            str(work / "result.json"),
+            "--deadline",
+            str(time.monotonic() + 240),
+            "--side",
+            "candidate",
+            "--commit",
+            "b" * 40,
+            "--vakint-backend",
+            "rustred",
+        ]
+        with (
+            patch.object(sys, "argv", arguments),
+            patch.object(producer, "measure") as measure,
+            self.assertRaisesRegex(ValueError, "declared comparison"),
+        ):
+            producer.sample_main()
+        measure.assert_not_called()
 
     def test_precise_preparation_stays_inside_one_deadline_and_is_reused_per_role(self):
         fixture = producer.Fixture.from_suite(
