@@ -534,3 +534,38 @@ fn fast_path_declines_spectators_that_simplification_rewrites() {
         let _ = assert_route(&engine, &settings, input, false);
     }
 }
+
+/// A scale named like the first protected mass symbol
+/// (`vakint::protected_mass_symbol_0`) does not capture a mass spelled with
+/// the scale logarithm `vakint::logmUVmu`: its value is that of an ordinary
+/// mass symbol renamed afterwards, at the same scale, which stays in the
+/// result. The fast route declines it, directly and in the shadow run.
+#[test]
+fn protected_masses_avoid_the_settings_symbols() {
+    let engine = Vakint::new().unwrap();
+    let scale = "vakint::protected_mass_symbol_0";
+    let settings = VakintSettings {
+        mu_r_sq_symbol: scale.into(),
+        ..settings(2)
+    };
+    let control = assert_route(
+        &engine,
+        &settings,
+        "topo(I1L(user_space::mass_control,1))",
+        true,
+    );
+    let value = assert_route(&engine, &settings, "topo(I1L(vakint::logmUVmu,1))", false);
+    let renamed = control
+        .replace(
+            vakint_parse!("user_space::mass_control")
+                .unwrap()
+                .to_pattern(),
+        )
+        .with(vakint_parse!("vakint::logmUVmu").unwrap().to_pattern())
+        .expand();
+    assert!(
+        (&value - &renamed).expand().is_zero(),
+        "{value} differs from the renamed control {renamed}"
+    );
+    assert!(value.contains_symbol(symbolica::symbol!(scale)), "{value}");
+}

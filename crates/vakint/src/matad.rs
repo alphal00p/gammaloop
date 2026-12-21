@@ -346,6 +346,9 @@ impl MATAD {
         if !placeholders.is_empty() {
             occupied.extend(evaluated_integral.get_all_symbols(true));
             occupied.extend(muv_sq_atom.get_all_symbols(true));
+            // The normalization adds the regulator, the scale and the loop
+            // normalization, which the result need not contain yet.
+            occupied.extend(crate::projection::settings_symbols(settings));
         }
         let mut protected = Vec::new();
         for placeholder in placeholders {
