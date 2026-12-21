@@ -678,14 +678,20 @@ impl Integrated<'_> {
                     usize::try_from(self.vakint_settings.number_of_terms_in_epsilon_expansion)
                         .wrap_err("Vakint epsilon expansion depth must be nonnegative")?;
                 let depth = expansion_depth.max(n_loops + 1);
-                let residue = series(integrated.expression(), depth)?
-                    .terms()
-                    .filter(|(power, _)| *power == -1)
-                    .fold(Atom::Zero, |sum, (_, coefficient)| sum + coefficient);
-                let integrated = integrated
-                    .try_add(&integrated.with_checked_expression(
-                        lorentz.restore_axial_ward_identity(&residue),
-                    )?)?;
+                // Only the BMHV restoration reads the residue; the other schemes
+                // need the single expansion below.
+                let integrated =
+                    if matches!(lorentz, LorentzCtx::BmhvAxial(_)) {
+                        let residue = series(integrated.expression(), depth)?
+                            .terms()
+                            .filter(|(power, _)| *power == -1)
+                            .fold(Atom::Zero, |sum, (_, coefficient)| sum + coefficient);
+                        integrated.try_add(&integrated.with_checked_expression(
+                            lorentz.restore_axial_ward_identity(&residue),
+                        )?)?
+                    } else {
+                        integrated
+                    };
                 let expanded = series(integrated.expression(), depth)?.map_coeff(|coefficient| {
                     marker.apply(
                         UvOperation::Series,
