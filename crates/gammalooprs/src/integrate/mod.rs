@@ -2683,6 +2683,27 @@ fn write_interrupted_numerical_stability_outputs(
 }
 
 /// Integrate function used for local runs
+/// Partition `0..cur_points` across `cores` workers as evenly as possible,
+/// returning `(start_index, point_count)` per worker. The first
+/// `cur_points % cores` workers receive one extra point so the counts differ
+/// by at most 1 and never underflow when `cur_points < cores * ceil(cur_points / cores)`.
+fn distribute_points_per_core(cur_points: usize, cores: usize) -> Vec<(usize, usize)> {
+    if cores == 0 {
+        return Vec::new();
+    }
+    let base = cur_points / cores;
+    let remainder = cur_points % cores;
+    let mut start = 0;
+    (0..cores)
+        .map(|core_id| {
+            let count = base + usize::from(core_id < remainder);
+            let range = (start, count);
+            start += count;
+            range
+        })
+        .collect()
+}
+
 pub fn havana_integrate<S>(
     request: HavanaIntegrateRequest,
     mut status_emitter: S,
@@ -2931,17 +2952,7 @@ where
             }
         };
 
-        // the number of points per core is the same for all cores, except for the last one
-        let target_points_per_core = (cur_points - 1) / cores + 1;
-        let n_points_per_core = (0..cores)
-            .map(|core_id| {
-                if core_id + 1 == cores {
-                    cur_points - target_points_per_core * (cores - 1)
-                } else {
-                    target_points_per_core
-                }
-            })
-            .collect_vec();
+        let points_per_core = distribute_points_per_core(cur_points, cores);
 
         let iteration_start = Instant::now();
         let mut current_batch_size = initial_batch_size(batching);
@@ -2988,10 +2999,9 @@ where
         for slot in &slots {
             slot.require_committed_observables()?;
         }
-        let mut worker_states = n_points_per_core
+        let mut worker_states = points_per_core
             .iter()
-            .enumerate()
-            .map(|(core_id, &n_points)| {
+            .map(|&(start_index, n_points)| {
                 CoreIterationState::new(
                     slots.iter().map(|slot| slot.integrand.clone()).collect(),
                     integration_state.sampling_correlation_mode,
@@ -3002,7 +3012,7 @@ where
                         .collect_vec(),
                     integration_state.monitored_discrete_path.as_deref(),
                     integration_seed + integration_state.iter as u64,
-                    target_points_per_core * core_id,
+                    start_index,
                     n_points,
                 )
             })
@@ -4579,6 +4589,29 @@ mod tests {
     use std::process;
     use std::time::{SystemTime, UNIX_EPOCH};
     use symbolica::numerical_integration::ContinuousGrid;
+
+    #[test]
+    fn distribute_points_per_core_partitions_evenly_without_underflow() {
+        for (cur_points, cores) in [(10_000, 128), (5, 128), (100_000, 100), (1, 1), (0, 8)] {
+            let ranges = distribute_points_per_core(cur_points, cores);
+            assert_eq!(ranges.len(), cores, "({cur_points}, {cores})");
+            let mut expected_start = 0;
+            let mut min_count = usize::MAX;
+            let mut max_count = 0;
+            for &(start, count) in &ranges {
+                assert_eq!(start, expected_start, "({cur_points}, {cores})");
+                expected_start += count;
+                min_count = min_count.min(count);
+                max_count = max_count.max(count);
+            }
+            assert_eq!(expected_start, cur_points, "({cur_points}, {cores})");
+            assert!(
+                max_count - min_count <= 1,
+                "({cur_points}, {cores}): min={min_count} max={max_count}"
+            );
+        }
+        assert!(distribute_points_per_core(10, 0).is_empty());
+    }
 
     #[test]
     fn observable_publication_preserves_bytes_archives_and_resume_format() {
