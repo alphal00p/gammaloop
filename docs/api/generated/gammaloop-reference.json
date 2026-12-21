@@ -19501,6 +19501,14 @@
       "required": false,
       "default": null,
       "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.smooth_reference.reference_cut_groups",
+      "value_type": "object",
+      "description": "Per-graph overrides of `reference_cut_group` keyed by graph name, used\nfor `reference = \"cut_group\"`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
     }
   ]
 }
