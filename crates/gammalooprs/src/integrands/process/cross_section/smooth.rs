@@ -161,7 +161,8 @@ impl<'a> SmoothPieceClassifier<'a> {
         threshold_order: usize,
         lu_order: usize,
     ) -> SmoothPieceCollection {
-        let Ok(classified) = self.classify_piece(plan.reference(), owner, sides) else {
+        let Ok(classified) = self.classify_piece(plan.reference_for(self.graph_name), owner, sides)
+        else {
             // Keep the piece so `smooth_counterterm_contributions` reports the error.
             return SmoothPieceCollection::ScalarOnly;
         };
@@ -194,7 +195,7 @@ impl CrossSectionGraphTerm {
     /// Reject a reference cut group that this graph does not evaluate, and a graph
     /// generated without the counterterms of its thresholds that are cuts.
     pub(super) fn validate_smooth_reference(&self, plan: &SmoothReferencePlan<'_>) -> Result<()> {
-        let group = plan.settings.reference_cut_group;
+        let group = plan.reference_cut_group_for(&self.graph.name);
         if plan.settings.reference == SmoothReference::CutGroup
             && (group >= self.cut_group_data.cut_groups.len()
                 || !self.counterterm.cut_group_is_active(CutGroupId(group)))
@@ -445,8 +446,11 @@ impl CrossSectionGraphTerm {
             certificate: self
                 .raised_pole_certificate(context.externals, context.plan.scale_invariant),
         };
-        let Some((class, reference_groups, mean_over)) =
-            classifier.classify_piece(context.plan.reference(), owner, &piece.sides)?
+        let Some((class, reference_groups, mean_over)) = classifier.classify_piece(
+            context.plan.reference_for(&self.graph.name),
+            owner,
+            &piece.sides,
+        )?
         else {
             return Ok(None);
         };

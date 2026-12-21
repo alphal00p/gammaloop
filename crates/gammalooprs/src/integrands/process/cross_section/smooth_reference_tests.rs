@@ -887,3 +887,86 @@ fn skipped_cut_threshold_counterterms_fail_warm_up() {
     fixture.configure(unsubtracted);
     assert!(magnitude(&bins(&fixture.evaluate(points()[0]))) > 0.0);
 }
+
+/// Per-graph `reference_cut_groups` overrides match the equivalent global
+/// `reference_cut_group`, preserve `M0` while changing `M1`/`M2` relative to a
+/// different cut group, reject unknown graphs only for `cut_group`, and reject
+/// inactive per-graph cut group ids.
+#[test]
+fn per_graph_reference_cut_groups_override_and_validate() {
+    let mut fixture = Fixture::build();
+    let graph_name = match fixture.integrand() {
+        ProcessIntegrand::CrossSection(integrand) => {
+            integrand.data.graph_terms[0].graph.name.clone()
+        }
+        _ => panic!("a cross section builds a cross-section integrand"),
+    };
+    let point = points()[0];
+
+    fixture.configure(smooth_settings(SmoothReferenceSettings {
+        reference_cut_group: 0,
+        ..smooth(LEGENDRE, SmoothReference::CutGroup)
+    }));
+    let (primary_0, bins_0) = fixture.smooth_bins(point);
+
+    fixture.configure(smooth_settings(SmoothReferenceSettings {
+        reference_cut_group: 1,
+        ..smooth(LEGENDRE, SmoothReference::CutGroup)
+    }));
+    let (primary_1, bins_1) = fixture.smooth_bins(point);
+
+    let mut override_settings = SmoothReferenceSettings {
+        reference_cut_group: 0,
+        ..smooth(LEGENDRE, SmoothReference::CutGroup)
+    };
+    override_settings
+        .reference_cut_groups
+        .insert(graph_name.clone(), 1);
+    fixture.configure(smooth_settings(override_settings));
+    let (primary_override, bins_override) = fixture.smooth_bins(point);
+
+    assert_eq!(primary_override, primary_1);
+    assert_eq!(bins_override, bins_1);
+    assert_close(primary_override, primary_0, magnitude(&bins_0), 1e-12);
+    assert_close(bins_override[0], bins_0[0], magnitude(&bins_0), 1e-12);
+    assert!(
+        (bins_override[1][0] - bins_0[1][0]).abs() > 0.0
+            || (bins_override[2][0] - bins_0[2][0]).abs() > 0.0,
+        "expected reference group 1 to differ from group 0 in M1 or M2: {bins_0:?} vs {bins_override:?}"
+    );
+
+    // Unknown graph is rejected for `cut_group`, ignored for `mean` and `zero`.
+    let mut unknown = SmoothReferenceSettings {
+        reference_cut_group: 0,
+        ..smooth(LEGENDRE, SmoothReference::CutGroup)
+    };
+    unknown
+        .reference_cut_groups
+        .insert("missing_graph".to_string(), 0);
+    let err = fixture
+        .try_configure(smooth_settings(unknown.clone()))
+        .unwrap_err();
+    assert!(
+        format!("{err:?}").contains("unknown graph 'missing_graph'"),
+        "{err:?}"
+    );
+    for reference in [SmoothReference::Mean, SmoothReference::Zero] {
+        let mut ignored = unknown.clone();
+        ignored.reference = reference;
+        fixture.configure(smooth_settings(ignored));
+    }
+
+    // Inactive per-graph cut group is rejected even when the fallback group is valid.
+    let mut inactive = SmoothReferenceSettings {
+        reference_cut_group: 0,
+        ..smooth(LEGENDRE, SmoothReference::CutGroup)
+    };
+    inactive.reference_cut_groups.insert(graph_name, 17);
+    let err = fixture
+        .try_configure(smooth_settings(inactive))
+        .unwrap_err();
+    assert!(
+        format!("{err:?}").contains("reference cut group 17"),
+        "{err:?}"
+    );
+}
