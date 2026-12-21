@@ -122,16 +122,31 @@ const TRUNCATION_MARGIN_BITS: u32 = 4;
 /// `depth + 1 <= 2^7` splits of two factors each, so a tail below
 /// `2^-(bits + margin + depth + 9)` bounds the total. The logarithms are an
 /// integer term-count estimate, computed in `f64` with one spare term.
-fn series_terms(depth: u32, bits: u32) -> u32 {
+///
+/// # Errors
+///
+/// A term count that does not fit in `u32` is refused before anything is
+/// allocated for the sum.
+fn series_terms(depth: u32, bits: u32) -> Result<u32, String> {
+    const OUT_OF_RANGE: &str = "MZV series length out of range";
     let j = depth.saturating_sub(1);
     let log2_factorial = (2..=j).map(|i| f64::from(i).log2()).sum::<f64>();
-    let target = f64::from(bits) + f64::from(TRUNCATION_MARGIN_BITS + depth + 9) + 3_f64.log2();
-    let mut terms = (2 * j).max(bits);
+    let margin = TRUNCATION_MARGIN_BITS
+        .checked_add(depth)
+        .and_then(|margin| margin.checked_add(9))
+        .ok_or(OUT_OF_RANGE)?;
+    let target = f64::from(bits) + f64::from(margin) + 3_f64.log2();
+    let mut terms = j.checked_mul(2).ok_or(OUT_OF_RANGE)?.max(bits);
     loop {
         let growth = f64::from(j) * (1.0 + f64::from(terms).ln()).log2() - log2_factorial;
-        let needed = (target + growth.max(0.0)).ceil() as u32 + 1;
+        let estimate = (target + growth.max(0.0)).ceil();
+        // An explicit bound: `as` would saturate a larger (or NaN) estimate.
+        if estimate.is_nan() || estimate >= f64::from(u32::MAX) {
+            return Err(OUT_OF_RANGE.into());
+        }
+        let needed = (estimate as u32).checked_add(1).ok_or(OUT_OF_RANGE)?;
         if terms >= needed {
-            return terms;
+            return Ok(terms);
         }
         terms = needed;
     }
@@ -210,7 +225,8 @@ fn mzv_float(indices: &[i64], bits: u32) -> Result<Float, String> {
         .flat_map(|&n| std::iter::repeat_n(0_u8, n as usize - 1).chain([1]))
         .collect::<Vec<_>>();
     let weight = u32::try_from(letters.len()).map_err(|_| "MZV weight out of range")?;
-    let terms = series_terms(weight, bits) as usize;
+    let terms = usize::try_from(series_terms(weight, bits)?)
+        .map_err(|_| "MZV series length out of range")?;
     let mut total = Float::new(working);
     for split in 0..=letters.len() {
         crate::execution::checkpoint().map_err(|error| error.to_string())?;
@@ -327,6 +343,19 @@ mod tests {
             assert!(tracked_mzv(&indices, 64).is_err(), "{indices:?}");
         }
         assert!(evaluable_indices(&[MAX_MZV_WEIGHT]));
+    }
+
+    /// A term count beyond `u32` is an error, not a saturated or wrapped
+    /// count.
+    #[test]
+    fn oversized_series_lengths_are_rejected() {
+        let depth = u32::try_from(MAX_MZV_WEIGHT).unwrap();
+        assert!(series_terms(depth, 64).is_ok_and(|terms| terms >= 64));
+        for bits in [u32::MAX, u32::MAX - 16] {
+            assert!(series_terms(depth, bits).is_err(), "{bits}");
+            assert!(series_terms(1, bits).is_err(), "{bits}");
+        }
+        assert!(series_terms(u32::MAX, 64).is_err());
     }
 
     /// The bounded ball contains a far more precise evaluation, at weight

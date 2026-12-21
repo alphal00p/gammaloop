@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Div;
+use std::sync::{LazyLock, Mutex};
 
 mod materialize;
 pub(crate) use materialize::{materialize, materialize_named, snapshot_reference};
@@ -1739,7 +1740,6 @@ pub(crate) fn evaluate_named_with_errors(
 /// every evaluation that touches it, and each result also carries it as a
 /// typed warning; logging it again each time floods notebook consoles.
 pub(crate) fn log_once(warning: &impl std::fmt::Display) {
-    use std::sync::{LazyLock, Mutex};
     /// Distinct texts remembered; beyond it every warning is logged again.
     const REMEMBERED: usize = 4096;
     static LOGGED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
