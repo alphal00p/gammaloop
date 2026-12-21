@@ -1445,6 +1445,12 @@ the pair table asks it before solving a pair whenever the literal conic data and
 inside the normal binary64 square domain (preventing squared-norm underflow or overflow in the
 physical center check); pairs outside that domain fall through to the full solve.
 
+When an evaluation starts at `Double` without active event selectors, canonical cut roots and
+threshold existence may be prepared on a guarded 256-bit pass with certified root-error bounds,
+existence margins, and 320-bit directed MPFR `f64` rounding enclosures. Any uncertain point falls
+back to full canonical precision, and any escalation above `Double` replaces guarded overlap
+authority with full canonical geometry before higher-precision dispatch.
+
 `threshold_multiplier` owns scalar kinematic binding and eager evaluators. Shared and local
 function-map scopes are resolved before the existing Symbolica function-map construction;
 only reachable scalar functions enter evaluation. Multipliers are evaluated separately for

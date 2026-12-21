@@ -394,6 +394,7 @@ impl RadialRootDiagnostics {
 
     /// Solve for a function whose terms sum in magnitude to `magnitude(r)`, which can exceed
     /// `e_cm`. The magnitude is evaluated only for the endpoints of an exhausted bracket.
+    // Extends `Self::solve` with one `magnitude` closure while keeping the same solver contract.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn solve_with_magnitude<T: FloatLike>(
         &mut self,

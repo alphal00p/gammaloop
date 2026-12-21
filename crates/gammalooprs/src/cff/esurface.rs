@@ -845,6 +845,7 @@ impl EsurfaceSubspacePlan {
     /// # Errors
     /// Returns a structural error when fixed energies require a boundary that
     /// cannot be certified from this surface's topology and exact routing.
+    // Mirrors `Esurface::classify_existence_subspace` without bundling transient kinematic refs.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn classify<T: FloatLike>(
         &self,
@@ -906,6 +907,7 @@ impl EsurfaceSubspacePlan {
     /// so the shift and every component of the shift vector are bounded by `G * scale`, with
     /// error `G * scale * relative_error`. Here `G` sums the signed term counts below. The
     /// invariant margin is quadratic in them.
+    // Mirrors `Self::classify` plus the caller's `KinematicErrorBall` without an adapter struct.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn certified_existence<T: FloatLike>(
         &self,
@@ -2566,6 +2568,7 @@ impl Esurface {
 
     /// Prepare repeated radial evaluations along one ray of an active subspace.
     /// This keeps the scale-then-route association of subspace evaluation.
+    // Matches `compute_self_and_r_derivative_subspace` while borrowing the caller's ray inputs.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn subspace_ray<'a, T: FloatLike>(
         &self,

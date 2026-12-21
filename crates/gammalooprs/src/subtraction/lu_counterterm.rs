@@ -2126,6 +2126,7 @@ impl LUCounterTerm {
     ///
     /// `source_externals` and `source_masses` are the exact canonical values, which are only
     /// rounded and never combined with a cut solution.
+    // Keeps canonical and lower-precision inputs distinct at the single `guarded_geometry` call site.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn guarded_canonical_geometry<T: FloatLike>(
         &mut self,
@@ -2276,6 +2277,7 @@ impl LUCounterTerm {
     /// [`Self::canonical_geometry`]. Canonical preparation chose the identity-frame
     /// centers once; native adoption retains those decisions and rebuilds only
     /// each member's actual fixed data.
+    // Passes the borrowed graph, mass, LMB, settings, and canonical overlap authority directly.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_shared_overlaps<T: FloatLike>(
         &mut self,

@@ -23,10 +23,16 @@ use crate::utils::newton_solver::{RadialRootDiagnostics, RadialRootIdentity};
 use crate::utils::{ArbPrec, F, Length, SamplingFloat};
 use color_eyre::Result;
 use linnet::half_edge::involution::EdgeVec;
+use symbolica::domains::float::FixedPrecision;
 
 /// Bound on the relative roundoff of any sum formed here. It exceeds the unit roundoff of the
 /// sampling precision by more than the number of terms in a physical momentum routing.
 const ROUNDOFF_BITS: i32 = -240;
+
+const _: () = assert!(
+    SamplingFloat::BINARY_PRECISION >= (-ROUNDOFF_BITS) as usize + 16,
+    "ROUNDOFF_BITS must leave at least 16 guard bits above SamplingFloat unit roundoff"
+);
 
 /// Relative distance by which an `f64` root seed is moved outside the surface. One further
 /// Newton step from there is already more accurate than the seed.

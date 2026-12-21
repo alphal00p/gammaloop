@@ -3004,8 +3004,9 @@ mod tests {
         );
     }
 
-    /// Pairwise overlapping spheroids without a common point, and a far one. The component of
-    /// the three has no center, so the general search decides, reusing every decision it repeats.
+    /// Pairwise overlapping spheroids without a common point, and a far one. Pre-SOCP
+    /// supporting-plane certificates separate the far surface from all three, and the general
+    /// search reuses the overlapping pair decisions from the pair table.
     #[test]
     fn components_without_a_center_fall_back_to_the_general_search() {
         let side = 1.9;
@@ -3030,8 +3031,8 @@ mod tests {
         assert_eq!(comparison.reused_centers, 3);
     }
 
-    /// A chain whose ends are certified disjoint is not a union of cliques: the general search
-    /// decides it alone.
+    /// A chain whose ends are certified disjoint is resolved by the general search without
+    /// assuming clique components.
     #[test]
     fn components_with_separated_members_fall_back_to_the_general_search() {
         let thresholds =
@@ -3057,7 +3058,8 @@ mod tests {
     }
 
     /// Even when a numerically inconsistent oracle misses the overlap of a pair inside a cluster,
-    /// Candidate A + pair certification preserves the exact reference groups and decisions.
+    /// pair memoization and pre-SOCP certification preserve the exact reference groups and
+    /// decisions.
     #[test]
     fn pair_memo_preserves_reference_under_inconsistent_pair_decision() {
         let thresholds = SpheroidThresholds::new(&[
