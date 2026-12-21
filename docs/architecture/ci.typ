@@ -590,6 +590,9 @@ manifest case and delegates paired execution, numerical qualification, regressio
 screening and sealed evidence to the commit-pinned gammabench framework.
 The fixture manifest and native measurement semantics remain in this repository.
 `benchmarks/performance/gammabench.rev` pins the framework by complete commit.
+Every performance-based change must add a representative case to `suite.toml` and the
+corresponding benchmark in gammabench; see
+#link("../../CONTRIBUTING.typ#performance-benchmarks")[the contributor requirement].
 
 `.github/scripts/run_performance.py` compares two normal CLI packages on one
 worker, outside cached Nix check derivations. Build each revision once; every
