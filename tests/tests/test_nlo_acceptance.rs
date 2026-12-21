@@ -20,3 +20,6 @@ mod gamma_star_ttx;
 
 #[path = "test_nlo_acceptance/roles.rs"]
 mod roles;
+
+#[path = "test_nlo_acceptance/z_bbx_singlet_larin.rs"]
+mod z_bbx_singlet_larin;

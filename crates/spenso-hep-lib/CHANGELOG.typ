@@ -7,6 +7,13 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+=== Added
+
+- the four-dimensional Levi-Civita tensor `spenso::epsilon` in `hep_lib` and
+  `hep_lib_atom`, with `epsilon^{0123} = -i` so that
+  `Tr[gamma5 gamma^a gamma^b gamma^c gamma^d] = 4 epsilon^{abcd}` with the Weyl
+  `gamma5` of the library
+
 == #link("https://github.com/alphal00p/spenso/compare/spenso-hep-lib-v0.1.6...spenso-hep-lib-v0.1.7")[0.1.7] - 2026-01-14
 
 === Other
