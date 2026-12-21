@@ -787,7 +787,7 @@ class ProducerTests(unittest.TestCase):
     def test_nnlo_probe_keeps_threshold_and_uv_counterterms(self):
         name = "gl297-nnlo-thresholds"
         fixture = producer.Fixture.from_suite(self.suite, name, self.repository)
-        self.assertEqual(fixture.timeout, 240)
+        self.assertEqual(fixture.timeout, 360)
         self.assertEqual(fixture.corpus["continuous_dimension"], 12)
         self.assertEqual(fixture.corpus["discrete_dim"], [0, 0])
         self.assertEqual(len(fixture.corpus["points"]), 2)
@@ -842,6 +842,38 @@ class ProducerTests(unittest.TestCase):
         self.assertNotEqual(
             fixture.hashes["fixture_sha256"], changed.hashes["fixture_sha256"]
         )
+
+    def test_nnlo_probe_extends_only_its_budget(self):
+        from gammabench.gate import validate_policy
+
+        args = SimpleNamespace(
+            baseline_commit="a" * 40,
+            candidate_commit="b" * 40,
+            baseline_binary=Path(sys.executable),
+            candidate_binary=Path(sys.executable),
+            input_root=self.repository,
+            work_dir=self.directory / "private",
+            output_dir=self.directory / "public",
+        )
+        with patch("gammabench.gate.run", return_value=0) as gate:
+            self.assertEqual(
+                producer.run_case(args, self.suite, "gl297-nnlo-thresholds"), 0
+            )
+        definition = json.loads(gate.call_args.args[0].read_text())
+        policy = json.loads(gate.call_args.kwargs["policy_path"].read_text())
+        # gammabench rejects budgets above 240 seconds outside this class.
+        self.assertEqual(validate_policy(policy, definition), policy)
+        self.assertEqual(
+            (policy["budget_class"], policy["budget_seconds"]), ("slow", 360)
+        )
+        self.assertNotIn("confirm_on_correctness_failure", policy)
+        with self.assertRaisesRegex(ValueError, "family's budget"):
+            producer.Fixture(
+                self.fixture.card,
+                self.fixture.corpus,
+                self.fixture.config | {"fixture_timeout_seconds": 361},
+                self.repository,
+            )
 
     @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
     def test_all_nineteen_cases_run_through_real_hyperfine_and_seal(self):

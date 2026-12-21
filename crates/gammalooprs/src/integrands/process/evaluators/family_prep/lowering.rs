@@ -224,24 +224,43 @@ impl FamilySignature<'_> {
     }
 }
 
+/// Calls of one family that shares a canonical shadow.
+#[derive(Clone, Copy)]
+struct ShadowMember<'a> {
+    /// Distinct argument tuples, absent for a family without formals.
+    call_args: Option<&'a HashSet<Vec<Atom>>>,
+    /// Number of call sites.
+    sites: usize,
+}
+
 /// Monomial-basis limits of the families that share one canonical shadow.
 #[derive(Clone, Copy)]
 struct ShadowGroup {
     /// Largest accepted basis, bounding both each member and the combined
-    /// weighted elements of the group.
+    /// weighted elements of the group. Members count their calls separately,
+    /// since each member expands its own call sites.
     max_monomials: usize,
+    /// Calls of the group; members called at equal arguments evaluate the
+    /// shared body there only once.
     calls: ShadowCalls,
 }
 
 impl ShadowGroup {
-    fn new(members: &[ShadowCalls]) -> Self {
+    fn new(members: &[ShadowMember<'_>]) -> Self {
+        let distinct_args = members
+            .iter()
+            .filter_map(|member| member.call_args)
+            .flatten()
+            .collect::<HashSet<_>>();
         Self {
             max_monomials: monomial_basis::group_max_monomials(
-                members.iter().map(|calls| calls.unique),
+                members
+                    .iter()
+                    .map(|member| member.call_args.map_or(0, HashSet::len)),
             ),
             calls: ShadowCalls {
-                unique: members.iter().map(|calls| calls.unique).sum(),
-                sites: members.iter().map(|calls| calls.sites).sum(),
+                unique: distinct_args.len(),
+                sites: members.iter().map(|member| member.sites).sum(),
             },
         }
     }
@@ -551,9 +570,9 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
     }
 
     /// Calls of one family alone.
-    fn shadow_calls(&self, signature: &FamilySignature<'_>) -> ShadowCalls {
-        ShadowCalls {
-            unique: signature.unique_calls,
+    fn shadow_member(&self, signature: &FamilySignature<'_>) -> ShadowMember<'a> {
+        ShadowMember {
+            call_args: self.survey.unique_call_args.get(&signature.index),
             sites: self
                 .survey
                 .call_sites
@@ -690,7 +709,7 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
         let group = canonical_key
             .as_ref()
             .and_then(|key| self.canonical_groups.get(key).copied())
-            .unwrap_or_else(|| ShadowGroup::new(&[self.shadow_calls(&signature)]));
+            .unwrap_or_else(|| ShadowGroup::new(&[self.shadow_member(&signature)]));
         let shadow = match cached_body {
             CachedFamilyBody::ScalarConst(value) => value.clone(),
             CachedFamilyBody::Tensor(body) => {
@@ -1083,20 +1102,20 @@ pub(super) fn lower_families(
         .iter()
         .map(|signature| lowerer.canonical_key(signature))
         .collect::<Vec<_>>();
-    let mut group_calls = HashMap::<CanonicalFamilyKey, Vec<ShadowCalls>>::new();
+    let mut group_members = HashMap::<CanonicalFamilyKey, Vec<ShadowMember<'_>>>::new();
     let mut shadow_index = HashMap::<usize, usize>::with_capacity(signatures.len());
     for (position, (signature, key)) in signatures.iter().zip(&canonical_keys).enumerate() {
         shadow_index.insert(signature.index, position);
         if !signature.inlines_raw()
             && let Some(key) = key
         {
-            group_calls
+            group_members
                 .entry(key.clone())
                 .or_default()
-                .push(lowerer.shadow_calls(signature));
+                .push(lowerer.shadow_member(signature));
         }
     }
-    lowerer.canonical_groups = group_calls
+    lowerer.canonical_groups = group_members
         .into_iter()
         .map(|(key, members)| (key, ShadowGroup::new(&members)))
         .collect();
@@ -1350,4 +1369,65 @@ pub(super) fn retain_reachable_generated(
         .enumerate()
         .filter_map(|(index, entry)| reachable.contains(&index).then_some(entry))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+
+    use super::*;
+
+    #[test]
+    fn canonical_families_share_evaluations_but_not_expansion_budget() {
+        let calls = |range: Range<usize>| {
+            range
+                .map(|argument| vec![Atom::num(argument)])
+                .collect::<HashSet<_>>()
+        };
+        let group = |members: [&HashSet<Vec<Atom>>; 2]| {
+            ShadowGroup::new(&members.map(|call_args| ShadowMember {
+                call_args: Some(call_args),
+                sites: call_args.len(),
+            }))
+        };
+
+        let shared = group([&calls(0..4), &calls(0..4)]);
+        assert_eq!(
+            shared.calls,
+            ShadowCalls {
+                unique: 4,
+                sites: 8,
+            }
+        );
+        let disjoint = group([&calls(0..4), &calls(4..8)]);
+        assert_eq!(
+            disjoint.calls,
+            ShadowCalls {
+                unique: 8,
+                sites: 8,
+            }
+        );
+        // Slicing pays off for eight distinct evaluations of this body, but not
+        // for four evaluations shared by both families.
+        let decomp = CachedMonomialDecomp {
+            raw_unique_bytes: 2_000,
+            total_coeff_bytes: 0,
+            slices: (0..2)
+                .map(|power| CachedMonomialSlice {
+                    monomial: Atom::num(power),
+                    comp_coeffs: Vec::new(),
+                })
+                .collect(),
+        };
+        assert!(!decomp.reduces_work(shared.calls, 36));
+        assert!(decomp.reduces_work(disjoint.calls, 36));
+
+        // Both families still expand their own calls into the outer root.
+        let call_args = calls(0..1024);
+        assert_eq!(
+            group([&call_args, &call_args]).max_monomials,
+            monomial_basis::group_max_monomials([1024, 1024])
+        );
+        assert_eq!(group([&call_args, &call_args]).max_monomials, 8);
+    }
 }

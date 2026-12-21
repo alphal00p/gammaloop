@@ -193,7 +193,7 @@ jobs:
           # Let each binary resolve its own pinned libraries rather than
           # loading candidate libraries into the baseline through LD paths.
           # The runner measures the manifest's cases sequentially, with separate
-          # state, evidence and a four-minute budget for each comparison.
+          # state, evidence and the manifest's time budget for each comparison.
           nix --option post-build-hook "" shell --accept-flake-config --inputs-from ./candidate \
             nixpkgs#python313 nixpkgs#form nixpkgs#gcc nixpkgs#gnum4 \
             --command env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH PYTHONPATH="$PWD/gammabench/src" \

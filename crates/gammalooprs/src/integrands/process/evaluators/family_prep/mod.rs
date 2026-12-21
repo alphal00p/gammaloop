@@ -45,9 +45,9 @@ use catalog::FamilyKey;
 
 #[cfg(test)]
 pub(super) use catalog::{FamilyShadowInfo, shared_factor_families};
-pub(super) use combination::CombinedFamilies;
 #[cfg(test)]
 pub(super) use combination::combine_numerator_families;
+pub(super) use combination::{CombinedFamilies, OversizedOpenSums};
 #[cfg(test)]
 pub(super) use family_cache::COMPONENT_COLLECTION_TEST_STATE;
 pub(crate) use family_cache::PreparedNumeratorFamilyCache;
@@ -243,7 +243,15 @@ fn is_structural_function(view: AtomView<'_>) -> bool {
 /// rewriting it first only multiplies the calls and joint bodies to prepare, and
 /// can leave its parts open in the outer network. A combination of the supplied
 /// families therefore selects the families to rewrite, and is kept when nothing
-/// is rewritten. Formal-support splitting is requested to keep classes of closed
+/// is rewritten.
+///
+/// This selection keeps a long product of open sums factored even if its families
+/// have oversized interfaces. Expanding it would close them, at the cost of one
+/// joint call per pair of calls, and hide them from the rewrite whose smaller
+/// parts can stay factored. Sums that remain oversized are expanded by the final
+/// combination.
+///
+/// Formal-support splitting is requested to keep classes of closed
 /// families apart, so it applies to every family before combination.
 fn combine_after_rewriting_open_families(
     atoms: &[Atom],
@@ -260,8 +268,13 @@ fn combine_after_rewriting_open_families(
     let supplied_families = catalog.definitions().len();
     let (supplied, mut candidates) = match settings.numerator_family_split {
         NumeratorFamilySplit::InterfaceSize => {
-            let combined =
-                combination::combine_numerator_families(atoms, catalog, param_builder, symbols)?;
+            let combined = combination::combine_numerator_families(
+                atoms,
+                catalog,
+                param_builder,
+                symbols,
+                OversizedOpenSums::KeepFactored,
+            )?;
             let open_families = catalog.called_open_families(&combined.atoms);
             (Some(combined), open_families)
         }
@@ -291,16 +304,26 @@ fn combine_after_rewriting_open_families(
         settings.numerator_family_split,
         symbols,
     )?;
+    let kept_oversized_sums = supplied
+        .as_ref()
+        .is_some_and(|combined| combined.kept_oversized_sums);
     let unchanged = matches!((&factored, &split), (Cow::Borrowed(_), Cow::Borrowed(_)));
     let combined = match supplied {
-        Some(combined) if unchanged => combined,
-        _ => combination::combine_numerator_families(&split, catalog, param_builder, symbols)?,
+        Some(combined) if unchanged && !kept_oversized_sums => combined,
+        _ => combination::combine_numerator_families(
+            &split,
+            catalog,
+            param_builder,
+            symbols,
+            OversizedOpenSums::Expand,
+        )?,
     };
     debug_tags!(#generation, #profile, #summary;
         stage = "evaluator_stack_numerator_families_combined",
         elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
         supplied_families,
         candidate_families,
+        kept_oversized_sums,
         total_families = catalog.definitions().len(),
         combined_families = combined.joints.len(),
         "Combined closed numerator tensor families"
@@ -404,13 +427,22 @@ impl EvaluatorStack {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
     use std::slice;
 
+    use idenso::representations::Bispinor;
+    use spenso::algebra::complex::Complex;
     use spenso::network::library::symbolic::ETS;
+    use spenso::structure::representation::RepName;
+    use spenso::structure::slot::IsAbstractSlot;
 
-    use crate::initialisation::test_initialise;
+    use crate::initialisation;
     use crate::integrands::process::param_builder::FnMapEntry;
+    use crate::numerator::aind::Aind;
+    use crate::utils::F;
+    use crate::utils::hyperdual_utils::DualOrNot;
 
+    use super::super::{GenericEvaluator, GenericEvaluatorFloat};
     use super::*;
 
     /// Family `tag` with body `delta(a, b) g(mu, nu) (s + padding)`, whose open
@@ -442,7 +474,7 @@ mod tests {
 
     #[test]
     fn only_families_left_open_by_combination_are_factored_and_split() {
-        test_initialise().unwrap();
+        initialisation::test_initialise().unwrap();
         let head = symbol!("family_prep_test::open_family");
         let x = Atom::var(symbol!("family_prep_test::x"));
         let padding = Atom::sum((1i64..=80).map(|power| x.pow(power)).collect::<Vec<_>>());
@@ -486,6 +518,195 @@ mod tests {
             let (combined, families) = combine(&open);
             assert!(families > definitions.len());
             assert!(!combined.atoms[0].contains_symbol(head));
+        }
+    }
+
+    /// Families whose bodies pair the bispinor ports 1 to 8 in two terms of
+    /// each block. Every block of ports is one factor of the body.
+    fn paired_bispinor_families(
+        head: Symbol,
+        blocks: &[Range<i64>],
+    ) -> [Arc<NumeratorDefinition>; 2] {
+        let x = Atom::var(symbol!("family_prep_test::pair_x"));
+        let formals = (0..blocks.len())
+            .map(|block| Atom::var(symbol!(&format!("family_prep_test::pair_s{block}"))))
+            .collect::<Vec<_>>();
+        let bis = Bispinor {}.new_rep(4);
+        let metric = |a: i64, b: i64| {
+            let [a, b] = [a, b].map(|index| bis.slot::<Aind, _>(index as usize).to_atom());
+            function!(ETS.metric, a, b)
+        };
+        [0, 1].map(|tag| {
+            let rhs = Atom::product(blocks.iter().zip(&formals).map(|(ports, formal)| {
+                let padding = Atom::sum((1i64..=80).map(|power| x.pow(power) * (power + tag)));
+                let neighbours = Atom::product(ports.clone().step_by(2).map(|a| metric(a, a + 1)));
+                let crossed = Atom::product(
+                    ports
+                        .clone()
+                        .step_by(4)
+                        .flat_map(|a| [metric(a, a + 2), metric(a + 1, a + 3)]),
+                );
+                neighbours * (formal + padding) + crossed * formal
+            }));
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: FunctionBuilder::new(head)
+                        .add_arg(tag)
+                        .add_args(&formals)
+                        .finish(),
+                    rhs,
+                    tags: vec![Atom::num(tag)],
+                    args: formals
+                        .iter()
+                        .cloned()
+                        .map(|formal| Indeterminate::try_from(formal).unwrap())
+                        .collect(),
+                })
+                .unwrap(),
+            )
+        })
+    }
+
+    #[test]
+    fn contracted_sums_of_oversized_families_are_split_before_they_expand() {
+        initialisation::test_initialise().unwrap();
+        let builder = ParamBuilder::new_empty();
+        let combine = |definitions: &[Arc<NumeratorDefinition>], root: Atom, do_algebra| {
+            let settings = EvaluatorSettings {
+                do_algebra,
+                ..EvaluatorSettings::default()
+            };
+            let ctx = FamilyPrepContext::new(
+                &builder,
+                &settings,
+                symbol!("family_prep_test::alias"),
+                InliningPolicy::Always,
+            );
+            let mut catalog = FamilyCatalog::new(definitions).unwrap();
+            let combined =
+                combine_after_rewriting_open_families(&[root], &mut catalog, &ctx).unwrap();
+            (combined, catalog)
+        };
+
+        // Two disconnected blocks of 4^4 = 256 components each: contracted sums
+        // of 128 calls would expand into 128^2 joint calls.
+        const CALLS: i64 = 128;
+        let head = symbol!("family_prep_test::split_oversized_family");
+        let definitions = paired_bispinor_families(head, &[1..5, 5..9]);
+        for definition in &definitions {
+            assert_eq!(
+                catalog::open_interface_component_count(&definition.rhs),
+                Some(1 << 16)
+            );
+        }
+        let sum =
+            |tag: i64| Atom::sum((0..CALLS).map(|call| function!(head, tag, call, call + tag + 1)));
+        for do_algebra in [false, true] {
+            let (combined, catalog) = combine(&definitions, sum(0) * sum(1), do_algebra);
+            assert!(combined.joints.is_empty());
+            assert!(!combined.atoms[0].contains_symbol(head));
+            let AtomView::Mul(product) = combined.atoms[0].as_view() else {
+                panic!("the contracted sums stay factored")
+            };
+            assert_eq!(product.get_nargs(), 2);
+            for factor in product {
+                let AtomView::Add(sum) = factor else {
+                    panic!("each factor is a sum over the calls of one family")
+                };
+                assert_eq!(sum.get_nargs(), CALLS as usize);
+            }
+            let survey = catalog.survey(&combined.atoms, &builder).unwrap();
+            // Every original call becomes one call per block.
+            assert_eq!(survey.call_sites.len(), 4);
+            assert!(
+                survey
+                    .call_sites
+                    .values()
+                    .all(|&sites| sites == CALLS as usize)
+            );
+        }
+
+        // Short sums close in joint bodies without a large expansion.
+        let sum = |tag: i64| function!(head, tag, 1, 2) + function!(head, tag, 3, 4);
+        let (combined, catalog) = combine(&definitions, sum(0) * sum(1), true);
+        assert_eq!(catalog.definitions().len(), definitions.len());
+        assert_eq!(combined.joints.len(), 1);
+        assert!(!combined.atoms[0].contains_symbol(head));
+
+        // Families that cannot be split are expanded in the end, instead of
+        // reaching the outer network with their oversized interfaces.
+        let head = symbol!("family_prep_test::connected_oversized_family");
+        let definitions = paired_bispinor_families(head, slice::from_ref(&(1..9)));
+        let sum = |tag: i64| Atom::sum((0..17i64).map(|call| function!(head, tag, call)));
+        let (combined, catalog) = combine(&definitions, sum(0) * sum(1), true);
+        assert_eq!(catalog.definitions().len(), definitions.len());
+        assert_eq!(combined.joints.len(), 1);
+        assert!(!combined.atoms[0].contains_symbol(head));
+    }
+
+    #[test]
+    fn contracted_sums_of_oversized_families_preserve_values() {
+        initialisation::test_initialise().unwrap();
+        let head = symbol!("family_prep_test::oversized_value_family");
+        let definitions = paired_bispinor_families(head, &[1..5, 5..9]);
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [Atom::var(symbol!("family_prep_test::pair_x"))]
+            .into_iter()
+            .collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        let x = 0.5f64;
+        let padding = [0, 1].map(|tag| {
+            (1..=80)
+                .map(|power| x.powi(power) * f64::from(power + tag))
+                .sum::<f64>()
+        });
+        // The neighbouring and crossed pairings of four ports contract to
+        // 4^2 with themselves and to 4 with each other.
+        let block = |s: f64, t: f64| {
+            let (u, v) = (s + padding[0], t + padding[1]);
+            16.0 * (u * v + s * t) + 4.0 * (u * t + s * v)
+        };
+        // Two calls per sum are expanded; 17 calls keep the sums factored.
+        for calls in [2, 17] {
+            let sum = |tag: i32| {
+                Atom::sum((0..calls).map(|call| function!(head, tag, call, call + tag + 1)))
+            };
+            let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+                &[sum(0) * sum(1)],
+                &builder,
+                &definitions,
+                &settings,
+                symbol!("family_prep_test::oversized_value_alias"),
+                InliningPolicy::Always,
+            )
+            .unwrap();
+            let mut evaluator = GenericEvaluator::new_from_builder(
+                atoms,
+                &prepared,
+                None,
+                settings.optimization_settings(),
+                &settings,
+            )
+            .unwrap();
+            let values =
+                <f64 as GenericEvaluatorFloat>::get_evaluator(&mut evaluator)(&[Complex::new_re(
+                    F(x),
+                )]);
+            let [DualOrNot::NonDual(actual)] = values.as_slice() else {
+                panic!("expected one scalar result")
+            };
+            let expected = (0..calls)
+                .flat_map(|a| (0..calls).map(move |b| (f64::from(a), f64::from(b))))
+                .map(|(a, b)| block(a, b) * block(a + 1.0, b + 2.0))
+                .sum::<f64>();
+            assert!(
+                (actual.re.0 - expected).abs() <= 1e-12 * expected,
+                "calls={calls}, actual={}, expected={expected}",
+                actual.re.0
+            );
         }
     }
 

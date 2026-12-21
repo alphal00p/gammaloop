@@ -738,7 +738,9 @@ sum would exceed the case budget. Threshold counterterms contribute at both
 fixed points. Only SingleParametric is built: the other evaluator methods are
 covered by the smaller probes. `numerator_family_split` stays at its default,
 since a baseline without that setting could not read the shared card, and
-Rust tests cover its `formal_support` mode.
+Rust tests cover its `formal_support` mode. This case has a six-minute budget,
+so that a confirmation, which raises it to ten pairs, still fits on a noisy
+hosted runner.
 
 Generation uses Hyperfine 2.0.0 to measure the complete import, generation and state-save CLI process. Its raw export is retained and verified against the numeric metric; this scope supersedes the earlier Python-controller clock.
 Graph enumeration is outside this timing because every workload imports a fixed
@@ -783,7 +785,7 @@ The requested benchmark duration per point is five seconds for GL15, two
 seconds for the scalar route cases, 0.75 seconds per evaluator for GL16 and
 thermal GL1, and one second per evaluator for GL1, the top bubble and GL297. Shorter runs let runner
 timing noise alone make unchanged warm runtimes inconclusive, while a
-comparison with confirmation must still fit its four-minute budget. Every point uses ten warmup samples and ten timed batches. The CLI
+comparison with confirmation must still fit its case budget. Every point uses ten warmup samples and ten timed batches. The CLI
 calibrates sample counts from its warmup, so the actual warmed loop can be
 shorter than that target. Each revision generates its state once per trial,
 regardless of the number of methods.
@@ -811,7 +813,7 @@ revisions or representations.
 Scalar results use relative tolerance 10⁻⁹ with no absolute allowance, because
 an absolute floor suitable for GL15 could mask changes to their smaller values.
 Each topology/route comparison, including any confirmation run, has a
-four-minute budget. The collection can take longer than four minutes.
+four-minute budget, except the NNLO probe with six minutes. The collection can take longer than four minutes.
 Building the two CLI binaries is outside that budget. Exceeding it yields
 an inconclusive failure rather than a claimed performance regression.
 
@@ -864,8 +866,10 @@ dimensioned bounds; the framework verifies certificate identity and applies
 only the declared component allowances. It retains raw values and strict
 mismatch diagnostics alongside the qualified result. The slow case selects
 `correctness_format = "decimal"` so this comparison never rounds through
-binary64, and `budget_class = "slow"` for its 7200-second deadline. Ordinary
-cases retain the 240-second default. Each role prepares its state once inside
+binary64, and `budget_class = "slow"` for its 7200-second deadline. The NNLO
+probe also selects this class, because gammabench limits the default class to
+240 seconds, but keeps its 360-second budget and the fast confirmation behavior.
+Other cases retain the 240-second default. Each precise role prepares its state once inside
 its first trial, sharing that deadline with all paired samples and any
 confirmation. This preparation is not a paired generation metric.
 
@@ -948,7 +952,8 @@ only numeric evidence and revision/workload metadata.
 
 Each case retains discovery and any confirmation as separate immutable snapshots.
 The five-pair confirmation begins in the opposite order and shares the original
-240-second case budget. Numeric evidence includes the complete source commits,
+case budget: 360 seconds for the NNLO probe and 240 seconds for the other fast
+cases. Numeric evidence includes the complete source commits,
 Nix package identities, fixture hashes, output vectors, native metrics and
 Hyperfine exports. Private states and logs are never part of the upload.
 

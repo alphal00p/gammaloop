@@ -106,7 +106,7 @@ use compact_factors::COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES;
 use family_prep::{
     COMPONENT_COLLECTION_TEST_STATE, CacheFormals, CombinedFamilies, FamilyCatalog, FamilySymbols,
     FormalSupportFactors, MONOMIAL_BASIS_MAX_COMPONENT_BYTES, OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES,
-    combine_numerator_families, factor_disconnected_tensor_families,
+    OversizedOpenSums, combine_numerator_families, factor_disconnected_tensor_families,
 };
 #[cfg(test)]
 use subexpr_sharing::{SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES, SharedComponentSubexpressions};
@@ -4969,6 +4969,7 @@ mod tests {
         let CombinedFamilies {
             atoms: unfused,
             joints,
+            ..
         } = combine_numerator_families(
             std::slice::from_ref(&root),
             &FamilyCatalog::new(&[compact]).unwrap(),
@@ -4979,6 +4980,7 @@ mod tests {
                 shadow: SPENSO_TAG.tensor_symbol("evaluator_test::trace_binder_shadow"),
                 ..FamilySymbols::fresh()
             },
+            OversizedOpenSums::Expand,
         )
         .unwrap();
         assert!(joints.is_empty());
@@ -5063,6 +5065,7 @@ mod tests {
         let CombinedFamilies {
             atoms: prepared,
             joints,
+            ..
         } = combine_numerator_families(
             &roots,
             &FamilyCatalog::new(&definitions).unwrap(),
@@ -5073,6 +5076,7 @@ mod tests {
                 shadow,
                 ..FamilySymbols::fresh()
             },
+            OversizedOpenSums::Expand,
         )
         .unwrap();
         assert_eq!(joints.len(), 1);

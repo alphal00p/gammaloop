@@ -118,6 +118,7 @@ points = [[0.3684805278343727, 0.20242350926484026, 0.48242524836619227, 0.39199
 
 [nnlo-thresholds]
 card = "epem-tth-gl297-evaluators.toml"
+fixture_timeout_seconds = 360
 bench_duration_seconds = 1.0
 required_metrics = ["generation_seconds", "evaluator_build_seconds", "warm_runtime_seconds_per_sample", "generation_peak_ram_bytes"]
 correctness_tolerance = { absolute = 0.0, relative = 1e-9 }
