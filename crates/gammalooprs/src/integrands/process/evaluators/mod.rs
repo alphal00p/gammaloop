@@ -106,7 +106,7 @@ use compact_factors::COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES;
 use family_prep::{
     COMPONENT_COLLECTION_TEST_STATE, CacheFormals, CombinedFamilies, FamilyCatalog, FamilySymbols,
     FormalSupportFactors, MONOMIAL_BASIS_MAX_COMPONENT_BYTES, OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES,
-    OversizedOpenSums, combine_numerator_families, factor_disconnected_tensor_families,
+    OversizedOpenSums, factor_disconnected_tensor_families,
 };
 #[cfg(test)]
 use subexpr_sharing::{SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES, SharedComponentSubexpressions};
@@ -4970,7 +4970,7 @@ mod tests {
             atoms: unfused,
             joints,
             ..
-        } = combine_numerator_families(
+        } = family_prep::combine_numerator_families(
             std::slice::from_ref(&root),
             &FamilyCatalog::new(&[compact]).unwrap(),
             &builder,
@@ -5066,7 +5066,7 @@ mod tests {
             atoms: prepared,
             joints,
             ..
-        } = combine_numerator_families(
+        } = family_prep::combine_numerator_families(
             &roots,
             &FamilyCatalog::new(&definitions).unwrap(),
             &ParamBuilder::new_empty(),

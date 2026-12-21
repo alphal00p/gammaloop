@@ -569,27 +569,31 @@ mod tests {
         })
     }
 
+    /// Rewrite and combine the families called by `root`.
+    fn combine_root(
+        definitions: &[Arc<NumeratorDefinition>],
+        root: Atom,
+        do_algebra: bool,
+    ) -> (CombinedFamilies, FamilyCatalog) {
+        let builder = ParamBuilder::new_empty();
+        let settings = EvaluatorSettings {
+            do_algebra,
+            ..EvaluatorSettings::default()
+        };
+        let ctx = FamilyPrepContext::new(
+            &builder,
+            &settings,
+            symbol!("family_prep_test::alias"),
+            InliningPolicy::Always,
+        );
+        let mut catalog = FamilyCatalog::new(definitions).unwrap();
+        let combined = combine_after_rewriting_open_families(&[root], &mut catalog, &ctx).unwrap();
+        (combined, catalog)
+    }
+
     #[test]
     fn contracted_sums_of_oversized_families_are_split_before_they_expand() {
         initialisation::test_initialise().unwrap();
-        let builder = ParamBuilder::new_empty();
-        let combine = |definitions: &[Arc<NumeratorDefinition>], root: Atom, do_algebra| {
-            let settings = EvaluatorSettings {
-                do_algebra,
-                ..EvaluatorSettings::default()
-            };
-            let ctx = FamilyPrepContext::new(
-                &builder,
-                &settings,
-                symbol!("family_prep_test::alias"),
-                InliningPolicy::Always,
-            );
-            let mut catalog = FamilyCatalog::new(definitions).unwrap();
-            let combined =
-                combine_after_rewriting_open_families(&[root], &mut catalog, &ctx).unwrap();
-            (combined, catalog)
-        };
-
         // Two disconnected blocks of 4^4 = 256 components each: contracted sums
         // of 128 calls would expand into 128^2 joint calls.
         const CALLS: i64 = 128;
@@ -604,7 +608,7 @@ mod tests {
         let sum =
             |tag: i64| Atom::sum((0..CALLS).map(|call| function!(head, tag, call, call + tag + 1)));
         for do_algebra in [false, true] {
-            let (combined, catalog) = combine(&definitions, sum(0) * sum(1), do_algebra);
+            let (combined, catalog) = combine_root(&definitions, sum(0) * sum(1), do_algebra);
             assert!(combined.joints.is_empty());
             assert!(!combined.atoms[0].contains_symbol(head));
             let AtomView::Mul(product) = combined.atoms[0].as_view() else {
@@ -617,7 +621,9 @@ mod tests {
                 };
                 assert_eq!(sum.get_nargs(), CALLS as usize);
             }
-            let survey = catalog.survey(&combined.atoms, &builder).unwrap();
+            let survey = catalog
+                .survey(&combined.atoms, &ParamBuilder::new_empty())
+                .unwrap();
             // Every original call becomes one call per block.
             assert_eq!(survey.call_sites.len(), 4);
             assert!(
@@ -630,7 +636,7 @@ mod tests {
 
         // Short sums close in joint bodies without a large expansion.
         let sum = |tag: i64| function!(head, tag, 1, 2) + function!(head, tag, 3, 4);
-        let (combined, catalog) = combine(&definitions, sum(0) * sum(1), true);
+        let (combined, catalog) = combine_root(&definitions, sum(0) * sum(1), true);
         assert_eq!(catalog.definitions().len(), definitions.len());
         assert_eq!(combined.joints.len(), 1);
         assert!(!combined.atoms[0].contains_symbol(head));
@@ -640,10 +646,64 @@ mod tests {
         let head = symbol!("family_prep_test::connected_oversized_family");
         let definitions = paired_bispinor_families(head, slice::from_ref(&(1..9)));
         let sum = |tag: i64| Atom::sum((0..17i64).map(|call| function!(head, tag, call)));
-        let (combined, catalog) = combine(&definitions, sum(0) * sum(1), true);
+        let (combined, catalog) = combine_root(&definitions, sum(0) * sum(1), true);
         assert_eq!(catalog.definitions().len(), definitions.len());
         assert_eq!(combined.joints.len(), 1);
         assert!(!combined.atoms[0].contains_symbol(head));
+    }
+
+    #[test]
+    fn nested_sums_of_oversized_families_are_split_before_they_expand() {
+        initialisation::test_initialise().unwrap();
+        // Each factor `F0 + x (F1 + ... + F127)` has two immediate summands, but
+        // expanding the product would give 128^2 joint calls.
+        const CALLS: i64 = 128;
+        let head = symbol!("family_prep_test::nested_oversized_family");
+        let definitions = paired_bispinor_families(head, &[1..5, 5..9]);
+        let weights =
+            ["x", "y"].map(|name| Atom::var(symbol!(&format!("family_prep_test::nested_{name}"))));
+        let call = |tag: i64, call: i64| function!(head, tag, call, call + tag + 1);
+        let sum = |tag: i64| {
+            call(tag, 0) + &weights[tag as usize] * Atom::sum((1..CALLS).map(|i| call(tag, i)))
+        };
+        for do_algebra in [false, true] {
+            let (combined, catalog) = combine_root(&definitions, sum(0) * sum(1), do_algebra);
+            assert!(combined.joints.is_empty());
+            assert!(!combined.atoms[0].contains_symbol(head));
+            let AtomView::Mul(product) = combined.atoms[0].as_view() else {
+                panic!("the contracted sums stay factored")
+            };
+            assert_eq!(product.get_nargs(), 2);
+            for factor in product {
+                let AtomView::Add(sum) = factor else {
+                    panic!("each factor is a sum over the calls of one family")
+                };
+                assert_eq!(sum.get_nargs(), 2);
+            }
+            let survey = catalog
+                .survey(&combined.atoms, &ParamBuilder::new_empty())
+                .unwrap();
+            assert_eq!(survey.call_sites.len(), 4);
+            assert!(
+                survey
+                    .call_sites
+                    .values()
+                    .all(|&sites| sites == CALLS as usize)
+            );
+        }
+
+        // Sums that the collector keeps opaque do not count as expanded terms:
+        // neither a scalar weight nor a closed sum over family calls.
+        let scalar = Atom::sum((1..=CALLS * 4).map(|power| weights[0].pow(power)));
+        let closed = Atom::sum((0..CALLS * 4).map(|i| call(0, i) * call(1, i)));
+        for opaque in [scalar, closed] {
+            let short = |tag: i64| call(tag, 0) + &opaque * call(tag, 1);
+            let (combined, catalog) = combine_root(&definitions, short(0) * short(1), true);
+            assert_eq!(catalog.definitions().len(), definitions.len());
+            assert!(!combined.kept_oversized_sums);
+            assert_eq!(combined.joints.len(), 1);
+            assert!(!combined.atoms[0].contains_symbol(head));
+        }
     }
 
     #[test]
@@ -669,11 +729,20 @@ mod tests {
             let (u, v) = (s + padding[0], t + padding[1]);
             16.0 * (u * v + s * t) + 4.0 * (u * t + s * v)
         };
-        // Two calls per sum are expanded; 17 calls keep the sums factored.
-        for calls in [2, 17] {
+        // Two calls per sum are expanded; 17 calls keep the sums factored, also
+        // if all but the first are nested in a weighted sum.
+        for (calls, nested) in [(2, false), (17, false), (17, true)] {
             let sum = |tag: i32| {
-                Atom::sum((0..calls).map(|call| function!(head, tag, call, call + tag + 1)))
+                let call = |call: i32| function!(head, tag, call, call + tag + 1);
+                let rest = Atom::sum((1..calls).map(call));
+                call(0)
+                    + if nested {
+                        rest * symbol!("family_prep_test::pair_x")
+                    } else {
+                        rest
+                    }
             };
+            let weight = |call: i32| if nested && call > 0 { x } else { 1.0 };
             let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
                 &[sum(0) * sum(1)],
                 &builder,
@@ -699,12 +768,16 @@ mod tests {
                 panic!("expected one scalar result")
             };
             let expected = (0..calls)
-                .flat_map(|a| (0..calls).map(move |b| (f64::from(a), f64::from(b))))
-                .map(|(a, b)| block(a, b) * block(a + 1.0, b + 2.0))
+                .flat_map(|a| (0..calls).map(move |b| (a, b)))
+                .map(|(a, b)| {
+                    let weight = weight(a) * weight(b);
+                    let (a, b) = (f64::from(a), f64::from(b));
+                    weight * block(a, b) * block(a + 1.0, b + 2.0)
+                })
                 .sum::<f64>();
             assert!(
                 (actual.re.0 - expected).abs() <= 1e-12 * expected,
-                "calls={calls}, actual={}, expected={expected}",
+                "calls={calls}, nested={nested}, actual={}, expected={expected}",
                 actual.re.0
             );
         }

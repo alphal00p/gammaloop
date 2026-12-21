@@ -32,7 +32,7 @@ use super::{
 ///
 /// Expansion closes such families in joint bodies, which avoids contracting
 /// their components in the outer network, but the evaluator grows with the
-/// product of the sum lengths. For two families of two disconnected
+/// product of the expanded sum lengths. For two families of two disconnected
 /// 256-component blocks each, expanding sums of 16 calls takes less time than
 /// contracting their split parts, sums of 64 calls take three to five times as
 /// long, and sums of 128 calls fifteen times as long.
@@ -51,7 +51,10 @@ pub(crate) struct CombinedFamilies {
 /// Treatment of products of open family sums that call a family whose interface
 /// exceeds [`MAX_OPEN_FAMILY_INTERFACE_COMPONENTS`].
 ///
-/// Products whose sums call only smaller families always stay factored.
+/// Only sums that call a family with a body of at least
+/// [`OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES`] can stay factored; sums over smaller
+/// bodies are always expanded. Products of sums that qualify stay factored
+/// whenever all their families have smaller interfaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OversizedOpenSums {
     /// Expand them into the Cartesian set of closed joint calls.
@@ -69,6 +72,41 @@ struct FamilyCallOccurrence {
     arguments: Vec<Atom>,
     /// Position of the call in the literal traversal of the product.
     literal_position: usize,
+}
+
+/// Number of terms into which collecting family calls expands `view`, before
+/// equal terms merge. Only sums selected by `expands` are distributed.
+///
+/// Counts never shrink towards the root, so counting stops at the first count
+/// above `limit`. The result is then a lower bound that also exceeds `limit`.
+fn expanded_term_count(
+    view: AtomView<'_>,
+    limit: usize,
+    expands: &impl Fn(AtomView<'_>) -> bool,
+) -> usize {
+    match view {
+        AtomView::Mul(product) => {
+            let mut count = 1usize;
+            for factor in product {
+                count = count.saturating_mul(expanded_term_count(factor, limit, expands));
+                if count > limit {
+                    break;
+                }
+            }
+            count
+        }
+        AtomView::Add(sum) if expands(view) => {
+            let mut count = 0usize;
+            for term in sum {
+                count = count.saturating_add(expanded_term_count(term, limit, expands));
+                if count > limit {
+                    break;
+                }
+            }
+            count
+        }
+        _ => 1,
+    }
 }
 
 /// Close products of shared tensor bodies before enumerating their components.
@@ -417,18 +455,21 @@ pub(crate) fn combine_numerator_families(
                         open_sums.retain(|&factor| check(factor));
                     }
                 }
-                if open_sums.len() > 1 {
-                    let expanded_calls =
-                        open_sums.iter().fold(1usize, |calls, factor| match factor {
-                            AtomView::Add(sum) => calls.saturating_mul(sum.get_nargs()),
-                            _ => calls,
-                        });
+                if open_sums.len() > 1
+                    && open_sums
+                        .iter()
+                        .any(|&factor| calls_oversized_family(factor))
+                {
+                    // The collector distributes nested open sums as well, but
+                    // not closed or family-free ones. Nested products that stay
+                    // factored are still counted in full, since expanding the
+                    // sum around them would repeat all their calls.
                     if oversized_sums == OversizedOpenSums::KeepFactored
-                        && expanded_calls > MAX_EXPANDED_OVERSIZED_SUM_CALLS
+                        && expanded_term_count(part, MAX_EXPANDED_OVERSIZED_SUM_CALLS, &|sum| {
+                            has_family(sum) && has_open_slots(sum)
+                        }) > MAX_EXPANDED_OVERSIZED_SUM_CALLS
                     {
-                        kept_oversized_sums |= open_sums
-                            .iter()
-                            .any(|&factor| calls_oversized_family(factor));
+                        kept_oversized_sums = true;
                     } else {
                         open_sums.retain(|&factor| !calls_oversized_family(factor));
                     }
@@ -452,7 +493,7 @@ pub(crate) fn combine_numerator_families(
             AtomView::Add(_) => {
                 !has_family(part)
                     || (part != root
-                        && (dangling(part).is_none_or(|slots| slots.is_empty())
+                        && (!has_open_slots(part)
                             || (!factored_open_sums.is_empty()
                                 && factored_open_sums.contains(&part.to_owned()))))
             }
