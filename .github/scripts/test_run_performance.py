@@ -885,7 +885,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 18)
+        self.assertEqual(len(names), 19)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -2218,7 +2218,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 18), ("slow", 1), ("all", 19)):
+        for lane, count in (("fast", 19), ("slow", 1), ("all", 20)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",

@@ -217,9 +217,9 @@ comparison = "ltd_vs_cff"
 # Both roles share the scalar card, route and corpus; the adapter appends only
 # `[cli_settings.global.generation.uv.vakint] evaluation_methods` and gates
 # generation time, generation peak RAM and warmed runtime.
-# Prerequisite before enabling live CI runs: expose `"rustred"` in
-# `crates/gammalooprs/src/uv/settings.rs` and wire `evaluate_scalar_vacuum_fast`
-# into `VakintExpression::evaluate_integral` (see PR #460 review).
+# The RustRed role runs through `VakintExpression::evaluate_integral` (the
+# opt-in `evaluate_scalar_vacuum_fast` path stays out of it) and, like the FORM
+# role, needs the Vakint data assets (`SYMBOLICA_DATA_DIRECTORY`).
 [vakint_comparisons.gl04-q1-squared-rustred-vs-form]
 case = "gl04-q1-squared-projected-4d"
 comparison = "rustred_vs_form"
