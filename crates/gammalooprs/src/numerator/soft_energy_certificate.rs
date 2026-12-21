@@ -535,7 +535,7 @@ mod tests {
             parse_lit!(y ^ 2),
         ];
         for (degree, expected) in invariant.iter().enumerate() {
-            let squared = Atom::add_many((0..=degree).map(|left| {
+            let squared = Atom::sum((0..=degree).map(|left| {
                 &coefficients[&(left as i64)] * &coefficients[&((degree - left) as i64)]
             }));
             let difference = squared - expected;

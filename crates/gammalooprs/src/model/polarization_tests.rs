@@ -261,7 +261,13 @@ fn vector_sum_rhs_expr(
     let col = minkowski_slot(2);
     (function!(GS.epsilon, eid.0, row) * function!(GS.epsilonbar, eid.0, col)).replace_multiple(&[
         particle
-            .polarization_sum(model(), eid, average, gauge)
+            .polarization_sum(
+                model(),
+                particle.symbolic_mass(model()),
+                eid,
+                average,
+                gauge,
+            )
             .unwrap()
             .unwrap(),
     ])
@@ -340,6 +346,7 @@ fn fermion_sum_rhs_expr(particle: &Particle, eid: EdgeIndex) -> Atom {
     .replace_multiple(&[particle
         .polarization_sum(
             model(),
+            particle.symbolic_mass(model()),
             eid,
             false,
             VectorPolarizationSumGauge::LightLikeAxial,
@@ -480,6 +487,7 @@ fn fermion_polarization_sum_preserves_native_projector_interface() {
             let replacement = particle
                 .polarization_sum(
                     model(),
+                    particle.symbolic_mass(model()),
                     eid,
                     average,
                     VectorPolarizationSumGauge::LightLikeAxial,
@@ -506,6 +514,7 @@ fn fermion_polarization_sum_symbolic_mass_term_sign_matches_completeness_relatio
         particle
             .polarization_sum(
                 model(),
+                particle.symbolic_mass(model()),
                 eid,
                 false,
                 VectorPolarizationSumGauge::LightLikeAxial,
@@ -517,6 +526,7 @@ fn fermion_polarization_sum_symbolic_mass_term_sign_matches_completeness_relatio
         antiparticle
             .polarization_sum(
                 model(),
+                antiparticle.symbolic_mass(model()),
                 eid,
                 false,
                 VectorPolarizationSumGauge::LightLikeAxial,
@@ -564,6 +574,7 @@ fn fermion_polarization_sum_average_includes_half_factor() {
             particle
                 .polarization_sum(
                     model(),
+                    particle.symbolic_mass(model()),
                     eid,
                     false,
                     VectorPolarizationSumGauge::LightLikeAxial,
@@ -578,6 +589,7 @@ fn fermion_polarization_sum_average_includes_half_factor() {
             particle
                 .polarization_sum(
                     model(),
+                    particle.symbolic_mass(model()),
                     eid,
                     true,
                     VectorPolarizationSumGauge::LightLikeAxial,
@@ -603,13 +615,25 @@ fn vector_polarization_sum_average_uses_two_for_massless_and_three_for_massive()
 
     let massless_rhs = replacement_rhs_atom(
         massless
-            .polarization_sum(model(), eid, true, VectorPolarizationSumGauge::Feynman)
+            .polarization_sum(
+                model(),
+                massless.symbolic_mass(model()),
+                eid,
+                true,
+                VectorPolarizationSumGauge::Feynman,
+            )
             .unwrap()
             .unwrap(),
     );
     let massive_rhs = replacement_rhs_atom(
         massive
-            .polarization_sum(model(), eid, true, VectorPolarizationSumGauge::Feynman)
+            .polarization_sum(
+                model(),
+                massive.symbolic_mass(model()),
+                eid,
+                true,
+                VectorPolarizationSumGauge::Feynman,
+            )
             .unwrap()
             .unwrap(),
     );
@@ -633,13 +657,25 @@ fn vector_polarization_sum_feynman_gauge_is_always_minus_metric() {
 
     let massless_rhs = replacement_rhs_atom(
         massless
-            .polarization_sum(model(), eid, false, VectorPolarizationSumGauge::Feynman)
+            .polarization_sum(
+                model(),
+                massless.symbolic_mass(model()),
+                eid,
+                false,
+                VectorPolarizationSumGauge::Feynman,
+            )
             .unwrap()
             .unwrap(),
     );
     let massive_rhs = replacement_rhs_atom(
         massive
-            .polarization_sum(model(), eid, false, VectorPolarizationSumGauge::Feynman)
+            .polarization_sum(
+                model(),
+                massive.symbolic_mass(model()),
+                eid,
+                false,
+                VectorPolarizationSumGauge::Feynman,
+            )
             .unwrap()
             .unwrap(),
     );
@@ -663,6 +699,7 @@ fn higher_spin_polarization_sums_report_structured_unsupported_errors() {
             let error = particle
                 .polarization_sum(
                     model(),
+                    particle.symbolic_mass(model()),
                     EdgeIndex(7),
                     true,
                     VectorPolarizationSumGauge::LightLikeAxial,

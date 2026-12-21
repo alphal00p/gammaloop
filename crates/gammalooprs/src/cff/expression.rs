@@ -487,6 +487,7 @@ pub(crate) fn energy_map_replacements_gs(
         .underlying
         .iter_edges()
         .filter_map(|(pair, edge_id, _)| (!pair.is_paired()).then_some(edge_id))
+        .chain(graph.iter_external_energy_edges())
         .collect::<BTreeSet<_>>();
 
     for (edge_id, energy) in edge_energy_map.iter().enumerate() {
@@ -495,6 +496,10 @@ pub(crate) fn energy_map_replacements_gs(
         // namespace pads unpaired external-edge slots with zero. Those slots
         // are not residue samples: their EMR momenta must remain the original
         // external momenta carried by the factorized numerator.
+        // Initial-state cut and tree-bridge energies are external data too.
+        // A raised LTD residue may differentiate along an external energy and
+        // shift their map slots, but energy-degree bounds exclude these edges,
+        // so the numerator must keep their unshifted external momenta.
         if external_edges.contains(&edge_id) {
             continue;
         }
@@ -594,7 +599,7 @@ mod tests {
                 .expression_with_selectors();
             let actual = graph
                 .cff_from_production_expression(&production, &cutset, &pattern)?
-                .with_vacuum_subtraction(true)
+                .with_medium_projection(true, None)?
                 .expression_with_selectors();
             assert_eq!(raw.iter().count(), actual.iter().count());
             for ((raw_key, raw), (actual_key, actual)) in raw.iter().zip(actual.iter()) {
@@ -617,7 +622,7 @@ mod tests {
             let full = graph.full_filter();
             let unit = graph
                 .cff(&full, &cutset, &pattern, &options, None)?
-                .with_vacuum_subtraction(true)
+                .with_medium_projection(true, None)?
                 .expression_with_selectors();
             assert!(
                 unit.iter().all(|(_, atom)| atom.is_zero()),

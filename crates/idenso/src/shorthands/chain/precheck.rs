@@ -1,14 +1,22 @@
 //! Necessary conditions for the chain endpoint matcher. Accepted functions
 //! still go through the rule, which owns placeholder restrictions and binding.
-use spenso::network::library::symbolic::ETS;
+use crate::epsilon::EPSILON_SYMBOL;
+use crate::tensor::inference::InterfaceInference;
 use spenso::network::tags::SPENSO_TAG as T;
 use spenso::structure::representation::{LibraryRep, RepName};
 use spenso::structure::slot::SlotMatcher;
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{AtomCore, AtomView, Symbol};
 
+/// Heads whose two endpoints may become a matrix factor. A Levi-Civita tensor
+/// stays whole: the epsilon pass owns its contraction, and chain placeholders
+/// would leave a slot list that no epsilon signature admits.
 pub(super) fn rule_head(head: Symbol) -> bool {
-    head != T.chain && head != T.trace && head != ETS.metric && !T.is_scalar_metadata(head)
+    head != T.chain
+        && head != T.trace
+        && head != *EPSILON_SYMBOL
+        && !InterfaceInference::is_pairing_head(head)
+        && !T.is_scalar_metadata(head)
 }
 
 /// At distinct argument positions, the matcher needs a start followed by its

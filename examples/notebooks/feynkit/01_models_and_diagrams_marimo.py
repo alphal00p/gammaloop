@@ -7,6 +7,8 @@
 # ]
 # ///
 
+# ruff: noqa: PLR1711 -- marimo uses explicit cell returns.
+
 import marimo
 
 __generated_with = "0.24.0"
@@ -48,28 +50,20 @@ def _():
     from symbolica.community.graph import Bridges
     from symbolica.community.hepkit import (
         FeynmanDiagram,
-        Loops,
         Model,
         ModelError,
-        Naming,
-        NumeratorOptions,
         Run,
         TopologyRules,
-        Veto,
     )
 
     model = Model.phi_3_4()
     return (
         Bridges,
         FeynmanDiagram,
-        Loops,
         Model,
         ModelError,
-        Naming,
-        NumeratorOptions,
         Run,
         TopologyRules,
-        Veto,
         model,
     )
 
@@ -93,7 +87,7 @@ def _(mo, model, table):
             "pdg": particle.pdg_code,
             "spin (2s+1)": particle.spin,
             "color rep": particle.color,
-            "mass parameter": particle.mass_parameter,
+            "mass parameter": mo.as_html(particle.mass.formatted()),
             "massless": particle.is_massless,
         }
         for particle in model.particles
@@ -117,7 +111,7 @@ def _(mo):
 
 
 @app.cell
-def _(ModelError, mo, model, table):
+def _(ModelError, model, table):
     _card = model.default_parameter_card()
     _card.set("lam", 2.5)
     _updated = model.with_parameter_card(_card)
@@ -144,12 +138,14 @@ def _(mo):
     mo.md(r"""
     ## Model-owned generation and inclusive loop ranges
 
-    `Model.process(...).amplitude(loops=Loops.total(...))` defines the request.
-    External states may use `Particle` objects from that model directly.
-    A cross-section request instead uses `.cross_section(loops=Loops.forward(...))`;
-    it constructs sewn graphs without integrating phase space. Loop bounds are
-    inclusive. `generate()` retains compact prepared assignments; `build()`
-    explicitly constructs diagrams and numerator fragments.
+    `Model.process(...).amplitude(loops=(0, 1))` defines the request using an
+    inclusive loop interval (equivalent to `Loops.total((0, 1))`). External
+    states may use `Particle` objects from that model directly. A cross-section
+    request instead uses `.cross_section(loops=...)` (counting sewn forward-graph
+    loops, equivalent to `Loops.forward(...)`); it constructs sewn graphs without
+    integrating phase space. `generate()` retains compact prepared assignments;
+    `request.build(...)` runs discovery and numerator construction together in
+    one call.
     """)
     return
 
@@ -178,10 +174,11 @@ def _(model, table):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Reuse immutable `Loops`, `Orders`, and `TopologyRules` specifications.
-    Execution settings and progress belong to `Run`. This example explicitly
-    retains its loop-only bridge policy and cyclic-subgraph vetoes. Naming is
-    requested at build time for displayed diagrams; it is absent by default.
+    Reuse immutable `TopologyRules`, `Loops`, and `Orders` specifications.
+    Execution settings and progress belong to `Run` (which defaults to automatic
+    Marimo progress bars in notebooks and also accepts a custom callback as
+    shown below). This example combines `TopologyRules.amputated(...)` with a
+    loop-only bridge policy, and requests diagram naming inline via `naming="D"`.
     """)
     return
 
@@ -189,12 +186,8 @@ def _(mo):
 @app.cell
 def _(
     Bridges,
-    Loops,
-    Naming,
-    NumeratorOptions,
     Run,
     TopologyRules,
-    Veto,
     incoming_particles,
     mo,
     model,
@@ -213,21 +206,13 @@ def _(
             return True
 
         _request = model.process(incoming_particles, outgoing_particles).amplitude(
-            loops=Loops.total((0, 1)),
-            topology=TopologyRules(
+            loops=(0, 1),
+            topology=TopologyRules.amputated(
                 max_vertices=3,
-                self_loops=True,
                 bridges=Bridges.one_pi_in_loops(),
-                self_energies=Veto.all(),
-                tadpoles=Veto.all(),
-                snails=Veto.massless(),
             ),
         )
-        _run = Run(progress=_report)
-        generated = _request.generate(run=_run).build(
-            NumeratorOptions(naming=Naming.named("D")),
-            run=_run,
-        )
+        generated = _request.build(naming="D", run=Run(progress=_report))
 
     table(
         [
@@ -300,10 +285,10 @@ def _(mo):
 
 
 @app.cell
-def _(from_json, mo, table):
+def _(from_json, mo, model, table):
     selected_region = from_json.filter(edge=lambda edge: not edge.is_external)
     _basis = selected_region.momentum_basis()
-    _numerator = selected_region.numerator_expression()
+    _numerator = model.expand_couplings(selected_region.numerator_expression())
     mo.vstack(
         [
             selected_region,
@@ -344,8 +329,8 @@ def _(from_json, mo, table):
     _basis = _bases[0]
 
     _momentum_rows = [
-        {"edge": edge, "momentum": signature.format_momentum()}
-        for edge, signature in _basis.edge_signatures.items()
+        {"edge": edge.id, "momentum": mo.as_html(edge.momentum_expression(lmb=_basis))}
+        for edge in from_json.edges
     ]
 
     mo.vstack(

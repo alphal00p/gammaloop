@@ -37,6 +37,7 @@ feynkit-cff = { workspace = true }
 feynkit-generator = { workspace = true }
 feynkit-graph = { workspace = true }
 feynkit-kinematics = { workspace = true }
+feynkit-observables = { workspace = true }
 feynkit-model = { workspace = true }
 gammaloop-tracing-filter = { workspace = true, features = ["symbolica"] }
 idenso = { workspace = true, features = ["bincode", "default"] }
@@ -153,7 +154,7 @@ fjcore = []
 higher_loops = []
 extension-module = ["pyo3/extension-module"]
 abi3 = ["pyo3?/abi3", "pyo3?/abi3-py37"]
-python = ["pyo3", "three-dimensional-reps/python"]
+python = ["pyo3", "three-dimensional-reps/python", "feynkit-observables/python"]
 # insta.opt-level = 3
 python-stubs = ["dep:pyo3-stub-gen", "python"]
 

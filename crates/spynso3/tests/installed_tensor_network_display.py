@@ -180,10 +180,10 @@ class NetworkDisplayTests(unittest.TestCase):
         gamma = TensorExpression.dirac_gamma(4)(1, 2, 1).to_network()
         labels = graph_labels(gamma)
         # label-typst is a complete content expression, including math delimiters.
-        self.assertCountEqual(labels, ["$a$", "$b$", "$mu$", "$gamma$"])
+        self.assertCountEqual(labels, ["$a$", "$b$", "$mu$", "$γ$"])
         ET.fromstring(external_metrics_snapshot(gamma.render()).to_svg())
 
-        # Compound graph indices must be named together, not independently as mu.
+        # Compound graph indices keep the letters of their half-edges.
         rep = Representation.mink(4)
         p = TensorName("network_slot_labels::p")(rep)
         q = TensorName("network_slot_labels::q")(rep)
@@ -191,8 +191,8 @@ class NetworkDisplayTests(unittest.TestCase):
             p(E("gammalooprs::hedge(2,1)")) * q(E("gammalooprs::hedge(3,1)"))
         ).to_network()
         labels = graph_labels(network)
-        self.assertIn("$mu$", labels)
-        self.assertIn("$nu$", labels)
+        self.assertIn("$attach(nu,b:1)$", labels)
+        self.assertIn("$attach(rho,b:2)$", labels)
         ET.fromstring(external_metrics_snapshot(network.render()).to_svg())
 
     def test_registered_names_and_typed_inspection(self):

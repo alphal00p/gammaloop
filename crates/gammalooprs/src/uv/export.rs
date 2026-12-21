@@ -1,17 +1,20 @@
 use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use std::sync::Arc;
+use symbolica::printer::RenderExt;
 
+use crate::cff::PhaseQuenchedDifference;
 use color_eyre::Result;
 use eyre::{Context, eyre};
 use linnet::half_edge::subgraph::SubSetOps;
 use linnet::parser::DotGraph;
 use serde::{Deserialize, Serialize};
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::Atom;
 
 use crate::cff::CutCFFIndex;
 use crate::graph::Graph;
 use crate::graph::cuts::{CutSet, ResidueSelector};
+use crate::graph::dot_keys::RuntimeDotKeys;
 use crate::integrands::process::ProcessIntegrand;
 use crate::model::Model;
 use crate::processes::process::Process;
@@ -187,6 +190,10 @@ impl Process {
                 graph.production_3d_expression_options(generation_settings, representation)
             })
             .transpose()?;
+        let phase_quenched_difference = source
+            .filter(|_| generation_settings.medium.phase_quenched_difference)
+            .map(|(graph, _)| PhaseQuenchedDifference::new(graph))
+            .transpose()?;
         let orientation = source
             .zip(cff_options.as_ref())
             .map(|((_, expression), options)| {
@@ -197,6 +204,7 @@ impl Process {
                     generation_settings.requires_complete_orientation_sum(),
                 )
                 .with_vacuum_subtraction(generation_settings.medium.vacuum_subtraction)
+                .with_phase_quenched_difference(phase_quenched_difference.as_ref())
             });
         match integrand {
             ProcessIntegrand::Amplitude(integrand) => {
@@ -254,9 +262,14 @@ impl Process {
                     .iter()
                     .map(|group| group.lu_prefactor(&term.graph, &term.cuts))
                     .collect::<Result<Vec<_>>>()?;
+                // The term owns its physical cuts; reattach them in this transient view,
+                // as `save dot` does, so that its forest node graphs have a DOT export.
+                // No UV forest computation reads them.
+                let mut graph = term.graph.clone();
+                graph.finalized_cuts = term.cuts.raw.clone();
 
                 export_graph(
-                    &term.graph,
+                    &graph,
                     model,
                     cut_structure,
                     orientation,
@@ -473,11 +486,7 @@ fn node_expression_to_dot(
             graph_name,
             crate::numerator::AppliedFeynmanRule::new(term.numerator.clone())?.expr,
         )
-        .to_dot_graph_with_settings(&DotExportSettings {
-            split_xs_by_initial_states: true,
-            output_full_numerator: false,
-            ..DotExportSettings::default()
-        })?;
+        .to_dot_graph_with_settings(&DotExportSettings::default())?;
     dot_graph
         .global_data
         .statements
@@ -512,12 +521,13 @@ fn node_expression_to_dot(
     }
     let full_num = term
         .numerator
-        .printer(SpensoPrintSettings::typst_options())
+        .render()
+        .with(&SpensoPrintSettings::typst_options())
         .to_string();
     dot_graph
         .global_data
         .statements
-        .insert("full_num".into(), full_num);
+        .insert(RuntimeDotKeys::FULL_NUM.into(), full_num);
 
     let mut dot = Vec::new();
     dot_graph

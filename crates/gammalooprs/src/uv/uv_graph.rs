@@ -25,7 +25,7 @@ use crate::{
     integrands::process::param_builder::ParamBuilderGraph,
     model::Model,
     momentum::sample::LoopIndex,
-    numerator::{AppliedFeynmanRule, Numerator},
+    numerator::{AppliedFeynmanRule, GetSingleAtom, Numerator},
     settings::global::MediumSettings,
     utils::{GS, W_},
     uv::{ApproximationType, UVgenerationSettings, settings::CTIdentifier},
@@ -233,11 +233,11 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     ) where
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
-        if !medium.vacuum_subtraction {
+        if !medium.removes_vacuum() {
             return;
         }
 
-        // Completed thermal weights already carry (1 - V). An operation covering
+        // The selected observable annihilates vacuum weights. An operation covering
         // all loops leaves no medium dependence, even when tree edges survive.
         // Omit it before either 4D or 3D computation; spinneys contain no bridges.
         let graph = self.as_ref();
@@ -439,7 +439,15 @@ impl Graph {
     where
         S: SubGraphLike<Base = SuBitGraph>,
     {
-        let numerator = self.production_numerator_atom_for_full_3d_expression();
+        let numerator = crate::numerator::AppliedFeynmanRule::from_tensor(
+            self.production_numerator_tensor_for_full_3d_expression()
+                .undo_shorthands()
+                .expect(
+                    "UV power-counting shorthand materialization must preserve tensor interfaces",
+                ),
+        )
+        .get_single_atom()
+        .expect("Graph numerator should be available");
         if numerator.is_zero() {
             return Ok(());
         }
@@ -578,9 +586,14 @@ impl UltravioletGraph for Graph {
                 .denominator(edge_id, &Atom::Zero, GS.dim);
             }
         }
-        let integrand = self
+        let mut numerator = self
             .numerator(subgraph, &empty)
-            .expect("graph numerator must have a valid tensor interface")
+            .expect("graph numerator must have a valid tensor interface");
+        numerator.state.expr =
+            numerator.state.expr.undo_shorthands().expect(
+                "UV power-counting shorthand materialization must preserve tensor interfaces",
+            );
+        let integrand = numerator
             .to_d_dim(GS.dim)
             .expect("UV power-counting dimension conversion must preserve tensor interfaces")
             .get_single_atom()

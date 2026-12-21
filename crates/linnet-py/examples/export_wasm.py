@@ -113,12 +113,13 @@ class Notebook:
     def ready_selector(self) -> str:
         if self.ready_value in {"generic", "physics"}:
             return 'iframe[title="Graph diagram"]'
-        if self.docs_product != "linnet":
-            return f'[data-notebook-ready="{Path(self.filename).stem}"]'
-        return f'[data-linnet-render-ready="{self.ready_value}"] svg'
+        if self.ready_value == "stream":
+            return f'[data-linnet-render-ready="{self.ready_value}"] svg'
+        return f'[data-notebook-ready="{Path(self.filename).stem}"]'
 
 
 NOTEBOOKS = (
+    Notebook("graph_showcase.py", "graph_showcase", "linnet", "guides/showcase/"),
     Notebook("rendering_api.py", "generic", "linnet", "guides/python-rendering/"),
     Notebook(
         "physics_render_settings.py",
@@ -133,6 +134,13 @@ NOTEBOOKS = (
         "spenso_idenso_display",
         "spenso",
         "guides/showcase/",
+        "symbolica",
+    ),
+    Notebook(
+        "../../../examples/notebooks/idenso_gamma5_slices.py",
+        "idenso_gamma5_slices",
+        "idenso",
+        "guides/gamma5-slices/",
         "symbolica",
     ),
     *(
@@ -267,6 +275,12 @@ def staged_notebooks(
                 source = source.replace(
                     "Path(__file__).resolve().parents[3]", 'Path("/feynkit-data")'
                 )
+            # MarimoComm handles live widgets without anywidget/ipywidgets/IPython;
+            # keep anywidget only for notebooks that directly import it.
+            if not re.search(
+                r"^\s*(?:import|from)\s+anywidget\b", source, re.MULTILINE
+            ):
+                source = re.sub(r'(?m)^#\s*"anywidget[^"]*",?\n', "", source)
             path = stage / Path(notebook.filename).name
             path.write_text(source, encoding="utf-8")
             staged.append((notebook, path))
@@ -310,7 +324,8 @@ def browser_install_code(requirements: Sequence[str]) -> str:
         "        _micropip.uninstall(_constraint.name)\n"
         "_installed_urls = {package.source for package in _installed.values()}\n"
         "_requirements = [requirement for requirement in _requirements if requirement not in _installed_urls]\n"
-        "await _micropip.install(_requirements)\n"
+        "if _requirements:\n"
+        "    await _micropip.install(_requirements)\n"
     )
 
 
@@ -523,6 +538,9 @@ def export(
                     r"""<script type="module" data-documentation-editor>
 const configURL = new URL('../../documentation-cells-config.json', location.href);
 const config = await fetch(configURL).then(response => response.json());
+if (config.cacheWorker && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(new URL(config.cacheWorker, configURL), {updateViaCache: 'none'}).catch(console.warn);
+}
 const entry = new URL(config.entry, configURL);
 for (const name of ['fonts.css', 'code.css', 'documentation-full.css']) {
   const link = document.createElement('link'); link.rel = 'stylesheet';
@@ -601,10 +619,177 @@ await module.initializeFullNotebook(configURL, new URL('./assets/', location.hre
                     raise ValueError(f"Immutable hosted wheel collision: {destination}")
             else:
                 shutil.copyfile(local_wheel, destination)
-        # Full Marimo contains two pinned editor fixes above. Address its whole
-        # module tree so a browser cannot combine cached original chunks with
-        # the new completion adapter. All relative module imports remain intact.
+        runtime_url = None
+        runtime_wheel = None
+        cache_worker_url = None
+        runtime_destination = None
+        shared_runtime_dir = None
+        runtime_manifest = None
+        split_wheel_path = None
+        if runtime:
+            runtime_manifest = json.loads(
+                (runtime / "runtime-manifest.json").read_text()
+            )
+            site = documentation_site(output)
+            shared_runtime_dir = site / "assets/notebook-runtime-files"
+            for name, digest in runtime_manifest["shared_files"].items():
+                source = runtime / name
+                if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
+                    raise ValueError(f"Runtime file hash differs: {name}")
+                shared = shared_runtime_dir / digest / source.name
+                shared.parent.mkdir(parents=True, exist_ok=True)
+                if shared.exists() and shared.read_bytes() != source.read_bytes():
+                    raise ValueError(f"Immutable runtime file collision: {shared}")
+                if not shared.exists():
+                    shutil.copyfile(source, shared)
+                if name == "symbolica-core.wasm":
+                    compressed = runtime / (name + ".gz")
+                    expected = runtime_manifest["files"][name + ".gz"]
+                    if hashlib.sha256(compressed.read_bytes()).hexdigest() != expected:
+                        raise ValueError("Compressed native runtime hash differs")
+                    encoded = shared.with_suffix(shared.suffix + ".gz")
+                    if (
+                        encoded.exists()
+                        and encoded.read_bytes() != compressed.read_bytes()
+                    ):
+                        raise ValueError("Immutable compressed runtime collision")
+                    if not encoded.exists():
+                        shutil.copyfile(compressed, encoded)
+            runtime_destination = (
+                site / "assets/notebook-runtime" / runtime_manifest["identity"]
+            )
+            runtime_destination.parent.mkdir(parents=True, exist_ok=True)
+            if not runtime_destination.exists():
+                with tempfile.TemporaryDirectory(
+                    dir=runtime_destination.parent, prefix=".runtime-"
+                ) as temporary:
+                    candidate = Path(temporary) / "runtime"
+                    shutil.copytree(runtime, candidate, copy_function=shutil.copyfile)
+                    for directory in (candidate, *candidate.rglob("*")):
+                        if directory.is_dir():
+                            directory.chmod(0o755)
+                    candidate.rename(runtime_destination)
+            if (runtime_destination / "runtime-manifest.json").read_bytes() != (
+                runtime / "runtime-manifest.json"
+            ).read_bytes():
+                raise ValueError(
+                    "Shared immutable runtime manifest differs from the prepared input"
+                )
+            runtime_url = (
+                Path(os.path.relpath(runtime_destination, output)).as_posix() + "/"
+            )
+            wheel_hash = runtime_manifest["shared_files"]["wheels/" + wheel.name]
+            split_wheel_path = shared_runtime_dir / wheel_hash / wheel.name
+            runtime_wheel = Path(os.path.relpath(split_wheel_path, output)).as_posix()
+            cache_source = EXAMPLES_DIR / "notebook-cache-worker.js"
+            cache_identity = hashlib.sha256(cache_source.read_bytes()).hexdigest()
+            cache_worker = site / f"notebook-cache-worker-{cache_identity}.js"
+            if (
+                cache_worker.exists()
+                and cache_worker.read_bytes() != cache_source.read_bytes()
+            ):
+                raise ValueError("Immutable cache worker differs from its source")
+            if not cache_worker.exists():
+                shutil.copyfile(cache_source, cache_worker)
+            cache_worker_url = Path(os.path.relpath(cache_worker, output)).as_posix()
+
+        # Full Marimo contains pinned editor fixes and, when a prepared runtime
+        # is available, reuses the exact same split streaming Symbolica binary
+        # and immutable shared wheel cache as embedded notebooks. Address its
+        # whole module tree so browsers never mix old and new chunks.
         assets = output / "full/assets"
+        if runtime_destination is not None and shared_runtime_dir is not None:
+            full_assets_depth = output / "full/runtime" / ("0" * 64) / "assets"
+            native_loader_rel = Path(
+                os.path.relpath(
+                    runtime_destination / "native-loader.js", full_assets_depth
+                )
+            ).as_posix()
+            lock_rel = Path(
+                os.path.relpath(
+                    runtime_destination / "pyodide-lock.json", full_assets_depth
+                )
+            ).as_posix()
+            shared_root_rel = (
+                Path(os.path.relpath(shared_runtime_dir, full_assets_depth)).as_posix()
+                + "/"
+            )
+            stdlib_rel = (
+                shared_root_rel
+                + f"{runtime_manifest['shared_files']['python_stdlib.zip']}/python_stdlib.zip"
+            )
+            split_wheel_rel = Path(
+                os.path.relpath(split_wheel_path, full_assets_depth)
+            ).as_posix()
+            full_workers = [
+                path
+                for path in sorted(assets.glob("worker-*.js"))
+                if "loadPyodideAndPackages(" in path.read_text()
+            ]
+            if len(full_workers) != 1:
+                raise ValueError(
+                    f"Expected one full-notebook Pyodide worker, found {[p.name for p in full_workers]}"
+                )
+            full_worker = full_workers[0]
+            worker_text = full_worker.read_text()
+            worker_replacements = {
+                "indexURL:n,packageBaseUrl:n,convertNullToNone:!0": (
+                    f"indexURL:n,stdLibURL:new URL('{stdlib_rel}',import.meta.url).href,"
+                    "packageBaseUrl:n,convertNullToNone:!0"
+                ),
+                "lockFileURL:e.pyodideLockfileUrl??`https://wasm.marimo.app/pyodide-lock.json?v=${e.version}&pyodide=${e.pyodideVersion}`": (
+                    f"lockFileContents:await (async()=>{{const lock=await (await fetch(new URL('{lock_rel}',import.meta.url))).json();"
+                    f"for(const p of Object.values(lock.packages)){{if(p.file_name.startsWith('__LOCAL_WHEEL__/'))"
+                    f"p.file_name=new URL('{shared_root_rel}'+p.file_name.slice(16),import.meta.url).href;}}"
+                    "return lock;})()"
+                ),
+                "`narwhals`,`packaging`]": (
+                    "`narwhals`,`packaging`,`pygments`,`pyodide-http`,"
+                    f"new URL('{split_wheel_rel}',import.meta.url).href]"
+                ),
+                "e=`import docutils\\n${e}`,e=`import pygments\\n${e}`,e=`import jedi\\n${e}`,e=`import pyodide_http\\n${e}`": (
+                    "e=`import pygments\\n${e}`,e=`import pyodide_http\\n${e}`"
+                ),
+                "return this.pyodide=r,t.end(`ok`),r": (
+                    "await mountNative(r);"
+                    "r.runPython(`import sys as _s, marimo._runtime.patches as _p; "
+                    "_p.patch_recursion_limit = lambda limit: _s.setrecursionlimit(limit)`);"
+                    "return this.pyodide=r,t.end(`ok`),r"
+                ),
+            }
+            for old, new in worker_replacements.items():
+                if worker_text.count(old) != 1:
+                    raise ValueError(
+                        "Review the pinned full-notebook worker boundary: " + old
+                    )
+                worker_text = worker_text.replace(old, new)
+            full_worker.write_text(
+                f'import {{mountNative}} from "{native_loader_rel}";\n' + worker_text
+            )
+            # Point the full-notebook save worker at the exact same local stdlib
+            # and wheel lockfile so it never pulls wheels from wasm.marimo.app.
+            for save_worker in sorted(assets.glob("save-worker-*.js")):
+                save_text = save_worker.read_text()
+                save_replacements = {
+                    "indexURL:n,packageBaseUrl:n,convertNullToNone:!0": (
+                        f"indexURL:n,stdLibURL:new URL('{stdlib_rel}',import.meta.url).href,"
+                        "packageBaseUrl:n,convertNullToNone:!0"
+                    ),
+                    "lockFileURL:e.pyodideLockfileUrl??`https://wasm.marimo.app/pyodide-lock.json?v=${e.version}&pyodide=${e.pyodideVersion}`": (
+                        f"lockFileContents:await (async()=>{{const lock=await (await fetch(new URL('{lock_rel}',import.meta.url))).json();"
+                        f"for(const p of Object.values(lock.packages)){{if(p.file_name.startsWith('__LOCAL_WHEEL__/'))"
+                        f"p.file_name=new URL('{shared_root_rel}'+p.file_name.slice(16),import.meta.url).href;}}"
+                        "return lock;})()"
+                    ),
+                }
+                for old, new in save_replacements.items():
+                    if save_text.count(old) != 1:
+                        raise ValueError(
+                            "Review the pinned full-notebook save-worker boundary: "
+                            + old
+                        )
+                    save_text = save_text.replace(old, new)
+                save_worker.write_text(save_text)
         files = {
             path.relative_to(assets).as_posix(): hashlib.sha256(
                 path.read_bytes()
@@ -643,82 +828,17 @@ await module.initializeFullNotebook(configURL, new URL('./assets/', location.hre
                 original = "../public/wheels/" + local_wheel.name
                 # Requirements resolve beside the assets worker. Retain relative
                 # links for sites hosted below a repository prefix.
-                addressed = Path(
-                    os.path.relpath(
-                        output / hosted_wheel_path(local_wheel), destination
-                    )
-                ).as_posix()
+                target_wheel = (
+                    split_wheel_path
+                    if split_wheel_path is not None and local_wheel == wheel
+                    else output / hosted_wheel_path(local_wheel)
+                )
+                addressed = Path(os.path.relpath(target_wheel, destination)).as_posix()
                 html = html.replace(original, addressed).replace(
                     urllib.parse.quote(original, safe=""),
                     urllib.parse.quote(addressed, safe=""),
                 )
             full.write_text(html)
-        runtime_url = None
-        runtime_wheel = None
-        cache_worker_url = None
-        if runtime:
-            manifest = json.loads((runtime / "runtime-manifest.json").read_text())
-            site = documentation_site(output)
-            for name, digest in manifest["shared_files"].items():
-                source = runtime / name
-                if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
-                    raise ValueError(f"Runtime file hash differs: {name}")
-                shared = site / "assets/notebook-runtime-files" / digest / source.name
-                shared.parent.mkdir(parents=True, exist_ok=True)
-                if shared.exists() and shared.read_bytes() != source.read_bytes():
-                    raise ValueError(f"Immutable runtime file collision: {shared}")
-                if not shared.exists():
-                    shutil.copyfile(source, shared)
-                if name == "symbolica-core.wasm":
-                    compressed = runtime / (name + ".gz")
-                    expected = manifest["files"][name + ".gz"]
-                    if hashlib.sha256(compressed.read_bytes()).hexdigest() != expected:
-                        raise ValueError("Compressed native runtime hash differs")
-                    encoded = shared.with_suffix(shared.suffix + ".gz")
-                    if (
-                        encoded.exists()
-                        and encoded.read_bytes() != compressed.read_bytes()
-                    ):
-                        raise ValueError("Immutable compressed runtime collision")
-                    if not encoded.exists():
-                        shutil.copyfile(compressed, encoded)
-            destination = site / "assets/notebook-runtime" / manifest["identity"]
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            if not destination.exists():
-                with tempfile.TemporaryDirectory(
-                    dir=destination.parent, prefix=".runtime-"
-                ) as temporary:
-                    candidate = Path(temporary) / "runtime"
-                    shutil.copytree(runtime, candidate, copy_function=shutil.copyfile)
-                    for directory in (candidate, *candidate.rglob("*")):
-                        if directory.is_dir():
-                            directory.chmod(0o755)
-                    candidate.rename(destination)
-            if (destination / "runtime-manifest.json").read_bytes() != (
-                runtime / "runtime-manifest.json"
-            ).read_bytes():
-                raise ValueError(
-                    "Shared immutable runtime manifest differs from the prepared input"
-                )
-            runtime_url = Path(os.path.relpath(destination, output)).as_posix() + "/"
-            wheel_hash = manifest["shared_files"]["wheels/" + wheel.name]
-            runtime_wheel = Path(
-                os.path.relpath(
-                    site / "assets/notebook-runtime-files" / wheel_hash / wheel.name,
-                    output,
-                )
-            ).as_posix()
-            cache_source = EXAMPLES_DIR / "notebook-cache-worker.js"
-            cache_identity = hashlib.sha256(cache_source.read_bytes()).hexdigest()
-            cache_worker = site / f"notebook-cache-worker-{cache_identity}.js"
-            if (
-                cache_worker.exists()
-                and cache_worker.read_bytes() != cache_source.read_bytes()
-            ):
-                raise ValueError("Immutable cache worker differs from its source")
-            if not cache_worker.exists():
-                shutil.copyfile(cache_source, cache_worker)
-            cache_worker_url = Path(os.path.relpath(cache_worker, output)).as_posix()
         for notebook, generator in generators:
             body = generator.render_body(
                 include_init_island=False, include_payload=True
@@ -1101,7 +1221,10 @@ def notebook_run_state(picker) -> dict[str, object]:
             .map(error => error.textContent.trim().slice(0, 1200)).slice(0, 8),
     })""")
     # Playwright pierces the custom element's shadow root; querySelector does not.
-    state["selectedLabel"] = picker.locator("button").inner_text()
+    title = picker.locator(".fkx-title strong")
+    state["selectedLabel"] = (
+        title.inner_text() if title.count() else picker.locator("button").inner_text()
+    )
     state["observedAtSeconds"] = time.time()
     return state
 
@@ -1582,12 +1705,13 @@ def browser_smoke(
                                     outputY: outputBox.y}] : [];
                         })""")
                     if any(
-                        pair["codeBottom"] > pair["controlsY"] + 1
+                        pair["codeBottom"] > pair["outputY"] + 1
+                        or pair["controlsY"] < pair["codeY"] - 1
                         or pair["controlsBottom"] > pair["outputY"] + 1
                         for pair in pairs
                     ):
                         raise RuntimeError(
-                            f"{artifact.name} does not present source, controls, then output"
+                            f"{artifact.name} does not keep source and inline controls above output"
                         )
                 if docs and notebook.ready_value in {
                     "07_tensor_reduction_marimo",
@@ -1772,7 +1896,11 @@ def browser_smoke(
                     finally:
                         full_page.close()
                 if docs and notebook.ready_value == "05_four_loop_numerator_marimo":
-                    picker = page.locator("marimo-dropdown")
+                    picker = (
+                        page.locator("marimo-anywidget")
+                        .filter(has=page.locator(".fkx-search input"))
+                        .first
+                    )
                     # Staged names for the same labelled graph topologies.
                     for name, content in (
                         ("D2004", "11 g"),
@@ -1781,12 +1909,7 @@ def browser_smoke(
                         ("D0572", "10 g"),
                         ("D2196", "3 g, 8 ghG"),
                     ):
-                        labels = json.loads(picker.get_attribute("data-options"))
-                        label = next(
-                            value
-                            for value in labels
-                            if value.endswith(f": {name} — {content}")
-                        )
+                        label = f"{name} — {content}"
                         before = notebook_run_state(picker)
                         switch_started = time.perf_counter()
                         print(
@@ -1795,9 +1918,20 @@ def browser_smoke(
                             flush=True,
                         )
                         completed = page.evaluate("window.notebookCompletedRuns")
-                        picker.locator("button").click()
-                        page.locator("input[cmdk-input]").fill(name)
-                        page.get_by_role("option", name=label, exact=True).click()
+                        search = picker.locator(".fkx-search input")
+                        search.fill(name)
+                        search.press("Enter")
+                        expect(picker.locator(".fkx-title strong")).to_have_text(
+                            name, timeout=timeout
+                        )
+                        active_chip = picker.locator(
+                            '.fkx-chips button[aria-pressed="true"]'
+                        ).inner_text()
+                        for term in (part.strip() for part in content.split(",")):
+                            compact = "".join(term.split())
+                            assert compact in active_chip, (
+                                f"Expected {compact!r} in active chip {active_chip!r} for {label!r}"
+                            )
                         print(
                             f"Browser representative selected: {artifact.name} "
                             f"requested={label!r} state="

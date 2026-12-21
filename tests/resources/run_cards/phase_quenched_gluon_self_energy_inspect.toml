@@ -1,0 +1,49 @@
+# Ordinary and phase-quenched copies of the three-loop gluon self-energy.
+# The test selects the medium mode and generates each copy itself.
+# T=0.1 in thermodynamic equilibrium; aS=1; spacelike P=(0.3,0,0,1).
+# No UV, soft or threshold subtraction: only fixed points are evaluated.
+commands = [
+  "import model sm-thermal.json --simplify-model=false",
+  "set model aS=1.0",
+  "import graphs ./tests/resources/graphs/phase_quenched_gluon_self_energy.dot -p qcd",
+  "import graphs ./tests/resources/graphs/phase_quenched_gluon_self_energy.dot -p phase_quenched",
+]
+
+[cli_settings.global.generation]
+override_lmb_heuristics = true
+
+[cli_settings.global.generation.uv]
+subtract_uv = false
+generate_integrated = false
+softct = false
+
+[cli_settings.global.generation.threshold_subtraction]
+enable_thresholds = false
+
+[cli_settings.global.generation.tropical_subgraph_table]
+disable_tropical_generation = true
+
+[cli_settings.global.generation.evaluator]
+iterative_orientation_optimization = false
+compile = false
+summed_function_map = true
+
+[default_runtime_settings.general]
+evaluator_method = "SummedFunctionMap"
+inverse_temperature = 10.0
+
+[default_runtime_settings.kinematics]
+e_cm = 1.0
+
+[default_runtime_settings.kinematics.externals]
+type = "constant"
+
+[default_runtime_settings.kinematics.externals.data]
+momenta = [[0.3, 0.0, 0.0, 1.0], "dependent"]
+helicities = [1, 1]
+
+[default_runtime_settings.sampling]
+orientations = "summed"
+
+[default_runtime_settings.subtraction]
+disable_threshold_subtraction = true

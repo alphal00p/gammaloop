@@ -573,11 +573,13 @@ mod tests {
                 value_transform: crate::observables::ObservableValueTransform::Identity,
                 phase: crate::observables::ObservablePhase::Real,
                 misbinning_max_normalized_distance: None,
+                covariance: Default::default(),
                 histogram: crate::observables::HistogramSettings::Continuous(
                     crate::observables::ContinuousHistogramSettings {
                         x_min: 0.0,
                         x_max: 1.0,
                         n_bins: 1,
+                        include_upper_edge: false,
                         log_x_axis: false,
                         log_y_axis: true,
                         title: None,
@@ -619,11 +621,13 @@ mod tests {
                 value_transform: crate::observables::ObservableValueTransform::Identity,
                 phase: crate::observables::ObservablePhase::Real,
                 misbinning_max_normalized_distance: None,
+                covariance: Default::default(),
                 histogram: crate::observables::HistogramSettings::Continuous(
                     crate::observables::ContinuousHistogramSettings {
                         x_min: 0.0,
                         x_max: 1.0,
                         n_bins: 1,
+                        include_upper_edge: false,
                         log_x_axis: false,
                         log_y_axis: true,
                         title: None,

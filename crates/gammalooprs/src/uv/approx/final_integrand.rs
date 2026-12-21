@@ -1800,13 +1800,13 @@ mod tests {
         let inverse_denominators = (0..2048)
             .map(|index| function!(denominator, index).pow(-1))
             .collect::<Vec<_>>();
-        let source = Atom::add_many(
+        let source = Atom::sum(
             inverse_denominators
                 .iter()
                 .map(|inverse| &numerator * inverse)
                 .collect::<Vec<_>>(),
         );
-        let expected = &numerator * Atom::add_many(&inverse_denominators);
+        let expected = &numerator * Atom::sum(&inverse_denominators);
         let index = CutCFFIndex::new_all_none();
         let collected = FinalIntegrands {
             integrands: [(index, source)].into_iter().collect(),

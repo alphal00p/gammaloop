@@ -197,13 +197,11 @@ class TensorPrintTests(unittest.TestCase):
         tensor = name(x, 7, Representation.euc(2), Representation.euc(2))
         component = TensorExpression(tensor.components()[1])
         original = component.to_expression()
-        self.assertEqual(component.to_typst(), "attach(macron(J)(x,7),t:0 comma 1)")
-        self.assertEqual(
-            component._repr_latex_(), r"$$\bar{J}\!\left(x,7\right)^{0,1}$$"
-        )
+        self.assertEqual(component.to_typst(), r"macron(J)(x\,7)^(0\,1)")
+        self.assertEqual(component._repr_latex_(), r"$$\bar{J}(x,7)^{0,1}$$")
         self.assertEqual(component.format_tensor(), "Jbar(x,7)^(0,1)")
         array = component.to_typst(settings=DisplaySettings(component_style="array"))
-        self.assertEqual(array, "macron(J)(x,7) lr([0 comma 1])")
+        self.assertEqual(array, r"macron(J)(x\,7)[0\,1]")
         self.assertIn("<mover", mathml(component))
         self.assertIn("<msup", mathml(component))
         self.assertEqual(component.to_expression(), original)

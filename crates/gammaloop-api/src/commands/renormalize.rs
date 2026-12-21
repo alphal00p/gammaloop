@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::{fs, path::PathBuf};
+use symbolica::printer::RenderExt;
 
 use crate::completion::CompletionArgExt;
 use crate::state::{ProcessListExt, ProcessRef, State};
@@ -20,7 +21,6 @@ use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
 use std::io::Write as _;
 use symbolica::atom::{Atom, AtomCore, Symbol};
 use symbolica::parse;
-use symbolica::printer::PrintOptions;
 use tracing::info;
 
 #[cfg_attr(
@@ -172,12 +172,12 @@ impl Renormalize {
                 let file_name = format!("{:03}_{}.txt", index + 1, sanitized_name);
                 let typst_name = format!("{:03}_{}.typ", index + 1, sanitized_name);
                 let mut path = File::create(dir.join(file_name))?;
-                write!(path, "{}", part.printer(PrintOptions::file()))?;
+                write!(path, "{}", part.render().file())?;
                 let mut path = File::create(dir.join(typst_name))?;
                 write!(
                     path,
                     "$ {} $",
-                    part.printer(SpensoPrintSettings::typst_options())
+                    part.render().with(&SpensoPrintSettings::typst_options())
                 )?;
             }
             renormalization_part.push(part);

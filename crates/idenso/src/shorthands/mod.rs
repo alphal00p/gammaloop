@@ -1,5 +1,4 @@
 use spenso::network::library::DummyLibrary;
-use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::ParseState;
 use spenso::network::parsing::{
     LeafInterfaceCache, ParseSettings, SchoonschipExpansionMode, ShorthandParsing,
@@ -13,11 +12,11 @@ use spenso::structure::representation::LibraryRep;
 use spenso::structure::slot::{AbsInd, DummyAind, IsAbstractSlot, ParseableAind, SlotMatcher};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use symbolica::atom::{Atom, AtomCore, AtomType, AtomView, FunctionBuilder};
+use symbolica::atom::{Atom, AtomCore, AtomType, AtomView, FunctionBuilder, Symbol};
 
 use crate::NetworkToolingError;
 use crate::shorthands::schoonschip::DotNormalizer;
-use crate::tensor::inference::TensorInferenceError;
+use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::simplification::observation::DomainObservations;
 use crate::tensor::{SymbolicNet, SymbolicNetExt, SymbolicNetParse, SymbolicTensor, TensorProofs};
 
@@ -71,6 +70,7 @@ impl SymbolicTensor<PartialStructure> {
             self.expression.as_view(),
             Some((&proofs, leaves)),
             &mut produced,
+            false,
         )?;
         proofs.publish_interfaces(
             expression.as_view(),
@@ -81,6 +81,156 @@ impl SymbolicTensor<PartialStructure> {
             .with_materialized_expression("undo_dots", expression)
     }
 
+    /// Open traces, chains, inner products (`dot`/`g`/`♭`), and Schoonschip
+    /// compact-vector contractions into explicit indexed contractions while
+    /// preserving tensor interfaces and outer factorization.
+    pub fn undo_shorthands(&self) -> Result<Self, TensorInferenceError> {
+        let opened = self.undo_trace()?.undo_chain()?;
+        let (mut proofs, leaves) = opened.producer_context();
+        let mut produced = Vec::new();
+        let expression = DotNormalizer::unfold::<AbstractIndex>(
+            opened.expression.as_view(),
+            Some((&proofs, leaves)),
+            &mut produced,
+            true,
+        )?;
+        if expression.as_view() == opened.expression.as_view() {
+            return Ok(opened);
+        }
+        proofs.publish_interfaces(
+            expression.as_view(),
+            opened.structure.clone(),
+            produced.iter(),
+        );
+        opened
+            .borrowed_with_proofs(&proofs)
+            .with_materialized_expression("undo_shorthands", expression)
+    }
+
+    /// Expand one bracket payload with scope-preserving algebra and lift scalar
+    /// factors (including a UV rescaling variable `scale`) outside `spenso::bracket`,
+    /// preserving each indexed product's contraction scope and regional metadata.
+    pub fn expose_scale_from_bracket_payload(
+        &self,
+        scale: Symbol,
+    ) -> Result<Self, TensorInferenceError> {
+        let expanded = self
+            .expose_scale_from_brackets(scale)?
+            .expanded(None, false)?;
+        let (mut proofs, _) = expanded.producer_context();
+        let term_interface = expanded.structure().clone();
+        let mut rewrite_term = |term: AtomView<'_>| -> Atom {
+            let mut scalar = Atom::one();
+            let mut indexed = Atom::one();
+            let mut classify = |factor: AtomView<'_>| {
+                if contains_tensor_slot(factor) {
+                    indexed *= factor;
+                } else {
+                    scalar *= factor;
+                }
+            };
+            if let AtomView::Mul(factors) = term {
+                for factor in factors {
+                    classify(factor);
+                }
+            } else {
+                classify(term);
+            }
+            if indexed.is_one() {
+                scalar
+            } else {
+                let bracket = FunctionBuilder::new(SPENSO_TAG.bracket)
+                    .add_arg(&indexed)
+                    .finish();
+                proofs.retain_interface(indexed.as_view(), term_interface.clone());
+                proofs.retain_interface(bracket.as_view(), term_interface.clone());
+                scalar * bracket
+            }
+        };
+        let rewritten = if let AtomView::Add(terms) = expanded.expression().as_view() {
+            Atom::sum(terms.iter().map(&mut rewrite_term))
+        } else {
+            rewrite_term(expanded.expression().as_view())
+        };
+        proofs.retain_interface(rewritten.as_view(), term_interface.clone());
+        proofs.publish_interfaces(
+            rewritten.as_view(),
+            term_interface,
+            std::iter::once(&expanded.proofs),
+        );
+        expanded
+            .borrowed_with_proofs(&proofs)
+            .with_materialized_expression("expose_scale_from_bracket_payload", rewritten)
+    }
+
+    /// Pull scalar factors (in particular a UV rescaling variable `scale`) out
+    /// of `spenso::bracket(...)` wrappers while preserving each indexed
+    /// product's contraction scope and all admitted regional metadata.
+    pub fn expose_scale_from_brackets(&self, scale: Symbol) -> Result<Self, TensorInferenceError> {
+        if !self.expression.contains_symbol(SPENSO_TAG.bracket) {
+            return Ok(self.clone());
+        }
+        let (mut proofs, _) = self.producer_context();
+        let mut produced = Vec::new();
+        let mut error = None;
+        let expression = self.expression.replace_map(|node, _, output| {
+            if error.is_some() {
+                return;
+            }
+            let AtomView::Fun(fun) = node else { return };
+            let head = fun.get_symbol();
+            if SPENSO_TAG.is_scalar_metadata(head) {
+                **output = node.to_owned();
+                return;
+            }
+            if head != SPENSO_TAG.bracket || fun.get_nargs() != 1 {
+                return;
+            }
+            let payload = fun.iter().next().expect("bracket has one argument");
+            if !payload.contains_symbol(scale) {
+                **output = node.to_owned();
+                return;
+            }
+            let Some(interface) = proofs
+                .admitted_interface(payload)
+                .or_else(|| proofs.admitted_interface(node))
+            else {
+                error = Some(TensorInferenceError::invalid(
+                    "bracket payload is missing its admitted interface",
+                ));
+                return;
+            };
+            let Some(region) = proofs.region_with_interface(payload, interface) else {
+                error = Some(TensorInferenceError::invalid(
+                    "bracket payload is missing its index history",
+                ));
+                return;
+            };
+            let exposed = match region.expose_scale_from_bracket_payload(scale) {
+                Ok(exposed) => exposed,
+                Err(err) => {
+                    error = Some(err);
+                    return;
+                }
+            };
+            **output = exposed.expression.clone();
+            produced.push(exposed.proofs);
+        });
+        if let Some(error) = error {
+            return Err(error);
+        }
+        if expression.as_view() == self.expression.as_view() {
+            return Ok(self.clone());
+        }
+        proofs.publish_interfaces(
+            expression.as_view(),
+            self.structure.clone(),
+            produced.iter(),
+        );
+        self.borrowed_with_proofs(&proofs)
+            .with_materialized_expression("expose_scale_from_brackets", expression)
+    }
+
     /// Expose chain factors with fresh compatible dummy indices and unchanged endpoints.
     pub fn undo_chain(&self) -> Result<Self, TensorInferenceError> {
         let (proofs, leaves) = self.producer_context();
@@ -89,6 +239,10 @@ impl SymbolicTensor<PartialStructure> {
         let mut error = None;
         let expression = self.expression().replace_map(|value, context, output| {
             let AtomView::Fun(chain) = value else { return };
+            if SPENSO_TAG.is_scalar_metadata(chain.get_symbol()) {
+                **output = value.to_owned();
+                return;
+            }
             if chain.get_symbol() != SPENSO_TAG.chain {
                 return;
             }
@@ -137,6 +291,10 @@ impl SymbolicTensor<PartialStructure> {
         let mut error = None;
         let expression = self.expression().replace_map(|value, _, output| {
             let AtomView::Fun(trace) = value else { return };
+            if SPENSO_TAG.is_scalar_metadata(trace.get_symbol()) {
+                **output = value.to_owned();
+                return;
+            }
             if trace.get_symbol() != SPENSO_TAG.trace {
                 return;
             }
@@ -167,6 +325,9 @@ pub trait UndoShorthands {
     fn undo_dots<Aind: AbsInd + DummyAind + ParseableAind>(
         &self,
     ) -> Result<Atom, NetworkToolingError>;
+    fn undo_shorthands<Aind: AbsInd + DummyAind + ParseableAind>(
+        &self,
+    ) -> Result<Atom, NetworkToolingError>;
     fn undo_chain<Aind: AbsInd + DummyAind + ParseableAind>(
         &self,
     ) -> Result<Atom, NetworkToolingError>;
@@ -187,6 +348,12 @@ impl UndoShorthands for Atom {
         &self,
     ) -> Result<Atom, NetworkToolingError> {
         self.as_view().undo_dots::<Aind>()
+    }
+
+    fn undo_shorthands<Aind: AbsInd + DummyAind + ParseableAind>(
+        &self,
+    ) -> Result<Atom, NetworkToolingError> {
+        self.as_view().undo_shorthands::<Aind>()
     }
 
     fn undo_chain<Aind: AbsInd + DummyAind + ParseableAind>(
@@ -211,6 +378,10 @@ impl<'a> UndoShorthands for AtomView<'a> {
         let mut error = None;
         let expression = self.replace_map(|value, context, output| {
             let AtomView::Fun(chain) = value else { return };
+            if SPENSO_TAG.is_scalar_metadata(chain.get_symbol()) {
+                **output = value.to_owned();
+                return;
+            }
             if chain.get_symbol() != SPENSO_TAG.chain {
                 return;
             }
@@ -235,7 +406,14 @@ impl<'a> UndoShorthands for AtomView<'a> {
     fn undo_dots<Aind: AbsInd + DummyAind + ParseableAind>(
         &self,
     ) -> Result<Atom, NetworkToolingError> {
-        DotNormalizer::unfold::<Aind>(*self, None, &mut Vec::new())
+        DotNormalizer::unfold::<Aind>(*self, None, &mut Vec::new(), false)
+    }
+
+    fn undo_shorthands<Aind: AbsInd + DummyAind + ParseableAind>(
+        &self,
+    ) -> Result<Atom, NetworkToolingError> {
+        let opened = self.undo_trace::<Aind>()?.undo_chain::<Aind>()?;
+        DotNormalizer::unfold::<Aind>(opened.as_view(), None, &mut Vec::new(), true)
     }
 
     #[cfg(test)]
@@ -270,6 +448,10 @@ impl<'a> UndoShorthands for AtomView<'a> {
         let mut error = None;
         let expression = self.replace_map(|value, _, output| {
             let AtomView::Fun(trace) = value else { return };
+            if SPENSO_TAG.is_scalar_metadata(trace.get_symbol()) {
+                **output = value.to_owned();
+                return;
+            }
             if trace.get_symbol() != SPENSO_TAG.trace {
                 return;
             }
@@ -284,16 +466,99 @@ impl<'a> UndoShorthands for AtomView<'a> {
     }
 }
 
+/// Whether `expression` carries a non-opaque tensor slot or compact representation.
+fn contains_tensor_slot(expression: AtomView<'_>) -> bool {
+    let mut found = false;
+    expression.visitor(&mut |node| {
+        if let AtomView::Fun(function) = node {
+            let head = function.get_symbol();
+            if SPENSO_TAG.is_scalar_metadata(head) {
+                return false;
+            }
+            if head.has_attributes_of(SPENSO_TAG.rep_)
+                && (function.get_nargs() == 1 || function.get_nargs() == 2)
+            {
+                found = true;
+                return false;
+            }
+        }
+        !found
+    });
+    found
+}
+
 impl DotNormalizer {
+    fn is_compact_contraction<Aind: AbsInd + ParseableAind>(
+        value: AtomView<'_>,
+        slots: &mut SlotMatcher,
+    ) -> bool {
+        let AtomView::Fun(fun) = value else {
+            return false;
+        };
+        let head = fun.get_symbol();
+        if head == SPENSO_TAG.dot {
+            return true;
+        }
+        if SPENSO_TAG.is_scalar_metadata(head) {
+            return false;
+        }
+        fun.iter().any(|arg| {
+            slots
+                .compact_vector_sequence::<Aind>(std::iter::once((0, arg)), false)
+                .is_some()
+        })
+    }
+
+    fn contains_compact_contraction<Aind: AbsInd + ParseableAind>(
+        value: AtomView<'_>,
+        slots: &mut SlotMatcher,
+    ) -> bool {
+        let mut found = false;
+        value.visitor(&mut |node| {
+            if let AtomView::Fun(fun) = node
+                && SPENSO_TAG.is_scalar_metadata(fun.get_symbol())
+            {
+                return false;
+            }
+            if Self::is_compact_contraction::<Aind>(node, slots) {
+                found = true;
+                return false;
+            }
+            !found
+        });
+        found
+    }
+
     fn unfold<Aind: AbsInd + DummyAind + ParseableAind>(
         value: AtomView<'_>,
         admission: Option<(&TensorProofs, LeafInterfaceCache)>,
         produced: &mut Vec<TensorProofs>,
+        expand_all: bool,
     ) -> Result<Atom, NetworkToolingError> {
+        let mut detector = SlotMatcher::default();
         let contains_dots = |value: AtomView<'_>| {
-            value.contains_symbol(SPENSO_TAG.dot) || value.contains_symbol(ETS.metric)
+            let mut found = false;
+            value.visitor(&mut |node| {
+                if let AtomView::Fun(fun) = node {
+                    let head = fun.get_symbol();
+                    if SPENSO_TAG.is_scalar_metadata(head) {
+                        return false;
+                    }
+                    if head == SPENSO_TAG.dot || InterfaceInference::is_pairing_head(head) {
+                        found = true;
+                        return false;
+                    }
+                }
+                !found
+            });
+            found
         };
-        if !contains_dots(value) {
+        let has_target = if expand_all {
+            Self::contains_compact_contraction::<Aind>(value, &mut detector)
+        } else {
+            contains_dots(value)
+        };
+        if !has_target {
             return Ok(value.to_owned());
         }
         let state = ParseState::<Aind>::default();
@@ -306,8 +571,8 @@ impl DotNormalizer {
                 shorthand_parsing: ShorthandParsing::Expand {
                     schoonschip: SchoonschipExpansionMode {
                         inner_products: true,
-                        expand_inside_chains: false,
-                        expand_schoonship: false,
+                        expand_inside_chains: expand_all,
+                        expand_schoonship: expand_all,
                     },
                     trace: false,
                     chain: false,
@@ -422,12 +687,29 @@ impl DotNormalizer {
         };
         let mut error = None;
         let expression = value.replace_map(|value, _, output| {
-            let selected = match value {
-                AtomView::Pow(_) => contains_dots(value),
-                AtomView::Fun(fun) => {
-                    fun.get_symbol() == SPENSO_TAG.dot || fun.get_symbol() == ETS.metric
+            if let AtomView::Fun(fun) = value
+                && SPENSO_TAG.is_scalar_metadata(fun.get_symbol())
+            {
+                **output = value.to_owned();
+                return;
+            }
+            let selected = if expand_all {
+                match value {
+                    AtomView::Pow(_) => {
+                        Self::contains_compact_contraction::<Aind>(value, &mut detector)
+                    }
+                    AtomView::Fun(_) => Self::is_compact_contraction::<Aind>(value, &mut detector),
+                    _ => false,
                 }
-                _ => false,
+            } else {
+                match value {
+                    AtomView::Pow(_) => contains_dots(value),
+                    AtomView::Fun(fun) => {
+                        let head = fun.get_symbol();
+                        head == SPENSO_TAG.dot || InterfaceInference::is_pairing_head(head)
+                    }
+                    _ => false,
+                }
             };
             if selected {
                 match unfold(value) {
@@ -673,6 +955,7 @@ mod typed_dot_tests {
 
     use super::*;
     use crate::tensor::SymbolicTensor;
+    use spenso::network::library::symbolic::ETS;
     use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::partial::{PartialStructure, PartialStructureExt};
     use spenso::{chain, chain_factor, dot, g, mink, tensor, trace, vector};
@@ -1088,5 +1371,156 @@ mod typed_dot_tests {
             Err(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: 3 })
                 if index == slot.aind()
         ));
+    }
+
+    #[test]
+    fn undo_shorthands_preserves_interfaces_and_outer_factorization() {
+        use crate::dirac::AGS;
+        use spenso::structure::representation::{Minkowski, RepName};
+
+        test_support::test_initialize();
+        let a = Atom::var(symbol!("undo_shorthands_a"));
+        let b = Atom::var(symbol!("undo_shorthands_b"));
+        let c0 = Atom::var(symbol!("undo_shorthands_c0"));
+        let sum = &a + &b;
+        let flat = ETS.flat.call((
+            vector!(undo_shorthands_p, mink!(4)) / c0.pow(2),
+            vector!(undo_shorthands_q, mink!(4)),
+        ));
+        let factored = SymbolicTensor::infer(&sum * &flat).unwrap();
+        let opened = factored.undo_shorthands().unwrap();
+        assert!(opened.is_scalar());
+        assert_eq!(opened.structure(), factored.structure());
+        // Outer `(a + b)` stays factorized while `♭` opens into explicit indices.
+        assert!(
+            matches!(opened.expression().as_view(), AtomView::Mul(mul) if mul.iter().any(|factor| factor == sum.as_view())),
+            "outer sum factor must stay unexpanded: {}",
+            opened.expression()
+        );
+        assert!(
+            !opened.expression().contains_symbol(SPENSO_TAG.chain)
+                && opened
+                    .expression()
+                    .as_view()
+                    .to_canonical_string()
+                    .contains("d_")
+        );
+        let expected_contracted =
+            &sum * ETS.flat.call((
+                vector!(undo_shorthands_p, mink!(4)),
+                vector!(undo_shorthands_q, mink!(4)),
+            )) / c0.pow(2);
+        assert_eq!(
+            opened.contract(Default::default()).unwrap().expression(),
+            &expected_contracted
+        );
+
+        let bis4 = crate::representations::Bispinor {}.new_rep(4);
+        let gamma_slashed = SymbolicTensor::infer(AGS.gamma.call((
+            bis4.to_symbolic([Atom::var(symbol!("undo_shorthands_i"))]),
+            bis4.to_symbolic([Atom::var(symbol!("undo_shorthands_j"))]),
+            vector!(undo_shorthands_k, mink!(4)),
+        )))
+        .unwrap();
+        let opened_gamma = gamma_slashed.undo_shorthands().unwrap();
+        assert_eq!(opened_gamma.structure(), gamma_slashed.structure());
+        assert_eq!(
+            opened_gamma
+                .contract(Default::default())
+                .unwrap()
+                .expression(),
+            gamma_slashed
+                .contract(Default::default())
+                .unwrap()
+                .expression()
+        );
+
+        let mink4 = Minkowski {}.new_rep(4);
+        let flat_pow = SymbolicTensor::infer(
+            Atom::one()
+                / (ETS.flat.call((
+                    vector!(undo_shorthands_r, mink4.to_symbolic([])),
+                    vector!(undo_shorthands_r, mink4.to_symbolic([])),
+                )) + &a),
+        )
+        .unwrap();
+        let opened_pow = flat_pow.undo_shorthands().unwrap();
+        assert!(opened_pow.is_scalar());
+        assert_eq!(opened_pow.structure(), flat_pow.structure());
+
+        // Opaque `Scalar` metadata heads carrying shorthand-like syntax must be pruned
+        // during detection and rewriting across trace, chain, dot, and full passes.
+        let meta = symbol!("undo_shorthands_opaque_meta"; Scalar);
+        let x = Atom::var(symbol!("undo_shorthands_x"));
+        let y = Atom::var(symbol!("undo_shorthands_y"));
+        let opaque_payloads = [
+            meta.call(SPENSO_TAG.dot.call((&x, &y))),
+            meta.call(SPENSO_TAG.chain.call((&x, &y))),
+            meta.call(SPENSO_TAG.trace.call(&x)),
+            meta.call(ETS.flat.call((&x, &y))),
+        ];
+        for opaque in opaque_payloads {
+            let admitted = SymbolicTensor::infer(opaque.clone()).unwrap();
+            assert_eq!(admitted.undo_trace().unwrap().expression(), &opaque);
+            assert_eq!(admitted.undo_chain().unwrap().expression(), &opaque);
+            assert_eq!(admitted.undo_dots().unwrap().expression(), &opaque);
+            assert_eq!(admitted.undo_shorthands().unwrap().expression(), &opaque);
+            assert_eq!(opaque.undo_shorthands::<AbstractIndex>().unwrap(), opaque);
+        }
+
+        // `expose_scale_from_brackets` lifts a scale out of bracketed powers while
+        // preserving admitted metadata and independent dummy contraction scopes.
+        let scale = symbol!("undo_shorthands_scale");
+        let slot = mink!(4, 97201);
+        let qi = vector!(undo_shorthands_q_colliding, &slot) / scale;
+        let ai = vector!(undo_shorthands_a_colliding, &slot);
+        let bi = vector!(undo_shorthands_b_colliding, &slot);
+        let ci = vector!(undo_shorthands_c_colliding, &slot);
+        let bracketed = SymbolicTensor::infer(
+            FunctionBuilder::new(SPENSO_TAG.bracket)
+                .add_arg(
+                    (Atom::one() + &qi * &bi) * &ai * &ci - (Atom::one() + &qi * &ci) * &ai * &bi,
+                )
+                .finish()
+                .pow(-1),
+        )
+        .unwrap();
+        let exposed = bracketed.expose_scale_from_brackets(scale).unwrap();
+        assert!(exposed.is_scalar());
+        assert_eq!(exposed.structure(), bracketed.structure());
+        let series = exposed
+            .expression()
+            .series(scale, Atom::Zero, 1)
+            .expect("exposed bracket must series-expand cleanly");
+        assert_eq!(series.get_trailing_exponent(), 1);
+
+        // Lifting a scale out of `bracket(s * T(i) * V(i))^-1` where `T` has a
+        // no-op custom normalizer must compose the new unary bracket from
+        // admitted operands with zero re-inference calls or visits.
+        let custom_t = tensor_symbol!("undo_shorthands_custom_t", norm = |_, _| {});
+        let slot_custom = mink!(4, 97202);
+        let custom_bracket = SymbolicTensor::infer(
+            FunctionBuilder::new(SPENSO_TAG.bracket)
+                .add_arg(
+                    Atom::var(scale)
+                        * custom_t.call(&slot_custom)
+                        * vector!(undo_shorthands_custom_v, &slot_custom),
+                )
+                .finish()
+                .pow(-1),
+        )
+        .unwrap();
+        INFERENCE_CALLS.with(|count| count.set(0));
+        INFERENCE_VISITS.with(|count| count.set(0));
+        let custom_exposed = custom_bracket.expose_scale_from_brackets(scale).unwrap();
+        assert_eq!(INFERENCE_CALLS.with(Cell::get), 0);
+        assert_eq!(INFERENCE_VISITS.with(Cell::get), 0);
+        assert!(custom_exposed.is_scalar());
+        assert_eq!(custom_exposed.structure(), custom_bracket.structure());
+        let custom_series = custom_exposed
+            .expression()
+            .series(scale, Atom::Zero, 1)
+            .expect("exposed custom-normalizer bracket must series-expand cleanly");
+        assert_eq!(custom_series.get_trailing_exponent(), -1);
     }
 }

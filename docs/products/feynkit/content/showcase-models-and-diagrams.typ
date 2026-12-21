@@ -3,7 +3,7 @@
 #let showcase-models-and-diagrams = [
 = Models, generation, and graphs
 
-This notebook covers `feynkit-model`, `feynkit-generator`, and `feynkit-graph` together. It shows immutable parameter updates, inclusive loop ranges, model-owned generation, JSON/DOT interchange, and signed momentum routing.
+Change a model parameter, generate diagrams across loop orders, and inspect their JSON/DOT interchange and signed momentum routing.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -12,9 +12,9 @@ This notebook covers `feynkit-model`, `feynkit-generator`, and `feynkit-graph` t
     "aria-label": "FeynKit: Models, generation, and graphs",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This notebook needs JavaScript and this documentation build's notebook assets.
-      Open the #source-link("examples/notebooks/feynkit/01_models_and_diagrams_marimo.py", label: "notebook source")
-      to run the same example locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("examples/notebooks/feynkit/01_models_and_diagrams_marimo.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {

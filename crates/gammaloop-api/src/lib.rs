@@ -121,6 +121,7 @@ pub mod session;
 pub(crate) mod settings_tree;
 
 pub mod state;
+pub mod state_metadata;
 pub mod templates;
 pub mod tracing;
 

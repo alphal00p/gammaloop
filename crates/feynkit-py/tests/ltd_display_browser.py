@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from generalized_energy_display_browser import offline_fonts
+from generalized_energy_display_browser import mount_widget_csp, offline_fonts
 from playwright.sync_api import sync_playwright
 
 
@@ -339,6 +339,31 @@ def main(directory, executable=None, engine="chromium"):
         assert page.locator(".lp-graph [id]").evaluate_all(
             "nodes=>new Set(nodes.map(n=>n.id)).size===nodes.length"
         ), "Graph IDs leaked between display instances"
+
+        # Exercise the real PyDiagramView CSP iframe (script-src 'none'), where
+        # lazy <script> tags do not run synchronously on DOM insertion.
+        csp_errors = []
+        page.on(
+            "console",
+            lambda message: (
+                csp_errors.append(message.text)
+                if message.type == "error"
+                and "content security policy" in message.text.lower()
+                else None
+            ),
+        )
+        csp_frame = mount_widget_csp(
+            page, (directory / "ltd-triangle.html").read_text(encoding="utf-8")
+        )
+        csp_root = csp_frame.locator(".feynkit-ltd-result").first
+        assert csp_root.get_attribute("data-ready") == "true"
+        csp_root.locator("[data-residue-graph] > summary").click()
+        csp_root.locator(".lp-graph .linnet-viewport [data-ltd-drawing]").wait_for(
+            state="visible"
+        )
+        assert csp_root.locator(".lp-path").count() > 0
+        assert csp_root.locator("[data-linnet-shade-halfedge]").count() > 0
+        assert not csp_errors, csp_errors
         assert not errors, errors
         print(json.dumps(results))
         browser.close()

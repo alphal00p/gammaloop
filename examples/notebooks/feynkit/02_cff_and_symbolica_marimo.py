@@ -46,45 +46,25 @@ def _(mo):
 
 @app.cell
 def _():
-    from symbolica import S
+    from math import prod
+
     from symbolica.community.graph import Bridges
-    from symbolica.community.hepkit import (
-        Loops,
-        Model,
-        Naming,
-        NumeratorOptions,
-        TopologyRules,
-        Veto,
-    )
+    from symbolica.community.hepkit import Model, TopologyRules
 
     model = Model.phi3()
-    return (
-        Bridges,
-        Loops,
-        Model,
-        Naming,
-        NumeratorOptions,
-        S,
-        TopologyRules,
-        Veto,
-        model,
-    )
+    return Bridges, Model, TopologyRules, model, prod
 
 
 @app.cell
-def _(Bridges, Loops, Naming, NumeratorOptions, TopologyRules, Veto, mo, model, table):
+def _(Bridges, TopologyRules, mo, model, table):
     _request = model.process(["phi"], [9000001, "phi"]).amplitude(
-        loops=Loops.total((0, 1)),
-        topology=TopologyRules(
+        loops=(0, 1),
+        topology=TopologyRules.amputated(
             max_vertices=3,
-            self_loops=True,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=Veto.all(),
-            tadpoles=Veto.all(),
-            snails=Veto.massless(),
         ),
     )
-    _generated = _request.generate().build(NumeratorOptions(naming=Naming.named("D")))
+    _generated = _request.build(naming="D")
 
     diagram = next(
         item
@@ -119,7 +99,7 @@ def _(mo):
 
 
 @app.cell
-def _(diagram, mo, table):
+def _(diagram, table):
     _edge_rows = [
         {
             "id": edge.id,
@@ -171,7 +151,7 @@ def _(mo):
 def _(cff, mo, table):
     _surface_rows = [
         {
-            "symbol": str(surface.symbol),
+            "symbol": mo.as_html(surface.symbol.formatted()),
             "kind": surface.kind,
             "energy coefficients": {
                 edge: str(c) for edge, c in surface.energy_coefficients.items()
@@ -188,13 +168,16 @@ def _(cff, mo, table):
 
 
 @app.cell
-def _(cff, mo, table):
+def _(cff, mo, prod, table):
     _orientation = cff.orientations[0]
     _product_rows = [
         {
             "product": index,
-            "surfaces": " × ".join(
-                str(factor.surface.symbol) for factor in family.factors
+            "surfaces": mo.as_html(
+                prod(
+                    factor.to_expression(expand_surfaces=False)
+                    for factor in family.factors
+                )
             ),
         }
         for index, family in enumerate(_orientation.families)
@@ -232,9 +215,9 @@ def _(mo):
 
 
 @app.cell
-def _(S, cff, mo, table):
+def _(cff, mo, model, table):
     _expression = cff.to_expression()
-    _weighted = S("g") ** 2 * _expression
+    _weighted = model.parameter("g").symbol ** 2 * _expression
 
     table(
         [

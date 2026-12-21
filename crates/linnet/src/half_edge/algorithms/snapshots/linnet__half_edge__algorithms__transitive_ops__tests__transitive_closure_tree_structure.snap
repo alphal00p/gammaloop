@@ -3,15 +3,15 @@ source: src/half_edge/algorithms/transitive_ops.rs
 expression: closure_graph.debug_dot()
 ---
 digraph {
-  left;
-  ll;
-  lll;
-  llr;
-  lr;
-  right;
-  rl;
-  root;
-  rr;
+  left[id=0];
+  ll[id=1];
+  lll[id=2];
+  llr[id=3];
+  lr[id=4];
+  right[id=5];
+  rl[id=6];
+  root[id=7];
+  rr[id=8];
 
   left:0	-> ll:1	 [id=0 ];
   left:2	-> lr:3	 [id=1 ];

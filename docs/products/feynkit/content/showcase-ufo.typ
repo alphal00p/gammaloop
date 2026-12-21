@@ -3,7 +3,7 @@
 #let showcase-ufo = [
 = Loading UFO models
 
-The `feynkit-ufo` showcase uses the repository's scalar UFO fixture and its default restriction card. After normalization, generation uses the same typed `Model` API as the other showcases.
+Load a scalar UFO model and its default restriction card, normalize its parameters and vertices, and generate diagrams through the typed `Model` API.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -12,9 +12,9 @@ The `feynkit-ufo` showcase uses the repository's scalar UFO fixture and its defa
     "aria-label": "FeynKit: Loading UFO models",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This notebook needs JavaScript and this documentation build's notebook assets.
-      Open the #source-link("examples/notebooks/feynkit/04_ufo_loading_marimo.py", label: "notebook source")
-      to run the same example locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("examples/notebooks/feynkit/04_ufo_loading_marimo.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {

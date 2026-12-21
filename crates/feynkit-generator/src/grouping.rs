@@ -1798,7 +1798,7 @@ pub(crate) fn group_diagrams_with_beam_images(
     // Opposite members can cancel even though neither numerator is zero. Keep
     // the graph numerators and retained provenance of surviving groups intact.
     groups.retain(|group| {
-        let weight = Atom::add_many(group.members.iter().map(|member| {
+        let weight = Atom::sum(group.members.iter().map(|member| {
             &member.ratio * expressions::evaluate_overall_factor(member.overall_factor.as_view())
         }));
         // These are scalar normalization weights, not graph numerators.
@@ -4859,7 +4859,6 @@ mod tests {
     use crate::FeynmanDiagramRulesExt;
     use crate::Process;
     use crate::{GenerationControl, Stage};
-    use feynkit_graph as graph_api;
     use feynkit_graph::NumeratorInterface;
     use feynkit_model::ParameterCard;
     use idenso::CookSourceFilter;
@@ -6995,7 +6994,7 @@ mod tests {
                                     let numerator =
                                         &spectator * &projector * spenso::g!(&ports[0], &ports[1]);
                                     let routed = normalize_momentum_routing(&diagram, numerator);
-                                    let scalar = Atom::add_many((0..4).map(|i| {
+                                    let scalar = Atom::sum((0..4).map(|i| {
                                         let product = &values[0][i] * &values[1][i];
                                         if pdg == 22 && i != 0 {
                                             -product
@@ -9104,7 +9103,7 @@ mod tests {
         });
         let candidate = amplitude_bubble(&model, "g0", [25, 45], 0, false, |lines, index| {
             let x = square(lines, index);
-            Atom::mul_many(roots.iter().map(|root| &x - root))
+            Atom::product(roots.iter().map(|root| &x - root))
         });
         // The master orders first, so the candidate is compared at the master's points.
         assert!(
@@ -12107,59 +12106,8 @@ mod tests {
             include_str!("../tests/fixtures/vacuum_b2/GL028.dot"),
             include_str!("../tests/fixtures/vacuum_b2/GL034.dot"),
         ];
-        // Frozen provenance is kept byte-for-byte. #209 moved only Q's q
-        // presentation tag to notation; bind that known spelling to its current
-        // constructor before parsing. No indices, coefficients or tensor
-        // attributes are inferred or changed by this fixture-only adaptation.
-        let legacy_q = "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q";
-        let native_q = Atom::var(kinematics_symbols::momentum()).to_canonical_string();
-        assert_eq!(
-            native_q,
-            "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript}::Q"
-        );
-        let legacy_edge = "gammalooprs::{spenso::index,spenso::index-label:e}::edge";
-        let native_edge = Atom::var(graph_api::symbols::edge_index()).to_canonical_string();
-        assert_eq!(native_edge, "gammalooprs::{spenso::index}::edge");
-        let native_dots = dots.map(|dot| {
-            assert!(dot.contains(legacy_q));
-            assert!(dot.contains(legacy_edge));
-            dot.replace(legacy_q, &native_q)
-                .replace(legacy_edge, &native_edge)
-        });
-        let dots = native_dots.each_ref().map(String::as_str);
-        // This finite association is pinned for these two frozen inputs only.
-        // The production importer still rejects their historical Model identity.
-        let historical = "e845ddde3d54cde80542b9c73ca6392b518dcabe8c6b5a551343e5f933ac7f98";
-        let associated = "a9f6ae4fafba3163992d30b6fa9152860a351f0a97dbe1aeb74f499dc2d7df69";
-        let current = model.fingerprint().to_string();
-        assert_eq!(
-            current, associated,
-            "the frozen inputs need a new model association"
-        );
-        assert!(matches!(
-            FeynmanDiagram::from_dot(Arc::clone(&model), dots[0]),
-            Err(DiagramError::DotModelFingerprintMismatch { serialized, actual })
-                if serialized == historical && actual.to_string() == current
-        ));
-        let historical_tag = format!("model_fingerprint=\"{historical}\"");
-        let associated_tag = format!("model_fingerprint=\"{associated}\"");
-        let associate_frozen = |dot: &str, target: &str| {
-            (target == associated
-                && dots.contains(&dot)
-                && dot.matches(&historical_tag).count() == 1)
-                .then(|| dot.replacen(&historical_tag, &associated_tag, 1))
-        };
-        assert!(associate_frozen(dots[0], historical).is_none());
-        let foreign = dots[0].replacen("interaction_id=136", "interaction_id=135", 1);
-        assert_ne!(foreign, dots[0]);
-        assert!(associate_frozen(&foreign, &current).is_none());
-        let missing = dots[0].replacen(&historical_tag, "model_fingerprint=\"foreign\"", 1);
-        assert!(associate_frozen(&missing, &current).is_none());
-        let duplicate = format!("{}\n{historical_tag}", dots[0]);
-        assert!(associate_frozen(&duplicate, &current).is_none());
-        let associated_dots = dots
-            .map(|dot| associate_frozen(dot, &current).expect("verified frozen input association"));
-        let dots = associated_dots.each_ref().map(String::as_str);
+        // The frozen sources of #209, written once with the current annotated writer after
+        // binding their legacy `Q` and `edge` spellings and model identity to this model.
         let diagrams = dots.map(|dot| FeynmanDiagram::from_dot(Arc::clone(&model), dot).unwrap());
         let originals = diagrams.each_ref().map(|diagram| {
             // These frozen sources have unit projectors and prefactors; assert
@@ -12235,7 +12183,7 @@ mod tests {
         for row in 0..4 {
             for column in 0..4 {
                 assert_eq!(charge(row, column), -charge(column, row));
-                let square = Atom::add_many((0..4).map(|a| charge(row, a) * charge(a, column)));
+                let square = Atom::sum((0..4).map(|a| charge(row, a) * charge(a, column)));
                 assert_eq!(
                     square,
                     if row == column {
@@ -12245,7 +12193,7 @@ mod tests {
                     }
                 );
                 for mu in 0..4 {
-                    let sandwich = Atom::add_many((0..4).flat_map(|a| {
+                    let sandwich = Atom::sum((0..4).flat_map(|a| {
                         (0..4)
                             .map(move |b| charge(row, a) * component(b, a, mu) * charge(b, column))
                     }));

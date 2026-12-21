@@ -5843,6 +5843,27 @@ mod tests {
     }
 
     #[test]
+    fn observable_completion_exposes_only_the_misbinning_distance() {
+        let state = generate_completion_state();
+        for action in ["add", "update"] {
+            let request = format!(
+                "set process -p triangle -i LO {action} observable top_pt_hist misbinning_"
+            );
+            let values = completion_values(&request, &state);
+            assert!(
+                values.contains(&"misbinning_max_normalized_distance=".to_string()),
+                "{values:?}"
+            );
+            assert!(
+                !values
+                    .iter()
+                    .any(|name| name.starts_with("misbinning_mode")),
+                "{values:?}"
+            );
+        }
+    }
+
+    #[test]
     fn completion_offers_observable_add_paths_for_histogram_metadata() {
         let values = completion_values(
             "set process -p triangle -i LO add observable top_pt_hist t",

@@ -73,7 +73,7 @@ impl ColorConjugator {
                 return false;
             }
             scalar &= !matches!(value, AtomView::Var(var) if [T.chain_in, T.chain_out].contains(&var.get_symbol()))
-                && !matches!(value, AtomView::Fun(fun) if [*shadowing::SYM, *shadowing::ANTISYM, *shadowing::CYCLIC].contains(&fun.get_symbol()))
+                && !matches!(value, AtomView::Fun(fun) if shadowing::is_factor_container(fun.get_symbol()))
                 && !value.is_tensorial(StrictTensorFilter::Tagged)
                 && !value.is_tensorial(StrictTensorFilter::ContainsReps);
             scalar
@@ -115,9 +115,7 @@ impl ColorConjugator {
                 return None;
             }
             (vec![rep], factors)
-        } else if [*shadowing::SYM, *shadowing::ANTISYM, *shadowing::CYCLIC]
-            .contains(&word.get_symbol())
-        {
+        } else if shadowing::is_factor_container(word.get_symbol()) {
             (vec![], args)
         } else {
             return None;

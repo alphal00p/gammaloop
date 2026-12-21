@@ -676,7 +676,7 @@ fn feynkit_expanded_mode_restores_vakint_vectors_and_metrics() {
     let metric = vakint_parse!("g(3,4)").unwrap();
     let sectors = output.coefficient_list::<u16>(&[metric]);
     assert_eq!(sectors.len(), 2);
-    let redotted = Atom::add_many(
+    let redotted = Atom::sum(
         sectors
             .into_iter()
             .map(|(basis, coefficient)| {

@@ -7,6 +7,8 @@
 # ]
 # ///
 
+# ruff: noqa: B018, PLR1711 -- marimo uses final expressions and explicit cell returns.
+
 import marimo
 
 __generated_with = "0.24.0"
@@ -58,16 +60,9 @@ def _(mo):
 @app.cell
 def _():
     from symbolica.community.graph import Bridges
-    from symbolica.community.hepkit import (
-        Loops,
-        Model,
-        Naming,
-        NumeratorOptions,
-        TopologyRules,
-        Veto,
-    )
+    from symbolica.community.hepkit import Model, TopologyRules
 
-    return Bridges, Loops, Model, Naming, NumeratorOptions, TopologyRules, Veto
+    return Bridges, Model, TopologyRules
 
 
 @app.cell(hide_code=True)
@@ -105,29 +100,27 @@ def _(mo):
     ## Describe and generate an amplitude
 
     Particle selectors may be names such as `"phi"`, PDG codes, or
-    explicit `ParticleSelector` objects. Here `Loops.total(1)` requests exactly
-    one loop. We explicitly keep the loop-only one-particle-irreducible policy
-    and veto self-energies, tadpoles and massless-attachment snails. Self-loops
-    are allowed. These are this example's criteria, not shared defaults. Below, we select the first
-    diagram without a self-edge for a particularly clear visualization.
+    explicit `ParticleSelector` objects. Here `loops=1` requests exactly
+    one loop (equivalent to `Loops.total(1)`). `TopologyRules.amputated(...)`
+    vetoes self-energies, tadpoles, and snails, while `bridges=Bridges.one_pi_in_loops()`
+    adds the loop-only one-particle-irreducible policy. These are this example's
+    criteria, not shared defaults. `request.build(naming="D")` runs discovery
+    and numerator construction in one call. Below, we select the first diagram
+    without a self-edge for a particularly clear visualization.
     """)
     return
 
 
 @app.cell
-def _(Bridges, Loops, Naming, NumeratorOptions, TopologyRules, Veto, model, table):
+def _(Bridges, TopologyRules, model, table):
     request = model.process(["phi"], ["phi", "phi"]).amplitude(
-        loops=Loops.total(1),
-        topology=TopologyRules(
+        loops=1,
+        topology=TopologyRules.amputated(
             max_vertices=3,
-            self_loops=True,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=Veto.all(),
-            tadpoles=Veto.all(),
-            snails=Veto.massless(),
         ),
     )
-    generated = request.generate().build(NumeratorOptions(naming=Naming.named("D")))
+    generated = request.build(naming="D")
 
     table(
         [
@@ -164,7 +157,7 @@ def _(generated, mo, table):
         if all(edge.source != edge.target for edge in item.edges)
     )
     diagram.validate()
-    _factor = diagram.overall_factor_expression()
+    _factor = diagram.overall_factor_expression(evaluate=True)
 
     mo.vstack(
         [

@@ -205,7 +205,7 @@ impl IndexDisplay {
             .replace('\r', "\\r")
     }
 
-    fn literal_text(&self) -> Option<&str> {
+    pub(crate) fn literal_text(&self) -> Option<&str> {
         match self {
             Self::Symbol(value) | Self::Text(value) => Some(value),
             _ => None,
@@ -452,7 +452,7 @@ impl IndexDisplay {
             .then(|| self.mathml_source())?
     }
 
-    fn mathml_fits(&self, depth: usize, nodes: &mut usize, bytes: &mut usize) -> bool {
+    pub(crate) fn mathml_fits(&self, depth: usize, nodes: &mut usize, bytes: &mut usize) -> bool {
         if depth > 16 || *nodes == 0 {
             return false;
         }
@@ -495,7 +495,7 @@ impl IndexDisplay {
         }
     }
 
-    fn mathml_symbol(name: &str) -> &str {
+    pub(crate) fn mathml_symbol(name: &str) -> &str {
         match name {
             "alpha" => "α",
             "beta" => "β",
@@ -684,7 +684,7 @@ impl IndexDisplay {
             ),
             "accent" if sources.len() == 2 => {
                 let accent = match arguments[1].literal_text()? {
-                    "macron" | "bar" => "¯",
+                    "macron" | "bar" => "‾",
                     "hat" | "circumflex" => "^",
                     "tilde" => "~",
                     "arrow" | "arrow.r" | "vec" => "→",
@@ -702,7 +702,7 @@ impl IndexDisplay {
                 let (tag, attribute, mark) = if head == "underline" {
                     ("munder", "accentunder", "_")
                 } else {
-                    ("mover", "accent", "¯")
+                    ("mover", "accent", "‾")
                 };
                 format!(
                     "<{tag} {attribute}=\"true\">{}<mo>{mark}</mo></{tag}>",

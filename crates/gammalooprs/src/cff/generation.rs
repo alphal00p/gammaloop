@@ -1304,10 +1304,6 @@ impl Graph {
         numerator_sampling_scale: NumeratorSamplingScaleMode,
     ) -> Result<Generate3DExpressionOptions> {
         let numerator = self.production_numerator_atom_for_full_3d_expression();
-        let cff_external_edges = self
-            .iter_edges_of(&self.initial_state_cut)
-            .chain(self.iter_edges_of(&self.tree_edges))
-            .map(|(_, edge_id, _)| edge_id);
         // Analyze the factorized numerator compositionally while keeping every
         // active energy degree attached to its EMR source edge. Initial-cut
         // aliases and structural bridges stay in their separately projected
@@ -1317,7 +1313,7 @@ impl Graph {
         let energy_degree_bounds = self
             .automatic_numerator_energy_degree_bounds_in_atoms_excluding_with_min_degree(
                 [&numerator],
-                cff_external_edges,
+                self.iter_external_energy_edges(),
                 1,
             )?;
         debug!(
@@ -2186,9 +2182,9 @@ mod tests {
             graph [projector=1]
             edge [particle=H num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            b -> c [id=1 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            c -> a [id=2 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            a -> b [id=0 lmb_id=0]
+            b -> c [id=1]
+            c -> a [id=2]
         })?;
         let options = Generate3DExpressionOptions {
             representation: RepresentationMode::Ltd,
@@ -2220,8 +2216,8 @@ mod tests {
             graph [projector=1]
             edge [particle=H num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            b -> a [id=1 mass=2 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            a -> b [id=0 lmb_id=0]
+            b -> a [id=1 mass=2]
         })?;
         let denominators = [EdgeIndex(0), EdgeIndex(1)].map(|source_edge| FourDDenominator {
             source_edge,
@@ -2284,8 +2280,8 @@ mod tests {
             graph [projector="1"]
             edge [particle=H num=1 mass=1]
             node [num=1]
-            a -> b [source="{ufo_order:0}" sink="{ufo_order:0}" id=0 lmb_id=0]
-            b -> a [source="{ufo_order:1}" sink="{ufo_order:1}" id=1]
+            a -> b [ id=0 lmb_id=0]
+            b -> a [ id=1]
         })?;
         let owners = [EdgeIndex(0), EdgeIndex(1)];
         let denominators = owners.map(|source_edge| {

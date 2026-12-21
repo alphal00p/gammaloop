@@ -12,9 +12,9 @@ This tour joins the model, generator, and graph APIs through `symbolica.communit
     "aria-label": "FeynKit: A first diagram",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This notebook needs JavaScript and this documentation build's notebook assets.
-      Open the #source-link("examples/notebooks/feynkit/00_quickstart_marimo.py", label: "notebook source")
-      to run the same example locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("examples/notebooks/feynkit/00_quickstart_marimo.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {

@@ -16,9 +16,11 @@
          script after insertion; graph navigation and inspection stay shared. */
       for (const source of sources) {
         const script = document.createElement('script');
+        if (source.getAttribute('type')) script.type = source.getAttribute('type');
         script.textContent = source.textContent;
         stage.append(script);
       }
+      if (sources.length) document.dispatchEvent(new Event('linnet:activate'));
     };
     const thumbnails = entries.map(entry => {
       const thumbnail = entry.content.querySelector('svg').cloneNode(true);

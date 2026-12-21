@@ -181,14 +181,7 @@ impl ColourShape {
 
 /// Literal colour normalization may enter these word containers.
 pub(crate) fn is_colour_word(head: Symbol) -> bool {
-    [
-        T.trace,
-        T.chain,
-        *shadowing::SYM,
-        *shadowing::ANTISYM,
-        *shadowing::CYCLIC,
-    ]
-    .contains(&head)
+    head == T.trace || head == T.chain || shadowing::is_factor_container(head)
 }
 
 /// Match a metric's intrinsic trace or compact-vector substitution in colour.
@@ -295,20 +288,10 @@ impl SymbolicTensor<PartialStructure> {
                     if let AtomView::Fun(function) = node {
                         let head = function.get_symbol();
                         foreign |= ![
-                            CS.f,
-                            CS.d,
-                            CS.t,
-                            CS.gram,
-                            CS.cas,
-                            CS.idx,
-                            ETS.metric,
-                            T.chain,
-                            T.trace,
-                            *shadowing::CYCLIC,
-                            *shadowing::SYM,
-                            *shadowing::ANTISYM,
+                            CS.f, CS.d, CS.t, CS.gram, CS.cas, CS.idx, ETS.metric, T.chain, T.trace,
                         ]
                         .contains(&head)
+                            && !shadowing::is_factor_container(head)
                             && atom_contains_color_node(node);
                     }
                     !foreign
@@ -333,7 +316,7 @@ impl SymbolicTensor<PartialStructure> {
         {
             return None;
         }
-        let expression = Atom::mul_many(colour);
+        let expression = Atom::product(colour);
         // Connections cannot cross the partition. The admitted logical
         // interface already supplies the colour slots in their proper order.
         let interface = PartialStructure::from_logical_slots(
@@ -607,7 +590,7 @@ impl SymbolicTensor<PartialStructure> {
                 } else {
                     let root = row(self.with_identity_result(colour, None)?, true)?;
                     let expression =
-                        Atom::mul_many(spectators.into_iter().chain([root.expression.as_view()]));
+                        Atom::product(spectators.into_iter().chain([root.expression.as_view()]));
                     let mut proofs = self.proofs.clone();
                     proofs.publish_interfaces(
                         expression.as_view(),
@@ -628,15 +611,13 @@ impl SymbolicTensor<PartialStructure> {
                     if collect_coefficients {
                         // Row weights arrive after the kernel. Complete their
                         // arithmetic before immutable spectators are reattached.
-                        let expression =
-                            Atom::add_many(states.iter().map(|(selected, coefficient)| {
-                                &selected.expression * &coefficient.expression
-                            }));
+                        let expression = Atom::sum(states.iter().map(|(selected, coefficient)| {
+                            &selected.expression * &coefficient.expression
+                        }));
                         collected.borrow_mut().collect(states)?;
-                        let merged =
-                            Atom::add_many(states.iter().map(|(selected, coefficient)| {
-                                &selected.expression * &coefficient.expression
-                            }));
+                        let merged = Atom::sum(states.iter().map(|(selected, coefficient)| {
+                            &selected.expression * &coefficient.expression
+                        }));
                         changed.set(changed.get() || (merged.is_zero() && !expression.is_zero()));
                         if atom_contains_color_port_or_work(merged.as_view())
                             && ColourShape::of(merged.as_view())
@@ -715,7 +696,7 @@ impl SymbolicTensor<PartialStructure> {
         let colour = if spectators.is_empty() {
             self.expression.clone()
         } else {
-            Atom::mul_many(colour)
+            Atom::product(colour)
         };
         Some((colour, spectators))
     }
@@ -870,8 +851,8 @@ impl ColorAlgebraSimplifier {
         if kept.is_empty() {
             return self.step_within(expression, complete, foreign);
         }
-        let stepped = self.step_within(Atom::mul_many(colour).as_view(), complete, foreign);
-        Atom::mul_many(kept.into_iter().chain([stepped.as_view()]))
+        let stepped = self.step_within(Atom::product(colour).as_view(), complete, foreign);
+        Atom::product(kept.into_iter().chain([stepped.as_view()]))
     }
 
     fn rewrite_terms(&self, expr: AtomView<'_>, complete: bool) -> Atom {
@@ -966,7 +947,7 @@ impl ColorAlgebraSimplifier {
         // Merging exact terms once avoids repeatedly normalizing the growing
         // prefix. Rounded coefficients retain their original addition order.
         if terms.iter().all(|term| exact_coefficients(term.as_view())) {
-            Atom::add_many(terms)
+            Atom::sum(terms)
         } else {
             terms.into_iter().fold(Atom::Zero, |sum, term| sum + term)
         }
@@ -1694,7 +1675,7 @@ impl ColorAlgebraSimplifier {
                 atom => Some(atom.to_owned()),
             })
             .collect::<Option<Vec<_>>>()?;
-        let candidate = Atom::mul_many(factors.iter());
+        let candidate = Atom::product(factors.iter());
         let candidate = ProductView::parse(candidate.as_view());
         self.simplify_two_f_loop_product(&candidate)
             .or_else(|| self.simplify_adjoint_loop_product(&candidate, whole_term))
@@ -2356,7 +2337,7 @@ impl ColorAlgebraSimplifier {
             } else {
                 base.to_owned().pow(Atom::num(exponent - 1))
             };
-            return Some(Atom::add_many(sum.iter().map(|term| {
+            return Some(Atom::sum(sum.iter().map(|term| {
                 self.with_fresh_dummies(term, |slot| !ports.contains(slot)) * &remaining
             })));
         }
@@ -2783,7 +2764,7 @@ impl ColorAlgebraSimplifier {
                     ),
             );
         }
-        Some(Atom::add_many(terms))
+        Some(Atom::sum(terms))
     }
 
     fn structure_target_for_generator_pair(
@@ -3760,7 +3741,7 @@ impl<'a> ProductView<'a> {
                 .map(|(_, factor)| factor.atom)
         };
         Self::eliminating_emitted_metrics(&replacement, kept())
-            .unwrap_or_else(|| Atom::mul_many(std::iter::once(replacement.as_view()).chain(kept())))
+            .unwrap_or_else(|| Atom::product(std::iter::once(replacement.as_view()).chain(kept())))
     }
 
     fn replacing_one(&self, target_index: usize, replacement: Atom) -> Atom {
@@ -3771,7 +3752,7 @@ impl<'a> ProductView<'a> {
             .filter(|(index, _)| *index != target_index)
             .map(|(_, factor)| factor.atom);
         Self::eliminating_emitted_metrics(&replacement, kept).unwrap_or_else(|| {
-            Atom::mul_many(self.factors.iter().enumerate().map(|(index, factor)| {
+            Atom::product(self.factors.iter().enumerate().map(|(index, factor)| {
                 if index == target_index {
                     replacement.as_view()
                 } else {
@@ -3844,7 +3825,7 @@ impl<'a> ProductView<'a> {
                 remaining.push(color_metric(x, y));
             }
         }
-        Some(Atom::mul_many(factors.iter().chain(&remaining)))
+        Some(Atom::product(factors.iter().chain(&remaining)))
     }
 
     /// A chain is maximal when no other chain or metric of the product carries
@@ -3915,7 +3896,7 @@ impl<'a> ProductView<'a> {
                 .map(|(_, factor)| factor.atom)
         };
         Self::eliminating_emitted_metrics(&replacement, kept())
-            .unwrap_or_else(|| Atom::mul_many(kept()) * replacement)
+            .unwrap_or_else(|| Atom::product(kept()) * replacement)
     }
 
     /// The colour sum factor with the fewest summands that may be
@@ -4352,18 +4333,9 @@ fn colour_slot_occurrences(factor: AtomView<'_>, slot: AtomView<'_>) -> Option<u
             .sum(),
         AtomView::Fun(_) if representation_slot(factor, CS.adjoint_rep).is_some() => Some(0),
         AtomView::Fun(function)
-            if [
-                CS.f,
-                CS.t,
-                CS.d,
-                T.chain,
-                T.trace,
-                ETS.metric,
-                *shadowing::SYM,
-                *shadowing::ANTISYM,
-                *shadowing::CYCLIC,
-            ]
-            .contains(&function.get_symbol()) =>
+            if [CS.f, CS.t, CS.d, T.chain, T.trace, ETS.metric]
+                .contains(&function.get_symbol())
+                || shadowing::is_factor_container(function.get_symbol()) =>
         {
             function
                 .iter()
@@ -4717,7 +4689,7 @@ fn joined_fundamental_line_terms(expression: AtomView<'_>) -> Option<Atom> {
                 }
             })
             .collect::<Option<Vec<_>>>()
-            .map(Atom::add_many);
+            .map(Atom::sum);
     }
     let mut segments = Vec::new();
     let mut others = Vec::new();
@@ -4736,7 +4708,7 @@ fn joined_fundamental_line_terms(expression: AtomView<'_>) -> Option<Atom> {
         }
     }
     if segments.is_empty() {
-        return Some(Atom::mul_many(&others));
+        return Some(Atom::product(&others));
     }
     let mut successor = Vec::with_capacity(segments.len());
     let mut has_predecessor = vec![false; segments.len()];
@@ -4800,7 +4772,7 @@ fn joined_fundamental_line_terms(expression: AtomView<'_>) -> Option<Atom> {
             word,
         ));
     }
-    Some(Atom::mul_many(others.iter().chain(&lines)))
+    Some(Atom::product(others.iter().chain(&lines)))
 }
 
 /// A fundamental line segment from cof(d,i) to dind(cof(d,j)): an explicit
@@ -6272,7 +6244,7 @@ mod reconstruction_tests {
         let internal = adjoint_slots("pending_line", ["x0", "x1", "x2", "x3", "x4"]);
         let external = adjoint_slots("pending_line", ["e0", "e1", "e2", "e3", "e4"]);
         let [p, q] = adjoint_slots("pending_line", ["p", "q"]);
-        let cycle = Atom::mul_many(
+        let cycle = Atom::product(
             (0..5).map(|i| color_f!(&internal[i], &internal[(i + 1) % 5], &external[i])),
         );
         let rep = fundamental_rep(Atom::num(3));
@@ -6775,7 +6747,7 @@ mod reconstruction_tests {
         );
         let terminal = parse_lit!(trace(cof(Nc)), default_namespace = "spenso");
         let spectator = parse_lit!((x + y) ^ 7);
-        let input = Atom::add_many((0..12).map(|i| function!(hook, i, &terminal) * &spectator));
+        let input = Atom::sum((0..12).map(|i| function!(hook, i, &terminal) * &spectator));
         calls.lock().unwrap().clear();
         let expected = prefix_rewrite(&simplifier, input.as_view());
         let transcript = calls.lock().unwrap().clone();
@@ -6789,7 +6761,7 @@ mod reconstruction_tests {
         assert!(calls.lock().unwrap().is_empty());
         assert_eq!(
             actual,
-            Atom::add_many((0..12).map(|i| function!(hook, i, Atom::var(CS.nc)) * &spectator))
+            Atom::sum((0..12).map(|i| function!(hook, i, Atom::var(CS.nc)) * &spectator))
         );
     }
 

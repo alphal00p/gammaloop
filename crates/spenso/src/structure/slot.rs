@@ -1,6 +1,8 @@
 use super::abstract_index::{AbstractIndex, AbstractIndexError};
 use super::dimension::DimensionError;
 #[cfg(feature = "symbolica")]
+use super::dimension::SliceDimension;
+#[cfg(feature = "symbolica")]
 use super::representation::Minkowski;
 use super::representation::{
     BaseRepName, LibraryRep, LibrarySlot, RepName, Representation, RepresentationError,
@@ -13,7 +15,7 @@ use crate::network::parsing::LeafInterfaceCache;
 #[cfg(feature = "symbolica")]
 use crate::network::tags::{SPENSO_TAG, SpensoTags};
 #[cfg(feature = "symbolica")]
-use crate::shadowing::{ANTISYM, CYCLIC, SYM};
+use crate::shadowing::{ANTISYM, CYCLIC, ORDERED, SYM};
 #[cfg(feature = "symbolica")]
 use crate::structure::abstract_index::AIND_SYMBOLS;
 use crate::structure::dimension::Dimension;
@@ -237,6 +239,14 @@ impl<'a> RepresentationView<'a> {
         self.arguments.next().unwrap()
     }
 
+    /// Borrow the number of coordinates: the length of a slice dimension,
+    /// otherwise the dimension itself. Neither is validated or normalized.
+    #[inline]
+    pub fn dimension_size(self) -> AtomView<'a> {
+        let dimension = self.dimension();
+        SliceDimension::arguments(dimension).map_or(dimension, |[_, _, len]| len)
+    }
+
     /// The representation head, without any variance wrapper.
     pub fn head(self) -> Symbol {
         self.function.get_symbol()
@@ -266,8 +276,13 @@ impl<'a> RepresentationView<'a> {
     /// Compare exact symbolic dimensions and complementary variance using tags.
     /// This also supports tagged representations that have no library registration.
     pub fn matches(self, other: Self) -> bool {
+        self.dimension() == other.dimension() && self.matches_ignoring_dimension(other)
+    }
+
+    /// Compare heads and complementary variance, as [`Self::matches`] does,
+    /// for spaces that may be different subspaces of one representation.
+    pub fn matches_ignoring_dimension(self, other: Self) -> bool {
         self.head() == other.head()
-            && self.dimension() == other.dimension()
             && ((self.is_self_dual() && other.is_self_dual())
                 || (self.head().has_tag(&SPENSO_TAG.dualizable)
                     && ((self.is_base() && other.is_dual())
@@ -310,6 +325,12 @@ impl<'a> SlotView<'a> {
         self.representation.dimension()
     }
 
+    /// Borrow the number of coordinates; see [`RepresentationView::dimension_size`].
+    #[inline]
+    pub fn dimension_size(self) -> AtomView<'a> {
+        self.representation.dimension_size()
+    }
+
     #[inline]
     /// Borrow the original explicit index payload without coercing its value.
     pub fn index(mut self) -> AtomView<'a> {
@@ -350,7 +371,7 @@ pub struct SlotMatcher {
     aind: Symbol,
     wrappers: [u32; 3],
     metric: OnceLock<Symbol>,
-    projectors: [OnceLock<Symbol>; 3],
+    projectors: [OnceLock<Symbol>; 4],
     observed_slots: Option<Vec<Atom>>,
 }
 
@@ -402,15 +423,16 @@ impl SlotMatcher {
             0 => *SYM,
             1 => *ANTISYM,
             2 => *CYCLIC,
-            _ => unreachable!("three projector symbols"),
+            3 => *ORDERED,
+            _ => unreachable!("four container symbols"),
         })
     }
 
     pub(crate) fn is_projector(&self, symbol: Symbol) -> bool {
-        (0..3).any(|index| self.projector(index) == symbol)
+        (0..4).any(|index| self.projector(index) == symbol)
     }
 
-    pub(crate) fn projectors(&self) -> [Symbol; 3] {
+    pub(crate) fn projectors(&self) -> [Symbol; 4] {
         array::from_fn(|index| self.projector(index))
     }
 
@@ -687,11 +709,12 @@ impl SlotMatcher {
     }
 
     /// Read a fixed coordinate vector `δ(cind(i), rep(d))` with a valid basis
-    /// coordinate. Concrete dimensions prove their own bounds. A symbolic
-    /// Minkowski space retains the physical four-dimensional subspace used by
-    /// dimensional regularization; coordinates outside that subspace stay
-    /// unresolved until its dimension is concrete. No symbolic dimension is
-    /// replaced by four.
+    /// coordinate. Concrete dimensions, and slices of concrete length, prove
+    /// their own bounds. An unsliced symbolic Minkowski space retains the
+    /// physical four-dimensional subspace used by dimensional regularization;
+    /// coordinates outside that subspace stay unresolved until its dimension is
+    /// concrete. A slice of symbolic length may be shorter, so it fixes no
+    /// coordinate. No symbolic dimension is replaced by four.
     pub fn fixed_basis_vector<'a>(
         &mut self,
         value: AtomView<'a>,
@@ -719,11 +742,12 @@ impl SlotMatcher {
             return None;
         }
         let component = self.concrete_component(component)?.ok()?;
-        let dimension = representation.dimension();
-        let in_bounds = if matches!(dimension, AtomView::Num(_)) {
-            usize::try_from(dimension).is_ok_and(|dimension| component < dimension)
+        let size = representation.dimension_size();
+        let in_bounds = if matches!(size, AtomView::Num(_)) {
+            usize::try_from(size).is_ok_and(|size| component < size)
         } else {
-            representation.is_self_dual()
+            SliceDimension::arguments(representation.dimension()).is_none()
+                && representation.is_self_dual()
                 && representation.head() == LibraryRep::from(Minkowski {}).symbol()
                 && component < 4
         };
@@ -1108,6 +1132,7 @@ mod shadowing_tests {
     use crate::network::parsing::structure_inference::AtomStructureExt;
     use crate::network::tags::SPENSO_TAG;
     use crate::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
+    use crate::structure::dimension::Dimension;
     use crate::structure::representation::{
         DualLorentz, IndexPalette, IndexRow, LibraryRep, Lorentz, Minkowski, RepName,
         Representation, RepresentationClass, RepresentationError, RepresentationMetadata,
@@ -1871,6 +1896,25 @@ mod shadowing_tests {
                 matcher.fixed_basis_vector(vector.as_view()).map(|(i, _)| i),
                 expected
             );
+        }
+        // A slice of symbolic length may be shorter than the physical subspace,
+        // even one starting at the first coordinate of a concrete root.
+        let length = symbol!("fixed_basis_bounds::x");
+        for root in [
+            Dimension::Concrete(4),
+            Dimension::from(symbol!("fixed_basis_bounds::d")),
+        ] {
+            let compact = Minkowski {}
+                .new_rep(root.slice(0, length).unwrap())
+                .to_symbolic([]);
+            let representation = matcher.compact_representation(compact.as_view()).unwrap();
+            for component in 0..4 {
+                let coordinate = function!(AIND_SYMBOLS.cind, component);
+                assert_eq!(
+                    matcher.fixed_basis_component(coordinate.as_view(), representation),
+                    None
+                );
+            }
         }
         let wrong = Lorentz {}.to_symbolic([Atom::var(symbol!("fixed_basis_bounds::other_D"))]);
         let wrong = matcher.compact_representation(wrong.as_view()).unwrap();

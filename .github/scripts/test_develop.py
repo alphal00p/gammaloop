@@ -88,7 +88,7 @@ class BootstrapTests(unittest.TestCase):
             "env={k:v for k,v in os.environ.items() if k.startswith('GAMMALOOP_') "
             "and k != 'GAMMALOOP_NIX_TEST_ARGS' or k in "
             "('NO_SYMBOLICA_OEM_LICENSE','RUST_MIN_STACK','RAYON_NUM_THREADS',"
-            "'NEXTEST_TEST_THREADS')})\n"
+            "'NEXTEST_TEST_THREADS','SYMBOLICA_DATA_DIRECTORY')})\n"
             "with open(os.environ['TEST_LOG'], 'a') as log:\n"
             "    log.write(json.dumps(record) + '\\n')\n"
             + body
@@ -1712,6 +1712,67 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(destination.is_symlink())
         self.assertEqual(binary.stat().st_mtime, 1)
         self.assert_cleaned(records)
+
+    def test_render_data_staged_for_cargo_and_dyndrv_when_unset(self):
+        shutil.copy2(
+            REPOSITORY / "scripts/develop_cache.sh",
+            self.root / "scripts/develop_cache.sh",
+        )
+        for tool in ("id", "realpath", "sha256sum", "shasum"):
+            target = shutil.which(tool)
+            if target and not (self.bin / tool).exists():
+                (self.bin / tool).symlink_to(target)
+        (self.bin / "python3").symlink_to(sys.executable)
+        self.env["XDG_CACHE_HOME"] = str(self.home / "cache")
+
+        render_root = self.root / "crates/linnet-render-py"
+        (render_root / "fonts").mkdir(parents=True)
+        shutil.copy2(
+            REPOSITORY / "crates/linnet-render-py/data.json", render_root / "data.json"
+        )
+        shutil.copy2(
+            REPOSITORY / "crates/linnet-render-py/fonts/STIXTwoMath-Regular.woff2",
+            render_root / "fonts/STIXTwoMath-Regular.woff2",
+        )
+        shutil.copy2(
+            REPOSITORY / "crates/linnet-render-py/fonts/STIX-Two-OFL.txt",
+            render_root / "fonts/STIX-Two-OFL.txt",
+        )
+
+        # Cargo backend stages SYMBOLICA_DATA_DIRECTORY when unset.
+        record = self.cargo(["-p", "feynkit-py"])
+        staged = Path(record["env"]["SYMBOLICA_DATA_DIRECTORY"])
+        self.assertTrue((staged / "render/fonts/STIXTwoMath-Regular.woff2").is_file())
+        self.assertTrue((staged / "STIX-Two-OFL.txt").is_file())
+
+        # An explicit caller SYMBOLICA_DATA_DIRECTORY is preserved verbatim.
+        self.env["SYMBOLICA_DATA_DIRECTORY"] = "/custom/render-data"
+        try:
+            record = self.cargo(["-p", "feynkit-py"])
+            self.assertEqual(
+                record["env"]["SYMBOLICA_DATA_DIRECTORY"], "/custom/render-data"
+            )
+        finally:
+            del self.env["SYMBOLICA_DATA_DIRECTORY"]
+
+        # dyndrv backend stages render data with the bootstrap interpreter even
+        # when no host python3 is on PATH.
+        (self.bin / "python3").unlink()
+        self.enable_nix()
+        bootstrap = self.root / "bootstrap"
+        (bootstrap / "tools/bin").mkdir(parents=True)
+        (bootstrap / "tools/bin/python3").symlink_to(sys.executable)
+        self.stub("cargo-dyndrv-worker", directory=bootstrap / "tools/bin")
+        (self.root / "scripts/develop_dyndrv.sh").write_text(
+            (REPOSITORY / "scripts/develop_dyndrv.sh")
+            .read_text()
+            .replace("bootstrap=$(dyndrv_bootstrap)", f'bootstrap="{bootstrap}"')
+        )
+        self.env["CARGO_DYNDRV_STATE"] = str(self.root / "private-state")
+        result, records = self.invoke(["--backend=dyndrv", "test", "-p", "feynkit-py"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        worker = next(r for r in records if r["program"] == "cargo-dyndrv-worker")
+        self.assertEqual(worker["env"]["SYMBOLICA_DATA_DIRECTORY"], str(staged))
 
 
 if __name__ == "__main__":

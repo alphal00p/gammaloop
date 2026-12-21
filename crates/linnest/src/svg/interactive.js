@@ -160,9 +160,17 @@
     controls.setAttribute('aria-label', 'Graph navigation');
     const zoomLabel = html('output');
     zoomLabel.setAttribute('aria-label', 'Graph zoom');
+    const fitScale = () => Math.min(1,
+      viewport.width.baseVal.value / (box.width * naturalScale),
+      viewport.height.baseVal.value / (box.height * naturalScale));
     const paintCamera = () => {
       viewport.setAttribute('viewBox', `${camera.x} ${camera.y} ${camera.width} ${camera.height}`);
-      zoomLabel.textContent = `${Math.round(100 * scale)}%`;
+      const percent = Math.round(100 * scale);
+      zoomLabel.textContent = `${percent}%`;
+      /* Brighten the idle corner overlay only when zoom departs from the
+         current fitted scale; panning at fitted scale keeps it muted. */
+      const fit = fitScale();
+      controls.toggleAttribute('data-zoomed', !fitted && fit > 0 && Math.abs(scale - fit) > 1e-3);
       schedulePopupPosition();
     };
     const zoom = (factor, anchor = { x: camera.x + camera.width / 2, y: camera.y + camera.height / 2 }) => {
@@ -176,9 +184,6 @@
       camera.height *= ratio;
       paintCamera();
     };
-    const fitScale = () => Math.min(1,
-      viewport.width.baseVal.value / (box.width * naturalScale),
-      viewport.height.baseVal.value / (box.height * naturalScale));
     const reset = () => { fitted = true; layout(); };
     controls.append(zoomLabel);
     const help = html('span');
@@ -187,10 +192,6 @@
     help.setAttribute('role', 'img');
     const shortcuts = 'Drag to pan · Ctrl/⌘ + scroll or +/− to zoom · 0 to fit · 100% = default size';
     help.setAttribute('aria-label', shortcuts);
-    const hint = html('span', shortcuts);
-    hint.className = 'linnet-navigation-hint';
-    hint.setAttribute('aria-hidden', 'true');
-    help.append(hint);
     controls.append(help);
     toolbar.append(controls);
     /* Use the accessible notebook document's top layer. Neither SVG bounds
@@ -204,16 +205,26 @@
       + 'background:transparent;width:320px;max-width:calc(100vw - 16px);overflow:visible;';
     const popupRoot = panel.attachShadow({mode:'open'});
     const popupStyle = html('style');
-    /* The SVG stylesheet remains the sole owner of inspector styling. Copy
-       its rules into the portal's shadow root, without notebook CSS resets. */
+    const hintPanel = html('div');
+    hintPanel.className = 'linnet-navigation-hint-popup';
+    hintPanel.setAttribute('popover', 'manual');
+    hintPanel.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;'
+      + 'background:transparent;overflow:visible;';
+    const hintRoot = hintPanel.attachShadow({mode:'open'});
+    const hintStyle = html('style');
+    /* The SVG stylesheet remains the sole owner of popup styling. Copy
+       its rules into each portal's shadow root, without notebook CSS resets. */
     const prefix = 'svg[data-linnet-interactive] ';
     const inspectorRules = new Set();
+    const hintRules = new Set();
     for (const sheet of document.styleSheets) {
       let rules;
       try { rules = sheet.cssRules; } catch (_) { continue; }
       for (const rule of rules) {
         if (rule.selectorText?.startsWith(prefix + '.linnet-inspector'))
           inspectorRules.add(rule.cssText.replaceAll(prefix, ''));
+        if (rule.selectorText?.startsWith(prefix + '.linnet-navigation-hint'))
+          hintRules.add(rule.cssText.replaceAll(prefix, ''));
       }
     }
     popupStyle.textContent = [...inspectorRules].join('\n');
@@ -221,37 +232,68 @@
     content.className = 'linnet-inspector';
     content.style.cssText = 'max-height:calc(100vh - 16px);overflow:auto;text-align:left;';
     popupRoot.append(popupStyle, content);
+    hintStyle.textContent = [...hintRules].join('\n');
+    const hint = html('div', shortcuts);
+    hint.className = 'linnet-navigation-hint';
+    hint.setAttribute('aria-hidden', 'true');
+    hintRoot.append(hintStyle, hint);
     svg.append(toolbar);
     let anchor = {x:.5, y:.5};
     let positionFrame;
-    const positionPopup = () => {
-      positionFrame = null;
-      if (!panel.isConnected || !inspected?.isConnected) return;
-      const target = inspected.getBoundingClientRect();
-      let x = target.left + anchor.x * target.width;
-      let y = target.top + anchor.y * target.height;
+    const projectPoint = (x, y) => {
       for (const frame of frames) {
         const rect = frame.getBoundingClientRect();
         const sx = rect.width / frame.offsetWidth, sy = rect.height / frame.offsetHeight;
         x = rect.left + (frame.clientLeft + x) * sx;
         y = rect.top + (frame.clientTop + y) * sy;
       }
+      return { x, y };
+    };
+    const positionHint = () => {
+      if (!hintPanel.isConnected || !help.isConnected) return;
+      const helpRect = help.getBoundingClientRect();
+      const svgRect = svg.getBoundingClientRect();
+      const topRight = projectPoint(helpRect.right, helpRect.top);
+      const bottomRight = projectPoint(helpRect.right, helpRect.bottom);
+      const svgLeft = projectPoint(svgRect.left, svgRect.top).x;
+      const svgRight = projectPoint(svgRect.right, svgRect.top).x;
+      const view = popupDocument.defaultView;
+      const maxHintWidth = Math.max(1, Math.min(svgRight - svgLeft - 8, view.innerWidth - 16));
+      hintPanel.style.setProperty('--linnet-hint-width', `${maxHintWidth}px`);
+      const width = hintPanel.offsetWidth, height = hintPanel.offsetHeight;
+      const right = view.innerWidth - 8, bottom = view.innerHeight - 8;
+      const left = Math.max(8, Math.min(right - width, topRight.x - width));
+      const top = bottomRight.y + 4 + height <= bottom
+        ? bottomRight.y + 4
+        : Math.max(8, topRight.y - 4 - height);
+      hintPanel.style.left = `${left}px`;
+      hintPanel.style.top = `${top}px`;
+    };
+    const positionPopup = () => {
+      positionFrame = null;
+      if (hintPanel.isConnected) positionHint();
+      if (!panel.isConnected || !inspected?.isConnected) return;
+      const target = inspected.getBoundingClientRect();
+      const point = projectPoint(target.left + anchor.x * target.width, target.top + anchor.y * target.height);
       const view = popupDocument.defaultView;
       const width = panel.offsetWidth, height = panel.offsetHeight;
       const right = view.innerWidth - 8, bottom = view.innerHeight - 8;
       panel.style.left = Math.max(8, Math.min(right - width,
-        x + 12 + width <= right ? x + 12 : x - width - 12)) + 'px';
+        point.x + 12 + width <= right ? point.x + 12 : point.x - width - 12)) + 'px';
       panel.style.top = Math.max(8, Math.min(bottom - height,
-        y + 12 + height <= bottom ? y + 12 : y - height - 12)) + 'px';
+        point.y + 12 + height <= bottom ? point.y + 12 : point.y - height - 12)) + 'px';
     };
     const schedulePopupPosition = () => {
-      if (!panel.isConnected || positionFrame) return;
+      if ((!panel.isConnected && !hintPanel.isConnected) || positionFrame) return;
       positionFrame = requestAnimationFrame(positionPopup);
     };
     syncPopupTheme = () => {
       const style = getComputedStyle(svg);
-      for (const name of ['--linnet-selection', '--linnet-panel-bg', '--linnet-panel-ink'])
-        panel.style.setProperty(name, style.getPropertyValue(name));
+      for (const name of ['--linnet-selection', '--linnet-panel-bg', '--linnet-panel-ink']) {
+        const value = style.getPropertyValue(name);
+        panel.style.setProperty(name, value);
+        hintPanel.style.setProperty(name, value);
+      }
     };
     const rememberAnchor = (target, event) => {
       const rect = target.getBoundingClientRect();
@@ -262,12 +304,36 @@
     /* An SVG document has no HTML body. A zero-sized foreignObject supplies
        the HTML mounting context; the popover still paints in the top layer. */
     const popupMount = popupDocument.body || svg.appendChild(svgElement('foreignObject'));
+    const hideHint = () => {
+      if (hintPanel.matches(':popover-open')) hintPanel.hidePopover();
+      hintPanel.remove();
+    };
+    const showHint = () => {
+      syncPopupTheme();
+      if (!hintPanel.isConnected) popupMount.append(hintPanel);
+      if (!hintPanel.matches(':popover-open')) hintPanel.showPopover();
+      positionHint();
+    };
+    help.addEventListener('pointerenter', showHint);
+    help.addEventListener('focus', showHint);
+    help.addEventListener('pointerleave', () => {
+      if (document.activeElement !== help) hideHint();
+    });
+    help.addEventListener('blur', () => {
+      if (!help.matches(':hover')) hideHint();
+    });
+    help.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      hideHint();
+    });
     const close = event => {
       /* Removing a pinned popup can expose a hit target under its Close
          button. Resume previews on pointer motion, not that synthetic enter. */
       if (event?.type === 'click' || event?.type === 'keydown') hoverDismissed = true;
       if (panel.matches(':popover-open')) panel.hidePopover();
       panel.remove();
+      hideHint();
       content.replaceChildren();
       cancelAnimationFrame(positionFrame);
       positionFrame = null;
@@ -305,7 +371,7 @@
       toolbar.setAttribute('x', Math.max(0, width - controlWidth - 4));
       toolbar.setAttribute('y', 4);
       toolbar.setAttribute('width', controlWidth);
-      toolbar.setAttribute('height', 28);
+      toolbar.setAttribute('height', 24);
       controls.style.setProperty('--linnet-hint-width', `${Math.max(1, width - 8)}px`);
       viewport.setAttribute('x', 0);
       viewport.setAttribute('y', 0);
@@ -340,6 +406,9 @@
       if (Math.abs(svg.getBoundingClientRect().width - layoutWidth) > .5) requestAnimationFrame(layout);
     });
     layoutObserver.observe(svg);
+    /* Detaching the drawing ends the lifecycle, which also releases this observer. */
+    if (lifecycle.signal.aborted) layoutObserver.disconnect();
+    else lifecycle.signal.addEventListener('abort', () => layoutObserver.disconnect(), { once: true });
     layout();
     const show = (target, event) => {
       /* Pinning holds the shared inspector even while crossing another graph

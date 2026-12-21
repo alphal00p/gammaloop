@@ -19,6 +19,7 @@ use crate::reference_cases::timing;
 use crate::reference_cases::timing::Phase;
 use crate::rep_symbols::RS;
 use crate::shorthands::metric;
+use crate::shorthands::schoonschip::projection;
 use crate::tensor::ContractSettings;
 use crate::tensor::inference::InterfaceInference;
 
@@ -66,6 +67,7 @@ pub(crate) struct DotNormalizer {
     slots: SlotMatcher,
     rank_one: &'static str,
     metric: Symbol,
+    proj: Symbol,
     exposes_product: bool,
     metrics: bool,
     rank_one_powers: bool,
@@ -154,6 +156,7 @@ impl DotNormalizer {
             slots,
             rank_one: &T.rank1,
             metric: ETS.metric,
+            proj: ETS.proj,
             exposes_product: false,
             metrics: settings.metrics,
             rank_one_powers: settings.rank_one,
@@ -308,7 +311,7 @@ impl DotNormalizer {
             }
         }
         scalar_factors.push(FunctionBuilder::new(T.dot).add_args(operands).finish());
-        Some(Atom::mul_many(scalar_factors))
+        Some(Atom::product(scalar_factors))
     }
 
     fn normalize_nested_vector(&mut self, function: FunView<'_>) -> Option<Atom> {
@@ -385,7 +388,8 @@ impl DotNormalizer {
         let AtomView::Fun(function) = base else {
             return None;
         };
-        let square = if self.metrics && function.get_symbol() == self.metric {
+        let head = function.get_symbol();
+        let square = if self.metrics && (head == self.metric || head == self.proj) {
             let mut arguments = function.iter();
             if arguments.len() != 2 {
                 return None;
@@ -403,13 +407,30 @@ impl DotNormalizer {
             if first.is_concrete_index()
                 || second.is_concrete_index()
                 || !first.representation().is_self_dual()
-                || !first.representation().matches(second.representation())
-                || first.index() == second.index()
+                // Equal labels on different spaces, as in `Π(mink(d, i),
+                // mink(slice(d, 0, 4), i))`, are still two different slots.
+                || (first.index() == second.index() && first.dimension() == second.dimension())
             {
                 return None;
             }
-            first.dimension().to_owned()
-        } else if self.rank_one_powers && function.get_symbol().has_tag(self.rank_one) {
+            // Summing both slots counts the coordinates the spaces share.
+            let (first, second) = (first.representation(), second.representation());
+            let square = if head == self.metric {
+                first
+                    .matches(second)
+                    .then(|| first.dimension_size().to_owned())?
+            } else {
+                first
+                    .matches_ignoring_dimension(second)
+                    .then(|| projection::shared_size(first.dimension(), second.dimension()))??
+                    .to_symbolic()
+            };
+            // A space without coordinates has no inverse power.
+            if square.is_zero() && exponent < 0 {
+                return None;
+            }
+            square
+        } else if self.rank_one_powers && head.has_tag(self.rank_one) {
             let argument = self.slots.vector_argument(function)?;
             if !self.permits(argument) {
                 return None;
@@ -794,9 +815,9 @@ mod tests {
             Atom::var(d).pow(3)
         );
         assert_eq!(DotNormalizer::run(vector.pow(-3).as_view()), vector.pow(-3));
-        let coefficient =
-            Atom::add_many((0..256).map(|i| function!(opaque, i)).collect::<Vec<_>>()).pow(7)
-                * (Atom::var(x) + function!(opaque, x)).pow(5);
+        let coefficient = Atom::sum((0..256).map(|i| function!(opaque, i)).collect::<Vec<_>>())
+            .pow(7)
+            * (Atom::var(x) + function!(opaque, x)).pow(5);
         let expression = &coefficient * (&closed + &nested);
         assert_eq!(
             DotNormalizer::run(expression.as_view()),

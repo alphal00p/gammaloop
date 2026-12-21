@@ -603,19 +603,36 @@ impl ExactSourceEnergyMapper {
                         + GS.emr_mom(owner, GS.cind(0)) * GS.energy_delta(momentum.get(1));
                 }
             });
-            let fixed_energies = self
-                .fixed_external_momenta
-                .keys()
-                .map(|edge| {
-                    self.bind_source_externals(&crate::utils::external_energy_atom_from_index(
-                        *edge,
-                    ))
-                })
-                .collect::<Vec<_>>();
+            let strip_numeric = |view: AtomView<'_>| -> Atom {
+                match view {
+                    AtomView::Mul(product) => product
+                        .iter()
+                        .filter(|factor| !matches!(factor, AtomView::Num(_)))
+                        .map(|factor| factor.to_owned())
+                        .product(),
+                    _ => view.to_owned(),
+                }
+            };
+            let mut fixed_energy_units = Vec::new();
+            for edge in self.fixed_external_momenta.keys() {
+                let energy = self
+                    .bind_source_externals(&crate::utils::external_energy_atom_from_index(*edge));
+                match energy.as_view() {
+                    AtomView::Add(terms) => {
+                        for term in terms.iter() {
+                            if !matches!(term, AtomView::Num(_)) {
+                                fixed_energy_units.push(strip_numeric(term));
+                            }
+                        }
+                    }
+                    AtomView::Num(_) => {}
+                    view => fixed_energy_units.push(strip_numeric(view)),
+                }
+            }
             let is_energy = |view: AtomView<'_>| {
-                fixed_energies
+                fixed_energy_units
                     .iter()
-                    .any(|energy| energy.as_view() == view || (-energy).as_view() == view)
+                    .any(|energy| energy.as_view() == view)
                     || matches!(view, AtomView::Fun(energy)
                 if energy.get_nargs() == 2
                     && (energy.get_symbol() == parameter
@@ -657,7 +674,18 @@ impl ExactSourceEnergyMapper {
                             let mut factors = term
                                 .iter()
                                 .filter(|factor| !matches!(factor, AtomView::Num(_)));
-                            factors.next().is_some_and(is_energy) && factors.next().is_none()
+                            match (factors.next(), factors.next()) {
+                                (Some(single), None) => is_energy(single),
+                                (Some(first), Some(second)) => {
+                                    let unit = std::iter::once(first)
+                                        .chain(std::iter::once(second))
+                                        .chain(factors)
+                                        .map(|factor| factor.to_owned())
+                                        .product::<Atom>();
+                                    fixed_energy_units.iter().any(|energy| energy == &unit)
+                                }
+                                (None, _) => true,
+                            }
                         }
                         _ => is_energy(term),
                     }) {
@@ -4957,12 +4985,18 @@ mod tests {
             full_expr: Atom::one(),
         });
         assert_eq!(denominators[0].mass_squared, Atom::Zero);
-        assert_ne!(
-            denominators[0].mass_squared,
+        // Import reads the model's `ZERO` override as `0`, so the runtime particle is
+        // massless too.
+        assert_eq!(
             graph.underlying[EdgeIndex(0)]
                 .particle
-                .mass_atom(&graph.model)
-                .pow(2)
+                .mass_atom(&graph.model),
+            Atom::Zero
+        );
+        assert!(
+            graph.underlying[EdgeIndex(0)]
+                .particle
+                .is_massless(&graph.model)
         );
 
         let source = GraphThreeDSource::from_exact_denominators(&graph, &denominators)?;
@@ -7507,11 +7541,11 @@ mod tests {
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:2}"]
-            a -> b [id=1 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            a -> b [id=2 particle="g" source="{ufo_order:1}" sink="{ufo_order:1}"]
-            b -> c [id=3 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            c -> outgoing [id=4 source="{ufo_order:1}"]
+            incoming -> a [id=0]
+            a -> b [id=1 lmb_id=0]
+            a -> b [id=2 particle="g"]
+            b -> c [id=3]
+            c -> outgoing [id=4]
         }, "sm")?;
         let owners = [EdgeIndex(1), EdgeIndex(2)];
         let filter = graph

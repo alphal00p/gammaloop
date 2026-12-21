@@ -7,6 +7,7 @@ use std::{
 use bincode_trait_derive::{Decode, Encode};
 use schemars::{JsonSchema, json_schema};
 use serde::{Deserialize, Serialize};
+use symbolica::printer::RenderOptions;
 use symbolica::{
     atom::{Atom, AtomCore},
     domains::{
@@ -16,7 +17,6 @@ use symbolica::{
     },
     parse,
     poly::polynomial::PolynomialRing,
-    printer::{PrintMode, PrintOptions},
 };
 
 use crate::GammaLoopContext;
@@ -28,27 +28,14 @@ pub static COMPLEXRATPOLYFIELD: LazyLock<
     FractionField<PolynomialRing<AlgebraicExtension<FractionField<IntegerRing>>, u16>>,
 > = LazyLock::new(|| FractionField::new(PolynomialRing::<_, u16>::new(Q_I.clone())));
 
-pub static LOGPRINTOPTS: LazyLock<PrintOptions> = LazyLock::new(|| PrintOptions {
-    hide_all_namespaces: true,
-    color_namespace: false,
-    color_builtin_symbols: false,
-    color_top_level_sum: false,
-    terms_on_new_line: false,
-    print_ring: false,
-    include_attributes: false,
-    symmetric_representation_for_finite_field: false,
-    explicit_rational_polynomial: false,
-    number_thousands_separator: None,
-    multiplication_operator: '*',
-    double_star_for_exponentiation: false,
-    num_exp_as_superscript: false,
-    mode: PrintMode::Symbolica,
-    precision: None,
-    pretty_matrix: false,
-    max_terms: None,
-    custom_print_mode: Default::default(),
-    hide_namespace: Some(std::borrow::Cow::Borrowed("gammalooprs")),
-    ..PrintOptions::new()
+pub static LOGPRINTOPTS: LazyLock<RenderOptions> = LazyLock::new(|| {
+    RenderOptions::new()
+        .hide_namespace("gammalooprs")
+        .hide_all_namespaces(true)
+        .color_namespace(false)
+        .color_builtin_symbols(false)
+        .color_top_level_sum(false)
+        .print_ring(false)
 });
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Encode, Decode)]

@@ -1,5 +1,5 @@
-use gammalooprs::momentum::{Energy, FourMomentum, ThreeMomentum};
-use gammalooprs::observables::{JetAlgorithm, JetClustering};
+use feynkit_kinematics::{Energy, FourMomentum, ThreeMomentum};
+use feynkit_observables::{JetAlgorithm, JetClustering};
 use gammalooprs::utils::F;
 use rand::{Rng, SeedableRng, rngs::SmallRng};
 use std::cmp::Ordering;

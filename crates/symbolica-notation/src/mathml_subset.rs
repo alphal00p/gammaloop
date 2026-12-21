@@ -112,6 +112,20 @@ impl MathMlSubset {
         PresentationNode::needs_power_fence(&self.0)
     }
 
+    /// Whether operators join several parts of this head, as in `A+B`, so it needs
+    /// parentheses before scripts or arguments. Primes belong to their symbol.
+    ///
+    /// ```
+    /// use symbolica_notation::MathMlSubset;
+    /// assert!(MathMlSubset::parse("<mi>A</mi><mo>+</mo><mi>B</mi>")?.is_compound());
+    /// assert!(!MathMlSubset::parse("<mi>A</mi><mo>′</mo>")?.is_compound());
+    /// # Ok::<(), symbolica_notation::MathMlSubsetError>(())
+    /// ```
+    #[must_use]
+    pub fn is_compound(&self) -> bool {
+        PresentationNode::is_compound(&self.0)
+    }
+
     /// Reconstruct escaped MathML, grouped into one script base.
     /// See [`Self`] for an example.
     #[must_use]
@@ -145,6 +159,25 @@ impl PresentationNode {
             }
             Self::Text(_) => false,
         }
+    }
+
+    fn is_compound(nodes: &[Self]) -> bool {
+        // A bare operator, such as a star, is a symbol of its own.
+        let operators_join = nodes
+            .iter()
+            .filter(|node| matches!(node, Self::Element { .. }))
+            .count()
+            > 1;
+        nodes.iter().any(|node| match node {
+            Self::Element { name, children, .. } if name == "mrow" => Self::is_compound(children),
+            Self::Element { name, children, .. } if name == "mo" && operators_join => {
+                !children.iter().all(|child| {
+                    matches!(child, Self::Text(text)
+                        if text.trim().chars().all(|c| matches!(c, '\'' | '′' | '″' | '‴')))
+                })
+            }
+            _ => false,
+        })
     }
 
     fn allowed_element(name: &str) -> bool {

@@ -2145,7 +2145,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
                     //     Some(format!(
                     //         "label=\"{s}={}\"",
                     //         s.to_atom()
-                    //             .printer(SpensoPrintSettings::compact().nice_symbolica())
+                    //             .render().with(&SpensoPrintSettings::compact().nice_symbolica())
                     //     ))
                     // }
                     // #[cfg(not(feature = "symbolica"))]

@@ -1,7 +1,10 @@
+pub mod serde_defaults;
+
 use std::fmt::{Debug, Display};
 
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
+use symbolica::printer::RenderOptions;
 use symbolica::{
     domains::finite_field::PrimeIteratorU64, id::Context, prelude::*, printer::PrintUserData,
     utils::Settable,
@@ -47,7 +50,7 @@ pub trait PrintSettingsExt {
     fn set_typst_mode(&mut self, mode: TypstMode);
 }
 
-impl PrintSettingsExt for PrintOptions {
+impl PrintSettingsExt for RenderOptions {
     fn typst_mode(&self) -> Option<TypstMode> {
         if self.mode.is_typst() {
             if let Some(a) = self.custom_print_mode.get("typst") {
@@ -125,11 +128,11 @@ where
             .iter()
             .map(variables)
             .collect::<Option<Vec<_>>>()?;
-        Some(Atom::add_many(self.into_iter().map(|term| {
+        Some(Atom::sum(self.into_iter().map(|term| {
             let mut coefficient = Atom::new();
             term.coefficient
                 .coefficient_to_expression(self.ring(), &mut coefficient);
-            Atom::mul_many(
+            Atom::product(
                 std::iter::once(coefficient).chain(
                     variables
                         .iter()

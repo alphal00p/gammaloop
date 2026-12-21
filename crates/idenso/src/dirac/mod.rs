@@ -3,16 +3,13 @@ use std::sync::LazyLock;
 use spenso::metric;
 use spenso::network::library::symbolic::{ETS, ExplicitKey};
 use spenso::network::parsing::ParseState;
-use spenso::network::tags::SPENSO_TAG;
-use spenso::shadowing::symbolica_utils::{SpensoPrintBackend, SpensoPrintSettings};
+use spenso::network::tags;
 use spenso::structure::Canonicalized;
 use spenso::structure::dimension::Dimension;
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::slot::{AbsInd, DummyAind, ParseableAind, SlotMatch, SlotMatcher};
-use spenso::utils::to_superscript;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::function;
-use symbolica::printer::PrintState;
 
 #[cfg(test)]
 use symbolica::symbol;
@@ -38,303 +35,13 @@ pub struct GammaLibrary {
 
 spenso::symbolica_init_lazy_static! {
 pub static AGS, AGS_INNER: GammaLibrary = || GammaLibrary {
-    gamma: spenso::tensor_symbol!(
-        "spenso::gamma"; Linear;
-        print = |a, opt, _state| {
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved) => {
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings {
-                        parens,
-                        symbol_scripts,
-                        commas,
-                        ..
-                    } = resolved.presentation;
-
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 3 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let i = argitem.next().unwrap();
-                    let j = argitem.next().unwrap();
-                    let mu = argitem.next().unwrap();
-
-                    let mut out = match resolved.backend {
-                        SpensoPrintBackend::Latex => r"\gamma",
-                        SpensoPrintBackend::Plain | SpensoPrintBackend::Typst => "γ",
-                    }
-                    .to_string();
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens {
-                        out.push(script_open);
-                    }
-                    mu.format(&mut out, opt, PrintState::new()).unwrap();
-
-                    let mut skip = false;
-                    if let (AtomView::Var(v), AtomView::Var(w)) = (i, j) {
-                        if v.get_symbol() == SPENSO_TAG.chain_in
-                            && w.get_symbol() == SPENSO_TAG.chain_out
-                        {
-                            skip = true;
-                        } else if v.get_symbol() == SPENSO_TAG.chain_out
-                            && w.get_symbol() == SPENSO_TAG.chain_in
-                        {
-                            skip = true;
-                            out.push('T');
-                        }
-                    }
-
-                    if !skip {
-                        out.push(',');
-                        i.format(&mut out, opt, PrintState::new()).unwrap();
-                        if commas {
-                            out.push(',');
-                        } else {
-                            out.push(' ');
-                        }
-                        j.format(&mut out, opt, PrintState::new()).unwrap();
-                    }
-                    if parens {
-                        out.push(script_close);
-                    }
-
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
-    ),
+    gamma: spenso::tensor_symbol!("spenso::gamma"; Linear; print = tags::tensor_print),
     gammaadj: spenso::tensor_symbol!("spenso::gammaadj"),
-    projp: spenso::tensor_symbol!(
-        "spenso::projp",
-        print = |a, opt, _state| {
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved) => {
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings {
-                        parens,
-                        symbol_scripts,
-                        commas,
-                        ..
-                    } = resolved.presentation;
-
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 2 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let i = argitem.next().unwrap();
-                    let j = argitem.next().unwrap();
-
-                    let mut out = match resolved.backend {
-                        SpensoPrintBackend::Latex => r"\mathbb{P}_{+}",
-                        SpensoPrintBackend::Typst => "ℙ_p",
-                        SpensoPrintBackend::Plain => "ℙₚ",
-                    }
-                    .to_string();
-
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens {
-                        out.push(script_open);
-                    }
-                    i.format(&mut out, opt, PrintState::new()).unwrap();
-                    if commas {
-                        out.push(',');
-                    } else {
-                        out.push(' ');
-                    }
-                    j.format(&mut out, opt, PrintState::new()).unwrap();
-                    if parens {
-                        out.push(script_close);
-                    }
-
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
-    ),
-    projm: spenso::tensor_symbol!(
-        "spenso::projm",
-        print = |a, opt, _state| {
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved) => {
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings {
-                        parens,
-                        symbol_scripts,
-                        commas,
-                        ..
-                    } = resolved.presentation;
-
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 2 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let i = argitem.next().unwrap();
-                    let j = argitem.next().unwrap();
-                    let mut out = match resolved.backend {
-                        SpensoPrintBackend::Latex => r"\mathbb{P}_{-}",
-                        SpensoPrintBackend::Typst => "ℙ_m",
-                        SpensoPrintBackend::Plain => "ℙₘ",
-                    }
-                    .to_string();
-
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens {
-                        out.push(script_open);
-                    }
-                    i.format(&mut out, opt, PrintState::new()).unwrap();
-                    if commas {
-                        out.push(',');
-                    } else {
-                        out.push(' ');
-                    }
-                    j.format(&mut out, opt, PrintState::new()).unwrap();
-                    if parens {
-                        out.push(script_close);
-                    }
-
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
-    ),
-    gamma5: spenso::tensor_symbol!(
-        "spenso::gamma5",
-        print = |a, opt, _state| {
-            match SpensoPrintSettings::resolve(opt) {
-                Some(resolved) => {
-                    let (script_open, script_close) = resolved.script_delimiters();
-                    let SpensoPrintSettings {
-                        parens,
-                        symbol_scripts,
-                        commas,
-                        ..
-                    } = resolved.presentation;
-
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 2 {
-                        return None;
-                    }
-                    let mut argitem = f.iter();
-                    let i = argitem.next().unwrap();
-                    let j = argitem.next().unwrap();
-
-                    let mut out = match resolved.backend {
-                        SpensoPrintBackend::Latex => r"\gamma_{5}".to_string(),
-                        SpensoPrintBackend::Typst => "γ_5".to_string(),
-                        SpensoPrintBackend::Plain => format!("γ{}", to_superscript(5)),
-                    };
-                    if symbol_scripts {
-                        out.push('^');
-                    }
-                    if opt.color_builtin_symbols {
-                        out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                    }
-
-                    if parens {
-                        out.push(script_open);
-                    }
-                    i.format(&mut out, opt, PrintState::new()).unwrap();
-                    if commas {
-                        out.push(',');
-                    } else {
-                        out.push(' ');
-                    }
-                    j.format(&mut out, opt, PrintState::new()).unwrap();
-                    if parens {
-                        out.push(script_close);
-                    }
-
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
-    ),
+    projp: spenso::tensor_symbol!("spenso::projp", print = tags::tensor_print),
+    projm: spenso::tensor_symbol!("spenso::projm", print = tags::tensor_print),
+    gamma5: spenso::tensor_symbol!("spenso::gamma5", print = tags::tensor_print),
     sigma: spenso::tensor_symbol!("spenso::sigma"),
-    gamma0: spenso::tensor_symbol!("spenso::gamma0"; Real, Symmetric; print = |a, opt, _state| {
-        match SpensoPrintSettings::resolve(opt) {
-            Some(resolved) => {
-                let (script_open, script_close) = resolved.script_delimiters();
-                let SpensoPrintSettings {
-                    parens,
-                    symbol_scripts,
-                    commas,
-                    ..
-                } = resolved.presentation;
-
-                let AtomView::Fun(f) = a else {
-                    return None;
-                };
-                if f.get_nargs() != 2 {
-                    return None;
-                }
-                let mut argitem = f.iter();
-                let i = argitem.next().unwrap();
-                let j = argitem.next().unwrap();
-
-                let mut out = match resolved.backend {
-                    SpensoPrintBackend::Latex => r"\gamma_{0}".to_string(),
-                    SpensoPrintBackend::Typst => "γ_0".to_string(),
-                    SpensoPrintBackend::Plain => format!("γ{}", to_superscript(0)),
-                };
-                if symbol_scripts {
-                    out.push('^');
-                }
-                if opt.color_builtin_symbols {
-                    out = nu_ansi_term::Color::Magenta.paint(out).to_string();
-                }
-
-                if parens {
-                    out.push(script_open);
-                }
-                i.format(&mut out, opt, PrintState::new()).unwrap();
-                if commas {
-                    out.push(',');
-                } else {
-                    out.push(' ');
-                }
-                j.format(&mut out, opt, PrintState::new()).unwrap();
-                if parens {
-                    out.push(script_close);
-                }
-
-                Some(out)
-            }
-            _ => None,
-        }
-    }),
+    gamma0: spenso::tensor_symbol!("spenso::gamma0"; Real, Symmetric; print = tags::tensor_print),
     gammaconj: spenso::tensor_symbol!("spenso::gammaconj"),
     // ALOHA's Weyl convention C = -i gamma^2 gamma^0: C* = C and C^T = -C.
     charge_conjugation: spenso::tensor_symbol!("spenso::charge_conjugation"; Real, Antisymmetric),
@@ -702,9 +409,15 @@ pub fn id_atom(i: impl Into<Atom>, j: impl Into<Atom>) -> Atom {
     function!(ETS.metric, i.into(), j.into())
 }
 
+mod bmhv;
 mod macros;
 mod simplify;
+pub(crate) use bmhv::SplitLabels;
+pub use bmhv::{BmhvError, BmhvSpaces, LorentzSpace};
 pub(crate) use simplify::DiracSimplifier;
-pub use simplify::{GammaChainOrdering, GammaOutput, GammaSimplifySettings};
+pub use simplify::{
+    GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings, KksTrace, KksTraceError,
+    Larin,
+};
 #[cfg(test)]
 mod test;

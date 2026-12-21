@@ -37,7 +37,7 @@ use super::GenerationError;
 use super::graph::{Endpoint, ExternalNode, GeneratedEdge, GeneratedGraph};
 use super::special_topologies::{PlainGraph, SpecialTopologyVetoes};
 use crate::options::ResolvedRestrictions;
-use crate::{Classes, Request};
+use crate::{Classes, Request, Veto};
 
 /// The label of an external leg during generation. Legs with equal labels and stubs are
 /// interchangeable: symmetrized legs of one state share a label, all others are exact.
@@ -253,7 +253,11 @@ impl VertexSignatures {
 
     /// The generator of a request: the legs of `externals`, these signatures, the loop orders and
     /// structural limits of `options`, and its coupling orders and fermion-loop range as budgets;
-    /// Typed hooks prune it after the budgets.
+    /// Typed hooks prune it after the budgets. Without a dressing hook, complete topologies are
+    /// only pruned as such.
+    ///
+    /// Self-loops are searched only when an accepted graph may contain one: every self-loop is
+    /// a vacuum cycle, which vetoes of snails and tadpoles on both masses reject.
     pub(crate) fn plan(
         &self,
         model: &Model,
@@ -261,7 +265,7 @@ impl VertexSignatures {
         options: &Request,
         classes: Classes,
         skeletons: impl Fn(&GenerationSkeletonView<'_>) -> bool + Send + Sync + 'static,
-        dressings: impl Fn(&GenerationDressingView<'_>) -> bool + Send + Sync + 'static,
+        dressings: Option<impl Fn(&GenerationDressingView<'_>) -> bool + Send + Sync + 'static>,
     ) -> Result<Plan<ParticleId, ExternalLabel>, GenerationError> {
         let bounds = CouplingBounds::new(options);
         let mut columns = Vec::new();
@@ -291,7 +295,7 @@ impl VertexSignatures {
             .legs()
             .fold(Legs::new(), |legs, (label, stub)| legs.leg(label, stub));
         let structure = Structure {
-            self_loops: options.topology.self_loops,
+            self_loops: options.topology.admits_self_loops(),
             zero_flow_edges: options.topology.zero_flow_edges,
             max_vertices: options.topology.max_vertices,
             bridges: options.topology.bridges,
@@ -300,8 +304,10 @@ impl VertexSignatures {
             .loops(options.loops.range())
             .structure(structure)
             .classes(classes)
-            .prune_skeletons(skeletons)
-            .prune_dressings(dressings);
+            .prune_skeletons(skeletons);
+        if let Some(dressings) = dressings {
+            query = query.prune_dressings(dressings);
+        }
         if classes == Classes::Auto {
             let (fields, rules) = self.class_distinctions(model, options)?;
             query = query.class_distinctions(fields, rules);
@@ -350,10 +356,10 @@ impl VertexSignatures {
 }
 
 /// The graph-wide coupling-order bounds `(name, minimum, maximum)`.
-struct CouplingBounds(Vec<(String, usize, Option<usize>)>);
+pub(super) struct CouplingBounds(Vec<(String, usize, Option<usize>)>);
 
 impl CouplingBounds {
-    fn new(options: &Request) -> Self {
+    pub(super) fn new(options: &Request) -> Self {
         let mut bounds = options.orders.plain.clone();
         // Squared constraints on a forward graph apply directly to its summed order.
         if options.kind == crate::GenerationType::CrossSection {
@@ -375,6 +381,16 @@ impl CouplingBounds {
         )
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&str, usize, Option<usize>)> {
+        self.0
+            .iter()
+            .map(|(name, minimum, maximum)| (name.as_str(), *minimum, *maximum))
+    }
+
     fn exceeded_by(&self, orders: &BTreeMap<String, usize>) -> bool {
         self.0.iter().any(|(name, _, maximum)| {
             maximum.is_some_and(|maximum| orders.get(name).copied().unwrap_or(0) > maximum)
@@ -390,6 +406,8 @@ pub(crate) struct ProcessExternals {
     classes: BTreeMap<(ExternalLabel, ParticleStub), Vec<ExternalNode>>,
     /// The non-identity permutations of interchangeable sewn pairs, as maps of exact leg labels.
     sewn_pair_permutations: Vec<BTreeMap<ExternalLabel, ExternalLabel>>,
+    /// See [`Self::interchangeable_leg_permutations`]; `None` beyond `u64`.
+    leg_permutations: Option<u64>,
 }
 
 impl ProcessExternals {
@@ -427,11 +445,22 @@ impl ProcessExternals {
         }
         sewn_pair_permutations
             .retain(|permutation| permutation.iter().any(|(from, to)| from != to));
+        let leg_permutations = classes
+            .iter()
+            .filter(|((label, _), _)| !matches!(label, ExternalLabel::Exact { .. }))
+            .flat_map(|(_, externals)| 1..=externals.len() as u64)
+            .try_fold(1_u64, |order, factor| order.checked_mul(factor));
         Self {
             legs,
             classes,
             sewn_pair_permutations,
+            leg_permutations,
         }
+    }
+
+    /// Whether permuting interchangeable sewn pairs relates distinct generated diagrams.
+    pub(crate) fn has_sewn_pairs(&self) -> bool {
+        !self.sewn_pair_permutations.is_empty()
     }
 
     /// The number of distinct diagrams that permuting interchangeable sewn pairs makes of
@@ -471,11 +500,7 @@ impl ProcessExternals {
     /// therefore stands for the group order over that count, as the labelled diagrams of the
     /// orbit do together.
     pub(crate) fn interchangeable_leg_permutations(&self) -> Result<u64, GenerationError> {
-        self.classes
-            .iter()
-            .filter(|((label, _), _)| !matches!(label, ExternalLabel::Exact { .. }))
-            .flat_map(|(_, externals)| 1..=externals.len() as u64)
-            .try_fold(1_u64, |order, factor| order.checked_mul(factor))
+        self.leg_permutations
             .ok_or(GenerationError::ArithmeticOverflow(
                 "the interchangeable external leg permutations",
             ))
@@ -703,13 +728,17 @@ impl ProcessExternals {
 /// The process filters evaluated during the search; see the module documentation.
 pub(crate) struct Pruner {
     one_particle_irreducible_loops: bool,
+    /// Whether every bridge with a cycle and at most one leg on one side is vetoed; see
+    /// [`Self::has_insertion_bridge`].
+    insertion_bridges: bool,
     vetoes: SpecialTopologyVetoes,
     /// Per particle index: massless.
     massless: Vec<bool>,
 }
 
 impl Pruner {
-    pub(crate) fn new(model: &Model, options: &Request) -> Self {
+    /// The filters of `options` for a process with `legs` external legs.
+    pub(crate) fn new(model: &Model, options: &Request, legs: usize) -> Self {
         let topology = &options.topology;
         let vetoes = SpecialTopologyVetoes {
             self_energy: topology
@@ -720,8 +749,13 @@ impl Pruner {
             snails: topology.snails.enabled().then_some(topology.snails),
             factorized_loop_range: topology.factorized_loops,
         };
+        let all = Veto::all();
         Self {
             one_particle_irreducible_loops: matches!(topology.bridges, Bridges::OnePIInLoops),
+            insertion_bridges: legs >= 3
+                && [topology.self_energies, topology.tadpoles, topology.snails]
+                    .iter()
+                    .all(|veto| *veto == all),
             vetoes,
             massless: (0..model.particles().len())
                 .map(|index| model.particle_is_massless(ParticleId::from_index(index)))
@@ -729,10 +763,29 @@ impl Pruner {
         }
     }
 
+    /// Whether complete dressings need their own check: a veto selecting by mass can reject a
+    /// typed graph whose untyped topology it keeps. Every other veto is decided on topologies.
+    pub(crate) fn needs_dressing_check(&self) -> bool {
+        [
+            self.vetoes.self_energy,
+            self.vetoes.tadpoles,
+            self.vetoes.snails,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|veto| veto.massive != veto.massless)
+    }
+
+    /// Whether partial skeletons with insertion bridges are pruned hereditarily.
+    pub(crate) fn prunes_insertion_bridges(&self) -> bool {
+        self.insertion_bridges
+    }
+
     pub(crate) fn keeps_skeleton(&self, view: &GenerationSkeletonView<'_>) -> bool {
         !(self.one_particle_irreducible_loops
             && view.loop_order() > 0
             && !view.bridges().is_empty())
+            && !(self.insertion_bridges && Self::has_insertion_bridge(view))
             && !(view.is_topology_complete()
                 && !self.vetoes.is_empty()
                 && self.vetoes.vetoes(
@@ -743,6 +796,24 @@ impl Pruner {
                         view.edges(),
                     ),
                 ))
+    }
+
+    /// Whether a bridge has a final side, which every completion keeps, with a cycle and at
+    /// most one leg. With three or more legs, the other side holds at least two, so in every
+    /// completion the cycles on that side are vacuum cycles (snails or tadpoles) or, with a
+    /// cycle carrying the side's leg momentum, a self-energy insertion on that leg: vetoing
+    /// all three on both masses rejects the state hereditarily.
+    fn has_insertion_bridge(view: &GenerationSkeletonView<'_>) -> bool {
+        view.loops() > 0
+            && view.bridges().into_iter().any(|bridge| {
+                view.loops_in(bridge.side) > 0
+                    && bridge
+                        .side
+                        .iter()
+                        .map(|vertex| view.legs(vertex).count())
+                        .sum::<usize>()
+                        <= 1
+            })
     }
 
     pub(crate) fn keeps_dressing(&self, view: &GenerationDressingView<'_>) -> bool {
@@ -958,12 +1029,7 @@ mod tests {
                 plan,
                 ..
             } = generator
-                .search(
-                    &case.request(&generator.model),
-                    Classes::Auto,
-                    |_, _| {},
-                    |_, _| {},
-                )
+                .search(&case.request(&generator.model), Classes::Auto)
                 .unwrap();
             let mut count = 0;
             let run = linnet::half_edge::generate::Run::default();

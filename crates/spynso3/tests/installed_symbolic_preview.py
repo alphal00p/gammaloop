@@ -56,9 +56,9 @@ class SymbolicDisplayTests(unittest.TestCase):
                 self.assertNotIn("Expression preview", html)
             self.assertEqual(value.to_expression(), before)
 
-    def test_complete_export_keeps_a_declined_semantic_leaf(self):
-        # The semantic fragment plus Symbolica's path wrapper exceeds 4 KiB,
-        # although the source and its ordinary native call fit the viewer.
+    def test_complete_export_keeps_notation_beyond_the_page_limit(self):
+        # The notation of this tensor exceeds the 4 KiB that a page allows for
+        # one template. A complete export has no such limit.
         name = "T" * 900
         labels = [f"i{index}" for index in range(100)]
         rep = sp.Representation.euc(3)
@@ -71,7 +71,7 @@ class SymbolicDisplayTests(unittest.TestCase):
             root = ET.fromstring(
                 re.search(r"<math\b[^>]*>.*?</math>", html, re.DOTALL).group()
             )
-            self.assertIsNotNone(root.find(".//{*}msup"))
+            self.assertIsNotNone(root.find(".//{*}mmultiscripts"))
             tokens = [
                 node.text
                 for node in root.iter()

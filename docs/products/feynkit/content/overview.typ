@@ -14,11 +14,6 @@ energy representations, relativistic kinematics, and
 covariant tensor reduction. Rust clients use the focused crates or the `feynkit` facade. Python
 clients use `symbolica.community.hepkit` inside a shared Symbolica kernel.
 
-Use the focused crates independently, alongside the `linnet-*` graph libraries and
-`spenso-*` tensor libraries, or within the `gammaloop-*` application and APIs. The
-#link("reference/interfaces/")[interface guide] maps the components to their responsibilities;
-a calculation can combine several of them.
-
 == Choose a starting point
 
 - Generate and inspect a small diagram with the #link("quickstart/rust/")[Rust] or
@@ -36,9 +31,13 @@ a calculation can combine several of them.
 
 #boundary("Where FeynKit ends", [
   FeynKit returns reusable models, finalized diagrams, and symbolic results. It does not own a
-  GammaLoop state, numerical integration, event accumulation, or a complete scattering
+  GammaLoop state, numerical integration, event generation, or a complete scattering
   calculation. #product-link("gammaloop", label: "GammaLoop") supplies those application layers.
 ])
+
+The standalone `feynkit-observables` crate owns event quantities, selectors, and
+correlated histogram accumulation. It accepts caller-supplied weighted events and
+explicit sampling coefficients; it does not generate events or drive an integrator.
 
 == Shared representations
 
@@ -53,8 +52,9 @@ FeynKit builds on #product-link("linnet", label: "Linnet") graphs and uses
 numerator-reduction backend in #product-link("vakint", label: "Vakint"); scalar-integral
 matching and evaluation remain Vakint's responsibility.
 
-The #link("reference/interfaces/")[interface guide] links all Rust components and the
-Python reference. Contributors can follow the
+The focused crates can also run independently or within GammaLoop. The
+#link("reference/interfaces/")[interface guide] maps each component to its Rust and Python
+interfaces. Contributors can follow the
 #developer-link("gammaloop-architecture", "architecture-current.typ", "ownership architecture")
 and #developer-link("cff-surface-cache-ownership", "cff-surface-cache-ownership.typ", "CFF arena invariants").
 ]

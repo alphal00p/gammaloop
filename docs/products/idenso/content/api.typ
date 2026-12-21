@@ -239,6 +239,10 @@ when supplying a value equal to its default.
   [`gamma0`], [Default `False`: enables additional gamma-zero preparation and factoring. It is not an off switch for every supported gamma-zero identity.],
   [`gamma_conjugate`], [Default `False`: prepares explicitly conjugated Dirac matrices for reduction; does not conjugate the whole expression.],
   [`gamma_expand_three_gamma_epsilon`], [Default `False`: allows the four-dimensional three-gamma expansion in the gamma5/epsilon basis, without enabling epsilon identities.],
+  [`gamma_scheme`], [`"four_dimensional"` is the default. `"anticommuting_gamma5_pairs"` extends even trace-pair cancellation. `"ndr"` also anticommutes gamma five on open dimensional words. `"larin"` uses bare epsilon-based insertions. `"kks"` uses an explicit reading point for a dimensionally ambiguous axial loop. `"bmhv"` selects the Breitenlohner--Maison--'t Hooft--Veltman scheme with `bmhv_dimension`, `bmhv_hat_dimension`, and optional `bmhv_four_dimensional`. Its barred and hatted slots are `Representation.mink(d).slice(0, 4)` and `Representation.mink(d).slice(4, dh)`, related to the full `Representation.mink(d)` by `TensorExpression.proj`; a native `mink(4)` or `mink(dh)` is not part of the scheme.],
+  [`bmhv_dimension`, `bmhv_hat_dimension`], [Single symbols `d` and `dh` required with `gamma_scheme="bmhv"` and rejected otherwise.],
+  [`bmhv_four_dimensional`], [Optional sequence of rank-one vector symbols whose hatted components vanish under `gamma_scheme="bmhv"`.],
+  [`epsilon_convention`], [Default `"imaginary_minus"` (FORM: $epsilon^(0123) = -i$, Minkowski $epsilon epsilon = +det g$). Also accepts `"imaginary_plus"` ($+i$, $+det g$), `"real_plus"` ($+1$, $-det g$, Peskin--Schroeder / FeynCalc), and `"real_minus"` ($-1$, $-det g$, Bjorken--Drell / UFO). Euclidean and colour epsilons keep $+det g$. Requires `gamma=True` or `epsilon=True`.],
 )
 
 `gamma0` and `gamma_conjugate` preparation can run with chain output. Ordering and
@@ -246,8 +250,21 @@ the three-gamma epsilon expansion act on reduced output. The ordinary Clifford
 algebra and traces support a symbolic Lorentz dimension. Gamma-five, axial,
 Chisholm and three-gamma epsilon rules require their supported four-dimensional
 conventions; the operation does not invent a dimensional-regularization scheme
-for gamma-five. Spinor trace normalization belongs to the spinor representation,
+for gamma-five unless `gamma_scheme` selects one. Spinor trace normalization belongs to the spinor representation,
 independently of the Lorentz dimension. `dirac_gamma(D)` uses spinor dimension four.
+
+`TensorExpression.larin_axial_current(D)` returns a tensor with two spinor axes and
+one Lorentz axis. `TensorExpression.larin_pseudoscalar(D)` has two spinor axes.
+For KKS, close the fermion line as a non-cyclic ordered trace with
+`sp.trace(spin, *factors, cyclic=False, reading_point=i)` or
+`line.trace(cyclic=False, reading_point=i)` (passing `reading_point=i` implies
+`cyclic=False`), then call `.simplify_algebra(gamma_scheme="kks")`.
+Index zero selects the first factor supplied, index one the second, and so on.
+Choose the reading point while the fermion line still has an orientation and a
+known vertex order; a default cyclic `sp.trace` identifies cyclic rotations.
+Because ordered traces (`spenso::ordered`) stay symbolic, a prescription that
+averages two equally weighted readings can combine them directly as
+`((line.trace(reading_point=i) + line.trace(reading_point=j)) / 2).simplify_algebra(gamma_scheme="kks")`.
 
 Trace collection and evaluation are separate requests:
 

@@ -2,11 +2,14 @@
 
 use super::*;
 use crate::tests::{directed_fermion_line, one_loop, scalar_model};
+use feynkit_kinematics::symbols as kinematics_symbols;
 use linnet::half_edge::subgraph::BaseSubgraph;
+use spenso::structure::representation::{Minkowski, RepName};
 use std::io::Read;
 use std::io::Write;
 use std::process::Command;
 use std::process::Stdio;
+use symbolica::function;
 use symbolica::parser::ParseSettings;
 
 fn scalar(value: i64) -> SymbolicTensor<PartialStructure> {
@@ -229,7 +232,8 @@ fn unknown_model_references_fail_before_an_id_is_requested() {
 fn a_failed_structural_id_is_returned_without_poisoning_the_cache() {
     let mut diagram = one_loop();
     let interaction = diagram.graph[NodeIndex(0)].interaction;
-    diagram.graph[NodeIndex(0)].interaction = Some(VertexRuleId::from_index(usize::MAX));
+    Arc::make_mut(&mut diagram.graph)[NodeIndex(0)].interaction =
+        Some(VertexRuleId::from_index(usize::MAX));
     for _ in 0..2 {
         assert!(matches!(
             diagram.id(),
@@ -237,7 +241,7 @@ fn a_failed_structural_id_is_returned_without_poisoning_the_cache() {
         ));
         assert!(diagram.id.get().is_none());
     }
-    diagram.graph[NodeIndex(0)].interaction = interaction;
+    Arc::make_mut(&mut diagram.graph)[NodeIndex(0)].interaction = interaction;
     assert_eq!(diagram.id().unwrap(), one_loop().id().unwrap());
 }
 
@@ -289,11 +293,16 @@ fn optional_names_and_derived_values_round_trip_at_serialization_boundaries() {
             ),
             Err(DiagramError::NumeratorFragmentMismatch)
         ));
+        let mut bad_numerator = diagram.to_dot_graph().unwrap();
+        let numerator = bad_numerator
+            .global_data
+            .statements
+            .get_mut(DotKeys::NUMERATOR)
+            .unwrap();
+        assert_eq!(numerator, "6");
+        *numerator = "7".into();
         assert!(matches!(
-            FeynmanDiagram::from_dot(
-                diagram.model_arc(),
-                &dot.replacen("numerator=\"6\"", "numerator=\"7\"", 1)
-            ),
+            DotDiagram::from_dot_graph(diagram.model_arc(), bad_numerator),
             Err(DiagramError::NumeratorFragmentMismatch)
         ));
         let mut bad_id = diagram.serde_view().unwrap();
@@ -488,6 +497,8 @@ fn shared_fragment_replacement_preserves_sibling_and_revalidates_product() {
     original.validate().unwrap();
     assert_eq!(original.numerator().unwrap().expression(), &Atom::num(6));
     let sibling = original.clone();
+    // Cloning shares the graph until either diagram edits it.
+    assert!(Arc::ptr_eq(&sibling.graph, &original.graph));
     assert!(Arc::ptr_eq(
         &sibling.vertex(vertex).unwrap().numerator,
         &vertex_fragment
@@ -500,6 +511,9 @@ fn shared_fragment_replacement_preserves_sibling_and_revalidates_product() {
         .with_numerator_fragments([(vertex, Arc::new(scalar(5)))], [])
         .unwrap();
     assert!(matches!(&edited.numerator, DiagramNumerator::Derived(value) if value.get().is_none()));
+    assert!(!Arc::ptr_eq(&edited.graph, &sibling.graph));
+    // Editing a validated diagram rechecks only its fragments.
+    assert!(edited.validation.get().is_some());
     assert_eq!(edited.numerator().unwrap().expression(), &Atom::num(15));
     assert_eq!(sibling.numerator().unwrap().expression(), &Atom::num(6));
     assert!(Arc::ptr_eq(
@@ -517,11 +531,71 @@ fn shared_fragment_replacement_preserves_sibling_and_revalidates_product() {
         .find(|(_, _, data)| data.external.is_some())
         .unwrap()
         .0;
-    assert!(
-        sibling
-            .clone()
+    let external_numerator = |diagram: FeynmanDiagram| {
+        diagram
             .with_numerator_fragments([], [(dangling, Arc::new(scalar(7)))])
-            .is_err()
-    );
+            .unwrap_err()
+    };
+    // The validated fast path and full validation report the same error.
+    let mut unvalidated = sibling.clone();
+    unvalidated.validation.take();
+    for diagram in [sibling.clone(), unvalidated] {
+        assert!(matches!(
+            external_numerator(diagram),
+            DiagramError::ExternalEdgeNumerator { edge } if edge == dangling.0
+        ));
+    }
     sibling.validate().unwrap();
+}
+
+#[test]
+fn map_data_invalidates_warm_derived_numerator_on_hidden_history_replacement() {
+    let port = Minkowski {}
+        .new_rep(4)
+        .to_symbolic([function!(crate::symbols::edge_index(), 0, 1)]);
+    let carrier = NumeratorInterface::admit(
+        function!(kinematics_symbols::momentum(), 0, &port)
+            * function!(kinematics_symbols::momentum(), 0, &port),
+        None,
+    )
+    .unwrap();
+    let hidden_one = Arc::new(carrier.with_checked_expression(Atom::one()).unwrap());
+    let cold = one_loop();
+    let warm = cold.clone();
+    assert_eq!(warm.numerator().unwrap().expression(), &Atom::one());
+    let target_vertex = cold.vertices().next().unwrap().0;
+    let replace = |diagram: &FeynmanDiagram| {
+        diagram
+            .map_data(
+                |id, vertex| {
+                    let mut next = vertex.clone();
+                    if id == target_vertex {
+                        next.numerator = Arc::clone(&hidden_one);
+                    }
+                    next
+                },
+                |_, _, edge| edge.clone(),
+            )
+            .unwrap()
+    };
+    let cold_mapped = replace(&cold);
+    let warm_mapped = replace(&warm);
+    assert!(matches!(
+        &warm_mapped.numerator,
+        DiagramNumerator::Derived(value) if value.get().is_none()
+    ));
+    assert!(
+        warm_mapped
+            .numerator()
+            .unwrap()
+            .same_collision_history(cold_mapped.numerator().unwrap())
+            .unwrap()
+    );
+    assert!(
+        !warm_mapped
+            .numerator()
+            .unwrap()
+            .same_collision_history(warm.numerator().unwrap())
+            .unwrap()
+    );
 }

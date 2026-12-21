@@ -4,6 +4,7 @@ use spenso::network::parsing::{ParseSettings, StructureFromAtom};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing::{Collectable, TensorCollectExt, TensorCollectFilter};
 use spenso::structure::{Canonicalized, IndexlessNamedStructure, TensorStructure};
+use symbolica::printer::RenderExt;
 use symbolica_utils::AtomPrintExt;
 
 static _CF: LazyLock<Canonicalized<IndexlessNamedStructure<Symbol, ()>>> = LazyLock::new(|| {
@@ -327,14 +328,20 @@ fn color_invariant_print_special_cases_are_compact() {
     let cof_n = ColorFundamental {}.to_symbolic([Atom::var(CS.nc)]);
 
     let mut compact = SpensoPrintSettings::compact().nice_symbolica();
-    compact.color_builtin_symbols = false;
+    compact.style.color_builtin_symbols = false;
     assert_eq!(
-        color_cas!(2, cof_n.clone()).printer(compact).to_string(),
+        color_cas!(2, cof_n.clone())
+            .render()
+            .with(&compact)
+            .to_string(),
         "CF"
     );
 
     let typst = SpensoPrintSettings::typst_options();
-    assert_eq!(color_cas!(2, cof_n).printer(typst).to_string(), "C_F");
+    assert_eq!(
+        color_cas!(2, cof_n).render().with(&typst).to_string(),
+        "C_F"
+    );
 }
 
 #[test]
@@ -348,15 +355,12 @@ fn color_invariant_printing_preserves_degree_representations_and_dimensions() {
             with_dim: dimensions,
             ..SpensoPrintSettings::typst()
         };
-        PrintOptions {
-            custom_print_mode: settings.into(),
-            ..PrintOptions::typst()
-        }
+        RenderOptions::typst().custom_print_mode(settings.print_mode())
     };
     for (atom, compact, explicit, dimensions) in [
-        (color_cas!(2, f.clone()), "C_F", "C_2(F)", "C_2(F_(3))"),
-        (color_cas!(2, a.clone()), "C_A", "C_2(A)", "C_2(A_(8))"),
-        (color_idx!(2, f.clone()), "T_R", "I_2(F)", "I_2(F_(3))"),
+        (color_cas!(2, f.clone()), "C_F", "C_(2)(F)", "C_(2)(F_(3))"),
+        (color_cas!(2, a.clone()), "C_A", "C_(2)(A)", "C_(2)(A_(8))"),
+        (color_idx!(2, f.clone()), "T_R", "I_(2)(F)", "I_(2)(F_(3))"),
         (
             color_cas!(12, f.clone()),
             "C_(12)(F)",
@@ -365,9 +369,9 @@ fn color_invariant_printing_preserves_degree_representations_and_dimensions() {
         ),
         (
             color_gram!(4, f, a),
-            "G_4(F,A)",
-            "G_4(F,A)",
-            "G_4(F_(3),A_(8))",
+            "G_(4)(F,A)",
+            "G_(4)(F,A)",
+            "G_(4)(F_(3),A_(8))",
         ),
     ] {
         let original = atom.to_bare_ordered_string();
@@ -376,14 +380,15 @@ fn color_invariant_printing_preserves_degree_representations_and_dimensions() {
             (options(true, false), explicit),
             (options(false, true), dimensions),
         ] {
-            assert_eq!(atom.printer(opts).to_string(), expected);
+            assert_eq!(atom.render().with(&opts).to_string(), expected);
             assert_eq!(atom.to_bare_ordered_string(), original);
         }
     }
     for explicit in [false, true] {
         assert_eq!(
             Atom::var(CS.nc)
-                .printer(options(explicit, false))
+                .render()
+                .with(&options(explicit, false))
                 .to_string(),
             "N_c"
         );
@@ -1537,7 +1542,9 @@ fn kaapo_gl34_color_input_simplifies_to_zero() {
     assert!(
         color_zero_candidate.is_zero(),
         "Expected color to be zero, got {}",
-        color_zero_candidate.printer(SpensoPrintSettings::compact().nice_symbolica())
+        color_zero_candidate
+            .render()
+            .with(&SpensoPrintSettings::compact().nice_symbolica())
     );
 }
 
@@ -2076,6 +2083,7 @@ mod adjoint_box;
 mod feyncalc_reference;
 mod form_reference;
 mod label_order;
+mod printing;
 
 fn colored_matrix_element() -> (Atom, Atom) {
     (
@@ -2148,13 +2156,14 @@ fn compact_printing() {
     let (atom, _) = colored_matrix_element();
     println!(
         "{}",
-        atom.printer(SpensoPrintSettings::compact().nice_symbolica())
+        atom.render()
+            .with(&SpensoPrintSettings::compact().nice_symbolica())
     );
 
     println!(
         "{}",
-        atom.printer(
-            SpensoPrintSettings {
+        atom.render().with(
+            &SpensoPrintSettings {
                 parens: true,
                 with_dim: false,
                 commas: false,
@@ -2169,7 +2178,8 @@ fn compact_printing() {
 
     println!(
         "{}",
-        atom.printer(SpensoPrintSettings::typst().nice_symbolica())
+        atom.render()
+            .with(&SpensoPrintSettings::typst().nice_symbolica())
     )
 }
 

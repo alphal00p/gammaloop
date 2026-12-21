@@ -2,6 +2,7 @@
 //! The causal propagators are kept separate from numerator pinch identities.
 
 use super::*;
+use crate::momentum::SignOrZero;
 use crate::utils::{FUN_LIB, TENSORLIB};
 use crate::{
     graph::Graph,
@@ -55,7 +56,7 @@ fn native_d09_complete_child_has_pointwise_matched_shell_endpoints() -> Result<(
         topo_order: 0,
     };
     ensure!(graph.paired_edges(child.subgraph()) == [EdgeIndex(2), EdgeIndex(3)]);
-    ensure!(child.lmb().loop_edges.iter().copied().eq([EdgeIndex(2)]));
+    ensure!(child.lmb().loop_edges.iter().copied().eq([EdgeIndex(3)]));
     let crown = graph.dummy_less_full_crown(child.subgraph());
     ensure!(
         crown
@@ -365,7 +366,7 @@ impl QcdMassReference {
                         == BTreeSet::from([EdgeIndex(2), EdgeIndex(3)])
                 );
                 ensure!(
-                    child.lmb().loop_edges.iter().copied().collect::<Vec<_>>() == [EdgeIndex(2)]
+                    child.lmb().loop_edges.iter().copied().collect::<Vec<_>>() == [EdgeIndex(3)]
                 );
                 let rainbow = reference.project(&diagram)?;
                 rainbow.certify_rainbow(NativeQuarkTrace::Mass)?;
@@ -553,23 +554,61 @@ impl QcdMassReference {
                     .ok_or_else(|| eyre!("native parameter reference lost source gluon three"))?;
                 ensure!(quark.mass_squared == mass.pow(2));
                 ensure!(gluon.mass_squared == lambda.pow(2));
+                let child_loop_edge = EdgeIndex(3);
+                let child_loop_vector = function!(GS.emr_mom, child_loop_edge.0);
+                let sign_to_i32 = |sign: SignOrZero| match sign {
+                    SignOrZero::Plus => 1_i32,
+                    SignOrZero::Minus => -1_i32,
+                    SignOrZero::Zero => 0_i32,
+                };
+                let quark_loop_sign = sign_to_i32(
+                    child.lmb().edge_signatures[EdgeIndex(2)]
+                        .internal
+                        .iter()
+                        .copied()
+                        .next()
+                        .ok_or_else(|| eyre!("missing child loop signature on quark edge"))?,
+                );
+                ensure!(quark_loop_sign == 1 || quark_loop_sign == -1);
+                let (quark_ext_sign, owner_ext_sign) = child
+                    .lmb()
+                    .ext_edges
+                    .iter_enumerated()
+                    .find_map(|(ext_idx, &edge)| {
+                        (edge == lmb_ext).then_some((
+                            sign_to_i32(
+                                child.lmb().edge_signatures[EdgeIndex(2)].external[ext_idx],
+                            ),
+                            sign_to_i32(child.lmb().edge_signatures[owner].external[ext_idx]),
+                        ))
+                    })
+                    .ok_or_else(|| eyre!("missing external signature for child lmb_ext"))?;
+                ensure!(quark_ext_sign == 1 || quark_ext_sign == -1);
+                ensure!(owner_ext_sign == 1 || owner_ext_sign == -1);
+                let quark_owner_sign = quark_ext_sign * owner_ext_sign;
                 let quark_polynomial = quark.polynomial_in_lmb(child.lmb())?;
                 let gluon_polynomial = gluon.polynomial_in_lmb(child.lmb())?;
                 let mut reference_pole = (*quark).clone();
-                reference_pole.full_expr = quadratic(&loop_vector, &mass.pow(2));
+                reference_pole.full_expr = quadratic(
+                    &(Atom::num(quark_loop_sign) * &child_loop_vector
+                        + Atom::num(quark_ext_sign) * &parent_vector),
+                    &mass.pow(2),
+                );
                 let quark_reference = reference_pole.polynomial_in_lmb(child.lmb())?;
                 let quark_identity = (&quark_polynomial - &quark_reference).expand().is_zero();
                 ensure!(quark_identity);
-                reference_pole.full_expr =
-                    quadratic(&(&loop_vector - &parent_vector), &lambda.pow(2));
+                reference_pole.full_expr = quadratic(&child_loop_vector, &lambda.pow(2));
                 let gluon_reference = reference_pole.polynomial_in_lmb(child.lmb())?;
                 let gluon_identity = (&gluon_polynomial - &gluon_reference).expand().is_zero();
                 ensure!(gluon_identity);
                 let parent_squared = quadratic(&parent_vector, &Atom::Zero);
                 let delta = &x * mass.pow(2) + &one_minus_x * lambda.pow(2)
                     - &x * &one_minus_x * &parent_squared;
-                reference_pole.full_expr =
-                    quadratic(&(&loop_vector - &one_minus_x * &parent_vector), &delta);
+                reference_pole.full_expr = quadratic(
+                    &(&child_loop_vector
+                        + Atom::num(quark_loop_sign * quark_ext_sign) * &x * &parent_vector),
+                    &delta,
+                );
                 // Only these bounded quadratic propagator polynomials expand.
                 let completed_square = reference_pole.polynomial_in_lmb(child.lmb())?;
                 let parameter_identity =
@@ -761,9 +800,13 @@ impl QcdMassReference {
                         );
                         for den in &term.denominators {
                             let (momentum, mass_squared) = if den.source_edge == EdgeIndex(2) {
-                                (loop_vector.clone(), mass.pow(2))
+                                (
+                                    Atom::num(quark_loop_sign) * &child_loop_vector
+                                        + Atom::num(quark_owner_sign) * &point,
+                                    mass.pow(2),
+                                )
                             } else {
-                                (&loop_vector - &point, Atom::Zero)
+                                (child_loop_vector.clone(), Atom::Zero)
                             };
                             ensure!(den.mass_squared == mass_squared);
                             let difference = GS.resolve_os_momenta(
@@ -781,29 +824,39 @@ impl QcdMassReference {
                         // affine/moment check, as in the independent one-loop
                         // oracle. A compact gamma(lambda*q) is not a scalar
                         // coefficient until its linear argument is exposed.
-                        let numerator = expose_vectors(&term.numerator)?;
-                        let at_zero = evaluate_vector(&numerator, EdgeIndex(2), &Atom::Zero)?;
+                        let numerator = evaluate_vector(
+                            &expose_vectors(&term.numerator)?,
+                            child_loop_edge,
+                            &child_loop_vector,
+                        )?;
+                        let at_gluon_zero =
+                            evaluate_vector(&numerator, child_loop_edge, &Atom::Zero)?;
                         let lambda = Atom::var(symbol!("native_os_prefix::linear_loop_scale"));
                         Self::certify_finite_tagged_rows_zero(
                             "actual O numerator is affine in its child loop",
                             super::super::simplify(
                                 &evaluate_vector(
                                     &numerator,
-                                    EdgeIndex(2),
-                                    &(&lambda * &loop_vector),
+                                    child_loop_edge,
+                                    &(&lambda * &child_loop_vector),
                                 )?
-                                .try_sub(&at_zero)?
+                                .try_sub(&at_gluon_zero)?
                                 .try_sub(
                                     &numerator.with_checked_expression(
-                                        &lambda * (numerator.expression() - at_zero.expression()),
+                                        &lambda
+                                            * (numerator.expression() - at_gluon_zero.expression()),
                                     )?,
                                 )?,
                             )?,
                         )?;
-                        let at_endpoint = evaluate_vector(&numerator, EdgeIndex(2), &point)?;
-                        moment = moment.try_add(&at_zero.with_checked_expression(
-                            at_zero.expression() * &j0
-                                + (at_endpoint.expression() - at_zero.expression()) * &j1,
+                        let at_quark_zero = evaluate_vector(
+                            &numerator,
+                            child_loop_edge,
+                            &(Atom::num(-quark_loop_sign * quark_owner_sign) * &point),
+                        )?;
+                        moment = moment.try_add(&at_quark_zero.with_checked_expression(
+                            at_quark_zero.expression() * &j0
+                                + (at_gluon_zero.expression() - at_quark_zero.expression()) * &j1,
                         )?)?;
                     }
                 }
@@ -1009,11 +1062,16 @@ impl QcdMassReference {
                 let basis = diagram.loop_momentum_basis();
                 let k_native = &rainbow.family.loop_momenta()[1];
                 let p_native = &rainbow.family.external_momenta()[0];
-                ensure!(basis.route_expression(&function!(GS.emr_mom, 4)) == *k_native);
-                ensure!(basis.route_expression(&function!(GS.emr_mom, 5)) == *k_native);
+                let q_outer = basis.route_expression(&function!(GS.emr_mom, 4));
+                ensure!(basis.route_expression(&function!(GS.emr_mom, 5)) == q_outer);
                 ensure!(basis.route_expression(&function!(GS.emr_mom, 0)) == *p_native);
                 let gluon = basis.route_expression(&function!(GS.emr_mom, 6));
-                ensure!(gluon == k_native - p_native || gluon == p_native - k_native);
+                ensure!(gluon == *k_native);
+                ensure!(
+                    (&gluon - (&q_outer - p_native)).expand().is_zero()
+                        || (&gluon + (&q_outer - p_native)).expand().is_zero(),
+                    "unexpected D09 outer routing: q_outer={q_outer}, gluon={gluon}, p_native={p_native}"
+                );
                 let (projector, reference_p) = reference.mass_projector(&diagram, &d)?;
                 let projector = projector.map_representation_dimensions(|_, dimension| {
                     dimension.replace(CS.nc).with(3)
@@ -1066,10 +1124,9 @@ impl QcdMassReference {
                     let rows = partial.coefficient_list(
                         spenso::shadowing::TensorCollectFilter::<0>::TaggedTensors,
                     )?;
-                    let recomposed =
-                        input.with_checked_expression(Atom::add_many(rows.iter().map(
-                            |(word, coefficient)| word.expression() * coefficient.expression(),
-                        )))?;
+                    let recomposed = input.with_checked_expression(Atom::sum(rows.iter().map(
+                        |(word, coefficient)| word.expression() * coefficient.expression(),
+                    )))?;
                     Self::certify_finite_tagged_rows_zero(
                         "D09 open coefficient decomposition retains the exact native carrier",
                         input.try_sub(&recomposed)?,
@@ -1129,7 +1186,7 @@ impl QcdMassReference {
                             d.clone(), kk.clone(), pk.clone(),
                             Atom::var(GS.dim_epsilon), Atom::var(symbolica::atom::Symbol::PI),
                         ]).ok_or_else(|| eyre!("D09 finite open coefficient exceeds the unchanged Laurent scope"))?;
-                        let scalar = Atom::add_many(
+                        let scalar = Atom::sum(
                             rows.into_iter()
                                 .map(|(monomial, coefficient)| monomial * coefficient),
                         );
@@ -1653,7 +1710,7 @@ impl QcdMassReference {
                     );
                 }
                 ensure!(
-                    (Atom::add_many(expected_open_difference.iter()) - &proper_difference)
+                    (Atom::sum(expected_open_difference.iter()) - &proper_difference)
                         .together()
                         .is_zero()
                 );

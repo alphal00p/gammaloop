@@ -25,11 +25,12 @@ feynkit-cff = { version = "0.1.0", path = "../feynkit-cff", default-features = f
 feynkit-generator = { version = "0.1.0", path = "../feynkit-generator", default-features = false }
 feynkit-graph = { version = "0.1.0", path = "../feynkit-graph", default-features = false, features = ["svg"] }
 feynkit-kinematics = { version = "0.1.0", path = "../feynkit-kinematics", default-features = false }
-feynkit-model = { version = "0.1.0", path = "../feynkit-model" }
+feynkit-model = { version = "0.1.0", path = "../feynkit-model", default-features = false }
+feynkit-observables = { version = "0.1.0", path = "../feynkit-observables", default-features = false }
 feynkit-tensor = { version = "0.1.0", path = "../feynkit-tensor", default-features = false }
 idenso = { workspace = true, default-features = false }
 spenso = { workspace = true, default-features = false, features = ["symbolica"] }
-feynkit-ufo = { version = "0.1.0", path = "../feynkit-ufo", optional = true }
+feynkit-ufo = { version = "0.1.0", path = "../feynkit-ufo", default-features = false, optional = true }
 linnest = { workspace = true, features = ["svg"] }
 serde_json = { workspace = true }
 linnet.workspace = true
@@ -40,7 +41,7 @@ spynso3 = { path = "../spynso3", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Native notebooks use the same independent OneLOop reference as the Community host.
-oneloop-python = { optional = true, git = "https://github.com/alphal00p/oneloopmaster", rev = "73102242c9c35e92be30f4e1f877e141b8f73c6c", default-features = false, features = ["community"] }
+oneloop-python = { optional = true, git = "https://github.com/alphal00p/oneloopmaster", rev = "9f9f04d27d165aa642594b067bb5ac9f0b862e5f", default-features = false, features = ["community", "native"] }
 
 [dev-dependencies]
 tempfile = "3.8"
@@ -56,9 +57,11 @@ oneloop = ["dep:oneloop-python", "native"]
 # Generic Linnet graph exports are opt-in; callbacks use core Symbolica graphs.
 linnet-python = []
 native = [
-  "linnet-render-py/default", "linnet-py/default", "feynkit-amplitude/default", "spynso3/default", "feynkit-cff/default", "feynkit-generator/default", "feynkit-graph/default", "feynkit-tensor/default", "feynkit-kinematics/default", "idenso/default"]
+  "feynkit-observables/native",
+  "linnet-render-py/default", "linnet-py/default", "feynkit-amplitude/default", "spynso3/default", "feynkit-cff/default", "feynkit-generator/default", "feynkit-graph/default", "feynkit-model/native", "feynkit-ufo?/native", "feynkit-tensor/default", "feynkit-kinematics/default", "idenso/default"]
 wasm = [
-  "linnet-render-py/wasm", "linnet-py/wasm",  "feynkit-amplitude/wasm", "spynso3/wasm", "feynkit-cff/wasm", "feynkit-generator/wasm", "feynkit-graph/wasm", "feynkit-tensor/wasm", "feynkit-kinematics/wasm", "idenso/wasm"]
+  "feynkit-observables/wasm",
+  "linnet-render-py/wasm", "linnet-py/wasm",  "feynkit-amplitude/wasm", "spynso3/wasm", "feynkit-cff/wasm", "feynkit-generator/wasm", "feynkit-graph/wasm", "feynkit-model/wasm", "feynkit-ufo?/wasm", "feynkit-tensor/wasm", "feynkit-kinematics/wasm", "idenso/wasm"]
 # The shipped Community host includes generic Linnet graph exports; its canonical
 # stub must expose the same methods as that runtime.
 python-stubs = ["linnet-python", "linnet-render-py/python-stubs", "linnet-py/python-stubs", "spynso3/python-stubs", "dep:pyo3-stub-gen", "symbolica/python_stubgen"]

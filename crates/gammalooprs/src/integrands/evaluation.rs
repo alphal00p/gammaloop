@@ -4,35 +4,34 @@ use std::time::Duration;
 
 use bincode::{Decode, Encode};
 use colored::Colorize;
-use serde::{Deserialize, Serialize};
+use feynkit_observables::ContinuousHistogramConfig;
+use serde::de::Error as DeserializeError;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use spenso::algebra::complex::Complex;
-use tabled::{
-    Table, Tabled,
-    builder::Builder,
-    settings::{
-        Alignment, Modify, Panel, Style,
-        object::{Columns, Object, Rows},
-        style::{HorizontalLine, On, VerticalLine},
-        themes::BorderCorrection,
-    },
-};
+use tabled::builder::Builder;
+use tabled::settings::object::{Columns, Object, Rows};
+use tabled::settings::style::{HorizontalLine, On, VerticalLine};
+use tabled::settings::themes::BorderCorrection;
+use tabled::settings::{Alignment, Modify, Panel, Style};
+use tabled::{Table, Tabled};
 use three_dimensional_reps::RepresentationMode;
 
+use crate::integrands::process::sampling::context::SamplingProposalPolicies;
+use crate::integrands::process::sampling::reference::ReferenceMoments;
+use crate::observables::events::{
+    format_complex_generic, format_optional_real_generic, format_real_generic,
+};
 use crate::observables::{
     AdditionalWeightKey, EventGroupList, GenericEventGroupList, HistogramAccumulatorState,
-    HistogramMedianPosition, HistogramSnapshot, ObservablePhase, ObservableSnapshotBundle,
+    HistogramMedianPosition, HistogramSnapshot, ObservableAccumulationError,
+    ObservableAccumulatorBundle, ObservableError, ObservablePhase, ObservableSnapshotBundle,
     ObservableValueTransform,
-    events::{format_complex_generic, format_optional_real_generic, format_real_generic},
 };
-use crate::{
-    integrands::process::{
-        sampling::context::SamplingProposalPolicies, sampling::reference::ReferenceMoments,
-    },
-    settings::runtime::{IntegrationStatisticsSnapshot, Precision},
-    utils::{
-        ArbPrec, F, FloatLike, duration_from_secs_f64_saturating, f128, format_evaluation_time,
-        newton_solver::RadialRootDiagnostics, normalize_tabled_separator_rows,
-    },
+use crate::settings::runtime::{IntegrationStatisticsSnapshot, Precision};
+use crate::utils::newton_solver::RadialRootDiagnostics;
+use crate::utils::{
+    ArbPrec, F, FloatLike, duration_from_secs_f64_saturating, f128, format_evaluation_time,
+    normalize_tabled_separator_rows,
 };
 
 #[derive(Clone, Debug)]
@@ -640,6 +639,7 @@ pub struct NumericalStabilityHistograms {
 impl NumericalStabilityHistograms {
     pub fn as_observable_snapshot_bundle(&self) -> ObservableSnapshotBundle {
         ObservableSnapshotBundle {
+            definition: None,
             histograms: self.histograms.clone(),
         }
     }
@@ -666,15 +666,27 @@ pub enum NumericalStabilityMedian {
 
 impl NumericalStabilityMedian {
     fn from_histogram(histogram: &HistogramSnapshot) -> Option<Self> {
-        match histogram.approximate_weighted_median_position()? {
+        Self::from_position(
+            histogram.approximate_weighted_median_position()?,
+            histogram.x_min,
+            histogram.x_max,
+        )
+    }
+
+    fn from_position(
+        position: HistogramMedianPosition,
+        min: Option<f64>,
+        max: Option<f64>,
+    ) -> Option<Self> {
+        match position {
             HistogramMedianPosition::Underflow => Some(Self::Underflow {
-                log10_lower_bound: -histogram.x_min?,
+                log10_lower_bound: -min?,
             }),
             HistogramMedianPosition::InRange(log_accuracy) => Some(Self::InRange {
                 log10_relative_accuracy: -log_accuracy,
             }),
             HistogramMedianPosition::Overflow => Some(Self::Overflow {
-                log10_upper_bound: -histogram.x_max?,
+                log10_upper_bound: -max?,
             }),
         }
     }
@@ -710,7 +722,12 @@ fn format_stability_scientific(log10_value: f64) -> String {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct NumericalStabilityHistogramAccumulator {
-    histograms: BTreeMap<String, HistogramAccumulatorState>,
+    #[serde(
+        rename = "histograms",
+        serialize_with = "NumericalStabilityHistogramAccumulator::serialize_histograms",
+        deserialize_with = "NumericalStabilityHistogramAccumulator::deserialize_histograms"
+    )]
+    bundle: ObservableAccumulatorBundle,
 }
 
 impl Default for NumericalStabilityHistogramAccumulator {
@@ -720,6 +737,42 @@ impl Default for NumericalStabilityHistogramAccumulator {
 }
 
 impl NumericalStabilityHistogramAccumulator {
+    fn serialize_histograms<Output: Serializer>(
+        bundle: &ObservableAccumulatorBundle,
+        serializer: Output,
+    ) -> Result<Output::Ok, Output::Error> {
+        bundle.histograms.serialize(serializer)
+    }
+
+    fn deserialize_histograms<'de, Input: Deserializer<'de>>(
+        deserializer: Input,
+    ) -> Result<ObservableAccumulatorBundle, Input::Error> {
+        let bundle = ObservableAccumulatorBundle {
+            definition: None,
+            histograms: BTreeMap::deserialize(deserializer)?,
+        };
+        let mut expected = Self::new_empty();
+        if bundle.histograms.len() != expected.bundle.histograms.len()
+            || expected.bundle.histograms.iter().any(|(name, histogram)| {
+                bundle
+                    .histograms
+                    .get(name)
+                    .is_none_or(|decoded| !histogram.has_compatible_layout(decoded))
+            })
+        {
+            return Err(Input::Error::custom(
+                "invalid numerical stability histogram layout",
+            ));
+        }
+        drop(
+            expected
+                .bundle
+                .prepare_merge_accumulator(&bundle)
+                .map_err(Input::Error::custom)?,
+        );
+        Ok(bundle)
+    }
+
     fn new_empty() -> Self {
         let histograms = NumericalStabilityLevel::all()
             .into_iter()
@@ -727,29 +780,41 @@ impl NumericalStabilityHistogramAccumulator {
                 let (x_min, x_max, n_bins) = level.histogram_range();
                 (
                     level.key().to_string(),
-                    HistogramAccumulatorState::continuous(
-                        format!("Numerical stability {}", level.key()),
-                        "-log10(relative accuracy)".to_string(),
-                        ObservablePhase::Real,
-                        ObservableValueTransform::Identity,
+                    HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
+                        title: format!("Numerical stability {}", level.key()),
+                        type_description: "-log10(relative accuracy)".to_string(),
+                        phase: ObservablePhase::Real,
+                        value_transform: ObservableValueTransform::Identity,
                         x_min,
                         x_max,
-                        false,
-                        false,
+                        include_upper_edge: false,
+                        log_x_axis: false,
+                        log_y_axis: false,
                         n_bins,
-                    ),
+                    }).expect("fixed stability histogram ranges have finite ordered bounds and nonzero bins"),
                 )
             })
             .collect();
-        Self { histograms }
+        Self {
+            bundle: ObservableAccumulatorBundle {
+                definition: None,
+                histograms,
+            },
+        }
     }
 
-    fn fill_from_stability_results(&mut self, stability_results: &[StabilityResult]) {
+    fn fill_from_stability_results(
+        &mut self,
+        stability_results: &[StabilityResult],
+    ) -> Result<(), ObservableAccumulationError> {
         for result in stability_results {
             let level = NumericalStabilityLevel::from_precision(result.precision);
-            let Some(histogram) = self.histograms.get_mut(level.key()) else {
-                continue;
-            };
+            let histogram = self.bundle.histograms.get_mut(level.key()).ok_or_else(|| {
+                ObservableError::IncompatibleState(format!(
+                    "missing numerical stability histogram {}",
+                    level.key()
+                ))
+            })?;
             let value = match (
                 result.estimated_decimal_digits,
                 result.estimated_relative_accuracy,
@@ -761,34 +826,45 @@ impl NumericalStabilityHistogramAccumulator {
                 }
                 _ => continue,
             };
-            histogram
-                .fill_continuous_sample(&[(value, 1.0)])
-                .expect("numerical stability histograms are fixed continuous histograms");
+            histogram.fill_continuous_sample(&[(value, 1.0)])?;
         }
+        Ok(())
     }
 
-    fn merge_in_place(&mut self, other: &Self) {
-        for (name, histogram) in &mut self.histograms {
-            let mut other_histogram = other
-                .histograms
-                .get(name)
-                .unwrap_or_else(|| panic!("missing numerical stability histogram '{name}'"))
-                .clone();
-            histogram
-                .merge_in_place(&mut other_histogram)
-                .expect("fixed numerical stability histograms must be compatible");
-        }
+    fn merge_in_place(&mut self, other: &Self) -> Result<(), ObservableError> {
+        self.bundle
+            .prepare_merge_accumulator(&other.bundle)?
+            .commit();
+        Ok(())
     }
 
-    fn merged(&self, other: &Self) -> Self {
-        let mut merged = self.clone();
-        merged.merge_in_place(other);
-        merged
+    pub(crate) fn processed_sample_count(&self, level: NumericalStabilityLevel) -> usize {
+        self.bundle
+            .histograms
+            .get(level.key())
+            .map_or(0, HistogramAccumulatorState::total_sample_count)
+    }
+
+    pub(crate) fn median(
+        &self,
+        level: NumericalStabilityLevel,
+    ) -> Option<NumericalStabilityMedian> {
+        let histogram = self.bundle.histograms.get(level.key())?;
+        NumericalStabilityMedian::from_position(
+            histogram.approximate_weighted_median_position()?,
+            Some(histogram.x_min()),
+            Some(histogram.x_max()),
+        )
+    }
+
+    pub(crate) fn bundle(&self) -> &ObservableAccumulatorBundle {
+        &self.bundle
     }
 
     pub(crate) fn snapshot(&self) -> NumericalStabilityHistograms {
         NumericalStabilityHistograms {
             histograms: self
+                .bundle
                 .histograms
                 .iter()
                 .map(|(name, histogram)| (name.clone(), histogram.snapshot()))
@@ -1224,31 +1300,59 @@ pub struct StatisticsCounter {
 }
 
 impl StatisticsCounter {
-    /// Turn a slice of evaluation results into a statistics counter
-    pub(crate) fn from_evaluation_results(data: &[EvaluationResult]) -> Self {
-        data.iter().fold(
+    /// Aggregate evaluation diagnostics without retaining the sample records.
+    ///
+    /// # Errors
+    /// Returns an error when diagnostic histogram moments or counters cannot be accumulated.
+    ///
+    /// ```
+    /// use gammalooprs::integrands::evaluation::StatisticsCounter;
+    /// assert_eq!(StatisticsCounter::from_evaluation_results(&[])?.num_evals, 0);
+    /// # Ok::<(), feynkit_observables::ObservableAccumulationError>(())
+    /// ```
+    pub fn from_evaluation_results(
+        data: &[EvaluationResult],
+    ) -> Result<Self, ObservableAccumulationError> {
+        data.iter().try_fold(
             StatisticsCounter::new_empty(),
             |mut accumulator, data_entry| {
-                accumulator.sum_integrand_evaluation_time +=
-                    data_entry.evaluation_metadata.integrand_evaluation_time;
-                accumulator.sum_evaluator_evaluation_time +=
-                    data_entry.evaluation_metadata.evaluator_evaluation_time;
-                accumulator.sum_parameterization_time +=
-                    data_entry.evaluation_metadata.parameterization_time;
-                accumulator.sum_event_time += data_entry.evaluation_metadata.event_processing_time;
+                accumulator.sum_integrand_evaluation_time = accumulator
+                    .sum_integrand_evaluation_time
+                    .checked_add(data_entry.evaluation_metadata.integrand_evaluation_time)
+                    .ok_or(ObservableError::InvalidCount)?;
+                accumulator.sum_evaluator_evaluation_time = accumulator
+                    .sum_evaluator_evaluation_time
+                    .checked_add(data_entry.evaluation_metadata.evaluator_evaluation_time)
+                    .ok_or(ObservableError::InvalidCount)?;
+                accumulator.sum_parameterization_time = accumulator
+                    .sum_parameterization_time
+                    .checked_add(data_entry.evaluation_metadata.parameterization_time)
+                    .ok_or(ObservableError::InvalidCount)?;
+                accumulator.sum_event_time = accumulator
+                    .sum_event_time
+                    .checked_add(data_entry.evaluation_metadata.event_processing_time)
+                    .ok_or(ObservableError::InvalidCount)?;
                 accumulator.sum_relative_instability_error.0 +=
                     data_entry.evaluation_metadata.relative_instability_error.re;
                 accumulator.sum_relative_instability_error.1 +=
                     data_entry.evaluation_metadata.relative_instability_error.im;
-                accumulator.sum_total_evaluation_time +=
-                    data_entry.evaluation_metadata.total_timing;
-                accumulator.sum_generated_event_count +=
-                    data_entry.evaluation_metadata.generated_event_count;
-                accumulator.sum_accepted_event_count +=
-                    data_entry.evaluation_metadata.accepted_event_count;
+                accumulator.sum_total_evaluation_time = accumulator
+                    .sum_total_evaluation_time
+                    .checked_add(data_entry.evaluation_metadata.total_timing)
+                    .ok_or(ObservableError::InvalidCount)?;
+                accumulator.sum_generated_event_count = accumulator
+                    .sum_generated_event_count
+                    .checked_add(data_entry.evaluation_metadata.generated_event_count)
+                    .ok_or(ObservableError::InvalidCount)?;
+                accumulator.sum_accepted_event_count = accumulator
+                    .sum_accepted_event_count
+                    .checked_add(data_entry.evaluation_metadata.accepted_event_count)
+                    .ok_or(ObservableError::InvalidCount)?;
                 accumulator
                     .numerical_stability
-                    .fill_from_stability_results(&data_entry.evaluation_metadata.stability_results);
+                    .fill_from_stability_results(
+                        &data_entry.evaluation_metadata.stability_results,
+                    )?;
 
                 accumulator.num_evals += 1;
                 match data_entry
@@ -1276,45 +1380,99 @@ impl StatisticsCounter {
                     accumulator.num_nan_or_unstable_evals += 1;
                 }
 
-                accumulator
+                Ok(accumulator)
             },
         )
     }
 
     /// Merge two statistics counters into a single one, but keeping the original ones unchanged
+    #[cfg(test)]
     pub(crate) fn merged(&self, other: &Self) -> Self {
-        Self {
-            sum_integrand_evaluation_time: self.sum_integrand_evaluation_time
-                + other.sum_integrand_evaluation_time,
-            sum_evaluator_evaluation_time: self.sum_evaluator_evaluation_time
-                + other.sum_evaluator_evaluation_time,
-            sum_parameterization_time: self.sum_parameterization_time
-                + other.sum_parameterization_time,
-            sum_integrator_overhead_time: self.sum_integrator_overhead_time
-                + other.sum_integrator_overhead_time,
-            sum_relative_instability_error: (
-                self.sum_relative_instability_error.0 + other.sum_relative_instability_error.0,
-                self.sum_relative_instability_error.1 + other.sum_relative_instability_error.1,
+        let mut merged = self.clone();
+        merged.merge_in_place(other).unwrap();
+        merged
+    }
+
+    pub(crate) fn merge_in_place(&mut self, other: &Self) -> Result<(), ObservableError> {
+        let counts = [
+            (self.num_evals, other.num_evals),
+            (self.num_sample_points, other.num_sample_points),
+            (
+                self.num_double_precision_evals,
+                other.num_double_precision_evals,
             ),
-            num_evals: self.num_evals + other.num_evals,
-            num_sample_points: self.num_sample_points + other.num_sample_points,
-            num_double_precision_evals: (self.num_double_precision_evals
-                + other.num_double_precision_evals),
-            num_quadruple_precision_evals: (self.num_quadruple_precision_evals
-                + other.num_quadruple_precision_evals),
-            num_arb_precision_evals: self.num_arb_precision_evals + other.num_arb_precision_evals,
-            sum_total_evaluation_time: self.sum_total_evaluation_time
-                + other.sum_total_evaluation_time,
-            num_nan_evals: self.num_nan_evals + other.num_nan_evals,
-            num_nan_or_unstable_evals: self.num_nan_or_unstable_evals
-                + other.num_nan_or_unstable_evals,
-            sum_event_time: self.sum_event_time + other.sum_event_time,
-            sum_generated_event_count: self.sum_generated_event_count
-                + other.sum_generated_event_count,
-            sum_accepted_event_count: self.sum_accepted_event_count
-                + other.sum_accepted_event_count,
-            numerical_stability: self.numerical_stability.merged(&other.numerical_stability),
+            (
+                self.num_quadruple_precision_evals,
+                other.num_quadruple_precision_evals,
+            ),
+            (self.num_arb_precision_evals, other.num_arb_precision_evals),
+            (self.num_nan_evals, other.num_nan_evals),
+            (
+                self.num_nan_or_unstable_evals,
+                other.num_nan_or_unstable_evals,
+            ),
+            (
+                self.sum_generated_event_count,
+                other.sum_generated_event_count,
+            ),
+            (
+                self.sum_accepted_event_count,
+                other.sum_accepted_event_count,
+            ),
+        ];
+        for (current, incoming) in counts {
+            current
+                .checked_add(incoming)
+                .ok_or(ObservableError::InvalidCount)?;
         }
+        let durations = [
+            (
+                self.sum_integrand_evaluation_time,
+                other.sum_integrand_evaluation_time,
+            ),
+            (
+                self.sum_evaluator_evaluation_time,
+                other.sum_evaluator_evaluation_time,
+            ),
+            (
+                self.sum_parameterization_time,
+                other.sum_parameterization_time,
+            ),
+            (
+                self.sum_integrator_overhead_time,
+                other.sum_integrator_overhead_time,
+            ),
+            (
+                self.sum_total_evaluation_time,
+                other.sum_total_evaluation_time,
+            ),
+            (self.sum_event_time, other.sum_event_time),
+        ];
+        for (current, incoming) in durations {
+            current
+                .checked_add(incoming)
+                .ok_or(ObservableError::InvalidCount)?;
+        }
+        self.numerical_stability
+            .merge_in_place(&other.numerical_stability)?;
+        self.sum_integrand_evaluation_time += other.sum_integrand_evaluation_time;
+        self.sum_evaluator_evaluation_time += other.sum_evaluator_evaluation_time;
+        self.sum_parameterization_time += other.sum_parameterization_time;
+        self.sum_integrator_overhead_time += other.sum_integrator_overhead_time;
+        self.sum_relative_instability_error.0 += other.sum_relative_instability_error.0;
+        self.sum_relative_instability_error.1 += other.sum_relative_instability_error.1;
+        self.num_evals += other.num_evals;
+        self.num_sample_points += other.num_sample_points;
+        self.num_double_precision_evals += other.num_double_precision_evals;
+        self.num_quadruple_precision_evals += other.num_quadruple_precision_evals;
+        self.num_arb_precision_evals += other.num_arb_precision_evals;
+        self.sum_total_evaluation_time += other.sum_total_evaluation_time;
+        self.num_nan_evals += other.num_nan_evals;
+        self.num_nan_or_unstable_evals += other.num_nan_or_unstable_evals;
+        self.sum_event_time += other.sum_event_time;
+        self.sum_generated_event_count += other.sum_generated_event_count;
+        self.sum_accepted_event_count += other.sum_accepted_event_count;
+        Ok(())
     }
 
     pub(crate) fn new_empty() -> Self {
@@ -1336,16 +1494,6 @@ impl StatisticsCounter {
             sum_generated_event_count: 0,
             sum_accepted_event_count: 0,
             numerical_stability: NumericalStabilityHistogramAccumulator::new_empty(),
-        }
-    }
-
-    /// Merge a list of statistics counters into a single one.
-    #[allow(dead_code)]
-    pub(crate) fn merge_list(list: Vec<Self>) -> Self {
-        if let Some(merged) = list.into_iter().reduce(|acc, x| acc.merged(&x)) {
-            merged
-        } else {
-            Self::new_empty()
         }
     }
 
@@ -1457,6 +1605,10 @@ impl StatisticsCounter {
 
     pub fn numerical_stability_snapshot(&self) -> NumericalStabilityHistograms {
         self.numerical_stability.snapshot()
+    }
+
+    pub(crate) fn numerical_stability(&self) -> &NumericalStabilityHistogramAccumulator {
+        &self.numerical_stability
     }
 
     pub(crate) fn snapshot(&self) -> IntegrationStatisticsSnapshot {
@@ -1601,6 +1753,13 @@ impl StatisticsCounter {
 
 #[cfg(test)]
 mod tests {
+    use crate::observables::{
+        HistogramAccumulatorState, ObservableAccumulationError, ObservableError,
+    };
+    use bincode::config;
+    use bincode::serde as bincode_serde;
+    use serde::{Deserialize, Serialize};
+    use std::collections::BTreeMap;
     use std::time::Duration;
 
     use crate::settings::runtime::Precision;
@@ -1610,6 +1769,147 @@ mod tests {
         NumericalStabilityHistogramAccumulator, NumericalStabilityLevel, NumericalStabilityMedian,
         RepresentationMode, StabilityResult, StabilityStatus, StatisticsCounter,
     };
+
+    #[derive(Serialize, Deserialize)]
+    struct StabilityCheckpoint {
+        histograms: BTreeMap<String, HistogramAccumulatorState>,
+    }
+
+    #[test]
+    fn numerical_stability_checkpoint_rejects_invalid_keys_layouts_and_moments() {
+        let valid =
+            serde_json::to_value(NumericalStabilityHistogramAccumulator::new_empty()).unwrap();
+        let mut missing = valid.clone();
+        missing["histograms"]
+            .as_object_mut()
+            .unwrap()
+            .remove("Double");
+        let mut unexpected = valid.clone();
+        unexpected["histograms"]["Unexpected"] = valid["histograms"]["Double"].clone();
+        let mut incompatible = valid.clone();
+        incompatible["histograms"]["Double"]["x_max"] = 18.0.into();
+        let mut invalid_moments = valid;
+        invalid_moments["histograms"]["Double"]["bins"][0]["sum_weights_squared"] = (-1.0).into();
+        for malformed in [missing, unexpected, incompatible, invalid_moments] {
+            assert!(
+                serde_json::from_value::<NumericalStabilityHistogramAccumulator>(malformed)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn numerical_stability_merge_failure_preserves_all_statistics() {
+        let mut target = StatisticsCounter::new_empty();
+        let mut incoming = StatisticsCounter::new_empty();
+        incoming.num_evals = 1;
+        incoming.sum_total_evaluation_time = Duration::from_secs(1);
+        let incompatible = incoming.numerical_stability.bundle.histograms["Quad"].clone();
+        incoming
+            .numerical_stability
+            .bundle
+            .histograms
+            .insert("Double".into(), incompatible);
+        let before = bincode::encode_to_vec(&target, config::standard()).unwrap();
+        assert!(target.merge_in_place(&incoming).is_err());
+        assert_eq!(
+            bincode::encode_to_vec(&target, config::standard()).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn numerical_stability_counter_overflow_preserves_all_statistics() {
+        let mut target = StatisticsCounter::new_empty();
+        target.num_evals = usize::MAX;
+        let mut incoming = StatisticsCounter::new_empty();
+        incoming.num_evals = 1;
+        let before = bincode::encode_to_vec(&target, config::standard()).unwrap();
+        assert!(matches!(
+            target.merge_in_place(&incoming),
+            Err(ObservableError::InvalidCount)
+        ));
+        assert_eq!(
+            bincode::encode_to_vec(&target, config::standard()).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn evaluation_statistics_reject_event_counter_overflow() {
+        let mut first = EvaluationResult::zero();
+        first.evaluation_metadata.generated_event_count = usize::MAX;
+        let mut second = EvaluationResult::zero();
+        second.evaluation_metadata.generated_event_count = 1;
+        assert!(matches!(
+            StatisticsCounter::from_evaluation_results(&[first, second]),
+            Err(ObservableAccumulationError::Processing {
+                source: ObservableError::InvalidCount
+            })
+        ));
+    }
+
+    #[test]
+    fn numerical_stability_direct_merges_preserve_checkpoint_bytes_and_live_summaries() {
+        let mut counter = StatisticsCounter::new_empty();
+        let mut expected = NumericalStabilityHistogramAccumulator::new_empty().snapshot();
+        for digits in [-3.0, 0.0, 8.0, 32.0, 800.0] {
+            let mut result = EvaluationResult::zero();
+            result.evaluation_metadata.stability_results =
+                [Precision::Double, Precision::Quad, Precision::Arb]
+                    .map(|precision| StabilityResult {
+                        representation: RepresentationMode::Cff,
+                        precision,
+                        estimated_relative_accuracy: None,
+                        estimated_decimal_digits: Some(digits.into()),
+                        status: StabilityStatus::Stable(3),
+                        total_time: Duration::from_micros(17),
+                    })
+                    .to_vec();
+            let incoming = StatisticsCounter::from_evaluation_results(&[result]).unwrap();
+            let source = incoming.numerical_stability_snapshot();
+            for (name, histogram) in &mut expected.histograms {
+                histogram.merge_in_place(&source.histograms[name]).unwrap();
+            }
+            let before_source = serde_json::to_value(&incoming).unwrap();
+            counter.merge_in_place(&incoming).unwrap();
+            assert_eq!(serde_json::to_value(&incoming).unwrap(), before_source);
+            assert_eq!(counter.numerical_stability_snapshot(), expected);
+            for level in NumericalStabilityLevel::all() {
+                assert_eq!(
+                    counter.numerical_stability().processed_sample_count(level),
+                    expected.processed_sample_count(level)
+                );
+                assert_eq!(
+                    counter.numerical_stability().median(level),
+                    expected.median(level)
+                );
+            }
+        }
+        let checkpoint = StabilityCheckpoint {
+            histograms: counter.numerical_stability.bundle.histograms.clone(),
+        };
+        let bytes = bincode_serde::encode_to_vec(&checkpoint, config::standard()).unwrap();
+        assert_eq!(
+            bytes,
+            bincode_serde::encode_to_vec(&counter.numerical_stability, config::standard()).unwrap()
+        );
+        let (restored, consumed): (NumericalStabilityHistogramAccumulator, _) =
+            bincode_serde::decode_from_slice(&bytes, config::standard()).unwrap();
+        assert_eq!(consumed, bytes.len());
+        assert_eq!(restored.snapshot(), expected);
+        assert_eq!(
+            serde_json::to_value(&checkpoint).unwrap(),
+            serde_json::to_value(&restored).unwrap()
+        );
+        let encoded = bincode::encode_to_vec(&counter, config::standard()).unwrap();
+        let (mut resumed, consumed): (StatisticsCounter, _) =
+            bincode::decode_from_slice(&encoded, config::standard()).unwrap();
+        assert_eq!(consumed, encoded.len());
+        resumed.merge_in_place(&counter).unwrap();
+        assert_eq!(resumed.num_evals, 2 * counter.num_evals);
+        assert_eq!(counter.num_evals, 5);
+    }
 
     #[test]
     fn status_table_renders_three_rows_without_header() {
@@ -1741,7 +2041,7 @@ mod tests {
             },
         ];
 
-        let stats = StatisticsCounter::from_evaluation_results(&[first]);
+        let stats = StatisticsCounter::from_evaluation_results(&[first]).unwrap();
         let stability = stats.numerical_stability_snapshot();
         let double_histogram = stability
             .histograms
@@ -1787,7 +2087,7 @@ mod tests {
                     status: StabilityStatus::Stable(1),
                     total_time: Duration::ZERO,
                 });
-            let statistics = StatisticsCounter::from_evaluation_results(&[result]);
+            let statistics = StatisticsCounter::from_evaluation_results(&[result]).unwrap();
             let rendered = statistics
                 .numerical_stability_snapshot()
                 .median(NumericalStabilityLevel::ArbPrec)
@@ -1840,7 +2140,7 @@ mod tests {
                     status: StabilityStatus::Stable(2),
                     total_time: Duration::ZERO,
                 });
-            let statistics = StatisticsCounter::from_evaluation_results(&[result]);
+            let statistics = StatisticsCounter::from_evaluation_results(&[result]).unwrap();
             let rendered = statistics
                 .numerical_stability_snapshot()
                 .median(level)

@@ -550,8 +550,8 @@
   }
   if factors.len() == 1 {
     let projector = cbor(engine.plugin.inspect(_payload(engine, factors.first())))
-    if projector.at("name", default: none) != "spenso::cyclic" {
-      panic("a non-empty trace must wrap its factors with cyclic(...)")
+    if projector.at("name", default: none) not in ("spenso::cyclic", "spenso::ordered") {
+      panic("a non-empty trace must wrap its factors with cyclic(...) or ordered(...)")
     }
   }
   _call(

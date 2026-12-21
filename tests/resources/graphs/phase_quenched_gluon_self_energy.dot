@@ -1,0 +1,32 @@
+// Three-loop gluon self-energy: two quark triangles joined by two gluons.
+// Cutting one gluon of the four-loop Bugblatter pressure graph gives this
+// two-point function, the first one with a nonzero phase-quenched difference.
+//
+// The A triangle is a u loop and the B triangle a d loop. In sm-thermal
+// imported with --simplify-model=false their chemical potentials are
+//   mu_u = muB/3 + 2 muQ/3 and mu_d = muB/3 - muQ/3,
+// so muB and muQ flip the two loop signs independently.
+//
+// The external gluon enters at A0 and leaves at B0. The projector averages
+// colour and takes the Lorentz trace. Two closed quark loops give sign +1.
+
+digraph phase_quenched_gluon_self_energy {
+  overall_factor = "1";
+  num = "1";
+  projector = "1/8*spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))*spenso::g(spenso::mink(4,hedge(0)),spenso::mink(4,hedge(1)))";
+
+  exte0 [style=invis];
+  exte1 [style=invis];
+  exte0 -> A0:0 [id=0 dir=none particle="g"];
+  B0:1 -> exte1 [id=1 dir=none particle="g"];
+
+  A0:2 -> A1:3 [id=2 particle="u"];
+  A1:4 -> A2:5 [id=3 particle="u"];
+  A2:6 -> A0:7 [id=4 particle="u" lmb_id=0];
+  B0:8 -> B1:9 [id=5 particle="d"];
+  B1:10 -> B2:11 [id=6 particle="d"];
+  B2:12 -> B0:13 [id=7 particle="d" lmb_id=1];
+
+  A1:14 -> B1:15 [id=8 particle="g" dir=none lmb_id=2];
+  A2:16 -> B2:17 [id=9 particle="g" dir=none];
+}

@@ -163,7 +163,9 @@ where
         }
 
         let trace_dimension = self.tensor.get_rep(self.trace_indices[0]).unwrap();
-        let trace_sign = trace_dimension.negative().unwrap();
+        let trace_sign = trace_dimension
+            .negative()
+            .expect("a numeric trace needs a concrete size and known metric signs");
         let mut iter = trace_sign.iter().enumerate();
         let mut indices = self.current_indices.clone();
         let (i, mut sign) = iter.next().unwrap(); //First element (to eliminate the need for default)
@@ -412,7 +414,8 @@ where
             tensor,
             trace_indices,
             current_indices: vec![0; tensor.order()],
-            done: false,
+            // A zero-length axis leaves no coordinates to visit.
+            done: tensor.data.is_empty(),
         }
     }
 
@@ -451,7 +454,9 @@ where
         }
 
         let trace_dimension = self.tensor.get_rep(self.trace_indices[0]).unwrap();
-        let trace_sign = trace_dimension.negative().unwrap();
+        let trace_sign = trace_dimension
+            .negative()
+            .expect("a numeric trace needs a concrete size and known metric signs");
 
         let mut iter = trace_sign.iter().enumerate();
         let mut indices = self.current_indices.clone();

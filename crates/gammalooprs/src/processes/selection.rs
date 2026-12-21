@@ -8,6 +8,7 @@ use eyre::{Context, eyre};
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeIndex;
 use linnet::half_edge::subgraph::{Cycle, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps};
+use thiserror::Error;
 use typed_index_collections::TiVec;
 
 use crate::graph::edge::EdgeMass;
@@ -27,7 +28,70 @@ pub struct GraphGroupSelectionSpec {
     mode: GraphGroupSelectionMode,
 }
 
+/// Exact-name lookup failures shared by runtime selection and metadata readers.
+/// See [`GraphGroupSelectionSpec::resolve_master_name`] for an example.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum GraphGroupNameError {
+    #[error("Unknown graph '{0}'.")]
+    Unknown(String),
+    #[error("Graph '{name}' is not the master graph of its group; use '{master}' instead.")]
+    NotMaster { name: String, master: String },
+    #[error("Graph name '{name}' is ambiguous across graph groups: {groups}.")]
+    Ambiguous { name: String, groups: String },
+}
+
 impl GraphGroupSelectionSpec {
+    /// Resolve one exact master name from graph-free catalogue entries.
+    /// Runtime selection and saved-state metadata share this rule. Member names are
+    /// rejected with their owning master; duplicate masters are ambiguous.
+    ///
+    /// ```
+    /// use gammalooprs::graph::GroupId;
+    /// use gammalooprs::processes::GraphGroupSelectionSpec;
+    /// let names = vec!["bubble".to_owned()];
+    /// let group = GraphGroupSelectionSpec::resolve_master_name(
+    ///     "bubble", [(GroupId(0), "bubble", names.as_slice())],
+    /// )?;
+    /// assert_eq!(usize::from(group), 0);
+    /// # Ok::<(), eyre::Report>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns an error for missing, ambiguous, or non-master names.
+    pub fn resolve_master_name<'a>(
+        graph_name: &str,
+        groups: impl IntoIterator<Item = (GroupId, &'a str, &'a [String])>,
+    ) -> Result<GroupId, GraphGroupNameError> {
+        let mut masters = Vec::new();
+        let mut members = Vec::new();
+        for (group_id, master, names) in groups {
+            if master == graph_name {
+                masters.push(group_id);
+            }
+            if names.iter().any(|name| name == graph_name) {
+                members.push(master);
+            }
+        }
+        match masters.as_slice() {
+            [group_id] => Ok(*group_id),
+            [] => match members.as_slice() {
+                [] => Err(GraphGroupNameError::Unknown(graph_name.into())),
+                [master] => Err(GraphGroupNameError::NotMaster {
+                    name: graph_name.into(),
+                    master: (*master).into(),
+                }),
+                _ => Err(GraphGroupNameError::Ambiguous {
+                    name: graph_name.into(),
+                    groups: members.join(", "),
+                }),
+            },
+            _ => Err(GraphGroupNameError::Ambiguous {
+                name: graph_name.into(),
+                groups: format!("{masters:?}"),
+            }),
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -234,7 +298,6 @@ impl GraphGroupSelectionSpec {
                 };
                 Ok(GraphGroupSelectionCandidate {
                     group_id,
-                    master_graph_id,
                     master_graph_name: master_graph.name.clone(),
                     analysis_subjects,
                     cut_subjects,
@@ -1006,13 +1069,22 @@ impl GraphGroupSelectionRule {
         graph_names
             .iter()
             .map(|graph_name| {
-                resolve_master_graph_name(graph_name, candidates, master_name_to_group)
-                    .with_context(|| {
-                        format!(
-                            "Available master graphs are: {}",
-                            master_name_to_group.keys().join(", ")
+                GraphGroupSelectionSpec::resolve_master_name(
+                    graph_name,
+                    candidates.iter().map(|candidate| {
+                        (
+                            candidate.group_id,
+                            candidate.master_graph_name.as_str(),
+                            candidate.graph_names.as_slice(),
                         )
-                    })
+                    }),
+                )
+                .with_context(|| {
+                    format!(
+                        "Available master graphs are: {}",
+                        master_name_to_group.keys().join(", ")
+                    )
+                })
             })
             .collect::<Result<BTreeSet<_>>>()
     }
@@ -1021,7 +1093,6 @@ impl GraphGroupSelectionRule {
 #[derive(Clone)]
 struct GraphGroupSelectionCandidate<'a> {
     group_id: GroupId,
-    master_graph_id: usize,
     master_graph_name: String,
     analysis_subjects: Vec<GraphSelectionSubject<'a>>,
     cut_subjects: Vec<GraphCutSelectionSubject<'a>>,
@@ -1393,39 +1464,6 @@ fn matching_candidates(
         .filter(|candidate| predicate(candidate))
         .map(|candidate| candidate.group_id)
         .collect())
-}
-
-fn resolve_master_graph_name(
-    graph_name: &str,
-    candidates: &[GraphGroupSelectionCandidate],
-    master_name_to_group: &BTreeMap<String, GroupId>,
-) -> Result<GroupId> {
-    if let Some(group_id) = master_name_to_group.get(graph_name) {
-        return Ok(*group_id);
-    }
-
-    let containing_groups = candidates
-        .iter()
-        .filter(|candidate| candidate.graph_names.iter().any(|name| name == graph_name))
-        .collect::<Vec<_>>();
-    match containing_groups.as_slice() {
-        [] => Err(eyre!("Unknown graph '{}'.", graph_name)),
-        [candidate] => Err(eyre!(
-            "Graph '{}' is not the master graph of its group; use '{}' instead.",
-            graph_name,
-            candidate.master_graph_name
-        )),
-        many => Err(eyre!(
-            "Graph name '{}' is ambiguous across graph groups with masters: {}.",
-            graph_name,
-            many.iter()
-                .map(|candidate| format!(
-                    "{} (group {}, master graph id {})",
-                    candidate.master_graph_name, candidate.group_id.0, candidate.master_graph_id
-                ))
-                .join(", ")
-        )),
-    }
 }
 
 fn bracket_content(raw: &str, open: char, close: char) -> Result<&str> {

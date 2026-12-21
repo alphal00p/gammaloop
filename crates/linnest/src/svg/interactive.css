@@ -57,23 +57,45 @@ svg[data-linnet-interactive] .linnet-viewport.linnet-panning,
 svg[data-linnet-interactive] .linnet-panning [data-linnet-kind] {
   cursor: grabbing;
 }
+/* Navigation floats over the top-right corner and reserves no canvas row.
+   WebKit misplaces opacity layers inside SVG foreignObject, so the idle state
+   hides the pill with transparent colors rather than the element opacity: the
+   border, background and currentColor glyphs paint nothing at rest while the
+   controls stay in the accessibility tree and tab order. Hover, focus and a
+   zoomed camera reveal it. Only the help affordance takes pointer events so the
+   zoom pill never blocks graph interaction beneath it. */
 svg[data-linnet-interactive] .linnet-toolbar {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  box-sizing: border-box;
   width: max-content;
-  height: 26px;
+  height: 22px;
   margin-left: auto;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--linnet-panel-bg) 90%, transparent);
-  color: var(--linnet-panel-ink);
-  font: 12px/1.4 system-ui, sans-serif;
-  pointer-events: auto;
+  padding: 0 3px 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: transparent;
+  font: 11px/1 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: color .15s, background-color .15s, border-color .15s;
 }
+svg[data-linnet-interactive]:is(:hover, :focus-within) .linnet-toolbar,
+svg[data-linnet-interactive] .linnet-toolbar[data-zoomed] {
+  border-color: color-mix(in srgb, var(--linnet-panel-ink) 24%, transparent);
+  background: color-mix(in srgb, var(--linnet-panel-bg) 94%, transparent);
+  color: var(--linnet-panel-ink);
+}
+/* Host notebook stylesheets may color output elements or spans directly. The zoom label
+   and help glyph inherit the toolbar's color explicitly, so they stay transparent
+   at rest and follow the panel ink once revealed. */
 svg[data-linnet-interactive] .linnet-toolbar output {
+  color: inherit;
   min-width: 4ch;
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 svg[data-linnet-interactive] foreignObject:has(.linnet-toolbar) {
@@ -81,44 +103,41 @@ svg[data-linnet-interactive] foreignObject:has(.linnet-toolbar) {
   pointer-events: none;
 }
 svg[data-linnet-interactive] .linnet-navigation-help {
+  color: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
   cursor: help;
-  color: color-mix(in srgb, var(--linnet-panel-ink) 65%, var(--linnet-panel-bg));
+  pointer-events: auto;
 }
 svg[data-linnet-interactive] .linnet-navigation-help::before {
   content: 'i';
-  width: 14px;
-  height: 14px;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
   border: 1px solid currentColor;
   border-radius: 50%;
   text-align: center;
-  font: bold 11px/14px serif;
+  font: bold 9px/11px serif;
 }
 svg[data-linnet-interactive] .linnet-navigation-help:focus-visible {
   outline: 2px solid var(--linnet-selection);
 }
 svg[data-linnet-interactive] .linnet-navigation-hint {
-  display: none;
-  position: absolute;
-  top: 100%;
-  right: 0;
   box-sizing: border-box;
   width: max-content;
-  max-width: var(--linnet-hint-width);
+  max-width: var(--linnet-hint-width, calc(100vw - 16px));
   padding: 6px 8px;
   border: 1px solid color-mix(in srgb, var(--linnet-panel-ink) 20%, transparent);
   border-radius: 4px;
   background: var(--linnet-panel-bg);
   color: var(--linnet-panel-ink);
+  font: 12px/1.4 system-ui, sans-serif;
+  white-space: normal;
   box-shadow: 0 2px 8px #00000014;
-}
-svg[data-linnet-interactive] .linnet-navigation-help:is(:hover, :focus) .linnet-navigation-hint {
-  display: block;
 }
 svg[data-linnet-interactive] [data-linnet-kind] {
   cursor: pointer;

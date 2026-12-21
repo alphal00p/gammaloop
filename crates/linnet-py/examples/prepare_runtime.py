@@ -127,6 +127,14 @@ def main():
     # Keep every source and data file; add checked CPython bytecode so fresh
     # interpreters do not recompile the same pinned runtime on each navigation.
     lock = json.loads(runtime_lock.read_text())
+    # Classic Jupyter Notebook / JupyterLab JS extension bundles are unused by
+    # Marimo's widget bridge and never imported by ipywidgets in Python.
+    if "ipywidgets" in lock["packages"]:
+        lock["packages"]["ipywidgets"]["depends"] = [
+            dep
+            for dep in lock["packages"]["ipywidgets"].get("depends", [])
+            if dep not in {"widgetsnbextension", "jupyterlab-widgets"}
+        ]
     for package_wheel in runtime_wheels:
         original_digest = hashlib.sha256(package_wheel.read_bytes()).hexdigest()
         packages = [
@@ -149,10 +157,11 @@ def main():
     replacements = {
         "indexURL:n,packageBaseUrl:n,convertNullToNone:!0": f"indexURL:n,stdLibURL:new URL('{shared_url('python_stdlib.zip', worker=True)}',import.meta.url).href,packageBaseUrl:n,convertNullToNone:!0",
         "lockFileURL:e.pyodideLockfileUrl??`https://wasm.marimo.app/pyodide-lock.json?v=${e.version}&pyodide=${e.pyodideVersion}`": "lockFileContents:await (async()=>{const lock=await (await fetch(new URL('../pyodide-lock.json',import.meta.url))).json();for(const p of Object.values(lock.packages)){if(p.file_name.startsWith('__LOCAL_WHEEL__/'))p.file_name=new URL('../../../notebook-runtime-files/'+p.file_name.slice(16),import.meta.url).href;}return lock;})()",
-        "`narwhals`,`packaging`]": "`narwhals`,`packaging`,`pygments`,`pyodide-http`,`jedi`,`docutils`,`anywidget`,new URL('"
+        "`narwhals`,`packaging`]": "`narwhals`,`packaging`,`pygments`,`pyodide-http`,new URL('"
         + shared_url("wheels/" + wheel.name, worker=True)
         + "',import.meta.url).href]",
-        "return this.pyodide=r,t.end(`ok`),r": "await mountNative(r);return this.pyodide=r,t.end(`ok`),r",
+        "e=`import docutils\\n${e}`,e=`import pygments\\n${e}`,e=`import jedi\\n${e}`,e=`import pyodide_http\\n${e}`": "e=`import pygments\\n${e}`,e=`import pyodide_http\\n${e}`",
+        "return this.pyodide=r,t.end(`ok`),r": "await mountNative(r);r.runPython(`import sys as _s, marimo._runtime.patches as _p; _p.patch_recursion_limit = lambda limit: _s.setrecursionlimit(limit)`);return this.pyodide=r,t.end(`ok`),r",
     }
     for old, new in replacements.items():
         if text.count(old) != 1:

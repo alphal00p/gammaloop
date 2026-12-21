@@ -1719,7 +1719,8 @@ mod tests {
             // `save dot` and `import graphs` keep the selection-only state.
             let dot = supergraph
                 .graph
-                .dot_serialize(&DotExportSettings::default());
+                .dot_serialize(&DotExportSettings::default())
+                .unwrap();
             let imported = Graph::from_dot(&dot, &state.model)?;
             assert_eq!(imported.len(), 1);
             assert_eq!(

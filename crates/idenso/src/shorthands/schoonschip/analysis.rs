@@ -156,8 +156,7 @@ impl<const N: usize> SimplificationCandidates<N> {
                                 }
                                 // An explicit slot owns its index as one identity. Neither
                                 // its spelling nor heads inside it authorize tensor work.
-                                if !matches!(slot.dimension(), AtomView::Var(_) | AtomView::Num(_))
-                                {
+                                if !InterfaceInference::is_plain_dimension(slot.dimension()) {
                                     candidates.allow_all();
                                 }
                             }
@@ -176,12 +175,14 @@ impl<const N: usize> SimplificationCandidates<N> {
                     }
                     AtomView::Pow(power) => {
                         // Rank-one bases are observed as functions below. Only a
-                        // metric base adds a power identity of its own; scalar
-                        // powers still expose any eligible work in their children.
+                        // metric or projection base adds a power identity of its
+                        // own; scalar powers still expose any eligible work in
+                        // their children.
                         if !candidates.dots
                             && let AtomView::Fun(base) = power.get_base()
                         {
-                            candidates.dots = base.get_symbol_id() == ETS.metric.get_id();
+                            candidates.dots = [ETS.metric.get_id(), ETS.proj.get_id()]
+                                .contains(&base.get_symbol_id());
                         }
                     }
                     _ => {}

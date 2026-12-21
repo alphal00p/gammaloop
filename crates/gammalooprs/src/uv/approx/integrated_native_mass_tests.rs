@@ -15,7 +15,8 @@ use feynkit_generator::{
 };
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::{
-    DiagramEndpoint, DiagramHalfEdge, ExternalState, FeynmanDiagram, IntegralFamily, symbols,
+    DiagramEndpoint, DiagramHalfEdge, EdgeId, ExternalState, FeynmanDiagram, IntegralFamily,
+    symbols,
 };
 use feynkit_kinematics::{Kinematics, symbols as kinematics_symbols};
 use feynkit_model::Model;
@@ -155,7 +156,7 @@ impl D09VacuumFrame {
                         .map(|index| index.to_owned())
                         .collect::<Vec<_>>();
                     **output = GS.indexed_momentum(point, &indices);
-                } else if ![EdgeIndex(2), EdgeIndex(5)].contains(&edge) {
+                } else if !self.lmb.loop_edges.contains(&edge) {
                     unexpected = true;
                 }
             }
@@ -353,7 +354,7 @@ fn native_fixed_component_rational_identity_preserves_pole_owners_and_weights() 
         (&s + &t).pow(-2),
         integrated_loop_scale.pow(4),
     ];
-    let weight = &jet * Atom::mul_many(factors.iter());
+    let weight = &jet * Atom::product(factors.iter());
     let q0 = function!(GS.emr_mom, 2, function!(AIND_SYMBOLS.cind, 0));
     let q1 = function!(GS.emr_mom, 4, function!(AIND_SYMBOLS.cind, 1));
     let rep = (Minkowski {}).to_symbolic([GS.dim]);
@@ -487,7 +488,7 @@ fn native_complete_tensor_recomposition_preserves_factored_matrix_radial_distrib
     let jet = (Atom::one() + &epsilon * &logarithm)
         / ((Atom::num(2) - &epsilon) * (Atom::num(3) - &epsilon));
     let spectator_factors = [(&u + &v).pow(11), (&s + &t).pow(-2)];
-    let spectator = Atom::mul_many(spectator_factors.iter());
+    let spectator = Atom::product(spectator_factors.iter());
     let matrix_distribution = &a * (&identity * &radial + &independent * &radial)
         + &b * (&identity * &radial - &independent * &radial);
     let cooking = CookSettings::indices()
@@ -506,7 +507,7 @@ fn native_complete_tensor_recomposition_preserves_factored_matrix_radial_distrib
         rows.iter()
             .all(|(radial, matrix)| radial.is_scalar() && matrix.rank() == 4)
     );
-    let recomposed = input.with_checked_expression(Atom::add_many(
+    let recomposed = input.with_checked_expression(Atom::sum(
         rows.iter()
             .map(|(radial, matrix)| radial.expression() * matrix.expression()),
     ))?;
@@ -1406,10 +1407,29 @@ impl MassProjection {
         let expanded_phi = self.raw_phi.clone();
         let kernel_factor = self.kernel_weight.clone();
 
-        ensure!(family.denominators().len() == 2);
+        ensure!(family.denominators().len() == 2 && self.poles.len() == 2);
         let k = &family.loop_momenta()[0];
-        let pk = family.kinematics().scalar_product(p, k)?;
-        let expected = (Atom::num(2) - &d) * &pk + &d * &internal_mass;
+        let mut quark_momentum = None;
+        let mut gluon_momentum = None;
+        for (_, momentum, mass_squared, _) in &self.poles {
+            if mass_squared.is_one() {
+                ensure!(quark_momentum.replace(momentum.clone()).is_none());
+            } else if mass_squared.is_zero() {
+                ensure!(gluon_momentum.replace(momentum.clone()).is_none());
+            } else {
+                return Err(eyre!(
+                    "unexpected one-loop pole mass_squared={mass_squared}"
+                ));
+            }
+        }
+        let q_quark = quark_momentum.ok_or_else(|| eyre!("missing one-loop quark pole"))?;
+        let q_gluon = gluon_momentum.ok_or_else(|| eyre!("missing one-loop gluon pole"))?;
+        ensure!(
+            q_gluon == *k && ((&q_quark - p == *k) || (&q_quark - p == -k)),
+            "expected one-loop massless-gluon canonical chart: q_gluon={q_gluon}, q_quark={q_quark}"
+        );
+        let pq = family.kinematics().scalar_product(p, &q_quark)?;
+        let expected = (Atom::num(2) - &d) * &pq + &d * &internal_mass;
         ensure!(
             (&expanded_phi + coupling.pow(2) * &cf * &expected)
                 .together()
@@ -1417,25 +1437,26 @@ impl MassProjection {
             "independent one-loop d-dimensional mass numerator"
         );
         ensure!(kernel_factor == Atom::one() && self.numerator_prefactor.is_one());
-        let dk = &family.denominators()[0];
-        let dg = &family.denominators()[1];
-        ensure!(
-            (dk - family.kinematics().scalar_product(k, k)? + internal_mass.pow(2))
-                .together()
-                .is_zero()
-        );
-        ensure!(
-            (dg - family.kinematics().scalar_product(&(k - p), &(k - p))?)
-                .together()
-                .is_zero()
-        );
+        let expected_dk =
+            family.kinematics().scalar_product(&q_quark, &q_quark)? - internal_mass.pow(2);
+        let expected_dg = family.kinematics().scalar_product(&q_gluon, &q_gluon)?;
+        let dk = family
+            .denominators()
+            .iter()
+            .find(|den| (*den - &expected_dk).together().is_zero())
+            .ok_or_else(|| eyre!("missing one-loop quark denominator matching {expected_dk}"))?;
+        let dg = family
+            .denominators()
+            .iter()
+            .find(|den| (*den - &expected_dg).together().is_zero())
+            .ok_or_else(|| eyre!("missing one-loop gluon denominator matching {expected_dg}"))?;
         let native_stripped = -&expanded_phi / (coupling.pow(2) * &cf);
         let mass_insertion = (&internal_mass * (native_stripped / dk / dg).derivative(mass_symbol))
             .replace(mass_symbol)
             .with(1);
         let dk_unit = dk.replace(mass_symbol).with(1);
         let expected_insertion = &d / (&dk_unit * dg)
-            + Atom::num(2) * ((Atom::num(2) - &d) * &pk + &d) / (dk_unit.pow(2) * dg);
+            + Atom::num(2) * ((Atom::num(2) - &d) * &pq + &d) / (dk_unit.pow(2) * dg);
         ensure!(
             (&mass_insertion - &expected_insertion).together().is_zero(),
             "fixed-external internal mass derivative"
@@ -1453,10 +1474,33 @@ impl MassProjection {
         let expanded_phi = self.raw_phi.clone();
         let kernel_factor = self.kernel_weight.clone();
 
-        // The independent denominator multiset below must establish this
-        // native chart: inner l=K(0), outer k=K(1).
-        let l = &family.loop_momenta()[0];
-        let k = &family.loop_momenta()[1];
+        // Recover the inner (`l`, single massive pole) and outer (`k`, doubled
+        // massive pole) quark momenta directly from the routed poles so this
+        // Dirac/color and denominator-multiset check certifies both the
+        // massless-gluon canonical chart and the pinned quark-routed reference.
+        let mut quark_counts = BTreeMap::<Atom, usize>::new();
+        for (_, momentum, mass_squared, _) in &self.poles {
+            if mass_squared.is_one() {
+                *quark_counts.entry(momentum.clone()).or_default() += 1;
+            }
+        }
+        let mut inner_quark = None;
+        let mut outer_quark = None;
+        for (momentum, count) in quark_counts {
+            match count {
+                1 => {
+                    let previous = inner_quark.replace(momentum);
+                    ensure!(previous.is_none());
+                }
+                2 => {
+                    let previous = outer_quark.replace(momentum);
+                    ensure!(previous.is_none());
+                }
+                _ => return Err(eyre!("unexpected rainbow quark pole multiplicity {count}")),
+            }
+        }
+        let l = &inner_quark.ok_or_else(|| eyre!("missing rainbow inner quark pole"))?;
+        let k = &outer_quark.ok_or_else(|| eyre!("missing rainbow outer quark pole"))?;
         let kin = family.kinematics();
         let kk = kin.scalar_product(k, k)?;
         let kl = kin.scalar_product(k, l)?;
@@ -1911,6 +1955,8 @@ fn native_d09_vector_projection_exports_original_scalar_coordinates() -> Result<
         .iter()
         .find(|diagram| diagram.name() == Some("D09"))
         .ok_or_else(|| eyre!("native rainbow D09 is missing"))?;
+    let diagram = QcdMassReference::d09_pinned_vector_reference(diagram)?;
+    let diagram = &diagram;
     let vector = reference.project_quark_trace(diagram, NativeQuarkTrace::Vector)?;
     vector.certify_rainbow(NativeQuarkTrace::Vector)?;
     let family = &vector.family;
@@ -2144,6 +2190,72 @@ fn native_d09_vector_projection_exports_original_scalar_coordinates() -> Result<
     Ok(())
 }
 
+#[test]
+fn native_d09_vector_reference_binding_accepts_undirected_gluon_orientation() -> Result<()> {
+    use serde_json::json;
+    use symbolica_utils::AtomPrintExt;
+
+    crate::initialisation::test_initialise()?;
+    let reference = QcdMassReference::new()?;
+    let diagrams = reference.sources(2)?;
+    let diagram = diagrams
+        .iter()
+        .find(|diagram| diagram.name() == Some("D09"))
+        .ok_or_else(|| eyre!("native rainbow D09 is missing"))?;
+    let diagram = QcdMassReference::d09_pinned_vector_reference(diagram)?;
+    let diagram = &diagram;
+    let vector = reference.project_quark_trace(diagram, NativeQuarkTrace::Vector)?;
+    vector.certify_rainbow(NativeQuarkTrace::Vector)?;
+
+    let unregulated_inner = vector.numeric_input(diagram, &reference.model)?;
+    let mut regulated_inner = unregulated_inner.clone();
+    for pole in regulated_inner["propagators"]
+        .as_array_mut()
+        .ok_or_else(|| eyre!("D09 propagators must be an array"))?
+    {
+        if matches!(pole["edge"].as_u64(), Some(3 | 6)) {
+            pole["mass_squared"] = json!("1");
+            let polynomial = pole["polynomial"]
+                .as_str()
+                .ok_or_else(|| eyre!("D09 propagator polynomial must be a string"))?;
+            pole["polynomial"] = json!(format!("({polynomial})-1"));
+        }
+    }
+    let wrap = |inner: serde_json::Value| {
+        json!({
+            "projection": "pslash/(4*Nc*p_squared)",
+            "source_kernel_weight": vector.kernel_weight.to_bare_ordered_string(),
+            "external_ordering": vector.external_ordering.to_bare_ordered_string(),
+            "numerator_prefactor": vector.numerator_prefactor.to_bare_ordered_string(),
+            "propagator_prescription": "Feynman+i0",
+            "source": inner,
+        })
+    };
+    let emitted = json!({
+        "unregulated_source": wrap(unregulated_inner),
+        "regulated_source": wrap(regulated_inner),
+    });
+    QcdMassReference::certify_emitted_vector_reference(&emitted)?;
+
+    // Negative control: flipping a directed quark edge (edge 2) must be rejected.
+    let mut flipped_quark = emitted.clone();
+    flipped_quark["unregulated_source"]["source"]["propagators"][0]["momentum"] = json!("-1*k0");
+    ensure!(QcdMassReference::certify_emitted_vector_reference(&flipped_quark).is_err());
+
+    // Negative control: changing a gluon edge to a non-negated momentum must be rejected.
+    let mut wrong_gluon = emitted.clone();
+    wrong_gluon["unregulated_source"]["source"]["propagators"][1]["momentum"] = json!("k0+k1");
+    ensure!(QcdMassReference::certify_emitted_vector_reference(&wrong_gluon).is_err());
+
+    // Negative control: altering a gluon denominator polynomial must be rejected.
+    let mut wrong_poly = emitted.clone();
+    wrong_poly["unregulated_source"]["source"]["propagators"][1]["polynomial"] =
+        json!("2*sp1+sp0+sp3");
+    ensure!(QcdMassReference::certify_emitted_vector_reference(&wrong_poly).is_err());
+
+    Ok(())
+}
+
 impl QcdMassReference {
     /// Admit an independent numerical datum only for its exact original source.
     /// The fixture owns the shared Rust/Python datum and its retained provenance.
@@ -2156,12 +2268,83 @@ impl QcdMassReference {
             ("unregulated_source", "native_unregulated_source"),
             ("regulated_source", "native_regulated_source"),
         ] {
-            ensure!(
-                source[actual] == reference[expected],
-                "the emitted {actual} changed its native numerator, projector, phase or prescribed poles"
-            );
+            Self::ensure_d09_vector_source_matches(&source[actual], &reference[expected], actual)?;
         }
         Ok(reference)
+    }
+
+    /// Require exact equality of the D09 vector source with the retained
+    /// reference, allowing only an opposite orientation (`q -> -q`) on the two
+    /// undirected gluon lines (edges 3 and 6) whose propagator polynomials
+    /// (`q^2 - m^2`) remain identical.
+    fn ensure_d09_vector_source_matches(
+        actual: &serde_json::Value,
+        expected: &serde_json::Value,
+        label: &str,
+    ) -> Result<()> {
+        let mut normalized = actual.clone();
+        if let (Some(actual_poles), Some(expected_poles)) = (
+            normalized
+                .get_mut("source")
+                .and_then(|source| source.get_mut("propagators"))
+                .and_then(serde_json::Value::as_array_mut),
+            expected
+                .get("source")
+                .and_then(|source| source.get("propagators"))
+                .and_then(serde_json::Value::as_array),
+        ) && actual_poles.len() == expected_poles.len()
+        {
+            for (actual_pole, expected_pole) in actual_poles.iter_mut().zip(expected_poles) {
+                let is_undirected_gluon = matches!(
+                    expected_pole
+                        .get("edge")
+                        .and_then(serde_json::Value::as_u64),
+                    Some(3 | 6)
+                );
+                if !is_undirected_gluon
+                    || actual_pole.get("edge") != expected_pole.get("edge")
+                    || actual_pole.get("mass_squared") != expected_pole.get("mass_squared")
+                    || actual_pole.get("power") != expected_pole.get("power")
+                    || actual_pole.get("polynomial") != expected_pole.get("polynomial")
+                    || actual_pole.get("momentum") == expected_pole.get("momentum")
+                {
+                    continue;
+                }
+                if let (Some(actual_text), Some(expected_text)) = (
+                    actual_pole
+                        .get("momentum")
+                        .and_then(serde_json::Value::as_str),
+                    expected_pole
+                        .get("momentum")
+                        .and_then(serde_json::Value::as_str),
+                ) {
+                    let actual_momentum =
+                        Atom::parse(actual_text, "native_mass_reference", Default::default())
+                            .map_err(|error| eyre!(error))?;
+                    let expected_momentum =
+                        Atom::parse(expected_text, "native_mass_reference", Default::default())
+                            .map_err(|error| eyre!(error))?;
+                    if (&actual_momentum + &expected_momentum).expand().is_zero() {
+                        actual_pole["momentum"] = expected_pole["momentum"].clone();
+                    }
+                }
+            }
+        }
+        ensure!(
+            normalized == *expected,
+            "the emitted {label} changed its native numerator, projector, phase or prescribed poles"
+        );
+        Ok(())
+    }
+
+    /// Re-route D09 onto the quark-routed `(edge 2 = k0, edge 4 = k1)` chart
+    /// pinned by `tests/resources/os_d09_vector_reference.json` and its
+    /// retained SHA-256 backend receipts.
+    fn d09_pinned_vector_reference(diagram: &FeynmanDiagram) -> Result<FeynmanDiagram> {
+        diagram
+            .clone()
+            .with_loop_momentum_edges(&[EdgeId(2), EdgeId(4)])
+            .map_err(|err| eyre!("failed to pin D09 vector reference chart: {err}"))
     }
 
     fn numerical_reference_input(&self) -> Result<serde_json::Value> {
@@ -2176,7 +2359,8 @@ impl QcdMassReference {
             .iter()
             .find(|(diagram, _)| diagram.name() == Some("D09"))
             .ok_or_else(|| eyre!("native rainbow D09 is missing"))?;
-        let vector = reference.project_quark_trace(diagram, NativeQuarkTrace::Vector)?;
+        let diagram = Self::d09_pinned_vector_reference(diagram)?;
+        let vector = reference.project_quark_trace(&diagram, NativeQuarkTrace::Vector)?;
         vector.certify_rainbow(NativeQuarkTrace::Vector)?;
         let vector_source = serde_json::json!({
             "projection": "pslash/(4*Nc*p_squared)",
@@ -2186,7 +2370,7 @@ impl QcdMassReference {
             // The common projection owner refuses source widths/custom poles;
             // scalar families do not encode the explicit physical i0 convention.
             "propagator_prescription": "Feynman+i0",
-            "source": vector.numeric_input(diagram, &reference.model)?,
+            "source": vector.numeric_input(&diagram, &reference.model)?,
         });
         Ok(serde_json::json!({"sources": sources, "vector_source": vector_source}))
     }
@@ -2756,7 +2940,11 @@ impl QcdMassReference {
                 Replacement::new(product.to_pattern(), variable.to_pattern())
             })
             .collect::<Vec<_>>();
-        let k_ref = &one.family.loop_momenta()[0];
+        let k_ref = one
+            .poles
+            .iter()
+            .find_map(|(_, momentum, mass_squared, _)| mass_squared.is_one().then_some(momentum))
+            .ok_or_else(|| eyre!("missing one-loop quark pole for quotient comparison"))?;
         let p_ref = &one.family.external_momenta()[0];
         let kk = one
             .family
@@ -5442,7 +5630,7 @@ impl QcdMassReference {
         ]);
         let partial: SymbolicTensor<PartialStructure> = input.clone().into();
         let rows = partial.coefficient_list(filter)?;
-        let recomposed = input.with_checked_expression(Atom::add_many(
+        let recomposed = input.with_checked_expression(Atom::sum(
             rows.iter()
                 .map(|(radial, matrix)| radial.expression() * matrix.expression()),
         ))?;
@@ -5523,7 +5711,7 @@ impl QcdMassReference {
         let partial: SymbolicTensor<PartialStructure> = input.clone().into();
         let filter = spenso::shadowing::TensorCollectFilter::<0>::Tensors;
         let rows = partial.coefficient_list(filter)?;
-        let recomposed = input.with_checked_expression(Atom::add_many(
+        let recomposed = input.with_checked_expression(Atom::sum(
             rows.iter()
                 .map(|(word, coefficient)| word.expression() * coefficient.expression()),
         ))?;
@@ -5597,7 +5785,7 @@ impl QcdMassReference {
                             continue;
                         }
                         let index = tensor.expanded_index(index)?;
-                        let basis = Atom::mul_many(ports.iter().zip(index.iter()).map(
+                        let basis = Atom::product(ports.iter().zip(index.iter()).map(
                             |(port, coordinate)| {
                                 function!(
                                     ETS.delta,
@@ -5608,7 +5796,7 @@ impl QcdMassReference {
                         ));
                         entries.push(value * basis.as_view());
                     }
-                    Atom::add_many(entries)
+                    Atom::sum(entries)
                 }
             };
             drop(library);
@@ -5659,7 +5847,7 @@ fn native_d09_finite_matrix_completeness_keeps_dimensional_radial_spectators() -
                 * component(color, &color_column)
         })
         .collect::<Vec<_>>();
-    let complete = Atom::add_many(units.iter());
+    let complete = Atom::sum(units.iter());
     let rep = (Minkowski {}).to_symbolic([GS.dim]);
     let radial_factors = [
         function!(
@@ -5673,7 +5861,7 @@ fn native_d09_finite_matrix_completeness_keeps_dimensional_radial_spectators() -
             function!(GS.loop_mom, 2, &rep)
         ),
     ];
-    let radial = Atom::mul_many(&radial_factors);
+    let radial = Atom::product(&radial_factors);
     let a = Atom::var(symbol!("native_radial_matrix_regression::a"; Scalar));
     let b = Atom::var(symbol!("native_radial_matrix_regression::b"; Scalar));
     let spectator = (&a + &b).pow(11);

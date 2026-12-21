@@ -7,6 +7,60 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `SymbolicTensor::presentation_port_plan` returns the argument order that shows
+  each tensor leaf in the logical order of its expression, without rebuilding the
+  leaves. The `PresentationPortPlan` is keyed by the occurrence of a leaf, so equal
+  leaves in different terms can have different orders.
+  `presentation_fragment` is removed in favour of this plan.
+- The Dirac matrices (`gamma`, `gamma0`, `gamma5`, `projp`, `projm`) and the color
+  tensors `t` and `f` print through Spenso's structured tensor notation, so Symbolica
+  renders, groups and pages them in every mode, including MathML. The color scalars
+  `gram`, `cas`, `idx` and `Nc` return structured layouts as well. Their arguments
+  keep their own notation and viewer paths, and a degree is now delimited like any
+  other script, as in `C_(2)(F)`. Output without Spenso settings, such as
+  `RenderOptions::file()`, remains native and parseable.
+- `IndexTooling::spenso_print` returns a `String` instead of Symbolica's `AtomPrinter`.
+
+=== Fixed
+
+- The default Dirac scheme no longer moves `gamma5` through gammas of symbolic or
+  unknown Lorentz dimension to cancel a pair of `gamma5` in a trace, which applied
+  the naive anticommuting prescription without being asked. The pair is reduced
+  only when one of the two arcs between the `gamma5` holds four-dimensional gammas
+  alone; otherwise the trace stays unevaluated.
+- `simplify_algebra` now keeps its input when a complete epsilon simplification
+  round rewrites no row, preventing an oscillation between epsilon monomial
+  regrouping and colour distribution when both families are enabled together.
+
+=== Added
+
+- `GammaScheme` selects the dimensional scheme of `gamma5` and of mixed-dimension
+  words through `GammaSimplifySettings::scheme` or `with_scheme`. The default is
+  `GammaScheme::FourDimensional`; `GammaScheme::AnticommutingGamma5Pairs` restores
+  the naive anticommuting result for traces with an even number of `gamma5`.
+- `GammaScheme::Ndr` applies anticommutation on open words and retains ambiguous odd
+  axial traces. `Larin` provides bare axial-current and pseudoscalar insertions.
+  `Kks` evaluates non-cyclic ordered traces (`spenso::trace(rep, spenso::ordered(...))`,
+  built with `SymbolicTensor::trace_ordered` or `trace_ports_ordered`) at their reading cut
+  via `KksTrace`.
+- `EpsilonConvention` (`ImaginaryMinus` default / FORM, `ImaginaryPlus`,
+  `RealPlus` / Peskin–Schroeder, and `RealMinus` / Bjorken–Drell / UFO) configures
+  the four-dimensional Minkowski Levi-Civita normalization on `AlgebraSettings`,
+  `contract_epsilon4_with_convention`, and `KksTrace::evaluate_with_epsilon_convention`.
+  Linear-in-epsilon Dirac/Larin/KKS rules and Minkowski epsilon-pair contractions
+  scale together while Euclidean and color epsilons keep `+det g`.
+- The BMHV scheme of the gamma algebra, `GammaScheme::Bmhv(BmhvSpaces)`: barred
+  (`mink(slice(d, 0, 4))`), hatted (`mink(slice(d, 4, dh))`) and full (`mink(d)`)
+  Minkowski slots from `BmhvSpaces::bar_rep`, `hat_rep` and `full_rep`, canonical
+  BMHV words, trace factorisation, embeddings of the subspaces through the
+  projection `spenso::Π`, the barred Levi-Civita tensor,
+  `BmhvSpaces::declare_four_dimensional`, `BmhvSpaces::physical_projection`, and
+  `BmhvSpaces::embed_in_full_space`. Every gamma matrix of the scheme lives in
+  `4 + dh` dimensions, so the evanescent tag `dh` does not depend on how a word is
+  written. BMHV rewrites count toward the shared pass budget and honor the epsilon
+  switch. Momentum embedding keeps scalar-function arguments and denominator powers
+  scoped and reports a compact subspace vector in an unsupported tensor port.
+
 == #link("https://github.com/alphal00p/spenso/compare/idenso-v0.2.4...idenso-v0.2.5")[0.2.5] - 2026-01-08
 
 === Fixed

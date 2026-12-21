@@ -25,6 +25,7 @@ use spenso::network::graph::{NetworkEdge, NetworkLeaf, NetworkNode, NetworkOp};
 use spenso::network::library::DummyLibrary;
 use spenso::network::parsing::{LeafInterfaceCache, ParseSettings, StrictTensorFilter};
 use spenso::network::store::{NetworkStoreAccess, TensorScalarStore};
+use spenso::shadowing::ORDERED;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
@@ -43,6 +44,8 @@ use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use symbolica::id::{AliasedAtom, Pattern, Replacement};
 use symbolica::symbol;
 
+pub(crate) mod ordered_trace;
+
 impl SymbolicTensor<PartialStructure> {
     /// Canonically label internal indices while retaining the ordered external interface.
     ///
@@ -60,6 +63,13 @@ impl SymbolicTensor<PartialStructure> {
     ) -> Result<Self, CanonicalizationError> {
         if self.expression.is_zero() {
             return Ok(self.clone());
+        }
+        if self.expression.contains_symbol(*ORDERED) {
+            let settings =
+                ParseSettings::default().with_strict_tensor_filter(StrictTensorFilter::Tagged);
+            let restored =
+                ordered_trace::canonize_atom(self.expression.as_view(), &settings, new_dummy)?;
+            return Ok(SymbolicTensor::new(restored, self.structure.clone())?);
         }
         let (proofs, leaves) = self.producer_context();
         // Re-parse with the tagged grammar of typed admission: an untagged call
@@ -758,7 +768,7 @@ fn try_canonize_network_direct<Aind: AbsInd + ParseableAind + DummyAind>(
     let sum_atom = if canonical_terms.len() == 1 {
         canonical_terms.pop().unwrap()
     } else {
-        Atom::add_many(canonical_terms)
+        Atom::sum(canonical_terms)
     };
     let expression = if outer_scalar_nodes.is_empty() {
         sum_atom
@@ -768,7 +778,7 @@ fn try_canonize_network_direct<Aind: AbsInd + ParseableAind + DummyAind>(
             factors.push(scalar_subtree_to_atom(net, tree, scalar_node)?);
         }
         factors.push(sum_atom);
-        Atom::mul_many(factors)
+        Atom::product(factors)
     };
 
     if let Some((interface, mut proofs)) = admission.take() {
@@ -816,7 +826,7 @@ fn canonize_direct_summand<Aind: AbsInd + ParseableAind + DummyAind>(
         return Ok(if factors.len() == 1 {
             factors.pop().unwrap()
         } else {
-            Atom::mul_many(factors)
+            Atom::product(factors)
         });
     }
 
@@ -1000,7 +1010,7 @@ fn canonize_direct_summand<Aind: AbsInd + ParseableAind + DummyAind>(
         return Ok(if factors.len() == 1 {
             factors.pop().unwrap()
         } else {
-            Atom::mul_many(factors)
+            Atom::product(factors)
         });
     }
 
@@ -1068,7 +1078,7 @@ fn canonize_direct_summand<Aind: AbsInd + ParseableAind + DummyAind>(
     Ok(if factors.len() == 1 {
         factors.pop().unwrap()
     } else {
-        Atom::mul_many(factors)
+        Atom::product(factors)
     })
 }
 
@@ -1306,7 +1316,7 @@ fn canonize_expr_scoped<G: Ord + Hash + Clone>(
             .map(|factor| factor.to_owned())
             .collect::<Vec<_>>();
         factors.push(canonical_tensors);
-        return Ok((Atom::mul_many(factors), externals));
+        return Ok((Atom::product(factors), externals));
     }
 
     if let AtomView::Add(sum) = expr {
@@ -1334,7 +1344,7 @@ fn canonize_expr_scoped<G: Ord + Hash + Clone>(
             canonical_terms.push(canonical_term);
         }
         return Ok((
-            Atom::add_many(canonical_terms),
+            Atom::sum(canonical_terms),
             expected_externals.unwrap_or_default(),
         ));
     }
@@ -1417,7 +1427,7 @@ fn canonize_product_factors<G: Ord + Hash + Clone>(
         let atom = if factors.len() == 1 {
             factors[0].to_owned()
         } else {
-            Atom::mul_many(factors.iter().map(|factor| factor.to_owned()))
+            Atom::product(factors.iter().map(|factor| factor.to_owned()))
         };
         return Ok((atom, BTreeSet::new()));
     }
@@ -1851,7 +1861,7 @@ fn reconstruct_canonical<G: Eq>(
                     processed_slots,
                 ));
             }
-            Atom::mul_many(factors)
+            Atom::product(factors)
         }
         CanonGraphNode::Add => {
             let mut cur_used = used_slots.to_vec();
@@ -1882,7 +1892,7 @@ fn reconstruct_canonical<G: Eq>(
                 }
                 terms.push(term);
             }
-            Atom::add_many(terms)
+            Atom::sum(terms)
         }
         CanonGraphNode::Fun(head) => {
             let head = head.0;
@@ -2597,11 +2607,25 @@ impl PartialOrd for DetRep {
 fn cmp_dimension_deterministic(left: Dimension, right: Dimension) -> Ordering {
     match (left, right) {
         (Dimension::Concrete(a), Dimension::Concrete(b)) => a.cmp(&b),
-        (Dimension::Concrete(_), Dimension::Symbolic(_) | Dimension::Expr(_)) => Ordering::Less,
-        (Dimension::Symbolic(_) | Dimension::Expr(_), Dimension::Concrete(_)) => Ordering::Greater,
+        (
+            Dimension::Concrete(_),
+            Dimension::Symbolic(_) | Dimension::Expr(_) | Dimension::Slice(_),
+        ) => Ordering::Less,
+        (
+            Dimension::Symbolic(_) | Dimension::Expr(_) | Dimension::Slice(_),
+            Dimension::Concrete(_),
+        ) => Ordering::Greater,
         (Dimension::Symbolic(a), Dimension::Symbolic(b)) => a.get_name().cmp(b.get_name()),
-        (Dimension::Symbolic(_), Dimension::Expr(_)) => Ordering::Less,
-        (Dimension::Expr(_), Dimension::Symbolic(_)) => Ordering::Greater,
+        (Dimension::Symbolic(_), Dimension::Expr(_) | Dimension::Slice(_)) => Ordering::Less,
+        (Dimension::Expr(_) | Dimension::Slice(_), Dimension::Symbolic(_)) => Ordering::Greater,
+        (Dimension::Expr(_), Dimension::Slice(_)) => Ordering::Less,
+        (Dimension::Slice(_), Dimension::Expr(_)) => Ordering::Greater,
+        // The bounds of a slice are never slices themselves.
+        (Dimension::Slice(a), Dimension::Slice(b)) => {
+            cmp_dimension_deterministic(a.root(), b.root())
+                .then_with(|| cmp_dimension_deterministic(a.offset(), b.offset()))
+                .then_with(|| cmp_dimension_deterministic(a.len(), b.len()))
+        }
         (Dimension::Expr(a), Dimension::Expr(b)) => {
             if a == b {
                 Ordering::Equal
@@ -3503,7 +3527,7 @@ mod typed_tests {
             let spectator = if size == 0 {
                 Atom::one()
             } else {
-                Atom::add_many((0..size).map(|i| {
+                Atom::sum((0..size).map(|i| {
                     let slot = rep
                         .slot::<AbstractIndex, _>(AbstractIndex::Normal(86500 + i))
                         .to_atom();

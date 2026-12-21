@@ -233,12 +233,13 @@ pub(crate) fn to_dots_impl(expr: AtomView) -> Atom {
         }
     }
 
-    // A metric carrying a vector as one argument is a contraction, not a
-    // rank-one function with that vector as a scalar label.
+    // A metric or projection carrying a vector as one argument is a contraction,
+    // not a rank-one function with that vector as a scalar label.
     let [vector_f, vector_g] = [RS.f_, RS.g_].map(|head| {
-        head.restrict(WildcardRestriction::filter(
-            |matched| !matches!(matched, Match::FunctionName(symbol) if *symbol == ETS.metric),
-        ))
+        head.restrict(WildcardRestriction::filter(|matched| {
+            !matches!(matched, Match::FunctionName(symbol)
+                    if InterfaceInference::is_pairing_head(*symbol))
+        }))
     });
 
     expr.replace(

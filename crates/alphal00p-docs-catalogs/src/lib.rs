@@ -20,7 +20,7 @@ use alphal00p_docs_schema::{
     DocScope, DocText, SourceLocation,
 };
 use eyre::{ContextCompat, Result, WrapErr, bail, ensure};
-use python_stub::python_declarations;
+use python_stub::{python_declarations, python_module_docstring};
 
 // Keep the proc-macro integration in this internal adapter crate so the
 // independently publishable product crates do not acquire documentation-only
@@ -116,6 +116,15 @@ mod annotated_scopes {
     )]
     mod feynkit_kinematics {}
 
+    /// Compiles event analysis into sparse workers and independent statistical accumulators.
+    /// See #link("reference/rust/")[full Rustdoc] for this component.
+    #[alphal00p_docs::scope(
+        id = "feynkit-observables",
+        title = "feynkit-observables supported API",
+        format = "typst"
+    )]
+    mod feynkit_observables {}
+
     /// Carries model-aware diagrams, momentum routing, and symbolic numerators.
     /// See #link("reference/rust/")[full Rustdoc] for this component.
     #[alphal00p_docs::scope(
@@ -175,6 +184,7 @@ mod annotated_scopes {
             "feynkit-model" => Some(__alphal00p_docs_scope_feynkit_model()),
             "feynkit-ufo" => Some(__alphal00p_docs_scope_feynkit_ufo()),
             "feynkit-kinematics" => Some(__alphal00p_docs_scope_feynkit_kinematics()),
+            "feynkit-observables" => Some(__alphal00p_docs_scope_feynkit_observables()),
             "feynkit-graph" => Some(__alphal00p_docs_scope_feynkit_graph()),
             "feynkit-amplitude" => Some(__alphal00p_docs_scope_feynkit_amplitude()),
             "feynkit-generator" => Some(__alphal00p_docs_scope_feynkit_generator()),
@@ -392,6 +402,7 @@ fn rust_examples(component: &str) -> Result<&'static [RustExampleSpec]> {
         "feynkit-model" => Ok(FEYNKIT_MODEL),
         "feynkit-ufo" => Ok(FEYNKIT_UFO),
         "feynkit-kinematics" => Ok(FEYNKIT_KINEMATICS),
+        "feynkit-observables" => Ok(FEYNKIT_OBSERVABLES),
         "feynkit-graph" => Ok(FEYNKIT_GRAPH),
         "feynkit-amplitude" => Ok(FEYNKIT_AMPLITUDE),
         "feynkit-generator" => Ok(FEYNKIT_GENERATOR),
@@ -429,6 +440,12 @@ const FEYNKIT_GRAPH: &[RustExampleSpec] = &[example!(
     "FeynmanDiagram",
     "rust",
     "use feynkit_graph::FeynmanDiagram;\nfn round_trip(diagram: &FeynmanDiagram) -> Result<FeynmanDiagram, feynkit_graph::DiagramError> {\n    FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json()?)\n}"
+)];
+
+const FEYNKIT_OBSERVABLES: &[RustExampleSpec] = &[example!(
+    "ObservableBundleDefinition",
+    "rust",
+    "use feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};\nlet definition = ObservableBundleDefinition::new(&EventProcessingSettings::default())?;\nlet mut worker = definition.worker();\nlet mut accumulator = definition.accumulator();\nworker.accumulate_sample(&Vec::new(), &1.0_f64)?;\nlet delta = worker.take_delta();\nassert_eq!(delta.sample_count(), 1);\naccumulator.merge_delta(&delta)?;"
 )];
 
 const FEYNKIT_AMPLITUDE: &[RustExampleSpec] = &[example!(
@@ -519,22 +536,22 @@ const GAMMALOOPRS: &[RustExampleSpec] = &[
     example!(
         "HistogramSnapshot::merge",
         "rust",
-        "let left = gammalooprs::observables::HistogramAccumulatorState::default().snapshot(); let right = gammalooprs::observables::HistogramAccumulatorState::default().snapshot(); let merged = left.merge(&right)?;"
+        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState}; let left = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?.snapshot(); let right = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?.snapshot(); let merged = left.merge(&right)?;"
     ),
     example!(
         "HistogramSnapshot::rebin",
         "rust",
-        "let accumulator = gammalooprs::observables::HistogramAccumulatorState::continuous(\"energy\".into(), \"weighted events\".into(), gammalooprs::observables::ObservablePhase::Real, gammalooprs::observables::ObservableValueTransform::Identity, 0.0, 4.0, false, false, 4); let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
+        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState, CovarianceMode}; let mut accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig { title: \"energy\".into(), type_description: \"weighted events\".into(), x_max: 4.0, n_bins: 4, ..ContinuousHistogramConfig::default() })?; accumulator.configure_statistics(CovarianceMode::Full)?; let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
     ),
     example!(
         "HistogramAccumulatorState",
         "rust",
-        "let accumulator = gammalooprs::observables::HistogramAccumulatorState::default();"
+        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState}; let accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?;"
     ),
     example!(
         "HistogramAccumulatorState::snapshot",
         "rust",
-        "let accumulator = gammalooprs::observables::HistogramAccumulatorState::default(); let snapshot = accumulator.snapshot();"
+        "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState}; let accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?; let snapshot = accumulator.snapshot();"
     ),
     example!(
         "set_interrupt_handler",
@@ -970,11 +987,12 @@ fn python_scope(request: &CatalogRequest, workspace_root: &Path, stub: &Path) ->
         &request.component_id,
         format!("{} Python API", request.product_title),
     );
-    root.docs = Some(DocText::new(
-        DocFormat::PythonDocstring,
-        format!("Exports registered by {}.", request.package),
-    ));
-    root.summary = Some("Ordered Python module exports".to_owned());
+    // Only an authored module docstring describes the module; stubs without
+    // one get no generated stand-in.
+    if let Some(docs) = python_module_docstring(&source) {
+        root.summary = Some(first_sentence(&docs));
+        root.docs = Some(DocText::new(DocFormat::PythonDocstring, docs));
+    }
     let mut exports = DocScope::new("exports", "Module exports");
     for declaration in declarations {
         let supported = python_export_is_supported(&request.component_id, &declaration.name)?;
@@ -1175,6 +1193,7 @@ mod tests {
             "feynkit-model",
             "feynkit-ufo",
             "feynkit-kinematics",
+            "feynkit-observables",
             "feynkit-graph",
             "feynkit-generator",
             "feynkit-cff",
@@ -1347,7 +1366,18 @@ mod tests {
             .values()
             .flat_map(|item| item.members.iter().map(move |member| (item, member)))
             .collect::<Vec<_>>();
-        assert_eq!(members.len(), 67);
+        assert!(
+            supported.items["HistogramAccumulatorState"]
+                .members
+                .is_empty(),
+            "live histogram fields are private"
+        );
+        assert_eq!(
+            supported.items["HistogramSnapshot"].members.len(),
+            18,
+            "published snapshot fields belong in the member catalogue"
+        );
+        assert_eq!(members.len(), 50);
         let undocumented = members
             .iter()
             .filter(|(_, member)| {

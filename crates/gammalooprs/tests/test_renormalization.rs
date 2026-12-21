@@ -1245,8 +1245,8 @@ fn rqft_single_ghost_diagram_import_matches_full_fixture() {
         assert_eq!(single.global_prefactor, full.global_prefactor);
         // The DOT includes the ordered edges, vertices, and their local numerators.
         assert_eq!(
-            single.dot_serialize(&dot_settings),
-            full.dot_serialize(&dot_settings),
+            single.dot_serialize(&dot_settings).unwrap(),
+            full.dot_serialize(&dot_settings).unwrap(),
             "d{diagram}",
         );
     }

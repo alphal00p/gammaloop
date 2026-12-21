@@ -4,6 +4,7 @@ use crate::utils::test_utils::ModelFixtureExt;
 use std::io::Cursor;
 use std::sync::Arc;
 
+use symbolica::atom::AtomCore;
 use symbolica::state::State;
 
 use super::*;

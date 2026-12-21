@@ -70,7 +70,7 @@ class ScopedIndicesTests(unittest.TestCase):
             assert isinstance(html, str)
             root = ET.fromstring(html[html.index("<math") : html.index("</math>") + 7])
             visible = unicodedata.normalize("NFKC", "".join(root.itertext()))
-            self.assertIn("μ", visible)
+            self.assertIn("ν", visible)
             self.assertIn("′", visible)
             self.assertNotIn("hedge", visible)
             self.assertNotIn("index_scope", visible)

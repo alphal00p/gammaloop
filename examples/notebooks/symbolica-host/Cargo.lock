@@ -980,14 +980,12 @@ dependencies = [
  "itertools 0.14.0",
  "linnest",
  "linnet",
- "nu-ansi-term",
  "once_cell",
  "serde",
  "serde_json",
  "spenso",
  "symbolica",
  "symbolica-notation",
- "symbolica-utils",
  "thiserror",
 ]
 
@@ -995,8 +993,11 @@ dependencies = [
 name = "feynkit-kinematics"
 version = "0.1.0"
 dependencies = [
+ "bincode",
+ "bincode-trait-derive",
  "linnet",
  "numerica",
+ "schemars",
  "serde",
  "spenso",
  "symbolica",
@@ -1022,6 +1023,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "feynkit-observables"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "bincode-trait-derive",
+ "blake3",
+ "feynkit-kinematics",
+ "numerica",
+ "schemars",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "spenso",
+ "symbolica-utils",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "feynkit-py"
 version = "0.1.0"
 dependencies = [
@@ -1031,6 +1050,7 @@ dependencies = [
  "feynkit-graph",
  "feynkit-kinematics",
  "feynkit-model",
+ "feynkit-observables",
  "feynkit-tensor",
  "feynkit-ufo",
  "idenso",
@@ -1301,7 +1321,7 @@ dependencies = [
 [[package]]
 name = "graphica"
 version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
 dependencies = [
  "ahash 0.8.12",
  "dyn-clone",
@@ -1421,7 +1441,6 @@ dependencies = [
  "eyre",
  "itertools 0.14.0",
  "linnet",
- "nu-ansi-term",
  "spenso",
  "spenso-macros",
  "symbolica",
@@ -1966,8 +1985,8 @@ dependencies = [
 
 [[package]]
 name = "numerica"
-version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80"
+version = "3.1.0"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
 dependencies = [
  "ahash 0.8.12",
  "astro-float",
@@ -2025,17 +2044,18 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "oneloop"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/oneloopmaster?rev=73102242c9c35e92be30f4e1f877e141b8f73c6c#73102242c9c35e92be30f4e1f877e141b8f73c6c"
+source = "git+https://github.com/alphal00p/oneloopmaster?rev=9f9f04d27d165aa642594b067bb5ac9f0b862e5f#9f9f04d27d165aa642594b067bb5ac9f0b862e5f"
 dependencies = [
  "bincode",
  "symbolica",
  "symjit",
+ "xprec",
 ]
 
 [[package]]
 name = "oneloop-python"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/oneloopmaster?rev=73102242c9c35e92be30f4e1f877e141b8f73c6c#73102242c9c35e92be30f4e1f877e141b8f73c6c"
+source = "git+https://github.com/alphal00p/oneloopmaster?rev=9f9f04d27d165aa642594b067bb5ac9f0b862e5f#9f9f04d27d165aa642594b067bb5ac9f0b862e5f"
 dependencies = [
  "oneloop",
  "pyo3",
@@ -2451,6 +2471,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ref-cast"
+version = "1.0.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f354300ae66f76f1c85c5f84693f0ce81d747e2c3f21a45fef496d89c960bf7d"
+dependencies = [
+ "ref-cast-impl",
+]
+
+[[package]]
+name = "ref-cast-impl"
+version = "1.0.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7186006dcb21920990093f30e3dea63b7d6e977bf1256be20c3563a5db070da"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "ref-ops"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2738,6 +2778,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "schemars"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2b42f36aa1cd011945615b92222f6bf73c599a102a300334cd7f8dbeec726cc"
+dependencies = [
+ "dyn-clone",
+ "ref-cast",
+ "schemars_derive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "schemars_derive"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d115b50f4aaeea07e79c1912f645c7513d81715d0420f8bc77a18c6260b307f"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2785,6 +2850,17 @@ name = "serde_derive"
 version = "1.0.228"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+]
+
+[[package]]
+name = "serde_derive_internals"
+version = "0.29.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18d26a20a969b9e3fdf2fc2d9f21eda6c40e2de84c9408bb5d3b05d499aae711"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3092,8 +3168,8 @@ dependencies = [
 
 [[package]]
 name = "symbolica"
-version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80"
+version = "3.0.2"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
 dependencies = [
  "ahash 0.8.12",
  "append-only-vec",
@@ -3172,9 +3248,9 @@ dependencies = [
 
 [[package]]
 name = "symjit"
-version = "2.27.3"
+version = "2.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d5297d2ef25e396f984747fd0e480aaabb08e40e424f9cd07811efc6b20c140"
+checksum = "2ad639c28b6b52454df7bc85028197781a29876d68c9fd535ed75de9ba2da056"
 dependencies = [
  "ahash 0.8.12",
  "anyhow",
@@ -4152,9 +4228,9 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xprec"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39a30f7277acb4ef10faeec631c7fbb0ff92355bea37e1b01a63f3803c78e319"
+checksum = "6e736c2312fb577875c99665eae274f51a6b33489f00114602b69cf224f48a7c"
 dependencies = [
  "approx 0.5.1",
  "libm",

@@ -240,6 +240,7 @@ def _(diagram_view, mo):
 @app.cell(hide_code=True)
 def _(diagram_view, mo, vector_export):
     mo.stop(not vector_export.value or diagram_view is None)
+    assert diagram_view is not None
     try:
         _snapshot = diagram_view.outlined()
         _svg = _snapshot.to_svg()

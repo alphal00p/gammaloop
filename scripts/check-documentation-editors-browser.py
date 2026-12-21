@@ -171,7 +171,9 @@ try:
                               if (candidate?.getBoundingClientRect().width) list = candidate;
                             }
                             const panel = list?.querySelector('.cm-completionInfo');
-                            if (!list?.isConnected || !panel?.isConnected) {
+                            const boundary = list?.getRootNode()?.querySelector?.('.marimo > .contents');
+                            if (!list?.isConnected || !panel?.isConnected
+                              || (boundary && boundary.dataset.theme !== document.documentElement.dataset.theme)) {
                               stable = 0;
                               continue;
                             }
@@ -196,7 +198,9 @@ try:
                     expect(tooltip).to_be_visible()
                     # Geometry alone misses a documentation pane painted over
                     # a suggestion. Hit-test through the owning shadow root.
-                    assert tooltip.get_by_role("option").first.evaluate("""option => {
+                    assert tooltip.evaluate("""list => {
+                      const option = list.querySelector('[role="option"]');
+                      if (!option?.isConnected) return false;
                       const rect = option.getBoundingClientRect();
                       const hit = option.getRootNode().elementFromPoint(
                         rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -220,15 +224,15 @@ try:
                         assert metrics["bottom"] <= bottom + 1, metrics
                         assert metrics["radius"] == "0px", metrics
                         assert metrics["bg"] == (
-                            "rgb(45, 36, 48)"
+                            "rgb(36, 36, 45)"
                             if theme == "dark"
-                            else "rgb(249, 246, 240)"
+                            else "rgb(255, 255, 255)"
                         ), metrics
                     selected = tooltip.locator('[aria-selected="true"]')
                     assert selected.evaluate(
                         "e=>getComputedStyle(e).backgroundColor"
                     ) == (
-                        "rgb(74, 55, 80)" if theme == "dark" else "rgb(234, 223, 240)"
+                        "rgb(57, 44, 65)" if theme == "dark" else "rgb(243, 237, 247)"
                     )
                     assert page.evaluate(
                         "document.documentElement.scrollWidth <= innerWidth"
@@ -314,9 +318,7 @@ try:
                 )
                 assert info.locator(".documentation-example > pre > code").count() > 0
                 assert ">>> " not in info.inner_text()
-                assert "Atkinson Hyperlegible" in info.evaluate(
-                    "el=>getComputedStyle(el).fontFamily"
-                )
+                assert "Inter" in info.evaluate("el=>getComputedStyle(el).fontFamily")
                 assert "IBM Plex Mono" in info.locator("code").first.evaluate(
                     "el=>getComputedStyle(el).fontFamily"
                 )
@@ -482,6 +484,9 @@ try:
         page.goto(base + "products/linnet/latest/quickstart/python/")
         cell = page.locator(".documentation-cell").first
         expect(cell).to_be_visible(timeout=30000)
+        # A pristine cell has nothing to reset until its source or output changes.
+        reset = cell.get_by_role("button", name="Reset", exact=True)
+        expect(reset).to_be_disabled()
         started = []
         wheel_requests = []
         page.on(
@@ -518,11 +523,13 @@ try:
         expect(content).to_be_visible(timeout=30000)
         expect(toggle).to_be_enabled()
         expect(cell.locator(".cm-editor")).to_have_count(1)
+        original_source = content.inner_text()
         type_interactions(cell, content, "standalone")
         assert not any("documentation-python-worker" in url for url in started)
         replace_code(content, "print(6 * 7)")
+        expect(reset).to_be_enabled()
         cell.get_by_role("button", name="Run example", exact=True).click()
-        reset = cell.get_by_role("button", name="Reset", exact=True)
+        # Reset stays disabled while the run is pending.
         expect(reset).to_be_disabled()
         reset.evaluate("button => button.click()")
         expect(content).to_have_text("print(6 * 7)")
@@ -556,13 +563,17 @@ try:
                     outset:gutter.right<=frame.left+1,lineInset:line.left-frame.left};
                 }""")
                 assert "IBM Plex Mono" in metrics["font"]
-                assert metrics["size"] == "14.4px" and metrics["outset"], metrics
+                expected_size = "14.4px" if width > 608 else "13px"
+                assert metrics["size"] == expected_size and metrics["outset"], metrics
                 report["layout"].append({"width": width, "theme": theme, **metrics})
                 page.screenshot(
                     path=str(args.output / f"standalone-{width}-{theme}.png")
                 )
         page.set_viewport_size({"width": 1440, "height": 1000})
-        cell.get_by_role("button", name="Reset", exact=True).click()
+        reset.click()
+        # Restoring the original source and clearing the output leaves nothing to reset.
+        expect(content).to_have_text(original_source, use_inner_text=True)
+        expect(reset).to_be_disabled()
         graph = page.locator(".documentation-cell").nth(1)
         graph.get_by_role("button", name="Run example", exact=True).click()
         expect(graph).to_have_attribute("data-cell-state", "success", timeout=120000)
@@ -762,10 +773,15 @@ try:
                         aligned:Math.abs(p.getBoundingClientRect().top-g.getBoundingClientRect().top)<1,
                         padding:getComputedStyle(p).paddingTop,gutterPadding:getComputedStyle(g).paddingTop};
                     }""")
+                    expected_pad = (
+                        "10px" if width <= 832 and "/full/" not in page.url else "12px"
+                    )
                     assert (
                         metrics["bounded"]
                         and metrics["aligned"]
-                        and metrics["padding"] == metrics["gutterPadding"] == "12px"
+                        and metrics["padding"]
+                        == metrics["gutterPadding"]
+                        == expected_pad
                     ), metrics
                     report["layout"].append(
                         {
@@ -853,7 +869,7 @@ try:
                 )
                 expect(menu).to_have_css(
                     "background-color",
-                    "rgb(45, 36, 48)" if theme == "dark" else "rgb(249, 246, 240)",
+                    "rgb(36, 36, 45)" if theme == "dark" else "rgb(255, 255, 255)",
                 )
                 expect(menu).to_have_css("border-radius", "0px")
                 expect(search).to_be_focused()
@@ -898,7 +914,7 @@ try:
         )
         trigger.click()
         expect(page.locator('[role="dialog"]:has([cmdk-root])')).to_have_css(
-            "background-color", "rgb(45, 36, 48)"
+            "background-color", "rgb(36, 36, 45)"
         )
         page.keyboard.press("Escape")
         page.goto(

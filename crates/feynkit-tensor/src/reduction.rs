@@ -811,7 +811,7 @@ impl TensorReducer {
         }
 
         let monomial = TensorMonomial {
-            scalar: Atom::mul_many(scalar_factors),
+            scalar: Atom::product(scalar_factors),
             integrated,
             outside,
         };
@@ -1961,7 +1961,7 @@ fn outside_pairing_atoms(
 }
 
 fn outside_pairing_atom(outside: &[Outside], pairing: &[usize]) -> Atom {
-    Atom::mul_many(
+    Atom::product(
         (0..pairing.len())
             .filter(|left| *left < pairing[*left])
             .map(|left| outside_pair(&outside[left], &outside[pairing[left]])),

@@ -605,11 +605,10 @@ fn four_loop_color_zero_is_independent_of_spectators() {
                 };
                 &slots[index]
             };
-            let mut color = Atom::mul_many(
-                vertices.map(|[a, b, c]| crate::color_f!(slot(a), slot(b), slot(c))),
-            );
+            let mut color =
+                Atom::product(vertices.map(|[a, b, c]| crate::color_f!(slot(a), slot(b), slot(c))));
             if !contracted {
-                color *= Atom::mul_many(connections.map(|[a, b]| g!(slot(a), slot(b))));
+                color *= Atom::product(connections.map(|[a, b]| g!(slot(a), slot(b))));
             }
             for (spectator_kind, spectator) in [
                 ("none", Atom::one()),
@@ -1602,7 +1601,7 @@ fn completed_color_coefficients_preserve_factored_spectators_and_unchanged_rows(
         let result = source.simplify_algebra(&settings).unwrap();
         assert_eq!(
             result.expression,
-            Atom::add_many([p!(&rho), q!(&rho)].map(|vector| {
+            Atom::sum([p!(&rho), q!(&rho)].map(|vector| {
                 Atom::num(4 * remainder) * scalar.expand_num() * g!(&rho, &sigma) * vector
             })) + &unchanged
         );

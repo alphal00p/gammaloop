@@ -22,4 +22,6 @@ thiserror = { workspace = true }
 vectorize = "0.2.0"
 
 [features]
+default = ["native"]
 native = ["symbolica/integer-gmp", "symbolica/float-mpfr"]
+wasm = ["symbolica/wasm"]

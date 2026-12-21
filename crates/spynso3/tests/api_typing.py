@@ -68,6 +68,17 @@ def check_types(
         sp.TensorExpression.g(representation("mu"), representation("nu")),
         sp.TensorExpression,
     )
+    subspace = representation.slice(0, scalar)
+    assert_type(subspace, sp.Representation)
+    assert_type(
+        sp.TensorExpression.proj(representation("mu"), subspace), sp.TensorExpression
+    )
+    assert_type(representation.proj("mu", subspace, "x"), sp.TensorExpression)
+    assert_type(sp.TensorName.proj(), sp.TensorName)
+    assert_type(
+        sp.TensorPattern.proj(representation, S("i_"), subspace, S("j_")),
+        sp.TensorPattern,
+    )
     assert_type(sp.TensorExpression.gamma0(4), sp.TensorExpression)
     assert_type(sp.TensorExpression.charge_conjugation(4), sp.TensorExpression)
     assert_type(sp.TensorExpression.levi_civita(representation), sp.TensorExpression)

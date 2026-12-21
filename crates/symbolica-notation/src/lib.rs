@@ -15,6 +15,7 @@
 mod index_display;
 mod mathml;
 mod mathml_subset;
+mod print_fragment;
 mod registry;
 
 pub use index_display::{IndexDisplay, IndexDisplayError};

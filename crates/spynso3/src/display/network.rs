@@ -1,5 +1,6 @@
 //! Native SVG network drawing with direct MathML node and port labels.
 use crate::display;
+use crate::display::notation::TensorNotation;
 use crate::display::{DisplaySettings, IndexAliases, TensorDisplayMode, metadata};
 use crate::metadata::SpensoRepresentationName;
 use crate::network::SpensoNet;
@@ -17,7 +18,6 @@ use serde_json::{Value, json};
 use spenso::network::graph::{NetworkEdge, NetworkLeaf, NetworkNode, NetworkOp};
 use spenso::network::parsing::ShadowedStructure;
 use spenso::network::store::TensorScalarStore;
-use spenso::network::tags::mathml;
 use spenso::structure::HasName;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialIndex;
@@ -25,10 +25,11 @@ use spenso::structure::slot::{IsAbstractSlot, ParseableAind};
 use spenso::tensors::complex::RealOrComplexTensor;
 use spenso::tensors::data::DataTensor;
 use spenso::tensors::parametric::MixedTensor;
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use symbolica::atom::{Atom, FunctionBuilder, Symbol};
-use symbolica::printer::PrintState;
+
+/// Longest MathML of a label inside the graph drawing.
+const MAX_LABEL_BYTES: usize = 4096;
 
 /// Domain details feed Linnet's common hover and click inspector.
 struct NetworkLabel {
@@ -57,34 +58,13 @@ impl NetworkLabel {
 
     fn atom(&mut self, atom: &Atom, settings: &DisplaySettings, aliases: &IndexAliases) {
         self.value = display::format_atom_with_mode(atom, TensorDisplayMode::Plain, false);
-        let options = settings.mathml_options();
-        let invalid_label = Cell::new(false);
-        let mathml = mathml::expression(
-            atom.as_view(),
-            &options,
-            &PrintState::new(),
-            &|representation, index| {
-                let key = (representation, index.to_owned());
-                if let Some((_, display)) = aliases.entries.get(&key) {
-                    let rendered = display.to_mathml();
-                    invalid_label.set(invalid_label.get() || rendered.is_none());
-                    return rendered;
-                }
-                let source = aliases.source_indices.get(&key)?;
-                let rendered =
-                    mathml::expression(source.as_view(), &options, &PrintState::new(), &|_, _| {
-                        None
-                    });
-                invalid_label.set(invalid_label.get() || rendered.is_err());
-                rendered.ok()
-            },
-        );
+        // Graph labels are bounded offers: a longer or rejected export keeps literal text.
+        let mathml = TensorNotation::new(atom.as_view(), aliases)
+            .export(&settings.mathml_options())
+            .ok()
+            .filter(|mathml| mathml.len() <= MAX_LABEL_BYTES);
         self.source = LabelSource {
-            // Graph labels are bounded offers: a rejected export keeps literal text.
-            mathml: mathml
-                .ok()
-                .filter(|_| !invalid_label.get())
-                .unwrap_or_else(|| LabelSource::text(&self.value).mathml),
+            mathml: mathml.unwrap_or_else(|| LabelSource::text(&self.value).mathml),
             typst: Some(format!(
                 "${}$",
                 display::format_atom_with_mode(atom, TensorDisplayMode::Typst, false)
@@ -727,7 +707,10 @@ mod tests {
         let mut label = NetworkLabel::new("scalar", "Scalar", "");
         label.atom(&atom, &DisplaySettings::default(), &IndexAliases::default());
         assert!(
-            label.source.mathml.contains("<mo>+</mo>"),
+            label
+                .source
+                .mathml
+                .contains(r#"<mo form="infix">+</mo><mi>x</mi>"#),
             "{}",
             label.source.mathml
         );
@@ -754,7 +737,7 @@ mod tests {
 
     #[test]
     fn network_aliases_are_shared_without_rewriting_source_atoms() {
-        let head = SymbolBuilder::new(wrap_symbol!("network_mathml_tests::hedge"))
+        let head = SymbolBuilder::new(wrap_symbol!("gammalooprs::hedge"))
             .with_tags([SPENSO_TAG.index.clone()])
             .build()
             .unwrap();
@@ -766,17 +749,17 @@ mod tests {
         };
         let rep = LibraryRep::from(Minkowski {});
         let tensor = FunctionBuilder::new(SPENSO_TAG.tensor_symbol("network_mathml_tests::T"))
-            .add_arg(rep.to_symbolic([Atom::num(4), index(0)]))
             .add_arg(rep.to_symbolic([Atom::num(4), index(1)]))
+            .add_arg(rep.to_symbolic([Atom::num(4), index(2)]))
             .finish();
         let original = tensor.to_canonical_string();
         let aliases = IndexAliases::for_atom(&tensor, "alphabet");
         assert_eq!(aliases.entries.len(), 2);
         let mut label = NetworkLabel::new("tensor", "Tensor", "");
         label.atom(&tensor, &DisplaySettings::default(), &aliases);
-        for (_, display) in aliases.entries.values() {
+        for name in ["𝜇", "𝜈"] {
             assert!(
-                label.source.mathml.contains(&display.to_mathml().unwrap()),
+                label.source.mathml.contains(&format!(">{name}</mi>")),
                 "{}",
                 label.source.mathml
             );

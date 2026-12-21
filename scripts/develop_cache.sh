@@ -48,3 +48,84 @@ development_cached_output() (
     touch "$cache" 2>/dev/null || true
     readlink "$cache/root"
 )
+
+# Stage the workspace's declared Symbolica render assets into a content-hashed
+# cache directory so native Cargo and cargo-dyndrv test/run sessions work outside
+# `nix develop` without invalidating compiler requests.
+development_ensure_render_data() {
+    local workspace_root=${1:-} python_bin=${2:-}
+    [[ -z ${SYMBOLICA_DATA_DIRECTORY:-} ]] || return 0
+    [[ -n $workspace_root && -f $workspace_root/crates/linnet-render-py/data.json ]] || return 0
+    [[ -n $python_bin && -x $python_bin ]] || return 0
+    local cache_home staged
+    cache_home=$(development_cache_home)
+    staged=$("$python_bin" - "$workspace_root" "$cache_home" <<'PY'
+import hashlib, json, os, shutil, sys, tempfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+cache_home = Path(sys.argv[2])
+consumer = root / "crates" / "linnet-render-py"
+manifest = consumer / "data.json"
+manifest_bytes = manifest.read_bytes()
+assets = json.loads(manifest_bytes)["assets"]
+
+hasher = hashlib.sha256()
+hasher.update(manifest_bytes)
+entries = []
+for asset in assets:
+    if asset.get("package") is not None:
+        continue
+    name, rel = Path(asset["name"]), Path(asset["path"])
+    if name.is_absolute() or ".." in name.parts or rel.is_absolute() or ".." in rel.parts:
+        raise SystemExit(f"invalid render asset path in {manifest}: {asset!r}")
+    source = consumer / rel
+    if not source.is_file():
+        raise SystemExit(0)
+    data = source.read_bytes()
+    hasher.update(str(name).encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(data)
+    hasher.update(b"\0")
+    entries.append((name, data))
+
+license_file = consumer / "fonts" / "STIX-Two-OFL.txt"
+license_data = None
+if license_file.is_file():
+    license_data = license_file.read_bytes()
+    hasher.update(b"STIX-Two-OFL.txt\0")
+    hasher.update(license_data)
+
+parent = cache_home / "gammaloop-render-data"
+dest = parent / hasher.hexdigest()[:32]
+ready = dest / ".ready"
+if ready.is_file():
+    print(dest)
+    raise SystemExit(0)
+
+parent.mkdir(parents=True, exist_ok=True)
+tmp = Path(tempfile.mkdtemp(prefix=".tmp-", dir=parent))
+try:
+    for name, data in entries:
+        target = tmp / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    if license_data is not None:
+        (tmp / "STIX-Two-OFL.txt").write_bytes(license_data)
+    (tmp / ".ready").write_text("ok\n", encoding="utf-8")
+    try:
+        os.rename(tmp, dest)
+    except OSError:
+        if not ready.is_file():
+            raise
+        shutil.rmtree(tmp, ignore_errors=True)
+except Exception:
+    shutil.rmtree(tmp, ignore_errors=True)
+    raise
+print(dest)
+PY
+    ) || return 0
+    if [[ -n $staged && -d $staged ]]; then
+        export SYMBOLICA_DATA_DIRECTORY="$staged"
+    fi
+}

@@ -1,21 +1,31 @@
 /* Shared source typography and palette, including adopted editor shadow styles. */
 :root, :host {
-  --font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --code-size: 14.4px;
   --code-leading: 22.32px;
   --code-gutter: 44px;
+  --code-pad-block: 12px;
+  --code-pad-inline: 16px;
+}
+/* Narrow pages keep a symmetric reading column; only source blocks are inset
+   to hold a slimmer outset gutter (site.css owns that inset). */
+@media (max-width: 52rem) {
+  :root, :host { --code-gutter: 30px; }
+}
+@media (max-width: 38rem) {
+  :root, :host { --code-size: 13px; --code-leading: 20px; }
 }
 /* A code editor contains block layout. An inline custom-element host leaves
    stale scrollable overflow in WebKit after completion/theme changes. */
 :host(marimo-code-editor) { display: block; min-width: 0; }
 :root, [data-code-theme="light"] {
-  --popup-surface: #f9f6f0;
-  --popup-selected: #eadff0;
-  --popup-accent: #745080;
+  --popup-surface: #ffffff;
+  --popup-selected: #f3edf7;
+  --popup-accent: #6d367e;
   --surface: #fff;
-  --ink: #333;
-  --ink-muted: #625b63;
-  --hairline: #d9cfd9;
+  --ink: #444450;
+  --ink-muted: #62626e;
+  --hairline: #dcdce2;
   --syntax-call: #4b69c6;
   --syntax-comment: #74747c;
   --syntax-keyword: #d73948;
@@ -26,13 +36,13 @@
   --syntax-string: #198810;
 }
 :root[data-theme="dark"], [data-code-theme="dark"] {
-  --popup-surface: #2d2430;
-  --popup-selected: #4a3750;
-  --popup-accent: #d8b9e3;
-  --surface: #2d2430;
-  --ink: #eee8ef;
-  --ink-muted: #c7bdc9;
-  --hairline: #57475b;
+  --popup-surface: #24242d;
+  --popup-selected: #392c41;
+  --popup-accent: #dfafea;
+  --surface: #1e1e26;
+  --ink: #d4d2dd;
+  --ink-muted: #afaebd;
+  --hairline: #393942;
   --syntax-call: #9cb5ff;
   --syntax-comment: #aaa3ad;
   --syntax-keyword: #ff8793;
@@ -44,13 +54,13 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]):not([data-code-theme]) {
-    --popup-surface: #2d2430;
-    --popup-selected: #4a3750;
-    --popup-accent: #d8b9e3;
-    --surface: #2d2430;
-    --ink: #eee8ef;
-    --ink-muted: #c7bdc9;
-    --hairline: #57475b;
+    --popup-surface: #24242d;
+    --popup-selected: #392c41;
+    --popup-accent: #dfafea;
+    --surface: #1e1e26;
+    --ink: #d4d2dd;
+    --ink-muted: #afaebd;
+    --hairline: #393942;
     --syntax-call: #9cb5ff;
     --syntax-comment: #aaa3ad;
     --syntax-keyword: #ff8793;
@@ -63,16 +73,16 @@
 }
 
 .code-frame { border-radius: 0 !important; position: relative; min-width: 0; margin-block: 1.5rem; border: 1px solid var(--hairline); background: var(--surface); }
-.code-frame > pre { border-radius: 0 !important; margin: 0; border: 0 !important; padding: 12px 16px; }
+.code-frame > pre { border-radius: 0 !important; margin: 0; border: 0 !important; padding: var(--code-pad-block) var(--code-pad-inline); }
 .code-frame::before, .code-frame::after {
   content: ''; position: absolute; width: .6rem; height: .6rem; z-index: 3; border-color: var(--ink-muted); pointer-events: none;
 }
 .code-frame::before { top: -1px; left: -1px; border-top: 2px solid; border-left: 2px solid; }
 .code-frame::after { bottom: -1px; right: -1px; border-bottom: 2px solid; border-right: 2px solid; }
-.code-line-numbers { position: absolute; right: 100%; top: 0; width: var(--code-gutter); padding: 12px 9px 12px 0; text-align: right; white-space: pre; user-select: none; color: var(--ink-muted); font: 400 var(--code-size)/var(--code-leading) var(--font-mono); }
+.code-line-numbers { position: absolute; right: 100%; top: 0; bottom: 0; overflow: hidden; width: var(--code-gutter); padding: var(--code-pad-block) 9px var(--code-pad-block) 0; text-align: right; white-space: pre; user-select: none; color: var(--ink-muted); font: 400 var(--code-size)/var(--code-leading) var(--font-mono); }
 .code-line-numbers::before { content: attr(data-line-numbers); }
 
-.documentation-type-info { box-sizing: border-box; width: max-content; max-width: min(40rem, calc(100vw - 32px)); max-height: min(24rem, calc(100dvh - var(--notebook-bar-height, 0px) - 32px)); overflow: auto; overflow-wrap: anywhere; padding: 8px 12px; white-space: normal; font: 14px/1.5 "Atkinson Hyperlegible", sans-serif; color: var(--ink); background: var(--popup-surface); border: 1px solid var(--hairline); }
+.documentation-type-info { box-sizing: border-box; width: max-content; max-width: min(40rem, calc(100vw - 32px)); max-height: min(24rem, calc(100dvh - var(--notebook-bar-height, 0px) - 32px)); overflow: auto; overflow-wrap: anywhere; padding: 8px 12px; white-space: normal; font: 14px/1.5 "Inter", sans-serif; color: var(--ink); background: var(--popup-surface); border: 1px solid var(--hairline); }
 .documentation-type-info > :first-child { margin-top: 0; }
 .documentation-type-info > :last-child { margin-bottom: 0; }
 .cm-tooltip .documentation-type-info p { margin-block: .5em; }
@@ -100,6 +110,17 @@
 .cm-tooltip .documentation-type-info a { color: var(--link); }
 .documentation-signature { position: fixed; z-index: 45; pointer-events: none; }
 .documentation-signature code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.documentation-pager {
+  --foreground: var(--ink);
+  --background: var(--surface);
+  --border: var(--hairline);
+  --muted: var(--popup-selected);
+  --muted-foreground: var(--ink-muted);
+  --primary: var(--popup-accent);
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
 
 /* CodeMirror inserts these outside the scroller, and completion documentation
    is a separate tooltip. Override the pinned light/dark base theme together. */
@@ -204,26 +225,31 @@
 }
 :is(.live-notebook, #root, :host) .codehilite-wrapper > .codehilite.code-frame > pre {
   margin: 0;
-  padding: 12px 3.6rem 12px 16px;
+  padding: var(--code-pad-block) 12px var(--code-pad-block) var(--code-pad-inline);
+}
+/* The frame's surface holds a non-scrolling lane for the copy control, so no
+   source scrolls beneath it. */
+:is(.live-notebook, #root, :host) .codehilite-wrapper:has(> div > button) > .codehilite.code-frame {
+  padding-right: 2.75rem;
 }
 :is(.live-notebook, #root, :host) .codehilite-wrapper:has(> .codehilite.code-frame) > div:has(> button) {
   position: absolute;
-  top: .5rem;
-  right: .5rem;
+  top: 7px;
+  right: 6px;
   z-index: 2;
   opacity: 1;
 }
 :is(.live-notebook, #root, :host) .codehilite-wrapper > div > button {
   display: grid;
   place-items: center;
-  width: 1.9rem;
-  height: 1.9rem;
+  width: 32px;
+  height: 32px;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--hairline);
+  border: 1px solid transparent;
   border-radius: 0;
-  background: var(--surface);
-  color: var(--link, var(--ink-muted));
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--ink-muted);
   cursor: pointer;
 }
 :is(.live-notebook, #root, :host) .codehilite-wrapper > div > button svg {
@@ -232,7 +258,9 @@
   padding: 0;
 }
 :is(.live-notebook, #root, :host) .codehilite-wrapper > div > button:hover {
+  border-color: var(--hairline);
   background: var(--accent-soft, var(--surface));
+  color: var(--link, var(--ink));
 }
 :is(.live-notebook, #root, :host) .codehilite-wrapper > div > button:focus-visible {
   outline: 2px solid var(--link, var(--ink));

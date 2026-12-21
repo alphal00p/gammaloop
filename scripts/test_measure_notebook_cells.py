@@ -78,6 +78,41 @@ class CellTimingTests(unittest.TestCase):
             @app.cell
             def _():
                 import marimo as mo
+                batch_size = mo.ui.dropdown([1, 4], value=4)
+                batches = mo.ui.slider(1, 4, value=2)
+                map_scale = mo.ui.slider(0.5, 2.0, value=1.0)
+                channel_alpha = mo.ui.slider(0.0, 4.0, value=2.0)
+                random_seed = mo.ui.number(0, 10, value=7)
+                run_integration = mo.ui.run_button()
+                return (
+                    batch_size,
+                    batches,
+                    channel_alpha,
+                    map_scale,
+                    random_seed,
+                    run_integration,
+                )
+
+            @app.cell
+            def _(batch_size, run_integration):
+                assert run_integration.value is True
+                assert batch_size.value == 4
+                return
+            """,
+            "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py",
+        )
+        self.assertEqual(
+            receipt["settings"],
+            {"batch_size": 4, "batches": 2, "scale": 1.0, "alpha": 2.0, "seed": 7},
+        )
+        self.assertEqual(receipt["scenario"], "submit-integration-defaults")
+        self.assertEqual(len(receipt["cells"]), 2)
+
+        baseline_receipt = self.collect(
+            """
+            @app.cell
+            def _():
+                import marimo as mo
                 integration_settings = mo.ui.dictionary({
                     "size": mo.ui.dropdown([1, 4], value=4)
                 }).form()
@@ -90,9 +125,9 @@ class CellTimingTests(unittest.TestCase):
             """,
             "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py",
         )
-        self.assertEqual(receipt["settings"], {"size": 4})
-        self.assertEqual(receipt["scenario"], "submit-integration-defaults")
-        self.assertEqual(len(receipt["cells"]), 2)
+        self.assertEqual(baseline_receipt["settings"], {"size": 4})
+        self.assertEqual(baseline_receipt["scenario"], "submit-integration-defaults")
+        self.assertEqual(len(baseline_receipt["cells"]), 2)
 
     def test_native_reference_timing_rejects_browser_fallback(self):
         error = self.collect(
@@ -258,6 +293,104 @@ class CellTimingTests(unittest.TestCase):
             self._four_loop_notebook(stop_on_third=True), path, expect_error=True
         )
         self.assertIn("did not finish all representatives", error)
+
+    def test_four_loop_explorer_control_drives_downstream_representatives(self):
+        path = "examples/notebooks/feynkit/05_four_loop_numerator_marimo.py"
+        for marimo_wrapped in (False, True):
+            notebook = f"""
+                with app.setup:
+                    from types import SimpleNamespace
+                    import time
+
+                @app.cell
+                def _():
+                    SPECS = [
+                        ({{"g": 11}}, 8, {{"V_36": 8}}, 6),
+                        ({{"g": 10}}, 16, {{"V_36": 6, "V_37": 1}}, 2),
+                        ({{"g": 9}}, 6, {{"V_36": 4, "V_37": 2}}, 4),
+                        ({{"d": 2, "g": 6}}, 4, {{"V_37": 3, "V_74": 2}}, 1),
+                        ({{"d": 2, "g": 5, "ghG": 2}}, 1, {{"V_35": 2, "V_37": 2, "V_74": 2}}, 1),
+                        ({{"g": 5, "ghG": 4}}, 1, {{"V_35": 4, "V_37": 2}}, 1),
+                    ]
+                    diagrams = [
+                        SimpleNamespace(
+                            name="DECOY",
+                            symmetry_factor=2,
+                            internal_edges=[SimpleNamespace(particle_name="g")] * 8,
+                            vertices=[SimpleNamespace(interaction="V_36")] * 4,
+                        )
+                    ]
+                    for content, sym, interactions, count in SPECS:
+                        for _ in range(count):
+                            edges = [
+                                SimpleNamespace(particle_name=p)
+                                for p, n in content.items()
+                                for _ in range(n)
+                            ]
+                            verts = [
+                                SimpleNamespace(interaction=v)
+                                for v, n in interactions.items()
+                                for _ in range(n)
+                            ]
+                            diagrams.append(
+                                SimpleNamespace(
+                                    name=f"D_{{len(diagrams)}}",
+                                    symmetry_factor=sym,
+                                    internal_edges=edges,
+                                    vertices=verts,
+                                )
+                            )
+                    generation_result = SimpleNamespace(diagrams=diagrams)
+                    upstream_calls = [0]
+                    upstream_calls[0] += 1
+                    return generation_result, upstream_calls
+
+                @app.cell
+                def _(generation_result):
+                    class FakeExplorer:
+                        def __init__(self, diagrams):
+                            self._diagrams = diagrams
+                            self.selected_index = 0
+
+                        @property
+                        def value(self):
+                            if self.selected_index is None:
+                                return None
+                            return self._diagrams[self.selected_index]
+
+                    class FakeMarimoUI:
+                        def __init__(self, inner):
+                            self.widget = inner
+
+                        def _update(self, state):
+                            self.widget.selected_index = state["selected_index"]
+
+                        @property
+                        def value(self):
+                            return self.widget.value
+
+                    raw = FakeExplorer(generation_result.diagrams)
+                    explorer = FakeMarimoUI(raw) if {marimo_wrapped!r} else raw
+                    return (explorer,)
+
+                @app.cell
+                def _(explorer):
+                    diagram = explorer.value
+                    assert diagram is not None and diagram.name != "DECOY"
+                    time.sleep(0.002)
+                    return (diagram,)
+
+                @app.cell
+                def _(diagram, upstream_calls):
+                    assert upstream_calls == [1]
+                    reduced = diagram.name
+                    return (reduced,)
+                """
+            receipt = self.collect(notebook, path)
+            self.assertEqual(receipt["scenario"], "four-loop-representatives")
+            self.assertEqual(receipt["settings"]["graph_count"], 15)
+            self.assertEqual(len(receipt["settings"]["representatives"]), 6)
+            self.assertGreaterEqual(receipt["cells"]["defines.diagram"], 0.025)
 
 
 if __name__ == "__main__":

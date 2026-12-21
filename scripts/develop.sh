@@ -82,6 +82,10 @@ case "$action" in
     clean) cargo_execute clean "$@"; exit ;;
 esac
 load_license
+if [[ $backend == cargo && ( $action == test || $action == run ) && -z ${SYMBOLICA_DATA_DIRECTORY:-} && -f $root/crates/linnet-render-py/data.json ]]; then
+    source "$root/scripts/develop_cache.sh"
+    development_ensure_render_data "$root" "$(command -v python3 || true)"
+fi
 args=(); profile_set=false; selection=false; runtime_profile=ci_gammaloop; no_tests=fail
 if [[ $action == test || $action == list ]]; then
     profile=$GAMMALOOP_BUILD_PROFILE; release=false; workspace=false; packages=false; filters=(); forwarded=()

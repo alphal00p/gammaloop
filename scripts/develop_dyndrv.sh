@@ -181,6 +181,10 @@ dyndrv_main() {
     case "$action" in doc|python) mode=nix ;; esac
     export CARGO_DYNDRV_STATE="$state" CARGO_DYNDRV_MODE="$mode"
     bootstrap=$(dyndrv_bootstrap)
+    if [[ ( $action == test || $action == run ) && -z ${SYMBOLICA_DATA_DIRECTORY:-} && -f $root/crates/linnet-render-py/data.json ]]; then
+        source "$root/scripts/develop_cache.sh"
+        development_ensure_render_data "$root" "$bootstrap/tools/bin/python3"
+    fi
 
     # Keep final binaries and Nextest reports in the caller's target directory.
     # The worker still mounts and owns Cargo's separate build directory.

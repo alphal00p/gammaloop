@@ -1,12 +1,18 @@
 use super::{
-    Arc, Bound, Model, Py, PyAmplitudeOptions, PyAny, PyDiagramGroup, PyDiagramStyle,
-    PyDiagramView, PyFeynmanDiagram, PyGenerationReport, PyGrouping, PyModule, PyNumeratorOptions,
-    PyParticle, PyRenderSettings, PyResult, PyRun, PySelection, PyVertexRule, Python, display,
-    error, execution, pyclass, pymethods,
+    Arc, Bound, LoopMomentumBases, Model, NamingInput, Py, PyAmplitudeOptions, PyAny,
+    PyDiagramGroup, PyDiagramStyle, PyDiagramView, PyFeynmanDiagram, PyGenerationReport,
+    PyGrouping, PyModule, PyNumeratorOptions, PyParticle, PyRenderSettings, PyResult, PyRun,
+    PySelection, PyVertexRule, Python, PythonExpression, display, error, execution, pyclass,
+    pymethods,
 };
 use crate::amplitude::PyAmplitude;
 use crate::display::PREVIEW_LIMIT;
+use crate::explorer;
+use crate::explorer::{MimeFilter, Source};
 use crate::graph::PyLoopMomentumBasis;
+use crate::staged_scenes::{
+    add_index_labels, prepared_diagram_scene, routed_diagram_scene, skeleton_scene,
+};
 use feynkit_generator::{
     BuiltDiagramSet, DiagramSet, ExternalLabel, ExternalNode, PreparedDiagram, PreparedEdge,
     PreparedEndpoint, RoutedSet, SignedRoutedDiagram,
@@ -298,6 +304,102 @@ impl PySkeleton {
             self.inner.view().n_vertices()
         )
     }
+    /// Draw the untyped wireframe of this skeleton without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the Skeleton class example:
+    ///
+    /// >>> svg = skeleton.render().to_svg()
+    /// >>> assert svg.startswith("<svg")
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Shared layout and drawing overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Edge and node index labels; a skeleton has neither particle lines nor momenta.
+    #[pyo3(signature = (config=None, style=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+    ) -> PyResult<PyDiagramView> {
+        let options = PyDiagramStyle::resolve(style, false);
+        let mut scene = skeleton_scene(&self.inner, &self.model, false).map_err(error::diagram)?;
+        add_index_labels(&mut scene, &options);
+        let view = self.inner.view();
+        let aut = self
+            .inner
+            .automorphisms()
+            .map_or_else(|| "> 2¹²⁸".to_owned(), |value| value.to_string());
+        let facts = [
+            ("Loops", view.loops().to_string()),
+            ("Vertices", view.n_vertices().to_string()),
+            ("Aut", aut),
+        ];
+        explorer::object_view(py, scene, config, "Skeleton", "untyped wireframe", &facts)
+    }
+    /// Display the native drawing and its summary in the requested MIME types.
+    ///
+    /// Examples
+    /// --------
+    /// Using the Skeleton class example:
+    ///
+    /// >>> bundle = skeleton._repr_mimebundle_(include=["text/html"])
+    /// >>> assert "<svg" in bundle["text/html"]
+    ///
+    /// Parameters
+    /// ----------
+    /// include : sequence[str] or None, optional
+    ///     MIME types to include; None permits every supported representation.
+    /// exclude : sequence[str] or None, optional
+    ///     MIME types to omit from the returned bundle.
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        let filter = MimeFilter { include, exclude };
+        if filter.plain_only() {
+            return filter.plain_bundle(py);
+        }
+        self.render(py, None, None)?
+            ._repr_mimebundle_(py, filter.include, filter.exclude)
+    }
+    /// Return Marimo MIME data for the native drawing.
+    ///
+    /// Examples
+    /// --------
+    /// Using the Skeleton class example in a Marimo notebook:
+    ///
+    /// >>> mime_type, data = skeleton._mime_()
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.render(py, None, None)?._mime_(py)
+    }
+    /// Render this skeleton summary as an HTML card.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> assert "Skeleton" in skeleton._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let view = self.inner.view();
+        let aut = self
+            .inner
+            .automorphisms()
+            .map_or_else(|| "> 2^128".to_owned(), |value| value.to_string());
+        let rows = [
+            ("Loops", view.loops().to_string()),
+            ("Vertices", view.n_vertices().to_string()),
+            ("Automorphisms", aut),
+        ];
+        display::record_html("compact topology", "Skeleton", &rows)
+    }
 }
 
 /// A physically prepared assignment without numerators, names, or canonical diagram IDs. Obtained by indexing or iterating DiagramSet.
@@ -323,6 +425,9 @@ pub struct PyPreparedDiagram {
     model: Arc<Model>,
 }
 impl PyPreparedDiagram {
+    pub(crate) fn new(set: Arc<DiagramSet>, index: usize, model: Arc<Model>) -> Self {
+        Self { set, index, model }
+    }
     fn inner(&self) -> &PreparedDiagram {
         self.set.get(self.index).expect("retained compact index")
     }
@@ -481,6 +586,118 @@ impl PyPreparedDiagram {
             self.inner().aut()
         )
     }
+    /// Draw this field assignment with its physical particle lines without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the PreparedDiagram class example:
+    ///
+    /// >>> svg = diagram.render().to_svg()
+    /// >>> assert svg.startswith("<svg")
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Shared layout and drawing overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, edge and node index presentation; momenta are assigned by routing.
+    #[pyo3(signature = (config=None, style=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+    ) -> PyResult<PyDiagramView> {
+        let options = PyDiagramStyle::resolve(style, false);
+        let inner = self.inner();
+        let scene = prepared_diagram_scene(inner, &self.model, &options).map_err(error::diagram)?;
+        let orders: Vec<String> = inner
+            .orders()
+            .iter()
+            .map(|(name, power)| format!("{name}={power}"))
+            .collect();
+        let facts = [
+            ("Loops", inner.loops().to_string()),
+            ("Aut", inner.aut().to_string()),
+            ("Orders", orders.join(", ")),
+        ];
+        explorer::object_view(
+            py,
+            scene,
+            config,
+            "PreparedDiagram",
+            "no numerator constructed",
+            &facts,
+        )
+    }
+    /// Display the native drawing and its summary in the requested MIME types.
+    ///
+    /// Examples
+    /// --------
+    /// Using the PreparedDiagram class example:
+    ///
+    /// >>> bundle = diagram._repr_mimebundle_(include=["text/html"])
+    /// >>> assert "<svg" in bundle["text/html"]
+    ///
+    /// Parameters
+    /// ----------
+    /// include : sequence[str] or None, optional
+    ///     MIME types to include; None permits every supported representation.
+    /// exclude : sequence[str] or None, optional
+    ///     MIME types to omit from the returned bundle.
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        let filter = MimeFilter { include, exclude };
+        if filter.plain_only() {
+            return filter.plain_bundle(py);
+        }
+        self.render(py, None, None)?
+            ._repr_mimebundle_(py, filter.include, filter.exclude)
+    }
+    /// Return Marimo MIME data for the native drawing.
+    ///
+    /// Examples
+    /// --------
+    /// Using the PreparedDiagram class example in a Marimo notebook:
+    ///
+    /// >>> mime_type, data = diagram._mime_()
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.render(py, None, None)?._mime_(py)
+    }
+    /// Render this compact prepared diagram metadata as an HTML card without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> assert "PreparedDiagram" in diagram._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let inner = self.inner();
+        let orders = if inner.orders().is_empty() {
+            "—".to_owned()
+        } else {
+            inner
+                .orders()
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let rows = [
+            ("Loops", inner.loops().to_string()),
+            ("Automorphisms", inner.aut().to_string()),
+            ("Orders", display::escape_html(&orders)),
+            ("Vertices", inner.rules().len().to_string()),
+            ("Edges", inner.edges().len().to_string()),
+            ("External legs", inner.legs().count().to_string()),
+        ];
+        display::record_html("compact discovery (no numerator)", "PreparedDiagram", &rows)
+    }
 }
 
 /// Compact physical discoveries returned by Request.generate(). Iteration does not construct Feynman diagrams; build() explicitly constructs numerators.
@@ -500,6 +717,9 @@ pub struct PyDiagramSet {
     pub(super) model: Arc<Model>,
 }
 impl PyDiagramSet {
+    fn source(&self) -> Source {
+        Source::Discovered(Arc::clone(&self.inner))
+    }
     fn at(&self, index: usize) -> PyPreparedDiagram {
         PyPreparedDiagram {
             set: self.inner.clone(),
@@ -507,7 +727,7 @@ impl PyDiagramSet {
             model: self.model.clone(),
         }
     }
-    fn index(index: isize, len: usize) -> PyResult<usize> {
+    pub(crate) fn index(index: isize, len: usize) -> PyResult<usize> {
         let index = if index < 0 {
             len.checked_sub(index.unsigned_abs())
         } else {
@@ -519,6 +739,7 @@ impl PyDiagramSet {
     }
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyDiagramSet {
     /// Number of retained items in this shared sequence.
@@ -595,25 +816,64 @@ impl PyDiagramSet {
     ///
     /// >>> routed = discovered.route(hep.NumeratorOptions(naming=hep.Naming.named()))
     /// >>> assert len(routed) == len(discovered)
+    /// >>> assert len(discovered.route(naming="D")) == len(discovered)
     ///
     /// Parameters
     /// ----------
     /// options : NumeratorOptions | None
     ///     Naming and momentum bases are applied now; numerator settings are retained.
+    ///     Mutually exclusive with any non-None keyword field below.
+    /// prefactor : Expression | None
+    ///     Inline NumeratorOptions field: global numerator prefactor, retained for construction.
+    /// projector : Expression | None
+    ///     Inline NumeratorOptions field: optional numerator projector, retained for construction.
+    /// naming : Naming | str | None
+    ///     Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+    /// filter_zero_color : bool | None
+    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
     /// run : Run | None
     ///     Scheduling, cancellation and progress for routing.
-    #[pyo3(signature=(options=None,*,run=None))]
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If options is combined with any non-None inline NumeratorOptions field (including
+    ///     filter_zero_color=False).
+    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, naming=None, filter_zero_color=None, loop_momentum_bases=None, run=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the NumeratorOptions fields as keyword-only arguments"
+    )]
     fn route(
         &self,
         py: Python<'_>,
         options: Option<&PyNumeratorOptions>,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        naming: Option<NamingInput>,
+        filter_zero_color: Option<bool>,
+        loop_momentum_bases: Option<LoopMomentumBases>,
         run: Option<&PyRun>,
     ) -> PyResult<PyRoutedSet> {
-        let options = options.map_or_else(Default::default, |v| v.inner.clone());
+        let options = PyNumeratorOptions::resolve(
+            options,
+            prefactor,
+            projector,
+            naming,
+            filter_zero_color,
+            loop_momentum_bases,
+        )?;
         let set = Arc::clone(&self.inner);
-        let inner = execution::execute(py, Arc::clone(&self.model), None, run, move |_, run| {
-            set.route(&options, &run)
-        })?;
+        let inner = execution::execute(
+            py,
+            Arc::clone(&self.model),
+            None,
+            run,
+            Some("Routing diagrams"),
+            move |_, run| set.route(&options, &run),
+        )?;
         Ok(PyRoutedSet {
             inner: Arc::new(inner),
             model: Arc::clone(&self.model),
@@ -627,31 +887,173 @@ impl PyDiagramSet {
     ///
     /// >>> built = discovered.build(hep.NumeratorOptions(naming=hep.Naming.named("sample")))
     /// >>> assert len(built) == len(discovered)
+    /// >>> short = discovered.build(naming="sample")
+    /// >>> assert [d.name for d in short] == [d.name for d in built]
     ///
     /// Parameters
     /// ----------
     /// options : NumeratorOptions | None
     ///     Numerator, naming, zero-color filtering, and loop-momentum-basis settings.
+    ///     Mutually exclusive with any non-None keyword field below.
+    /// prefactor : Expression | None
+    ///     Inline NumeratorOptions field: global numerator prefactor.
+    /// projector : Expression | None
+    ///     Inline NumeratorOptions field: optional numerator projector.
+    /// naming : Naming | str | None
+    ///     Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+    /// filter_zero_color : bool | None
+    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
     /// run : Run | None
     ///     Execution settings, cancellation, and progress callback for this build.
-    #[pyo3(signature=(options=None,*,run=None))]
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If options is combined with any non-None inline NumeratorOptions field (including
+    ///     filter_zero_color=False).
+    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, naming=None, filter_zero_color=None, loop_momentum_bases=None, run=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the NumeratorOptions fields as keyword-only arguments"
+    )]
     fn build(
         &self,
         py: Python<'_>,
         options: Option<&PyNumeratorOptions>,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        naming: Option<NamingInput>,
+        filter_zero_color: Option<bool>,
+        loop_momentum_bases: Option<LoopMomentumBases>,
         run: Option<&PyRun>,
     ) -> PyResult<PyBuiltDiagramSet> {
-        let options = options.map_or_else(Default::default, |v| v.inner.clone());
+        let options = PyNumeratorOptions::resolve(
+            options,
+            prefactor,
+            projector,
+            naming,
+            filter_zero_color,
+            loop_momentum_bases,
+        )?;
         let set = self.inner.clone();
-        let inner = execution::execute(py, self.model.clone(), None, run, move |_, run| {
-            set.build(&options, &run)
-        })?;
+        let inner = execution::execute(
+            py,
+            self.model.clone(),
+            None,
+            run,
+            Some("Building diagrams"),
+            move |_, run| set.build(&options, &run),
+        )?;
         Ok(PyBuiltDiagramSet {
             inner: Arc::new(inner),
             model: self.model.clone(),
         })
     }
-    /// Render discovery counts and completion without constructing diagrams or numerators.
+    /// Render a notebook gallery of the first prepared diagrams without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the DiagramSet class example:
+    ///
+    /// >>> html = discovered.render(max_diagrams=2).to_html()
+    /// >>> assert "<svg" in html
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Shared layout and drawing overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, edge and node index presentation; momenta are assigned by routing.
+    /// max_diagrams : int or None, optional
+    ///     Maximum number of preview diagrams; None includes the full collection.
+    #[pyo3(signature = (config=None, style=None, max_diagrams=Some(6)),
+        text_signature = "($self, config=None, style=None, max_diagrams=6)")]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        max_diagrams: Option<usize>,
+    ) -> PyResult<PyDiagramView> {
+        explorer::prepared_gallery(
+            py,
+            &self.inner,
+            &self.model,
+            config,
+            style,
+            max_diagrams.unwrap_or(self.inner.len()),
+        )
+    }
+    /// Display a static summary and, with anywidget, a live browser of every diagram.
+    ///
+    /// Examples
+    /// --------
+    /// Using the DiagramSet class example:
+    ///
+    /// >>> bundle = discovered._repr_mimebundle_(include=["text/plain", "text/html"])
+    /// >>> assert "DiagramSet" in bundle["text/html"]
+    ///
+    /// Parameters
+    /// ----------
+    /// include : sequence[str] or None, optional
+    ///     MIME types to include; None permits every supported representation.
+    /// exclude : sequence[str] or None, optional
+    ///     MIME types to omit from the returned bundle.
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        explorer::summary_mimebundle(
+            py,
+            self.source(),
+            Arc::clone(&self.model),
+            &self.__repr__(),
+            &MimeFilter { include, exclude },
+        )
+    }
+    /// Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+    ///
+    /// In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
+    /// installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+    ///
+    /// Examples
+    /// --------
+    /// Using the DiagramSet class example:
+    ///
+    /// >>> widget = discovered.widget(selected=0)  # Requires marimo or anywidget.
+    ///
+    /// Parameters
+    /// ----------
+    /// selected : int or None, optional
+    ///     Initial diagram index (supports negative Python indices); None opens the default view.
+    #[pyo3(signature = (*, selected=None))]
+    #[gen_stub(override_return_type(type_repr = "_DiagramExplorer[PreparedDiagram]"))]
+    fn widget(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "typing.Optional[builtins.int]"))] selected: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<Py<PyAny>> {
+        explorer::interactive_widget(py, self.source(), Arc::clone(&self.model), selected)
+    }
+    /// Return Marimo MIME data for the live browser, or the static summary without anywidget.
+    ///
+    /// Examples
+    /// --------
+    /// Using the DiagramSet class example:
+    ///
+    /// >>> mime_type, data = discovered._mime_()
+    /// >>> assert mime_type and data
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        explorer::summary_mime(py, self.source(), Arc::clone(&self.model))
+    }
+    /// Render topologies with their dressing counts and sample diagrams without constructing numerators.
     ///
     /// Examples
     /// --------
@@ -660,7 +1062,7 @@ impl PyDiagramSet {
     /// >>> html = discovered._repr_html_()
     /// >>> assert "retained diagrams" in html
     fn _repr_html_(&self) -> String {
-        self.report()._repr_html_()
+        explorer::summary_html(self.source(), Arc::clone(&self.model))
     }
     /// Describe the compact result count and completion state.
     ///
@@ -695,6 +1097,7 @@ pub struct PyDiagramIterator {
     index: usize,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyDiagramIterator {
     /// Return this iterator without resetting its position.
@@ -715,6 +1118,7 @@ impl PyDiagramIterator {
     ///
     /// >>> iterator = iter(discovered)
     /// >>> assert next(iterator).loops == 0
+    #[gen_stub(override_return_type(type_repr = "PreparedDiagram"))]
     fn __next__(&mut self) -> Option<PyPreparedDiagram> {
         if self.index >= self.inner.len() {
             return None;
@@ -811,6 +1215,7 @@ pub struct PySkeletonIterator {
     index: usize,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PySkeletonIterator {
     /// Return this iterator without resetting its position.
@@ -831,6 +1236,7 @@ impl PySkeletonIterator {
     ///
     /// >>> iterator = iter(skeletons)
     /// >>> assert next(iterator).loops == 0
+    #[gen_stub(override_return_type(type_repr = "Skeleton"))]
     fn __next__(&mut self) -> Option<PySkeleton> {
         let inner = self.set.skeletons().get(self.index)?.clone();
         self.index += 1;
@@ -859,10 +1265,11 @@ impl PySkeletonIterator {
     frozen
 )]
 pub struct PyBuiltDiagramSet {
-    inner: Arc<BuiltDiagramSet>,
-    model: Arc<Model>,
+    pub(super) inner: Arc<BuiltDiagramSet>,
+    pub(super) model: Arc<Model>,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyBuiltDiagramSet {
     /// Number of retained items in this shared sequence.
@@ -975,9 +1382,14 @@ impl PyBuiltDiagramSet {
     ) -> PyResult<Self> {
         let set = self.inner.clone();
         let selection = selection.inner.clone();
-        execution::execute(py, self.model.clone(), None, run, move |_, run| {
-            set.select(&selection, &run)
-        })
+        execution::execute(
+            py,
+            self.model.clone(),
+            None,
+            run,
+            Some("Selecting diagrams"),
+            move |_, run| set.select(&selection, &run),
+        )
         .map(|inner| Self {
             inner: Arc::new(inner),
             model: self.model.clone(),
@@ -1009,9 +1421,14 @@ impl PyBuiltDiagramSet {
             let warning = CString::new(warning).expect("the grouping warning has no interior NUL");
             PyErr::warn(py, &py.get_type::<PyUserWarning>(), &warning, 1)?;
         }
-        execution::execute(py, self.model.clone(), None, run, move |_, run| {
-            Arc::unwrap_or_clone(set).group(&grouping, &run)
-        })
+        execution::execute(
+            py,
+            self.model.clone(),
+            None,
+            run,
+            Some("Grouping diagrams"),
+            move |_, run| Arc::unwrap_or_clone(set).group(&grouping, &run),
+        )
         .map(|inner| Self {
             inner: Arc::new(inner),
             model: self.model.clone(),
@@ -1029,6 +1446,11 @@ impl PyBuiltDiagramSet {
         self.inner.validate_groups().map_err(error::generation)
     }
     /// Construct an amplitude while preserving resolved allowed interference pairs.
+    ///
+    /// Completion, model consistency, external-state compatibility, and the first
+    /// diagram's operator are checked immediately; remaining diagrams' symbolic
+    /// terms are constructed lazily when indexed, rendered, or summed via
+    /// ``terms``, ``expression``, or ``squared``.
     ///
     /// Examples
     /// --------
@@ -1099,7 +1521,7 @@ impl PyBuiltDiagramSet {
         max_diagrams: Option<usize>,
     ) -> PyResult<PyDiagramView> {
         let subtitle = format!(
-            "{} diagrams · {} groups · {}",
+            "Generation result · {} diagrams · {} groups · {}",
             self.inner.len(),
             self.inner.groups().len(),
             if self.inner.report().completed {
@@ -1110,7 +1532,7 @@ impl PyBuiltDiagramSet {
         );
         display::collection_view(
             py,
-            "Generation result",
+            "Built diagrams",
             &subtitle,
             self.inner
                 .diagrams()
@@ -1146,8 +1568,66 @@ impl PyBuiltDiagramSet {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> PyResult<Py<PyAny>> {
-        let view = self.render(py, None, None, Some(PREVIEW_LIMIT))?;
-        view._repr_mimebundle_(py, include, exclude)
+        let filter = MimeFilter { include, exclude };
+        // Text alone needs no drawing or explorer index.
+        if filter.plain_only() {
+            return filter.plain_bundle(py);
+        }
+        explorer::preview_mimebundle(
+            py,
+            Source::Built(Arc::clone(&self.inner)),
+            Arc::clone(&self.model),
+            || self.render(py, None, None, Some(PREVIEW_LIMIT)),
+            filter,
+        )
+    }
+
+    /// Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+    ///
+    /// In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
+    /// installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> explorer = built.widget(selected=0)  # Requires marimo or anywidget.
+    ///
+    /// Parameters
+    /// ----------
+    /// selected : int or None, optional
+    ///     Initial diagram index (supports negative Python indices); None opens the default view.
+    #[pyo3(signature = (*, selected=None))]
+    #[gen_stub(override_return_type(type_repr = "_DiagramExplorer[FeynmanDiagram]"))]
+    fn widget(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "typing.Optional[builtins.int]"))] selected: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<Py<PyAny>> {
+        explorer::interactive_widget(
+            py,
+            Source::Built(Arc::clone(&self.inner)),
+            Arc::clone(&self.model),
+            selected,
+        )
+    }
+
+    /// Return Marimo MIME data with static output and an optional live diagram gallery widget.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> mime_type, _ = built._mime_()
+    /// >>> assert mime_type
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let source = Source::Built(Arc::clone(&self.inner));
+        match explorer::live_mime(py, source, Arc::clone(&self.model))? {
+            Some(live) => Ok(live),
+            None => self.render(py, None, None, Some(PREVIEW_LIMIT))?._mime_(py),
+        }
     }
 }
 /// An owning iterator returned by iter(built); its backing result remains alive while the iterator is retained.
@@ -1168,6 +1648,7 @@ pub struct PyBuiltDiagramIterator {
     index: usize,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyBuiltDiagramIterator {
     /// Return this iterator without resetting its position.
@@ -1188,6 +1669,7 @@ impl PyBuiltDiagramIterator {
     ///
     /// >>> iterator = iter(built)
     /// >>> first = next(iterator)
+    #[gen_stub(override_return_type(type_repr = "FeynmanDiagram"))]
     fn __next__(&mut self) -> Option<PyFeynmanDiagram> {
         let result = self.inner.diagrams().get(self.index)?.clone().into();
         self.index += 1;
@@ -1227,7 +1709,14 @@ pub struct PyRoutedSet {
     model: Arc<Model>,
 }
 
+impl PyRoutedSet {
+    fn source(&self) -> Source {
+        Source::Routed(Arc::clone(&self.inner))
+    }
+}
+
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyRoutedSet {
     /// Number of finalized geometries; see the class example.
@@ -1257,6 +1746,7 @@ impl PyRoutedSet {
         Ok(PySignedRoutedDiagram {
             set: Arc::clone(&self.inner),
             index,
+            model: Arc::clone(&self.model),
         })
     }
     /// Completion and retained count; see DiagramSet.route().
@@ -1295,9 +1785,14 @@ impl PyRoutedSet {
     ) -> PyResult<Self> {
         let set = Arc::clone(&self.inner);
         let selection = selection.inner.clone();
-        let inner = execution::execute(py, Arc::clone(&self.model), None, run, move |_, run| {
-            set.select(&selection, &run)
-        })?;
+        let inner = execution::execute(
+            py,
+            Arc::clone(&self.model),
+            None,
+            run,
+            Some("Selecting routed diagrams"),
+            move |_, run| set.select(&selection, &run),
+        )?;
         Ok(Self {
             inner: Arc::new(inner),
             model: Arc::clone(&self.model),
@@ -1319,13 +1814,144 @@ impl PyRoutedSet {
     #[pyo3(signature=(*,run=None))]
     fn numerators(&self, py: Python<'_>, run: Option<&PyRun>) -> PyResult<PyBuiltDiagramSet> {
         let set = Arc::clone(&self.inner);
-        let inner = execution::execute(py, Arc::clone(&self.model), None, run, move |_, run| {
-            set.as_ref().clone().numerators(&run)
-        })?;
+        let inner = execution::execute(
+            py,
+            Arc::clone(&self.model),
+            None,
+            run,
+            Some("Constructing numerators"),
+            move |_, run| set.numerators_ref(&run),
+        )?;
         Ok(PyBuiltDiagramSet {
             inner: Arc::new(inner),
             model: Arc::clone(&self.model),
         })
+    }
+    /// Describe the routed diagram count and completion state.
+    ///
+    /// Examples
+    /// --------
+    /// Using the class example:
+    ///
+    /// >>> assert "RoutedSet(" in repr(routed)
+    fn __repr__(&self) -> String {
+        format!(
+            "RoutedSet(diagrams={}, completed={})",
+            self.inner.len(),
+            self.inner.report().completed
+        )
+    }
+    /// Render a notebook gallery of the first signed geometries without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the RoutedSet class example:
+    ///
+    /// >>> html = routed.render(max_diagrams=2).to_html()
+    /// >>> assert "<svg" in html
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Shared layout and drawing overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation; momenta are shown by default.
+    /// max_diagrams : int or None, optional
+    ///     Maximum number of preview diagrams; None includes the full collection.
+    #[pyo3(signature = (config=None, style=None, max_diagrams=Some(6)),
+        text_signature = "($self, config=None, style=None, max_diagrams=6)")]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        max_diagrams: Option<usize>,
+    ) -> PyResult<PyDiagramView> {
+        explorer::routed_gallery(
+            py,
+            &self.inner,
+            &self.model,
+            config,
+            style,
+            max_diagrams.unwrap_or(self.inner.len()),
+        )
+    }
+    /// Display a static summary and, with anywidget, a live browser of every diagram.
+    ///
+    /// Examples
+    /// --------
+    /// Using the RoutedSet class example:
+    ///
+    /// >>> bundle = routed._repr_mimebundle_(include=["text/plain", "text/html"])
+    /// >>> assert "RoutedSet" in bundle["text/html"]
+    ///
+    /// Parameters
+    /// ----------
+    /// include : sequence[str] or None, optional
+    ///     MIME types to include; None permits every supported representation.
+    /// exclude : sequence[str] or None, optional
+    ///     MIME types to omit from the returned bundle.
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        explorer::summary_mimebundle(
+            py,
+            self.source(),
+            Arc::clone(&self.model),
+            &self.__repr__(),
+            &MimeFilter { include, exclude },
+        )
+    }
+    /// Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+    ///
+    /// In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
+    /// installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+    ///
+    /// Examples
+    /// --------
+    /// Using the RoutedSet class example:
+    ///
+    /// >>> explorer = routed.widget(selected=0)  # Requires marimo or anywidget.
+    ///
+    /// Parameters
+    /// ----------
+    /// selected : int or None, optional
+    ///     Initial diagram index (supports negative Python indices); None opens the default view.
+    #[pyo3(signature = (*, selected=None))]
+    #[gen_stub(override_return_type(type_repr = "_DiagramExplorer[SignedRoutedDiagram]"))]
+    fn widget(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "typing.Optional[builtins.int]"))] selected: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<Py<PyAny>> {
+        explorer::interactive_widget(py, self.source(), Arc::clone(&self.model), selected)
+    }
+    /// Return Marimo MIME data for the live browser, or the static summary without anywidget.
+    ///
+    /// Examples
+    /// --------
+    /// Using the RoutedSet class example:
+    ///
+    /// >>> mime_type, data = routed._mime_()
+    /// >>> assert mime_type and data
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        explorer::summary_mime(py, self.source(), Arc::clone(&self.model))
+    }
+    /// Render topologies with their dressing counts and signed sample diagrams without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the class example:
+    ///
+    /// >>> assert "RoutedSet" in routed._repr_html_()
+    fn _repr_html_(&self) -> String {
+        explorer::summary_html(self.source(), Arc::clone(&self.model))
     }
 }
 
@@ -1347,8 +1973,12 @@ impl PyRoutedSet {
 pub struct PySignedRoutedDiagram {
     set: Arc<RoutedSet>,
     index: usize,
+    model: Arc<Model>,
 }
 impl PySignedRoutedDiagram {
+    pub(crate) fn new(set: Arc<RoutedSet>, index: usize, model: Arc<Model>) -> Self {
+        Self { set, index, model }
+    }
     fn inner(&self) -> &SignedRoutedDiagram {
         self.set.get(self.index).expect("validated routed index")
     }
@@ -1434,5 +2064,167 @@ impl PySignedRoutedDiagram {
     /// >>> first.validate()
     fn validate(&self) -> PyResult<()> {
         self.inner().validate().map_err(error::diagram)
+    }
+    /// Describe the finalized routed diagram name, sign, and symmetry weight.
+    ///
+    /// Examples
+    /// --------
+    /// Using the class example:
+    ///
+    /// >>> assert "SignedRoutedDiagram(" in repr(first)
+    fn __repr__(&self) -> String {
+        format!(
+            "SignedRoutedDiagram(name={:?}, sign={}, multiplicity={}, aut={})",
+            self.inner().name(),
+            self.inner().sign(),
+            self.inner().multiplicity(),
+            self.inner().automorphism_order(),
+        )
+    }
+    /// Draw this signed geometry with its momentum routing without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the SignedRoutedDiagram class example:
+    ///
+    /// >>> svg = first.render().to_svg()
+    /// >>> assert svg.startswith("<svg")
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Shared layout and drawing overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation; momenta are shown by default.
+    #[pyo3(signature = (config=None, style=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+    ) -> PyResult<PyDiagramView> {
+        let options = PyDiagramStyle::resolve(style, true);
+        let inner = self.inner();
+        let scene =
+            routed_diagram_scene(inner, &self.model, &options, true).map_err(error::diagram)?;
+        let id = inner.id().map_err(error::diagram)?.to_string();
+        let facts = [
+            ("Weight", explorer::signed_weight(inner)),
+            ("Loop basis", explorer::loop_carriers(inner)),
+            ("ID", explorer::short_id(&id)),
+        ];
+        explorer::object_view(
+            py,
+            scene,
+            config,
+            inner.name().unwrap_or("SignedRoutedDiagram"),
+            "signed routing, no numerator constructed",
+            &facts,
+        )
+    }
+    /// Display the native drawing and its summary in the requested MIME types.
+    ///
+    /// Examples
+    /// --------
+    /// Using the SignedRoutedDiagram class example:
+    ///
+    /// >>> bundle = first._repr_mimebundle_(include=["text/html"])
+    /// >>> assert "<svg" in bundle["text/html"]
+    ///
+    /// Parameters
+    /// ----------
+    /// include : sequence[str] or None, optional
+    ///     MIME types to include; None permits every supported representation.
+    /// exclude : sequence[str] or None, optional
+    ///     MIME types to omit from the returned bundle.
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        let filter = MimeFilter { include, exclude };
+        if filter.plain_only() {
+            return filter.plain_bundle(py);
+        }
+        self.render(py, None, None)?
+            ._repr_mimebundle_(py, filter.include, filter.exclude)
+    }
+    /// Return Marimo MIME data for the native drawing.
+    ///
+    /// Examples
+    /// --------
+    /// Using the SignedRoutedDiagram class example in a Marimo notebook:
+    ///
+    /// >>> mime_type, data = first._mime_()
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.render(py, None, None)?._mime_(py)
+    }
+    /// Render this finalized signed geometry as an HTML summary card without constructing numerators.
+    ///
+    /// Examples
+    /// --------
+    /// Using the class example:
+    ///
+    /// >>> assert "SignedRoutedDiagram" in first._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let inner = self.inner();
+        let full_id = inner
+            .id()
+            .map(|id| id.to_string())
+            .unwrap_or_else(|_| "—".to_owned());
+        let basis = inner
+            .loop_momentum_basis()
+            .loop_edges
+            .iter()
+            .map(|edge| edge.0.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rows = [
+            (
+                "Name",
+                format!(
+                    "<code>{}</code>",
+                    display::escape_html(inner.name().unwrap_or("(unnamed)"))
+                ),
+            ),
+            (
+                "ID",
+                format!("<code>{}</code>", display::escape_html(&full_id)),
+            ),
+            (
+                "Sign",
+                if inner.sign() < 0 {
+                    "−1".to_owned()
+                } else {
+                    "+1".to_owned()
+                },
+            ),
+            (
+                "Symmetry weight",
+                format!(
+                    "<code>{}/{}</code>",
+                    inner.multiplicity(),
+                    inner.automorphism_order()
+                ),
+            ),
+            (
+                "Loop basis edges",
+                format!(
+                    "<code>{}</code>",
+                    display::escape_html(&if basis.is_empty() {
+                        "tree".to_owned()
+                    } else {
+                        format!("[{basis}]")
+                    })
+                ),
+            ),
+        ];
+        display::record_html(
+            "signed geometry (no numerator)",
+            "SignedRoutedDiagram",
+            &rows,
+        )
     }
 }

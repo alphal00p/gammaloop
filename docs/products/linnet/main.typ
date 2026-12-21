@@ -6,6 +6,7 @@
 #import "content/quickstart-typst.typ": quickstart-typst
 #import "content/tutorial.typ": tutorial
 #import "content/algorithms.typ": algorithms
+#import "content/showcase.typ": showcase
 #import "content/dot-input.typ": dot-input
 #import "content/playground.typ": playground
 #import "content/python-rendering.typ": python-rendering
@@ -35,6 +36,7 @@
     #quickstart-typst
     #tutorial
     #algorithms
+    #showcase
     #dot-input
     #playground
     #python-rendering

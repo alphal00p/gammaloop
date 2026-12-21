@@ -17,7 +17,6 @@ spenso-macros = { workspace = true, default-features = false }
 symbolica = { workspace = true }
 symbolica-utils = { workspace = true, default-features = false }
 
-nu-ansi-term = { workspace = true }
 thiserror = { workspace = true }
 
 blake3 = "1.8.3"

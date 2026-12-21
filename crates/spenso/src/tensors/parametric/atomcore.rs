@@ -1275,11 +1275,6 @@ impl<S: StorageTensor<Data = Atom>> TensorAtomMaps for S {
         })
     }
 
-    // /// Construct a printer for the atom with special options.
-    // fn printer<'a>(&'a self, opts: PrintOptions) -> Self::ContainerData<AtomPrinter<'a>> {
-    //     self.map_data_ref(|a| a.printer(opts))
-    // }
-
     /// Print the atom in a form that is unique and independent of any implementation details.
     ///
     /// Anti-symmetric functions are not supported.

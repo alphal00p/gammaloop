@@ -18,7 +18,9 @@ use crate::{
 
 use std::iter::Iterator;
 
-use super::{ContractableWith, ContractionError, ExteriorProduct, ExteriorProductInterleaved};
+use super::{
+    ContractableWith, ContractionError, ExteriorProduct, ExteriorProductInterleaved, dense_zeros,
+};
 
 impl<T, U, I> ExteriorProduct<SparseTensor<T, I>> for SparseTensor<U, I>
 where
@@ -66,9 +68,8 @@ where
         other: &DenseTensor<T, I>,
         final_structure: I,
     ) -> Result<Self::LCM, ContractionError> {
-        let zero = self.data[0].try_upgrade().unwrap().into_owned().ref_zero();
         let mut out = DenseTensor {
-            data: vec![zero.clone(); final_structure.size()?],
+            data: dense_zeros::<U, T>(&self.data, final_structure.size()?)?,
             structure: final_structure,
         };
 
@@ -99,9 +100,8 @@ where
         other: &SparseTensor<T, I>,
         final_structure: I,
     ) -> Result<Self::LCM, ContractionError> {
-        let zero = self.data[0].try_upgrade().unwrap().into_owned().ref_zero();
         let mut out = DenseTensor {
-            data: vec![zero.clone(); final_structure.size()?],
+            data: dense_zeros::<U, T>(&self.data, final_structure.size()?)?,
             structure: final_structure,
         };
         let stride = other.size()?;
@@ -232,8 +232,13 @@ where
         resulting_structure: <Self::LCM as crate::structure::HasStructure>::Structure,
         partition: SubSet<SlotIndex>,
     ) -> Result<Self::LCM, ContractionError> {
-        let zero = self.data[0].try_upgrade().unwrap().into_owned().ref_zero();
-        let mut result_data = vec![zero.clone(); resulting_structure.size()?];
+        let mut result_data = dense_zeros::<U, T>(&self.data, resulting_structure.size()?)?;
+        if result_data.is_empty() {
+            return Ok(DenseTensor {
+                data: result_data,
+                structure: resulting_structure,
+            });
+        }
 
         let self_fiber_class = Fiber::from(&partition, &resulting_structure); //We use the partition as a filter here, for indices that belong to self, vs those that belong to other
         let (mut self_fiber_class_iter, mut other_fiber_class_iter) =
@@ -290,8 +295,13 @@ where
         resulting_structure: <Self::LCM as crate::structure::HasStructure>::Structure,
         partition: SubSet<SlotIndex>,
     ) -> Result<Self::LCM, ContractionError> {
-        let zero = self.data[0].try_upgrade().unwrap().into_owned().ref_zero();
-        let mut result_data = vec![zero.clone(); resulting_structure.size()?];
+        let mut result_data = dense_zeros::<U, T>(&self.data, resulting_structure.size()?)?;
+        if result_data.is_empty() {
+            return Ok(DenseTensor {
+                data: result_data,
+                structure: resulting_structure,
+            });
+        }
 
         let self_fiber_class = Fiber::from(&partition, &resulting_structure); //We use the partition as a filter here, for indices that belong to self, vs those that belong to other
         let (mut self_fiber_class_iter, mut other_fiber_class_iter) =
@@ -356,6 +366,12 @@ where
             return Err(ContractionError::EmptySparse);
         };
         let mut result_data = vec![zero.clone(); resulting_structure.size()?];
+        if result_data.is_empty() {
+            return Ok(DenseTensor {
+                data: result_data,
+                structure: resulting_structure,
+            });
+        }
 
         let self_fiber_class = Fiber::from(&partition, &resulting_structure); //We use the partition as a filter here, for indices that belong to self, vs those that belong to other
         let (mut self_fiber_class_iter, mut other_fiber_class_iter) =

@@ -146,6 +146,46 @@ payloads. The retained in-memory process IDs are dense, and loaded generation
 reports are rebound to those IDs. This selection uses the same manifest and
 version validation as a complete state load.
 
+Saved-state introspection lives in `gammaloop-api::state_metadata`. Its save-time
+adapter captures data-only graph-group, routing, orientation, tropical-table,
+backend and observable facts. Its reader never constructs `State` or parses
+symbolic model expressions. Sampling catalogue expansion, exact master-name
+resolution and coordinate dimensions reuse production owners in `gammalooprs`;
+observable compilation reuses `feynkit-observables` without statistical allocation.
+The module remains part of the API crate, not a new standalone FeynKit dependency.
+
+`State::save_with_publication` owns one exclusive filesystem lease through payload
+and caller-supplied history/settings writes. A durable pending marker invalidates
+interrupted saves; atomic sidecar replacement publishes schema-versioned BLAKE3
+content identities. Readers take shared leases, and `State::load_at_revision`
+checks the observed revision under the same lease as loading. Artifact-only
+compilation takes the exclusive lease before checking for a published manifest and keeps it
+until compilation ends, so it cannot overtake a concurrent first save. It invalidates
+published metadata rather than publishing an in-memory configuration that has not been
+saved. Overwriting a state prunes obsolete managed process and
+integrand records so catalogue and subsequent loading agree. Read-only checks stay
+at command boundaries and metadata reads never create locks or repair files.
+Write preflight rejects symlink roots and managed descendants before any payload mutation
+or pruning; canonicalized parent aliases remain usable. Unix readers additionally lock the
+directory, so copied read-only states do not require the optional legacy lockfile. Other
+platforms require a retained lockfile and report a lease error when it is absent.
+Graph selection and copy replacement defer artifact deletion until explicit save. A failed
+artifact compilation invalidates the sidecar and clears its pending marker so the saved
+payload remains loadable. Manifests are published atomically, as are metadata sidecars.
+Schema 2 hashes the exact serialized metadata document before typed reconstruction, avoiding
+dependence on the process-wide show-defaults policy. Generation constraints are checked for
+each described integrand independently. Typed axes and distinct group-index types enforce
+domain layout; effective physical context reflects supported runtime overrides.
+
+Descriptions distinguish sampler-local, named-filtered evaluation and saved group
+indices. Frozen generation-point data is a validity constraint. Unsupported
+physical overrides and arbitrary preprocessing explicitly require preparation.
+Separate domain, program, physics and effective-configuration keys permit cheap
+compatibility checks without pretending to prove physical equivalence. The
+revision trusts managed writers; explicit integrity verification hashes payloads
+and detects unmanaged changes. Neither a matching fingerprint nor an artifact's
+existence certifies dynamic-loader/ABI compatibility on another host.
+
 Generation preserves the original forward sides by default. The optional `--symmetrize-left-right-states` CP optimization remains a user assertion about the selected theory, process and coupling point, with warnings at generation and runtime warm-up. Models declare covariant cut multiplets, and generated integrands retain their physical event representatives. Regenerate saved processes and integrands after the phase/model changes; see #link("phase-conventions.typ#generation-options-and-generated-states")[the generation options and generated-state contract];.
 
 === Standalone Physics Toolkit (FeynKit)
@@ -169,6 +209,8 @@ rather than through GammaLoop's application state:
     [`feynkit-kinematics`], [Generic three-/four-momenta, boosts,
     rotations, momentum signatures, canonical Q/K/P momentum symbols and
     their notation, and generalized-(k\_T) clustering],
+    [`feynkit-observables`], [Producer-neutral events, quantity and selector definitions,
+    event-level clustering preparation, correlated histograms, raw snapshots, and estimate combination],
     [`feynkit-graph`], [Linnet-backed finalized diagram IR, external/cut
     metadata, canonical symbolic numerators and factors, DOT/serde
     support, and selected loop-momentum routing],
@@ -284,6 +326,12 @@ model and survive JSON and binary round trips. Exact internal zero expressions
 are propagated through dependent masses and chemical potentials when the model
 is constructed or restricted. An external parameter whose current numerical
 value is zero remains adjustable; it does not establish a structural zero.
+`Parameter::is_zero` is the single structural-zero test, covering the UFO `ZERO`
+convention and exact internal zero expressions. `Model::with_zero_parameters` and
+`Model::with_massless_particles` return a new model in which the selected
+parameters (for particles, their possibly shared mass parameters) become exact
+internal zeros through the same construction and validation. Evaluation requests
+pass exact zeros as known values, so evaluators never compute them.
 Validation of a massive covariant cut multiplet additionally rejects a known
 zero numerical pole mass, because that polarization basis requires a massive
 state. This check does not change the particle's structural classification.
@@ -311,8 +359,16 @@ Its `amplitude(loops=...)` and `cross_section(loops=...)` constructors produce a
 native `Orders`, `Restrict`, `TopologyRules`, `Cuts` and `Symmetrize` values.
 `Classes` is an execution-only `Run` policy, not persisted `Request` data. Loops are explicit
 for every request, including vacuum requests. Both languages use the same minimal defaults;
-there are no Python-only topology presets or keyword-to-filter translators.
-Python count inputs reject booleans in scalar and container forms.
+there are no Python-only topology presets or keyword-to-filter translators. The one preset,
+`TopologyRules::amputated()` (`TopologyRules.amputated()` in Python), is shared: it enables the
+three existing vetoes (`self_energies`, `tadpoles`, `snails`) for both mass classes (`Veto::all()`)
+and leaves every other field at its `TopologyRules` default. Python accepts plain shorthands that desugar to the typed values: a loop count or
+`(min, max)` pair takes the request's own domain (`Loops.total` for amplitudes,
+`Loops.forward` for cross sections; explicit `Loops` keep theirs and are validated), a count
+or `(min, max | None)` pair is the matching `Range`, an order mapping is `Orders(plain=...)`, and
+a naming string is a name prefix. Build stages accept either a `NumeratorOptions` or its
+non-`None` fields as keywords, never both. Python count inputs reject booleans in scalar and container
+forms.
 
 `Request.generate` performs complete physics preparation while retaining compact diagrams and
 shared skeleton storage. `Request.count` uses the same physical acceptance with exact integer
@@ -321,7 +377,10 @@ into a `RoutedSet`, whose `select` can restrict identities and cuts before const
 local rules or projectors. `RoutedSet.numerators` constructs only retained sources; its
 zero count excludes sources rejected by routed selection. `DiagramSet.build` composes
 routing and numerator construction; the resulting `BuiltDiagramSet` owns subsequent `select` and
-`group` stages. Naming is opt-in. Complete discovery sorts canonical physical sources;
+`group` stages. `Request.build` composes `generate` and `build` under one `Run`, emitting one
+terminal `Stage::Done` on `Ok` (including incomplete cancelled results) and none on `Err`; it still
+returns the `BuiltDiagramSet`, so `into_amplitude`
+remains the explicit completion and interference-pair boundary. Naming is opt-in. Complete discovery sorts canonical physical sources;
 CP orbits retain their least canonical accepted compact source independently of visit
 order and Classes. Selectors and named loop bases validate names, IDs and `name@ID` pins, rejecting
 unknown or ambiguous keys in complete inventories and preserving incomplete-set limits. Private collection storage keeps diagram/source/order-class
@@ -417,18 +476,50 @@ The Python graph APIs share `linnet-render-py`, which renders native SVG through
 Linnest and loads verified font resources supplied by the host. The application
 retains its separate Typst drawing workflow.
 
-FeynKit's DOT importer treats native vertex bindings, serialized numerators,
-and external-state metadata as annotated input even when the graph fingerprint
-is missing. That input must pass native model-fingerprint validation; ordinary
-compact labels and `num` expressions retain the compact-input boundary.
+DOT is layered on one linnet `DotGraph`. Linnet is the only DOT writer and parser and
+keeps node, edge and half-edge identity: named nodes are written with `id=`, edges with
+their ids and half-edges as ports, so a written graph parses back with the same indices.
+FeynKit owns the diagram keys, registered once in `DotKeys` with the per-dialect sets
+`DotDiagram::{ANNOTATED_KEYS, COMPACT_KEYS}` (including edge `mass` overrides); GammaLoop owns its runtime keys
+(`RuntimeDotKeys`: grouping, parameters, threshold directives, `dod`, powers,
+edge names and display-only values). Each layer adds its keys to the same `DotGraph`
+by vertex, edge and half-edge index and consumes only its own keys on import; no layer
+copies attributes between separately parsed graphs.
+
+`DotDialect::of` selects the annotated dialect only by `model_fingerprint`, which binds
+the file to a model structure; every other graph is compact. The compact reader also
+consumes every annotated key a user adds by hand: a value consistent with what it would
+derive is accepted, a representable value is used as an explicit value (a vertex
+`numerator` acts like `num`, given cuts or a loop basis are used), and a contradicting
+value is refused with an error naming the key. No key is ignored.
 
 GammaLoop imports DOT through `Graph::from_dot` in
 `crates/gammalooprs/src/graph/parse/from_dot.rs`; `from_dot_path` reads a file
 or the `.dot` files of a directory in file-name order. FeynKit's `DotDiagram`
-selects annotated or compact model DOT without retrying malformed input through
-another dialect. Annotated input requires the canonical model fingerprint;
-ambiguous legacy model-index input requires explicit conversion. There is no
-separate finalized GammaLoop artifact dialect.
+reads the selected dialect without retrying malformed input through the other.
+There is no separate finalized GammaLoop artifact dialect, and DOT files of
+earlier versions are not supported: a key the current format no longer writes
+is consumed and checked or refused by name, never silently reinterpreted.
+
+`save dot` writes one of two levels through this writer. The default short level
+is compact DOT: cross sections stay sewn, with `is_cut` on each initial-state edge
+and `final_state` when needed, and each graph carries only the FeynKit keys the
+compact reader cannot re-derive for it, which FeynKit's writer establishes by
+reading its own output back (`FeynmanDiagram::to_compact_dot_graph`). GammaLoop
+writes its runtime keys when they are not generated. The full level
+(`--include-autogenerated-fields`) is annotated DOT bound to the model fingerprint,
+with every value and the `dod_autogen` markers. The levels satisfy
+`full(import(full(g))) == full(g)`, `full(import(short(g))) == full(g)`,
+`short(import(short(g))) == short(g)` and `short(import(full(g))) == short(g)`
+byte for byte for graph-level exports (generated diagrams and imported graphs); a
+derived value is omitted at the short level only when it equals what import would
+derive. Display keys (`overall_factor_evaluated`, `lmb_rep`) are checked against the
+imported graph; `full_num` is ignored. After integrand generation the full level writes
+the resolved threshold directives, which import as explicit, so the short re-export
+states them. Retired keys of earlier exports that import could misread
+(`gammaloop_runtime`, `canonical_cuts_required`, half-edge `ufo_order`) are refused by
+name. Drawings open each sewn initial-state edge into forward
+scattering, with incoming and outgoing legs on opposite sides.
 `DotDiagram::apply_feynman_rules` retains explicit local factors and projectors,
 including literal zero or one, and fills omitted fragments from the model.
 Native topology parsing alone does not apply Feynman rules; rule construction
@@ -450,16 +541,36 @@ aggregate numerator, prefactor and projector contract every index except the
 model's external colour ports. Runtime momentum validation borrows the retained
 tensor payload and scalar factor, checking `Q3` before `Q` edge bounds. If
 FeynKit import fails, source-expression momentum diagnosis reports malformed
-`Q` or `Q3` directly. GammaLoop applies its own group, parameter, degree, mass
+`Q` or `Q3` directly (accepting edge-local `eid` shorthand on edge numerators).
+GammaLoop applies its own group, parameter, degree
 and threshold-counterterm attributes after native rule application; threshold
 edge references follow the finalization source map.
 Compact cross sections pair incoming/outgoing dangling legs using `is_cut` tags.
-An edge mass override changes its propagator denominator, while a numerator
-filled from the model keeps the model mass. Overrides are installed before the parameter and energy map
+An edge `mass` override belongs to FeynKit's `DiagramEdge` and updates both the
+propagator denominator and any model-generated propagator numerator (refusing
+substitutions that make the model propagator singular, through a zero base of a
+non-positive power or a nonfinite value such as `log(0)`, or apply a nonzero mass to
+a structurally massless fermion without an explicit `num`; the model's `ZERO` and `0`
+are the same override). An external leg's spin sum uses the same effective mass, in
+FeynKit amplitudes, whose legs compare by effective mass, and in GammaLoop's sewn cross
+sections. A short export keeps the explicit `num` of an edge whose
+override the model propagator refuses. On compact DOT import, bare non-unary
+`gamma` resolves to `spenso::gamma` (keeping one-argument Euler `gamma(z)`), and
+bare `in`/`out` inside `chain` and `trace` bodies resolve to Spenso's chain
+placeholders unless shadowed by local scalars, so Idenso's native compact-vector,
+dot, chain, and trace shorthands pass straight through to `NumeratorInterface::admit`.
+An explicit edge `num` omitting colour indices automatically receives the
+model's colour identity when each incident vertex carries the colour index of its own
+half-edge,
+unless its `num_interface` is stated; `ExplicitFactors` records stated interfaces, so a
+short export states an empty one again. An annotated import states the interface of each
+edge whose colour a compact reading would complete. Runtime classification reads a `mass=ZERO`
+override as `0`, and only a `UFO`-namespaced mass is read as a model parameter, so a
+graph-local `params` mass is evaluated as written. Mass overrides are installed before the parameter and energy map
 is built; overridden mass evaluators use that completed parameter layout.
 Selection-only cross-section diagrams retain the spectator cuts that selected
 them. They are generated only for a bounded spectator range admitting spectators,
-as on main. They support listing, grouping, canonical DOT/JSON export and saved
+as on main. They support listing, grouping, DOT and JSON export at both levels and saved
 states. Having no physical Cutkosky cut, they admit no integrand:
 `CrossSection::contributing_graphs` refuses integrand generation, before any
 preprocessing or mutation, whenever a cross section contains one, and names the
@@ -476,12 +587,13 @@ threshold candidates and the declared loop basis are independent of this filter.
 
 Cross-section construction transfers the finalized physical cut inventory to the
 runtime cross-section owner, and every generation reselects process cuts from
-that full inventory. Native DOT export reattaches the full inventory and threshold
-catalogue only in a temporary graph view. The FeynKit builder preserves the
-original half-edge order, edge orientations, local factors and loop coordinates;
-conversion checks every routing signature before export. No rule generation or
-cut enumeration occurs at this boundary. Native import also restores runtime
-metadata such as names, mass overrides and threshold directives.
+that full inventory. DOT export reattaches the full inventory and threshold
+catalogue only in a temporary graph view, then transports the finalized graph
+into a FeynKit diagram with the same vertex, edge and half-edge indices
+(`Graph::to_feynkit_diagram`), preserving edge orientations, local factors and
+loop coordinates; conversion checks every routing signature before export. No
+rule generation or cut enumeration occurs at this boundary. Import restores the
+runtime metadata such as names, mass overrides and threshold directives.
 
 DOT expressions use the native model frame: `hedge(h,k)` names local slot `k`
 of half-edge `h`, with model slots counted from one. Native local zero is valid
@@ -490,8 +602,8 @@ command-line projector also accept the spelling of earlier compact files, which
 count every local slot from zero: an input written only with one-argument slots
 `hedge(h)` names model slot one with each and is renamed to `hedge(h,1)` before
 FeynKit reads it. An input mixing one- and two-argument slots is refused, since
-the earlier convention would make its `hedge(h,1)` model slot two. Annotated,
-runtime and FeynKit-level DOT keep their native slots. The finalization source map transports fragments and
+the earlier convention would make its `hedge(h,1)` model slot two. Annotated DOT
+keeps its native slots. The finalization source map transports fragments and
 attributes. The graph owner shares immutable fragments and exports the finalization map
 for deferred tensor transport. During finalization only the exact crate-static `ONE`
 skips fragment translation; independent scalar ones and hidden index history are still
@@ -577,8 +689,8 @@ history of the complete reconstructed local product and checks alias injectivity
 including unchanged and hidden index identities; the aggregate expression and interface are
 an independently checked value and port summary. Explicit aggregates and every local
 factor, prefactor and projector keep independent source-reconstruction checks and
-hidden-history rejection, and global factors are checked independently. Runtime DOT is
-outside this source check.
+hidden-history rejection, and global factors are checked independently. Both formats
+require the aggregate numerator and its provenance.
 
 The generator's model-bound numerator cache retains admitted templates for rules
 whose explicit index identities can be localized injectively. Instantiation
@@ -1266,7 +1378,9 @@ loading rather than persisted as raw MIR blobs.
 <threshold-directives-and-solve-groups>
 `graph::threshold_counterterms` owns the strict versioned DOT schema and graph-independent
 normalization. Explicit variants require a complete parent LMB; absent declarations request
-the maximal inferred side defaults. The amplitude and cross-section process resolvers attach
+the maximal inferred side defaults. On an ungrouped graph or group master, the short `save dot`
+level omits directives equal to that generated default and import recognizes a stated
+default as generated; a group member writes only explicit directives, which grouping refuses. The amplitude and cross-section process resolvers attach
 native subspaces, side ownership, physical/raised-cut associations and stable variant IDs in
 `ResolvedThresholdCounterterms`. Its materialized export combines persisted association-local
 bases with the original declarations; the runtime evaluator registry and flattened display
@@ -1450,7 +1564,10 @@ The differential pipeline is split into three layers:
 
 The runtime-only cache is intentionally not serialized in binary state
 dumps. It is wrapped in a no-op `Encode` / default-empty `Decode`
-container and is always rebuilt from settings at warm-up time.
+container. Warm-up rebuilds the compiled definition, but retains the existing runtime and
+accumulated statistics when that definition is unchanged. Definition queries and detached
+delta evaluation therefore preserve live moments, including for empty requests. Scoped
+event-export overrides do not invalidate observable statistics and restore the original flag.
 
 The same pattern is now also used for evaluator execution backends:
 
@@ -1518,7 +1635,7 @@ Taking the absolute value only after the signed sum over different mapped points
 a different quantity. Graph groups remain separate integration domains; sampled orientations
 likewise define a sampled-orientation domain. Native, precise and Python outputs expose the
 separate `absolute_integrand_result` before the outer grid weight. Integration workspace version
-3 rejects checkpoints using the earlier absolute-moment convention.
+4 retains the version-3 absolute-moment convention and rejects earlier checkpoint layouts.
 
 ==== Geometry, composition and absent surfaces
 
@@ -1671,6 +1788,16 @@ Sample evaluation leaves the outer sampler weight unapplied. Explicit observable
 accumulation receives it as a coefficient; native integration event-list export
 applies it to both the event total and its recorded multiplicative factor.
 
+The shared evaluation driver rejects NaN and infinite integration or momentum
+coordinates before point-dependent preparation. For integration-space inputs, it
+validates discrete selections and dimensions before returning zero for finite
+coordinates outside the open unit cube. Such samples bypass mapping, stability
+retries, physical evaluation, and event generation, and explicitly report a zero
+absolute contribution. Their empty event-group lists retain the outer weight and
+count as samples during explicit observable accumulation. Single,
+batched, precise, and reference evaluation share this behavior; direct momentum
+inputs are not subject to the unit-cube restriction.
+
 Directive-enabled events can also retain an addable `threshold_counterterms`
 decomposition. A component ID refers to the graph's static registry, while an
 occurrence identifies its amplitude surface/overlap or local-unitarity overlaps
@@ -1729,6 +1856,131 @@ observables.
 
 === 3.4 Observable architecture
 <34-observable-architecture>
+`feynkit-observables` owns the reusable definitions and statistical implementation.
+GammaLoop's `observables` module retains diagnostic event provenance and a thin runtime
+adapter: it resolves model-dependent jet defaults and process labels, translates kinematics
+once per processing boundary, and passes the complete retained group list upstream. Detailed
+cut and threshold-counterterm diagnostics do not enter the standalone crate.
+The standalone crate root contains declarations and re-exports. Quantity evaluation, selectors,
+resolved clustering, bin layouts, per-sample processing, sparse moments, and binary transport
+have separate private owners. Rust callers retain the same public root imports.
+
+`ObservableBundleDefinition` is the immutable compiled owner. Its source envelope retains
+application-resolved PDGs and categorical-domain context, while its identity hashes the resolved
+program with a shared protocol version. Workers share the compiled owner rather than copying
+histogram or covariance arrays. `EventProcessingRuntime` initially keeps sparse pending moments.
+Its borrowed `EventClassifier` shares the same compiled selections, transforms and binning
+without requiring a final event weight. One context caches clustering and global selections
+across named-observable queries; canonical sorted entries preserve repeats and complex modifiers.
+`CosTheta` quantities measure against the second incoming particle or, with `beam_pdg`, the
+first incoming particle with that PDG. Continuous ranges keep half-open boundaries unless
+`include_upper_edge` assigns the upper bound to the last bin.
+Committed receiving statistics, when present, are shared immutably across worker clones.
+Each pending moment family promotes independently to indexed storage at 75% occupancy of its
+configured slots, including when an incoming batch already reaches that occupancy. Promotion
+never uses marginal occupancy to allocate cross moments. Draining clears adaptive storage and
+still produces the identical sparse protocol; no full snapshot or definition is sent per batch.
+
+Every retained draw becomes an `ObservableSample` after group-local mitigation and
+complete-draw aggregation. One moment kernel converts this into sparse sufficient statistics
+for both serial and worker accumulation. Worker batches use `ObservableBatchDelta`: sorted
+numeric identifiers, marginal/cross/dyadic moments, totals, and diagnostics. Compatible receivers
+validate all updates before mutation. Draining a worker excludes committed history. Full
+snapshots retain the definition for independent reconstruction, but are no longer worker payloads.
+Input-only `ObservableBatchDelta::validate` avoids constructing a disposable reducer. Persistent
+receivers support `prepare_merge_delta`, whose exclusive borrow protects a checked merge until
+`commit` or abandonment. GammaLoop's master detaches its receiver while coordinating numerical
+updates and restores it on either success or error; observables are committed only on success,
+without a second validation pass. The preparation does not make other components transactional.
+
+The active local integration loop reduces workers in the same deterministic order, then moves
+the owner integrands into their slots and releases finished workers before committing the next
+observable iteration. This avoids keeping unnecessary shared-history references alive across
+copy-on-write finalization. The runtime's `accumulator_view` borrows a committed receiver when
+there are no pending draws; otherwise it materializes one independent pending-inclusive receiver
+without flushing the worker. Snapshot callers with no pending draws no longer clone the
+committed receiver.
+
+Numerical-stability diagnostics use direct checked raw-bundle merges and pending-inclusive
+counts and median queries. Their persisted `histograms` field and binary representation remain
+unchanged. Status rendering does not construct histogram snapshots merely to inspect these summaries.
+
+`ObservableBundleDefinition::combine_same_draw` assembles prepared, fully weighted contributions
+before the shared moment kernel. It validates contributions without squaring partial weights;
+inputs must belong to one draw and contain complete mitigation groups.
+Only the final assembled sample advances the attempt count.
+Binary sample and delta transport share one versioned codec across Rust and both Python hosts;
+decoding rejects wrong payload kinds, unsupported versions, truncation, and trailing bytes.
+Definition compatibility and moment structure remain checked at the receiving statistical boundary.
+
+Prepared bin inputs have a typed `ObservableSample::new` constructor and allocation-free
+`validate`; validation no longer requires a binary round trip or single-input combination.
+Writer-based encoding reuses caller-owned buffers. Complete borrowed snapshot views include
+pending state, while selected views are explicitly display-only. The statistics-only checkpoint
+references a shared definition and restores without recompiling its worker program. Full borrowed
+JSON matches owned snapshot output; flattened settings are not a binary recovery format.
+Worker commits and combined committed/pending views are fallible; rejected merges retain both
+populations. Conditional sparse covariance may require rebuilding from original or finer-grained
+contributions after inverse-mean cancellation. Local feasibility validation does not certify the
+entire covariance matrix's positive semidefiniteness or finite-sample rank.
+Live and snapshot raw merges borrow their sources. Explicit drains transfer live statistics
+or a worker's pending draws. Owned and borrowed publications share the same pending-inclusive
+bin projection, including flow placement and the canonical ID of each displayed discrete bin.
+Discrete display sorting may allocate indices. The borrowed projection streams bin values
+directly and the recovery checkpoint retains every required statistic.
+
+`IndependentEstimateLayout` fixes requested statistical coverage before campaign ingestion.
+`IndependentEstimateAccumulator` adds normalized child means and estimate covariances, scaling
+them by c and c² respectively, without pooling unequal sample counts. It preserves named
+observable identities, canonical discrete-bin ordering, estimator provenance, cross/range/flow
+variance coverage and reversible unknown-statistic counts. Compensated numerical state and
+roundoff bounds survive its versioned checkpoint. Prepared addition/removal/replacement is
+bundle-atomic, and no per-child histogram collection is retained. Exact old-contribution ownership,
+population independence, retry deduplication, revision fencing and database transactions belong to
+the application. Rebinning produces a fresh normalized analysis histogram; it is not raw data.
+
+Raw receiver-to-receiver and snapshot-to-receiver merges separately pool draws. Checked delta
+scaling preserves counts, and expanding rescales reject joint moments that the scaled bins cannot
+support before mutating; checked removal subtracts moments and additive diagnostics, including
+pending and empty draws. It does not subtract extrema. Material numerical inconsistency and count
+underflow fail before mutation; raw cancellation can require rebuilding. These operations are not
+substitutes for normalized campaign accumulation. Rust drops the old presentation-only independent
+sum; Python keeps its previous API/dictionary coverage through a binding adapter. Python parity
+for the new mutable aggregate is deferred.
+
+An explicit legacy JSON importer targets the pre-correlation GammaLoop bundle schema and
+returns an independent normalized analysis aggregate. It preserves means and geometry while
+marking all uncertainties unavailable; callers supply estimator provenance for every named
+histogram. It never invents centered moments, resumes raw accumulation, or runs implicitly
+during current snapshot decoding. Current-format fields in a legacy import are rejected.
+
+`RebinningDescriptor` represents current coverage with per-start contiguous end limits and
+canonical extra aggregate ranges. It is computed from retained moments, not the original policy
+name or observed values. Rebinning and capability queries share its structural checks. This does
+not assert sufficient sample counts, numerical conditioning, or absence of mitigation bias.
+GammaLoop Python histogram snapshots retain the full standalone snapshot, including covariance,
+so they can expose the descriptor and subsequent statistical transformations without information loss.
+
+GammaLoop's distributed `EventOutput::Histogram` carries a delta instead of a cloned accumulator.
+GammaLoop forwards user-configured covariance policies without choosing or overriding them.
+The master initializes its receiving bundle from a definition. The ordinary evaluation API can
+optionally return a detached observable delta, omitting raw event buffers unless explicitly
+requested, without committing integrand-owned moments. Scheduling, deduplication and statistical
+population boundaries remain outside the standalone crate.
+
+`EvaluateSamples::run_observables` and Python `evaluate_observables` return the delta directly.
+Both use the same validation and per-draw evaluator as ordinary sample evaluation, but consume
+and release each result immediately, without building a numerical-result batch or its diagnostic
+histograms. Combined numerical/delta evaluation also consumes events before retaining each
+numerical result. Workers do not instantiate dense observable bundles; transient per-draw physics
+results and events remain necessary for quantity evaluation and numerical stability.
+
+Standalone events use canonical FeynKit momenta and are scalar-generic. Quantity evaluation
+does not require a histogram, model, or integrand. Clustering is shared between quantities
+within a processing call, never cached by positional handles on an event across runtimes.
+The shared skip-default serialization switch lives in `symbolica-utils`, so GammaLoop and
+standalone configuration continue to respect the same show-defaults policy.
+
 Observable definitions are shared between selector and histogram
 use-cases:
 
@@ -1746,6 +1998,7 @@ Histogram accumulation is based on:
   - `sum_weights`
   - `sum_weights_squared`
   - `mitigated_fill_count`
+  - centered means and second/co-moments, including lazy implicit-zero counts
 - `HistogramAccumulatorState` / `ObservableAccumulatorBundle` for
   mergeable runtime state
 - `ObservableSnapshotBundle` for JSON / HwU output and API responses
@@ -1754,9 +2007,41 @@ Each Monte Carlo sample contributes exactly one statistical sample to a
 histogram. Contributions from all retained event groups are summed first
 per bin, and untouched bins are handled implicitly through the
 histogram-level `sample_count` rather than explicit zero fills.
+Centered moments are authoritative for uncertainty queries, parallel merging and checked
+removal; raw sums are retained for reporting and validated for consistency. Integral
+statistics retain their own first moments to preserve their original signed summation order.
+For raw squared-sum validation, the rounding budget is at least one subnormal binary64
+spacing per draw. This accounts for independently rounded squares and centered corrections
+when the relative tolerance underflows. The same budget bounds products and spreads lost to
+underflow, including before an expanding rescale. Histogram checks also accept discrepancies
+below 1e-100 times the root sum of squares of the histogram's per-draw totals, which cannot
+matter next to them. The checks preserve all recorded moments.
+This budget assumes gradual underflow. Under flush-to-zero or denormals-are-zero, dropped
+subnormal products are reported unless they lie below that floor, so only histograms without
+normal-scale content still detect them. Applications should check
+`FloatEnvironment::has_gradual_underflow` on accumulating threads. A failed consistency check
+returns `ObservableError::InconsistentMoments`. It names the histogram, entry, check and
+compared numbers, and the subnormal mode of the validating thread (`FloatEnvironment`).
+Checked removal instead reports residuals that fail validation as
+`ObservableError::RebuildRequired`. Structurally invalid moments remain
+`ObservableError::InvalidMoments`.
 
-Histogram snapshots therefore remain fully mergeable and
-re-constructible into live accumulator state. The Rust-facing histogram
+For fresh runs, a positive finite `misbinning_max_normalized_distance` selects connected
+clusters. This changes the interpretation of distance-only cards from the pairing era.
+Omission and zero select ordinary filling. Cluster mitigation sorts the finite fills of each group by
+transformed coordinate and links consecutive fills separated by less than the configured
+fraction of a bin width. Each connected cluster shares its weight equally among its original
+entries, including flow entries. Each non-singleton component counts as one mitigated cluster.
+Full, banded and dyadic moments are accumulated after complete sample reduction. Covariance uses
+sample means and includes zero/empty attempts. Full mode includes flow correlations;
+every mode records inclusive moments with and without flows. New and committed moments
+follow the same worker-transfer, checkpoint, rescaling, and merge lifecycle as bin moments.
+
+Raw histogram snapshots remain mergeable and re-constructible into live accumulator state.
+Rebinning instead returns a derived analysis snapshot: it preserves available cross moments
+and hierarchy blocks, rejects missing information, and cannot be resumed with a different
+fill pipeline. Statistical status distinguishes uncertainty availability from estimator
+provenance, rather than asserting physical accuracy. The Rust-facing histogram
 API exposes `merge(...)`, `merge_in_place(...)`, and `rebin(...)`.
 Restoring an unlabeled continuous histogram keeps the same empty label
 metadata as a fresh worker. Explicit labels and discrete-bin metadata
@@ -1766,7 +2051,6 @@ Current built-in quantities include:
 
 - `particle` with `computation = scalar | count | pair`
 - `jet` with `computation = scalar | count | pair`
-- `afb`
 - `integral`
 - `graph_id`
 - `graph_group_id`
@@ -1839,25 +2123,23 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 27` currently).
-- Version 27 combines version-26 tensor archive v3 (native composite tensor
-  dimensions such as `Nc^2-1` and producer-scoped private indices in place of
-  the retired topology-local UV index family) and the version-24 fixed on-shell
-  graph layout with staged generation requests, checked graph numerator data
-  and amplitude left/right symmetrization (process layout 5). Field-class search
-  belongs to execution-only `Run` settings. States through version 26 are
-  incompatible predecessors and are rejected before model parsing, Symbolica
-  import or process decoding; regenerate states from their run cards or source
-  recipes.
+- State format is versioned with `state_manifest.toml` (`version = 28` currently).
+- Version 28 adds `os_soft_carrier_edges` to `LmbMultiChannelingSetup` on top of
+  version 27's tensor archive v3, fixed on-shell graph layout, staged generation
+  requests, checked graph numerator data, and amplitude left/right
+  symmetrization (process layout 5). Field-class search belongs to
+  execution-only `Run` settings. States through version 27 are incompatible
+  predecessors and are rejected before model parsing, Symbolica import or
+  process decoding; regenerate states from their run cards or source recipes.
 - Version 26 kept the version-25 tensor proofs and moved to Idenso tensor
   archive v3 with native composite tensor dimensions and producer-scoped private
   indices.
 - Version 25 stored authoritative regional interfaces and raw leaf ports in
   Idenso tensor archive v2, with encoded composite dimensions and unscoped
   private indices.
-- Graph artifacts without numerator provenance keep the legacy explicit meaning, and an
-  omitted DOT numerator still means one; unknown provenance modes fail. Current readers
-  accept legacy artifacts; older readers do not support derived artifacts, whose
+- Graph JSON and annotated DOT require the aggregate numerator and its provenance,
+  and annotated DOT every local numerator; artifacts without them and unknown
+  provenance modes fail. Older readers do not support derived artifacts, whose
   provenance they would silently ignore.
 - Version 24 stores the full physical cut inventory, ordered CFF/LTD
   representation payloads and generated fixed OS frames together. Graphs carry
@@ -1948,12 +2230,35 @@ mode. Authoritative completed-iteration state lives in
 snapshots live under `state/observables/<process>@<integrand>/`.
 User-facing `integration_result.json` and observable files are derived
 snapshots, not the resume authority.
-Since version 3, workspace manifests retain the resolved Gaussian-reference request
-and the convention for physical absolute contributions at distinct channel points.
-Earlier checkpoints require a fresh run; resume verifies the reference request
-before restoring settings or completed-iteration state.
+Workspace manifest version 8 includes centered covariance/estimator metadata in binary
+diagnostic histogram checkpoints and iteration-addressed observable checkpoints. It rejects
+both incompatible version-4 layouts (main's selected-group fingerprints and this branch's
+earlier raw covariance histograms), versions 5 and 6 with their earlier AFB selector/observable
+semantics, and version 7, whose checkpoints predate closed upper edges, the CosTheta beam
+selection and the removal of AFB. The AFB rejection also matters for runs using AFB only as a
+selector, without configured observables. Binary enum encoding does not require
+self-describing Serde input. Standalone observable transport separately uses protocol
+version 5, and independent aggregates use layout version 3. Workspaces through version 6
+additionally require a restart because their recorded histograms may represent legacy pairing. The manifest retains the
+resolved Gaussian-reference request and version-3 convention for physical absolute
+contributions at distinct channel points. Earlier workspaces require a fresh run with
+`--restart`; resume verifies the version and reference request before restoring settings
+or completed-iteration state. This is separate from the saved-generation-state format.
 
-Workspace version 4 fingerprints the exact selected integrand collection after warm-up and
+Observable publication writes per-slot `checkpoint_NNNN.json` resume statistics before
+atomically publishing `integration_state.bin`, whose iteration selects the committed files.
+A failure between slot writes leaves the previous committed iteration intact. Only after
+that commit does publication refresh `latest.json`, prune obsolete internal checkpoints when
+archives are disabled, and refresh derived outputs. JSON is streamed
+from the borrowed receiver once per slot and copied atomically to the requested archive and
+user-facing JSON paths. HwU is rendered once per slot and copied for its archive. Archive files
+are independent files, not links to mutable latest output. Failed writes leave existing targets
+in place and remove their incomplete temporary file. Numerical-stability output likewise reuses
+its encoded latest files for archives. Resume reads the committed iteration's full-definition
+JSON checkpoints, never the mutable convenience latest files; statistics-only checkpoint
+formats are not adopted here.
+
+Workspace version 8 retains main's version-4 fingerprinting of the exact selected integrand collection after warm-up and
 before observable checkpoints are restored. Preparation restores saved non-model settings on
 private clones while preserving current model overrides, selects graph groups, and warms only
 that selection. Excluded groups do not enter the resume fingerprint. Settings and workspace

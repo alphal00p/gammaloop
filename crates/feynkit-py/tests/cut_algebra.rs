@@ -1,8 +1,11 @@
 use std::{ffi::CString, sync::Arc};
 
-use feynkit_graph::{DiagramEdge, DiagramVertex, ExternalLeg, ExternalState, FeynmanDiagram};
+use feynkit_graph::{
+    DiagramEdge, DiagramVertex, DotKeys, ExternalLeg, ExternalState, FeynmanDiagram,
+};
 use feynkit_model::Model;
 use feynkit_py::PyFeynmanDiagram;
+use linnet::parser::DotGraph;
 
 use pyo3::{
     prelude::*,
@@ -103,8 +106,12 @@ fn installed_ltd_fixture_binds_to_the_builtin_phi3_model() {
     // The installed Python displays import this canonical DOT into `Model.phi3()`.
     let model = Arc::new(Model::phi3());
     let dot = include_str!("fixtures/ltd_three_loop.dot");
-    let expected = format!("model_fingerprint=\"{}\"", model.structure_fingerprint());
-    assert!(dot.contains(&expected), "fixture header must be {expected}");
+    let parsed: DotGraph = DotGraph::from_string(dot).unwrap();
+    assert_eq!(
+        parsed.global_data.statements[DotKeys::MODEL_FINGERPRINT],
+        model.structure_fingerprint().to_string(),
+        "the fixture must carry the structure fingerprint of the builtin model"
+    );
     let diagram = FeynmanDiagram::from_dot(model, dot).unwrap();
     assert_eq!(diagram.name(), Some("triple_box"));
 }

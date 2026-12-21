@@ -22,6 +22,15 @@ pub struct DotVertexData {
     pub payload: Option<Vec<u8>>,
     pub statements: BTreeMap<String, String>,
 }
+
+/// A node statement as the DOT writers emit it, without punctuation.
+pub(super) struct DotNodeStatement {
+    /// The DOT identifier: the quoted name, or the written index of an unnamed node.
+    pub(super) identifier: String,
+    /// The attribute list without brackets; empty when there is nothing to write.
+    pub(super) attributes: String,
+}
+
 impl DotVertexData {
     pub fn remove_common(&mut self, common: &GlobalData) {
         self.statements.retain(|k, v| {
@@ -96,6 +105,41 @@ impl DotVertexData {
         }
     }
 
+    /// The statement of this node written at `index`, leaving out the node
+    /// defaults of `global`.
+    ///
+    /// A named node carries `id=<index>` as its first attribute, so the parser
+    /// restores its index whatever the order of the names. An unnamed node is
+    /// identified by `index` itself and has no `id` attribute. The advisory
+    /// [`Self::index`] is not consulted.
+    pub(super) fn dot_statement(&self, index: usize, global: &GlobalData) -> DotNodeStatement {
+        // A statement named `id` would override the written index on reading.
+        let statements = self
+            .written_statements()
+            .filter(|(key, value)| {
+                key.as_str() != "id" && global.node_statements.get(*key) != Some(*value)
+            })
+            .map(|(key, value)| format!("{}={}", dot_id(key), dot_value(value)));
+        let (identifier, id) = match &self.name {
+            Some(name) => (dot_id(name), Some(format!("id={index}"))),
+            None => (index.to_string(), None),
+        };
+        DotNodeStatement {
+            identifier,
+            attributes: id
+                .into_iter()
+                .chain(statements)
+                .collect::<Vec<_>>()
+                .join(" "),
+        }
+    }
+
+    /// The statements the DOT writers emit: all but the drawing-internal
+    /// `__linnest-` keys.
+    fn written_statements(&self) -> impl Iterator<Item = (&String, &String)> {
+        (self.statements.iter()).filter(|(key, _)| !key.starts_with("__linnest-"))
+    }
+
     /// The data of a DOT node named `name` with the attributes of its node
     /// statements, or the statements of an invisible node, which stands for the
     /// missing endpoint of dangling edges.
@@ -168,10 +212,7 @@ impl Display for DotVertexData {
         //     first = false;
         //     write!(f, "name={id}")?;
         // }
-        for (key, value) in &self.statements {
-            if key.starts_with("__linnest-") {
-                continue;
-            }
+        for (key, value) in self.written_statements() {
             if !first {
                 write!(f, " ")?;
             }

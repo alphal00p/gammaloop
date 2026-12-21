@@ -1,10 +1,12 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 use symbolica::atom::{AtomView, NamespacedSymbol, Symbol, SymbolBuilder};
+use symbolica::printer::{Precedence, PrintFragment, PrintOutput};
 use symbolica_notation::{MathMlSubset, MathMlSubsetError};
 
+use super::tex_label::TexLabel;
 use crate::{EntityKind, Model, ModelError};
 
 /// A model parameter's serialized spelling and validated presentation MathML.
@@ -52,10 +54,38 @@ impl ParameterMathMl {
     }
 }
 
+// Fragments are built once per registration and shared with every print call,
+// so the label lock is held only long enough to clone an `Arc`.
 struct ParameterLabel {
-    latex: Option<String>,
-    typst: Option<String>,
-    mathml: Option<MathMlSubset>,
+    latex: Option<Arc<PrintFragment>>,
+    typst: Option<Arc<PrintFragment>>,
+    mathml: Option<Arc<PrintFragment>>,
+}
+
+impl ParameterLabel {
+    // Text labels are identifiers chosen by the model author, so they bind as
+    // atoms and never receive automatic parentheses inside operands or scripts.
+    fn text(source: String) -> Arc<PrintFragment> {
+        Arc::new(PrintFragment::raw(source).with_precedence(Precedence::Atom))
+    }
+
+    fn mathml(label: &MathMlSubset) -> Arc<PrintFragment> {
+        Arc::new(PrintFragment::raw(label.to_mathml()).with_precedence(Self::precedence(label)))
+    }
+
+    // Operators joining parts of a MathML head, as in `A+B`, may bind more loosely
+    // than any product, so such a label is fenced in every operand. A scripted head
+    // binds like a power, so Symbolica fences it as a power base or script nucleus
+    // while leaving products unchanged.
+    fn precedence(label: &MathMlSubset) -> Precedence {
+        if label.is_compound() {
+            Precedence::Lowest
+        } else if label.needs_power_fence() {
+            Precedence::Power
+        } else {
+            Precedence::Atom
+        }
+    }
 }
 
 // Symbols have process-wide identities. Read labels at print time so importing
@@ -183,7 +213,9 @@ impl Model {
     /// Register model-owned symbolic labels for LaTeX, Typst, and native MathML.
     ///
     /// The MathML label is a presentation fragment, without a wrapping `<math>`.
-    /// Missing labels retain the ordinary symbol spelling in that format. Importers
+    /// A missing MathML or Typst label is derived from the LaTeX name, if that uses only
+    /// letters, text, accents and scripts as UFO names ordinarily do. Other missing
+    /// labels retain the ordinary symbol spelling in that format. Importers
     /// validate every label in a model before calling this function.
     ///
     /// # Errors
@@ -200,31 +232,24 @@ impl Model {
             symbol
         } else {
             SymbolBuilder::new(symbol_name.clone())
-                .with_print_function(|view, options, state| {
-                    if !options.mode.is_latex()
-                        && !options.mode.is_typst()
-                        && !options.mode.is_mathml()
-                    {
-                        return None;
-                    }
+                .with_print_output(|view, context| {
                     let AtomView::Var(variable) = view else {
                         return None;
                     };
                     let labels = LABELS.read().unwrap();
                     let label = labels.get(&variable.get_symbol())?;
-                    if options.mode.is_latex() {
-                        label.latex.clone()
-                    } else if options.mode.is_typst() {
-                        label.typst.clone()
+                    let mode = context.mode();
+                    let fragment = if mode.is_latex() {
+                        label.latex.as_ref()
+                    } else if mode.is_typst() {
+                        label.typst.as_ref()
+                    } else if mode.is_mathml() {
+                        label.mathml.as_ref()
                     } else {
-                        let label = label.mathml.as_ref()?;
-                        let body = label.to_mathml();
-                        Some(if state.in_exp_base && label.needs_power_fence() {
-                            format!("<mrow><mo>(</mo>{body}<mo>)</mo></mrow>")
-                        } else {
-                            body
-                        })
-                    }
+                        // Plain and file output keep the reparsable symbol name.
+                        None
+                    };
+                    fragment.cloned().map(PrintOutput::Shared)
                 })
                 .build()
                 // Another import can create this same immutable symbol after
@@ -243,15 +268,23 @@ impl Model {
         let typstname = typstname.filter(|name| !name.trim().is_empty());
         if texname.is_some() || typstname.is_some() || mathml.is_some() {
             let has_text_name = texname.is_some() || typstname.is_some();
+            let derived = TexLabel::for_parameter(name, texname);
             ParameterDisplayTransaction::record(
                 symbol,
                 Some(ParameterLabel {
-                    latex: has_text_name.then(|| texname.unwrap_or(name).to_owned()),
-                    mathml: mathml.map(|label| label.presentation().clone()),
-                    typst: has_text_name.then(|| {
-                        typstname
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| format!("{name:?}"))
+                    latex: has_text_name
+                        .then(|| ParameterLabel::text(texname.unwrap_or(name).to_owned())),
+                    mathml: mathml
+                        .map(ParameterMathMl::presentation)
+                        .or(derived.as_ref().map(|label| &label.mathml))
+                        .map(ParameterLabel::mathml),
+                    typst: has_text_name.then(|| match (typstname, &derived) {
+                        (Some(typstname), _) => ParameterLabel::text(typstname.to_owned()),
+                        (None, Some(label)) => Arc::new(
+                            PrintFragment::raw(label.typst.clone())
+                                .with_precedence(ParameterLabel::precedence(&label.mathml)),
+                        ),
+                        (None, None) => ParameterLabel::text(format!("{name:?}")),
                     }),
                 }),
             );
@@ -268,10 +301,8 @@ mod tests {
     use std::panic;
     use std::sync::{Arc, Barrier};
     use std::thread;
-    use symbolica::{
-        atom::{Atom, AtomCore},
-        printer::PrintOptions,
-    };
+    use symbolica::atom::{Atom, AtomCore};
+    use symbolica::printer::{RenderExt, RenderOptions};
 
     #[test]
     fn failed_parameter_display_transaction_keeps_committed_labels() {
@@ -282,19 +313,13 @@ mod tests {
         );
         let outcome = Model::with_parameter_display_transaction(|| {
             Model::register_parameter_symbol(name, Some("pending"), Some("pending-typst")).unwrap();
-            assert_eq!(atom.printer(PrintOptions::latex()).to_string(), "before");
-            assert_eq!(
-                atom.printer(PrintOptions::typst()).to_string(),
-                "before-typst"
-            );
+            assert_eq!(atom.render().latex().to_string(), "before");
+            assert_eq!(atom.render().typst().to_string(), "before-typst");
             Err::<(), _>("model replacement rejected")
         });
         assert!(outcome.is_err());
-        assert_eq!(atom.printer(PrintOptions::latex()).to_string(), "before");
-        assert_eq!(
-            atom.printer(PrintOptions::typst()).to_string(),
-            "before-typst"
-        );
+        assert_eq!(atom.render().latex().to_string(), "before");
+        assert_eq!(atom.render().typst().to_string(), "before-typst");
     }
 
     #[test]
@@ -321,24 +346,16 @@ mod tests {
             Model::with_parameter_display_transaction(|| {
                 Model::register_parameter_symbol(name, Some("accepted inner"), None)
             })?;
-            assert_eq!(atom.printer(PrintOptions::latex()).to_string(), "before");
+            assert_eq!(atom.render().latex().to_string(), "before");
             Ok::<_, ModelError>(())
         })
         .unwrap();
-        assert_eq!(
-            atom.printer(PrintOptions::latex()).to_string(),
-            "accepted inner"
-        );
+        assert_eq!(atom.render().latex().to_string(), "accepted inner");
         Model::with_parameter_display_transaction(|| {
             Model::register_parameter_symbol(name, None, None)
         })
         .unwrap();
-        assert!(
-            !atom
-                .printer(PrintOptions::latex())
-                .to_string()
-                .contains("accepted inner")
-        );
+        assert!(!atom.render().latex().to_string().contains("accepted inner"));
     }
 
     #[test]
@@ -356,7 +373,7 @@ mod tests {
             Err::<(), _>("outer import rejected")
         });
         assert!(outcome.is_err());
-        assert_eq!(atom.printer(PrintOptions::latex()).to_string(), "before");
+        assert_eq!(atom.render().latex().to_string(), "before");
     }
 
     #[test]
@@ -373,17 +390,11 @@ mod tests {
             })
             .join()
             .unwrap();
-            assert_eq!(
-                atom.printer(PrintOptions::latex()).to_string(),
-                "concurrent committed"
-            );
+            assert_eq!(atom.render().latex().to_string(), "concurrent committed");
             Err::<(), _>("local validation failed")
         });
         assert!(outcome.is_err());
-        assert_eq!(
-            atom.printer(PrintOptions::latex()).to_string(),
-            "concurrent committed"
-        );
+        assert_eq!(atom.render().latex().to_string(), "concurrent committed");
     }
 
     #[test]
@@ -400,9 +411,9 @@ mod tests {
             });
         });
         assert!(caught.is_err());
-        assert_eq!(atom.printer(PrintOptions::latex()).to_string(), "before");
+        assert_eq!(atom.render().latex().to_string(), "before");
         Model::register_parameter_symbol(name, Some("after"), None).unwrap();
-        assert_eq!(atom.printer(PrintOptions::latex()).to_string(), "after");
+        assert_eq!(atom.render().latex().to_string(), "after");
     }
 
     #[test]
@@ -418,7 +429,7 @@ mod tests {
             Symbol::get_symbol(NamespacedSymbol::parse(&format!("UFO::{name}"))).unwrap(),
         );
         let expression = &atom * &atom;
-        let before = expression.printer(PrintOptions::mathml()).to_string();
+        let before = expression.render().mathml().to_string();
         definition["parameters"][0]["mathmlname"] =
             "<msup><mi>pending</mi><mn>2</mn></msup>".into();
         let rejected: Result<(), &str> = Model::with_parameter_display_transaction(|| {
@@ -433,17 +444,11 @@ mod tests {
                     .as_str(),
                 "<msup><mi>pending</mi><mn>2</mn></msup>"
             );
-            assert_eq!(
-                expression.printer(PrintOptions::mathml()).to_string(),
-                before
-            );
+            assert_eq!(expression.render().mathml().to_string(), before);
             Err("model is incompatible with held graphs")
         });
         assert!(rejected.is_err());
-        assert_eq!(
-            expression.printer(PrintOptions::mathml()).to_string(),
-            before
-        );
+        assert_eq!(expression.render().mathml().to_string(), before);
 
         let invalid = {
             let mut broken = definition.clone();
@@ -460,15 +465,9 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(
-            expression.printer(PrintOptions::mathml()).to_string(),
-            before
-        );
+        assert_eq!(expression.render().mathml().to_string(), before);
         serde_json::from_value::<Model>(invalid).unwrap_err();
-        assert_eq!(
-            expression.printer(PrintOptions::mathml()).to_string(),
-            before
-        );
+        assert_eq!(expression.render().mathml().to_string(), before);
 
         let trailing = format!("{definition} trailing");
         assert!(Model::from_json(&trailing).is_err());
@@ -477,14 +476,11 @@ mod tests {
                 .unwrap_err()
                 .is_syntax()
         );
-        assert_eq!(
-            expression.printer(PrintOptions::mathml()).to_string(),
-            before
-        );
+        assert_eq!(expression.render().mathml().to_string(), before);
 
         Model::with_parameter_display_transaction(|| Model::from_json(&definition.to_string()))
             .unwrap();
-        let committed = expression.printer(PrintOptions::mathml()).to_string();
+        let committed = expression.render().mathml().to_string();
         assert!(committed.contains("<mi>pending</mi>"));
         assert!(committed.contains("<mo>(</mo>"));
     }
@@ -522,7 +518,7 @@ mod tests {
     fn parameter_registration_keeps_existing_user_printer_and_invalid_name_errors() {
         let name = NamespacedSymbol::parse("UFO::preserved_parameter_printer_test");
         let symbol = SymbolBuilder::new(name)
-            .with_print_function(|_, _, _| Some("user-printer".into()))
+            .with_print_output(|_, _| Some(PrintFragment::raw("user-printer")))
             .build()
             .unwrap();
         Model::register_parameter_symbol(
@@ -532,7 +528,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            Atom::var(symbol).printer(PrintOptions::latex()).to_string(),
+            Atom::var(symbol).render().latex().to_string(),
             "user-printer"
         );
         assert!(Model::register_parameter_symbol("invalid parameter name", None, None).is_err());
@@ -551,7 +547,7 @@ mod tests {
         let fingerprint = model.fingerprint();
         let symbol = Symbol::get_symbol(NamespacedSymbol::parse(&format!("UFO::{name}"))).unwrap();
         let atom = Atom::var(symbol);
-        let fallback = atom.printer(PrintOptions::mathml()).to_string();
+        let fallback = atom.render().mathml().to_string();
 
         let subscript = "<msub><mi>m</mi><mi>e</mi></msub>";
         definition["parameters"][0]["mathmlname"] = subscript.into();
@@ -568,32 +564,15 @@ mod tests {
                 .as_str(),
             subscript
         );
-        assert!(
-            atom.printer(PrintOptions::mathml())
-                .to_string()
-                .contains(subscript)
-        );
-        assert_eq!(atom.printer(PrintOptions::latex()).to_string(), "texLabel");
-        assert_eq!(
-            atom.printer(PrintOptions::typst()).to_string(),
-            "typstLabel"
-        );
+        assert!(atom.render().mathml().to_string().contains(subscript));
+        assert_eq!(atom.render().latex().to_string(), "texLabel");
+        assert_eq!(atom.render().typst().to_string(), "typstLabel");
 
         let power = &atom * &atom;
-        assert!(
-            !power
-                .printer(PrintOptions::mathml())
-                .to_string()
-                .contains("<mo>(</mo>")
-        );
+        assert!(!power.render().mathml().to_string().contains("<mo>(</mo>"));
         definition["parameters"][0]["mathmlname"] = "<msup><mi>v</mi><mn>2</mn></msup>".into();
         Model::from_json(&definition.to_string()).unwrap();
-        assert!(
-            power
-                .printer(PrintOptions::mathml())
-                .to_string()
-                .contains("<mo>(</mo>")
-        );
+        assert!(power.render().mathml().to_string().contains("<mo>(</mo>"));
 
         let mut rejected = definition.clone();
         rejected["parameters"][0]["mathmlname"] = "<mi>changed</mi>".into();
@@ -606,7 +585,8 @@ mod tests {
             Err(ModelError::InvalidParameterMathMl { .. })
         ));
         assert!(
-            atom.printer(PrintOptions::mathml())
+            atom.render()
+                .mathml()
                 .to_string()
                 .contains("<msup><mi>v</mi><mn>2</mn></msup>")
         );
@@ -615,7 +595,7 @@ mod tests {
             .unwrap()
             .remove("mathmlname");
         Model::from_json(&definition.to_string()).unwrap();
-        assert_eq!(atom.printer(PrintOptions::mathml()).to_string(), fallback);
+        assert_eq!(atom.render().mathml().to_string(), fallback);
     }
 
     #[test]
@@ -625,13 +605,213 @@ mod tests {
         let symbol = Symbol::get_symbol(NamespacedSymbol::parse(&format!("UFO::{name}"))).unwrap();
         Model::register_parameter_symbol(name, Some("new latex"), Some("new typst")).unwrap();
         let expression = Atom::var(symbol);
+        assert_eq!(expression.render().latex().to_string(), "new latex");
+        assert_eq!(expression.render().typst().to_string(), "new typst");
+    }
+
+    #[test]
+    fn parameter_labels_compose_with_native_arithmetic() {
+        let simple = "composition_simple_parameter";
+        let scripted = "composition_scripted_parameter";
+        Model::register_parameter_display(
+            simple,
+            Some(r"\alpha_s"),
+            Some("alpha_s"),
+            Some(&ParameterMathMl::parse("<msub><mi>α</mi><mi>s</mi></msub>").unwrap()),
+        )
+        .unwrap();
+        Model::register_parameter_display(
+            scripted,
+            Some(r"\bar{m}"),
+            Some("macron(m)"),
+            Some(&ParameterMathMl::parse("<msup><mi>m</mi><mn>2</mn></msup>").unwrap()),
+        )
+        .unwrap();
+        let parameter = |name: &str| {
+            Atom::var(Symbol::get_symbol(NamespacedSymbol::parse(&format!("UFO::{name}"))).unwrap())
+        };
+        let x = parameter(simple);
+        let y = parameter(scripted);
+        let a = Atom::var(symbolica::symbol!("composition_factor"));
+        let print = |expression: &Atom, options: RenderOptions| {
+            expression.render().with(&options).to_string()
+        };
+
+        // Raw text labels bind as atoms: no automatic parentheses anywhere.
         assert_eq!(
-            expression.printer(PrintOptions::latex()).to_string(),
-            "new latex"
+            print(&x.pow(Atom::num(2)), RenderOptions::latex()),
+            r"\alpha_s^{2}"
         );
         assert_eq!(
-            expression.printer(PrintOptions::typst()).to_string(),
-            "new typst"
+            print(&x.pow(Atom::num(2)), RenderOptions::typst()),
+            "alpha_s^2"
         );
+        assert_eq!(
+            print(&x.pow(Atom::num(-1)), RenderOptions::latex()),
+            r"\frac{1}{\alpha_s}"
+        );
+        assert_eq!(
+            print(&x.pow(Atom::num(-1)), RenderOptions::typst()),
+            "frac(1,alpha_s)"
+        );
+        assert_eq!(
+            print(&(&a * &x), RenderOptions::latex()),
+            r"\alpha_s composition_factor"
+        );
+        assert_eq!(
+            print(&(&a * &x), RenderOptions::typst()),
+            r#"alpha_s "composition_factor""#
+        );
+        assert_eq!(
+            print(&y.pow(Atom::num(2)), RenderOptions::typst()),
+            "macron(m)^2"
+        );
+
+        // MathML: a scripted label is fenced only where it binds as a power base.
+        let fence = "<mo>(</mo>";
+        let simple_square = print(&x.pow(Atom::num(2)), RenderOptions::mathml());
+        assert!(simple_square.starts_with("<msup>"));
+        assert!(simple_square.contains("<msub><mi>α</mi><mi>s</mi></msub>"));
+        assert!(!simple_square.contains(fence));
+        let scripted_square = print(&y.pow(Atom::num(2)), RenderOptions::mathml());
+        assert!(scripted_square.starts_with("<msup>"));
+        assert!(scripted_square.contains(fence));
+        assert_eq!(scripted_square.matches(fence).count(), 1);
+        assert!(!print(&(&a * &y), RenderOptions::mathml()).contains(fence));
+        assert!(!print(&y, RenderOptions::mathml()).contains(fence));
+
+        // Plain and file output keep reparsable native symbol names.
+        for expression in [x.pow(Atom::num(2)), x.pow(Atom::num(-1)), &a * &x] {
+            let plain = print(&expression, RenderOptions::new());
+            assert!(plain.contains(simple) && !plain.contains("alpha"));
+            let file = print(&expression, RenderOptions::file());
+            assert!(file.contains(&format!("UFO::{simple}")));
+            assert_eq!(symbolica::parse!(&file), expression);
+        }
+    }
+
+    #[test]
+    fn ufo_latex_names_supply_missing_mathml_and_typst_labels() {
+        let print = |expression: &Atom, options: RenderOptions| {
+            expression.render().with(&options).to_string()
+        };
+        // Names of assets/models/ufo/scalars and of standard UFO models.
+        for (name, texname, mathml, typst) in [
+            ("derived_lam", r"\lambda", "<mi>λ</mi>", "λ"),
+            (
+                "derived_mass_scalar_1",
+                "m_1",
+                "<msub><mi>m</mi><mn>1</mn></msub>",
+                "m_(1)",
+            ),
+            (
+                "derived_width_scalar_2",
+                "w_2",
+                "<msub><mi>w</mi><mn>2</mn></msub>",
+                "w_(2)",
+            ),
+            (
+                "derived_aS",
+                r"\alpha _s",
+                "<msub><mi>α</mi><mi>s</mi></msub>",
+                "α_(s)",
+            ),
+            (
+                "derived_Gf",
+                "G_f",
+                "<msub><mi>G</mi><mi>f</mi></msub>",
+                "G_(f)",
+            ),
+            (
+                "derived_aEW",
+                r"\alpha _{\text{EW}}",
+                "<msub><mi>α</mi><mi>EW</mi></msub>",
+                "α_(\"EW\")",
+            ),
+            (
+                "derived_gs",
+                "g_s",
+                "<msub><mi>g</mi><mi>s</mi></msub>",
+                "g_(s)",
+            ),
+        ] {
+            Model::register_parameter_symbol(name, Some(texname), None).unwrap();
+            let atom = Atom::var(
+                Symbol::get_symbol(NamespacedSymbol::parse(&format!("UFO::{name}"))).unwrap(),
+            );
+            let rendered = print(&atom, RenderOptions::mathml());
+            assert!(rendered.contains(mathml), "{rendered}");
+            assert_eq!(print(&atom, RenderOptions::latex()), texname);
+            assert_eq!(print(&atom, RenderOptions::typst()), typst);
+            let squared = atom.pow(Atom::num(2));
+            assert_eq!(
+                print(&squared, RenderOptions::typst()),
+                format!("{typst}^2")
+            );
+            assert!(!print(&squared, RenderOptions::mathml()).contains("<mo>(</mo>"));
+            // Plain and file output keep reparsable native symbol names.
+            assert_eq!(print(&atom, RenderOptions::new()), name);
+            let file = print(&squared, RenderOptions::file());
+            assert_eq!(file, format!("UFO::{name}^2"));
+            assert_eq!(symbolica::parse!(&file), squared);
+        }
+    }
+
+    #[test]
+    fn derived_labels_yield_to_explicit_ones_and_to_unsupported_latex() {
+        let name = "derived_label_precedence";
+        let symbol = NamespacedSymbol::parse(&format!("UFO::{name}"));
+        Model::register_parameter_symbol(name, Some(r"\frac{a}{b}"), None).unwrap();
+        let atom = Atom::var(Symbol::get_symbol(symbol).unwrap());
+        assert!(atom.render().mathml().to_string().contains(name));
+        assert_eq!(atom.render().typst().to_string(), format!("{name:?}"));
+
+        // A LaTeX name that only repeats the identifier adds no notation.
+        Model::register_parameter_symbol("G", Some("G"), None).unwrap();
+        let coupling = Atom::var(Symbol::get_symbol(NamespacedSymbol::parse("UFO::G")).unwrap());
+        assert_eq!(coupling.render().typst().to_string(), "\"G\"");
+
+        let explicit = ParameterMathMl::parse("<mi>explicit</mi>").unwrap();
+        Model::register_parameter_display(name, Some("s_w^2"), Some("typst"), Some(&explicit))
+            .unwrap();
+        assert!(
+            atom.render()
+                .mathml()
+                .to_string()
+                .contains("<mi>explicit</mi>")
+        );
+        assert_eq!(atom.render().typst().to_string(), "typst");
+
+        // A raised label is fenced as the base of a power in both formats.
+        Model::register_parameter_symbol(name, Some("s_w^2"), None).unwrap();
+        let squared = atom.pow(Atom::num(2));
+        assert_eq!(squared.render().typst().to_string(), "(s_(w)^(2))^2");
+        assert!(squared.render().mathml().to_string().contains("<mo>(</mo>"));
+    }
+
+    #[test]
+    fn compound_mathml_labels_are_fenced_in_products() {
+        let name = "compound_mathml_product_parameter";
+        Model::register_parameter_display(
+            name,
+            None,
+            None,
+            Some(&ParameterMathMl::parse("<mi>A</mi><mo>+</mo><mi>B</mi>").unwrap()),
+        )
+        .unwrap();
+        let x = Atom::var(
+            Symbol::get_symbol(NamespacedSymbol::parse(&format!("UFO::{name}"))).unwrap(),
+        );
+        let c = Atom::var(symbolica::symbol!("compound_label_factor"));
+        let product = (&c * &x).render().mathml().to_string();
+        let fence = product.find("<mo>(</mo>").expect(&product);
+        let label = product
+            .find("<mi>A</mi><mo>+</mo><mi>B</mi>")
+            .expect(&product);
+        let close = product.find("<mo>)</mo>").expect(&product);
+        assert!(fence < label && label < close, "{product}");
+        // Alone, the label needs no fence.
+        let alone = x.render().mathml().to_string();
+        assert!(!alone.contains("<mo>(</mo>"), "{alone}");
     }
 }

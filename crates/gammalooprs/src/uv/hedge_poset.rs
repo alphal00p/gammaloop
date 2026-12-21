@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use symbolica::printer::RenderExt;
 
 #[cfg(test)]
 use crate::cff::expression::OrientationID;
@@ -844,7 +845,8 @@ impl Forests {
         let key = &self.graph[node];
         let label = self
             .dot_serialize_node_atom(node)
-            .printer(SpensoPrintSettings::typst_options())
+            .render()
+            .with(&SpensoPrintSettings::typst_options())
             .to_string();
         let cover = key
             .covers()
@@ -1775,6 +1777,7 @@ mod tests {
     use crate::{initialisation, utils};
     use idenso::tensor::ContractSettings;
     use idenso::tensor::{AlgebraContraction, AlgebraSettings};
+    use symbolica::printer::RenderExt;
 
     use super::*;
     use color_eyre::Result;
@@ -2146,7 +2149,7 @@ mod tests {
                     .collect::<BTreeSet<_>>(),
                 "{operation}: complete finite scale-log degree follows the source loop count",
             );
-            let recomposed = Atom::add_many(
+            let recomposed = Atom::sum(
                 rows.iter()
                     .map(|(monomial, coefficient)| monomial * coefficient),
             );
@@ -2577,7 +2580,8 @@ mod tests {
                 }
                 join_markers.push(
                     UvMarker::subgraph(current.subgraph(), given.subgraph())
-                        .printer(SpensoPrintSettings::typst_options())
+                        .render()
+                        .with(&SpensoPrintSettings::typst_options())
                         .to_string(),
                 );
             }
@@ -3494,7 +3498,10 @@ mod tests {
             &GenerationSettings::default(),
         )?;
 
-        println!("{}", dt.dot_serialize(&DotExportSettings::default()));
+        println!(
+            "{}",
+            dt.dot_serialize(&DotExportSettings::default()).unwrap()
+        );
 
         insta::assert_snapshot!(
             f.graph.n_live(),

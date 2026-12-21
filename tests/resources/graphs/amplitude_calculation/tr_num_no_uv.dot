@@ -6,7 +6,7 @@ digraph triangle {
         pdg=1000
     ]
     ext [style=invis]
-    ext -> v4 [name=p1, mom=p1,num="Q(eid,spenso::mink(4,10))"];
+    ext -> v4 [name=p1, mom=p1];
     ext -> v5 [name=p2, mom=p2];
     v6 -> ext [name=p3, mom=p3];
     v5 -> v4 [name=q1,lmb_index=0, num="Q(eid,spenso::mink(4,10))"];

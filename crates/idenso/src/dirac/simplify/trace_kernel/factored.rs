@@ -340,19 +340,19 @@ impl FactoredTrace {
                     child,
                 } => {
                     let coefficient_atom = Atom::num(*coefficient);
-                    Atom::mul_many(
+                    Atom::product(
                         std::iter::once(values[*child].as_view())
                             .chain((*coefficient != 1).then_some(coefficient_atom.as_view()))
                             .chain(ids.iter().map(|&id| factors[id].as_view())),
                     )
                 }
                 Node::Sum(children) => {
-                    Atom::add_many(children.iter().map(|&child| values[child].as_view()))
+                    Atom::sum(children.iter().map(|&child| values[child].as_view()))
                 }
             };
             values.push(value);
         }
-        Atom::mul_many([unit, values[root].as_view()])
+        Atom::product([unit, values[root].as_view()])
     }
 
     /// Reconstruct formal integer coefficients for proof tests without expanding
@@ -439,8 +439,8 @@ mod tests {
             ];
             for unit in [Atom::num(4), Atom::var(symbolica::symbol!("trace_unit"))] {
                 let expected = &unit
-                    * Atom::add_many(terms.iter().map(|(ids, coefficient)| {
-                        Atom::mul_many(
+                    * Atom::sum(terms.iter().map(|(ids, coefficient)| {
+                        Atom::product(
                             std::iter::once(Atom::num(*coefficient))
                                 .chain(ids.iter().map(|&id| factors[id].clone())),
                         )

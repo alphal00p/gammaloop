@@ -11,7 +11,7 @@ use pyo3::{PyResult, Python};
 use serde_json::{Value, json};
 use symbolica::api::python::PythonExpression;
 use symbolica::atom::{Atom, Symbol};
-use symbolica::printer::{PrintMode, PrintOptions, PrintState};
+use symbolica::printer::{PrintRole, RenderOptions};
 
 use super::PyLtdRepresentation;
 use crate::display;
@@ -28,12 +28,9 @@ impl PyLtdRepresentation {
         indices: &EnergyEdgeIndexMap,
         external_edges: &[ParsedGraphExternalEdge],
     ) -> PyResult<String> {
-        let options = PrintOptions {
-            mode: PrintMode::MathML,
-            ..PrintOptions::default()
-        };
+        let options = RenderOptions::mathml();
         let mathml = |atom: Atom| {
-            mathml::render(atom.as_view(), &options, &PrintState::new(), &|_, _| None)
+            mathml::render(atom.as_view(), &options, PrintRole::Root, &|_, _| None)
                 .ok_or_else(|| PyRuntimeError::new_err("LTD label exceeds native MathML limits"))
         };
         let mut labels = Vec::new();

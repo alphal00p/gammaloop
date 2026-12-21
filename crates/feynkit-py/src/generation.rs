@@ -5,7 +5,7 @@ use serde_json::json;
 mod execution;
 mod groups;
 mod reports;
-mod results;
+pub(crate) mod results;
 mod specs;
 
 pub use groups::{PyDiagramGroup, PyGroupMember};
@@ -13,6 +13,7 @@ pub use reports::{
     PyCounts, PyGenerationProgress, PyGenerationReport, PyLoopCounts, PyPlanReport, PyStage,
 };
 pub use results::{PyBuiltDiagramSet, PyDiagramSet, PyPreparedDiagram, PySkeleton};
+use specs::{LoopMomentumBases, LoopsInput, NamingInput, OrdersInput};
 pub use specs::{
     PyAmplitudeOptions, PyCutAmplitude, PyCuts, PyGrouping, PyLoops, PyNaming, PyNumeratorOptions,
     PyOrders, PyRange, PyRestrict, PySelection, PySymmetrize, PyTopologyRules, PyVeto,
@@ -24,8 +25,9 @@ use crate::graph::PyFeynmanDiagram;
 use crate::model::{PyModel, PyParticle, PyVertexRule};
 use crate::render_settings::PyDiagramStyle;
 use feynkit_generator::{
-    CancellationToken, DiagramGroup, GroupMember, ModelProcessExt, ParticleSelector, Process,
-    Request, Run, VertexSelector,
+    Bridges, CancellationToken, DiagramGroup, GenerationType, GroupMember, Loops, ModelProcessExt,
+    Orders, ParticleSelector, Process, Range, Request, Restrict, Run, TopologyRules,
+    VertexSelector, Veto,
 };
 use feynkit_graph::DiagramId;
 use feynkit_model::Model;
@@ -45,12 +47,15 @@ use pyo3::prelude::PyResult;
 use pyo3::prelude::Python;
 use pyo3::prelude::pyclass;
 use pyo3::prelude::pymethods;
-use pyo3::types::{PyAny, PyBool, PyDict, PyModule};
+use pyo3::types::{PyAny, PyDict, PyModule, PyString};
 use pyo3::{FromPyObject, IntoPyObjectExt, PyTraverseError, PyVisit};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::{PyStubType, TypeInfo};
+use std::collections::BTreeSet;
+use std::fmt::Write;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use symbolica::api::python::PythonExpression;
 
@@ -342,6 +347,13 @@ pub(crate) struct OrderRangeInput<const UNBOUNDED: bool = false> {
     pub(crate) maximum: Option<usize>,
 }
 
+impl OrderRangeInput {
+    /// The validated finite inclusive interval.
+    pub(crate) fn finite(&self) -> RangeInclusive<usize> {
+        self.minimum..=self.maximum.expect("finite range input")
+    }
+}
+
 impl<const UNBOUNDED: bool> Default for OrderRangeInput<UNBOUNDED> {
     fn default() -> Self {
         Self {
@@ -369,25 +381,7 @@ impl<'a, 'py, const UNBOUNDED: bool> FromPyObject<'a, 'py> for OrderRangeInput<U
     type Error = PyErr;
 
     fn extract(value: pyo3::Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        if value.is_instance_of::<PyBool>() {
-            return Err(PyTypeError::new_err(
-                "order must be a non-negative integer or a (minimum, maximum) pair",
-            ));
-        }
-        let (minimum, maximum) = if let Ok(exact) = value.extract::<usize>() {
-            (exact, Some(exact))
-        } else if let Ok((minimum, maximum)) =
-            value.extract::<(Bound<'_, PyAny>, Option<Bound<'_, PyAny>>)>()
-        {
-            (
-                PyRange::integer(&minimum)?,
-                maximum.as_ref().map(PyRange::integer).transpose()?,
-            )
-        } else {
-            return Err(PyTypeError::new_err(
-                "order must be a non-negative integer or a (minimum, maximum) pair",
-            ));
-        };
+        let (minimum, maximum) = PyRange::bounds(&value)?;
         if !UNBOUNDED && maximum.is_none() {
             return Err(PyValueError::new_err(
                 "this order requires a finite maximum",
@@ -601,8 +595,11 @@ impl PyProcess {
                 .join(" | ")
         )
     }
-    /// Create a displayable blob with the process's physical incoming and outgoing particles.
-    /// Alternative final states are displayed as separate schematics.
+    /// Create a displayable process card pairing the schematic blob with its MathML reaction
+    /// and model/PDG/channel metadata. Alternative final states are displayed side by side.
+    ///
+    /// Notebook HTML renders the split schematic and record card, while ``.to_svg()`` exports
+    /// the standalone SVG drawing.
     ///
     /// Examples
     /// --------
@@ -642,10 +639,8 @@ impl PyProcess {
             .map(|state| resolve(state))
             .collect::<PyResult<Vec<_>>>()?;
         let view = display::process_view(py, &self.model, &incoming, &outgoing, config, style)?;
-        let html = format!(
-            "<figure class=\"feynkit-process\" style=\"max-width:100%;margin:.5rem 0\"><div style=\"width:360px;max-width:100%;overflow-x:auto\"><!--linnet-svg-0--></div><figcaption style=\"font-size:.85em;opacity:.75\">{}</figcaption></figure>",
-            display::escape_html(&self.__repr__())
-        );
+        let html =
+            display::process_html(&self.model, &incoming, &outgoing).map_err(error::model)?;
         Ok(view.with_html(html))
     }
 
@@ -733,13 +728,17 @@ impl PyProcess {
     ///
     /// >>> request = process.amplitude(loops=hep.Loops.total(0))
     /// >>> compact = request.generate()
+    /// >>> short = process.amplitude(loops=0, orders={"QED": 2})
+    /// >>> assert repr(short.loops) == repr(hep.Loops.total(0))
     ///
     /// Parameters
     /// ----------
-    /// loops : Loops
-    ///     Required finite total loop range for amplitudes or forward loop range for cross sections.
-    /// orders : Orders or None, optional
-    ///     Plain, squared, and applicable perturbative order constraints.
+    /// loops : Loops | int | tuple[int, int]
+    ///     Required finite total loop range. An int or (minimum, maximum) pair means
+    ///     Loops.total(...); an explicit Loops must be total.
+    /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+    ///     Plain and squared order constraints; a mapping gives plain orders, exactly as
+    ///     Orders(plain=...).
     /// restrict : Restrict or None, optional
     ///     Model-validated particle and vertex restrictions.
     /// topology : TopologyRules or None, optional
@@ -756,8 +755,8 @@ impl PyProcess {
     #[allow(clippy::too_many_arguments)]
     fn amplitude(
         &self,
-        loops: &PyLoops,
-        orders: Option<&PyOrders>,
+        loops: LoopsInput,
+        orders: Option<OrdersInput>,
         restrict: Option<&PyRestrict>,
         topology: Option<&PyTopologyRules>,
         symmetrize: Option<&PySymmetrize>,
@@ -767,7 +766,7 @@ impl PyProcess {
     ) -> PyResult<PyRequest> {
         PyRequest::new(
             self,
-            Request::amplitude(self.inner.clone(), loops.inner.clone()),
+            Request::amplitude(self.inner.clone(), loops.into_loops(Loops::total)),
             orders,
             restrict,
             topology,
@@ -787,13 +786,17 @@ impl PyProcess {
     /// >>> forward = process.cross_section(loops=hep.Loops.forward(1),
     /// ...     cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)))
     /// >>> compact = forward.generate()
+    /// >>> short = process.cross_section(loops=1, cuts=hep.Cuts(blobs=1, spectators=0))
+    /// >>> assert repr(short.loops) == repr(hep.Loops.forward(1))
     ///
     /// Parameters
     /// ----------
-    /// loops : Loops
-    ///     Required finite total loop range for amplitudes or forward loop range for cross sections.
-    /// orders : Orders or None, optional
-    ///     Plain, squared, and applicable perturbative order constraints.
+    /// loops : Loops | int | tuple[int, int]
+    ///     Required finite forward-graph loop range. An int or (minimum, maximum) pair means
+    ///     Loops.forward(...); an explicit Loops must be forward.
+    /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+    ///     Plain, squared, and perturbative order constraints; a mapping gives plain orders,
+    ///     exactly as Orders(plain=...).
     /// restrict : Restrict or None, optional
     ///     Model-validated particle and vertex restrictions.
     /// topology : TopologyRules or None, optional
@@ -812,8 +815,8 @@ impl PyProcess {
     #[allow(clippy::too_many_arguments)]
     fn cross_section(
         &self,
-        loops: &PyLoops,
-        orders: Option<&PyOrders>,
+        loops: LoopsInput,
+        orders: Option<OrdersInput>,
         restrict: Option<&PyRestrict>,
         topology: Option<&PyTopologyRules>,
         cuts: Option<&PyCuts>,
@@ -824,7 +827,7 @@ impl PyProcess {
     ) -> PyResult<PyRequest> {
         PyRequest::new(
             self,
-            Request::cross_section(self.inner.clone(), loops.inner.clone()),
+            Request::cross_section(self.inner.clone(), loops.into_loops(Loops::forward)),
             orders,
             restrict,
             topology,
@@ -865,7 +868,7 @@ impl PyRequest {
     fn new(
         process: &PyProcess,
         mut inner: Request,
-        orders: Option<&PyOrders>,
+        orders: Option<OrdersInput>,
         restrict: Option<&PyRestrict>,
         topology: Option<&PyTopologyRules>,
         cuts: Option<&PyCuts>,
@@ -875,7 +878,7 @@ impl PyRequest {
         select: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         if let Some(v) = orders {
-            inner = inner.with_orders(v.inner.clone());
+            inner = inner.with_orders(v.into());
         }
         if let Some(v) = restrict {
             inner = inner.with_restrict(v.inner.clone());
@@ -1239,10 +1242,97 @@ impl PyRequest {
     #[pyo3(signature=(*,run=None))]
     fn generate(&self, py: Python<'_>, run: Option<&PyRun>) -> PyResult<PyDiagramSet> {
         let model = self.model.clone();
-        let inner = execution::execute(py, model.clone(), Some(self), run, move |request, run| {
-            request.expect("request execution").generate(model, &run)
-        })?;
+        let inner = execution::execute(
+            py,
+            model.clone(),
+            Some(self),
+            run,
+            Some("Generating diagrams"),
+            move |request, run| request.expect("request execution").generate(model, &run),
+        )?;
         Ok(PyDiagramSet {
+            inner: Arc::new(inner),
+            model: self.model.clone(),
+        })
+    }
+    /// Discover diagrams and construct their numerators, as ``generate().build(...)``
+    /// under one Run.
+    ///
+    /// Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings
+    /// apply to discovery exactly as in :meth:`generate`. When this call returns normally
+    /// (including an incomplete result after cancellation), progress receives one terminal
+    /// ``Stage.Done`` after numerator construction; errors raise before emitting ``Stage.Done``.
+    /// The result is a BuiltDiagramSet, not an amplitude: call ``into_amplitude()`` to check
+    /// completion and keep squared-order pairs.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Request`` class example:
+    ///
+    /// >>> built = request.build(naming="D", run=hep.Run(threads=1))
+    /// >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
+    /// >>> amplitude = built.into_amplitude()
+    ///
+    /// Parameters
+    /// ----------
+    /// options : NumeratorOptions | None
+    ///     Complete numerator options; mutually exclusive with any non-None keyword field below.
+    /// prefactor : Expression | None
+    ///     Inline NumeratorOptions field: global numerator prefactor.
+    /// projector : Expression | None
+    ///     Inline NumeratorOptions field: optional numerator projector.
+    /// naming : Naming | str | None
+    ///     Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+    /// filter_zero_color : bool | None
+    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+    /// run : Run | None
+    ///     Execution settings, cancellation, and progress for discovery and construction.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If options is combined with any non-None inline NumeratorOptions field (including
+    ///     filter_zero_color=False).
+    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, naming=None, filter_zero_color=None, loop_momentum_bases=None, run=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the NumeratorOptions fields as keyword-only arguments"
+    )]
+    fn build(
+        &self,
+        py: Python<'_>,
+        options: Option<&PyNumeratorOptions>,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        naming: Option<NamingInput>,
+        filter_zero_color: Option<bool>,
+        loop_momentum_bases: Option<LoopMomentumBases>,
+        run: Option<&PyRun>,
+    ) -> PyResult<PyBuiltDiagramSet> {
+        let options = PyNumeratorOptions::resolve(
+            options,
+            prefactor,
+            projector,
+            naming,
+            filter_zero_color,
+            loop_momentum_bases,
+        )?;
+        let model = self.model.clone();
+        let inner = execution::execute(
+            py,
+            model.clone(),
+            Some(self),
+            run,
+            Some("Building diagrams"),
+            move |request, run| {
+                request
+                    .expect("request execution")
+                    .build(model, &options, &run)
+            },
+        )?;
+        Ok(PyBuiltDiagramSet {
             inner: Arc::new(inner),
             model: self.model.clone(),
         })
@@ -1263,9 +1353,14 @@ impl PyRequest {
     #[pyo3(signature=(*,run=None))]
     fn count(&self, py: Python<'_>, run: Option<&PyRun>) -> PyResult<PyCounts> {
         let model = self.model.clone();
-        execution::execute(py, model.clone(), Some(self), run, move |request, run| {
-            request.expect("request execution").count(model, &run)
-        })
+        execution::execute(
+            py,
+            model.clone(),
+            Some(self),
+            run,
+            Some("Counting diagrams"),
+            move |request, run| request.expect("request execution").count(model, &run),
+        )
         .map(PyCounts)
     }
     /// Explain active criteria without searching.
@@ -1278,10 +1373,34 @@ impl PyRequest {
     /// >>> criteria = report.criteria
     fn explain(&self, py: Python<'_>) -> PyResult<PyPlanReport> {
         let model = self.model.clone();
-        execution::execute(py, model.clone(), Some(self), None, move |request, _| {
-            request.expect("request execution").explain(&model)
-        })
+        execution::execute(
+            py,
+            model.clone(),
+            Some(self),
+            None,
+            None,
+            move |request, _| request.expect("request execution").explain(&model),
+        )
         .map(Into::into)
+    }
+    /// Render this request's physics criteria and active hooks as an HTML summary card.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Request`` class example:
+    ///
+    /// >>> html = request._repr_html_()
+    /// >>> assert "Generation request" in html
+    fn _repr_html_(&self) -> String {
+        let hooks = [
+            ("prune_skeletons", self.prune_skeletons.is_some()),
+            ("prune_dressings", self.prune_dressings.is_some()),
+            ("select", self.select.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, active)| active.then_some(name))
+        .collect::<Vec<_>>();
+        request_card_html(&self.inner, &self.model, &hooks)
     }
     /// Describe the current value.
     ///
@@ -1319,6 +1438,560 @@ impl PyRequest {
         self.prune_dressings = None;
         self.select = None;
         self.worker_hooks = HookMask::default();
+    }
+}
+
+// Request summary: sits flush in the notebook cell without a separate outer card
+// border, sharing Spenso's soft borderless tiles and blue accent tokens.
+const REQUEST_CSS: &str = concat!(
+    ".feynkit-request{container-type:inline-size;max-width:100%;padding:.35rem 0;color:inherit;",
+    "--fk-accent:#245b91;--fk-selected:color-mix(in srgb,#245b91 12%,transparent);",
+    "--fk-soft:color-mix(in srgb,currentColor 4.5%,transparent);",
+    "--fk-line:color-mix(in srgb,currentColor 14%,transparent)}",
+    "@media(prefers-color-scheme:dark){.feynkit-request{--fk-accent:#a4cdf7;",
+    "--fk-selected:color-mix(in srgb,#a4cdf7 16%,transparent)}}",
+    ":is(.dark,[data-theme=\"dark\"],[data-jp-theme-light=\"false\"]) .feynkit-request{",
+    "--fk-accent:#a4cdf7;--fk-selected:color-mix(in srgb,#a4cdf7 16%,transparent)}",
+    ":is(.light,[data-theme=\"light\"],[data-jp-theme-light=\"true\"]) .feynkit-request{",
+    "--fk-accent:#245b91;--fk-selected:color-mix(in srgb,#245b91 12%,transparent)}",
+    ".feynkit-request .fk-req-card{display:grid;gap:.6rem;min-width:0;padding:0;box-sizing:border-box;",
+    "border:0;background:transparent}",
+    ".feynkit-request .fk-req-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .7rem;min-width:0}",
+    ".feynkit-request .fk-req-reaction{min-width:0;max-width:100%;overflow-x:auto}",
+    ".feynkit-request .fk-req-reaction math{font-size:1.08rem;color:inherit}",
+    ".feynkit-request .fk-req-stage{padding:.1rem .55rem;border-radius:6px;font-size:.78em;font-weight:600;",
+    "border:0;background:var(--fk-selected);color:var(--fk-accent)}",
+    ".feynkit-request .fk-req-kind{opacity:.65;font-size:.82em}",
+    ".feynkit-request .fk-req-chips,.feynkit-request .fk-req-topology{display:flex;flex-wrap:wrap;gap:.4rem;",
+    "align-items:center;min-width:0}",
+    ".feynkit-request .fk-req-chip{display:inline-flex;align-items:baseline;gap:.4em;min-width:0;max-width:100%;",
+    "padding:.2rem .55rem;box-sizing:border-box;border-radius:6px;font-size:.85em;",
+    "border:1px solid transparent;background:var(--fk-soft);overflow-wrap:anywhere}",
+    ".feynkit-request .fk-req-chip[data-tone=\"hook\"]{border-style:dashed;border-color:var(--fk-line)}",
+    ".feynkit-request .fk-req-key{font-size:.85em;opacity:.65;white-space:nowrap}",
+    ".feynkit-request .fk-req-rule{display:inline-flex;align-items:center;gap:.45rem;",
+    "padding:.3rem .65rem .3rem .45rem;border-radius:6px;font-size:.82em;line-height:1.25;",
+    "border:1px solid transparent;background:var(--fk-soft)}",
+    ".feynkit-request .fk-req-rule svg{flex:none;width:28px;height:18px;overflow:visible}",
+    ".feynkit-request .fk-req-rule-text{display:flex;flex-direction:column}",
+    ".feynkit-request .fk-req-rule-name{font-weight:600}",
+    ".feynkit-request .fk-req-rule-state{opacity:.65}",
+    ".feynkit-request .fk-req-rule[data-state=\"allowed\"]{border-style:dashed;",
+    "border-color:var(--fk-line);background:transparent}",
+    ".feynkit-request .fk-req-rule[data-state=\"allowed\"] .fk-req-rule-name{font-weight:500}",
+    ".feynkit-request .fk-req-rule[data-state=\"allowed\"] svg{opacity:.55}",
+    ".feynkit-request .fk-req-badge{padding:.15rem .55rem;border-radius:6px;font-size:.78em;font-weight:600;",
+    "letter-spacing:.02em;border:0;background:var(--fk-selected);color:var(--fk-accent)}",
+    ".feynkit-request code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;",
+    "font-size:.9em;background:none;color:inherit;padding:0}",
+);
+
+/// Inner strokes of the 28×18 topology glyphs, in `currentColor`.
+const SELF_ENERGY_GLYPH: &str = r#"<path d="M1 9H8.5M19.5 9H27"/><circle cx="14" cy="9" r="5.5"/>"#;
+const TADPOLE_GLYPH: &str = r#"<path d="M1 14H27M14 14V10"/><circle cx="14" cy="6" r="4"/>"#;
+const SNAIL_GLYPH: &str = concat!(
+    r#"<path d="M1 15H27"/><circle cx="14" cy="9" r="6"/>"#,
+    r#"<circle cx="14" cy="15" r="1.4" fill="currentColor" stroke="none"/>"#,
+);
+
+/// `7`, `2..=4`, `2..`, or `unrestricted`; a crossed range reads as empty.
+fn range_text(range: Range) -> String {
+    match range.bounds() {
+        (0, None) => "unrestricted".to_owned(),
+        (min, Some(max)) if min == max => min.to_string(),
+        (min, Some(max)) if min > max => format!("empty ({min}..={max})"),
+        (min, Some(max)) => format!("{min}..={max}"),
+        (min, None) => format!("{min}.."),
+    }
+}
+
+/// `QCD = 7`, `QCD ≤ 4`, `QCD ≥ 2`, or `QCD ∈ 2..=4`.
+fn order_text(name: &str, range: Range) -> String {
+    match range.bounds() {
+        (0, None) => format!("{name} unrestricted"),
+        (min, Some(max)) if min == max => format!("{name} = {min}"),
+        (0, Some(max)) => format!("{name} \u{2264} {max}"),
+        (min, None) => format!("{name} \u{2265} {min}"),
+        _ => format!("{name} \u{2208} {}", range_text(range)),
+    }
+}
+
+/// Plain, squared and perturbative coupling-order constraints, one text per entry.
+fn order_texts(orders: &Orders) -> Vec<String> {
+    orders
+        .plain
+        .iter()
+        .map(|(name, range)| order_text(name, *range))
+        .chain(
+            orders
+                .squared
+                .iter()
+                .map(|(name, range)| format!("squared {}", order_text(name, *range))),
+        )
+        .chain(
+            orders
+                .perturbative
+                .iter()
+                .map(|(name, power)| format!("perturbative {name} = {power}")),
+        )
+        .collect()
+}
+
+/// One selector clause, `∅` when it admits nothing.
+fn selector_set<T: ToString>(clause: &BTreeSet<T>) -> String {
+    if clause.is_empty() {
+        "\u{2205}".to_owned()
+    } else {
+        clause
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Allow clauses intersect: one clause reads as its selectors, several as `{…} ∩ {…}`.
+fn allow_text<T: ToString>(clauses: &[BTreeSet<T>]) -> String {
+    match clauses {
+        [clause] => selector_set(clause),
+        clauses => clauses
+            .iter()
+            .map(|clause| format!("{{{}}}", selector_set(clause)))
+            .collect::<Vec<_>>()
+            .join(" \u{2229} "),
+    }
+}
+
+/// Escaped chips for every active particle and vertex restriction.
+fn restriction_chips(html: &mut String, restrict: &Restrict) {
+    let code = |text: String| format!("<code>{}</code>", display::escape_html(&text));
+    if !restrict.particle_allow.is_empty() {
+        let value = code(allow_text(&restrict.particle_allow));
+        chip(html, "restrict", "Only particles", &value);
+    }
+    if !restrict.particle_exclude.is_empty() {
+        let value = code(selector_set(&restrict.particle_exclude));
+        chip(html, "restrict", "Exclude particles", &value);
+    }
+    if !restrict.vertex_allow.is_empty() {
+        let value = code(allow_text(&restrict.vertex_allow));
+        chip(html, "restrict", "Only vertices", &value);
+    }
+    if !restrict.vertex_exclude.is_empty() {
+        let value = code(selector_set(&restrict.vertex_exclude));
+        chip(html, "restrict", "Exclude vertices", &value);
+    }
+}
+
+fn loops_text(loops: &Loops) -> String {
+    let (kind, range) = match loops {
+        Loops::Total(range) => ("total", range),
+        Loops::Forward(range) => ("forward", range),
+    };
+    if range.start() == range.end() {
+        format!("{kind} {}", range.start())
+    } else {
+        format!("{kind} {}..={}", range.start(), range.end())
+    }
+}
+
+fn bridges_text(bridges: Bridges) -> String {
+    match bridges {
+        Bridges::Any => "any".to_owned(),
+        Bridges::AtMost(limit) => format!("at most {limit}"),
+        Bridges::OnePI => "1PI".to_owned(),
+        Bridges::OnePIInLoops => "1PI in loops".to_owned(),
+    }
+}
+
+/// A key/value pill; `value` is already escaped markup.
+fn chip(html: &mut String, tone: &str, key: &str, value: &str) {
+    write!(
+        html,
+        "<span class=\"fk-req-chip\" data-tone=\"{tone}\"><span class=\"fk-req-key\">{key}</span>{value}</span>"
+    )
+    .expect("formatting into a String cannot fail");
+}
+
+/// One topology veto as a glyph card, crossed out while any mass class is vetoed.
+fn topology_rule(html: &mut String, name: &str, glyph: &str, veto: Veto) {
+    let (state, label) = match (veto.massive, veto.massless) {
+        (true, true) => ("vetoed", "vetoed: all"),
+        (true, false) => ("partial", "vetoed: massive"),
+        (false, true) => ("partial", "vetoed: massless"),
+        (false, false) => ("allowed", "allowed"),
+    };
+    let slash = if veto.enabled() {
+        r#"<path d="M4 17 24 1" stroke-width="1.8"/>"#
+    } else {
+        ""
+    };
+    write!(
+        html,
+        "<span class=\"fk-req-rule\" data-state=\"{state}\" role=\"listitem\">\
+         <svg viewBox=\"0 0 28 18\" width=\"28\" height=\"18\" fill=\"none\" stroke=\"currentColor\" \
+         stroke-width=\"1.4\" stroke-linecap=\"round\" aria-hidden=\"true\">{glyph}{slash}</svg>\
+         <span class=\"fk-req-rule-text\"><span class=\"fk-req-rule-name\">{name}</span>\
+         <span class=\"fk-req-rule-state\">{label}</span></span></span>"
+    )
+    .expect("formatting into a String cannot fail");
+}
+
+/// The reaction in MathML when every selector resolves in `model`, else `None`.
+fn request_mathml(process: &Process, model: &Model) -> Option<String> {
+    let resolve = |state: &[ParticleSelector]| {
+        state
+            .iter()
+            .map(|selector| selector.resolve(model).ok())
+            .collect::<Option<Vec<_>>>()
+    };
+    let incoming = resolve(process.incoming())?;
+    let outgoing = process
+        .outgoing_alternatives()
+        .iter()
+        .map(|state| resolve(state))
+        .collect::<Option<Vec<_>>>()?;
+    display::process_mathml(model, &incoming, &outgoing).ok()
+}
+
+/// Deterministic, script-free summary card for `Request._repr_html_()`.
+fn request_card_html(request: &Request, model: &Model, hooks: &[&str]) -> String {
+    let process = request.process();
+    let legs = |state: &[ParticleSelector]| {
+        if state.is_empty() {
+            "\u{2205}".to_owned()
+        } else {
+            state
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    let process_label = format!(
+        "{} \u{2192} {}",
+        legs(process.incoming()),
+        process
+            .outgoing_alternatives()
+            .iter()
+            .map(|state| legs(state))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    );
+    let label = display::escape_html(&process_label);
+    let reaction = match request_mathml(process, model) {
+        Some(math) => format!("<span class=\"fk-req-reaction\" title=\"{label}\">{math}</span>"),
+        None => format!("<code class=\"fk-req-reaction\">{label}</code>"),
+    };
+    let kind = request.kind();
+    let mut html = format!(
+        "<style>{REQUEST_CSS}</style><section class=\"feynkit-request\" data-kind=\"{}\">\
+         <div class=\"fk-req-card\"><div class=\"fk-req-head\">{reaction}\
+         <span class=\"fk-req-stage\">{kind}</span>\
+         <span class=\"fk-req-kind\">Generation request</span></div>\
+         <div class=\"fk-req-chips\" aria-label=\"Constraints\">",
+        match kind {
+            GenerationType::Amplitude => "amplitude",
+            GenerationType::CrossSection => "cross-section",
+        },
+    );
+    chip(
+        &mut html,
+        "model",
+        "Model",
+        &display::escape_html(model.name()),
+    );
+    chip(
+        &mut html,
+        "loops",
+        "Loops",
+        &display::escape_html(&loops_text(request.loops())),
+    );
+    let order_chips = order_texts(request.orders());
+    if order_chips.is_empty() {
+        chip(&mut html, "order", "Orders", "unrestricted");
+    }
+    for order in &order_chips {
+        let value = format!("<code>{}</code>", display::escape_html(order));
+        chip(&mut html, "order", "Order", &value);
+    }
+    if kind == GenerationType::CrossSection {
+        let cuts = request.cuts();
+        let mut parts = vec![
+            format!("blobs={}", range_text(cuts.blobs)),
+            format!("spectators={}", range_text(cuts.spectators)),
+        ];
+        if cuts.amplitude.loops != Range::Unrestricted {
+            parts.push(format!("cut_loops={}", range_text(cuts.amplitude.loops)));
+        }
+        if cuts.sewn_tadpoles {
+            parts.push("sewn_tadpoles=true".to_owned());
+        }
+        if cuts.symmetrize_left_right {
+            parts.push("symmetrize_left_right=true".to_owned());
+        }
+        let value = format!("<code>{}</code>", display::escape_html(&parts.join(", ")));
+        chip(&mut html, "cuts", "Cuts", &value);
+        // Coupling orders of each cut amplitude side, apart from the request's own.
+        for order in order_texts(&cuts.amplitude.orders) {
+            let value = format!("<code>{}</code>", display::escape_html(&order));
+            chip(&mut html, "cuts", "Cut order", &value);
+        }
+    }
+    restriction_chips(&mut html, request.restrictions());
+    let sym = request.symmetrization();
+    let symmetrized = [
+        ("initial", sym.initial),
+        ("final_state", sym.final_state),
+        ("external_fermions", sym.external_fermions),
+        ("left_right", sym.left_right),
+    ]
+    .into_iter()
+    .filter_map(|(name, active)| active.then_some(name))
+    .collect::<Vec<_>>();
+    if !symmetrized.is_empty() {
+        chip(
+            &mut html,
+            "symmetrize",
+            "Symmetrize",
+            &symmetrized.join(", "),
+        );
+    }
+    if !hooks.is_empty() {
+        let value = format!("<code>{}</code>", display::escape_html(&hooks.join(", ")));
+        chip(&mut html, "hook", "Hooks", &value);
+    }
+    html.push_str(
+        "</div><div class=\"fk-req-topology\" role=\"list\" aria-label=\"Topology rules\">",
+    );
+    let topo = request.topology();
+    topology_rule(
+        &mut html,
+        "Self-energies",
+        SELF_ENERGY_GLYPH,
+        topo.self_energies,
+    );
+    topology_rule(&mut html, "Tadpoles", TADPOLE_GLYPH, topo.tadpoles);
+    topology_rule(&mut html, "Snails", SNAIL_GLYPH, topo.snails);
+    let defaults = TopologyRules::default();
+    let mut extras = Vec::new();
+    if topo.bridges != defaults.bridges {
+        extras.push(format!("bridges: {}", bridges_text(topo.bridges)));
+    }
+    if !topo.self_loops {
+        extras.push("self_loops=false".to_owned());
+    }
+    if topo.zero_flow_edges {
+        extras.push("zero_flow_edges=true".to_owned());
+    }
+    if let Some(max_vertices) = topo.max_vertices {
+        extras.push(format!("max_vertices={max_vertices}"));
+    }
+    if topo.fermion_loops != Range::Unrestricted {
+        extras.push(format!("fermion_loops={}", range_text(topo.fermion_loops)));
+    }
+    if topo.factorized_loops != Range::Unrestricted {
+        extras.push(format!(
+            "factorized_loops={}",
+            range_text(topo.factorized_loops)
+        ));
+    }
+    for extra in &extras {
+        write!(
+            html,
+            "<span class=\"fk-req-chip\" data-tone=\"topology\" role=\"listitem\"><code>{}</code></span>",
+            display::escape_html(extra)
+        )
+        .expect("formatting into a String cannot fail");
+    }
+    if *topo == TopologyRules::amputated() {
+        html.push_str(
+            "<span class=\"fk-req-badge\" role=\"listitem\" \
+             title=\"Self-energies, tadpoles and snails vetoed\">amputated</span>",
+        );
+    }
+    html.push_str("</div></div></section>");
+    html
+}
+
+#[cfg(test)]
+mod request_card_tests {
+    use super::*;
+    use feynkit_generator::{CutAmplitude, Cuts};
+
+    #[test]
+    fn request_card_shows_reaction_constraints_and_vetoes() {
+        let model = Model::standard_model();
+        let process = model.process(["e-", "e+"], ["a", "a"]).unwrap();
+        let orders = Orders::new()
+            .exact("QED", 2)
+            .squared_max("QCD", 4)
+            .perturbative("QCD", 1);
+        let request = Request::amplitude(process, Loops::total(1..=1))
+            .with_orders(orders)
+            .with_topology(TopologyRules::amputated());
+        let html = request_card_html(&request, &model, &["select"]);
+        for needle in [
+            "<span class=\"fk-req-reaction\" title=\"e-, e+ \u{2192} a, a\"><math display=\"inline\">",
+            "<span class=\"fk-req-stage\">Amplitude</span>",
+            "<span class=\"fk-req-kind\">Generation request</span>",
+            "<span class=\"fk-req-key\">Model</span>sm</span>",
+            "<span class=\"fk-req-key\">Loops</span>total 1</span>",
+            "<code>QED = 2</code>",
+            "<code>squared QCD \u{2264} 4</code>",
+            "<code>perturbative QCD = 1</code>",
+            "data-tone=\"hook\"><span class=\"fk-req-key\">Hooks</span><code>select</code>",
+            ">amputated</span>",
+        ] {
+            assert!(html.contains(needle), "missing {needle} in {html}");
+        }
+        assert_eq!(
+            html.matches("class=\"fk-req-rule\" data-state=\"vetoed\"")
+                .count(),
+            3
+        );
+        assert_eq!(html.matches("vetoed: all").count(), 3);
+        assert_eq!(html.matches("M4 17 24 1").count(), 3);
+        assert!(
+            html.contains("border:0;background:transparent")
+                && html.contains("prefers-color-scheme:dark")
+                && !html.contains("<script")
+                && !html.contains("Cuts")
+        );
+        assert_eq!(
+            html.matches("<span").count(),
+            html.matches("</span>").count()
+        );
+        assert_eq!(html, request_card_html(&request, &model, &["select"]));
+    }
+
+    #[test]
+    fn request_card_falls_back_to_escaped_selectors_and_lists_rule_chips() {
+        let model = Model::standard_model();
+        let topology = TopologyRules::default()
+            .with_bridges(Bridges::OnePI)
+            .with_max_vertices(4)
+            .with_self_energies(Veto::massive());
+        let request =
+            Request::cross_section(Process::new(["<b>", "e+"], ["a"]), Loops::forward(0..=2))
+                .with_topology(topology);
+        let html = request_card_html(&request, &model, &[]);
+        for needle in [
+            "<code class=\"fk-req-reaction\">&lt;b&gt;, e+ \u{2192} a</code>",
+            "<span class=\"fk-req-stage\">Cross-section</span>",
+            "Generation request",
+            "<span class=\"fk-req-key\">Loops</span>forward 0..=2</span>",
+            "<span class=\"fk-req-key\">Orders</span>unrestricted</span>",
+            "<span class=\"fk-req-key\">Cuts</span><code>blobs=",
+            "vetoed: massive",
+            "<code>bridges: 1PI</code>",
+            "<code>max_vertices=4</code>",
+        ] {
+            assert!(html.contains(needle), "missing {needle} in {html}");
+        }
+        assert_eq!(
+            html.matches("class=\"fk-req-rule\" data-state=\"allowed\"")
+                .count(),
+            2
+        );
+        assert_eq!(html.matches("M4 17 24 1").count(), 1);
+        assert!(!html.contains("<b>") && !html.contains("amputated") && !html.contains("Hooks"));
+        assert!(!html.contains("<math"));
+        assert!(!html.contains("Cut order") && !html.contains("particles"));
+    }
+
+    #[test]
+    fn request_card_distinguishes_restrictions() {
+        let model = Model::standard_model();
+        let process = || model.process(["e-", "e+"], ["a", "a"]).unwrap();
+        let card = |restrict: Restrict| {
+            let request =
+                Request::amplitude(process(), Loops::total(1..=1)).with_restrict(restrict);
+            request_card_html(&request, &model, &[])
+        };
+        let plain = card(Restrict::new());
+        assert!(!plain.contains("data-tone=\"restrict\""));
+
+        let only = card(Restrict::new().only_particles(["e-", "a"]));
+        assert!(
+            only.contains("<span class=\"fk-req-key\">Only particles</span><code>a, e-</code>"),
+            "{only}"
+        );
+        // Several allow clauses intersect, which the card shows explicitly.
+        let both = card(
+            Restrict::new()
+                .only_particles(["e-", "a"])
+                .only_particles(["e-", "Z"]),
+        );
+        assert!(
+            both.contains("<code>{a, e-} \u{2229} {Z, e-}</code>"),
+            "{both}"
+        );
+        let excluded = card(
+            Restrict::new()
+                .exclude_particles(["<Z>"])
+                .only_vertices(["V_1"])
+                .exclude_vertices(["V_2", "V_3"]),
+        );
+        for needle in [
+            "<span class=\"fk-req-key\">Exclude particles</span><code>&lt;Z&gt;</code>",
+            "<span class=\"fk-req-key\">Only vertices</span><code>V_1</code>",
+            "<span class=\"fk-req-key\">Exclude vertices</span><code>V_2, V_3</code>",
+        ] {
+            assert!(excluded.contains(needle), "missing {needle} in {excluded}");
+        }
+        assert!(!excluded.contains("<Z>"));
+        let nothing = card(Restrict::new().only_particles(Vec::<&str>::new()));
+        assert!(nothing.contains("Only particles</span><code>\u{2205}</code>"));
+        let cards = [&plain, &only, &both, &excluded, &nothing];
+        for (index, left) in cards.iter().enumerate() {
+            for right in &cards[index + 1..] {
+                assert_ne!(left, right);
+            }
+        }
+    }
+
+    #[test]
+    fn request_card_shows_cut_amplitude_orders() {
+        let model = Model::standard_model();
+        let card = |orders: Orders| {
+            let cuts = Cuts {
+                amplitude: CutAmplitude {
+                    orders,
+                    ..CutAmplitude::default()
+                },
+                ..Cuts::default()
+            };
+            let request = Request::cross_section(
+                model.process(["e-", "e+"], ["a", "a"]).unwrap(),
+                Loops::forward(0..=1),
+            )
+            .with_cuts(cuts);
+            request_card_html(&request, &model, &[])
+        };
+        let unconstrained = card(Orders::new());
+        assert!(!unconstrained.contains("Cut order"));
+        let constrained = card(
+            Orders::new()
+                .exact("QED", 2)
+                .squared_max("QCD", 4)
+                .perturbative("QCD", 1),
+        );
+        for needle in [
+            "<span class=\"fk-req-key\">Cut order</span><code>QED = 2</code>",
+            "<span class=\"fk-req-key\">Cut order</span><code>squared QCD \u{2264} 4</code>",
+            "<span class=\"fk-req-key\">Cut order</span><code>perturbative QCD = 1</code>",
+            "<span class=\"fk-req-key\">Orders</span>unrestricted",
+        ] {
+            assert!(
+                constrained.contains(needle),
+                "missing {needle} in {constrained}"
+            );
+        }
+        assert_ne!(
+            card(Orders::new().exact("QED", 2)),
+            card(Orders::new().exact("QED", 4))
+        );
     }
 }
 
@@ -1438,12 +2111,17 @@ impl PyRun {
     /// cancellation : CancellationToken or None, optional
     ///     Shared cancellation flag; None creates an execution control token.
     /// progress : callable, str or None, optional
-    ///     Calling-thread observer of each stage's latest snapshot, at most every 150 ms;
-    ///     "auto" for notebook display, or None.
+    ///     Defaults to "auto": show a live Marimo progress bar (for stages with a known
+    ///     total) or spinner (for unknown totals) when running in a Marimo notebook.
+    ///     Pass None to disable progress display, or a calling-thread observer receiving
+    ///     each stage's latest snapshot (at most every 150 ms).
     /// thread_safe : bool, optional
     ///     Opt into one reused predicate worker; Graph snapshots require False.
     #[new]
-    #[pyo3(signature=(*,threads=None,classes=None,parallel=true,check_heredity=false,cancellation=None,progress=None,thread_safe=false))]
+    #[pyo3(
+        signature=(*, threads=None, classes=None, parallel=true, check_heredity=false, cancellation=None, progress=Some(Python::attach(|py| PyString::new(py, "auto").into_any().unbind())), thread_safe=false),
+        text_signature = "($cls, *, threads=None, classes=None, parallel=True, check_heredity=False, cancellation=None, progress='auto', thread_safe=False)"
+    )]
     #[allow(
         clippy::too_many_arguments,
         reason = "Python exposes the independent Run controls as keyword-only arguments"
@@ -1455,6 +2133,10 @@ impl PyRun {
         parallel: bool,
         check_heredity: bool,
         cancellation: Option<&PyCancellationToken>,
+        #[gen_stub(override_type(
+            type_repr = "typing.Literal['auto'] | collections.abc.Callable[[GenerationProgress], bool | None] | None",
+            imports = ("collections.abc", "typing")
+        ))]
         progress: Option<Py<PyAny>>,
         thread_safe: bool,
     ) -> PyResult<Self> {

@@ -2,13 +2,14 @@ digraph scalar_spectacles_overall_log { graph [projector=1]
     num = "-1𝑖/2"
     node [num = "1"]
     // Materialized from pinned main: every original scalar edge, including
-    // the two external edges, carried the same propagator numerator i.
+    // the two external edges, carried the same propagator numerator i; external
+    // legs carry none, so they state num = 1.
     edge [particle = scalar_1 num = "𝑖"]
 
     e [style = invis]
 
-    e -> A:0 [id = 6]
-    D:1 -> e [id = 7]
+    e -> A:0 [id = 6 num = 1]
+    D:1 -> e [id = 7 num = 1]
 
     A -> B [id = 0 lmb_id = 0]
     A -> B [id = 1]
