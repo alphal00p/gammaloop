@@ -1,0 +1,30 @@
+{
+  "schema": "vakint.external-data.v1",
+  "version": "v0.2.3",
+  "loop_packs": [
+    {
+      "loop_count": 1,
+      "manifest": "1L/manifest.json",
+      "manifest_sha256": "ed7277935b3a0705cc8de1870ec3f71daaa4385916799474291701edd2544c52",
+      "archive": "vakint-external-data-v0.2.3-1L.tar.gz",
+      "archive_sha256": null,
+      "archive_bytes": null
+    },
+    {
+      "loop_count": 2,
+      "manifest": "2L/manifest.json",
+      "manifest_sha256": "d8804f97b7eeb7fb358266c34c0b2a4269816f480b3f1937fead23ce84986d11",
+      "archive": "vakint-external-data-v0.2.3-2L.tar.gz",
+      "archive_sha256": null,
+      "archive_bytes": null
+    },
+    {
+      "loop_count": 3,
+      "manifest": "3L/manifest.json",
+      "manifest_sha256": "03e9108a097c051b90d8a4ffcb89e961d6e20e5422c551ad196b580d875ebe21",
+      "archive": "vakint-external-data-v0.2.3-3L.tar.gz",
+      "archive_sha256": null,
+      "archive_bytes": null
+    }
+  ]
+}

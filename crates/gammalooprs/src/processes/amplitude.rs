@@ -1518,7 +1518,7 @@ impl AmplitudeGraph {
 
             // println!("\nVakint numerical evaluation:\n{:#}", numerical_evaluation);
 
-            numerical_evaluation.to_atom(vakint_symbol!(true_settings.epsilon_symbol.clone()))
+            numerical_evaluation.to_atom(vakint_symbol!(true_settings.epsilon_symbol.clone()))?
         };
         let restored = Integrated::restore_numerator(evaluation)?;
         let result = backend_integrand.with_materialized_expression(

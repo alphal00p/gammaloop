@@ -1,0 +1,20 @@
+digraph feynkit {
+  cuts = "[]";
+  feynkit_name = "\"tadpole\"";
+  loop_momentum_basis = "{\"tree_edges\":[],\"loop_edges\":[0],\"external_edges\":[],\"dependent_externals\":[],\"edge_signatures\":{\"0\":{\"loops\":[1],\"external\":[]}}}";
+  loop_momentum_edges = "0";
+  model_fingerprint = "4ac94ffa391e8772223aa9133743ccf72e4c8fbc906aa7bedebdde8607a12080";
+  num_interface = "[]";
+  numerator = "1";
+  numerator_prefactor = "1";
+  numerator_prefactor_interface = "[]";
+  numerator_source = "derived";
+  overall_factor = "1";
+  projector = "1";
+  projector_interface = "[]";
+  symmetry_factor = "1";
+  topology_threshold_candidates = "[]";
+  v0[id=0 feynkit_name="v0" interaction="V_SCALAR2" interaction_id="2" num_interface="[]" numerator="1"];
+
+  v0:0	-> v0:1	 [id=0 dir=none  directed="false" external="null" is_dummy="false" num_interface="[]" numerator="1" particle="phi" particle_id="0" pdg="9000001" source_slot="0" target_slot="1"];
+}

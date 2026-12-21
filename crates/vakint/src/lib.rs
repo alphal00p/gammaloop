@@ -1,30 +1,166 @@
 #![allow(mixed_script_confusables)]
+pub mod census;
+pub mod stage_timing;
+pub mod timing;
+
 pub mod alphaloop_numerics;
 mod citations;
+#[cfg(feature = "feynkit-ingress")]
+pub mod diagram_integral;
+pub mod display;
+mod execution;
 pub mod fmft;
 pub mod fmft_numerics;
 pub mod graph;
+mod hpl;
+pub mod inspection;
 mod lorentz;
+mod lorentz_scope;
+mod master_precision;
+mod mzv;
+pub mod data_assets {
+    include!(concat!(env!("OUT_DIR"), "/data_assets.rs"));
+}
+#[cfg(test)]
+mod evaluation_boundary_tests;
 pub mod matad;
 pub mod matad_numerics;
+pub mod precision;
+mod presentation;
 mod projection;
+#[cfg(test)]
+mod request_build_tests;
+mod routing;
+pub mod rustred_evaluation;
 pub mod symbols;
 pub mod topologies;
+pub mod truncation_guard;
 pub mod utils;
 
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::{Result as StubResult, StubInfo};
 
 use crate::citations::{CitationSource, USED_CITATIONS};
-use crate::utils::set_precision_in_polynomial_atom;
 use ahash::RandomState;
 use colored::Colorize;
+pub use execution::{
+    CANCELLED_REQUEST_MESSAGE, Cancellation, DEFAULT_ORDERED_WEIGHT_ARITHMETIC,
+    MAX_DEFAULT_N_CORES, OrderedWeightArithmetic, default_n_cores,
+};
 use eyre::Result;
 use feynkit_tensor::TensorReducer;
 use graph::Graph;
 use idenso::{CookMode, CookSettings};
+pub use inspection::{
+    ConstantSymbol, DataProvenance, MasterCoefficient, MasterSymbol, MasterSymbolicExpression,
+    VakintConstant, VakintMaster,
+};
 #[allow(unused)]
 use log::{debug, info, warn};
+pub use precision::{
+    AvailablePrecision, CoefficientPrecision, ComponentPrecision, ErrorQuality,
+    NumericalCoefficient, NumericalEvaluationResult, PrecisionSource, PrecisionWarning,
+};
+pub use rustred::reduction::{
+    ModularCommon as RustRedModularCommon,
+    OrderedWeightArithmetic as RustRedOrderedWeightArithmetic,
+    PolynomialDenominators as RustRedPolynomialDenominators,
+    PolynomialOptions as RustRedPolynomialOptions, SampledOptions as RustRedSampledOptions,
+};
+
+/// Parse RustRed's Ordered weight arithmetic from its canonical text
+/// `exact | modular_sampled[:key=value,...] | modular_polynomial[:key=value,...]`
+/// (`modular` is an alias of `modular_sampled`). An absent `threads` option
+/// means one worker; settings select [`OrderedWeightArithmetic`] instead,
+/// whose workers follow [`VakintSettings::n_cores`].
+pub fn parse_rustred_ordered_weight_arithmetic(
+    text: &str,
+) -> Result<RustRedOrderedWeightArithmetic, String> {
+    text.parse().map_err(|error| format!("{error}"))
+}
+pub use rustred::scalar_numerator::ScalarNumeratorLimits as RustRedScalarNumeratorLimits;
+use rustred::solver::CandidateRoutedApplicationObserver;
+use rustred_evaluation::MathSpan;
+use rustred_evaluation::progress::CallerProgress;
+pub use rustred_evaluation::{
+    DEFAULT_ORDERED_CACHE_MAX_RESIDENT_BYTES, OrderedCacheAutosave, OrderedCacheMode,
+    OrderedCacheProgramSaveReport, OrderedCacheProgramStatistics, OrderedCacheSaveReport,
+    OrderedCacheSettings, OrderedCacheStatistics, OrderedCacheWarmReport,
+    RustRedOrderedStepCacheSaveReport, RustRedOrderedStepCacheShardStatistics,
+    RustRedOrderedStepCacheStatistics,
+};
+pub use rustred_evaluation::{
+    FastPathShadow, FastPathShadowVerdict, RustRedEvaluationError, RustRedEvaluationOptions,
+    RustRedMasterMode,
+};
+pub use rustred_evaluation::{
+    OrderedCacheExportReport, SHIPPED_ORDERED_CACHE_SCHEMA, ShippedOrderedCacheCheck,
+    ShippedOrderedCacheMetadata, ShippedOrderedCacheProgram, ShippedOrderedCacheStatus,
+    ShippedOrderedCacheUse, ordered_cache_producer,
+};
+pub use truncation_guard::{
+    MissingMasterOrder, MissingMasterOrders, UnknownMasterCoefficient, UnknownMasterCoefficients,
+};
+
+/// Environment variable giving the default of
+/// [`VakintSettings::allow_unknown_master_coefficients`]: `1`, `true`, `on`
+/// or `allow` allow expected but unknown master coefficients; unset or anything
+/// else refuses them.
+pub const ALLOW_UNKNOWN_MASTER_COEFFICIENTS_VARIABLE: &str =
+    "VAKINT_ALLOW_UNKNOWN_MASTER_COEFFICIENTS";
+
+thread_local! {
+    /// Nesting depth of public result boundaries on this thread.
+    static PUBLIC_RESULT_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The guard of the outermost public evaluation call on this thread.
+pub(crate) struct PublicResultBoundary;
+
+impl Drop for PublicResultBoundary {
+    fn drop(&mut self) {
+        PUBLIC_RESULT_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+/// `Some` for the OUTERMOST public evaluation call on this thread: that
+/// call runs its inside with the UNKNOWN symbols
+/// carried and checks its returned value once
+/// ([`Vakint::refuse_unknown_master_coefficients`]: a surviving ALARM is
+/// always an error, a surviving UNKNOWN only in strict mode). Nested public
+/// calls get `None` and leave the decision to it. A nested call on another
+/// thread acts as its own boundary (an earlier check: fail-closed).
+pub(crate) fn public_result_boundary() -> Option<PublicResultBoundary> {
+    PUBLIC_RESULT_DEPTH.with(|depth| {
+        if depth.get() == 0 {
+            depth.set(1);
+            Some(PublicResultBoundary)
+        } else {
+            None
+        }
+    })
+}
+
+/// `settings` with [`VakintSettings::allow_unknown_master_coefficients`] on:
+/// the inside of a public call in strict mode carries the UNKNOWN symbols,
+/// and the call refuses them once on its result
+/// ([`Vakint::refuse_unknown_master_coefficients`]).
+pub(crate) fn unknown_master_coefficients_carried(settings: &VakintSettings) -> VakintSettings {
+    let mut inner = settings.clone();
+    inner.allow_unknown_master_coefficients = true;
+    inner
+}
+
+/// The default of [`VakintSettings::allow_unknown_master_coefficients`]
+/// (see [`ALLOW_UNKNOWN_MASTER_COEFFICIENTS_VARIABLE`]).
+pub fn allow_unknown_master_coefficients_default() -> bool {
+    std::env::var(ALLOW_UNKNOWN_MASTER_COEFFICIENTS_VARIABLE).is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on" | "allow"
+        )
+    })
+}
 
 use regex::Regex;
 use rug::float::Constant;
@@ -40,7 +176,6 @@ use std::{
     fmt,
     fs::{self, File},
     io::{BufRead, BufReader, Write},
-    ops::Div,
     path::PathBuf,
     process::{Command, ExitStatus, Stdio},
     slice,
@@ -74,7 +209,7 @@ use crate::alphaloop_numerics::DIRECT_SUBSTITUTIONS;
 #[allow(unused)]
 use symbolica::{
     atom::{
-        Atom, AtomCore, AtomView, FunctionBuilder, SliceType, Symbol, Var,
+        AliasedAtom, Atom, AtomCore, AtomView, FunctionBuilder, SliceType, Symbol, Var,
         representation::InlineNum,
     },
     domains::{
@@ -98,6 +233,8 @@ use symbolica::{
 use utils::simplify_real;
 use utils::vakint_macros::{vk_parse, vk_symbol};
 
+pub use rustred::resources::ResourceLimits;
+use rustred::resources::{self, ResourceBudget};
 use thiserror::Error;
 use topologies::{Topologies, Topology};
 use version_compare::{Cmp, compare_to};
@@ -108,7 +245,7 @@ use symbols::{EXTERNAL_MOMENTUM_SYMBOL, LOOP_MOMENTUM_SYMBOL, METRIC_SYMBOL, S};
 
 use crate::{
     symbols::DOT_SYMBOL,
-    utils::{get_full_name, pysecdec_decode, pysecdec_encode, to_symbol, undress_vakint_symbols},
+    utils::{get_full_name, pysecdec_encode, to_symbol, undress_vakint_symbols},
 };
 
 pub enum Momentum {
@@ -193,22 +330,123 @@ fn create_unique_tmp_run_dir(base_dir: Option<&str>, prefix: &str) -> std::io::R
 static MINIMAL_FORM_VERSION: &str = "4.2.1";
 static MINIMAL_PYSECDEC_VERSION: &str = "1.6.4";
 
-const FORM_SRC: [(&str, &str); 5] = [
+fn default_form_exe_path() -> String {
+    env::var("FORM_PATH").unwrap_or("form".into())
+}
+
+fn default_python_exe_path() -> String {
+    env::var("PYTHON_BIN_PATH").unwrap_or("python3".into())
+}
+
+/// Standard output of a successful `program args` run, or `None` when it
+/// cannot be started or fails. Settings validation and the default evaluation
+/// order both probe external executables, so each command runs at most once
+/// per process.
+fn probe_command_output(program: &str, args: &[&str]) -> Option<String> {
+    static PROBES: LazyLock<Mutex<HashMap<Vec<String>, Option<String>>>> =
+        LazyLock::new(Default::default);
+    let command = std::iter::once(program)
+        .chain(args.iter().copied())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let mut probes = PROBES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    probes
+        .entry(command)
+        .or_insert_with(|| {
+            Command::new(program)
+                .args(args)
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        })
+        .clone()
+}
+
+/// Version captured by `pattern` in a probe output, checked against `minimal`.
+fn parse_dependency_version(
+    dependency: &str,
+    command: &str,
+    output: &str,
+    pattern: &str,
+    minimal: &str,
+) -> Result<String, String> {
+    let Some(version) = Regex::new(pattern)
+        .unwrap()
+        .captures(output)
+        .map(|captures| captures[1].to_owned())
+    else {
+        return Err(format!(
+            "Could not obtain {dependency} version from command:\n{command}\nOutput was:\n{output}"
+        ));
+    };
+    match compare_to(&version, minimal, Cmp::Ge) {
+        Ok(true) => Ok(version),
+        Ok(false) => Err(format!(
+            "{} version installed on your system does not meet minimal requirements: {}<{}",
+            dependency.red(),
+            version.red(),
+            minimal
+        )),
+        Err(_) => Err(format!(
+            "Could not parse {} version '{}'.",
+            dependency.red(),
+            version.red()
+        )),
+    }
+}
+
+/// Version of a FORM executable that meets [`MINIMAL_FORM_VERSION`].
+fn checked_form_version(form_exe_path: &str) -> Result<String, VakintError> {
+    let output =
+        probe_command_output(form_exe_path, &["-version"]).ok_or(VakintError::FormUnavailable)?;
+    parse_dependency_version(
+        "FORM",
+        &format!("{form_exe_path} -version"),
+        &output,
+        r"FORM\s([\.|\d]+)",
+        MINIMAL_FORM_VERSION,
+    )
+    .map_err(VakintError::FormVersion)
+}
+
+/// pySecDec version importable by a Python executable that meets
+/// [`MINIMAL_PYSECDEC_VERSION`].
+fn checked_pysecdec_version(python_exe_path: &str) -> Result<String, VakintError> {
+    const IMPORT: &str = "import pySecDec; print(pySecDec.__version__)";
+    let output = probe_command_output(python_exe_path, &["-c", IMPORT])
+        .ok_or(VakintError::PySecDecUnavailable)?;
+    parse_dependency_version(
+        "PySecDec",
+        &format!("{python_exe_path} -c '{IMPORT}'"),
+        &output,
+        r"([\.|\d]+)",
+        MINIMAL_PYSECDEC_VERSION,
+    )
+    .map_err(VakintError::PySecDecVersion)
+}
+
+const FORM_SRC: [(&str, symbolica_data::Asset); 5] = [
     (
         "integrateduv.frm",
-        include_str!("../form_src/alphaloop/integrateduv.frm"),
+        data_assets::FORM_SRC_ALPHALOOP_INTEGRATEDUV_FRM,
     ),
     (
         "tensorreduce.frm",
-        include_str!("../form_src/alphaloop/tensorreduce.frm"),
+        data_assets::FORM_SRC_ALPHALOOP_TENSORREDUCE_FRM,
     ),
-    ("pvtab10.h", include_str!("../form_src/alphaloop/pvtab10.h")),
-    ("fmft.frm", include_str!("../form_src/fmft/fmft.frm")),
-    ("matad-ng.hh", include_str!("../form_src/matad/matad-ng.hh")),
+    ("pvtab10.h", data_assets::FORM_SRC_ALPHALOOP_PVTAB10_H),
+    ("fmft.frm", data_assets::FORM_SRC_FMFT_FMFT_FRM),
+    ("matad-ng.hh", data_assets::FORM_SRC_MATAD_MATAD_NG_HH),
 ];
 
 #[derive(Error, Debug)]
 pub enum VakintError {
+    #[error("{0}")]
+    ResourceLimit(#[from] resources::ResourceLimitError),
     #[error("invalid input integral found: '{0}'")]
     InvalidIntegralFormat(String),
     #[error("invalid generic expression in supported integral: {0}")]
@@ -238,8 +476,21 @@ pub enum VakintError {
     FormError(String, String, String, String),
     #[error("{0}")]
     FormVersion(String),
-    #[error("FORM is not installed in your system and required for vakint to work.")]
+    #[error("FORM is not installed or could not be run.")]
     FormUnavailable,
+    #[error(
+        "FORM is required by {required_by}, but the FORM executable '{form_exe_path}' is unusable: {reason}\n\
+        Install FORM >= {minimal} and expose it through PATH, FORM_PATH or form_exe_path, \
+        or use the FORM-independent defaults instead: RustRed evaluation \
+        (EvaluationOrder::rustred_only(), the default order when FORM is unavailable) and \
+        FeynKit tensor reduction.",
+        minimal = MINIMAL_FORM_VERSION
+    )]
+    FormRequired {
+        required_by: String,
+        form_exe_path: String,
+        reason: String,
+    },
     #[error("PySecDec error: {0}")]
     PySecDecError(String),
     #[error("{0}")]
@@ -254,12 +505,22 @@ pub enum VakintError {
     MissingFormOutput(String, String, String),
     #[error("Symbolica could not parse PySecDec output:\n{0}\nError:{1}")]
     PySecDecOutputParsingError(String, String),
+    #[error(
+        "Vakint's PySecDec adapter requires every squared propagator mass to be a symbol or the square of a symbol; unsupported squared mass {0} in:\n{1}"
+    )]
+    UnsupportedPySecDecMass(String, String),
     #[error("Symbolica could not parse FORM output:\n{0}\nError:{1}")]
     FormOutputParsingError(String, String),
     #[error(transparent)]
     IoError(#[from] std::io::Error), // Add this variant to convert std::io::Error to VakintError
     #[error("{0}")]
     MalformedGraph(String),
+    #[error("native momentum matching exceeded {resource}: {requested} > {limit}")]
+    MomentumMatchResourceLimit {
+        resource: &'static str,
+        requested: usize,
+        limit: usize,
+    },
     #[error(
         "Invalid loop normalization factor specified: {0}.\nError: {1}\nNote that the following symbols are allowed in the expression: {2}"
     )]
@@ -280,6 +541,23 @@ pub enum VakintError {
     FeynKitLoopDot(String),
     #[error("unknown numerator tensor reduction method '{0}'; expected 'alphaloop' or 'feynkit'")]
     InvalidTensorReductionMethod(String),
+    #[error("invalid n_cores = {n_cores}: {reason}")]
+    InvalidNCores { n_cores: usize, reason: String },
+    #[error("{0}")]
+    InvalidOrderedWeightArithmetic(String),
+    #[error(transparent)]
+    RustRedEvaluation(#[from] RustRedEvaluationError),
+    #[error(transparent)]
+    Inspection(#[from] inspection::InspectionError),
+    #[error("numerical precision: {0}")]
+    NumericalPrecision(String),
+    #[error(transparent)]
+    MissingMasterOrders(#[from] truncation_guard::MissingMasterOrders),
+    /// Expected master coefficients that are not known yet
+    /// (`UNKNOWN(master, k)`) entered the result, and
+    /// [`VakintSettings::allow_unknown_master_coefficients`] is off.
+    #[error(transparent)]
+    UnknownMasterCoefficients(#[from] truncation_guard::UnknownMasterCoefficients),
     #[error("unknown vakint error")]
     Unknown,
 }
@@ -288,7 +566,7 @@ pub fn params_from_f64(
     params: &HashMap<String, f64, ahash::RandomState>,
     decimal_prec: u32,
 ) -> HashMap<String, Float, ahash::RandomState> {
-    let binary_prec: u32 = ((decimal_prec as f64) * LOG2_10).floor() as u32;
+    let binary_prec: u32 = (((decimal_prec as f64) * LOG2_10).floor() as u32).min(53);
     params
         .iter()
         .map(|(k, v)| (k.clone(), Float::with_val(binary_prec, v)))
@@ -299,7 +577,7 @@ pub fn params_from_complex_f64(
     params: &HashMap<String, Complex<f64>, ahash::RandomState>,
     decimal_prec: u32,
 ) -> HashMap<String, Complex<Float>, ahash::RandomState> {
-    let binary_prec: u32 = ((decimal_prec as f64) * LOG2_10).floor() as u32;
+    let binary_prec: u32 = (((decimal_prec as f64) * LOG2_10).floor() as u32).min(53);
     params
         .iter()
         .map(|(k, v)| {
@@ -318,7 +596,7 @@ pub fn externals_from_f64(
     externals: &HashMap<usize, (f64, f64, f64, f64), ahash::RandomState>,
     decimal_prec: u32,
 ) -> HashMap<usize, Momentum, ahash::RandomState> {
-    let binary_prec: u32 = ((decimal_prec as f64) * LOG2_10).floor() as u32;
+    let binary_prec: u32 = (((decimal_prec as f64) * LOG2_10).floor() as u32).min(53);
     externals
         .iter()
         .map(|(&k, v)| {
@@ -344,7 +622,7 @@ pub fn externals_from_complex_f64(
     >,
     decimal_prec: u32,
 ) -> HashMap<usize, Momentum, ahash::RandomState> {
-    let binary_prec: u32 = ((decimal_prec as f64) * LOG2_10).floor() as u32;
+    let binary_prec: u32 = (((decimal_prec as f64) * LOG2_10).floor() as u32).min(53);
     externals
         .iter()
         .map(|(&k, v)| {
@@ -399,16 +677,6 @@ fn propagators_condition() -> WildcardRestriction {
             }
         }
         true
-    }))
-}
-
-fn gt_condition(value: i64) -> WildcardRestriction {
-    WildcardRestriction::Filter(Box::new(move |m| {
-        if let Match::Single(AtomView::Num(a)) = m {
-            a.get_coeff_view() > InlineNum::new(value, 1).as_num_view().get_coeff_view()
-        } else {
-            false
-        }
     }))
 }
 
@@ -654,6 +922,10 @@ pub struct Integral {
     name: String,
     generic_pattern: FullPattern,
     canonical_expression: Option<Atom>,
+    // The uncontracted defining topology and k_new(i) in its loop basis.
+    // Populated from the actual selected LMB during contraction, not inferred
+    // later by rematching graphs or solving another momentum system.
+    parent_routing: Option<(Atom, Arc<[Atom]>)>,
     short_expression: Option<Atom>,
     short_expression_pattern: Option<Pattern>,
     alphaloop_expression: Option<Atom>,
@@ -805,12 +1077,17 @@ fn get_prop_with_id(
     expression: AtomView,
     prop_id: usize,
 ) -> Option<HashMap<symbolica::atom::Symbol, Atom>> {
-    let pattern: Pattern =
-        vk_parse!(format!("prop({},edge(nl_,nr_),q_,mUVsq_,pow_)", prop_id).as_str())
-            .unwrap()
-            .to_pattern();
-    let number_node_condition = Condition::from((vk_symbol!("nl_"), ge_condition(0)))
-        & Condition::from((vk_symbol!("nr_"), ge_condition(0)));
+    let pattern = function!(
+        S.prop,
+        prop_id,
+        function!(S.edge, S.nl_, S.nr_),
+        S.q_,
+        S.muvsq_,
+        S.pow_
+    )
+    .to_pattern();
+    let number_node_condition =
+        Condition::from((S.nl_, ge_condition(0))) & Condition::from((S.nr_, ge_condition(0)));
     expression
         .pattern_match(&pattern, Some(&number_node_condition), None)
         .next()
@@ -819,6 +1096,238 @@ fn get_prop_with_id(
                 .map(|(k, v)| (*k, v.to_owned()))
                 .collect::<HashMap<_, _>>()
         })
+}
+
+/// `f(n)` -> the pattern `f(n,idx___)` matching the momentum with any index tail.
+fn with_index_tail(head: AtomView) -> Result<Atom, VakintError> {
+    let AtomView::Fun(function) = head else {
+        return Err(VakintError::InvalidMomentumExpression(format!(
+            "loop momentum {head} is not of the form <symbol>(<int>)"
+        )));
+    };
+    let mut builder = FunctionBuilder::new(function.get_symbol());
+    for argument in function.iter() {
+        builder = builder.add_arg(argument);
+    }
+    Ok(builder.add_arg(S.idx___).finish())
+}
+
+/// `target` with every function argument `idx___` replaced by the arguments
+/// `tail` (none: the argument disappears), as `replace_multiple` substitutes
+/// a matched sequence wildcard. `None` when `target` holds any other wildcard,
+/// or `idx___` other than as a whole function argument.
+fn substitute_index_tail(target: AtomView, tail: &[AtomView]) -> Option<Atom> {
+    let is_tail = |view: AtomView| matches!(view, AtomView::Var(v) if v.get_symbol() == S.idx___);
+    match target {
+        AtomView::Num(_) => Some(target.to_owned()),
+        AtomView::Var(v) => (v.get_symbol().get_wildcard_level() == 0).then(|| target.to_owned()),
+        AtomView::Fun(function) => {
+            if function.get_symbol().get_wildcard_level() > 0 {
+                return None;
+            }
+            let mut builder = FunctionBuilder::new(function.get_symbol());
+            for argument in function.iter() {
+                if is_tail(argument) {
+                    for index in tail {
+                        builder = builder.add_arg(*index);
+                    }
+                } else {
+                    builder = builder.add_arg(&substitute_index_tail(argument, tail)?);
+                }
+            }
+            Some(builder.finish())
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            Some(substitute_index_tail(base, tail)?.pow(substitute_index_tail(exponent, tail)?))
+        }
+        AtomView::Mul(product) => {
+            let mut factors = Vec::new();
+            for factor in product.iter() {
+                factors.push(substitute_index_tail(factor, tail)?);
+            }
+            Some(Atom::product(factors.iter().map(|f| f.as_view())))
+        }
+        AtomView::Add(sum) => {
+            let mut terms = Vec::new();
+            for term in sum.iter() {
+                terms.push(substitute_index_tail(term, tail)?);
+            }
+            Some(Atom::sum(terms.iter().map(|t| t.as_view())))
+        }
+    }
+}
+
+/// `numerator.replace_multiple(rules)` (each source and target as a pattern)
+/// without the pattern machinery, for the shape of the numerator
+/// substitutions the matchers build ([`with_index_tail`]): every source
+/// `f(c_1, .., c_m, idx___)` of a symbol without symmetry or linearity, its
+/// literal arguments `c_i` free of wildcards; every target free of wildcards
+/// except `idx___` as a whole function argument; no two sources of one symbol
+/// whose literal arguments are a prefix of one another (where the result of
+/// `replace_multiple` would depend on the order of the rules). A call
+/// `f(c_1, .., c_m, t..)` becomes its target with `idx___` replaced by the
+/// tail `t..`; every other subexpression is walked as `replace_multiple`
+/// walks it (a replaced call is not entered, functions' arguments are); the
+/// result is normalised once, as there: the same atom, without a pattern
+/// match at every subexpression (minutes on a five-loop numerator). `None`
+/// for any other shape (the caller then uses `replace_multiple`).
+fn replace_index_tail_heads(numerator: AtomView, rules: &[(Atom, Atom)]) -> Option<Atom> {
+    struct Head {
+        symbol: Symbol,
+        literals: Vec<Atom>,
+        target: Atom,
+    }
+    let wildcard_free = |view: AtomView| {
+        let mut free = true;
+        view.visitor(&mut |part| {
+            match part {
+                AtomView::Var(v) if v.get_symbol().get_wildcard_level() > 0 => free = false,
+                AtomView::Fun(f) if f.get_symbol().get_wildcard_level() > 0 => free = false,
+                _ => {}
+            }
+            free
+        });
+        free
+    };
+    let mut heads = Vec::with_capacity(rules.len());
+    for (source, target) in rules {
+        let AtomView::Fun(function) = source.as_view() else {
+            return None;
+        };
+        let symbol = function.get_symbol();
+        if symbol.get_wildcard_level() > 0
+            || symbol.is_symmetric()
+            || symbol.is_antisymmetric()
+            || symbol.is_cyclesymmetric()
+            || symbol.is_linear()
+        {
+            return None;
+        }
+        let arguments = function.iter().collect::<Vec<_>>();
+        let (last, literals) = arguments.split_last()?;
+        if !matches!(last, AtomView::Var(v) if v.get_symbol() == S.idx___)
+            || !literals.iter().all(|literal| wildcard_free(*literal))
+        {
+            return None;
+        }
+        let _ = substitute_index_tail(target.as_view(), &[])?;
+        heads.push(Head {
+            symbol,
+            literals: literals.iter().map(|literal| literal.to_owned()).collect(),
+            target: target.clone(),
+        });
+    }
+    for (i, a) in heads.iter().enumerate() {
+        for b in &heads[i + 1..] {
+            let n = a.literals.len().min(b.literals.len());
+            if a.symbol == b.symbol && a.literals[..n] == b.literals[..n] {
+                return None;
+            }
+        }
+    }
+    // Every rule the identity (`f(c.., idx___) -> f(c.., idx___)`, e.g. the
+    // second matching of an already canonical numerator): `replace_multiple`
+    // rebuilds the same tree and normalises it, which returns a normalised
+    // atom (every numerator here is one) unchanged.
+    if rules.iter().all(|(source, target)| source == target) {
+        return Some(numerator.to_owned());
+    }
+    // The image of one call `f(c.., t..)`, cached per rule and tail.
+    let call_image = |function: symbolica::atom::representation::FunView<'_>,
+                      images: &mut HashMap<(usize, Vec<Atom>), Atom>|
+     -> Option<Option<Atom>> {
+        let symbol = function.get_symbol();
+        for (index, head) in heads.iter().enumerate() {
+            if head.symbol != symbol || function.get_nargs() < head.literals.len() {
+                continue;
+            }
+            let mut arguments = function.iter();
+            if !head
+                .literals
+                .iter()
+                .all(|literal| arguments.next().is_some_and(|a| a == literal.as_view()))
+            {
+                continue;
+            }
+            let key = (index, arguments.map(|a| a.to_owned()).collect::<Vec<_>>());
+            if let Some(image) = images.get(&key) {
+                return Some(Some(image.clone()));
+            }
+            let tail = key.1.iter().map(|a| a.as_view()).collect::<Vec<_>>();
+            let image = substitute_index_tail(head.target.as_view(), &tail)?;
+            images.insert(key, image.clone());
+            return Some(Some(image));
+        }
+        Some(None)
+    };
+    // The replacement of one subexpression, normalised (`replace_map`).
+    let replace = |view: AtomView,
+                   images: &mut HashMap<(usize, Vec<Atom>), Atom>,
+                   refused: &mut bool|
+     -> Atom {
+        view.replace_map(|part, _, out| {
+            if let AtomView::Fun(function) = part {
+                match call_image(function, images) {
+                    Some(Some(image)) => **out = image,
+                    Some(None) => {}
+                    None => *refused = true,
+                }
+            }
+        })
+    };
+    let head_symbols = heads.iter().map(|head| head.symbol).collect::<Vec<_>>();
+    let mut images = HashMap::<(usize, Vec<Atom>), Atom>::new();
+    // A small sum or function call that holds a call to replace (a factor
+    // `Σ c dot(k(i), k(j))` of a five-loop numerator, repeated in most of its
+    // hundreds of thousands of terms) is replaced and normalised once and
+    // reused: normalising the whole tree around a normalised subexpression
+    // gives the same atom as normalising it around the raw replacement.
+    const SUBTREE_BYTES: usize = 1 << 16;
+    let mut subtrees = HashMap::<Atom, Atom>::new();
+    let mut refused = false;
+    let replaced = numerator.replace_map(|part, _, out| {
+        match part {
+            AtomView::Fun(function) => match call_image(function, &mut images) {
+                Some(Some(image)) => {
+                    **out = image;
+                    return;
+                }
+                Some(None) => {}
+                None => {
+                    refused = true;
+                    return;
+                }
+            },
+            AtomView::Add(_) => {}
+            _ => return,
+        }
+        if part.get_byte_size() > SUBTREE_BYTES
+            || !head_symbols
+                .iter()
+                .any(|symbol| part.contains_symbol(*symbol))
+        {
+            return;
+        }
+        let key = part.to_owned();
+        if let Some(image) = subtrees.get(&key) {
+            **out = image.clone();
+            return;
+        }
+        let image = replace(part, &mut images, &mut refused);
+        **out = image.clone();
+        subtrees.insert(key, image);
+    });
+    (!refused).then_some(replaced)
+}
+
+/// Attach the `idx___` index tail to every canonical loop momentum `k(i)`.
+fn with_k_index_tail(momentum: AtomView) -> Atom {
+    momentum
+        .replace(vk_parse!("k(ilmb_)").unwrap().to_pattern())
+        .when(Condition::from((vk_symbol!("ilmb_"), number_condition())))
+        .allow_new_wildcards_on_rhs(true)
+        .with(vk_parse!("k(ilmb_,idx___)").unwrap().to_pattern())
 }
 
 impl Default for Integral {
@@ -850,6 +1359,7 @@ impl Integral {
                 n_props: 0,
                 generic_pattern: all_accepting_pattern.clone(),
                 canonical_expression: None,
+                parent_routing: None,
                 short_expression,
                 short_expression_pattern,
                 alphaloop_expression: None,
@@ -1125,6 +1635,7 @@ impl Integral {
             n_props: tot_n_props,
             generic_pattern,
             canonical_expression,
+            parent_routing: None,
             short_expression,
             short_expression_pattern: Some(short_expression_pattern.to_pattern()),
             // AlphaLoop's uvprop representation has no mass slot. A partly
@@ -1147,18 +1658,23 @@ impl Integral {
             .replace(vk_parse!("topo(integral_)").unwrap().to_pattern())
             .with(vk_parse!("integral_").unwrap().to_pattern());
         if let Some(short_expression_pattern) = self.short_expression_pattern.as_ref() {
+            // Contracted or fixed powers are literals, not bound wildcards.
+            // A condition on an absent wildcard remains inconclusive in the
+            // native matcher and cannot authenticate a complete match.
+            let mut bound_wildcards = HashSet::new();
+            short_expression_pattern.visitor(&mut |pattern| {
+                if let Pattern::Wildcard(symbol, _) = pattern {
+                    bound_wildcards.insert(*symbol);
+                }
+            });
+            let power_conditions = (1..=self.n_props)
+                .map(|i_prop| vk_symbol!(format!("pow{}_", i_prop)))
+                .filter(|symbol| bound_wildcards.contains(symbol))
+                .fold(Condition::True, |conditions, symbol| {
+                    conditions & Condition::from((symbol, symbol_or_number()))
+                });
             if let Some(m1) = unwrapped_input
-                .pattern_match(
-                    short_expression_pattern,
-                    Some(&apply_restriction_to_symbols(
-                        (1..=self.n_props)
-                            .filter(|i_prop| self.graph.edges.contains_key(i_prop))
-                            .map(|i_prop| vk_symbol!(format!("pow{}_", i_prop)))
-                            .collect(),
-                        &symbol_or_number(),
-                    )),
-                    None,
-                )
+                .pattern_match(short_expression_pattern, Some(&power_conditions), None)
                 .next_detailed()
             {
                 let mut replacement_rules = ReplacementRules::default();
@@ -1178,12 +1694,12 @@ impl Integral {
                             a.to_owned(),
                         );
                     }
-                    if let Some(Match::Single(a)) =
-                        m1.match_stack.get(vk_symbol!(format!("msq{}_", i_prop)))
-                    {
+                    // Additive masses bind as a match sequence, so retain the
+                    // complete image rather than only single-atom bindings.
+                    if let Some(mass) = m1.match_stack.get(vk_symbol!(format!("msq{}_", i_prop))) {
                         replacement_rules.canonical_expression_substitutions.insert(
                             vk_parse!(format!("msq({})", i_prop).as_str()).unwrap(),
-                            a.to_owned(),
+                            mass.to_atom(),
                         );
                     }
                 }
@@ -1252,6 +1768,7 @@ impl Integral {
         let mut best_match_thus_far: Option<(
             ((usize, usize), (Vec<usize>, Vec<(usize, bool)>)),
             ReplacementRules,
+            Vec<(Atom, Atom)>,
         )> = None;
 
         let mut topology_matcher = undirected_input.pattern_match(
@@ -1299,6 +1816,7 @@ impl Integral {
             let mut score_for_this_match: (usize, usize) = (0, 0);
             let mut degeneracy_lifter_for_this_match: Vec<usize> = vec![];
             let mut degeneracy_lifter_exact_for_this_match: Vec<(usize, bool)> = vec![];
+            let mut routing_equations_for_this_match: Vec<(Atom, Atom)> = vec![];
             for prop_id in 1..=self.n_props {
                 if let Some(canonical_prop_match) = get_prop_with_id(
                     self.canonical_expression.as_ref().unwrap().as_view(),
@@ -1395,43 +1913,36 @@ impl Integral {
                         .edge_ids_canonical_to_input_map
                         .insert(prop_id, input_prop_id);
 
-                    let potential_lmb_match = input_prop_match.get(&vk_symbol!("q_")).unwrap();
-                    // This is an LMB that'll need replacement in the numerator
-                    // if let Match::Single(AtomView::Fun(_)) = potential_lmb_match {
-                    if potential_lmb_match
+                    // The momentum bound by this match, not looked up by ID: input IDs
+                    // need not be unique.
+                    let input_momentum = match m1
+                        .match_stack
+                        .get(vk_symbol!(format!("q{}__", prop_id).as_str()))
+                    {
+                        Some(Match::Single(momentum)) => momentum.to_owned(),
+                        _ => input_prop_match.get(&vk_symbol!("q_")).unwrap().clone(),
+                    };
+                    let input_momentum = &input_momentum;
+                    let canonical_momentum = canonical_prop_match.get(&vk_symbol!("q_")).unwrap();
+                    // Prefer matches in which input propagators carrying a single loop
+                    // momentum land on single-momentum canonical propagators: this keeps
+                    // the numerator substitution simple. It does not affect correctness,
+                    // the substitution itself is solved from all edges below.
+                    if input_momentum
                         .pattern_match(&vk_parse!("q_(args__)").unwrap().to_pattern(), None, None)
                         .count()
                         == 1
                     {
-                        let (input_momentum_symbol, (input_momentum_atom_id, _input_momentum_id)) =
-                            get_individual_momenta(potential_lmb_match.as_view())?
-                                .pop()
-                                .unwrap();
-                        let input_lmb_pattern = function!(
-                            input_momentum_symbol,
-                            &input_momentum_atom_id,
-                            &vk_parse!("idx___").unwrap()
-                        );
-
-                        let mut canonical_momenta_atom_for_pattern = canonical_prop_match
-                            .get(&vk_symbol!("q_"))
-                            .unwrap()
-                            .replace(vk_parse!("k(ilmb_)").unwrap().to_pattern())
-                            .when(Condition::from((vk_symbol!("ilmb_"), number_condition())))
-                            .allow_new_wildcards_on_rhs(true)
-                            .with(vk_parse!("k(ilmb_,idx___)").unwrap().to_pattern());
-                        let lmb_replacement_length: i32 =
-                            canonical_momenta_atom_for_pattern.nterms() as i32;
-                        score_for_this_match.0 += (lmb_replacement_length - 1).max(0) as usize;
-                        if is_edge_flipped {
-                            canonical_momenta_atom_for_pattern =
-                                (canonical_momenta_atom_for_pattern * -1).expand()
-                        }
-
-                        replacement_rules
-                            .numerator_substitutions
-                            .insert(input_lmb_pattern, canonical_momenta_atom_for_pattern);
+                        score_for_this_match.0 += canonical_momentum.nterms().saturating_sub(1);
                     }
+                    routing_equations_for_this_match.push((
+                        input_momentum.clone(),
+                        if is_edge_flipped {
+                            -canonical_momentum
+                        } else {
+                            canonical_momentum.clone()
+                        },
+                    ));
                 } else {
                     replacement_rules.canonical_expression_substitutions.insert(
                         vk_parse!(format!("pow({})", prop_id).as_str()).unwrap(),
@@ -1440,7 +1951,8 @@ impl Integral {
                 }
             }
 
-            if let Some(((score, degeneracy_lifer), _repl_rules)) = best_match_thus_far.as_ref() {
+            if let Some(((score, degeneracy_lifer), _repl_rules, _)) = best_match_thus_far.as_ref()
+            {
                 // println!(
                 //     "DEBUG A {:?}, {:?}, {:?}",
                 //     score, degeneracy_lifer.0, degeneracy_lifer.1
@@ -1484,6 +1996,7 @@ impl Integral {
                     ),
                 ),
                 replacement_rules.clone(),
+                routing_equations_for_this_match,
             ));
 
             // Early termination if this is a perfect match
@@ -1494,11 +2007,19 @@ impl Integral {
             }
         }
 
-        if let Some((_score, replacement_rules)) = &best_match_thus_far {
-            // println!("VHDEBUG FROM integral: {}", self);
-            // println!("VHDEBUG Found match: {}", replacement_rules);
-            // panic!("VHDEBUG STOP");
-            Ok(Some(replacement_rules.to_owned()))
+        if let Some((_score, mut replacement_rules, routing_equations)) = best_match_thus_far {
+            // Every input loop momentum is rewritten in the canonical basis by
+            // solving all matched edges simultaneously; a loop momentum need not
+            // be a propagator momentum and a reversed edge may carry -k(i).
+            for (input_head, canonical_image) in
+                routing::input_loop_momenta_in_canonical_basis(&routing_equations)?
+            {
+                replacement_rules.numerator_substitutions.insert(
+                    with_index_tail(input_head.as_view())?,
+                    with_k_index_tail(canonical_image.as_view()),
+                );
+            }
+            Ok(Some(replacement_rules))
         } else {
             // let msg = [
             //     format!("User topology: {}", undirected_input),
@@ -1583,43 +2104,52 @@ impl Default for PySecDecOptions {
 impl PySecDecOptions {
     fn integral_parameters(
         &self,
-        masses: &HashSet<String>,
+        masses: &BTreeMap<String, String>,
         numerator_symbols: impl IntoIterator<Item = Symbol>,
     ) -> Result<BTreeMap<String, Complex<f64>>, VakintError> {
         let mut parameters = BTreeMap::new();
-        // println!(
-        //     "self.numerical_parameters: {}",
-        //     self
-        //         .numerical_parameters
-        //         .iter()
-        //         .map(|(k, v)| format!("{}: {}", k, v))
-        //         .collect::<Vec<_>>()
-        //         .join(","),
-        // );
-        for m in masses {
-            let cooked_m_symbol = undress_vakint_symbols(&pysecdec_decode(m));
-            let alternative_form = to_symbol(&cooked_m_symbol)?
+        // The identifier behind each PySecDec spelling. The encoding is not
+        // injective: two identifiers with one spelling would share one
+        // declared value, so they are refused before the run.
+        let mut origins = BTreeMap::from([
+            ("eps".to_string(), "the regulator".to_string()),
+            ("I".to_string(), "the imaginary unit".to_string()),
+        ]);
+        let mut claim = |encoded: &str, original: &str| -> Result<(), VakintError> {
+            match origins.entry(encoded.to_owned()) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(original.to_owned());
+                    Ok(())
+                }
+                std::collections::btree_map::Entry::Occupied(entry) if entry.get() == original => {
+                    Ok(())
+                }
+                std::collections::btree_map::Entry::Occupied(entry) => {
+                    Err(VakintError::PySecDecError(format!(
+                        "'{}' and '{original}' have the same PySecDec identifier '{encoded}'; rename one of them",
+                        entry.get()
+                    )))
+                }
+            }
+        };
+        for (encoded, cooked_m_symbol) in masses {
+            claim(encoded, cooked_m_symbol)?;
+            let alternative_form = to_symbol(cooked_m_symbol)?
                 .get_name()
                 .replace("::{}::", "::");
             // Allow for both string representation: namespace::symbol_name *and namespace::{<attributes>}::symbol_name
-            // println!("Looking for mass symbol: {}", cooked_m_symbol);
-            // println!(
-            //     "Also trying: {}",
-            //     alternative_form
-            // );
-            let entry = self.numerical_parameters.get(&cooked_m_symbol).map_or(
+            let entry = self.numerical_parameters.get(cooked_m_symbol).map_or(
                 self.numerical_parameters
                     .get(to_symbol(&alternative_form.clone())?.get_name()),
                 Some,
             );
-            // println!("Accessing: {}", cooked_m_symbol);
             if let Some(num_m) = entry {
                 if num_m.im != 0.0 {
                     return Err(VakintError::EvaluationError(format!(
                         "Vakint's PySecDec adapter requires real pole masses; parameter '{cooked_m_symbol}' has a nonzero imaginary part."
                     )));
                 }
-                parameters.insert(m.clone(), *num_m);
+                parameters.insert(encoded.clone(), *num_m);
             } else {
                 return Err(VakintError::EvaluationError(format!(
                     "Missing specification of numerical value for mass '{}' or '{}'. Specify it in the PySecDecOptions of Vakint.",
@@ -1633,20 +2163,15 @@ impl PySecDecOptions {
                 .get_name()
                 .replace("::{}::", "::");
             // Allow for both string representation: namespace::symbol_name *and namespace::{<attributes>}::symbol_name
-            // println!(
-            //     "Looking for additional numerator symbol: {}",
-            //     param_first_form
-            // );
-            // println!("Also trying: {}",
-            //     alternative_form
-            // );
             let entry = self
                 .numerical_parameters
                 .get(&param_first_form)
                 .map_or(self.numerical_parameters.get(&alternative_form), Some);
 
             if let Some(num_additional_param) = entry {
-                parameters.insert(pysecdec_encode(&param_first_form), *num_additional_param);
+                let encoded = pysecdec_encode(&param_first_form);
+                claim(&encoded, &param_first_form)?;
+                parameters.insert(encoded, *num_additional_param);
             } else {
                 return Err(VakintError::EvaluationError(format!(
                     "Missing specification of numerical value for additional numerator symbol '{}' or '{}'. Specify it in the PySecDecOptions of Vakint.",
@@ -1743,15 +2268,32 @@ impl fmt::Display for MATADOptions {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VakintDependency {
     FORM,
     PySecDec,
 }
 
+impl VakintDependency {
+    /// Supported version of this external dependency for the given
+    /// executables. Each executable is probed at most once per process.
+    pub fn version(
+        &self,
+        form_exe_path: &str,
+        python_exe_path: &str,
+    ) -> Result<String, VakintError> {
+        match self {
+            Self::FORM => checked_form_version(form_exe_path),
+            Self::PySecDec => checked_pysecdec_version(python_exe_path),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum EvaluationMethod {
     AlphaLoop(AlphaLoopOptions),
+    /// FORM-independent scalar reduction through shipped RustRed IBP artifacts.
+    RustRed(RustRedEvaluationOptions),
     MATAD(MATADOptions),
     FMFT(FMFTOptions),
     PySecDec(PySecDecOptions),
@@ -1761,6 +2303,7 @@ impl fmt::Display for EvaluationMethod {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EvaluationMethod::AlphaLoop(opts) => write!(f, "AlphaLoop ({})", opts),
+            EvaluationMethod::RustRed(opts) => write!(f, "RustRed ({})", opts),
             EvaluationMethod::MATAD(opts) => write!(f, "MATAD ({})", opts),
             EvaluationMethod::FMFT(opts) => write!(f, "FMFT ({})", opts),
             EvaluationMethod::PySecDec(opts) => {
@@ -1772,6 +2315,63 @@ impl fmt::Display for EvaluationMethod {
 }
 
 impl EvaluationMethod {
+    /// Backend name used in diagnostics.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::AlphaLoop(_) => "alphaLoop",
+            Self::MATAD(_) => "MATAD",
+            Self::FMFT(_) => "FMFT",
+            Self::PySecDec(_) => "pySecDec",
+            Self::RustRed(_) => "RustRed",
+        }
+    }
+
+    fn numerical_output(&self) -> bool {
+        match self {
+            Self::AlphaLoop(options) => options.susbstitute_masters,
+            Self::MATAD(options) => {
+                options.expand_masters
+                    && (options.direct_numerical_substition
+                        || (options.susbstitute_masters && options.substitute_hpls))
+            }
+            Self::FMFT(options) => options.expand_masters && options.susbstitute_masters,
+            Self::PySecDec(_) => true,
+            Self::RustRed(options) => options.master_mode == RustRedMasterMode::Numerical,
+        }
+    }
+
+    fn stages_input_coefficients(&self) -> bool {
+        matches!(self, Self::RustRed(_))
+            || (self.numerical_output() && !matches!(self, Self::PySecDec(_)))
+    }
+
+    /// The analytic backends evaluate a kernel with opaque coefficients at the
+    /// depth that [`projection::AnalyticKernel`] requests.
+    fn uses_coefficient_boundary(&self) -> bool {
+        matches!(self, Self::AlphaLoop(_) | Self::MATAD(_) | Self::FMFT(_))
+    }
+
+    /// Whether the result is a truncated Laurent expansion; unexpanded
+    /// masters keep their exact epsilon dependence.
+    fn expands_masters(&self) -> bool {
+        match self {
+            Self::MATAD(options) => options.expand_masters,
+            Self::FMFT(options) => options.expand_masters,
+            _ => true,
+        }
+    }
+
+    /// The backend name used in diagnostics.
+    pub fn backend_name(&self) -> &'static str {
+        match self {
+            EvaluationMethod::AlphaLoop(_) => "alphaLoop",
+            EvaluationMethod::MATAD(_) => "MATAD",
+            EvaluationMethod::FMFT(_) => "FMFT",
+            EvaluationMethod::PySecDec(_) => "pySecDec",
+            EvaluationMethod::RustRed(_) => "RustRed",
+        }
+    }
+
     pub fn supports(&self, settings: &VakintSettings, topology: &Topology) -> bool {
         match self {
             EvaluationMethod::AlphaLoop(_) => {
@@ -1784,6 +2384,9 @@ impl EvaluationMethod {
                     && topology.get_integral().alphaloop_expression.is_some()
                     && settings.number_of_terms_in_epsilon_expansion <= 4
                     && topology.get_integral().n_loops <= 3
+            }
+            EvaluationMethod::RustRed(options) => {
+                rustred_evaluation::supports(settings, topology, options)
             }
             EvaluationMethod::MATAD(_) => {
                 let integral = topology.get_integral();
@@ -1852,6 +2455,7 @@ impl EvaluationMethod {
             EvaluationMethod::AlphaLoop(_) => {
                 vec![VakintDependency::FORM]
             }
+            EvaluationMethod::RustRed(_) => vec![],
             EvaluationMethod::MATAD(_) => {
                 vec![VakintDependency::FORM]
             }
@@ -1921,31 +2525,156 @@ impl EvaluationMethod {
         Ok(())
     }
 
-    fn evaluate_kernel(
+    pub fn evaluate_integral(
         &self,
         vakint: &Vakint,
         settings: &VakintSettings,
         numerator: AtomView,
         integral_specs: &ReplacementRules,
     ) -> Result<Atom, VakintError> {
+        let _timing = crate::timing::lower();
+        // Unknown master coefficients: strict refusal once, on this public call's result.
+        if let Some(_boundary) = crate::public_result_boundary() {
+            let inner = unknown_master_coefficients_carried(settings);
+            let value = self.evaluate_integral(vakint, &inner, numerator, integral_specs)?;
+            vakint.refuse_unknown_master_coefficients(settings, &value)?;
+            return Ok(value);
+        }
+        let canonical = &integral_specs
+            .canonical_topology
+            .get_integral()
+            .canonical_expression;
+        let mut sums = projection::SpectatorSums::new(
+            settings,
+            std::iter::once(numerator).chain(canonical.iter().map(Atom::as_view)),
+        );
+        let result = self.reduce_integral(
+            vakint,
+            settings,
+            numerator,
+            integral_specs,
+            0,
+            &mut sums,
+            None,
+        )?;
+        if self.numerical_output() {
+            Ok(sums.restore(vakint.resolve_rustred_numerical(result, settings)?))
+        } else {
+            Ok(result)
+        }
+    }
+
+    /// The analytic backends evaluate through the coefficient boundary: the
+    /// returned coefficients are restored, and the spectator sums of a
+    /// numerical result are held in `sums` until it is materialized.
+    /// `prepared` is the boundary that selection completed for `numerator`;
+    /// it is reused unless staging changes the numerator.
+    #[allow(clippy::too_many_arguments)]
+    fn reduce_integral(
+        &self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+        numerator: AtomView,
+        integral_specs: &ReplacementRules,
+        source_id: usize,
+        sums: &mut projection::SpectatorSums,
+        prepared: Option<projection::AnalyticKernel>,
+    ) -> Result<Atom, VakintError> {
+        let (staged, restaged) = if self.stages_input_coefficients() {
+            let staged = Vakint::stage_input_coefficients(settings, numerator)?;
+            let restaged = staged.as_view() != numerator;
+            (staged, restaged)
+        } else {
+            (numerator.to_owned(), false)
+        };
+        let integral = integral_specs.canonical_topology.get_integral();
+        if let EvaluationMethod::PySecDec(options) = self {
+            let _timing = crate::timing::reduce();
+            return vakint.pysecdec_reduce(
+                settings,
+                staged.as_view(),
+                integral_specs,
+                options,
+                source_id,
+            );
+        }
+        let boundary = if self.uses_coefficient_boundary() {
+            let kernel = match prepared {
+                Some(kernel) if !restaged => kernel,
+                _ => projection::AnalyticKernel::new(
+                    settings,
+                    staged.as_view(),
+                    integral.n_loops,
+                    &Vakint::integral_symbols(integral_specs),
+                )?,
+            };
+            if !self.supports(&kernel.depth.settings, &integral_specs.canonical_topology) {
+                return Err(VakintError::NoEvaluationMethodFound(
+                    integral
+                        .canonical_expression
+                        .as_ref()
+                        .map_or_else(|| integral.to_string(), Atom::to_string),
+                    kernel.depth.kernel_order,
+                ));
+            }
+            if kernel.kernel.is_zero() {
+                return Ok(Atom::Zero);
+            }
+            Some(kernel)
+        } else {
+            None
+        };
+        let (backend_settings, numerator) = match &boundary {
+            Some(kernel) => (&kernel.depth.settings, kernel.kernel.as_view()),
+            None => (settings, staged.as_view()),
+        };
+        // The external and FORM backends reduce as a whole; the RustRed arms
+        // mark their own reduction scopes (lowering stays lowering).
+        let _timing = (!matches!(self, EvaluationMethod::RustRed(_))).then(crate::timing::reduce);
         let result = match self {
             EvaluationMethod::AlphaLoop(opts) => {
-                vakint.alphaloop_evaluate(settings, numerator, integral_specs, opts)
+                vakint.alphaloop_evaluate(backend_settings, numerator, integral_specs, opts)
+            }
+            EvaluationMethod::RustRed(opts) => {
+                vakint.rustred_evaluate(backend_settings, numerator, integral_specs, opts)
             }
             EvaluationMethod::MATAD(opts) => {
-                vakint.matad_evaluate(settings, numerator, integral_specs, opts)
+                vakint.matad_reduce(backend_settings, numerator, integral_specs, opts)
             }
             EvaluationMethod::FMFT(opts) => {
-                vakint.fmft_evaluate(settings, numerator, integral_specs, opts)
+                vakint.fmft_reduce(backend_settings, numerator, integral_specs, opts)
             }
-            EvaluationMethod::PySecDec(opts) => {
-                vakint.pysecdec_evaluate(settings, numerator, integral_specs, opts)
+            EvaluationMethod::PySecDec(_) => {
+                unreachable!("PySecDec reduces through its numerical boundary above")
             }
         }?;
+        // Backend-independent final check: no unknown master tail may survive
+        // the truncation at the requested order.
+        let loop_count = integral.n_loops as i64;
+        truncation_guard::ensure_known_orders(
+            &result,
+            vk_symbol!(backend_settings.epsilon_symbol.as_str()),
+            Some(backend_settings.number_of_terms_in_epsilon_expansion - loop_count - 1),
+            self.backend_name(),
+            truncation_guard::plain_name,
+        )?;
+        // RustRed already applies this convention at its common
+        // pre-substitution boundary, including this direct public entry point.
+        if matches!(self, EvaluationMethod::RustRed(_)) {
+            return Ok(result);
+        }
         // Scalar kernels contain only real integral arguments and opaque
-        // coefficient symbols. Complex user functions are restored afterward,
-        // preserving their original branches in both tensor-projection modes.
-        Ok(simplify_real(result.as_view()))
+        // coefficient symbols; complex user functions are restored afterward.
+        let result = simplify_real(result.as_view());
+        match boundary {
+            Some(kernel) => kernel.restore(
+                settings,
+                result.as_view(),
+                self.expands_masters(),
+                self.numerical_output().then_some(sums),
+            ),
+            None => Ok(result),
+        }
     }
 }
 
@@ -1956,13 +2685,11 @@ pub struct EvaluationOrder(
 );
 
 impl Default for EvaluationOrder {
+    /// [`EvaluationOrder::available`] for the executables named by the
+    /// `FORM_PATH` and `PYTHON_BIN_PATH` environment variables, which default
+    /// to `form` and `python3` as in [`VakintSettings::default`].
     fn default() -> Self {
-        EvaluationOrder(vec![
-            EvaluationMethod::AlphaLoop(AlphaLoopOptions::default()),
-            EvaluationMethod::MATAD(MATADOptions::default()),
-            EvaluationMethod::FMFT(FMFTOptions::default()),
-            EvaluationMethod::PySecDec(PySecDecOptions::default()),
-        ])
+        Self::available(&default_form_exe_path(), &default_python_exe_path())
     }
 }
 
@@ -2001,6 +2728,12 @@ impl EvaluationOrder {
             matad_options.unwrap_or_default(),
         )])
     }
+    /// Select only the FORM-independent RustRed scalar evaluator.
+    pub fn rustred_only() -> Self {
+        EvaluationOrder(vec![EvaluationMethod::RustRed(
+            RustRedEvaluationOptions::default(),
+        )])
+    }
     pub fn fmft_only(fmft_options: Option<FMFTOptions>) -> Self {
         EvaluationOrder(vec![EvaluationMethod::FMFT(
             fmft_options.unwrap_or_default(),
@@ -2023,8 +2756,11 @@ impl EvaluationOrder {
     pub fn empty() -> Self {
         EvaluationOrder(vec![])
     }
+    /// Every backend, RustRed first. The FORM-based backends are fallbacks for
+    /// integrals RustRed does not support or whose RustRed data is not loaded.
     pub fn all() -> Self {
         EvaluationOrder(vec![
+            EvaluationMethod::RustRed(RustRedEvaluationOptions::default()),
             EvaluationMethod::AlphaLoop(AlphaLoopOptions::default()),
             EvaluationMethod::MATAD(MATADOptions::default()),
             EvaluationMethod::FMFT(FMFTOptions::default()),
@@ -2037,6 +2773,34 @@ impl EvaluationOrder {
             EvaluationMethod::MATAD(MATADOptions::default()),
             EvaluationMethod::PySecDec(PySecDecOptions::default()),
         ])
+    }
+    /// [`EvaluationOrder::all`] restricted to the backends whose external
+    /// dependencies are usable with these executables: RustRed alone when FORM
+    /// is unavailable, and pySecDec only when it can also be imported.
+    /// Executables are probed at most once per process.
+    pub fn available(form_exe_path: &str, python_exe_path: &str) -> Self {
+        let mut order = Self::all();
+        order.0.retain(|method| {
+            method
+                .dependencies()
+                .iter()
+                .all(|dependency| dependency.version(form_exe_path, python_exe_path).is_ok())
+        });
+        order
+    }
+
+    /// The order a caller asked for, kept as given (an empty order, and
+    /// methods whose external dependencies are unusable, which then report
+    /// the missing dependency when an operation needs it), or
+    /// [`EvaluationOrder::available`] for these executables when the order is
+    /// omitted: the default of the Python constructor, as of
+    /// [`VakintSettings::default`].
+    pub fn requested_or_available(
+        requested: Option<Self>,
+        form_exe_path: &str,
+        python_exe_path: &str,
+    ) -> Self {
+        requested.unwrap_or_else(|| Self::available(form_exe_path, python_exe_path))
     }
 
     pub fn adjust(
@@ -2106,7 +2870,11 @@ pub struct VakintSettings {
     pub epsilon_symbol: String,
     /// Symbol used for the squared renormalization scale.
     pub mu_r_sq_symbol: String,
-    /// Executable name or path used to invoke FORM.
+    /// Executable name or path used to invoke FORM, by default `FORM_PATH` or
+    /// `form`. FORM is optional: only the alphaLoop, MATAD, FMFT and pySecDec
+    /// backends and alphaLoop tensor reduction run it. The default evaluation
+    /// order is resolved for the default path; after changing this path, use
+    /// [`EvaluationOrder::available`] to resolve it for the new executable.
     pub form_exe_path: String,
     /// Executable name or path used to invoke Python-based backends.
     pub python_exe_path: String,
@@ -2114,14 +2882,69 @@ pub struct VakintSettings {
     pub verify_numerator_identification: bool,
     /// Per-loop normalization convention applied to evaluated integrals.
     pub integral_normalization_factor: LoopNormalizationFactor,
-    /// Requested decimal precision passed to numerical backends and conversions.
+    /// Requested arithmetic precision, not a guarantee of master-data accuracy.
+    /// Known lower-precision master sources produce a warning; evaluation keeps
+    /// this working precision without gaining additional accurate source digits.
+    /// Missing master data and unsupported Laurent orders remain errors.
     pub run_time_decimal_precision: u32,
     /// Whether inputs may match Vakint's generic unknown-integral topology.
     pub allow_unknown_integrals: bool,
     /// Whether successful external-backend runs remove their temporary directories.
     pub clean_tmp_dir: bool,
     /// Ordered analytic and numerical backends considered for each integral.
+    /// The first backend supporting a matched topology evaluates it; a RustRed
+    /// entry whose four-loop data is not loaded yields to a later
+    /// supporting backend. Defaults to [`EvaluationOrder::available`]: RustRed
+    /// first, then the FORM-based backends usable on this system.
     pub evaluation_order: EvaluationOrder,
+    /// Cooperative process-RSS and elapsed-time limits shared by one request.
+    /// Absent ceilings impose no restriction. Opaque external calls can only
+    /// be checked at their boundaries; hard deadlines require a supervisor.
+    pub rustred_resources: ResourceLimits,
+    /// Worker threads of one call: the single source of every Vakint and
+    /// RustRed worker count (Ordered scheduler threads at four loops, modular
+    /// weight arithmetic and retained post-processing). `1` runs every
+    /// computation on the calling thread, with
+    /// no thread pool and no spawned thread; only an enabled progress monitor
+    /// adds its presentation thread. Defaults to [`default_n_cores`]; zero, more
+    /// cores than this process may use, and more than one core without a
+    /// Symbolica license are rejected. Results are identical for every value.
+    pub n_cores: usize,
+    /// Frontier weight arithmetic of Ordered RustRed requests, defaulting to
+    /// [`DEFAULT_ORDERED_WEIGHT_ARITHMETIC`]. Every arithmetic returns the same
+    /// exact result; modular ones run on `n_cores` workers unless the selection
+    /// fixes its `threads`.
+    pub ordered_weight_arithmetic: OrderedWeightArithmetic,
+    /// Native reduction limits and operational application allowances. Vakint
+    /// always reduces with RustRed's ordered scheduler, so `reduction_strategy`
+    /// is ignored (and the depth-first `cache_policy`/`cache_representation`
+    /// never apply). No option enlarges the saved entry domains. Complete
+    /// factorization remains a checked action. `ordered_weight_arithmetic`,
+    /// `ordered_scheduler` and `preparation_workers` are derived from
+    /// [`Self::ordered_weight_arithmetic`] and [`Self::n_cores`] and must keep
+    /// their defaults here.
+    pub rustred_application_options: rustred_app::SavedApplicationOptions,
+    /// Use of the persistent Ordered step cache (mode, directory, resident
+    /// ceiling, autosave). The default records steps in memory for the
+    /// lifetime of the engine. Replayed steps are identical to checked ones,
+    /// so results never depend on this setting.
+    pub ordered_cache: OrderedCacheSettings,
+    /// Per-call allowances of RustRed's scalar numerator lowering. They do
+    /// not change entry admission or the shipped lower-loop programs.
+    pub rustred_scalar_numerator_limits: RustRedScalarNumeratorLimits,
+    /// Whether a result may keep expected but not yet known master
+    /// coefficients `UNKNOWN(master, k)` (the orders a master catalogue of
+    /// schema version 2 declares between a master's last known order and its
+    /// `unknown_through`). Off (default): such a result is the typed error
+    /// [`UnknownMasterCoefficients`] naming every (master, order) pair that
+    /// entered it after the exact expansion. On: the symbols stay in the
+    /// result. Orders beyond `unknown_through` (ALARM) are always the error
+    /// [`MissingMasterOrders`]. Retain mode never substitutes master values.
+    /// Default: [`allow_unknown_master_coefficients_default`] (off unless the
+    /// environment variable [`ALLOW_UNKNOWN_MASTER_COEFFICIENTS_VARIABLE`] is
+    /// set), so callers that build their settings elsewhere (gammaloop's R*,
+    /// the beta-function driver) can allow them without a code change.
+    pub allow_unknown_master_coefficients: bool,
     /// Numerator tensor reduction: native FeynKit by default, or the FORM-based AlphaLoop projector.
     pub tensor_reduction_method: TensorReductionMethod,
     // This quantity is typically set equal to *one plus the maximum loop count* of the UV regularisation problem considered.
@@ -2144,8 +2967,84 @@ pub struct VakintSettings {
 }
 
 impl VakintSettings {
+    pub(crate) fn with_resource_budget<T>(
+        &self,
+        operation: impl FnOnce() -> Result<T, VakintError>,
+    ) -> Result<T, VakintError> {
+        ResourceBudget::new(self.rustred_resources).run(|| {
+            crate::execution::checkpoint()?;
+            let result = operation()?;
+            crate::execution::checkpoint()?;
+            Ok(result)
+        })
+    }
+
+    /// RustRed's Ordered weight arithmetic of a request: the selected
+    /// [`Self::ordered_weight_arithmetic`] on [`Self::n_cores`] workers unless
+    /// the selection fixes them.
+    pub fn rustred_ordered_weight_arithmetic(&self) -> RustRedOrderedWeightArithmetic {
+        self.ordered_weight_arithmetic.resolve(self.n_cores)
+    }
+
+    /// Check the worker count, the Ordered weight arithmetic and the native
+    /// options derived from them.
+    fn validate_execution(&self) -> Result<(), VakintError> {
+        execution::validate_n_cores(self.n_cores)?;
+        let arithmetic = self.rustred_ordered_weight_arithmetic();
+        arithmetic
+            .validate()
+            .map_err(VakintError::InvalidOrderedWeightArithmetic)?;
+        // A fixed modular worker count obeys the same core budget.
+        if let Some(threads) = self.ordered_weight_arithmetic.threads() {
+            rustred::campaign::ParallelExecution::preflight_requested_core_budget(threads)
+                .map_err(|error| {
+                    VakintError::InvalidOrderedWeightArithmetic(format!(
+                        "ordered weight arithmetic {}: {error}",
+                        self.ordered_weight_arithmetic
+                    ))
+                })?;
+        }
+        let defaults = rustred_app::SavedApplicationOptions::default();
+        if self.rustred_application_options.ordered_weight_arithmetic
+            != defaults.ordered_weight_arithmetic
+        {
+            return Err(VakintError::InvalidOrderedWeightArithmetic(
+                "select the arithmetic with VakintSettings::ordered_weight_arithmetic; \
+                 rustred_application_options.ordered_weight_arithmetic is derived from it"
+                    .into(),
+            ));
+        }
+        if self.rustred_application_options.preparation_workers != defaults.preparation_workers {
+            return Err(VakintError::InvalidNCores {
+                n_cores: self.n_cores,
+                reason: "set the workers with VakintSettings::n_cores; \
+                         rustred_application_options.preparation_workers is derived from it"
+                    .into(),
+            });
+        }
+        if self.rustred_application_options.ordered_scheduler != defaults.ordered_scheduler {
+            return Err(VakintError::InvalidNCores {
+                n_cores: self.n_cores,
+                reason: "set the scheduler threads with VakintSettings::n_cores; \
+                         rustred_application_options.ordered_scheduler is derived from it"
+                    .into(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn get_integral_normalization_factor_atom(&self) -> Result<Atom, VakintError> {
         self.integral_normalization_factor.to_atom(self)
+    }
+
+    /// Retain finite normalization inputs before backend algebra mixes orders.
+    fn get_staged_integral_normalization_factor_atom(&self) -> Result<Atom, VakintError> {
+        precision::legacy::stage_table(
+            Atom::var(vk_symbol!("normalization_input")).as_view(),
+            self.get_integral_normalization_factor_atom()?.as_view(),
+            vk_symbol!(&self.epsilon_symbol),
+            "Input",
+        )
     }
 
     pub fn get_binary_precision(&self) -> u32 {
@@ -2166,7 +3065,7 @@ impl VakintSettings {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum LoopNormalizationFactor {
     #[allow(non_camel_case_types)]
     pySecDec,
@@ -2275,6 +3174,109 @@ impl LoopNormalizationFactor {
     }
 }
 
+/// The settings fields that [`LoopNormalizationFactor::validate`] reads, as
+/// [`Vakint::validate_settings`] calls it: the factor; `epsilon_symbol`
+/// (`to_atom`, the series variable, the numerical evaluation's ε and the
+/// error's allowed symbols); `mu_r_sq_symbol` (`log_mu_sq` and the parameter
+/// μ_r² = 1); `number_of_terms_in_epsilon_expansion` capped at
+/// [`Self::MAX_TERMS`] (the series depth); `run_time_decimal_precision`
+/// (`real_to_prec` and the numerical evaluation: `evaluate_series` without a
+/// master catalogue, `evaluate_coefficient`). No other field of the settings
+/// is read on that path (and no field of the engine: the check is a method of
+/// the factor), so the check is a function of this key alone; the test
+/// `the_normalization_key_holds_every_field_the_check_reads` names every
+/// field of [`VakintSettings`] (a new field does not compile there until it
+/// is classified).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct NormalizationKey {
+    factor: LoopNormalizationFactor,
+    epsilon_symbol: String,
+    mu_r_sq_symbol: String,
+    number_of_terms_in_epsilon_expansion: i64,
+    run_time_decimal_precision: u32,
+}
+
+impl NormalizationKey {
+    /// The check needs no depth, while Symbolica's series of the G-scheme Γ
+    /// ratio grows about threefold per term (3.9 s at 11 terms, 83 s at 13,
+    /// unfinished after 13 min and 30 GB at 16), so it stops at 6 terms.
+    const MAX_TERMS: i64 = 6;
+
+    fn of(settings: &VakintSettings) -> Self {
+        Self {
+            factor: settings.integral_normalization_factor.clone(),
+            epsilon_symbol: settings.epsilon_symbol.clone(),
+            mu_r_sq_symbol: settings.mu_r_sq_symbol.clone(),
+            number_of_terms_in_epsilon_expansion: settings
+                .number_of_terms_in_epsilon_expansion
+                .min(Self::MAX_TERMS),
+            run_time_decimal_precision: settings.run_time_decimal_precision,
+        }
+    }
+
+    /// The settings the check evaluates: `settings` with the key's fields
+    /// (the depth capped).
+    fn checked_settings(&self, settings: &VakintSettings) -> VakintSettings {
+        VakintSettings {
+            integral_normalization_factor: self.factor.clone(),
+            epsilon_symbol: self.epsilon_symbol.clone(),
+            mu_r_sq_symbol: self.mu_r_sq_symbol.clone(),
+            number_of_terms_in_epsilon_expansion: self.number_of_terms_in_epsilon_expansion,
+            run_time_decimal_precision: self.run_time_decimal_precision,
+            ..settings.clone()
+        }
+    }
+}
+
+/// The loop-normalisation check of [`Vakint::validate_settings`]: the
+/// factor parsed, expanded in ε and evaluated numerically at μ_r² = 1
+/// ([`LoopNormalizationFactor::validate`]), kept as the two forms the debug
+/// line prints. A function of the [`NormalizationKey`] only, so it is
+/// evaluated once per process and key (`of`; the massive-closure lowering of
+/// an R* boundary validates the settings once per term it lowers, with the
+/// same settings); a refusal is not kept:
+/// each call with a refused key evaluates it again and returns its error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NormalizationCheck {
+    expanded: String,
+    evaluated: String,
+}
+
+impl NormalizationCheck {
+    fn of(settings: &VakintSettings) -> Result<Self, VakintError> {
+        static CHECKED: LazyLock<Mutex<HashMap<NormalizationKey, NormalizationCheck>>> =
+            LazyLock::new(Default::default);
+        let key = NormalizationKey::of(settings);
+        let known = CHECKED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        if let Some(check) = known {
+            return Ok(check);
+        }
+        // evaluated outside the lock: a concurrent first call of the same key
+        // evaluates it as well, to the same check
+        let check = Self::evaluate(&key, settings)?;
+        CHECKED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(key)
+            .or_insert_with(|| check.clone());
+        Ok(check)
+    }
+
+    /// The check, evaluated (no memo).
+    fn evaluate(key: &NormalizationKey, settings: &VakintSettings) -> Result<Self, VakintError> {
+        let (_full_atom, expanded, evaluated) =
+            key.factor.validate(&key.checked_settings(settings))?;
+        Ok(Self {
+            expanded: expanded.to_string(),
+            evaluated: evaluated.to_string(),
+        })
+    }
+}
+
 impl fmt::Display for LoopNormalizationFactor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -2339,17 +3341,29 @@ impl TryFrom<&LoopNormalizationFactor> for Atom {
 #[allow(clippy::derivable_impls)]
 impl Default for VakintSettings {
     fn default() -> Self {
+        let form_exe_path = default_form_exe_path();
+        let python_exe_path = default_python_exe_path();
         VakintSettings {
             epsilon_symbol: format!("{}::ε", NAMESPACE),
             mu_r_sq_symbol: format!("{}::mursq", NAMESPACE),
-            form_exe_path: env::var("FORM_PATH").unwrap_or("form".into()),
-            python_exe_path: env::var("PYTHON_BIN_PATH").unwrap_or("python3".into()),
+            evaluation_order: EvaluationOrder::available(&form_exe_path, &python_exe_path),
+            form_exe_path,
+            python_exe_path,
             verify_numerator_identification: false,
             run_time_decimal_precision: 32,
             integral_normalization_factor: LoopNormalizationFactor::pySecDec,
             allow_unknown_integrals: true,
             clean_tmp_dir: env::var("VAKINT_NO_CLEAN_TMP_DIR").is_err(),
-            evaluation_order: EvaluationOrder::default(),
+            rustred_resources: ResourceLimits::default(),
+            n_cores: default_n_cores(),
+            ordered_weight_arithmetic: OrderedWeightArithmetic::default(),
+            rustred_application_options: rustred_app::SavedApplicationOptions {
+                reduction_strategy: rustred::reduction::ReductionStrategy::Ordered,
+                ..Default::default()
+            },
+            ordered_cache: OrderedCacheSettings::default(),
+            rustred_scalar_numerator_limits: Default::default(),
+            allow_unknown_master_coefficients: allow_unknown_master_coefficients_default(),
             tensor_reduction_method: TensorReductionMethod::FeynKit,
             // Default to a three-loop UV subtraction problem, for which alphaLoop implementation can be used.
             number_of_terms_in_epsilon_expansion: 4,
@@ -2381,8 +3395,11 @@ impl From<Pattern> for FullPattern {
 
 #[derive(Debug, Clone)]
 pub struct Vakint {
-    /// Supported topology registry used for matching, canonicalization, and evaluation.
+    /// Base/custom matching registry.
     pub topologies: Topologies,
+    rustred_data: Option<Arc<rustred_evaluation::data::RustRedData>>,
+    /// Ordered step caches of the loaded programs, shared by clones.
+    ordered_cache: Arc<rustred_evaluation::cache::OrderedCacheRegistry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2409,198 +3426,307 @@ impl fmt::Display for VakintTerm {
     }
 }
 
+enum IntegralEvaluation {
+    Complete {
+        numerical: bool,
+        /// Spectator sums held opaque until a numerical result is resolved.
+        sums: projection::SpectatorSums,
+    },
+    RustRed {
+        loop_count: usize,
+        mode: RustRedMasterMode,
+    },
+}
+
+/// A term prepared for reduction: its matched integral and the method that
+/// selection chose for it.
+pub(crate) struct PreparedIntegral<'s> {
+    pub(crate) specs: ReplacementRules,
+    /// `None` when no method supports the term; [`Self::method`] reports it.
+    method: Option<&'s EvaluationMethod>,
+    /// The completed coefficient boundary of a selected analytic method.
+    kernel: Option<projection::AnalyticKernel>,
+    /// The deepest order requested, for the report of a missing method.
+    requested_order: i64,
+}
+
+impl<'s> PreparedIntegral<'s> {
+    pub(crate) fn method(&self, integral: AtomView) -> Result<&'s EvaluationMethod, VakintError> {
+        self.method.ok_or_else(|| {
+            VakintError::NoEvaluationMethodFound(integral.to_string(), self.requested_order)
+        })
+    }
+}
+
 impl VakintTerm {
+    /// Whether the input literals of this term are tracked before projection.
+    /// The Laurent depth of the numerator, which can exclude analytic methods,
+    /// is known only after projection: track only when every method that
+    /// selection can choose for the topology tracks. Otherwise the literals
+    /// are staged once the method is selected.
+    fn tracks_input_coefficients(
+        &self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+    ) -> Result<bool, VakintError> {
+        let Some(mut matched) =
+            vakint.match_topologies_for_settings(settings, self.integral.as_view())?
+        else {
+            return Ok(false);
+        };
+        // Admission checks inspect concrete powers and masses, just as they do
+        // at reduction. The unmatched template still contains pow(n) slots.
+        matched.apply_replacement_rules()?;
+        let selectable = vakint.selectable_methods(settings, &matched.canonical_topology);
+        Ok(!selectable.is_empty()
+            && selectable
+                .iter()
+                .all(|method| method.stages_input_coefficients()))
+    }
+
+    fn has_unstaged_float(numerator: AtomView) -> bool {
+        let mut has_float = false;
+        numerator.visitor(&mut |part| {
+            if precision::legacy::is_source(part) {
+                return false;
+            }
+            has_float |= matches!(part, AtomView::Num(number) if matches!(number.get_coeff_view(), CoefficientView::Float(_, _)));
+            !has_float
+        });
+        has_float
+    }
+
+    fn stage_numerical_inputs(
+        &mut self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+    ) -> Result<(), VakintError> {
+        let mut has_float = false;
+        self.numerator.visitor(&mut |part| {
+            if matches!(part, AtomView::Num(number) if matches!(number.get_coeff_view(), CoefficientView::Float(_, _))) {
+                has_float = true;
+            }
+            !has_float
+        });
+        if !has_float
+            || !settings
+                .evaluation_order
+                .0
+                .iter()
+                .any(EvaluationMethod::stages_input_coefficients)
+        {
+            return Ok(());
+        }
+        if self.tracks_input_coefficients(vakint, settings)? {
+            self.numerator = Vakint::stage_input_coefficients(settings, self.numerator.as_view())?;
+        }
+        Ok(())
+    }
+
     pub fn evaluate_integral(
         &mut self,
         vakint: &Vakint,
         settings: &VakintSettings,
     ) -> Result<(), VakintError> {
+        let _timing = crate::timing::lower();
+        // Unknown master coefficients: strict refusal once, on this public call's result.
+        if let Some(_boundary) = crate::public_result_boundary() {
+            // On any error the receiver is restored to its input.
+            let saved = self.clone();
+            let inner = unknown_master_coefficients_carried(settings);
+            let result = self.evaluate_integral(vakint, &inner).and_then(|()| {
+                let value: Atom = self.clone().into();
+                vakint.refuse_unknown_master_coefficients(settings, &value)
+            });
+            if result.is_err() {
+                *self = saved;
+            }
+            return result;
+        }
+        settings.with_resource_budget(|| {
+            let (numerical, sums) = match self.reduce_integral(vakint, settings, 0, None)? {
+                IntegralEvaluation::RustRed { loop_count, mode } => {
+                    self.numerator = vakint.finalize_rustred(
+                        self.numerator.clone(),
+                        settings,
+                        loop_count,
+                        mode,
+                        None,
+                    )?;
+                    (mode == RustRedMasterMode::Numerical, None)
+                }
+                IntegralEvaluation::Complete { numerical, sums } => (numerical, Some(sums)),
+            };
+            if numerical {
+                let resolved =
+                    vakint.resolve_rustred_numerical(self.numerator.clone(), settings)?;
+                self.numerator = match sums {
+                    Some(sums) => sums.restore(resolved),
+                    None => resolved,
+                };
+            }
+            Ok(())
+        })
+    }
+
+    /// Match the integral, select its method and apply the numerator
+    /// replacement of that method. An analytic method's coefficient boundary
+    /// is completed once, on the replaced numerator, and reused at reduction.
+    pub(crate) fn prepare_integral_specs<'s>(
+        &mut self,
+        vakint: &Vakint,
+        settings: &'s VakintSettings,
+        _observation: Option<&mut CandidateRoutedApplicationObserver<'_>>,
+    ) -> Result<PreparedIntegral<'s>, VakintError> {
+        self.stage_numerical_inputs(vakint, settings)?;
+        // A four-loop scalar integral equal to a shipped four-loop master is
+        // written in that master's own program form before matching.
+        vakint.transport_four_loop_master(
+            settings,
+            &mut self.integral,
+            self.numerator.as_view(),
+        )?;
         let mut integral_specs = if let Some(replacement_rules) =
-            vakint.topologies.match_topologies_to_user_input(
-                self.integral.as_view(),
-                settings.allow_unknown_integrals,
-            )? {
+            vakint.match_topologies_for_settings(settings, self.integral.as_view())?
+        {
             replacement_rules
         } else {
             return Err(VakintError::UnreckognizedIntegral(
                 self.integral.to_string(),
             ));
         };
-
+        // Every backend shifts the requested epsilon order by the loop count;
+        // refuse requests whose shifted order leaves i64.
+        let loop_shift = integral_specs.canonical_topology.get_integral().n_loops as i64 + 1;
+        let requested = settings.number_of_terms_in_epsilon_expansion;
+        requested
+            .checked_sub(loop_shift)
+            .and(requested.checked_add(loop_shift))
+            .ok_or_else(|| VakintError::InvalidNumerator("epsilon order overflow".into()))?;
         integral_specs.apply_replacement_rules()?;
-        self.apply_numerator_replacement_rules(&integral_specs, settings)?;
-
-        let numerator = Vakint::convert_to_dot_notation(settings, self.numerator.as_view())?;
-        let terms = projection::ScalarTerms::parse(numerator.as_view())?;
-        if terms.0.is_empty() {
-            self.numerator = Atom::zero();
-            self.integral = Atom::one();
-            return Ok(());
-        }
-        // Tensor projection has already completed. Both tensor-reduction
-        // modes now share the scalar coefficient boundary: the analytic
-        // backend sees one kernel, while complete graph coefficients retain
-        // their factorization and epsilon dependence for restoration below.
-        let (kernel, aliases, numerator_orders) =
-            terms.backend_kernel(settings, slice::from_ref(&self.integral))?;
-        let epsilon_overflow = || VakintError::InvalidNumerator("epsilon order overflow".into());
-        let n_loops = i64::try_from(integral_specs.canonical_topology.get_integral().n_loops)
-            .map_err(|_| epsilon_overflow())?;
-        // Normalization is multiplied into the backend result after its raw
-        // integral expansion. Its poles require further raw integral orders,
-        // just like poles in the numerator coefficients. Inspect the actual
-        // loop count: a custom normalization need not scale per loop.
-        let normalization = settings
-            .get_integral_normalization_factor_atom()?
-            .replace(S.n_loops.to_pattern())
-            .with(Atom::num(n_loops).to_pattern());
-        let normalization_order = normalization
-            .series(
-                vk_symbol!(&settings.epsilon_symbol),
-                0,
-                symbolica::poly::series::SeriesDepth::relative(1),
-            )
-            .map_err(|error| {
-                VakintError::InvalidLoopNormalization(
-                    normalization.to_canonical_string(),
-                    error.to_string(),
-                    LoopNormalizationFactor::allowed_symbols(settings).join(","),
-                )
-            })?
-            .get_trailing_exponent();
-        let normalization_orders = if normalization_order.is_integer() {
-            normalization_order
-                .numerator()
-                .to_i64()
-                .and_then(i64::checked_neg)
-                .map(|order| order.max(0))
-        } else {
-            None
-        }
-        .ok_or_else(|| {
-            VakintError::InvalidLoopNormalization(
-                normalization.to_canonical_string(),
-                "normalization requires integer Laurent powers within the supported range".into(),
-                LoopNormalizationFactor::allowed_symbols(settings).join(","),
-            )
-        })?;
-        let extra_orders = numerator_orders
-            .checked_add(normalization_orders)
-            .ok_or_else(epsilon_overflow)?;
-        let target_order = settings
-            .number_of_terms_in_epsilon_expansion
-            .checked_sub(n_loops)
-            .and_then(|order| order.checked_sub(1))
-            .ok_or_else(epsilon_overflow)?;
-        let mut kernel_settings = settings.clone();
-        let normalization_power =
-            Atom::var(vk_symbol!(&settings.epsilon_symbol)).pow(Atom::num(normalization_orders));
-        if normalization_orders != 0 {
-            // Restore the extracted pole only after backend evaluation. The
-            // backend must truncate the regularized result at the extra raw
-            // order, not request unavailable terms of the normalized series.
-            kernel_settings.integral_normalization_factor = LoopNormalizationFactor::Custom(
-                Vakint::serialize_expression((normalization * &normalization_power).as_view()),
-            );
-        }
-        kernel_settings.number_of_terms_in_epsilon_expansion = kernel_settings
-            .number_of_terms_in_epsilon_expansion
-            .checked_add(extra_orders)
-            .ok_or_else(epsilon_overflow)?;
-        let kernel_order = target_order
-            .checked_add(extra_orders)
-            .ok_or_else(epsilon_overflow)?;
-        let evaluation_approach = settings
-            .evaluation_order
-            .0
-            .iter()
-            .find(|approach| {
-                approach.supports(&kernel_settings, &integral_specs.canonical_topology)
-            })
-            .ok_or_else(|| {
-                VakintError::NoEvaluationMethodFound(self.integral.to_string(), kernel_order)
-            })?;
-        if let EvaluationMethod::PySecDec(options) = evaluation_approach {
-            let nonvacuum = integral_specs
-                .canonical_topology
-                .get_integral()
-                .graph
-                .edges
-                .values()
-                .any(|edge| edge.momentum.get_all_symbols(true).contains(&S.p));
-            // Massive vacuum integrals have at most one pole per loop. A
-            // general nonvacuum massless integral can have two per loop.
-            let pole_bound = n_loops
-                .checked_mul(if nonvacuum { 2 } else { 1 })
-                .ok_or_else(epsilon_overflow)?;
-            let coefficient_order = target_order
-                .checked_add(pole_bound)
-                .and_then(|order| order.checked_add(normalization_orders))
-                .ok_or_else(epsilon_overflow)?;
-            let (numerical_kernel, numerical_options, common_power) = terms.numerical_kernel(
-                vakint,
-                settings,
-                options,
-                coefficient_order,
-                slice::from_ref(&self.integral),
-            )?;
-            if numerical_kernel.is_zero() {
-                self.numerator = Atom::zero();
-                self.integral = Atom::one();
-                return Ok(());
-            }
-            let mut numerical_settings = settings.clone();
-            numerical_settings.integral_normalization_factor =
-                kernel_settings.integral_normalization_factor.clone();
-            numerical_settings.number_of_terms_in_epsilon_expansion = numerical_settings
-                .number_of_terms_in_epsilon_expansion
-                .checked_sub(common_power)
-                .and_then(|order| order.checked_add(normalization_orders))
-                .ok_or_else(epsilon_overflow)?;
-            let evaluated = vakint.pysecdec_evaluate(
-                &numerical_settings,
-                numerical_kernel.as_view(),
-                &integral_specs,
-                &numerical_options,
-            )? * Atom::var(vk_symbol!(&settings.epsilon_symbol))
-                .pow(Atom::num(common_power))
-                / normalization_power;
-            self.numerator = projection::ScalarTerms::epsilon_series(
-                evaluated.as_view(),
-                settings,
-                symbolica::poly::series::SeriesDepth::absolute(target_order),
-            )?
-            .to_atom();
-            self.integral = Atom::one();
-            return Ok(());
-        }
-        let evaluated = evaluation_approach.evaluate_kernel(
-            vakint,
-            &kernel_settings,
-            kernel.as_view(),
-            &integral_specs,
-        )?;
-        let restored = evaluated.replace_multiple(
-            aliases
-                .iter()
-                .map(|(alias, coefficient)| {
-                    Replacement::new(alias.to_pattern(), coefficient.to_pattern())
-                })
-                .collect::<Vec<_>>(),
-        ) / normalization_power;
-        self.numerator = projection::ScalarTerms::epsilon_series(
-            restored.as_view(),
+        let n_loops = integral_specs.canonical_topology.get_integral().n_loops;
+        let reserved = Vakint::integral_symbols(&integral_specs);
+        // The analytic methods see the numerator after its general replacement.
+        let mut replaced: Option<VakintTerm> = None;
+        let mut kernel = None;
+        let method = vakint.select_method(
             settings,
-            symbolica::poly::series::SeriesDepth::absolute(target_order),
-        )?
-        .to_atom();
-        // Coefficients are restored after the backend's notation conversion,
-        // so apply the requested output notation to those coefficients too.
-        if !settings.use_dot_product_notation {
-            self.numerator = Vakint::convert_from_dot_notation(self.numerator.as_view());
+            &integral_specs.canonical_topology,
+            &mut kernel,
+            || {
+                let mut term = self.clone();
+                term.apply_numerator_replacement_rules(&integral_specs, settings)?;
+                let kernel = projection::AnalyticKernel::new(
+                    settings,
+                    term.numerator.as_view(),
+                    n_loops,
+                    &reserved,
+                )?;
+                replaced = Some(term);
+                Ok(kernel)
+            },
+        )?;
+        let requested_order = kernel.as_ref().map_or(
+            settings.number_of_terms_in_epsilon_expansion - n_loops as i64 - 1,
+            |kernel| kernel.depth.kernel_order,
+        );
+        let analytic = method.is_some_and(EvaluationMethod::uses_coefficient_boundary);
+        if matches!(method, Some(EvaluationMethod::RustRed(_))) {
+            self.apply_scalar_numerator_replacement_rules(&integral_specs, settings)?;
+        } else if let (true, Some(term)) = (analytic, replaced) {
+            *self = term;
+        } else {
+            self.apply_numerator_replacement_rules(&integral_specs, settings)?;
         }
-        self.integral = Atom::one();
-        Ok(())
+        let mut kernel = kernel.filter(|_| analytic);
+        // Literals left untracked before projection are staged for the
+        // selected method; the boundary is then completed again.
+        if method.is_some_and(EvaluationMethod::stages_input_coefficients)
+            && Self::has_unstaged_float(self.numerator.as_view())
+        {
+            self.numerator = Vakint::stage_input_coefficients(settings, self.numerator.as_view())?;
+            if kernel.is_some() {
+                kernel = Some(projection::AnalyticKernel::new(
+                    settings,
+                    self.numerator.as_view(),
+                    n_loops,
+                    &reserved,
+                )?);
+            }
+        }
+
+        Ok(PreparedIntegral {
+            specs: integral_specs,
+            method,
+            kernel,
+            requested_order,
+        })
+    }
+
+    fn reduce_integral(
+        &mut self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+        source_id: usize,
+        mut observation: Option<&mut CandidateRoutedApplicationObserver<'_>>,
+    ) -> Result<IntegralEvaluation, VakintError> {
+        let PreparedIntegral {
+            specs: integral_specs,
+            method,
+            kernel,
+            requested_order,
+        } = self.prepare_integral_specs(vakint, settings, observation.as_deref_mut())?;
+        let evaluation_approach = method.ok_or_else(|| {
+            VakintError::NoEvaluationMethodFound(self.integral.to_string(), requested_order)
+        })?;
+        // RustRed contributions share one normalization boundary after
+        // batching and before master substitution in finalize_rustred; the
+        // other backends return their result in its final convention.
+        let (evaluated_integral, stage) = match evaluation_approach {
+            EvaluationMethod::RustRed(options) => (
+                vakint.rustred_reduce_observed(
+                    settings,
+                    self.numerator.as_view(),
+                    &integral_specs,
+                    observation,
+                )?,
+                IntegralEvaluation::RustRed {
+                    loop_count: integral_specs.canonical_topology.get_integral().n_loops,
+                    mode: options.master_mode,
+                },
+            ),
+            _ => {
+                let canonical = &integral_specs
+                    .canonical_topology
+                    .get_integral()
+                    .canonical_expression;
+                let mut sums = projection::SpectatorSums::new(
+                    settings,
+                    [self.numerator.as_view(), self.integral.as_view()]
+                        .into_iter()
+                        .chain(canonical.iter().map(Atom::as_view)),
+                );
+                let evaluated = evaluation_approach.reduce_integral(
+                    vakint,
+                    settings,
+                    self.numerator.as_view(),
+                    &integral_specs,
+                    source_id,
+                    &mut sums,
+                    kernel,
+                )?;
+                (
+                    evaluated,
+                    IntegralEvaluation::Complete {
+                        numerical: evaluation_approach.numerical_output(),
+                        sums,
+                    },
+                )
+            }
+        };
+        self.numerator = evaluated_integral;
+        self.integral = Atom::num(1);
+        Ok(stage)
     }
 
     pub fn apply_numerator_replacement_rules(
@@ -2623,13 +3749,23 @@ impl VakintTerm {
                 )
             })
             .collect::<Vec<_>>();
-        new_numerator = new_numerator.replace_multiple(
-            casted_replacement_rules
-                .iter()
-                .map(|(source, target)| Replacement::new(source.to_owned(), target.to_owned()))
-                .collect::<Vec<_>>()
-                .as_slice(),
-        );
+        let one_substitution_pattern = vk_parse!("1").unwrap().to_pattern();
+        let rules = replacement_rules
+            .numerator_substitutions
+            .iter()
+            .map(|(source, target)| (source.clone(), target.clone()))
+            .collect::<Vec<_>>();
+        let direct = replace_index_tail_heads(new_numerator.as_view(), &rules);
+        new_numerator = match direct {
+            Some(replaced) => replaced,
+            None => new_numerator.replace_multiple(
+                casted_replacement_rules
+                    .iter()
+                    .map(|(source, target)| Replacement::new(source.to_owned(), target.to_owned()))
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+            ),
+        };
 
         // If there is no casted_replacement_rules, this means that there was no canonization rule for the numerator, so we must manually set loop momenta to 1.
         // if casted_replacement_rules.len() == 0 {
@@ -2652,11 +3788,112 @@ impl VakintTerm {
         //     );
         // }
         if vakint_settings.verify_numerator_identification {
-            Self::verify_numerator_identification(
-                self.numerator.as_view(),
-                &casted_replacement_rules,
-                vakint_settings,
-            )?;
+            // The identification test copy is only needed for verification.
+            let mut test = self.numerator.clone();
+            test = test.replace_multiple(
+                casted_replacement_rules
+                    .iter()
+                    .map(|(source, _target)| {
+                        Replacement::new(source.to_owned(), one_substitution_pattern.clone())
+                    })
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+            );
+
+            // Make sure to also set all externals to zero for the test
+            test = test
+                .replace(
+                    vk_parse!(format!("{}(momID_,idx___)", EXTERNAL_MOMENTUM_SYMBOL).as_str())
+                        .unwrap()
+                        .to_pattern(),
+                )
+                .with(vk_parse!("1").unwrap().to_pattern());
+
+            // Substitute metric as well
+            test = test
+                .replace(
+                    vk_parse!(format!("{}(idx1_,idx2_)", METRIC_SYMBOL))
+                        .unwrap()
+                        .to_pattern(),
+                )
+                .with(vk_parse!("1").unwrap().to_pattern());
+
+            // Substitute dot product wrappers as well, with the understanding that all momenta in arguments should now have been mapped to 1 at this point.
+            test = test
+                .replace(
+                    vk_parse!(format!("{}(1,1)", DOT_SYMBOL))
+                        .unwrap()
+                        .to_pattern(),
+                )
+                .with(vk_parse!("1").unwrap().to_pattern());
+
+            // Matched propagators authenticate scalar mass parameters; retain
+            // their arithmetic symbolically in this verification copy.
+            // Keep the regulator symbolic: any numerical sample of it can hit a
+            // removable pole or erase an unidentified factor vanishing there.
+            let mut mass_parameters = HashSet::from([vk_symbol!(&vakint_settings.epsilon_symbol)]);
+            let masses = replacement_rules
+                .canonical_topology
+                .get_integral()
+                .canonical_expression
+                .as_ref()
+                .map(|_| replacement_rules.get_propagator_property_list("mUVsq_"))
+                .unwrap_or_default();
+            let mass_substitutions = replacement_rules
+                .canonical_expression_substitutions
+                .iter()
+                .map(|(source, target)| Replacement::new(source.clone(), target.clone()))
+                .collect::<Vec<_>>();
+            for mass in masses.values() {
+                // Canonicalization can verify against an uninstantiated
+                // topology template; evaluation already applied these rules.
+                let mass = mass.replace_multiple(mass_substitutions.as_slice());
+                if mass.get_all_symbols(true).iter().any(|symbol| {
+                    [S.k, S.p, S.dot, S.g].contains(symbol)
+                        || symbol.get_name().starts_with("spenso::")
+                }) {
+                    return Err(VakintError::InvalidIntegralFormat(format!(
+                        "matched propagator mass contains momentum or tensor notation: {mass}"
+                    )));
+                }
+                let mut algebraic = true;
+                mass.visitor(&mut |part| {
+                    algebraic &= !matches!(part, AtomView::Fun(_));
+                    algebraic
+                });
+                let parameters = mass.get_all_symbols(false);
+                if algebraic {
+                    mass_parameters.extend(parameters);
+                }
+            }
+            // A vanishing mass prefactor must not hide an unmatched momentum
+            // or scalar coefficient. Check structure without assigning masses
+            // arbitrary values, which could also introduce spurious poles.
+            // A finite literal that Vakint staged as a validated
+            // `NumericalSource(...)` leaf is an opaque scalar of this copy
+            // only; any other function, a forged source included, and any
+            // undeclared symbol are refused.
+            let mut has_function = false;
+            let mut has_foreign_symbol = false;
+            test.visitor(&mut |part| {
+                if precision::legacy::is_validated_source(part) {
+                    return false;
+                }
+                match part {
+                    AtomView::Fun(_) => has_function = true,
+                    AtomView::Var(variable) => {
+                        has_foreign_symbol |= !mass_parameters.contains(&variable.get_symbol())
+                    }
+                    _ => {}
+                }
+                !(has_function || has_foreign_symbol)
+            });
+            if has_function || has_foreign_symbol {
+                return Err(VakintError::NumeratorNotReplaced(
+                    EXTERNAL_MOMENTUM_SYMBOL.into(),
+                    test.to_string(),
+                ));
+            }
         }
 
         self.numerator = new_numerator;
@@ -2664,78 +3901,16 @@ impl VakintTerm {
         Ok(())
     }
 
-    /// Check that the canonicalization rules account for every momentum.
-    ///
-    /// Map recognized momenta, metrics and dots to one, then check that the
-    /// resulting arithmetic depends only on the symbolic regulator. This is
-    /// only a diagnostic: the identified numerator is not built from it.
-    fn verify_numerator_identification(
-        numerator: AtomView,
-        casted_replacement_rules: &[(Pattern, Pattern)],
-        vakint_settings: &VakintSettings,
+    /// The scalar tail must restore closed contraction scopes before a linear
+    /// matcher substitution can distribute indexed powers. Open tensor inputs
+    /// still require the existing tensor prepass; no projection occurs here.
+    pub(crate) fn apply_scalar_numerator_replacement_rules(
+        &mut self,
+        replacement_rules: &ReplacementRules,
+        settings: &VakintSettings,
     ) -> Result<(), VakintError> {
-        let one_substitution_pattern = vk_parse!("1").unwrap().to_pattern();
-        let mut test = numerator.replace_multiple(
-            casted_replacement_rules
-                .iter()
-                .map(|(source, _target)| {
-                    Replacement::new(source.to_owned(), one_substitution_pattern.clone())
-                })
-                .collect::<Vec<_>>()
-                .as_slice(),
-        );
-
-        // Map external momenta to one in the probe.
-        test = test
-            .replace(
-                vk_parse!(format!("{}(momID_,idx___)", EXTERNAL_MOMENTUM_SYMBOL).as_str())
-                    .unwrap()
-                    .to_pattern(),
-            )
-            .with(vk_parse!("1").unwrap().to_pattern());
-
-        // Substitute metric as well
-        test = test
-            .replace(
-                vk_parse!(format!("{}(idx1_,idx2_)", METRIC_SYMBOL))
-                    .unwrap()
-                    .to_pattern(),
-            )
-            .with(vk_parse!("1").unwrap().to_pattern());
-
-        // Substitute dot product wrappers as well, with the understanding that all momenta in arguments should now have been mapped to 1 at this point.
-        test = test
-            .replace(
-                vk_parse!(format!("{}(1,1)", DOT_SYMBOL))
-                    .unwrap()
-                    .to_pattern(),
-            )
-            .with(vk_parse!("1").unwrap().to_pattern());
-
-        // Keep the regulator symbolic: any numerical sample of it can hit a
-        // removable pole or erase an unidentified factor vanishing there.
-        // Accept finite numbers and the regulator combined by arithmetic.
-        let epsilon = vk_symbol!(&vakint_settings.epsilon_symbol);
-        let mut valid = true;
-        test.visitor(&mut |view| {
-            valid &= match view {
-                AtomView::Num(number) => !matches!(
-                    number.get_coeff_view(),
-                    CoefficientView::Infinity(_) | CoefficientView::Indeterminate
-                ),
-                AtomView::Var(variable) => variable.get_symbol() == epsilon,
-                AtomView::Fun(_) => false,
-                AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_) => true,
-            };
-            valid
-        });
-        if !valid {
-            return Err(VakintError::NumeratorNotReplaced(
-                EXTERNAL_MOMENTUM_SYMBOL.into(),
-                test.to_string(),
-            ));
-        }
-        Ok(())
+        self.numerator = Self::scalar_product_form(settings, self.numerator.as_view())?;
+        self.apply_numerator_replacement_rules(replacement_rules, settings)
     }
 
     pub fn canonicalize(
@@ -2744,6 +3919,7 @@ impl VakintTerm {
         replacement_rules: &ReplacementRules,
         short_form: bool,
     ) -> Result<(), VakintError> {
+        let _timing = crate::timing::lower();
         self.integral = replacement_rules.canonical_topology.to_canonical(
             self.integral.as_view(),
             replacement_rules,
@@ -2752,13 +3928,42 @@ impl VakintTerm {
         if matches!(replacement_rules.canonical_topology, Topology::Unknown(_),) {
             return Ok(()); // No further canonicalization possible
         }
-
         self.apply_numerator_replacement_rules(replacement_rules, settings)?;
 
         Ok(())
     }
 
+    /// The vectors `k(i, ..)` and `p(i, ..)` of `numerator` that carry one
+    /// index: every subexpression that the pattern `vec_(id_, idx_)` (a
+    /// function of two arguments, the first a number) matches with `vec_`
+    /// vakint's `k` or `p`, as `(name, i)`. One walk of the expression
+    /// instead of a pattern match at every subexpression (the numerator of a
+    /// high-loop gluon row holds GBs), returning the same set as the pattern
+    /// reference used in tests.
     pub fn identify_vectors_in_numerator(
+        numerator: AtomView,
+    ) -> Result<Vec<(String, i64)>, VakintError> {
+        let mut vectors = HashSet::new();
+        numerator.visitor(&mut |part| {
+            if let AtomView::Fun(function) = part
+                && function.get_nargs() == 2
+                && (function.get_symbol() == S.k || function.get_symbol() == S.p)
+                && let Some(id @ AtomView::Num(_)) = function.iter().next()
+            {
+                vectors.insert((
+                    function.get_symbol().get_stripped_name().into(),
+                    get_integer_from_atom(id).unwrap(),
+                ));
+            }
+            true
+        });
+        Ok(vectors.into_iter().collect::<Vec<_>>())
+    }
+
+    /// [`Self::identify_vectors_in_numerator`] by the pattern match (the
+    /// former implementation; the reference of the tests).
+    #[cfg(test)]
+    pub(crate) fn identify_vectors_in_numerator_by_pattern(
         numerator: AtomView,
     ) -> Result<Vec<(String, i64)>, VakintError> {
         let mut vectors = HashSet::new();
@@ -2776,9 +3981,7 @@ impl VakintTerm {
         while let Some(m) = vector_matcher.next_detailed() {
             if let Match::FunctionName(vec_symbol) = m.match_stack.get(vk_symbol!("vec_")).unwrap()
             {
-                if *vec_symbol == vk_symbol!(LOOP_MOMENTUM_SYMBOL)
-                    || *vec_symbol == vk_symbol!(EXTERNAL_MOMENTUM_SYMBOL)
-                {
+                if *vec_symbol == S.k || *vec_symbol == S.p {
                     vectors.insert((
                         vec_symbol.get_stripped_name().into(),
                         get_integer_from_atom(
@@ -2803,9 +4006,10 @@ impl VakintTerm {
         vakint: &Vakint,
         settings: &VakintSettings,
     ) -> Result<(), VakintError> {
+        let _timing = crate::timing::lower();
         let mut projection =
             projection::VacuumProjection::new(settings, slice::from_ref(&self.numerator));
-        self.project_numerator(vakint, settings, &mut projection)
+        settings.with_resource_budget(|| self.project_numerator(vakint, settings, &mut projection))
     }
 
     fn project_numerator(
@@ -2835,7 +4039,7 @@ impl VakintTerm {
         if nonvacuum {
             self.numerator = Vakint::convert_to_dot_notation(settings, self.numerator.as_view())?;
         } else if settings.tensor_reduction_method == TensorReductionMethod::FeynKit {
-            self.tensor_reduce_feynkit(settings)?;
+            self.tensor_reduce_feynkit(settings, false)?;
         } else if !settings.project_onto_tensor_integrals {
             // Validate and contract existing Lorentz factors before FORM can
             // cancel an odd sector; malformed dummy indices must still error.
@@ -2937,8 +4141,8 @@ impl VakintTerm {
         vars.insert("numerator".into(), form_expression);
         vars.insert("additional_symbols".into(), form_header_additions);
 
-        let rendered =
-            Vakint::render_template(include_str!("../templates/run_tensor_reduction.txt"), &vars);
+        let template = data_assets::TEMPLATES_RUN_TENSOR_REDUCTION_TXT.text()?;
+        let rendered = Vakint::render_template(&template, &vars);
 
         // println!("Rendered: {}", rendered);
         let form_result = vakint.run_form(
@@ -3003,7 +4207,109 @@ impl VakintTerm {
         )
     }
 
-    fn tensor_reduce_feynkit(&mut self, settings: &VakintSettings) -> Result<(), VakintError> {
+    /// Keep already reduced scalar contractions compact on their way to the
+    /// RustRed scalar reduction. The standalone tensor-reduction API continues
+    /// to honor the requested indexed/dot presentation exactly as before.
+    fn tensor_reduce_for_evaluation(
+        &mut self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+    ) -> Result<(), VakintError> {
+        self.stage_numerical_inputs(vakint, settings)?;
+        self.tensor_reduce(vakint, settings)
+    }
+
+    /// Restore closed scalar products through the native index-scope boundary.
+    /// This does not authorize projection of an unprocessed loop tensor.
+    pub(crate) fn scalar_product_form(
+        settings: &VakintSettings,
+        numerator: AtomView,
+    ) -> Result<Atom, VakintError> {
+        // Scalar coefficients and explicit products do not require the tensor
+        // registry. Only known Lorentz heads enter the checked tensor boundary.
+        fn has_indexed_loop(value: AtomView<'_>) -> bool {
+            if matches!(value, AtomView::Fun(function)
+                if function.get_symbol() == S.k && function.get_nargs() != 1)
+            {
+                return true;
+            }
+            value.children().any(has_indexed_loop)
+        }
+        fn has_native_lorentz(value: AtomView<'_>) -> bool {
+            if let AtomView::Fun(function) = value {
+                if function.get_symbol() == SPENSO_TAG.pure_scalar {
+                    return false;
+                }
+                if [S.k, S.p, S.g, ETS.metric].contains(&function.get_symbol()) {
+                    let arguments = function.iter().collect::<Vec<_>>();
+                    if arguments.iter().any(|argument| {
+                        VakintTerm::spenso_minkowski_slot_parts(*argument).is_some()
+                    }) || (arguments.len() >= 2
+                        && VakintTerm::is_compact_spenso_minkowski_representation(
+                            arguments[arguments.len() - 2],
+                        )
+                        && VakintTerm::is_dot_dummy_index(arguments[arguments.len() - 1]))
+                    {
+                        return true;
+                    }
+                }
+            }
+            value.children().any(has_native_lorentz)
+        }
+        let epsilon = vk_parse!(&settings.epsilon_symbol).map_err(VakintError::SymbolicaError)?;
+        let dimension = Atom::num(4) - Atom::num(2) * epsilon;
+        let mut incompatible_metric = None;
+        numerator.visitor(&mut |value| {
+            if let AtomView::Fun(function) = value {
+                if function.get_symbol() == SPENSO_TAG.pure_scalar {
+                    return false;
+                }
+                if [S.g, ETS.metric].contains(&function.get_symbol()) {
+                    for argument in function.iter() {
+                        if let Some((source_dimension, _)) =
+                            Self::spenso_minkowski_slot_parts(argument)
+                            && !(source_dimension.to_owned() - &dimension)
+                                .expand()
+                                .is_zero()
+                        {
+                            incompatible_metric = Some(source_dimension.to_owned());
+                        }
+                    }
+                }
+            }
+            true
+        });
+        if let Some(source_dimension) = incompatible_metric {
+            return Err(VakintError::InvalidNumerator(format!(
+                "strict RustRed scalar admission cannot retarget native metric dimension {source_dimension} to {dimension}; run the tensor prepass explicitly"
+            )));
+        }
+        // Close known Lorentz components before expansion; free interfaces and
+        // powered dummy scopes retain the existing LorentzTensor semantics.
+        let numerator =
+            lorentz_scope::ScopedLorentzTensor::parse(numerator, &dimension)?.expression;
+        let indexed_loop = has_indexed_loop(numerator.as_view());
+        if !indexed_loop && !has_native_lorentz(numerator.as_view()) {
+            return Ok(numerator);
+        }
+        let mut scalar_settings = settings.clone();
+        scalar_settings.use_dot_product_notation = true;
+        let mut term = Self {
+            numerator: numerator.to_owned(),
+            integral: Atom::one(),
+            vectors: Vec::new(),
+        };
+        // Native external slots belong to the existing tensor owner, including
+        // their free interfaces. Integrated tensors still require the prepass.
+        term.tensor_reduce_feynkit(&scalar_settings, true)?;
+        Ok(term.numerator)
+    }
+
+    fn tensor_reduce_feynkit(
+        &mut self,
+        settings: &VakintSettings,
+        scalar_only: bool,
+    ) -> Result<(), VakintError> {
         initialize_spenso_reps();
         let epsilon = vk_parse!(&settings.epsilon_symbol).map_err(VakintError::SymbolicaError)?;
         let dimension = Atom::num(4) - Atom::num(2) * epsilon;
@@ -3012,9 +4318,17 @@ impl VakintTerm {
         // one power of the integrated momentum and must not be treated as an
         // opaque scalar factor.  Expand Vakint's dot shorthand before adding
         // Spenso slots, just as the AlphaLoop backend does before invoking
-        // FORM.
+        // FORM. Closed loop-loop products and pure external invariants, in
+        // contrast, are scalar coefficients and must not be reopened into
+        // spurious tensor ranks or negative powers of indexed vectors.
         Self::validate_spenso_loop_dots(self.numerator.as_view())?;
-        let vakint_dots = self.numerator.replace_map(|term, _context, out| {
+        // Close independent scalar contractions before the collector distributes
+        // products of tensor sums. The checked reducer below still owns loop
+        // projection, scalar-only admission, and the tensor rank limits.
+        let numerator =
+            lorentz_scope::ScopedLorentzTensor::parse(self.numerator.as_view(), &dimension)?
+                .expression;
+        let vakint_dots = numerator.replace_map(|term, _context, out| {
             let AtomView::Fun(function) = term else {
                 return;
             };
@@ -3026,8 +4340,76 @@ impl VakintTerm {
                 **out = FunctionBuilder::new(S.dot).add_args(arguments).finish();
             }
         });
-        let indexed_numerator = Vakint::convert_from_dot_notation(vakint_dots.as_view());
-        let reducer = TensorReducer::new(dimension).with_integrated_head(S.k);
+        // Closed scalar invariants are coefficients of the remaining tensor.
+        // Keep them opaque through collection: distributing their scalar powers
+        // would introduce a projector expansion where no tensor rank remains.
+        let mut coefficient_aliases = BTreeMap::<Atom, Atom>::new();
+        let coefficient_head = vk_symbol!("tensor_scalar_coefficient");
+        let mut occupied_aliases = HashSet::new();
+        let _ = vakint_dots.replace_map(|term, _, _| {
+            if matches!(term, AtomView::Fun(function) if function.get_symbol() == coefficient_head)
+            {
+                occupied_aliases.insert(term.to_owned());
+            }
+        });
+        let mut coefficient_index = 0;
+        let tensor_numerator = vakint_dots.replace_map(|term, _context, out| {
+            let AtomView::Fun(function) = term else {
+                return;
+            };
+            if ![S.dot, SPENSO_TAG.dot].contains(&function.get_symbol())
+                || function.get_nargs() != 2
+            {
+                return;
+            }
+            let arguments = function.iter().collect::<Vec<_>>();
+            let bare_vector = |argument: AtomView<'_>, head| {
+                matches!(argument, AtomView::Fun(vector)
+                    if vector.get_symbol() == head && vector.get_nargs() == 1
+                        && get_integer_from_atom(vector.get(0)).is_some())
+            };
+            let loop_invariant = function.get_symbol() == S.dot
+                && arguments.iter().all(|argument| bare_vector(*argument, S.k));
+            let representations = arguments
+                .iter()
+                .map(|argument| Self::compact_spenso_minkowski_vector_representation(*argument))
+                .collect::<Vec<_>>();
+            let external_invariant =
+                arguments
+                    .iter()
+                    .zip(&representations)
+                    .all(|(argument, representation)| {
+                        !Self::contains_function_head(*argument, S.k)
+                            && (representation.is_some()
+                                || (function.get_symbol() == S.dot && bare_vector(*argument, S.p)))
+                    })
+                    && match (representations[0], representations[1]) {
+                        (Some(left), Some(right)) => left == right,
+                        _ => true,
+                    };
+            // A mixed loop-external product still carries integrated tensor
+            // rank, and remains visible to the checked reducer below.
+            if !loop_invariant && !external_invariant {
+                return;
+            }
+            // One invariant gets one alias even when it occurs in thousands
+            // of scalar monomials. Existing user functions were inventoried
+            // above, so alias allocation never rescans the whole numerator.
+            let alias = coefficient_aliases
+                .entry(term.to_owned())
+                .or_insert_with(|| {
+                    loop {
+                        let alias = function!(coefficient_head, coefficient_index);
+                        coefficient_index += 1;
+                        if !occupied_aliases.contains(&alias) {
+                            break alias;
+                        }
+                    }
+                });
+            **out = alias.clone();
+        });
+        let indexed_numerator = Vakint::convert_from_dot_notation(tensor_numerator.as_view());
+        let reducer = TensorReducer::new(dimension.clone()).with_integrated_head(S.k);
         let mut next_bridge_dummy = Self::next_dot_dummy_index(indexed_numerator.as_view());
         let lorentz = TensorCollectFilter::Reps([Minkowski {}.into()]);
         // The frontend still carries Vakint's raw-index k/p/g leaves here.
@@ -3036,7 +4418,10 @@ impl VakintTerm {
         // subtrees stay opaque in the existing filtered collector.
         let selected = indexed_numerator.collect_with_map(|value| match value {
             AtomView::Fun(function) => {
-                [S.k, S.p, S.g].contains(&function.get_symbol()) || lorentz.matches(value)
+                [S.k, S.p, S.g].contains(&function.get_symbol())
+                    || (function.get_symbol() == SPENSO_TAG.dot
+                        && Self::is_reducible_spenso_loop_dot(&function.iter().collect::<Vec<_>>()))
+                    || lorentz.matches(value)
             }
             AtomView::Pow(power) => {
                 // A closed indexed power owns a fresh dummy scope per copy.
@@ -3052,24 +4437,36 @@ impl VakintTerm {
         });
         let mut failure = None;
         let mut reduced = selected
-            .into_inner()
-            .map_collects(|collected, _, out| {
-                if failure.is_some() {
-                    return;
-                }
-                let AtomView::Fun(collected) = collected else {
-                    unreachable!("map_collects visits only collector wrappers")
-                };
-                let term = collected.iter().next().expect("collector wrapper payload");
-                match Self::tensor_reduce_feynkit_term(term, &reducer, &mut next_bridge_dummy) {
-                    Ok(value) => **out = value,
-                    Err(error) => failure = Some(error),
-                }
+            .map_root(|root| {
+                root.map_collects(|collected, _, out| {
+                    if failure.is_some() {
+                        return;
+                    }
+                    let AtomView::Fun(collected) = collected else {
+                        unreachable!("map_collects visits only collector wrappers")
+                    };
+                    let term = collected.iter().next().expect("collector wrapper payload");
+                    match Self::tensor_reduce_feynkit_term(
+                        term,
+                        &reducer,
+                        &mut next_bridge_dummy,
+                        scalar_only,
+                    ) {
+                        Ok(value) => **out = value,
+                        Err(error) => failure = Some(error),
+                    }
+                })
+                .unwrap_collect()
             })
-            .unwrap_collect();
+            .into_inner();
         if let Some(error) = failure {
             return Err(error);
         }
+        let mut restored = AliasedAtom::from(reduced);
+        for (coefficient, alias) in coefficient_aliases {
+            restored.register_alias(alias, coefficient);
+        }
+        reduced = restored.into_inner();
         if !settings.use_dot_product_notation {
             reduced = Vakint::convert_from_dot_notation(reduced.as_view());
         }
@@ -3081,25 +4478,35 @@ impl VakintTerm {
         numerator: AtomView<'_>,
         reducer: &TensorReducer,
         next_bridge_dummy: &mut usize,
+        scalar_only: bool,
     ) -> Result<Atom, VakintError> {
         let dimension = reducer.dimension();
         let opaque_minkowski_slots = Self::collect_opaque_minkowski_slots(numerator);
         let opaque_compact_vectors = Self::collect_opaque_compact_vectors(numerator, dimension);
-        let numerator =
-            Self::vakint_to_spenso_numerator(numerator, dimension, &opaque_minkowski_slots);
-        // This is the external Vakint source boundary. Admit the complete
-        // converted tensor once; retain it through reduction and decode only
-        // when returning to Vakint's raw projector/index notation.
+        let numerator = Self::vakint_to_spenso_numerator(
+            numerator,
+            dimension,
+            &opaque_minkowski_slots,
+            scalar_only,
+        );
+        // Native admission expects atomic representation payloads. Encode the
+        // original compound dimension and generated dummy indices reversibly,
+        // then restore them before the existing Vakint notation bridge.
         let cooking = idenso::CookSettings::indices()
             .with_mode(idenso::CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
-        let numerator = reducer.admit(
-            cooking
-                .try_cook(numerator.as_view())
-                .map_err(|error| VakintError::SymbolicaError(error.to_string()))?,
-        )?;
-        let reduced = reducer.reduce(&numerator)?.into_expression()?;
-        let reduced = cooking.uncook(reduced.expression().as_view());
+        let numerator = cooking.try_cook(numerator.as_view()).map_err(|error| {
+            feynkit_tensor::TensorReductionError::TensorAlgebra(error.to_string())
+        })?;
+        let reduced = reducer.reduce(&reducer.admit(numerator)?)?;
+        if scalar_only && reduced.max_rank() != 0 {
+            return Err(VakintError::InvalidNumerator(format!(
+                "RustRed scalar input still requires tensor projection of rank {}; run the tensor prepass first",
+                reduced.max_rank(),
+            )));
+        }
+        let reduced = reduced.into_expression()?.into_expression();
+        let reduced = cooking.uncook(reduced.as_view());
         let reduced = Self::bridge_opaque_projectors(reduced.as_view(), next_bridge_dummy);
         let reduced =
             Self::spenso_to_vakint_numerator(reduced.as_view(), dimension, &opaque_compact_vectors);
@@ -3115,6 +4522,7 @@ impl VakintTerm {
         numerator: AtomView<'_>,
         dimension: &Atom,
         opaque_slots: &BTreeMap<Atom, Atom>,
+        scalar_only: bool,
     ) -> Atom {
         numerator.replace_map(|term, _context, out| {
             if let AtomView::Add(sum) = term {
@@ -3126,7 +4534,12 @@ impl VakintTerm {
                     sum.iter()
                         .map(|summand| {
                             let slots = Self::collect_opaque_minkowski_slots(summand);
-                            Self::vakint_to_spenso_numerator(summand, dimension, &slots)
+                            Self::vakint_to_spenso_numerator(
+                                summand,
+                                dimension,
+                                &slots,
+                                scalar_only,
+                            )
                         })
                         .collect::<Vec<_>>(),
                 );
@@ -3136,6 +4549,30 @@ impl VakintTerm {
                 return;
             };
             let arguments = function.iter().collect::<Vec<_>>();
+            // Scalar admission preserves native external source interfaces.
+            // The public tensor prepass keeps its existing target-dimension
+            // convention; raw Vakint p(id,index) also keeps its old notation.
+            let represented_external = scalar_only
+                && function.get_symbol() == S.p
+                && (arguments
+                    .last()
+                    .is_some_and(|slot| Self::spenso_minkowski_slot_parts(*slot).is_some())
+                    || (arguments.len() >= 3
+                        && Self::is_compact_spenso_minkowski_representation(
+                            arguments[arguments.len() - 2],
+                        )
+                        && Self::is_dot_dummy_index(arguments[arguments.len() - 1])));
+            if represented_external
+                && let Some(vector) = Self::bridge_tagged_vector(
+                    function.get_symbol(),
+                    &arguments,
+                    dimension,
+                    opaque_slots,
+                )
+            {
+                **out = vector;
+                return;
+            }
             if (function.get_symbol() == S.k || function.get_symbol() == S.p)
                 && arguments.len() >= 3
                 && Self::is_compact_spenso_minkowski_representation(arguments[arguments.len() - 2])
@@ -3540,15 +4977,10 @@ impl VakintTerm {
             if let AtomView::Fun(function) = expression {
                 if function.get_symbol() == Minkowski::selfless_symbol()
                     || function.get_symbol() == ETS.metric
-                    || (function.get_symbol().has_tag(&SPENSO_TAG.rank1)
-                        && ![S.k, S.p].contains(&function.get_symbol()))
+                    || function.get_symbol().has_tag(&SPENSO_TAG.rank1)
                 {
                     return;
                 }
-                // Explicit source slots on integrated and external momenta
-                // retain their original representation, like opaque tensor
-                // ports. Otherwise a surviving numeric source label becomes
-                // indistinguishable from a raw backend dummy on restoration.
                 for argument in function.iter() {
                     if let Some((_dimension, index)) =
                         VakintTerm::spenso_minkowski_slot_parts(argument)
@@ -4026,47 +5458,303 @@ impl fmt::Display for VakintExpression {
 }
 
 impl VakintExpression {
+    pub(crate) fn prepare_evaluation(
+        input: AtomView,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+    ) -> Result<Self, VakintError> {
+        let topo = S.topo;
+        let mut has_float = false;
+        input.visitor(&mut |part| {
+            if matches!(part, AtomView::Fun(function) if function.get_symbol() == topo)
+                || precision::legacy::is_source(part)
+            {
+                return false;
+            }
+            has_float |= matches!(part, AtomView::Num(number) if matches!(number.get_coeff_view(), CoefficientView::Float(_, _)));
+            !has_float
+        });
+        if !has_float {
+            return Self::try_from(input);
+        }
+        let request_id = Vakint::next_input_request_id()?;
+
+        // Collection already combines coefficients of equal topologies. Lift
+        // each finite occurrence before that algebra, then select its backend
+        // using the concrete matched topology. PySecDec receives its original
+        // numeric input, never these placeholders or private source leaves.
+        let placeholder = (0..)
+            .map(|index| vk_symbol!(format!("input_coefficient_placeholder_{index}")))
+            .find(|symbol| !input.contains_symbol(*symbol))
+            .unwrap();
+        let epsilon = std::cell::LazyCell::new(|| vk_symbol!(&settings.epsilon_symbol));
+        let mut literals = Vec::new();
+        let lifted = input.replace_map(|part, _context, out| {
+            if matches!(part, AtomView::Fun(function) if function.get_symbol() == topo)
+                || precision::legacy::is_source(part)
+            {
+                **out = part.to_owned();
+            } else if matches!(part, AtomView::Num(number) if matches!(number.get_coeff_view(), CoefficientView::Float(_, _))) {
+                let key = placeholder.call(literals.len() as i64);
+                literals.push((key.clone(), part.to_owned()));
+                **out = key;
+            }
+        });
+        let mut expression = Self::try_from(lifted)?;
+        for term in &mut expression.0 {
+            // Only a term holding a literal needs the decision.
+            let mut track = None;
+            let mut replacements = Vec::new();
+            for (literal_id, (key, value)) in literals.iter().enumerate() {
+                if term
+                    .numerator
+                    .pattern_match(&key.to_pattern(), None, None)
+                    .next()
+                    .is_none()
+                {
+                    continue;
+                }
+                let track = match track {
+                    Some(track) => track,
+                    None => *track.insert(term.tracks_input_coefficients(vakint, settings)?),
+                };
+                let value = if track {
+                    precision::legacy::stage_table(
+                        function!(S.input_coefficient, request_id, literal_id as i64).as_view(),
+                        value.as_view(),
+                        *epsilon,
+                        "Input",
+                    )?
+                } else {
+                    value.clone()
+                };
+                replacements.push(Replacement::new(key.clone(), value));
+            }
+            term.numerator = term.numerator.replace_multiple(&replacements);
+        }
+        expression.0.retain(|term| !term.numerator.is_zero());
+        Ok(expression)
+    }
+
     pub fn split_integrals(input: AtomView) -> Result<Vec<VakintTerm>, VakintError> {
         let mut res = vec![];
+        let topology = function!(S.topo, S.props_);
+        let topology_pattern = topology.to_pattern();
+        let topology_power_pattern = topology.pow(Atom::var(S.n_)).to_pattern();
 
-        let topo_variables = input
-            .pattern_match(&vk_parse!("topo(props_)").unwrap().to_pattern(), None, None)
-            .map(|m| function!(vk_symbol!("topo"), m.get(&vk_symbol!("props_")).unwrap()))
-            .collect::<HashSet<_>>();
+        // The shape every record produces (each summand one top-level
+        // `topo(x)` factor) is grouped in one pass over the summands; any
+        // other shape takes the pattern walk below.
+        let grouped = Self::group_by_top_level_topology(input);
+        let grouped = match grouped {
+            Some(grouped) => grouped,
+            None => {
+                // An ordered set keeps the term order independent of hash seeds, so
+                // repeated evaluations issue identically ordered native requests.
+                let topo_variables = input
+                    .pattern_match(&topology_pattern, None, None)
+                    .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
+                    .collect::<std::collections::BTreeSet<_>>();
 
-        for (integral, numerator) in
-            input.coefficient_list::<i8>(&topo_variables.iter().collect::<Vec<_>>())
-        {
+                let topo_variables = topo_variables.iter().collect::<Vec<_>>();
+                Self::group_by_topology(input, &topo_variables)
+                    .unwrap_or_else(|| input.coefficient_list::<i8>(&topo_variables))
+            }
+        };
+        for (integral, numerator) in grouped {
             if integral == Atom::num(1) {
                 return Err(VakintError::InvalidIntegralFormat(format!("{}", numerator)));
             }
-            if utils::could_match(
-                &vk_parse!("topo(props_)^n_").unwrap().to_pattern(),
-                integral.as_view(),
-            ) {
+            if utils::could_match(&topology_power_pattern, integral.as_view()) {
                 return Err(VakintError::InvalidIntegralFormat(format!("{}", integral)));
             }
+            let vectors = VakintTerm::identify_vectors_in_numerator(numerator.as_view())?;
             res.push(VakintTerm {
-                integral: integral.to_owned().clone(),
-                numerator: numerator.to_owned().clone(),
-                vectors: VakintTerm::identify_vectors_in_numerator(numerator.as_view())?,
+                integral,
+                numerator,
+                vectors,
             });
         }
 
         Ok(res)
     }
 
+    /// [`Self::group_by_topology`] of the topologies that the pattern
+    /// `topo(props_)` finds in `input`, computed without that pattern walk
+    /// (which visits every subexpression of every numerator: tens of minutes
+    /// on a five-loop gluon row), for the shape every record produces: each
+    /// summand is `topo(x)` or a product with exactly one factor `topo(x)`
+    /// (one argument, itself free of `topo`), and no other factor holds a
+    /// `topo` anywhere. Then the topologies the pattern finds are exactly
+    /// these top-level factors, and the result is the same list: same keys,
+    /// same order (descending, as the ordered set's), the same sums built the
+    /// same way, zero sums dropped. Any other shape returns `None` and the
+    /// caller takes the pattern walk (which also produces the errors).
+    fn group_by_top_level_topology(input: AtomView) -> Option<Vec<(Atom, Atom)>> {
+        use symbolica::atom::AtomCore;
+        let is_topo = |a: AtomView| matches!(a, AtomView::Fun(f) if f.get_symbol() == S.topo);
+        let single = |a: AtomView| match a {
+            AtomView::Fun(f) if f.get_nargs() == 1 => {
+                !f.iter().next().is_some_and(|x| x.contains_symbol(S.topo))
+            }
+            _ => false,
+        };
+        let mut groups = std::collections::BTreeMap::<Atom, Vec<Atom>>::new();
+        let mut place = |term: AtomView| -> Option<()> {
+            if is_topo(term) {
+                if !single(term) {
+                    return None;
+                }
+                groups
+                    .entry(term.to_owned())
+                    .or_default()
+                    .push(Atom::num(1));
+                return Some(());
+            }
+            let AtomView::Mul(product) = term else {
+                return None;
+            };
+            let mut topo = None;
+            let mut rest = Vec::new();
+            for factor in product.iter() {
+                if is_topo(factor) {
+                    if !single(factor) || topo.replace(factor).is_some() {
+                        return None;
+                    }
+                } else if factor.contains_symbol(S.topo) {
+                    return None;
+                } else {
+                    rest.push(factor);
+                }
+            }
+            let topo = topo?;
+            let coefficient = if rest.is_empty() {
+                Atom::num(1)
+            } else {
+                Atom::product(rest)
+            };
+            groups.entry(topo.to_owned()).or_default().push(coefficient);
+            Some(())
+        };
+        match input {
+            AtomView::Add(sum) => {
+                for term in sum.iter() {
+                    place(term)?;
+                }
+            }
+            term => place(term)?,
+        }
+        Some(
+            groups
+                .into_iter()
+                .rev()
+                .filter_map(|(topo, terms)| {
+                    let coefficient = Atom::sum(terms);
+                    (!coefficient.is_zero()).then_some((topo, coefficient))
+                })
+                .collect(),
+        )
+    }
+
+    /// `coefficient_list` over the topology variables in one pass, for the
+    /// shape every record produces: a sum whose terms are `coefficient *
+    /// topo(..)` with exactly one `topo` factor at the top level of the
+    /// product. `coefficient_list` sums the coefficients of one topology by
+    /// repeated `a = a + b` (each step copies and renormalises the growing
+    /// sum: quadratic in the number of terms per topology, 9 s on a two-loop
+    /// gluon row record); here each topology's coefficients are summed once.
+    /// Same keys, same order (descending variable index, as the lex order of
+    /// `coefficient_list`), same canonical sums, zero sums dropped. Any other
+    /// shape (a topology inside a power or a nested sum, two topologies in one
+    /// term, a term without one) returns `None` and the caller uses
+    /// `coefficient_list`, which also produces the errors for invalid input.
+    fn group_by_topology(input: AtomView, topo_variables: &[&Atom]) -> Option<Vec<(Atom, Atom)>> {
+        use symbolica::atom::AtomCore;
+        let is_topo = |a: AtomView| matches!(a, AtomView::Fun(f) if f.get_symbol() == S.topo);
+        let mut groups: Vec<Vec<Atom>> = vec![Vec::new(); topo_variables.len()];
+        let index = topo_variables
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.as_view(), i))
+            .collect::<HashMap<_, _>>();
+        let mut place = |term: AtomView| -> Option<()> {
+            if is_topo(term) {
+                groups[*index.get(&term)?].push(Atom::num(1));
+                return Some(());
+            }
+            let AtomView::Mul(product) = term else {
+                return None;
+            };
+            let mut topo = None;
+            let mut rest = Vec::new();
+            for factor in product.iter() {
+                if is_topo(factor) {
+                    if topo.replace(factor).is_some() {
+                        return None;
+                    }
+                } else if factor.contains_symbol(S.topo) {
+                    return None;
+                } else {
+                    rest.push(factor);
+                }
+            }
+            let coefficient = if rest.is_empty() {
+                Atom::num(1)
+            } else {
+                Atom::product(rest)
+            };
+            groups[*index.get(&topo?)?].push(coefficient);
+            Some(())
+        };
+        match input {
+            AtomView::Add(sum) => {
+                for term in sum.iter() {
+                    place(term)?;
+                }
+            }
+            term => place(term)?,
+        }
+        Some(
+            topo_variables
+                .iter()
+                .zip(groups)
+                .rev()
+                .filter_map(|(topo, terms)| {
+                    if terms.is_empty() {
+                        return None;
+                    }
+                    let coefficient = Atom::sum(terms);
+                    (!coefficient.is_zero()).then(|| ((*topo).clone(), coefficient))
+                })
+                .collect(),
+        )
+    }
+
+    /// Canonicalize against the supplied registry without artifact I/O. Use
+    /// `Vakint::to_canonical` for settings-driven lazy artifact loading.
     pub fn canonicalize(
         &mut self,
         settings: &VakintSettings,
         topologies: &Topologies,
         short_form: bool,
     ) -> Result<(), VakintError> {
+        let _timing = crate::timing::lower();
+        settings.with_resource_budget(|| {
+            self.canonicalize_with(settings, short_form, |input| {
+                topologies.match_topologies_to_user_input(input, settings.allow_unknown_integrals)
+            })
+        })
+    }
+
+    fn canonicalize_with(
+        &mut self,
+        settings: &VakintSettings,
+        short_form: bool,
+        mut match_input: impl FnMut(AtomView) -> Result<Option<ReplacementRules>, VakintError>,
+    ) -> Result<(), VakintError> {
         for term in self.0.iter_mut() {
-            if let Some(replacement_rules) = topologies.match_topologies_to_user_input(
-                term.integral.as_view(),
-                settings.allow_unknown_integrals,
-            )? {
+            crate::execution::checkpoint()?;
+            if let Some(replacement_rules) = match_input(term.integral.as_view())? {
                 //println!("replacement_rules = {}", replacement_rules,);
                 term.canonicalize(settings, &replacement_rules, short_form)?;
             } else {
@@ -4083,16 +5771,20 @@ impl VakintExpression {
         vakint: &Vakint,
         settings: &VakintSettings,
     ) -> Result<(), VakintError> {
+        let _timing = crate::timing::lower();
         let inputs = self
             .0
             .iter()
             .map(|term| term.numerator.clone())
             .collect::<Vec<_>>();
         let mut projection = projection::VacuumProjection::new(settings, &inputs);
-        for term in self.0.iter_mut() {
-            term.project_numerator(vakint, settings, &mut projection)?;
-        }
-        Ok(())
+        settings.with_resource_budget(|| {
+            for term in self.0.iter_mut() {
+                crate::execution::checkpoint()?;
+                term.project_numerator(vakint, settings, &mut projection)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn evaluate_integral(
@@ -4100,10 +5792,183 @@ impl VakintExpression {
         vakint: &Vakint,
         settings: &VakintSettings,
     ) -> Result<(), VakintError> {
-        for term in self.0.iter_mut() {
-            term.evaluate_integral(vakint, settings)?;
+        let _timing = crate::timing::lower();
+        // Unknown master coefficients: strict refusal once, on this public call's result.
+        if let Some(_boundary) = crate::public_result_boundary() {
+            // On any error the receiver is restored to its input.
+            let saved = self.clone();
+            let inner = unknown_master_coefficients_carried(settings);
+            let result = self
+                .evaluate_integral_observed(vakint, &inner, None, None)
+                .and_then(|()| {
+                    let value: Atom = self.clone().into();
+                    vakint.refuse_unknown_master_coefficients(settings, &value)
+                });
+            if result.is_err() {
+                *self = saved;
+            }
+            return result;
         }
-        Ok(())
+        self.evaluate_integral_observed(vakint, settings, None, None)
+    }
+
+    fn evaluate_integral_observed(
+        &mut self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+        mut observation: Option<&mut CandidateRoutedApplicationObserver<'_>>,
+        progress: Option<&CallerProgress>,
+    ) -> Result<(), VakintError> {
+        settings.with_resource_budget(|| {
+            let mut complete = Vec::new();
+            let mut numerical = Atom::Zero;
+            let mut numerical_vectors = std::collections::BTreeSet::new();
+            // Held sums are restored over the whole numerical result: reserve
+            // the symbols of every summand of the request.
+            let mut sums = projection::SpectatorSums::new(
+                settings,
+                self.0
+                    .iter()
+                    .flat_map(|term| [term.numerator.as_view(), term.integral.as_view()]),
+            );
+            let mut reductions = BTreeMap::new();
+            let mut ordered = BTreeMap::<
+                (usize, RustRedMasterMode),
+                Vec<rustred_evaluation::MatchedContribution>,
+            >::new();
+            for (source_id, term) in self.0.iter_mut().enumerate() {
+                crate::execution::checkpoint()?;
+                let prepared =
+                    term.prepare_integral_specs(vakint, settings, observation.as_deref_mut())?;
+                let method = prepared.method(term.integral.as_view())?;
+                let PreparedIntegral {
+                    specs: matched,
+                    kernel,
+                    ..
+                } = prepared;
+                if let Some(canonical) = &matched
+                    .canonical_topology
+                    .get_integral()
+                    .canonical_expression
+                {
+                    sums.reserve(canonical.as_view());
+                }
+                if let EvaluationMethod::RustRed(options) = method {
+                    let key = (
+                        matched.canonical_topology.get_integral().n_loops,
+                        options.master_mode,
+                    );
+                    ordered
+                        .entry(key)
+                        .or_default()
+                        .push(rustred_evaluation::MatchedContribution {
+                            numerator: term.numerator.clone(),
+                            matched,
+                        });
+                    let (_, vectors) = reductions
+                        .entry(key)
+                        .or_insert_with(|| (Atom::Zero, std::collections::BTreeSet::new()));
+                    vectors.extend(term.vectors.iter().cloned());
+                    continue;
+                }
+                term.numerator = method.reduce_integral(
+                    vakint,
+                    settings,
+                    term.numerator.as_view(),
+                    &matched,
+                    source_id,
+                    &mut sums,
+                    kernel,
+                )?;
+                term.integral = Atom::one();
+                if method.numerical_output() {
+                    numerical += &term.numerator;
+                    numerical_vectors.extend(term.vectors.iter().cloned());
+                } else {
+                    complete.push(term.clone());
+                }
+            }
+            let batch_total = ordered.len();
+            for (batch_index, (key, contributions)) in ordered.into_iter().enumerate() {
+                if let Some(progress) = progress {
+                    progress.ordered_batch(
+                        batch_index,
+                        batch_total,
+                        &format!("{}L / {:?}", key.0, key.1),
+                    );
+                }
+                let started = rustred_evaluation::phase_start();
+                let raw = vakint.rustred_reduce_ordered(
+                    settings,
+                    contributions,
+                    observation.as_deref_mut(),
+                    progress,
+                )?;
+                rustred_evaluation::log_phase("ordered_reduction", started);
+                {
+                    let _math = MathSpan::new();
+                    reductions
+                        .get_mut(&key)
+                        .expect("ordered group retains its metadata")
+                        .0 += raw;
+                }
+            }
+            if batch_total != 0
+                && let Some(progress) = progress
+            {
+                progress.ordered_batch(batch_total, batch_total, "all ordered batches");
+            }
+            for ((loop_count, mode), (raw, vectors)) in reductions {
+                // Retention is combined by its catalogue owner. Substitution
+                // modes keep their precombination boundary, master by master
+                // (terminal products are independent indeterminates) instead
+                // of over one common denominator of the whole sum.
+                let started = rustred_evaluation::phase_start();
+                let raw = if mode == RustRedMasterMode::Retain {
+                    raw
+                } else {
+                    rustred_evaluation::masters::MasterCatalog::combine_master_coefficients(
+                        raw,
+                        rustred_evaluation::postprocessing_threads(settings),
+                    )
+                };
+                rustred_evaluation::log_phase("ordered_precombination", started);
+                let started = rustred_evaluation::phase_start();
+                let numerator = vakint.finalize_rustred(
+                    raw,
+                    settings,
+                    loop_count,
+                    mode,
+                    observation.as_deref_mut(),
+                )?;
+                rustred_evaluation::log_phase("ordered_finalize", started);
+                if mode == RustRedMasterMode::Numerical {
+                    numerical += numerator;
+                    numerical_vectors.extend(vectors);
+                } else if !numerator.is_zero() {
+                    complete.push(VakintTerm {
+                        integral: Atom::num(1),
+                        numerator,
+                        vectors: vectors.into_iter().collect(),
+                    });
+                }
+            }
+            if !numerical.is_zero() {
+                let started = rustred_evaluation::phase_start();
+                let combined = rustred_evaluation::combine_exact(numerical);
+                rustred_evaluation::log_phase("numerical_combination", started);
+                let started = rustred_evaluation::phase_start();
+                let numerator = sums.restore(vakint.resolve_rustred_numerical(combined, settings)?);
+                rustred_evaluation::log_phase("numerical_materialization", started);
+                complete.push(VakintTerm {
+                    integral: Atom::one(),
+                    numerator,
+                    vectors: numerical_vectors.into_iter().collect(),
+                });
+            }
+            self.0 = complete;
+            Ok(())
+        })
     }
 
     #[allow(dead_code)]
@@ -4178,266 +6043,53 @@ impl From<VakintExpression> for Atom {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct NumericalEvaluationResult(
-    /// Laurent coefficients stored as `(epsilon power, complex coefficient)` pairs.
-    pub Vec<(i64, Complex<Float>)>,
-);
-
-impl fmt::Display for NumericalEvaluationResult {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_empty() {
-            write!(f, "{}", "Empty result".green())
-        } else {
-            write!(
-                f,
-                "{}",
-                self.0
-                    .iter()
-                    .map(|(power, float_eval)| format!(
-                        "{} : {}",
-                        format!(
-                            "ε^{}{}",
-                            match *power {
-                                power if power > 0 => "+",
-                                0 => " ",
-                                power if power < 0 => "",
-                                _ => unreachable!(),
-                            },
-                            power
-                        )
-                        .green(),
-                        format!("{}", float_eval).blue()
-                    ))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
-        }
-    }
-}
-
-impl NumericalEvaluationResult {
-    fn epsilon_coefficients(
-        input: AtomView,
-        epsilon_symbol: Symbol,
-    ) -> Result<Vec<(i64, Atom)>, VakintError> {
-        let epsilon = Atom::var(epsilon_symbol);
-        input
-            .coefficient_list::<i32>(&[&epsilon])
-            .into_iter()
-            .map(|(monomial, coefficient)| {
-                // Inspect the actual symbol, preserving its namespace and any
-                // custom printer. Reparsing its display name can change identity.
-                let power = if monomial.is_one() {
-                    Some(0)
-                } else if monomial == epsilon {
-                    Some(1)
-                } else if let AtomView::Pow(power) = monomial.as_view() {
-                    let (base, exponent) = power.get_base_exp();
-                    (base == epsilon.as_view())
-                        .then(|| i64::try_from(exponent).ok())
-                        .flatten()
-                } else {
-                    None
-                };
-                let power = power.ok_or_else(|| {
-                    VakintError::EvaluationError(format!(
-                        "Laurent monomial must be an integer power of {}: {}",
-                        epsilon.to_canonical_string(),
-                        monomial.to_canonical_string(),
-                    ))
-                })?;
-                if coefficient.contains_symbol(epsilon_symbol) {
-                    return Err(VakintError::EvaluationError(
-                        "Laurent coefficient still depends on epsilon".into(),
-                    ));
-                }
-                Ok((power, coefficient))
-            })
-            .collect()
-    }
-
-    pub fn to_atom(&self, epsilon_symbol: Symbol) -> Atom {
-        let mut res = Atom::Zero;
-        for (exp, coeff) in self.get_epsilon_coefficients() {
-            // res += (Atom::num(coeff.re) + Atom::var(S.cmplx_i) * Atom::num(coeff.im))
-            //     * Atom::var(epsilon_symbol).pow(Atom::num(exp))
-            res += Atom::num(coeff) * Atom::var(epsilon_symbol).pow(Atom::num(exp))
-        }
-        res
-    }
-
-    pub fn from_atom(
-        input: AtomView,
-        epsilon_symbol: Symbol,
-        settings: &VakintSettings,
-    ) -> Result<Self, VakintError> {
-        let epsilon_coeffs_vec = Self::epsilon_coefficients(input, epsilon_symbol)?;
-
-        let binary_prec = settings.get_binary_precision();
-        let empty_map: HashMap<Atom, Complex<Float>, RandomState> = HashMap::default();
-        let mut epsilon_coeffs_vec_floats = vec![];
-        for (i64, coeff) in epsilon_coeffs_vec.iter() {
-            epsilon_coeffs_vec_floats.push((
-                *i64,
-                match coeff.evaluate_with_prec(&empty_map, binary_prec) {
-                    Ok(x) => x,
-                    Err(e) => {
-                        return Err(VakintError::EvaluationError(format!(
-                            "Coefficients of the Laurent series are not numbers. Expression: '{}' | Error: '{}'",
-                            coeff.to_canonical_string(),
-                            e
-                        )));
-                    }
-                },
-            ));
-        }
-
-        epsilon_coeffs_vec_floats.sort_by_key(|(i1, _)| *i1);
-        Ok(NumericalEvaluationResult(epsilon_coeffs_vec_floats))
-    }
-
-    pub fn from_vec(input: Vec<(i64, (String, String))>, settings: &VakintSettings) -> Self {
-        let binary_prec = settings.get_binary_precision();
-        NumericalEvaluationResult(
-            input
-                .iter()
-                .map(|(eps_pwr, (re, im))| {
-                    (
-                        *eps_pwr,
-                        Complex::new(
-                            Float::parse(re.as_str(), Some(binary_prec)).unwrap(),
-                            Float::parse(im.as_str(), Some(binary_prec)).unwrap(),
-                        ),
-                    )
-                })
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    pub fn get_epsilon_coefficients(&self) -> Vec<(i64, Complex<Float>)> {
-        self.0.clone()
-    }
-    pub fn get_epsilon_coefficient(&self, power: i64) -> Complex<Float> {
-        match self.0.iter().find(|(i, _f)| *i == power) {
-            Some((_, f)) => f.clone(),
-            None => {
-                if self.0.is_empty() {
-                    Complex::new(Float::with_val(53, 0.), Float::with_val(53, 0.))
-                } else {
-                    Complex::new(self.0[0].1.re.zero(), self.0[0].1.re.zero())
-                }
-            }
-        }
-    }
-
-    pub fn is_zero(&self) -> bool {
-        self.0.iter().all(|(_, f)| f.is_zero())
-    }
-
-    pub fn aggregate_errors(&self, other: &NumericalEvaluationResult) -> NumericalEvaluationResult {
-        let mut res = NumericalEvaluationResult::default();
-        let mut orders = vec![];
-        for (o, _val) in self.0.iter() {
-            orders.push(*o);
-        }
-        for (o, _val) in other.0.iter() {
-            orders.push(*o);
-        }
-        orders.sort();
-        for o in orders {
-            let (a, b) = (
-                &self.get_epsilon_coefficient(o),
-                &other.get_epsilon_coefficient(o),
-            );
-
-            res.0.push((0, (a * a + b * b).sqrt()));
-        }
-        res
-    }
-
-    pub fn does_approx_match(
+impl Vakint {
+    /// Inspect a registered RustRed constant in this engine's active data snapshot.
+    pub fn get_constant(
         &self,
-        other: &NumericalEvaluationResult,
-        error: Option<&NumericalEvaluationResult>,
-        threshold: f64,
-        max_pull: f64,
-    ) -> (bool, String) {
-        let mut powers = HashSet::new();
-        for (power, _) in self.0.iter() {
-            powers.insert(*power);
-        }
-        for (power, _) in other.0.iter() {
-            powers.insert(*power);
-        }
-        let mut power_vec = powers.iter().cloned().collect::<Vec<_>>();
-        power_vec.sort();
+        symbol: &ConstantSymbol,
+        prec: u32,
+    ) -> Result<VakintConstant, VakintError> {
+        self.rustred_data()?
+            .masters
+            .get_constant(symbol.clone(), prec)
+    }
 
-        for power in power_vec {
-            let (self_val, other_val) = (
-                self.get_epsilon_coefficient(power),
-                other.get_epsilon_coefficient(power),
-            );
-            let comparisons = [
-                (
-                    "real",
-                    self_val.re.clone(),
-                    other_val.re.clone(),
-                    error.map(|e| e.get_epsilon_coefficient(power).re.clone()),
-                ),
-                (
-                    "imaginary",
-                    self_val.im.clone(),
-                    other_val.im.clone(),
-                    error.map(|e| e.get_epsilon_coefficient(power).im.clone()),
-                ),
-            ];
-            for (part, r, o, e) in comparisons.iter() {
-                let f_max_pull = Float::with_val(r.prec(), max_pull);
-                let f_threshold = Float::with_val(r.prec(), threshold);
-                let delta = (r.clone() - o).norm();
-                if let Some(err) = e
-                    && !err.norm().is_zero()
-                    && delta > f_max_pull * err.norm()
-                {
-                    return (
-                        false,
-                        format!(
-                            "{} part of ε^{} coefficient does not match within max pull: {} != {} (pull = {})",
-                            part,
-                            power,
-                            r,
-                            o,
-                            delta / err.norm()
-                        ),
-                    );
-                }
-                let scale = (r.norm() + o.norm()) / Float::with_val(r.prec(), 2.0);
-                if scale.is_zero() {
-                    if delta > f_threshold {
-                        return (
-                            false,
-                            format!(
-                                "{} part of ε^{} coefficient does not match within abs. error required: {} != {} (abs. error = {})",
-                                part, power, r, o, delta
-                            ),
-                        );
-                    }
-                } else {
-                    let rel_error = delta.div(scale);
-                    if rel_error > f_threshold {
-                        return (
-                            false,
-                            format!(
-                                "{} part of ε^{} coefficient does not match within rel. error required: {} != {} (rel. error = {})",
-                                part, power, r, o, rel_error
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-        (true, "matches!".into())
+    /// Inspect every available Laurent coefficient and the native master graph.
+    /// A bare IBP application announces identities only; its matching data pack
+    /// is required for authenticated graph and coefficient inspection.
+    pub fn get_master(
+        &self,
+        symbol: &MasterSymbol,
+        prec: u32,
+    ) -> Result<VakintMaster, VakintError> {
+        self.rustred_data()?
+            .masters
+            .get_master(symbol.clone(), prec)
+    }
+
+    /// Registered constants used by the built-in or explicitly loaded RustRed data.
+    pub fn constant_symbols(&self) -> Result<Vec<ConstantSymbol>, VakintError> {
+        self.rustred_data()?.masters.constant_symbols()
+    }
+
+    /// Family-qualified identities of the loaded masters.
+    pub fn master_symbols(&self) -> Result<Vec<MasterSymbol>, VakintError> {
+        let mut symbols = self.rustred_data()?.masters.master_symbols();
+        symbols.sort();
+        symbols.dedup();
+        Ok(symbols)
+    }
+
+    /// Normalize FORM's Gamma and EulerGamma spellings before the complete
+    /// expression is expanded. Native Laurent series then compute every order
+    /// needed by surrounding poles, without introducing an artificial Gamma tail.
+    pub(crate) fn normalize_gamma_functions(expression: AtomView) -> Atom {
+        expression
+            .replace(vk_parse!("Gamma(x_)").unwrap().to_pattern())
+            .with(function!(symbolica::transcendental::gamma(), Atom::var(S.x_)).to_pattern())
+            .replace(vk_parse!("EulerGamma").unwrap().to_pattern())
+            .with(Atom::var(symbolica::transcendental::euler_gamma()).to_pattern())
     }
 }
 
@@ -4482,15 +6134,142 @@ impl Vakint {
         // Force initialization of symbolica symbols with proper attributes
         LazyLock::force(&S);
 
+        let started = std::time::Instant::now();
         let topologies = Topologies::generate_topologies()?;
+        log::debug!(target: "vakint::saved_application", "phase=base_catalogue_prepared elapsed_seconds={:.6}", started.elapsed().as_secs_f64());
 
-        Ok(Vakint { topologies })
+        Ok(Vakint {
+            topologies,
+            rustred_data: None,
+            ordered_cache: Arc::default(),
+        })
+    }
+
+    /// Match the base/custom registry, then the unknown fallback if allowed.
+    pub(crate) fn match_topologies_for_settings(
+        &self,
+        settings: &VakintSettings,
+        input: AtomView,
+    ) -> Result<Option<ReplacementRules>, VakintError> {
+        if let Some(matched) = self
+            .topologies
+            .match_topologies_to_user_input(input, false)?
+        {
+            return Ok(Some(matched));
+        }
+        if settings.allow_unknown_integrals {
+            self.topologies.match_topologies_to_user_input(input, true)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// [`Self::select_method`] for a unit numerator of a matched topology.
+    #[cfg(test)]
+    pub(crate) fn evaluation_method<'s>(
+        &self,
+        settings: &'s VakintSettings,
+        topology: &Topology,
+    ) -> Option<&'s EvaluationMethod> {
+        let n_loops = topology.get_integral().n_loops;
+        self.select_method(settings, topology, &mut None, || {
+            projection::AnalyticKernel::new(settings, Atom::num(1).as_view(), n_loops, &[])
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// The methods that selection can choose for a topology, before the
+    /// Laurent depth of a numerator is known: the analytic candidates up to
+    /// the first method whose support does not depend on that depth, and that
+    /// method. The depth only removes analytic candidates, and RustRed without
+    /// its data is the fallback that reports what is missing.
+    pub(crate) fn selectable_methods<'s>(
+        &self,
+        settings: &'s VakintSettings,
+        topology: &Topology,
+    ) -> Vec<&'s EvaluationMethod> {
+        let mut selectable = Vec::new();
+        for method in &settings.evaluation_order.0 {
+            if !method.supports(settings, topology) {
+                continue;
+            }
+            selectable.push(method);
+            let definite = match method {
+                EvaluationMethod::RustRed(_) => {
+                    rustred_evaluation::has_data(self, settings, topology)
+                }
+                _ => !method.uses_coefficient_boundary(),
+            };
+            if definite {
+                break;
+            }
+        }
+        selectable
+    }
+
+    /// The method for a term: the first entry of the evaluation order that
+    /// supports it and has its data loaded. An analytic backend must support
+    /// the Laurent depth of the coefficient boundary
+    /// ([`projection::AnalyticKernel`]), which grows with the poles of the
+    /// coefficients and of the normalization; `boundary` completes it once,
+    /// into `kernel`, when the first analytic candidate is reached. Selection
+    /// stops at the first usable method. When only RustRed entries without
+    /// their data support the term, the first of them is selected to report
+    /// what is missing; `None` when no method supports it.
+    pub(crate) fn select_method<'s>(
+        &self,
+        settings: &'s VakintSettings,
+        topology: &Topology,
+        kernel: &mut Option<projection::AnalyticKernel>,
+        mut boundary: impl FnMut() -> Result<projection::AnalyticKernel, VakintError>,
+    ) -> Result<Option<&'s EvaluationMethod>, VakintError> {
+        let mut fallback = None;
+        for method in &settings.evaluation_order.0 {
+            if !method.supports(settings, topology) {
+                continue;
+            }
+            if method.uses_coefficient_boundary() {
+                // Support is monotone in the depth: the boundary is examined
+                // only for a backend that supports the requested one.
+                if kernel.is_none() {
+                    *kernel = Some(boundary()?);
+                }
+                let depth = &kernel.as_ref().expect("completed above").depth;
+                if method.supports(&depth.settings, topology) {
+                    return Ok(Some(method));
+                }
+            } else if matches!(method, EvaluationMethod::RustRed(_))
+                && !rustred_evaluation::has_data(self, settings, topology)
+            {
+                fallback.get_or_insert(method);
+            } else {
+                return Ok(Some(method));
+            }
+        }
+        Ok(fallback)
+    }
+
+    /// The symbols of a matched integral, which coefficient aliases avoid.
+    fn integral_symbols(integral_specs: &ReplacementRules) -> Vec<Atom> {
+        integral_specs
+            .canonical_topology
+            .get_integral()
+            .canonical_expression
+            .iter()
+            .cloned()
+            .collect()
     }
 
     pub fn validate_settings(&self, settings: &VakintSettings) -> Result<(), VakintError> {
-        // Verify that the chosen normalisation only contains the expected symbols
-        let (_full_atom, expanded, evaluated) =
-            settings.integral_normalization_factor.validate(settings)?;
+        settings.validate_execution()?;
+        // Verify that the chosen normalisation only contains the expected
+        // symbols (`NormalizationCheck`: at most 6 terms, once per process
+        // and `NormalizationKey`).
+        let NormalizationCheck {
+            expanded,
+            evaluated,
+        } = NormalizationCheck::of(settings)?;
 
         debug!(
             "Loop normalisation factor considered:
@@ -4501,72 +6280,42 @@ Evaluated (n_loops=1, mu_r=1) :
             settings.integral_normalization_factor, expanded, evaluated
         );
 
-        if settings
-            .evaluation_order
-            .0
-            .iter()
-            .any(|em| em.dependencies().contains(&VakintDependency::FORM))
-        {
-            let form_version = self.get_form_version(settings)?;
-            match compare_to(form_version.clone(), MINIMAL_FORM_VERSION, Cmp::Ge) {
-                Ok(valid) => {
-                    if valid {
-                        debug!(
-                            "{} successfully detected with version '{}'",
-                            "FORM".green(),
-                            form_version.green()
-                        );
-                    } else {
-                        return Err(VakintError::FormVersion(format!(
-                            "{} version installed on your system does not meet minimal requirements: {}<{}",
-                            "FORM".red(),
-                            form_version.red(),
-                            MINIMAL_FORM_VERSION
-                        )));
-                    }
-                }
-                Err(_) => {
-                    return Err(VakintError::FormVersion(format!(
-                        "Could not parse {} version '{}'.",
-                        "FORM".red(),
-                        form_version.red()
-                    )));
-                }
-            };
+        let required_by = |dependency| {
+            settings
+                .evaluation_order
+                .0
+                .iter()
+                .filter(|method| method.dependencies().contains(&dependency))
+                .map(EvaluationMethod::name)
+                .collect::<Vec<_>>()
+        };
+        let form_users = required_by(VakintDependency::FORM);
+        if !form_users.is_empty() {
+            let version = VakintDependency::FORM
+                .version(&settings.form_exe_path, &settings.python_exe_path)
+                .map_err(|error| VakintError::FormRequired {
+                    required_by: format!(
+                        "the evaluation backend{} {}",
+                        if form_users.len() > 1 { "s" } else { "" },
+                        form_users.join(", ")
+                    ),
+                    form_exe_path: settings.form_exe_path.clone(),
+                    reason: error.to_string(),
+                })?;
+            debug!(
+                "{} successfully detected with version '{}'",
+                "FORM".green(),
+                version.green()
+            );
         }
-
-        if settings
-            .evaluation_order
-            .0
-            .iter()
-            .any(|em| em.dependencies().contains(&VakintDependency::PySecDec))
-        {
-            let pysecdec_version = self.get_pysecdec_version(settings)?;
-            match compare_to(pysecdec_version.clone(), MINIMAL_PYSECDEC_VERSION, Cmp::Ge) {
-                Ok(valid) => {
-                    if valid {
-                        debug!(
-                            "{} successfully detected with version '{}'",
-                            "PySecDec".green(),
-                            pysecdec_version.green()
-                        );
-                    } else {
-                        return Err(VakintError::FormVersion(format!(
-                            "{} version installed on your system does not meet minimal requirements: {}<{}.",
-                            "PySecDec".red(),
-                            pysecdec_version.red(),
-                            MINIMAL_PYSECDEC_VERSION
-                        )));
-                    }
-                }
-                Err(_) => {
-                    return Err(VakintError::FormVersion(format!(
-                        "Could not parse {} version '{}'.",
-                        "PySecDec".red(),
-                        pysecdec_version.red()
-                    )));
-                }
-            };
+        if !required_by(VakintDependency::PySecDec).is_empty() {
+            let version = VakintDependency::PySecDec
+                .version(&settings.form_exe_path, &settings.python_exe_path)?;
+            debug!(
+                "{} successfully detected with version '{}'",
+                "PySecDec".green(),
+                version.green()
+            );
         }
 
         Ok(())
@@ -4627,12 +6376,21 @@ Evaluated (n_loops=1, mu_r=1) :
         params_complex: &HashMap<String, Complex<Float>, ahash::RandomState>,
         externals: Option<&HashMap<usize, Momentum, ahash::RandomState>>,
     ) -> Result<(NumericalEvaluationResult, Option<NumericalEvaluationResult>), VakintError> {
-        Vakint::full_numerical_evaluation(
-            settings,
+        let data = self.rustred_data()?;
+        let (expression, parameters) = precision::evaluation_inputs(
             expression,
+            vk_symbol!(&settings.epsilon_symbol),
             params_real,
             params_complex,
             externals,
+        )?;
+        self.require_bare_master_coefficients(&expression.expression)?;
+        precision::evaluate_named_with_errors(
+            expression.as_view(),
+            &parameters,
+            &expression.caller_keys,
+            settings,
+            Some(&data.masters),
         )
     }
 
@@ -4744,22 +6502,22 @@ Evaluated (n_loops=1, mu_r=1) :
         params_complex: &HashMap<String, Complex<Float>, ahash::RandomState>,
         externals: Option<&HashMap<usize, Momentum, ahash::RandomState>>,
     ) -> Result<Atom, VakintError> {
-        let (const_map_real, const_map_complex) =
-            Vakint::get_constants_map(settings, params_real, params_complex, externals)?;
-
-        let mut res = Vakint::convert_to_dot_notation(settings, integral)?;
-        for (src, trgt) in const_map_real.iter() {
-            res = res.replace(src.to_pattern()).with(Atom::num(trgt.clone()));
-        }
-        for (src, trgt) in const_map_complex.iter() {
-            // res = res.replace(src.to_pattern()).with(
-            //     (Atom::num(trgt.re.clone()) + Atom::var(S.cmplx_i) * Atom::num(trgt.im.clone()))
-            //         .to_pattern(),
-            // );
-            res = res.replace(src.to_pattern()).with(Atom::num(trgt.clone()));
-        }
-
-        Ok(res)
+        let (expression, parameters) = precision::evaluation_inputs(
+            integral,
+            vk_symbol!(&settings.epsilon_symbol),
+            params_real,
+            params_complex,
+            externals,
+        )?;
+        // A bound subtree inside a retained symbolic factor returns as the
+        // caller's key, never as its private identity.
+        precision::materialize_named(
+            expression.as_view(),
+            settings,
+            &parameters,
+            &expression.caller_keys,
+            None,
+        )
     }
 
     pub fn full_numerical_evaluation(
@@ -4769,54 +6527,20 @@ Evaluated (n_loops=1, mu_r=1) :
         params_complex: &HashMap<String, Complex<Float>, ahash::RandomState>,
         externals: Option<&HashMap<usize, Momentum, ahash::RandomState>>,
     ) -> Result<(NumericalEvaluationResult, Option<NumericalEvaluationResult>), VakintError> {
-        if integral
-            .pattern_match(&S.error_flag.to_pattern(), None, None)
-            .next()
-            .is_none()
-        {
-            return Ok((
-                Vakint::full_numerical_evaluation_without_error(
-                    settings,
-                    integral,
-                    params_real,
-                    params_complex,
-                    externals,
-                )?,
-                None,
-            ));
-        }
-        let (error_atom, integral_atom) =
-            utils::split_linear_atom(integral, Atom::var(S.error_flag_symbol).as_view());
-        let mut central = Vakint::full_numerical_evaluation_without_error(
-            settings,
-            integral_atom.as_view(),
+        let (expression, parameters) = precision::evaluation_inputs(
+            integral,
+            vk_symbol!(&settings.epsilon_symbol),
             params_real,
             params_complex,
             externals,
         )?;
-        let mut error = Vakint::full_numerical_evaluation_without_error(
+        precision::evaluate_named_with_errors(
+            expression.as_view(),
+            &parameters,
+            &expression.caller_keys,
             settings,
-            error_atom.as_view(),
-            params_real,
-            params_complex,
-            externals,
-        )?;
-
-        for (i, eval) in central.0.iter() {
-            if !error.0.iter().any(|(j, _)| i == j) {
-                error
-                    .0
-                    .push((*i, Complex::new(eval.re.zero(), eval.re.zero())));
-            }
-        }
-        for (i, eval) in error.0.iter() {
-            if !central.0.iter().any(|(j, _)| i == j) {
-                central
-                    .0
-                    .push((*i, Complex::new(eval.re.zero(), eval.re.zero())));
-            }
-        }
-        Ok((central, Some(error)))
+            None,
+        )
     }
 
     pub fn full_numerical_evaluation_without_error(
@@ -4826,53 +6550,21 @@ Evaluated (n_loops=1, mu_r=1) :
         params_complex: &HashMap<String, Complex<Float>, ahash::RandomState>,
         externals: Option<&HashMap<usize, Momentum, ahash::RandomState>>,
     ) -> Result<NumericalEvaluationResult, VakintError> {
-        // Metric traces can introduce epsilon through D = 4 - 2 epsilon.
-        // Contract before extracting Laurent coefficients, keeping scalar
-        // spectator factors opaque throughout the Lorentz contraction.
-        let integral = Vakint::convert_to_dot_notation(settings, integral)?;
-        let epsilon_coeffs_vec = NumericalEvaluationResult::epsilon_coefficients(
-            integral.as_view(),
+        let (expression, parameters) = precision::evaluation_inputs(
+            integral,
             vk_symbol!(&settings.epsilon_symbol),
+            params_real,
+            params_complex,
+            externals,
         )?;
-
-        let binary_prec = settings.get_binary_precision();
-
-        let (map_real, map_complex) =
-            Vakint::get_constants_map(settings, params_real, params_complex, externals).unwrap();
-        let mut map_view: HashMap<AtomView<'_>, Complex<Float>, RandomState> = map_complex
-            .iter()
-            .map(|(k, v)| (k.as_view(), v.clone()))
-            .collect();
-        for (k, v) in map_real.iter() {
-            map_view.insert(
-                k.as_view(),
-                Complex::new(v.clone(), Float::with_val(binary_prec, 0.)),
-            );
-        }
-        let mut epsilon_coeffs_vec_floats = vec![];
-        for (i64, coeff) in epsilon_coeffs_vec.iter() {
-            let coeff_processed = coeff;
-            // for (k, v) in map_view.iter() {
-            //     println!("{} -> {}", k, v);
-            // }
-            // println!("coeff_processed={}", coeff_processed);
-            epsilon_coeffs_vec_floats.push((
-                *i64,
-                match coeff_processed.evaluate_with_prec(&map_view, binary_prec) {
-                    Ok(x) => x,
-                    Err(e) => {
-                        return Err(VakintError::EvaluationError(format!(
-                            "Is some tensor structure left? | Expression: '{}' | Error: '{}'",
-                            coeff.to_canonical_string(),
-                            e
-                        )));
-                    }
-                },
-            ));
-        }
-
-        epsilon_coeffs_vec_floats.sort_by_key(|(i1, _)| *i1);
-        Ok(NumericalEvaluationResult(epsilon_coeffs_vec_floats))
+        precision::evaluate_named_series(
+            expression.as_view(),
+            vk_symbol!(&settings.epsilon_symbol),
+            &parameters,
+            &expression.caller_keys,
+            settings,
+            None,
+        )
     }
 
     fn scalar_numerator(
@@ -4898,13 +6590,74 @@ Evaluated (n_loops=1, mu_r=1) :
         Ok(scalar.expression)
     }
 
+    /// Reject retained sources, which the numerical integrator cannot
+    /// propagate.
+    fn reject_retained_sources(numerator: AtomView) -> Result<(), VakintError> {
+        let mut has_retained_source = false;
+        numerator.visitor(&mut |part| {
+            has_retained_source |= precision::legacy::is_source(part);
+            !has_retained_source
+        });
+        if has_retained_source {
+            return Err(VakintError::InvalidNumerator(
+                "PySecDec cannot propagate the uncertainty of retained NumericalSource coefficients; use a FORM or RustRed evaluation backend for this input".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Evaluate `numerator * integral` with PySecDec through the numerical
+    /// boundary ([`projection::NumericalKernel`]): the coefficients are
+    /// evaluated at the requested point, the integral through the orders that
+    /// their common pole and the normalization's pole require.
+    fn pysecdec_reduce(
+        &self,
+        settings: &VakintSettings,
+        numerator: AtomView,
+        integral_specs: &ReplacementRules,
+        options: &PySecDecOptions,
+        source_id: usize,
+    ) -> Result<Atom, VakintError> {
+        Self::reject_retained_sources(numerator)?;
+        let Some(kernel) = projection::NumericalKernel::new(
+            self,
+            settings,
+            numerator,
+            &integral_specs.canonical_topology,
+            options,
+            &Self::integral_symbols(integral_specs),
+        )?
+        else {
+            return Ok(Atom::Zero);
+        };
+        let evaluated = self.pysecdec_evaluate(
+            &kernel.settings,
+            kernel.kernel.as_view(),
+            integral_specs,
+            &kernel.options,
+            source_id,
+        )?;
+        let loop_count = integral_specs.canonical_topology.get_integral().n_loops as i64;
+        truncation_guard::ensure_known_orders(
+            &evaluated,
+            vk_symbol!(kernel.settings.epsilon_symbol.as_str()),
+            Some(kernel.settings.number_of_terms_in_epsilon_expansion - loop_count - 1),
+            "pySecDec",
+            truncation_guard::plain_name,
+        )?;
+        let evaluated = simplify_real(evaluated.as_view());
+        kernel.restore(settings, evaluated.as_view())
+    }
+
     fn pysecdec_evaluate(
         &self,
         settings: &VakintSettings,
         input_numerator: AtomView,
         integral_specs: &ReplacementRules,
         options: &PySecDecOptions,
+        source_id: usize,
     ) -> Result<Atom, VakintError> {
+        Self::reject_retained_sources(input_numerator)?;
         let integral = integral_specs.canonical_topology.get_integral();
 
         let pysecdec_inputs = if options.reuse_existing_output.is_some()
@@ -5007,102 +6760,75 @@ Evaluated (n_loops=1, mu_r=1) :
                 }
             }
 
-            let mut m = Atom::new();
             let power_list_map = integral_specs.get_propagator_property_list("pow_");
 
             let mass_list_map = integral_specs.get_propagator_property_list("mUVsq_");
-            let mut masses = HashSet::new();
+            // PySecDec spelling of each mass -> its identifier.
+            let mut masses = BTreeMap::new();
             let mut power_list: Vec<i64> = vec![];
 
             let mut loop_momenta_ids_found = HashSet::new();
-            let pysecdec_propagators = format!(
-                "[{}]",
-                integral
-                    .graph
-                    .edges
-                    .iter()
-                    .map(|(e_id, e)| format!(
-                        "'({})**2{}'",
-                        {
-                            m = e.momentum.clone();
-                            power_list.push(
-                                power_list_map
-                                    .get(e_id)
-                                    .unwrap()
-                                    .to_owned()
-                                    .try_into()
-                                    .unwrap(),
-                            );
-                            for i_loop in 1..=integral.n_loops {
-                                let p = vk_parse!(format!("k({})", i_loop).as_str()).unwrap();
-                                if utils::could_match(&p.to_pattern(), m.as_view()) {
-                                    loop_momenta_ids_found.insert(i_loop);
-                                }
-                                m = m.replace(p.to_pattern()).with(
-                                    vk_parse!(format!("k{}", i_loop).as_str())
-                                        .unwrap()
-                                        .to_pattern(),
-                                );
-                            }
-                            m.as_view()
-                                .render()
-                                .with(&RenderOptions::file_no_namespace())
-                                .to_string()
-                        },
-                        {
-                            //let m = mass_list_map.get(e_id).unwrap().to_owned();
-                            let (m, m_sq) = match mass_list_map.get(e_id).unwrap().to_owned() {
-                                Atom::Var(s) => (
-                                    Atom::pow(&Atom::Var(s.clone()), Atom::num(1) / Atom::num(2)),
-                                    Atom::Var(s.clone()),
-                                ),
-                                Atom::Pow(m) => {
-                                    let base = m.to_pow_view().get_base().to_owned();
-                                    let exp = m.to_pow_view().get_exp();
-                                    match base {
-                                        Atom::Var(s) if exp == Atom::num(2).as_view() => {
-                                            (Atom::Var(s.clone()), Atom::Pow(m.clone()))
-                                        }
-
-                                        _ => {
-                                            panic!(
-                                                "Could not find mass symbol in integral:\n{}",
-                                                integral
-                                            );
-                                        }
-                                    }
-                                }
-                                _ => {
-                                    panic!("Could not find mass symbol in integral:\n{}", integral);
-                                }
-                            };
-
-                            if m.is_zero() {
-                                "".into()
-                            } else {
-                                let mass_symbol_to_add = match (m.clone(), m_sq.clone()) {
-                                    (Atom::Var(a), _) => a.get_symbol(),
-                                    (_, Atom::Var(asq)) => asq.get_symbol(),
-                                    _ => panic!(
-                                        "Could not find mass symbol for integral:\n{}",
-                                        integral
-                                    ),
-                                };
-                                masses.insert(pysecdec_encode(&undress_vakint_symbols(
-                                    &get_full_name(&mass_symbol_to_add),
-                                )));
-                                format!(
-                                    "-{}",
-                                    pysecdec_encode(&undress_vakint_symbols(
-                                        &m_sq.to_canonical_string()
-                                    ))
-                                )
-                            }
+            let mut propagators = Vec::with_capacity(integral.graph.edges.len());
+            for (e_id, e) in integral.graph.edges.iter() {
+                let mut m = e.momentum.clone();
+                power_list.push(
+                    power_list_map
+                        .get(e_id)
+                        .unwrap()
+                        .to_owned()
+                        .try_into()
+                        .unwrap(),
+                );
+                for i_loop in 1..=integral.n_loops {
+                    let p = vk_parse!(format!("k({})", i_loop).as_str()).unwrap();
+                    if utils::could_match(&p.to_pattern(), m.as_view()) {
+                        loop_momenta_ids_found.insert(i_loop);
+                    }
+                    m = m.replace(p.to_pattern()).with(
+                        vk_parse!(format!("k{}", i_loop).as_str())
+                            .unwrap()
+                            .to_pattern(),
+                    );
+                }
+                let momentum = m
+                    .as_view()
+                    .render()
+                    .with(&RenderOptions::file_no_namespace())
+                    .to_string();
+                // Each mass is a declared real parameter of the package: the
+                // squared mass is a symbol or the square of a symbol.
+                let m_sq = mass_list_map.get(e_id).unwrap().to_owned();
+                let mass_symbol = match m_sq.as_view() {
+                    AtomView::Var(symbol) => Some(symbol.get_symbol()),
+                    AtomView::Pow(power) => match power.get_base_exp() {
+                        (AtomView::Var(symbol), exponent) if exponent == Atom::num(2).as_view() => {
+                            Some(symbol.get_symbol())
                         }
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(mass_symbol) = mass_symbol else {
+                    return Err(VakintError::UnsupportedPySecDecMass(
+                        m_sq.to_canonical_string(),
+                        integral.to_string(),
+                    ));
+                };
+                let identifier = undress_vakint_symbols(&get_full_name(&mass_symbol));
+                let encoded = pysecdec_encode(&identifier);
+                if let Some(other) = masses.insert(encoded.clone(), identifier.clone())
+                    && other != identifier
+                {
+                    return Err(VakintError::PySecDecError(format!(
+                        "'{other}' and '{identifier}' have the same PySecDec identifier '{encoded}'; rename one of them"
+                    )));
+                }
+                propagators.push(format!(
+                    "'({momentum})**2-{}'",
+                    pysecdec_encode(&undress_vakint_symbols(&m_sq.to_canonical_string()))
+                ));
+            }
+            let pysecdec_propagators = format!("[{}]", propagators.join(", "));
             let n_loops_in_topology = loop_momenta_ids_found.len();
 
             // This should always hold, because pinched higher loops that reduce the loop counts must be captured by lower loop count topologies.
@@ -5198,19 +6924,31 @@ Evaluated (n_loops=1, mu_r=1) :
             );
             let numerator_path = String::from("numerator.txt");
             vars.insert("numerator_path".into(), numerator_path.clone());
-            // Expand the numerator around epsilon=0 to make sure it is polynomial.
-            // The owning scalar-coefficient batch now performs that series at
-            // the order required by the integral's pole bound. Its synthetic
-            // kernel is already polynomial here; truncating it again can
-            // discard coefficient orders needed by multi-loop poles.
-            // Keep the complete namespace and parenthesize complex numeric
-            // coefficients before encoding the expression for PySecDec.
-            let numerator_expression = Vakint::serialize_expression(processed_numerator.as_view());
+            // The numerical boundary already expanded the coefficients at the
+            // order the integral's pole bound requires: this kernel is a
+            // polynomial in epsilon, and truncating it again could discard
+            // coefficient orders needed by multi-loop poles. Keep the complete
+            // namespace and parenthesize complex numeric coefficients before
+            // encoding the expression for PySecDec.
+            // Rename the regulator to PySecDec's `eps` by symbol identity
+            // before serialization: a textual replacement of its spelling
+            // would also rewrite every identifier that contains it.
+            let regulator = vk_symbol!(settings.epsilon_symbol.as_str());
+            let pysecdec_regulator = vk_symbol!("eps");
+            if regulator != pysecdec_regulator
+                && processed_numerator.contains_symbol(pysecdec_regulator)
+            {
+                return Err(VakintError::PySecDecError(format!(
+                    "the numerator symbol {} has the PySecDec spelling of the regulator; rename it",
+                    Atom::var(pysecdec_regulator)
+                )));
+            }
+            let renamed_numerator = processed_numerator
+                .replace(Atom::var(regulator).to_pattern())
+                .with(Atom::var(pysecdec_regulator).to_pattern());
+            let numerator_expression = Vakint::serialize_expression(renamed_numerator.as_view());
             let mut numerator_string =
-                pysecdec_encode(&undress_vakint_symbols(&numerator_expression).replace(
-                    &undress_vakint_symbols(settings.epsilon_symbol.as_str()),
-                    "eps",
-                ));
+                pysecdec_encode(&undress_vakint_symbols(&numerator_expression));
             // Serialized complex numbers always include their numeric imaginary
             // coefficient (also +/-1). Match that token, not an imaginary
             // character inside a namespaced user parameter identifier.
@@ -5391,10 +7129,8 @@ Evaluated (n_loops=1, mu_r=1) :
             vars.insert("couplings_prefactor".into(), "'1'".into());
             vars.insert("couplings_values".into(), "{}".into());
 
-            let rendered = Self::render_template(
-                include_str!("../templates/run_pySecDec_template.txt"),
-                &vars,
-            );
+            let template = data_assets::TEMPLATES_RUN_PYSECDEC_TEMPLATE_TXT.text()?;
+            let rendered = Self::render_template(&template, &vars);
 
             vec![
                 ("run_pySecDec.py".into(), rendered),
@@ -5422,6 +7158,7 @@ Evaluated (n_loops=1, mu_r=1) :
             settings.temporary_directory.clone(),
         )?;
 
+        Self::check_pysecdec_streams(&pysecdec_output)?;
         if !options.quiet {
             info!(
                 "PySecDec raw output:\ncentral: {}\nerror : {}",
@@ -5435,6 +7172,35 @@ Evaluated (n_loops=1, mu_r=1) :
             String::from("ep^(-1)*(7.9539672483176226e-17+(0.0000000000000000e+00)*I)+ep^(0)*(5.9466474629934134e-17+(0.0000000000000000e+00)*I)+ep^(1)*(1.1644579020645423e-16+(0.0000000000000000e+00)*I)+ep^(2)*(8.0813279157421749e-17+(0.0000000000000000e+00)*I)")
         ];
         */
+        Self::process_pysecdec_output(
+            settings,
+            integral.n_loops as i64,
+            source_id,
+            &pysecdec_output,
+        )
+    }
+
+    /// PySecDec's output is two streams: central values and statistical
+    /// errors. Checked before any stream is read.
+    fn check_pysecdec_streams(output: &[String]) -> Result<(), VakintError> {
+        if output.len() != 2 {
+            return Err(VakintError::EvaluationError(format!(
+                "PySecDec returned {} streams; expected central values and statistical errors",
+                output.len(),
+            )));
+        }
+        Ok(())
+    }
+
+    /// Preserve the independent finite coefficients before normalization mixes
+    /// epsilon orders. The numerical integrator itself never sees private leaves.
+    fn process_pysecdec_output(
+        settings: &VakintSettings,
+        n_loops: i64,
+        source_id: usize,
+        output: &[String],
+    ) -> Result<Atom, VakintError> {
+        Self::check_pysecdec_streams(output)?;
         let log_mu_sq = function!(
             Symbol::LOG,
             vk_parse!(settings.mu_r_sq_symbol.as_str()).unwrap()
@@ -5445,49 +7211,69 @@ Evaluated (n_loops=1, mu_r=1) :
                 "(  1𝑖*(𝜋^((4-2*{eps})/2))\
                 )^{n_loops}",
                 eps = settings.epsilon_symbol,
-                n_loops = integral.n_loops
+                n_loops = n_loops
             )
             .as_str()
         )
         .unwrap();
 
-        let evaluated_integral = pysecdec_output
+        let evaluated_integral = output
             .iter()
-            .map(|out| match vk_parse!(out.replace("I", "𝑖").as_str()) {
-                Ok(mut processed) => {
-                    processed = processed
-                        .replace(vk_parse!("ep").unwrap().to_pattern())
-                        .with(vk_parse!(&settings.epsilon_symbol).unwrap().to_pattern());
-                    processed = processed
-                        * pysecdec_normalization_correction.to_owned()
-                        * settings
-                            .get_integral_normalization_factor_atom()?
-                            .replace(S.n_loops.to_pattern())
-                            .with(Atom::num(integral.n_loops as i64).to_pattern());
+            .enumerate()
+            .map(
+                |(stream, out)| match vk_parse!(out.replace("I", "𝑖").as_str()) {
+                    Ok(mut processed) => {
+                        processed = processed
+                            .replace(vk_parse!("ep").unwrap().to_pattern())
+                            .with(vk_parse!(&settings.epsilon_symbol).unwrap().to_pattern());
+                        processed = precision::legacy::stage_table(
+                            function!(
+                                vk_symbol!("pysecdec_result"),
+                                source_id as i64,
+                                stream as i64
+                            )
+                            .as_view(),
+                            processed.as_view(),
+                            vk_symbol!(&settings.epsilon_symbol),
+                            "PySecDec",
+                        )?;
+                        // pySecDec integrates through the requested order only:
+                        // mark the next order unknown, so that a normalization
+                        // factor with an ε pole cannot silently drop it.
+                        processed += truncation_guard::unknown_tail(
+                            vk_symbol!(&settings.epsilon_symbol),
+                            settings.number_of_terms_in_epsilon_expansion - n_loops,
+                            &Atom::var(vk_symbol!("pySecDec_integral")),
+                        );
+                        processed = processed
+                            * pysecdec_normalization_correction.to_owned()
+                            * settings
+                                .get_staged_integral_normalization_factor_atom()?
+                                .replace(S.n_loops.to_pattern())
+                                .with(Atom::num(n_loops).to_pattern());
 
-                    let expanded_evaluation = match processed.series(
-                        vk_symbol!(settings.epsilon_symbol.as_str()),
-                        Atom::Zero.as_atom_view(),
-                        Rational::from(
-                            settings.number_of_terms_in_epsilon_expansion
-                                - (integral.n_loops as i64)
-                                - 1,
-                        ),
-                    ) {
-                        Ok(a) => a,
-                        Err(e) => return Err(VakintError::SymbolicaError(e.to_string())),
-                    };
+                        let expanded_evaluation = match processed.series(
+                            vk_symbol!(settings.epsilon_symbol.as_str()),
+                            Atom::Zero.as_atom_view(),
+                            Rational::from(
+                                settings.number_of_terms_in_epsilon_expansion - n_loops - 1,
+                            ),
+                        ) {
+                            Ok(a) => a,
+                            Err(e) => return Err(VakintError::SymbolicaError(e.to_string())),
+                        };
 
-                    let mut evaluated_i = expanded_evaluation.to_atom();
+                        let mut evaluated_i = expanded_evaluation.to_atom();
 
-                    evaluated_i = evaluated_i
-                        .replace(vk_parse!("log_mu_sq").unwrap().to_pattern())
-                        .with(log_mu_sq.to_pattern());
+                        evaluated_i = evaluated_i
+                            .replace(vk_parse!("log_mu_sq").unwrap().to_pattern())
+                            .with(log_mu_sq.to_pattern());
 
-                    Ok(evaluated_i)
-                }
-                Err(err) => Err(VakintError::PySecDecOutputParsingError(out.clone(), err)),
-            })
+                        Ok(evaluated_i)
+                    }
+                    Err(err) => Err(VakintError::PySecDecOutputParsingError(out.clone(), err)),
+                },
+            )
             .collect::<Result<Vec<_>, VakintError>>()?;
 
         Ok(evaluated_integral[0].to_owned()
@@ -5591,7 +7377,7 @@ Evaluated (n_loops=1, mu_r=1) :
         // Make sure to undo the dot product notation.
         // If it was not used, the command below will do nothing.
         let mut form_expression = numerator * alphaloop_expression.to_owned();
-        form_expression = Vakint::convert_to_dot_notation(settings, form_expression.as_view())?;
+        form_expression = Vakint::expand_to_dot_notation(form_expression.as_view());
         // println!("Input expression with dot products : {}", form_expression);
 
         let mut vector_mapping: BTreeMap<Atom, Atom> = BTreeMap::new();
@@ -5672,10 +7458,8 @@ Evaluated (n_loops=1, mu_r=1) :
         vars.insert("numerator".into(), form_expression);
         vars.insert("additional_symbols".into(), form_header_additions);
 
-        let rendered = Self::render_template(
-            include_str!("../templates/run_alphaloop_integral_evaluation.txt"),
-            &vars,
-        );
+        let template = data_assets::TEMPLATES_RUN_ALPHALOOP_INTEGRAL_EVALUATION_TXT.text()?;
+        let rendered = Self::render_template(&template, &vars);
         let form_result = self.run_form(
             settings,
             &["integrateduv.frm".into()],
@@ -5711,8 +7495,11 @@ Evaluated (n_loops=1, mu_r=1) :
         //         .join("\n")
         // );
 
-        let mut evaluated_integral =
-            self.process_form_output(settings, form_result, indices, vector_mapping)?;
+        // FORM appends an `alarm…` symbol beyond the last known order of every
+        // master; make those the shared unknown tails checked after truncation.
+        let mut evaluated_integral = truncation_guard::alphaloop_alarms_to_unknown_tails(
+            &self.process_form_output(settings, form_result, indices, vector_mapping)?,
+        );
         debug!(
             "{}: raw result from FORM:\n{}",
             "AlphaLoop".green(),
@@ -5736,22 +7523,33 @@ Evaluated (n_loops=1, mu_r=1) :
             Atom::var(vk_symbol!(settings.mu_r_sq_symbol.as_str()))
         );
         if opts.susbstitute_masters {
+            symbolica_data::Asset::prepare(
+                data_assets::ALL,
+                "vakint/numerics/alphaloop_numerics/",
+            )?;
+            master_precision::MasterPrecisionWarnings::new(settings).check_substitutions(
+                evaluated_integral.as_view(),
+                DIRECT_SUBSTITUTIONS
+                    .iter()
+                    .map(|(source, (target, condition))| (source, target, Some(condition))),
+            );
             let processed_constants = DIRECT_SUBSTITUTIONS
                 .iter()
                 .map(|(src, (trgt, condition))| {
-                    (
-                        src,
-                        (
-                            set_precision_in_polynomial_atom(
+                    let target =
+                        if inspection::constants::builtin_definition(src.as_view())?.is_some() {
+                            src.clone()
+                        } else {
+                            precision::legacy::stage_table(
+                                src.as_view(),
                                 trgt.as_view(),
                                 vk_symbol!("ep"),
-                                settings,
-                            ),
-                            condition.clone(),
-                        ),
-                    )
+                                "AlphaLoop",
+                            )?
+                        };
+                    Ok((src, (target, condition.clone())))
                 })
-                .collect::<Vec<_>>();
+                .collect::<Result<Vec<_>, VakintError>>()?;
             // for (a, (b, _c)) in processed_constants.clone() {
             //     println!("{} -> {}", a, b);
             // }
@@ -5767,7 +7565,7 @@ Evaluated (n_loops=1, mu_r=1) :
                 }
                 res
             }));
-            evaluated_integral = r;
+            evaluated_integral = crate::hpl::normalize_constants(r.as_view())?;
         }
 
         //*((2*𝜋)^(2*{eps}))\
@@ -5798,7 +7596,7 @@ Evaluated (n_loops=1, mu_r=1) :
         evaluated_integral = evaluated_integral
             * alphaloop_normalization_correction
             * settings
-                .get_integral_normalization_factor_atom()?
+                .get_staged_integral_normalization_factor_atom()?
                 .as_view()
                 .replace(S.n_loops.to_pattern())
                 .with(Atom::num(integral.n_loops as i64).to_pattern());
@@ -5823,60 +7621,6 @@ Evaluated (n_loops=1, mu_r=1) :
             .with(log_mu_sq.to_pattern());
 
         Ok(evaluated_integral)
-    }
-
-    fn get_pysecdec_version(&self, settings: &VakintSettings) -> Result<String, VakintError> {
-        let mut cmd = Command::new(settings.python_exe_path.as_str());
-        cmd.arg("-c");
-        cmd.arg("import pySecDec; print(pySecDec.__version__)");
-        let output = if let Ok(o) = cmd.output() {
-            o
-        } else {
-            return Err(VakintError::PySecDecUnavailable);
-        };
-        if !ExitStatus::success(&output.status) {
-            return Err(VakintError::PySecDecUnavailable);
-        }
-        let output_str = String::from_utf8_lossy(&output.stdout).into_owned();
-        let re = Regex::new(r"([\.|\d]+)").unwrap();
-        let mut versions = vec![];
-        for (_, [version]) in re.captures_iter(output_str.as_str()).map(|ci| ci.extract()) {
-            versions.push(version);
-        }
-        if versions.is_empty() {
-            return Err(VakintError::PySecDecVersion(format!(
-                "Could not obtain PySecDec version from command:\n{:?}\nOutput was:\n{}",
-                cmd, output_str
-            )));
-        }
-        Ok(versions[0].into())
-    }
-
-    fn get_form_version(&self, settings: &VakintSettings) -> Result<String, VakintError> {
-        let mut cmd = Command::new(settings.form_exe_path.as_str());
-        cmd.arg("-version");
-        let output = if let Ok(o) = cmd.output() {
-            o
-        } else {
-            return Err(VakintError::FormUnavailable);
-        };
-
-        if !ExitStatus::success(&output.status) {
-            return Err(VakintError::FormUnavailable);
-        }
-        let output_str = String::from_utf8_lossy(&output.stdout).into_owned();
-        let re = Regex::new(r"FORM\s([\.|\d]+)").unwrap();
-        let mut versions = vec![];
-        for (_, [version]) in re.captures_iter(output_str.as_str()).map(|ci| ci.extract()) {
-            versions.push(version);
-        }
-        if versions.is_empty() {
-            return Err(VakintError::FormVersion(format!(
-                "Could not obtain form version from command:\n{:?}\nOutput was:\n{}",
-                cmd, output_str
-            )));
-        }
-        Ok(versions[0].into())
     }
 
     pub fn convert_from_dot_notation(atom: AtomView) -> Atom {
@@ -5987,18 +7731,198 @@ Evaluated (n_loops=1, mu_r=1) :
         VakintTerm::repair_expanded_spenso_vector_slots(indexed.as_view())
     }
 
+    /// Whether `symbol` may head an indexed vector `v(id, index)` of
+    /// [`Self::expand_to_dot_notation`]. Declared scalar functions retain
+    /// their arguments even when they resemble (vector id, index), as do
+    /// native CAS scalar functions. Vakint's metric `g(i, j)` is never a
+    /// vector: with integer indices it resembles one (`g(1, 3)` would read as
+    /// the vector `g(1)` with index 3, or `g(3)` with index 1: `g` is
+    /// symmetric), and a metric contracted with another metric was then
+    /// turned into a meaningless `dot(g(..), ..)`.
+    fn is_dot_notation_vector_head(symbol: Symbol) -> bool {
+        symbol != S.g
+            && !symbol.is_scalar()
+            && !crate::hpl::is_projection_symbol(symbol)
+            && (symbol.get_namespace() != "symbolica"
+                || !symbolica::state::State::is_builtin(symbol.get_stripped_name()))
+    }
+
+    /// The arguments that the dot-notation pattern `v_(id_,idx_)` can bind
+    /// to `idx_` in `atom`: a function of two arguments with a vector head
+    /// and a number `id_`, in either order for a symmetric head (the matcher
+    /// permutes its arguments). Both `None` if the pattern cannot match.
+    fn indexed_vector_indices(atom: AtomView<'_>) -> [Option<AtomView<'_>>; 2] {
+        let AtomView::Fun(function) = atom else {
+            return [None, None];
+        };
+        let symbol = function.get_symbol();
+        if function.get_nargs() != 2 {
+            return [None, None];
+        }
+        let mut arguments = function.iter();
+        let (first, second) = (arguments.next().unwrap(), arguments.next().unwrap());
+        let unordered =
+            symbol.is_symmetric() || symbol.is_antisymmetric() || symbol.is_cyclesymmetric();
+        let is_number = |argument: AtomView| matches!(argument, AtomView::Num(_));
+        let (first_binds, second_binds) = (is_number(first), unordered && is_number(second));
+        // the head test (symbol attributes and names) only where a number
+        // argument lets the pattern bind: a numerator's many scalar products
+        // `dot(k(i), k(j))` never reach it
+        if !(first_binds || second_binds) || !Self::is_dot_notation_vector_head(symbol) {
+            return [None, None];
+        }
+        [first_binds.then_some(second), second_binds.then_some(first)]
+    }
+
+    /// Whether a replacement of [`Self::dot_notation_passes`] can match in
+    /// `atom`; if not, the passes return `atom` unchanged. Every pattern binds
+    /// indexed vectors ([`Self::indexed_vector_indices`]): `v_(id_,idx_)^n_`
+    /// one as the base of a power, `v1_(id1_,idx_)*v2_(id2_,idx_)` two factors
+    /// of one product with a common index, and
+    /// `g(idx1_,idx2_)*v1_(id1_,idx1_)*v2_(id2_,idx2_)` two factors of a
+    /// product with a metric factor.
+    pub(crate) fn dot_notation_passes_may_apply(atom: AtomView) -> bool {
+        let is_indexed_vector = |view| {
+            Self::indexed_vector_indices(view)
+                .iter()
+                .any(Option::is_some)
+        };
+        let mut found = false;
+        atom.visitor(&mut |part| {
+            if found {
+                return false;
+            }
+            found = match part {
+                AtomView::Pow(power) => is_indexed_vector(power.get_base_exp().0),
+                AtomView::Mul(product) => {
+                    let vectors = product
+                        .iter()
+                        .map(Self::indexed_vector_indices)
+                        .filter(|indices| indices.iter().any(Option::is_some))
+                        .collect::<Vec<_>>();
+                    let metric = || {
+                        product.iter().any(|factor| {
+                            matches!(factor, AtomView::Fun(function)
+                                if function.get_symbol() == vk_symbol!("g"))
+                        })
+                    };
+                    let common_index = || {
+                        vectors.iter().enumerate().any(|(position, left)| {
+                            vectors[position + 1..].iter().any(|right| {
+                                left.iter()
+                                    .flatten()
+                                    .any(|index| right.iter().flatten().any(|other| other == index))
+                            })
+                        })
+                    };
+                    vectors.len() >= 2 && (metric() || common_index())
+                }
+                _ => false,
+            };
+            !found
+        });
+        found
+    }
+
+    /// Expand `atom` and write its contracted vector pairs in Vakint's dot
+    /// notation (`dot(p(1),k(1))`, squares included). Unlike
+    /// [`Self::convert_to_dot_notation`], scalar sums are distributed.
+    pub fn expand_to_dot_notation(atom: AtomView) -> Atom {
+        // One summand at a time: the unmerged expansion of a large sum is
+        // many times the size of the merged one.
+        let expanded = crate::utils::expand_merging(atom);
+        // Input the passes cannot match, such as a numerator that is in dot
+        // notation already, is returned unchanged.
+        if !Self::dot_notation_passes_may_apply(expanded.as_view()) {
+            debug_assert_eq!(
+                Self::dot_notation_passes(expanded.clone()),
+                expanded,
+                "a dot-notation pass changed an input it cannot match"
+            );
+            return expanded;
+        }
+        Self::dot_notation_passes(expanded)
+    }
+
+    /// Contract existing Lorentz factors (dot products, metric contractions
+    /// and traces, in `4-2*epsilon` dimensions with the settings' regulator)
+    /// without distributing scalar sums; contractions crossing additive
+    /// factors stay in their index component. Malformed index structures are
+    /// [`VakintError::InvalidNumerator`].
     pub fn convert_to_dot_notation(
         settings: &VakintSettings,
         atom: AtomView,
     ) -> Result<Atom, VakintError> {
-        // Contract existing tensor factors without distributing scalar sums.
-        // Dot products, metric contractions and traces share this boundary;
-        // contractions crossing additive factors stay in their index component.
         Ok(lorentz::LorentzTensor::parse(
             atom,
             &(Atom::num(4) - Atom::num(2) * Atom::var(vk_symbol!(&settings.epsilon_symbol))),
         )?
         .expression)
+    }
+
+    /// The replacement passes of [`Self::expand_to_dot_notation`] on an
+    /// expanded expression, repeated until nothing changes.
+    fn dot_notation_passes(mut old_expr: Atom) -> Atom {
+        let vector_head_condition = WildcardRestriction::Filter(Box::new(|matched| {
+            let symbol = match matched {
+                Match::Single(AtomView::Var(variable)) => variable.get_symbol(),
+                Match::FunctionName(symbol) => *symbol,
+                _ => return false,
+            };
+            Self::is_dot_notation_vector_head(symbol)
+        }));
+
+        loop {
+            let mut expr = old_expr
+                .replace(vk_parse!("v_(id_,idx_)^n_").unwrap().to_pattern())
+                .when(
+                    &(Condition::from((vk_symbol!("v_"), vector_head_condition.clone()))
+                        & Condition::from((vk_symbol!("id_"), number_condition()))
+                        & Condition::from((vk_symbol!("n_"), even_condition()))),
+                )
+                .with(
+                    vk_parse!("dot(v_(id_),v_(id_))^(n_/2)")
+                        .unwrap()
+                        .to_pattern(),
+                );
+
+            // dot products
+            expr = expr
+                .replace(
+                    vk_parse!("v1_(id1_,idx_)*v2_(id2_,idx_)")
+                        .unwrap()
+                        .to_pattern(),
+                )
+                .when(
+                    &(Condition::from((vk_symbol!("v1_"), vector_head_condition.clone()))
+                        & Condition::from((vk_symbol!("v2_"), vector_head_condition.clone()))
+                        & Condition::from((vk_symbol!("id1_"), number_condition()))
+                        & Condition::from((vk_symbol!("id2_"), number_condition()))),
+                )
+                .with(vk_parse!("dot(v1_(id1_),v2_(id2_))").unwrap().to_pattern());
+
+            // metric contraction
+            expr = expr
+                .replace(
+                    vk_parse!("g(idx1_,idx2_)*v1_(id1_,idx1_)*v2_(id2_,idx2_)")
+                        .unwrap()
+                        .to_pattern(),
+                )
+                .when(
+                    &(Condition::from((vk_symbol!("v1_"), vector_head_condition.clone()))
+                        & Condition::from((vk_symbol!("v2_"), vector_head_condition.clone()))
+                        & Condition::from((vk_symbol!("id1_"), number_condition()))
+                        & Condition::from((vk_symbol!("id2_"), number_condition()))),
+                )
+                .with(vk_parse!("dot(v1_(id1_),v2_(id2_))").unwrap().to_pattern());
+
+            if expr == old_expr {
+                break;
+            } else {
+                old_expr = expr.to_owned();
+            }
+        }
+        old_expr
     }
 
     pub fn identify_vector_indices(numerator: AtomView) -> Result<Vec<Atom>, VakintError> {
@@ -6017,14 +7941,7 @@ Evaluated (n_loops=1, mu_r=1) :
         while let Some(m) = vector_matcher.next_detailed() {
             if let Match::FunctionName(vec_symbol) = m.match_stack.get(vk_symbol!("vec_")).unwrap()
             {
-                if [
-                    // LOOP_MOMENTUM_SYMBOL,
-                    // EXTERNAL_MOMENTUM_SYMBOL,
-                    "vec1", "vec",
-                ]
-                .iter()
-                .any(|s| *vec_symbol == vk_symbol!(s))
-                {
+                if [vk_symbol!("vec1"), vk_symbol!("vec")].contains(vec_symbol) {
                     indices.insert(m.match_stack.get(vk_symbol!("idx_")).unwrap().to_atom());
                 }
             } else {
@@ -6127,8 +8044,8 @@ Evaluated (n_loops=1, mu_r=1) :
                 match settings.precision_for_input_float_rationalization {
                     InputFloatRationalizationPrecision::FullPrecision => {}
                     InputFloatRationalizationPrecision::TargetPrecision => {
-                        re.set_prec(binary_prec);
-                        im.set_prec(binary_prec);
+                        re.set_prec(binary_prec.min(re.prec()));
+                        im.set_prec(binary_prec.min(im.prec()));
                     }
                 };
                 **out = function!(
@@ -6262,32 +8179,21 @@ Evaluated (n_loops=1, mu_r=1) :
         // without their user data, normalization callbacks, and other registered metadata.
         for user_f in user_functions.iter() {
             let litteral_form_name = format!("[{}]", user_f.get_name());
-            if user_f.get_namespace() == NAMESPACE {
-                // Only Vakint names were stripped from the canonical expression;
-                // user functions in every other namespace retain their full name.
-                string_replacements.insert(
-                    user_f.get_stripped_name().into(),
-                    litteral_form_name.clone(),
-                );
-                // processed_str = processed_str.replace(user_f.get_stripped_name(), &litteral_form_name);
-            } else {
-                string_replacements.insert(get_full_name(user_f), litteral_form_name.clone());
-            }
+            // Match the same canonical spelling and namespace transform as
+            // the serialized expression. Symbolica constants and extension
+            // functions can retain qualified names, unlike its builtin heads.
+            string_replacements.insert(
+                undress_vakint_symbols(&get_full_name(user_f)),
+                litteral_form_name.clone(),
+            );
             form_header_functions.push(litteral_form_name);
         }
         for user_v in user_variables.iter() {
             let litteral_form_name = format!("[{}]", user_v.get_name());
-            if user_v.get_namespace() == NAMESPACE {
-                // Match the same Vakint-only stripping used for functions above;
-                // other user variables retain their canonical namespace prefix.
-                string_replacements.insert(
-                    user_v.get_stripped_name().into(),
-                    litteral_form_name.clone(),
-                );
-                // processed_str = processed_str.replace(user_v.get_stripped_name(), &litteral_form_name);
-            } else {
-                string_replacements.insert(get_full_name(user_v), litteral_form_name.clone());
-            }
+            string_replacements.insert(
+                undress_vakint_symbols(&get_full_name(user_v)),
+                litteral_form_name.clone(),
+            );
             form_header_symbols.push(litteral_form_name);
         }
         let mut form_header_additions = vec![];
@@ -6306,8 +8212,8 @@ Evaluated (n_loops=1, mu_r=1) :
         if !substitute_indices {
             indices.clear();
         }
+        // Numeric serialization emits an explicit coefficient before the unit.
         string_replacements.insert("𝑖".into(), "*i_".into());
-        //processed_str = processed_str.replace("𝑖", " i_");
         // println!("String replacements: {}", string_replacements.iter().map(|(k,v)| format!("{} -> {}", k, v)).collect::<Vec<_>>().join(", "));
 
         processed_str = utils::multi_string_replace(processed_str, &string_replacements);
@@ -6347,6 +8253,39 @@ Evaluated (n_loops=1, mu_r=1) :
             .collect();
 
         Ok((form_header_additions, expression_str, indices))
+    }
+
+    fn parse_form_output_expression(expression: &str) -> Result<Atom, String> {
+        use symbolica::{
+            atom::UserData,
+            parser::{ParseSettings, Token},
+            state::{State, Workspace},
+            with_default_namespace,
+        };
+
+        // Restore stripped Vakint names before parsing can resolve them through
+        // Symbolica's process-wide built-in names (`x` must stay `vakint::x`).
+        // Literal indices carry canonical declarations, which omit user data:
+        // reuse exact registered declarations, retaining representation metadata
+        // and the parser's rejection of conflicting attributes or tags.
+        let mut symbols: std::collections::HashMap<_, _, ahash::RandomState> = SYMBOL_REGISTRY
+            .iter()
+            .map(|symbol| (symbol.get_stripped_name().into(), *symbol))
+            .collect();
+        symbols.extend(
+            State::symbol_iter()
+                .filter(|(symbol, _)| !matches!(symbol.get_data(), UserData::None))
+                .map(|(symbol, _)| (Atom::var(symbol).to_canonical_string().into(), symbol)),
+        );
+        let namespace = with_default_namespace!(expression, NAMESPACE);
+        Workspace::get_local().with(|workspace| {
+            Token::parse_with_atom_info(
+                expression,
+                ParseSettings::default(),
+                Some((&namespace, &mut symbols, workspace)),
+            )?
+            .to_atom(&namespace, &mut symbols, workspace)
+        })
     }
 
     pub fn process_form_output(
@@ -6391,21 +8330,8 @@ Evaluated (n_loops=1, mu_r=1) :
         // );
         // Restore stripped Vakint names before parsing can resolve them through
         // Symbolica's process-wide built-in names. Canonical user names remain explicit.
-        let parsed_form_output = Workspace::get_local().with(|ws| {
-            let input = symbolica::with_default_namespace!(processed_form_str.as_str(), NAMESPACE);
-            let mut name_map = SYMBOL_REGISTRY
-                .iter()
-                .map(|symbol| (symbol.get_stripped_name().into(), *symbol))
-                .collect();
-            let token = SymbolicaToken::parse_with_atom_info(
-                input.data,
-                ParseSettings::default(),
-                Some((&input, &mut name_map, ws)),
-            )?;
-            token.to_atom(&input, &mut name_map, ws)
-        });
         // Map back the integer indices to the original expressions if substitutions took place
-        match parsed_form_output {
+        match Self::parse_form_output_expression(&processed_form_str) {
             Ok(mut processed) => {
                 processed = processed
                     .replace(vk_parse!("rat(x_,y_)").unwrap().to_pattern())
@@ -6526,6 +8452,7 @@ Evaluated (n_loops=1, mu_r=1) :
         reused_path: Option<String>,
         temporary_directory: Option<String>,
     ) -> Result<Vec<String>, VakintError> {
+        citations::USED_CITATIONS.record(citations::CitationSource::PySecDec);
         let mut generate_pysecdec_sources = true;
         let tmp_dir = if let Some(reused_path_specified) = reused_path.as_ref() {
             let specified_dir = PathBuf::from(reused_path_specified);
@@ -6624,6 +8551,7 @@ Evaluated (n_loops=1, mu_r=1) :
         clean: bool,
         temporary_directory: Option<String>,
     ) -> Result<String, VakintError> {
+        citations::USED_CITATIONS.record(citations::CitationSource::Form);
         let tmp_dir = create_unique_tmp_run_dir(temporary_directory.as_deref(), "vakint_temp")?;
 
         for resource in resources.iter() {
@@ -6631,8 +8559,9 @@ Evaluated (n_loops=1, mu_r=1) :
                 .iter()
                 .find(|(name, _)| *name == resource)
                 .unwrap()
-                .1;
-            fs::write(tmp_dir.join(resource), source)?;
+                .1
+                .bytes()?;
+            fs::write(tmp_dir.join(resource), &*source)?;
         }
         fs::write(tmp_dir.join(&input.0), &input.1)?;
         USED_CITATIONS.record(CitationSource::Form);
@@ -6650,7 +8579,15 @@ Evaluated (n_loops=1, mu_r=1) :
             debug!("Temporary run directory: {}", tmp_dir.display());
         }
         //println!("Running {} with command: {:?}", "FORM".green(), cmd);
-        let output = cmd.stderr(Stdio::piped()).stdout(Stdio::piped()).output()?;
+        let output = cmd
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .output()
+            .map_err(|error| VakintError::FormRequired {
+                required_by: "the requested FORM-based computation".into(),
+                form_exe_path: settings.form_exe_path.clone(),
+                reason: error.to_string(),
+            })?;
         // println!("{}", String::from_utf8_lossy(&output.stdout));
         if !ExitStatus::success(&output.status) {
             return Err(VakintError::FormError(
@@ -6675,17 +8612,100 @@ Evaluated (n_loops=1, mu_r=1) :
         Ok(result)
     }
 
+    fn next_input_request_id() -> Result<u64, VakintError> {
+        static NEXT_INPUT_REQUEST: AtomicU64 = AtomicU64::new(0);
+        NEXT_INPUT_REQUEST
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+                next.checked_add(1)
+            })
+            .map_err(|_| {
+                VakintError::NumericalPrecision("input source identity space exhausted".into())
+            })
+    }
+
+    fn stage_input_coefficients(
+        settings: &VakintSettings,
+        input: AtomView,
+    ) -> Result<Atom, VakintError> {
+        let mut has_float = false;
+        input.visitor(&mut |part| {
+            if precision::legacy::is_source(part) { return false; }
+            has_float |= matches!(part, AtomView::Num(number) if matches!(number.get_coeff_view(), CoefficientView::Float(_, _)));
+            !has_float
+        });
+        if !has_float {
+            return Ok(input.to_owned());
+        }
+        precision::legacy::stage_table(
+            function!(S.input_coefficient, Self::next_input_request_id()?).as_view(),
+            input,
+            vk_symbol!(&settings.epsilon_symbol),
+            "Input",
+        )
+    }
+
     pub fn evaluate(
         &self,
         settings: &VakintSettings,
         input: AtomView,
     ) -> Result<Atom, VakintError> {
-        self.validate_settings(settings)?;
-        let mut vakint_expr = VakintExpression::try_from(input)?;
-        vakint_expr.canonicalize(settings, &self.topologies, false)?;
-        vakint_expr.tensor_reduce(self, settings)?;
-        vakint_expr.evaluate_integral(self, settings)?;
-        Ok(vakint_expr.into())
+        let _timing = crate::timing::lower();
+        self.autosave_ordered_cache(self.evaluate_observed(settings, input, None, None))
+    }
+
+    fn evaluate_observed(
+        &self,
+        settings: &VakintSettings,
+        input: AtomView,
+        observation: Option<&mut CandidateRoutedApplicationObserver<'_>>,
+        progress: Option<&CallerProgress>,
+    ) -> Result<Atom, VakintError> {
+        // Unknown master coefficients: in strict mode the expected-but-unknown master
+        // coefficients are refused once, on the result of this public call
+        // (after the signed sum over external heads and closures and the
+        // truncation); inside, every finaliser carries them.
+        if let Some(_boundary) = crate::public_result_boundary() {
+            let inner = unknown_master_coefficients_carried(settings);
+            let value = self.evaluate_observed(&inner, input, observation, progress)?;
+            self.refuse_unknown_master_coefficients(settings, &value)?;
+            return Ok(value);
+        }
+        if let Some(progress) = progress {
+            progress.configure(settings);
+        }
+        settings.with_resource_budget(|| {
+            self.validate_settings(settings)?;
+            let mut vakint_expr = VakintExpression::prepare_evaluation(input, self, settings)?;
+            // A four-loop scalar integral equal to a shipped four-loop master is
+            // written in its program's slot order before the legacy matcher,
+            // whose cost depends on the input's propagator order; only when
+            // RustRed evaluates four-loop integrals.
+            for term in &mut vakint_expr.0 {
+                self.transport_four_loop_master(
+                    settings,
+                    &mut term.integral,
+                    term.numerator.as_view(),
+                )?;
+            }
+            vakint_expr.canonicalize_with(settings, false, |input| {
+                self.match_topologies_for_settings(settings, input)
+            })?;
+            for term in &mut vakint_expr.0 {
+                crate::execution::checkpoint()?;
+                term.tensor_reduce_for_evaluation(self, settings)?;
+            }
+            vakint_expr.evaluate_integral_observed(self, settings, observation, progress)?;
+            let result: Atom = vakint_expr.into();
+            // Every backend checks its own truncation; this is the final net.
+            truncation_guard::ensure_known_orders(
+                &result,
+                vk_symbol!(settings.epsilon_symbol.as_str()),
+                None,
+                "vakint evaluation",
+                truncation_guard::plain_name,
+            )?;
+            Ok(result)
+        })
     }
 
     pub fn to_canonical(
@@ -6694,9 +8714,13 @@ Evaluated (n_loops=1, mu_r=1) :
         input: AtomView,
         short_form: bool,
     ) -> Result<Atom, VakintError> {
-        let mut vakint_expr = VakintExpression::try_from(input)?;
-        vakint_expr.canonicalize(settings, &self.topologies, short_form)?;
-        Ok(vakint_expr.into())
+        settings.with_resource_budget(|| {
+            let mut vakint_expr = VakintExpression::try_from(input)?;
+            vakint_expr.canonicalize_with(settings, short_form, |input| {
+                self.match_topologies_for_settings(settings, input)
+            })?;
+            Ok(vakint_expr.into())
+        })
     }
 
     pub fn tensor_reduce(
@@ -6704,9 +8728,12 @@ Evaluated (n_loops=1, mu_r=1) :
         settings: &VakintSettings,
         input: AtomView,
     ) -> Result<Atom, VakintError> {
-        let mut vakint_expr = VakintExpression::try_from(input)?;
-        vakint_expr.tensor_reduce(self, settings)?;
-        Ok(vakint_expr.into())
+        let _timing = crate::timing::lower();
+        settings.with_resource_budget(|| {
+            let mut vakint_expr = VakintExpression::try_from(input)?;
+            vakint_expr.tensor_reduce(self, settings)?;
+            Ok(vakint_expr.into())
+        })
     }
 
     pub fn evaluate_integral(
@@ -6714,10 +8741,41 @@ Evaluated (n_loops=1, mu_r=1) :
         settings: &VakintSettings,
         input: AtomView,
     ) -> Result<Atom, VakintError> {
-        self.validate_settings(settings)?;
-        let mut vakint_expr = VakintExpression::try_from(input)?;
-        vakint_expr.evaluate_integral(self, settings)?;
-        Ok(vakint_expr.into())
+        let _timing = crate::timing::lower();
+        self.autosave_ordered_cache(self.evaluate_integral_observed(settings, input, None, None))
+    }
+
+    fn evaluate_integral_observed(
+        &self,
+        settings: &VakintSettings,
+        input: AtomView,
+        observation: Option<&mut CandidateRoutedApplicationObserver<'_>>,
+        progress: Option<&CallerProgress>,
+    ) -> Result<Atom, VakintError> {
+        // Unknown master coefficients: strict refusal once, on this public call's result.
+        if let Some(_boundary) = crate::public_result_boundary() {
+            let inner = unknown_master_coefficients_carried(settings);
+            let value = self.evaluate_integral_observed(&inner, input, observation, progress)?;
+            self.refuse_unknown_master_coefficients(settings, &value)?;
+            return Ok(value);
+        }
+        if let Some(progress) = progress {
+            progress.configure(settings);
+        }
+        settings.with_resource_budget(|| {
+            self.validate_settings(settings)?;
+            let mut vakint_expr = VakintExpression::prepare_evaluation(input, self, settings)?;
+            vakint_expr.evaluate_integral_observed(self, settings, observation, progress)?;
+            let result: Atom = vakint_expr.into();
+            truncation_guard::ensure_known_orders(
+                &result,
+                vk_symbol!(settings.epsilon_symbol.as_str()),
+                None,
+                "vakint evaluation",
+                truncation_guard::plain_name,
+            )?;
+            Ok(result)
+        })
     }
 }
 
@@ -6735,6 +8793,9 @@ mod tests {
 
     use super::*;
 
+    /// The one-pass topology grouping of `split_integrals` gives exactly the
+    /// list of `coefficient_list` (keys, order, canonical sums, a cancelling
+    /// topology dropped), and declines every other shape.
     #[test]
     fn native_dot_bridge_decodes_ports_without_opening_scalar_metadata() {
         initialize_spenso_reps();
@@ -6809,17 +8870,25 @@ mod tests {
                 (2, ("-13".into(), "17".into())),
             ],
             &settings,
-        );
+        )
+        .unwrap();
+        let values = |result: &NumericalEvaluationResult| {
+            result
+                .coefficients()
+                .iter()
+                .map(|(power, coefficient)| (*power, coefficient.value().clone()))
+                .collect::<Vec<_>>()
+        };
         let result =
             NumericalEvaluationResult::from_atom(input.as_view(), symbol, &settings).unwrap();
-        assert_eq!(result.0, expected.0);
+        assert_eq!(values(&result), values(&expected));
         let round_trip = NumericalEvaluationResult::from_atom(
-            result.to_atom(symbol).as_view(),
+            result.to_atom(symbol).unwrap().as_view(),
             symbol,
             &settings,
         )
         .unwrap();
-        assert_eq!(round_trip.0, expected.0);
+        assert_eq!(values(&round_trip), values(&expected));
         let evaluated = Vakint::full_numerical_evaluation_without_error(
             &settings,
             input.as_view(),
@@ -6828,7 +8897,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(evaluated.0, expected.0);
+        assert_eq!(values(&evaluated), values(&expected));
         for invalid in [epsilon.sqrt(), epsilon.exp()] {
             assert!(matches!(
                 NumericalEvaluationResult::from_atom(invalid.as_view(), symbol, &settings),
@@ -7236,7 +9305,10 @@ mod tests {
             ..PySecDecOptions::default()
         };
         let encoded_mass = pysecdec_encode(&undress_vakint_symbols(&get_full_name(&mass)));
-        let masses = HashSet::from([encoded_mass.clone()]);
+        let masses = BTreeMap::from([(
+            encoded_mass.clone(),
+            undress_vakint_symbols(&get_full_name(&mass)),
+        )]);
         let values = options
             .integral_parameters(&masses, [mass, alias, real_alias])
             .unwrap();
@@ -7485,7 +9557,16 @@ mod tests {
             Some(&externals),
         )
         .unwrap();
-        assert_eq!(partial, Atom::num(settings.real_to_prec("9")));
+        // Materialisation tracks the propagated precision, so the float may
+        // carry fewer digits than the input: compare values, not encodings.
+        let AtomView::Num(number) = partial.as_view() else {
+            panic!("expected a number: {partial}");
+        };
+        let CoefficientView::Float(real, imaginary) = number.get_coeff_view() else {
+            panic!("expected a float: {partial}");
+        };
+        assert_eq!(real.to_float(), settings.real_to_prec("9"));
+        assert!(imaginary.to_float().as_raw().is_zero());
         for (input, expected) in [
             (input.clone(), vec![(0, "9")]),
             (
@@ -7501,12 +9582,18 @@ mod tests {
                 Some(&externals),
             )
             .unwrap();
-            assert_eq!(result.0.len(), expected.len());
-            for ((power, value), (expected_power, expected_value)) in result.0.iter().zip(expected)
+            assert_eq!(result.coefficients().len(), expected.len());
+            for ((power, value), (expected_power, expected_value)) in
+                result.coefficients().iter().zip(expected)
             {
                 assert_eq!(*power, expected_power);
-                assert_eq!(value.re, settings.real_to_prec(expected_value));
-                assert_eq!(value.im, settings.real_to_prec("0"));
+                // The tracked midpoint may carry guard digits beyond the
+                // request: compare the real export at the requested precision
+                // (which also requires an exactly zero imaginary component).
+                assert_eq!(
+                    value.to_real_float().unwrap(),
+                    settings.real_to_prec(expected_value)
+                );
             }
         }
         // Numerical callers can supply components of a valid open tensor.
@@ -7515,17 +9602,22 @@ mod tests {
             let mut parameters = HashMap::default();
             parameters.insert(metric.into(), settings.real_to_prec("2"));
             let metric = vk_parse!(metric).unwrap();
-            assert_eq!(
-                Vakint::partial_numerical_evaluation(
-                    &settings,
-                    metric.as_view(),
-                    &parameters,
-                    &HashMap::default(),
-                    None,
-                )
-                .unwrap(),
-                Atom::num(settings.real_to_prec("2")),
-            );
+            let partial = Vakint::partial_numerical_evaluation(
+                &settings,
+                metric.as_view(),
+                &parameters,
+                &HashMap::default(),
+                None,
+            )
+            .unwrap();
+            let AtomView::Num(number) = partial.as_view() else {
+                panic!("expected a number: {partial}");
+            };
+            let CoefficientView::Float(real, imaginary) = number.get_coeff_view() else {
+                panic!("expected a float: {partial}");
+            };
+            assert_eq!(real.to_float(), settings.real_to_prec("2"));
+            assert!(imaginary.to_float().as_raw().is_zero());
             let result = Vakint::full_numerical_evaluation_without_error(
                 &settings,
                 metric.as_view(),
@@ -7534,7 +9626,976 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert_eq!(result.0[0].1.re, settings.real_to_prec("2"));
+            assert_eq!(
+                result
+                    .coefficients()
+                    .values()
+                    .next()
+                    .unwrap()
+                    .to_real_float()
+                    .unwrap(),
+                settings.real_to_prec("2")
+            );
+        }
+    }
+
+    /// The one-pass topology grouping of `split_integrals` gives exactly the
+    /// list of `coefficient_list` (keys, order, canonical sums, a cancelling
+    /// topology dropped), and declines every other shape.
+    #[test]
+    fn topology_grouping_equals_coefficient_list() {
+        Vakint::initialize_vakint_symbols();
+        let t = |i: usize| {
+            format!(
+                "topo(prop({i},edge(0,1),k(1),0,1)*prop({},edge(1,0),k(1)+p(1),0,1))",
+                i + 10
+            )
+        };
+        let mut terms = vec![t(3), format!("-2*a*{}", t(1))];
+        for j in 0..40 {
+            terms.push(format!(
+                "(a+{j}*b)*dot(k(1),p(1))^{}*{}",
+                j % 3,
+                t(1 + j % 3)
+            ));
+            terms.push(format!("{j}*ep^{}*(c+a^2)*{}", j % 4, t(2)));
+        }
+        terms.push(format!("x*{}", t(4)));
+        terms.push(format!("-x*{}", t(4)));
+        let input = vk_parse!(&terms.join("+")).unwrap();
+        let topology = function!(S.topo, S.props_).to_pattern();
+        let vars = input
+            .pattern_match(&topology, None, None)
+            .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
+            .collect::<std::collections::BTreeSet<_>>();
+        let vars = vars.iter().collect::<Vec<_>>();
+        let grouped =
+            VakintExpression::group_by_topology(input.as_view(), &vars).expect("record shape");
+        assert_eq!(grouped, input.coefficient_list::<i8>(&vars));
+        assert_eq!(grouped.len(), 3);
+        for declined in [
+            format!("a*{}^2", t(1)),
+            format!("a*{}*{}", t(1), t(2)),
+            format!("(a+{})*b", t(1)),
+            format!("a+{}", t(1)),
+        ] {
+            let input = vk_parse!(&declined).unwrap();
+            let vars = input
+                .pattern_match(&topology, None, None)
+                .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
+                .collect::<std::collections::BTreeSet<_>>();
+            let vars = vars.iter().collect::<Vec<_>>();
+            assert!(
+                VakintExpression::group_by_topology(input.as_view(), &vars).is_none(),
+                "{declined}"
+            );
+        }
+    }
+
+    #[test]
+    fn resource_errors_expose_the_original_standard_error_source() {
+        use std::error::Error;
+
+        let original = resources::ResourceLimitError::Memory {
+            rss_bytes: 0,
+            additional_bytes: 2,
+            limit_bytes: 1,
+        };
+        let error = VakintError::from(original.clone());
+        assert_eq!(error.to_string(), original.to_string());
+        assert_eq!(
+            error
+                .source()
+                .unwrap()
+                .downcast_ref::<resources::ResourceLimitError>(),
+            Some(&original),
+        );
+        assert_eq!(
+            RustRedEvaluationError::resource_cause(&error),
+            Some(&original)
+        );
+    }
+
+    #[test]
+    fn resource_causes_survive_nested_io_wrappers() {
+        let causes = [
+            resources::ResourceLimitError::Memory {
+                rss_bytes: 8,
+                additional_bytes: 3,
+                limit_bytes: 10,
+            },
+            resources::ResourceLimitError::Elapsed {
+                elapsed: std::time::Duration::from_secs(2),
+                limit: std::time::Duration::from_secs(1),
+            },
+        ];
+        for original in causes {
+            let wrapped = std::io::Error::other(original.clone());
+            assert_eq!(
+                RustRedEvaluationError::resource_cause(&wrapped),
+                Some(&original)
+            );
+            let nested = std::io::Error::other(wrapped);
+            assert_eq!(
+                RustRedEvaluationError::resource_cause(&nested),
+                Some(&original)
+            );
+        }
+        assert!(
+            RustRedEvaluationError::resource_cause(&std::io::Error::other("ordinary IO failure"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn resource_budgets_fail_gracefully_and_preserve_engine_reuse() {
+        let engine = Vakint::new().unwrap();
+        let input = vk_parse!("topo(I1L(mass_squared,1))").unwrap();
+        let settings = VakintSettings {
+            rustred_resources: ResourceLimits {
+                max_elapsed: Some(std::time::Duration::ZERO),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(matches!(
+            engine.to_canonical(&settings, input.as_view(), true),
+            Err(VakintError::ResourceLimit(
+                resources::ResourceLimitError::Elapsed { .. }
+            ))
+        ));
+        let settings = VakintSettings::default();
+        let outer = ResourceBudget::with_memory_monitor(
+            ResourceLimits {
+                max_process_rss_bytes: Some(1),
+                ..Default::default()
+            },
+            || Ok(2),
+        );
+        assert!(matches!(
+            outer.run(|| engine.to_canonical(&settings, input.as_view(), true)),
+            Err(VakintError::ResourceLimit(
+                resources::ResourceLimitError::Memory { .. }
+            ))
+        ));
+        assert!(
+            engine
+                .to_canonical(&settings, input.as_view(), true)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn numerator_identification_preserves_authenticated_scalar_masses() {
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            verify_numerator_identification: true,
+            ..Default::default()
+        };
+        for (mass, numerator) in [
+            ("mass_squared", "dot(k(1),k(1))-mass_squared"),
+            ("mass_squared", "dot(k(1),k(1))/(mass_squared-1)"),
+            ("mass^2", "dot(k(1),k(1))-mass^2"),
+            ("mass_a+2*mass_b^2", "(dot(k(1),k(1))-mass_a-2*mass_b^2)^2"),
+            ("mass^2", "dot(p(7),p(7))*(dot(k(1),k(1))-mass^2)"),
+        ] {
+            let integral = vk_parse!(format!("topo(I1L({mass},2))")).unwrap();
+            let mut matched = engine
+                .topologies
+                .match_topologies_to_user_input(integral.as_view(), false)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                matched
+                    .canonical_expression_substitutions
+                    .get(&vk_parse!("msq(1)").unwrap()),
+                Some(&vk_parse!(mass).unwrap()),
+                "the matched mass must be preserved before verification"
+            );
+            matched.apply_replacement_rules().unwrap();
+            let mut term = VakintTerm {
+                integral,
+                numerator: vk_parse!(numerator).unwrap(),
+                vectors: Vec::new(),
+            };
+            let input = &term.numerator * &term.integral;
+            assert_eq!(
+                engine
+                    .to_canonical(&settings, input.as_view(), true)
+                    .unwrap(),
+                input
+            );
+            let expected = term.clone();
+            term.apply_numerator_replacement_rules(&matched, &settings)
+                .unwrap();
+            assert_eq!(term, expected, "mass: {mass}; numerator: {numerator}");
+            for parameter in vk_parse!(mass).unwrap().get_all_symbols(false) {
+                assert!(term.numerator.contains_symbol(parameter));
+            }
+        }
+    }
+
+    #[test]
+    fn numerator_identification_rejects_unmatched_momenta_and_scalar_parameters() {
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            verify_numerator_identification: true,
+            ..Default::default()
+        };
+        let integral = vk_parse!("topo(I1L(mass_squared,2))").unwrap();
+        let mut matched = engine
+            .topologies
+            .match_topologies_to_user_input(integral.as_view(), false)
+            .unwrap()
+            .unwrap();
+        matched.apply_replacement_rules().unwrap();
+        for numerator in [
+            "dot(k(99),k(99))-mass_squared",
+            "dot(q(1),q(1))-mass_squared",
+            "dot(k(1),k(1))-undeclared_mass_squared",
+            "(mass_squared-1)*dot(k(99),k(99))",
+            "(mass_squared-1)*dot(q(1),q(1))",
+            "(mass_squared-1)*undeclared_scalar",
+            "(mass_squared-1)*mass_squared(1)",
+        ] {
+            let mut term = VakintTerm {
+                integral: integral.clone(),
+                numerator: vk_parse!(numerator).unwrap(),
+                vectors: Vec::new(),
+            };
+            let original = term.clone();
+            assert!(matches!(
+                term.apply_numerator_replacement_rules(&matched, &settings),
+                Err(VakintError::NumeratorNotReplaced(_, _))
+            ));
+            assert_eq!(term, original);
+        }
+    }
+
+    #[test]
+    fn numerator_identification_rejects_momentum_dependent_masses() {
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            verify_numerator_identification: true,
+            ..Default::default()
+        };
+        for mass in ["dot(k(99),k(99))", "dot(p(1),p(1))"] {
+            let integral = vk_parse!(format!("topo(I1L({mass},2))")).unwrap();
+            let mut matched = engine
+                .topologies
+                .match_topologies_to_user_input(integral.as_view(), false)
+                .unwrap()
+                .unwrap();
+            matched.apply_replacement_rules().unwrap();
+            let mut term = VakintTerm {
+                integral,
+                numerator: vk_parse!(format!("dot(k(1),k(1))-({mass})")).unwrap(),
+                vectors: Vec::new(),
+            };
+            let original = term.clone();
+            assert!(matches!(
+                term.apply_numerator_replacement_rules(&matched, &settings),
+                Err(VakintError::InvalidIntegralFormat(_))
+            ));
+            assert_eq!(term, original);
+        }
+    }
+
+    #[test]
+    fn evaluation_input_tracking_precedes_topology_collection() {
+        Vakint::initialize_vakint_symbols();
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
+                RustRedEvaluationOptions {
+                    master_mode: RustRedMasterMode::Symbolic,
+                },
+            )]),
+            run_time_decimal_precision: 40,
+            ..Default::default()
+        };
+        let input = vk_parse!("(1.25+x)*topo(I1L(muvsq,1))+(-1.25-x)*topo(I1L(muvsq,1))").unwrap();
+        let prepared =
+            VakintExpression::prepare_evaluation(input.as_view(), &engine, &settings).unwrap();
+        assert_eq!(prepared.0.len(), 1);
+        let numerator = &prepared.0[0].numerator;
+        let sources = precision::legacy::collect_sources(numerator.as_view()).unwrap();
+        assert_eq!(sources.len(), 2);
+        let (value, _) = precision::evaluate_coefficient(
+            numerator.as_view(),
+            &BTreeMap::new(),
+            &std::collections::HashMap::new(),
+            &settings,
+        )
+        .unwrap();
+        assert!(value.value().re.is_zero());
+        assert!(!value.precision().real().exact_zero());
+        assert!(value.to_atom().is_err());
+    }
+
+    #[test]
+    fn input_source_identity_survives_distribution_but_separates_occurrences_and_requests() {
+        Vakint::initialize_vakint_symbols();
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
+                RustRedEvaluationOptions {
+                    master_mode: RustRedMasterMode::Symbolic,
+                },
+            )]),
+            ..Default::default()
+        };
+        let shared = vk_parse!("1.25*(topo(I1L(muvsq,1))+topo(I1L(muvsq,2)))").unwrap();
+        let prepared =
+            VakintExpression::prepare_evaluation(shared.as_view(), &engine, &settings).unwrap();
+        assert_eq!(prepared.0.len(), 2);
+        let identities = |expression: &VakintExpression| {
+            expression
+                .0
+                .iter()
+                .map(|term| {
+                    let sources =
+                        precision::legacy::collect_sources(term.numerator.as_view()).unwrap();
+                    assert_eq!(sources.len(), 1);
+                    sources.into_keys().next().unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        let shared_ids = identities(&prepared);
+        assert_eq!(shared_ids[0], shared_ids[1]);
+        assert!((&prepared.0[0].numerator - &prepared.0[1].numerator).is_zero());
+
+        let retained = Atom::from(prepared.clone());
+        let cloned =
+            VakintExpression::prepare_evaluation(retained.as_view(), &engine, &settings).unwrap();
+        assert_eq!(identities(&cloned), shared_ids);
+        let independent_request =
+            VakintExpression::prepare_evaluation(shared.as_view(), &engine, &settings).unwrap();
+        assert_ne!(identities(&independent_request)[0], shared_ids[0]);
+
+        let independent = vk_parse!("1.25*topo(I1L(muvsq,1))+1.25*topo(I1L(muvsq,2))").unwrap();
+        let prepared =
+            VakintExpression::prepare_evaluation(independent.as_view(), &engine, &settings)
+                .unwrap();
+        let separate_ids = identities(&prepared);
+        assert_ne!(separate_ids[0], separate_ids[1]);
+    }
+
+    #[test]
+    fn lower_public_evaluation_calls_keep_independent_input_identities() {
+        Vakint::initialize_vakint_symbols();
+        let engine = Vakint::new().unwrap();
+        let method = EvaluationMethod::RustRed(RustRedEvaluationOptions {
+            master_mode: RustRedMasterMode::Retain,
+        });
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder(vec![method.clone()]),
+            integral_normalization_factor: LoopNormalizationFactor::FMFTandMATAD,
+            ..Default::default()
+        };
+        let topology = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+        let mut matched = engine
+            .match_topologies_for_settings(&settings, topology.as_view())
+            .unwrap()
+            .unwrap();
+        matched.apply_replacement_rules().unwrap();
+        let source = |value: &Atom| {
+            let sources = precision::legacy::collect_sources(value.as_view()).unwrap();
+            assert_eq!(sources.len(), 1);
+            sources.into_keys().next().unwrap()
+        };
+        for route in ["method", "term", "expression"] {
+            let evaluate = |numerator: Atom| {
+                if route == "method" {
+                    return method
+                        .evaluate_integral(&engine, &settings, numerator.as_view(), &matched)
+                        .unwrap();
+                }
+                let mut term = VakintTerm {
+                    integral: topology.clone(),
+                    numerator,
+                    vectors: Vec::new(),
+                };
+                if route == "term" {
+                    term.evaluate_integral(&engine, &settings).unwrap();
+                    term.numerator
+                } else {
+                    let mut expression = VakintExpression(vec![term]);
+                    expression.evaluate_integral(&engine, &settings).unwrap();
+                    Atom::from(expression)
+                }
+            };
+            let first = evaluate(vk_parse!("1.25`30").unwrap());
+            let second = evaluate(vk_parse!("1.25`30").unwrap());
+            let first_source = source(&first);
+            assert_ne!(first_source, source(&second), "{route}");
+            assert!(!(first.clone() - second).is_zero(), "{route}");
+            assert_eq!(
+                source(&evaluate(first_source.clone())),
+                first_source,
+                "{route}"
+            );
+            assert!((first.clone() - first).is_zero(), "{route}");
+        }
+    }
+
+    #[test]
+    fn pysecdec_rejects_retained_sources_before_any_backend_work() {
+        Vakint::initialize_vakint_symbols();
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings::default();
+        let numerator =
+            Vakint::stage_input_coefficients(&settings, vk_parse!("1.25`30").unwrap().as_view())
+                .unwrap();
+        let error = engine
+            .pysecdec_evaluate(
+                &settings,
+                numerator.as_view(),
+                &ReplacementRules::default(),
+                &PySecDecOptions::default(),
+                0,
+            )
+            .unwrap_err();
+        assert!(matches!(error, VakintError::InvalidNumerator(_)));
+        assert!(error.to_string().contains("retained NumericalSource"));
+    }
+
+    #[test]
+    fn pysecdec_input_preparation_restores_floats_and_preserves_user_symbols() {
+        Vakint::initialize_vakint_symbols();
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder(vec![EvaluationMethod::PySecDec(
+                PySecDecOptions::default(),
+            )]),
+            ..Default::default()
+        };
+        let numerator = vk_parse!("1.25+input_coefficient_placeholder_0(0)").unwrap();
+        let input = &numerator * vk_parse!("topo(I1L(muvsq,1))").unwrap();
+        let prepared =
+            VakintExpression::prepare_evaluation(input.as_view(), &engine, &settings).unwrap();
+        assert_eq!(prepared.0.len(), 1);
+        assert_eq!(prepared.0[0].numerator, numerator);
+        assert!(
+            !prepared.0[0]
+                .numerator
+                .contains_symbol(vk_symbol!("NumericalSource"))
+        );
+        assert!(
+            !prepared.0[0]
+                .numerator
+                .contains_symbol(vk_symbol!("input_coefficient_placeholder_1"))
+        );
+    }
+
+    #[test]
+    fn compound_lorentz_dimensions_and_generated_dummy_indices_roundtrip() {
+        Vakint::initialize_vakint_symbols();
+        for epsilon_symbol in ["ε", "eta"] {
+            let expected = vk_parse!(format!(
+                "dot(p(1),p(2))*dot(k(1),k(1))/(4-2*{epsilon_symbol})"
+            ))
+            .unwrap();
+            for source in [
+                "p(1,11)*k(1,11)*k(1,22)*p(2,22)",
+                "dot(p(1),k(1))*dot(k(1),p(2))",
+            ] {
+                let input = vk_parse!(source).unwrap();
+                for use_dot_product_notation in [false, true] {
+                    let settings = VakintSettings {
+                        epsilon_symbol: epsilon_symbol.into(),
+                        use_dot_product_notation,
+                        ..Default::default()
+                    };
+                    let mut term = VakintTerm {
+                        numerator: input.clone(),
+                        integral: Atom::one(),
+                        vectors: Vec::new(),
+                    };
+                    term.tensor_reduce_feynkit(&settings, false).unwrap();
+                    let actual = if use_dot_product_notation {
+                        term.numerator
+                    } else {
+                        Vakint::expand_to_dot_notation(term.numerator.as_view())
+                    };
+                    assert!(
+                        (actual - &expected).expand().together().is_zero(),
+                        "epsilon={epsilon_symbol}, dot notation={use_dot_product_notation}, input={input}"
+                    );
+
+                    let mut scalar_only = VakintTerm {
+                        numerator: input.clone(),
+                        integral: Atom::one(),
+                        vectors: Vec::new(),
+                    };
+                    assert!(scalar_only.tensor_reduce_feynkit(&settings, true).is_err());
+                    assert_eq!(scalar_only.numerator, input);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dot_notation_opens_powers_with_fresh_distinct_dummies() {
+        Vakint::initialize_vakint_symbols();
+        // The expected forms are those of the former per-product rematch loop,
+        // including the order in which dummies are assigned.
+        for (input, expected) in [
+            (
+                "dot(k(1),p(1))",
+                "k(1,dot_dummy_ind(2))*p(1,dot_dummy_ind(2))",
+            ),
+            (
+                "dot(k(1),k(2))^2",
+                "k(1,dot_dummy_ind(2))*k(1,dot_dummy_ind(3))\
+                 *k(2,dot_dummy_ind(2))*k(2,dot_dummy_ind(3))",
+            ),
+            (
+                "dot(k(1),p(1))^3*dot(k(2),k(2))",
+                "k(1,dot_dummy_ind(2))*k(1,dot_dummy_ind(3))*k(1,dot_dummy_ind(4))\
+                 *p(1,dot_dummy_ind(2))*p(1,dot_dummy_ind(3))*p(1,dot_dummy_ind(4))\
+                 *k(2,dot_dummy_ind(5))^2",
+            ),
+            // Plain symbols and functions as operands.
+            (
+                "dot(v,k(1))^2*dot(w,u)",
+                "w(dot_dummy_ind(2))*u(dot_dummy_ind(2))\
+                 *v(dot_dummy_ind(3))*k(1,dot_dummy_ind(3))\
+                 *v(dot_dummy_ind(4))*k(1,dot_dummy_ind(4))",
+            ),
+            // Each term of a sum numbers its dummies independently.
+            (
+                "dot(k(1),p(1))+dot(k(2),p(1))^2",
+                "k(1,dot_dummy_ind(2))*p(1,dot_dummy_ind(2))\
+                 +k(2,dot_dummy_ind(2))*k(2,dot_dummy_ind(3))\
+                 *p(1,dot_dummy_ind(2))*p(1,dot_dummy_ind(3))",
+            ),
+            // Copies of a powered sum receive their own dummies.
+            (
+                "(dot(k(1),p(1))+m)^2*dot(k(1),k(1))",
+                "(m+k(1,dot_dummy_ind(4))*p(1,dot_dummy_ind(4)))\
+                 *(m+k(1,dot_dummy_ind(5))*p(1,dot_dummy_ind(5)))\
+                 *k(1,dot_dummy_ind(3))^2",
+            ),
+            // Dummies already present in the term are not reused.
+            (
+                "k(1,dot_dummy_ind(5))*p(1,dot_dummy_ind(5))*dot(k(2),k(2))^2",
+                "k(1,dot_dummy_ind(5))*p(1,dot_dummy_ind(5))\
+                 *k(2,dot_dummy_ind(6))^2*k(2,dot_dummy_ind(7))^2",
+            ),
+            (
+                "dot(k(1),p(1))^-2*dot(k(2),p(2))",
+                "k(2,dot_dummy_ind(4))*p(2,dot_dummy_ind(4))\
+                 /(k(1,dot_dummy_ind(2))*k(1,dot_dummy_ind(3))\
+                 *p(1,dot_dummy_ind(2))*p(1,dot_dummy_ind(3)))",
+            ),
+            // Dots nested inside function arguments are opened as well.
+            (
+                "f(dot(k(1),p(1))^2)",
+                "f(k(1,dot_dummy_ind(2))*k(1,dot_dummy_ind(3))\
+                 *p(1,dot_dummy_ind(2))*p(1,dot_dummy_ind(3)))",
+            ),
+        ] {
+            let input = vk_parse!(input).unwrap();
+            assert_eq!(
+                Vakint::convert_from_dot_notation(input.as_view()),
+                vk_parse!(expected).unwrap(),
+                "converting {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn dot_notation_preserves_declared_scalar_function_arguments() {
+        Vakint::initialize_vakint_symbols();
+        let scalar = symbolica::symbol!("vakint::scalar_dot_regression"; Scalar);
+        let first = function!(scalar, 2, 71);
+        let second = function!(scalar, 3, 71);
+        let casimir = function!(
+            idenso::color::CS.cas,
+            2,
+            vk_parse!("spenso::coad(8)").unwrap()
+        );
+        for input in [
+            first.clone().pow(2),
+            &first * &second,
+            function!(scalar, 2, vk_symbol!("mu")) * vk_parse!("g(mu,nu)*k(1,nu)").unwrap(),
+            casimir.clone().pow(2),
+        ] {
+            assert_eq!(Vakint::expand_to_dot_notation(input.as_view()), input);
+        }
+        let scalar = first * second * casimir.pow(2);
+        let input = &scalar * vk_parse!("k(1,73)^2").unwrap();
+        let expected = scalar * vk_parse!("dot(k(1),k(1))").unwrap();
+        assert_eq!(Vakint::expand_to_dot_notation(input.as_view()), expected);
+    }
+
+    #[test]
+    fn dot_notation_skips_its_passes_exactly_when_they_cannot_match() {
+        Vakint::initialize_vakint_symbols();
+        let scalar = symbolica::symbol!("vakint::scalar_dot_skip_regression"; Scalar);
+        let symmetric = symbolica::symbol!("vakint::symmetric_dot_skip_regression"; Symmetric);
+        let ordered = symbolica::symbol!("vakint::ordered_dot_skip_regression");
+        let mu = vk_symbol!("mu");
+        // No pattern can match: the passes are skipped and would return the
+        // input unchanged. The second and third inputs are tensor numerators
+        // with external vectors and loop-external scalar products.
+        let skipped = [
+            "1",
+            "p(0,mu)*p(0,nu)*dot(k(1),p(1))*ep+g(mu,nu)*dot(p(0),p(0))*dot(k(2),k(2))",
+            "(p(0,mu)*p(1,nu)+g(mu,nu)*dot(p(0),p(1)))*(dot(k(1),p(1))+dot(k(1),k(1)))^2*(2-ep)^-1",
+            "dot(k(1),k(1))^2*dot(k(1),p(1))*nf^3*(1-2*ep)^-1+3*dot(k(2),p(1))*ep^-2",
+            "(dot(k(1),k(2))+dot(k(1),p(1)))^3*(nf+ep)^2",
+            "f(k(1),mu)*g(mu,nu)*p(1,nu)^0+f(x,y,z)",
+            "dot(k(1),k(1))*sqrt(2)+log(3)*exp(2)",
+            "f(2,x)",
+        ]
+        .into_iter()
+        .map(|source| vk_parse!(source).unwrap())
+        .chain([
+            function!(scalar, 2, 71) * function!(scalar, 3, 71),
+            function!(scalar, 2, mu).pow(2),
+            // An ordered head binds its first argument as the number only.
+            function!(ordered, mu, 2) * function!(ordered, 3, mu),
+        ]);
+        for input in skipped {
+            let expanded = input.expand();
+            assert!(
+                !Vakint::dot_notation_passes_may_apply(expanded.as_view()),
+                "{input}"
+            );
+            assert_eq!(
+                Vakint::dot_notation_passes(expanded.clone()),
+                expanded,
+                "{input}"
+            );
+            assert_eq!(Vakint::expand_to_dot_notation(input.as_view()), expanded);
+        }
+        // A pattern may match: an indexed vector to a power, two of them with
+        // a common index (also as the second argument of a symmetric head)
+        // or with a metric in one product (whatever its indices).
+        let kept = [
+            "k(1,73)^2",
+            "p(0,mu)^3*ep",
+            "k(1,mu)*p(1,mu)*nf",
+            "g(mu,nu)*k(1,mu)*k(2,nu)+dot(k(1),k(1))",
+            "g(rho,sigma)*k(1,mu)*k(2,nu)",
+            "p(1,mu)*k(1,nu)*g(nu,rho)",
+            "(p(0,mu)+p(1,mu))*p(2,mu)",
+        ]
+        .into_iter()
+        .map(|source| vk_parse!(source).unwrap())
+        .chain([function!(symmetric, mu, 2) * function!(symmetric, 3, mu)]);
+        for input in kept {
+            let expanded = input.expand();
+            assert!(
+                Vakint::dot_notation_passes_may_apply(expanded.as_view()),
+                "{input}"
+            );
+            assert_eq!(
+                Vakint::expand_to_dot_notation(input.as_view()),
+                Vakint::dot_notation_passes(expanded),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn inverse_external_invariants_remain_scalar_in_vacuum_tensor_reduction() {
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            use_dot_product_notation: true,
+            tensor_reduction_method: TensorReductionMethod::FeynKit,
+            ..Default::default()
+        };
+        let topology = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+        let native_vector = function!(
+            symbolica::symbol!("gammalooprs::Q"),
+            7,
+            function!(
+                Minkowski::selfless_symbol(),
+                symbolica::symbol!("gammalooprs::dim")
+            )
+        );
+        let native_invariant = function!(SPENSO_TAG.dot, &native_vector, &native_vector);
+        let coefficients = [
+            vk_parse!("dot(p(1),p(1))^-1").unwrap(),
+            vk_parse!("dot(p(1),p(1))^-2").unwrap(),
+            vk_parse!("(dot(p(1),p(2))+alpha)^-1").unwrap(),
+            native_invariant.pow(-2),
+            function!(S.dot, &native_vector, &native_vector).pow(-2),
+        ];
+        for tensor in [Atom::one(), vk_parse!("k(1,71)*k(1,72)").unwrap()] {
+            let baseline = engine
+                .tensor_reduce(&settings, (&topology * &tensor).as_view())
+                .unwrap();
+            for coefficient in &coefficients {
+                let input = &topology * &tensor * coefficient;
+                let actual = engine.tensor_reduce(&settings, input.as_view()).unwrap();
+                let expected = &baseline * coefficient;
+                assert!(
+                    (actual - expected).expand().together().is_zero(),
+                    "external scalar coefficient changed under vacuum projection: {input}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn inverse_loop_dependent_contractions_and_indexed_vectors_stay_invalid() {
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            use_dot_product_notation: true,
+            tensor_reduction_method: TensorReductionMethod::FeynKit,
+            ..Default::default()
+        };
+        let topology = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+        for numerator in ["dot(k(1),p(1))^-1", "p(1,71)^-1", "k(1,71)^-1"] {
+            let input = &topology * vk_parse!(numerator).unwrap();
+            assert!(
+                engine.tensor_reduce(&settings, input.as_view()).is_err(),
+                "invalid tensor power was admitted: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn closed_scalar_coefficients_restore_collision_safe_aliases() {
+        Vakint::initialize_vakint_symbols();
+        let input =
+            vk_parse!("tensor_scalar_coefficient(0)*dot(k(1),k(1))^3*k(2,71)*k(2,72)").unwrap();
+        let expected = vk_parse!(
+            "tensor_scalar_coefficient(0)*dot(k(1),k(1))^3*dot(k(2),k(2))*g(71,72)/(4-2*ε)"
+        )
+        .unwrap();
+        for use_dot_product_notation in [false, true] {
+            let settings = VakintSettings {
+                use_dot_product_notation,
+                ..Default::default()
+            };
+            let mut term = VakintTerm {
+                numerator: input.clone(),
+                integral: Atom::one(),
+                vectors: Vec::new(),
+            };
+            term.tensor_reduce_feynkit(&settings, false).unwrap();
+            let actual = if use_dot_product_notation {
+                term.numerator
+            } else {
+                Vakint::expand_to_dot_notation(term.numerator.as_view())
+            };
+            assert!(
+                (actual - &expected).expand().together().is_zero(),
+                "dot notation: {use_dot_product_notation}"
+            );
+
+            let mut rejected = VakintTerm {
+                numerator: input.clone(),
+                integral: Atom::one(),
+                vectors: Vec::new(),
+            };
+            assert!(rejected.tensor_reduce_feynkit(&settings, true).is_err());
+            assert_eq!(rejected.numerator, input);
+        }
+    }
+
+    #[test]
+    fn repeated_closed_invariants_preserve_user_aliases_and_mixed_tensors() {
+        Vakint::initialize_vakint_symbols();
+        let scalar = (0..24)
+            .map(|power| {
+                vk_parse!(format!(
+                    "c{power}*dot(k(1),k(1))^{power}*dot(k(1),k(2))^{}",
+                    power % 3
+                ))
+                .unwrap()
+            })
+            .sum::<Atom>()
+            * vk_parse!("tensor_scalar_coefficient(0)+tensor_scalar_coefficient(1)*alpha").unwrap();
+        let input = &scalar * vk_parse!("k(3,71)*k(3,72)").unwrap();
+        let expected = &scalar * vk_parse!("dot(k(3),k(3))*g(71,72)/(4-2*ε)").unwrap();
+        for use_dot_product_notation in [false, true] {
+            let settings = VakintSettings {
+                use_dot_product_notation,
+                ..Default::default()
+            };
+            let mut term = VakintTerm {
+                numerator: input.clone(),
+                integral: Atom::one(),
+                vectors: Vec::new(),
+            };
+            term.tensor_reduce_feynkit(&settings, false).unwrap();
+            let actual = if use_dot_product_notation {
+                term.numerator
+            } else {
+                Vakint::expand_to_dot_notation(term.numerator.as_view())
+            };
+            assert!((actual - &expected).expand().together().is_zero());
+            let mut rejected = VakintTerm {
+                numerator: input.clone(),
+                integral: Atom::one(),
+                vectors: Vec::new(),
+            };
+            assert!(rejected.tensor_reduce_feynkit(&settings, true).is_err());
+            assert_eq!(rejected.numerator, input);
+        }
+    }
+
+    #[test]
+    fn scalar_scope_closure_preserves_guarded_legacy_integrated_powers() {
+        Vakint::initialize_vakint_symbols();
+        let settings = VakintSettings::default();
+        for power in [2, 4, 6, 20] {
+            let input = vk_parse!(format!("k(1,71)^{power}")).unwrap();
+            let expected = vk_parse!(format!("dot(k(1),k(1))^{}", power / 2)).unwrap();
+            let actual = VakintTerm::scalar_product_form(&settings, input.as_view()).unwrap();
+            assert_eq!(actual, expected, "power {power}");
+        }
+        let over_rank = vk_parse!("k(1,71)^22").unwrap();
+        assert!(matches!(
+            VakintTerm::scalar_product_form(&settings, over_rank.as_view()),
+            Err(VakintError::FeynKitTensorReduction(
+                feynkit_tensor::TensorReductionError::UnsupportedRank {
+                    rank: 22,
+                    maximum: 20
+                }
+            ))
+        ));
+        for expression in [
+            "k(1,71)^4*k(2,71)^2",
+            "k(1,71)^4*p(1,71)",
+            "k(1,71)^4*g(71,72)",
+        ] {
+            let input = vk_parse!(expression).unwrap();
+            assert!(
+                VakintTerm::scalar_product_form(&settings, input.as_view()).is_err(),
+                "{expression}"
+            );
+        }
+    }
+
+    #[test]
+    fn dot_conversion_preserves_composite_power_dummy_scopes() {
+        Vakint::initialize_vakint_symbols();
+        let settings = VakintSettings::default();
+        let spectator = vk_parse!("(alpha+beta)^7").unwrap();
+        for expression in [
+            "(dot(k(1),k(1))-1)^11",
+            "(dot(k(1),k(2))+dot(k(1),k(1)))^2*(dot(k(1),k(2))-1)^3",
+            "(dot(k(1),k(2))+1)^-2",
+        ] {
+            let scalar = &spectator * vk_parse!(expression).unwrap();
+            let converted = Vakint::convert_from_dot_notation(scalar.as_view());
+            assert!(converted.contains(&spectator));
+            assert_eq!(
+                Vakint::convert_from_dot_notation(converted.as_view()),
+                converted,
+                "dot conversion must be idempotent: {expression}"
+            );
+            // Inverting a reciprocal exposes its repeated contractions without
+            // asking the scalar service to integrate a non-polynomial numerator.
+            let (indexed, expected) = if expression.ends_with("^-2") {
+                (converted.pow(-1), scalar.pow(-1))
+            } else {
+                (converted, scalar)
+            };
+            let restored = VakintTerm::scalar_product_form(&settings, indexed.as_view()).unwrap();
+            assert!(
+                (restored - expected).expand().together().is_zero(),
+                "{expression}"
+            );
+        }
+        let indexed = vk_parse!("(p(5,dot_dummy_ind(9))+k(1,dot_dummy_ind(9)))^2").unwrap();
+        assert_eq!(
+            Vakint::convert_from_dot_notation(indexed.as_view()),
+            indexed
+        );
+    }
+
+    #[test]
+    fn form_serialization_handles_unit_imaginary_coefficients() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings::default();
+        let x = vk_parse!("form_imaginary_test::x").unwrap();
+        let y = vk_parse!("form_imaginary_test::y").unwrap();
+        let imaginary = Atom::i();
+        for expression in [
+            imaginary.clone(),
+            -&imaginary,
+            &imaginary * &x,
+            -&imaginary * &x,
+            &imaginary / 3,
+            &imaginary * &x * Atom::num((2, 3)),
+            function!(
+                vk_symbol!("form_imaginary_test"),
+                &imaginary,
+                1 - &imaginary
+            ),
+            (1 + &imaginary) * (&x + &y),
+            imaginary.clone().pow(&x),
+            x.pow(&imaginary),
+        ] {
+            for substitute_indices in [false, true] {
+                let (_, serialized, indices) = vakint
+                    .prepare_expression_for_form(
+                        &settings,
+                        expression.clone(),
+                        substitute_indices,
+                        &[],
+                    )
+                    .unwrap();
+                assert!(!serialized.contains('𝑖'), "{serialized}");
+                assert!(!serialized.contains("**"), "{serialized}");
+                let restored = vakint
+                    .process_form_output(
+                        &settings,
+                        serialized.clone(),
+                        indices,
+                        BTreeMap::default(),
+                    )
+                    .unwrap();
+                assert_eq!(restored, expression, "FORM input: {serialized}");
+            }
+        }
+    }
+
+    #[test]
+    fn form_serialization_preserves_qualified_symbolica_constants_and_functions() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings::default();
+        let euler_gamma = Atom::var(symbolica::transcendental::euler_gamma());
+        let scalar = symbolica::symbol!("symbolica::form_export_scalar"; Real);
+        let symmetric = symbolica::symbol!("symbolica::form_export_function"; Symmetric);
+        let x = vk_parse!("form_export_test::x").unwrap();
+        let epsilon = vk_parse!(&settings.epsilon_symbol).unwrap();
+        for expression in [
+            (&euler_gamma + 1) * &x / &epsilon,
+            euler_gamma.pow(2) + function!(Symbol::LOG, &x),
+            function!(symmetric, &euler_gamma, &x) * Atom::var(scalar),
+        ] {
+            for substitute_indices in [false, true] {
+                let (header, serialized, indices) = vakint
+                    .sanitize_user_expressions(
+                        &settings,
+                        expression.as_view(),
+                        substitute_indices,
+                        &[],
+                    )
+                    .unwrap();
+                assert!(header.contains("[symbolica::γ]"), "{header}");
+                assert!(serialized.contains("[symbolica::γ]"), "{serialized}");
+                assert!(!serialized.contains("::{}::"), "{serialized}");
+                assert!(!serialized.contains("symbolica::["), "{serialized}");
+                let restored = vakint
+                    .process_form_output(
+                        &settings,
+                        serialized.clone(),
+                        indices,
+                        BTreeMap::default(),
+                    )
+                    .unwrap();
+                assert_eq!(restored, expression, "FORM input: {serialized}");
+            }
         }
     }
 
@@ -7554,5 +10615,1032 @@ mod tests {
 
         let a = Vakint::convert_from_dot_notation(expr.as_view());
         println!("a = {}", a);
+    }
+
+    #[test]
+    fn rustred_scalar_evaluation_is_default_and_form_independent() {
+        assert!(matches!(
+            EvaluationOrder::all().0.as_slice(),
+            [
+                EvaluationMethod::RustRed(_),
+                EvaluationMethod::AlphaLoop(_),
+                EvaluationMethod::MATAD(_),
+                EvaluationMethod::FMFT(_),
+                EvaluationMethod::PySecDec(_),
+            ]
+        ));
+        // FORM-based backends are dropped when FORM cannot be run, and
+        // pySecDec additionally needs an importable pySecDec.
+        let without_form = EvaluationOrder::available(
+            "/default-order-test/missing-form",
+            "/default-order-test/missing-python",
+        );
+        assert_eq!(
+            without_form.to_string(),
+            EvaluationOrder::rustred_only().to_string()
+        );
+        let default_order = EvaluationOrder::default();
+        assert!(matches!(
+            default_order.0.first(),
+            Some(EvaluationMethod::RustRed(_))
+        ));
+        let form_available = VakintDependency::FORM
+            .version(&default_form_exe_path(), &default_python_exe_path())
+            .is_ok();
+        assert_eq!(default_order.0.len() > 1, form_available);
+        assert_eq!(
+            VakintSettings::default().evaluation_order.to_string(),
+            default_order.to_string()
+        );
+
+        let rustred_order = EvaluationOrder::rustred_only();
+        let [EvaluationMethod::RustRed(options)] = rustred_order.0.as_slice() else {
+            panic!("rustred_only must contain exactly the RustRed scalar evaluator");
+        };
+        assert!((options.master_mode != crate::RustRedMasterMode::Retain));
+        assert!(rustred_order.0[0].dependencies().is_empty());
+        assert_eq!(
+            rustred_order.to_string(),
+            "[RustRed (master_mode=numerical)]"
+        );
+    }
+
+    #[test]
+    fn explicit_form_backends_report_a_missing_form() {
+        let vakint = Vakint::new().unwrap();
+        let missing = "/explicit-form-backend-test/missing-form";
+        let settings = VakintSettings {
+            form_exe_path: missing.into(),
+            evaluation_order: EvaluationOrder(vec![
+                EvaluationMethod::RustRed(RustRedEvaluationOptions::default()),
+                EvaluationMethod::MATAD(MATADOptions::default()),
+                EvaluationMethod::FMFT(FMFTOptions::default()),
+            ]),
+            ..Default::default()
+        };
+        let error = vakint.validate_settings(&settings).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                VakintError::FormRequired { required_by, form_exe_path, .. }
+                    if required_by == "the evaluation backends MATAD, FMFT"
+                        && form_exe_path == missing
+            ),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("EvaluationOrder::rustred_only()")
+        );
+        vakint
+            .validate_settings(&VakintSettings {
+                evaluation_order: EvaluationOrder::rustred_only(),
+                ..settings
+            })
+            .unwrap();
+    }
+
+    /// `validate_settings` checks the normalisation factor through at most 6
+    /// terms: the built-in factors pass at 16 terms within a second, and a
+    /// factor with an unknown symbol or without a Laurent series still fails.
+    #[test]
+    fn the_normalization_check_is_fast_at_any_depth_and_still_rejects() {
+        let vakint = Vakint::new().unwrap();
+        let settings = |integral_normalization_factor| VakintSettings {
+            integral_normalization_factor,
+            number_of_terms_in_epsilon_expansion: 16,
+            evaluation_order: EvaluationOrder::rustred_only(),
+            ..Default::default()
+        };
+        for factor in [
+            LoopNormalizationFactor::MSbar,
+            LoopNormalizationFactor::FMFTandMATAD,
+            LoopNormalizationFactor::pySecDec,
+        ] {
+            let started = std::time::Instant::now();
+            vakint.validate_settings(&settings(factor.clone())).unwrap();
+            assert!(started.elapsed().as_secs_f64() < 1.0, "{factor}");
+        }
+        let custom = |factor: &str| {
+            vakint.validate_settings(&settings(LoopNormalizationFactor::Custom(factor.into())))
+        };
+        assert!(matches!(
+            custom("unknown_symbol^(eps*n_loops)"),
+            Err(VakintError::InvalidLoopNormalization(..))
+        ));
+        assert!(matches!(
+            custom("exp(1/eps)^n_loops"),
+            Err(VakintError::SymbolicaError(..))
+        ));
+    }
+
+    /// The memo of the normalisation check returns what the check evaluated
+    /// afresh returns (the computation `validate_settings` made before the
+    /// memo: the factor validated through at most 6 terms), on a first call
+    /// and on a repeated one, for every built-in factor, a custom one, depths
+    /// below, at and above the cap and two precisions; a refused factor is
+    /// refused on every call, with the check's error.
+    #[test]
+    fn the_normalization_memo_returns_what_a_fresh_evaluation_returns() {
+        let vakint = Vakint::new().unwrap();
+        let unmemoised = |settings: &VakintSettings| {
+            let (_full_atom, expanded, evaluated) = settings
+                .integral_normalization_factor
+                .validate(&VakintSettings {
+                    number_of_terms_in_epsilon_expansion: settings
+                        .number_of_terms_in_epsilon_expansion
+                        .min(6),
+                    ..settings.clone()
+                })?;
+            Ok::<_, VakintError>(NormalizationCheck {
+                expanded: expanded.to_string(),
+                evaluated: evaluated.to_string(),
+            })
+        };
+        for factor in [
+            LoopNormalizationFactor::MSbar,
+            LoopNormalizationFactor::FMFTandMATAD,
+            LoopNormalizationFactor::pySecDec,
+            LoopNormalizationFactor::Custom(
+                "(2*𝜋)^(-4*n_loops)*exp(log_mu_sq)^(eps*n_loops)*exp(EulerGamma)^(eps*n_loops)"
+                    .into(),
+            ),
+        ] {
+            for terms in [1, 3, 6, 16] {
+                for precision in [17, 40] {
+                    let settings = VakintSettings {
+                        integral_normalization_factor: factor.clone(),
+                        number_of_terms_in_epsilon_expansion: terms,
+                        run_time_decimal_precision: precision,
+                        evaluation_order: EvaluationOrder::rustred_only(),
+                        ..Default::default()
+                    };
+                    let fresh = unmemoised(&settings).unwrap();
+                    let first = NormalizationCheck::of(&settings).unwrap();
+                    let again = NormalizationCheck::of(&settings).unwrap();
+                    let evaluated =
+                        NormalizationCheck::evaluate(&NormalizationKey::of(&settings), &settings)
+                            .unwrap();
+                    assert_eq!(first, fresh, "{factor} terms={terms} precision={precision}");
+                    assert_eq!(again, fresh, "{factor} terms={terms} precision={precision}");
+                    assert_eq!(
+                        evaluated, fresh,
+                        "{factor} terms={terms} precision={precision}"
+                    );
+                    vakint.validate_settings(&settings).unwrap();
+                }
+            }
+        }
+        let refused = VakintSettings {
+            integral_normalization_factor: LoopNormalizationFactor::Custom(
+                "unknown_symbol^(eps*n_loops)".into(),
+            ),
+            evaluation_order: EvaluationOrder::rustred_only(),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            let fresh = unmemoised(&refused).unwrap_err().to_string();
+            let memo = NormalizationCheck::of(&refused).unwrap_err();
+            assert!(
+                matches!(memo, VakintError::InvalidLoopNormalization(..)),
+                "{memo}"
+            );
+            assert_eq!(memo.to_string(), fresh);
+            assert_eq!(
+                vakint.validate_settings(&refused).unwrap_err().to_string(),
+                fresh
+            );
+        }
+    }
+
+    /// The memo's key holds every settings field the normalisation check
+    /// reads. Every field of [`VakintSettings`] is named below (a new field
+    /// does not compile until it is classified): the KEY fields, which the
+    /// check reads, and the others, which it does not read
+    /// ([`NormalizationKey`]'s reading). (1) Every non-key field this test can
+    /// set changed at once: the same key and the same WHOLE result of the
+    /// check (the factor's atom, the series, the numerical result with its
+    /// precision and warnings), and the memo returns it. (2) Each key field
+    /// changed alone: another key, and the memo returns that settings' own
+    /// fresh evaluation, which differs from the base's (the factor, ε, μ_r²,
+    /// the depth, the precision): a key without that field would return a
+    /// wrong check.
+    #[test]
+    fn the_normalization_key_holds_every_field_the_check_reads() {
+        type Whole = (Atom, Atom, String, String, String);
+        let whole = |settings: &VakintSettings| -> Whole {
+            let checked = NormalizationKey::of(settings).checked_settings(settings);
+            let (atom, expanded, evaluated) = checked
+                .integral_normalization_factor
+                .validate(&checked)
+                .unwrap();
+            (
+                atom,
+                expanded.to_atom(),
+                expanded.to_string(),
+                format!("{evaluated:?}"),
+                evaluated.to_string(),
+            )
+        };
+        let base = VakintSettings {
+            integral_normalization_factor: LoopNormalizationFactor::MSbar,
+            number_of_terms_in_epsilon_expansion: 3,
+            run_time_decimal_precision: 32,
+            evaluation_order: EvaluationOrder::rustred_only(),
+            ..Default::default()
+        };
+        let VakintSettings {
+            // KEY
+            integral_normalization_factor: _,
+            epsilon_symbol: _,
+            mu_r_sq_symbol: _,
+            number_of_terms_in_epsilon_expansion: _,
+            run_time_decimal_precision: _,
+            // not read by the check: changed in (1)
+            form_exe_path: _,
+            python_exe_path: _,
+            verify_numerator_identification: _,
+            allow_unknown_integrals: _,
+            clean_tmp_dir: _,
+            evaluation_order: _,
+            n_cores: _,
+            allow_unknown_master_coefficients: _,
+            tensor_reduction_method: _,
+            precision_for_input_float_rationalization: _,
+            use_dot_product_notation: _,
+            project_onto_tensor_integrals: _,
+            temporary_directory: _,
+            // not read by the check (by reading: no path of
+            // `LoopNormalizationFactor::validate` names them): kept
+            rustred_resources: _,
+            ordered_weight_arithmetic: _,
+            rustred_application_options: _,
+            ordered_cache: _,
+            rustred_scalar_numerator_limits: _,
+        } = &base;
+        let reference = whole(&base);
+        let memo = NormalizationCheck::of(&base).unwrap();
+        assert_eq!(memo.expanded, reference.2);
+        assert_eq!(memo.evaluated, reference.4);
+
+        // (1)
+        let other = VakintSettings {
+            form_exe_path: "/the-normalization-key-test/form".into(),
+            python_exe_path: "/the-normalization-key-test/python".into(),
+            verify_numerator_identification: !base.verify_numerator_identification,
+            allow_unknown_integrals: !base.allow_unknown_integrals,
+            clean_tmp_dir: !base.clean_tmp_dir,
+            evaluation_order: EvaluationOrder::matad_only(None),
+            n_cores: base.n_cores + 7,
+            allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,
+            tensor_reduction_method: TensorReductionMethod::AlphaLoop,
+            precision_for_input_float_rationalization:
+                InputFloatRationalizationPrecision::TargetPrecision,
+            use_dot_product_notation: !base.use_dot_product_notation,
+            project_onto_tensor_integrals: !base.project_onto_tensor_integrals,
+            temporary_directory: Some("/the-normalization-key-test/tmp".into()),
+            ..base.clone()
+        };
+        assert_eq!(NormalizationKey::of(&other), NormalizationKey::of(&base));
+        assert_eq!(whole(&other), reference);
+        assert_eq!(NormalizationCheck::of(&other).unwrap(), memo);
+
+        // (2)
+        let changed = [
+            (
+                "factor",
+                VakintSettings {
+                    integral_normalization_factor: LoopNormalizationFactor::pySecDec,
+                    ..base.clone()
+                },
+            ),
+            (
+                "epsilon_symbol",
+                VakintSettings {
+                    epsilon_symbol: format!("{NAMESPACE}::normalization_key_test_eps"),
+                    ..base.clone()
+                },
+            ),
+            (
+                "mu_r_sq_symbol",
+                VakintSettings {
+                    mu_r_sq_symbol: format!("{NAMESPACE}::normalization_key_test_mursq"),
+                    ..base.clone()
+                },
+            ),
+            (
+                "number_of_terms_in_epsilon_expansion",
+                VakintSettings {
+                    number_of_terms_in_epsilon_expansion: 5,
+                    ..base.clone()
+                },
+            ),
+            (
+                "run_time_decimal_precision",
+                VakintSettings {
+                    run_time_decimal_precision: 50,
+                    ..base.clone()
+                },
+            ),
+        ];
+        for (field, settings) in changed {
+            assert_ne!(
+                NormalizationKey::of(&settings),
+                NormalizationKey::of(&base),
+                "{field}"
+            );
+            let fresh = whole(&settings);
+            assert_ne!(fresh, reference, "{field}");
+            let memo = NormalizationCheck::of(&settings).unwrap();
+            assert_eq!(
+                (memo.expanded, memo.evaluated),
+                (fresh.2, fresh.4),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn ordered_weight_arithmetic_parses_rustred_text() {
+        assert_eq!(
+            parse_rustred_ordered_weight_arithmetic(" Exact ").unwrap(),
+            RustRedOrderedWeightArithmetic::Exact
+        );
+        assert_eq!(
+            parse_rustred_ordered_weight_arithmetic("modular").unwrap(),
+            RustRedOrderedWeightArithmetic::modular_sampled()
+        );
+        assert_eq!(
+            parse_rustred_ordered_weight_arithmetic(
+                "modular:threads=16, batch=32,seed=7,checks=3,verification_primes=2,\
+                 max_primes=40,max_points=1024,cross_check=1"
+            )
+            .unwrap(),
+            RustRedOrderedWeightArithmetic::ModularSampled(
+                RustRedModularCommon {
+                    threads: 16,
+                    seed: 7,
+                    verification_primes: 2,
+                    max_primes: 40,
+                    cross_check_exact: true,
+                    ..Default::default()
+                },
+                RustRedSampledOptions {
+                    batch_points: 32,
+                    verification_points: 3,
+                    max_points_per_prime: 1024,
+                }
+            )
+        );
+        assert_eq!(
+            parse_rustred_ordered_weight_arithmetic("modular_polynomial:lanes=2").unwrap(),
+            RustRedOrderedWeightArithmetic::ModularPolynomial(
+                RustRedModularCommon::default(),
+                RustRedPolynomialOptions {
+                    lanes: 2,
+                    ..Default::default()
+                }
+            )
+        );
+        for invalid in [
+            "fast",
+            "modulo",
+            "modular:threads",
+            "modular:threads=-1",
+            "modular:speed=1",
+        ] {
+            assert!(
+                parse_rustred_ordered_weight_arithmetic(invalid).is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_derive_the_native_arithmetic_and_reject_invalid_execution() {
+        let vakint = Vakint::new().unwrap();
+        let base = VakintSettings {
+            evaluation_order: EvaluationOrder::rustred_only(),
+            n_cores: 1,
+            ..Default::default()
+        };
+        assert_eq!(VakintSettings::default().n_cores, default_n_cores());
+        assert_eq!(
+            VakintSettings::default().ordered_weight_arithmetic,
+            DEFAULT_ORDERED_WEIGHT_ARITHMETIC.parse().unwrap()
+        );
+        vakint.validate_settings(&base).unwrap();
+        let sampled = VakintSettings {
+            ordered_weight_arithmetic: OrderedWeightArithmetic::modular_sampled(),
+            ..base.clone()
+        };
+        assert_eq!(sampled.rustred_ordered_weight_arithmetic().threads(), 1);
+        vakint.validate_settings(&sampled).unwrap();
+        let zero = vakint
+            .validate_settings(&VakintSettings {
+                n_cores: 0,
+                ..base.clone()
+            })
+            .unwrap_err();
+        assert!(
+            matches!(zero, VakintError::InvalidNCores { n_cores: 0, .. }),
+            "{zero}"
+        );
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        let fixed = VakintSettings {
+            ordered_weight_arithmetic: OrderedWeightArithmetic::modular_sampled()
+                .with_threads(available + 1),
+            ..base.clone()
+        };
+        assert_eq!(
+            fixed.rustred_ordered_weight_arithmetic().threads(),
+            available + 1
+        );
+        let error = vakint.validate_settings(&fixed).unwrap_err();
+        assert!(
+            matches!(error, VakintError::InvalidOrderedWeightArithmetic(_)),
+            "{error}"
+        );
+        // The native fields derived from the settings must keep their defaults.
+        let mut native_arithmetic = base.clone();
+        native_arithmetic
+            .rustred_application_options
+            .ordered_weight_arithmetic = RustRedOrderedWeightArithmetic::modular_sampled();
+        let error = vakint.validate_settings(&native_arithmetic).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("VakintSettings::ordered_weight_arithmetic"),
+            "{error}"
+        );
+        let mut native_workers = base;
+        native_workers
+            .rustred_application_options
+            .preparation_workers = 2;
+        let error = vakint.validate_settings(&native_workers).unwrap_err();
+        assert!(
+            error.to_string().contains("VakintSettings::n_cores"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn short_form_conditions_preserve_fixed_slots_and_power_types() {
+        let vakint = Vakint::new().unwrap();
+        let valid = vk_parse!("topo(I3L_pinch_3_6(mass_squared,2,n,0,1,1,0))").unwrap();
+        assert!(
+            vakint
+                .topologies
+                .match_topologies_to_user_input(valid.as_view(), false)
+                .unwrap()
+                .is_some()
+        );
+        for invalid in [
+            "topo(I3L_pinch_3_6(mass_squared,2,n,1,1,1,0))",
+            "topo(I3L_pinch_3_6(mass_squared,2,n,0,1,1,1))",
+            "topo(I3L_pinch_3_6(mass_squared,2,n+1,0,1,1,0))",
+            "topo(I3L_pinch_3_6(mass_squared,2,f(n),0,1,1,0))",
+        ] {
+            assert!(
+                vakint
+                    .topologies
+                    .match_topologies_to_user_input(vk_parse!(invalid).unwrap().as_view(), false)
+                    .unwrap()
+                    .is_none(),
+                "invalid short form was admitted: {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn short_form_conditions_accept_all_literal_powers() {
+        Vakint::initialize_vakint_symbols();
+        let integral = Integral::new(
+            1,
+            Some(vk_parse!("topo(prop(1,edge(1,1),k(1),msq(1),pow(1)))").unwrap()),
+            Some(vk_parse!("fixed_one_loop(msq(1),2)").unwrap()),
+            EvaluationOrder::empty(),
+        )
+        .unwrap();
+        for (input, expected) in [
+            ("topo(fixed_one_loop(mass_squared,2))", true),
+            ("topo(fixed_one_loop(mass_squared,3))", false),
+        ] {
+            assert_eq!(
+                integral
+                    .match_integral_to_short_user_input(vk_parse!(input).unwrap().as_view())
+                    .unwrap()
+                    .is_some(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn form_output_restores_vector_wrappers_and_decorated_indices() {
+        let vakint = Vakint::new().unwrap();
+        let index = vk_parse!("user_space::mink4(4,11)").unwrap();
+        let expected = function!(S.p, Atom::num(1), &index);
+        let output = vakint
+            .process_form_output(
+                &VakintSettings::default(),
+                format!("vec1(p1,{})", FORM_REPLACEMENT_INDEX_SHIFT + 1),
+                vec![index.clone()],
+                BTreeMap::from([(function!(vk_symbol!("p1"), &index), expected.clone())]),
+            )
+            .unwrap();
+        assert_eq!(output, expected);
+    }
+
+    #[test]
+    fn rustred_scalar_dispatch_reduces_a_matched_one_loop_integral() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings::default();
+        let integral = vk_parse!("topo(prop(1,edge(1,1),k(1),muvsq,1))").unwrap();
+        let mut integral_specs = vakint
+            .topologies
+            .match_topologies_to_user_input(integral.as_view(), false)
+            .unwrap()
+            .unwrap();
+        integral_specs.apply_replacement_rules().unwrap();
+        let numerator = Atom::num(1);
+        let method = EvaluationMethod::RustRed(RustRedEvaluationOptions {
+            master_mode: crate::RustRedMasterMode::Retain,
+        });
+
+        let reduced = method
+            .evaluate_integral(&vakint, &settings, numerator.as_view(), &integral_specs)
+            .unwrap();
+        assert!(reduced.to_canonical_string().contains("RustRedMaster"));
+    }
+
+    #[test]
+    fn ordinary_retained_evaluation_preserves_complete_product_coefficients() {
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            epsilon_symbol: "ep".into(),
+            evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
+                RustRedEvaluationOptions {
+                    master_mode: RustRedMasterMode::Retain,
+                },
+            )]),
+            integral_normalization_factor: LoopNormalizationFactor::FMFTandMATAD,
+            use_dot_product_notation: true,
+            form_exe_path: "/must/not/invoke/form/for/offline-retention".into(),
+            ..Default::default()
+        };
+        // Vendored one-loop rules exercise the ordinary public expression
+        // pipeline without loading external packs or prepared caches.
+        let topology = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+        let base = engine
+            .evaluate_integral(&settings, topology.as_view())
+            .unwrap();
+        let left = vk_parse!("RustRedMaster(retained_fixture_left,1)").unwrap();
+        let right = vk_parse!("RustRedMaster(retained_fixture_right,1)").unwrap();
+        let cancelled = vk_parse!("RustRedMaster(retained_fixture_cancelled,1)").unwrap();
+        let spectator = vk_parse!("user_space::c*user_space::spectator(a)").unwrap();
+        let first = vk_parse!("(1-ep)^-1").unwrap();
+        let second = vk_parse!("(2-ep)^-1").unwrap();
+        let zero = vk_parse!("ep^-2*((1-ep)^-1-1-ep)-(1-ep)^-1").unwrap();
+        let input = topology * &spectator * (&left * &first + &right * &second + zero * &cancelled);
+        let result = engine
+            .evaluate_integral(&settings, input.as_view())
+            .unwrap();
+        let coefficients = result.coefficient_list::<i32>(&[&left, &right, &cancelled]);
+        assert_eq!(coefficients.len(), 2);
+        for (product, coefficient) in coefficients {
+            let expected = if product == left {
+                &base * &spectator * &first
+            } else {
+                assert_eq!(product, right);
+                &base * &spectator * &second
+            };
+            assert!(rustred_evaluation::combine_exact(coefficient - expected).is_zero());
+        }
+    }
+
+    #[test]
+    fn rustred_scalar_contractions_preserve_free_powers_and_foreign_functions() {
+        Vakint::initialize_vakint_symbols();
+        let settings = VakintSettings::default();
+        let source = vk_parse!("(p(1,11)*p(2,11)+1)^2*p(3,99)*foreign_scalar(1,2)^2").unwrap();
+        let expected = vk_parse!("(dot(p(1),p(2))+1)^2*p(3,99)*foreign_scalar(1,2)^2").unwrap();
+        assert_eq!(
+            VakintTerm::scalar_product_form(&settings, source.as_view()).unwrap(),
+            expected
+        );
+        for invalid in ["p(1,11)^2*p(2,11)^2", "(p(1,11)*p(2,11))^2*p(3,11)"] {
+            assert!(
+                VakintTerm::scalar_product_form(&settings, vk_parse!(invalid).unwrap().as_view())
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn rustred_scalar_contractions_close_native_slots_and_preserve_free_interfaces() {
+        Vakint::initialize_vakint_symbols();
+        let settings = VakintSettings {
+            epsilon_symbol: "ep".into(),
+            ..Default::default()
+        };
+        let dimension = Atom::num(4) - 2 * vk_parse!("ep").unwrap();
+        let slot =
+            |dimension: &Atom, index| function!(Minkowski::selfless_symbol(), dimension, index);
+        let compact = |id, dimension: &Atom| {
+            function!(S.p, id, function!(Minkowski::selfless_symbol(), dimension))
+        };
+        let mu = slot(&dimension, vk_parse!("scalar_native_mu").unwrap());
+        let nu = slot(&dimension, vk_parse!("scalar_native_nu").unwrap());
+        let free = function!(
+            S.p,
+            3,
+            slot(&dimension, vk_parse!("scalar_native_free").unwrap())
+        );
+        let closed = function!(S.p, 1, &mu) * function!(S.g, &mu, &nu) * function!(S.p, 2, &nu);
+        let dot = function!(S.dot, compact(1, &dimension), compact(2, &dimension));
+        let foreign = vk_parse!("foreign_scalar(1,2)^2").unwrap();
+        for power in [1, 2] {
+            let numerator = (closed.clone() + 1).pow(power) * &free * &foreign;
+            let expected = (dot.clone() + 1).pow(power) * &free * &foreign;
+            let result = VakintTerm::scalar_product_form(&settings, numerator.as_view()).unwrap();
+            assert!((result - expected).expand().is_zero());
+        }
+        assert_eq!(
+            VakintTerm::scalar_product_form(&settings, free.as_view()).unwrap(),
+            free
+        );
+        let metric_trace = function!(ETS.metric, &mu, &mu);
+        assert_eq!(
+            VakintTerm::scalar_product_form(&settings, metric_trace.as_view()).unwrap(),
+            dimension
+        );
+        let dummy = S.dot_dummy_ind(91);
+        let expanded = function!(
+            S.p,
+            1,
+            function!(Minkowski::selfless_symbol(), &dimension),
+            &dummy
+        ) * function!(
+            S.p,
+            2,
+            function!(Minkowski::selfless_symbol(), &dimension),
+            &dummy
+        );
+        assert_eq!(
+            VakintTerm::scalar_product_form(&settings, expanded.as_view()).unwrap(),
+            dot
+        );
+        // Native source dimensions need not equal the integration dimension.
+        let six = Atom::num(6);
+        let eight = Atom::num(8);
+        let mu_six = slot(&six, vk_parse!("scalar_native_six").unwrap());
+        let nu_six = slot(&six, vk_parse!("scalar_native_six_open").unwrap());
+        for source in [
+            function!(S.g, &mu_six, &mu_six),
+            function!(S.g, &mu_six, &nu_six),
+            function!(ETS.metric, &mu_six, &nu_six),
+            function!(ETS.metric, &mu_six, &nu_six).pow(2),
+        ] {
+            let error = VakintTerm::scalar_product_form(&settings, source.as_view()).unwrap_err();
+            let message = error.to_string();
+            assert!(message.contains("cannot retarget native metric dimension 6"));
+            assert!(message.contains(&format!("to {dimension}")));
+        }
+        // The native metric constructor already resolves a literal trace exactly.
+        let native_trace = function!(ETS.metric, &mu_six, &mu_six);
+        assert_eq!(native_trace, six);
+        assert_eq!(
+            VakintTerm::scalar_product_form(&settings, native_trace.as_view()).unwrap(),
+            six
+        );
+        let unresolved_trace = function!(ETS.metric, &mu, &nu).pow(2);
+        assert!(unresolved_trace.contains_symbol(ETS.metric));
+        assert_eq!(
+            VakintTerm::scalar_product_form(&settings, unresolved_trace.as_view()).unwrap(),
+            dimension
+        );
+        let equal_dimension = vk_parse!("2*(2-ep)").unwrap();
+        let equal_slot = slot(
+            &equal_dimension,
+            vk_parse!("scalar_native_equal_dimension").unwrap(),
+        );
+        let equal_trace = function!(S.g, &equal_slot, &equal_slot);
+        assert_eq!(
+            VakintTerm::scalar_product_form(&settings, equal_trace.as_view()).unwrap(),
+            dimension
+        );
+        let distinct_dimension = &dimension + vk_parse!("1/10^100").unwrap();
+        let distinct_slot = slot(
+            &distinct_dimension,
+            vk_parse!("scalar_native_distinct_dimension").unwrap(),
+        );
+        let distinct_trace = function!(S.g, &distinct_slot, &distinct_slot);
+        assert!(VakintTerm::scalar_product_form(&settings, distinct_trace.as_view()).is_err());
+        let free_eight = function!(
+            S.p,
+            3,
+            slot(&eight, vk_parse!("scalar_native_eight").unwrap())
+        );
+        let mixed = function!(S.p, 1, &mu_six) * function!(S.p, 2, &mu_six) * &free_eight;
+        let expected = function!(S.dot, compact(1, &six), compact(2, &six)) * &free_eight;
+        assert_eq!(
+            VakintTerm::scalar_product_form(&settings, mixed.as_view()).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn rustred_scalar_contractions_native_external_dot_numerics_are_checked() {
+        let engine = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            epsilon_symbol: "ep".into(),
+            run_time_decimal_precision: 16,
+            ..Default::default()
+        };
+        let dimension = vk_parse!("4-2*ep").unwrap();
+        let compact = |id| function!(S.p, id, function!(Minkowski::selfless_symbol(), &dimension));
+        let native = function!(S.dot, compact(1), compact(2));
+        let original = native.clone();
+        let momentum = |time, space| {
+            Momentum::Real((
+                Float::with_val(256, time),
+                Float::with_val(256, space),
+                Float::with_val(256, 0),
+                Float::with_val(256, 0),
+            ))
+        };
+        let external = HashMap::from_iter([(1, momentum(3, 1)), (2, momentum(5, 4))]);
+        let bare = vk_parse!("dot(p(1),p(2))").unwrap();
+        let (value, statistical) = engine
+            .numerical_evaluation(
+                &settings,
+                bare.as_view(),
+                &HashMap::default(),
+                &HashMap::default(),
+                Some(&external),
+            )
+            .unwrap();
+        assert!(statistical.is_none());
+        let coefficient = &value.coefficients()[&0];
+        assert_eq!(coefficient.value().re.to_rational(), 11);
+        assert!(coefficient.precision().real().significant_digits().unwrap() >= 16);
+        assert!(coefficient.precision().imaginary().exact_zero());
+        for expression in [
+            native.clone(),
+            function!(S.dot, compact(1), function!(S.p, 2)),
+        ] {
+            let (resolved, _) = engine
+                .numerical_evaluation(
+                    &settings,
+                    expression.as_view(),
+                    &HashMap::default(),
+                    &HashMap::default(),
+                    Some(&external),
+                )
+                .unwrap();
+            let resolved = &resolved.coefficients()[&0];
+            assert_eq!(resolved.value(), coefficient.value());
+            assert_eq!(
+                resolved.precision().real().significant_digits(),
+                coefficient.precision().real().significant_digits()
+            );
+            assert_eq!(
+                resolved.precision().real().absolute_error(),
+                coefficient.precision().real().absolute_error()
+            );
+            assert!(resolved.precision().imaginary().exact_zero());
+        }
+        let cancelled = &native - &bare;
+        let (cancelled, _) = engine
+            .numerical_evaluation(
+                &settings,
+                cancelled.as_view(),
+                &HashMap::default(),
+                &HashMap::default(),
+                Some(&external),
+            )
+            .unwrap();
+        assert!(cancelled.coefficients().is_empty());
+        assert!(cancelled.to_atom(vk_symbol!("ep")).unwrap().is_zero());
+        let foreign = function!(
+            S.dot,
+            function!(S.p, 1, function!(Minkowski::selfless_symbol(), 6)),
+            function!(S.p, 2, function!(Minkowski::selfless_symbol(), 6))
+        );
+        let error = engine
+            .numerical_evaluation(
+                &settings,
+                foreign.as_view(),
+                &HashMap::default(),
+                &HashMap::default(),
+                Some(&external),
+            )
+            .unwrap_err();
+        assert!(matches!(&error, VakintError::EvaluationError(message)
+            if message.contains(&foreign.to_canonical_string())
+                && message.contains("source dimension 6")
+                && message.contains(&format!("requested dimension {dimension}"))));
+        let error = engine
+            .numerical_evaluation(
+                &settings,
+                native.as_view(),
+                &HashMap::default(),
+                &HashMap::default(),
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(&error, VakintError::EvaluationError(message)
+            if message.contains(&native.to_canonical_string())
+                && message.contains("missing external momenta")));
+        assert_eq!(native, original);
+        // Existing expression-valued parameter keys still own their subtrees.
+        for (expression, expected) in [
+            (native.clone(), 17),
+            (native.clone() + 1, 19),
+            (bare.clone(), 23),
+            (bare.clone() + 1, 29),
+        ] {
+            let binding = HashMap::from_iter([(
+                expression.to_canonical_string(),
+                Float::with_val(256, expected),
+            )]);
+            let (value, _) = engine
+                .numerical_evaluation(
+                    &settings,
+                    expression.as_view(),
+                    &binding,
+                    &HashMap::default(),
+                    Some(&external),
+                )
+                .unwrap();
+            assert_eq!(value.coefficients()[&0].value().re.to_rational(), expected);
+            assert!(
+                value.coefficients()[&0]
+                    .precision()
+                    .real()
+                    .significant_digits()
+                    .unwrap()
+                    >= 16
+            );
+        }
+        let subexpression_binding =
+            HashMap::from_iter([(native.to_canonical_string(), Float::with_val(256, 17))]);
+        let scaled = Atom::num(2) * &native;
+        let (scaled, _) = engine
+            .numerical_evaluation(
+                &settings,
+                scaled.as_view(),
+                &subexpression_binding,
+                &HashMap::default(),
+                Some(&external),
+            )
+            .unwrap();
+        assert_eq!(scaled.coefficients()[&0].value().re.to_rational(), 34);
+        let real = HashMap::from_iter([(native.to_canonical_string(), Float::with_val(256, 11))]);
+        let complex = HashMap::from_iter([(
+            native.to_canonical_string(),
+            Complex::new(Float::with_val(256, 7), Float::with_val(256, 3)),
+        )]);
+        let (value, _) = engine
+            .numerical_evaluation(
+                &settings,
+                native.as_view(),
+                &real,
+                &complex,
+                Some(&external),
+            )
+            .unwrap();
+        let coefficient = &value.coefficients()[&0];
+        assert_eq!(coefficient.value().re.to_rational(), 7);
+        assert_eq!(coefficient.value().im.to_rational(), 3);
+        assert!(coefficient.precision().real().significant_digits().unwrap() >= 16);
+        assert!(
+            coefficient
+                .precision()
+                .imaginary()
+                .significant_digits()
+                .unwrap()
+                >= 16
+        );
+    }
+
+    #[test]
+    fn rustred_scalar_contractions_match_staged_evaluation_and_requested_notation() {
+        let engine = Vakint::new().unwrap();
+        let topology = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+        let numerator = vk_parse!("(p(1,11)*p(2,11)+1)*p(3,99)").unwrap();
+        let scalar = vk_parse!("(dot(p(1),p(2))+1)*p(3,99)").unwrap();
+        let free = vk_parse!("p(3,99)").unwrap();
+        for mode in [RustRedMasterMode::Retain, RustRedMasterMode::Symbolic] {
+            for dots in [false, true] {
+                let settings = VakintSettings {
+                    evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
+                        RustRedEvaluationOptions { master_mode: mode },
+                    )]),
+                    tensor_reduction_method: TensorReductionMethod::FeynKit,
+                    use_dot_product_notation: dots,
+                    form_exe_path: "/scalar-contraction-test-must-not-use-form".into(),
+                    number_of_terms_in_epsilon_expansion: 2,
+                    ..Default::default()
+                };
+                let input = &numerator * &topology;
+                let direct = engine.evaluate(&settings, input.as_view()).unwrap();
+                let staged = engine.tensor_reduce(&settings, input.as_view()).unwrap();
+                let staged = engine
+                    .evaluate_integral(&settings, staged.as_view())
+                    .unwrap();
+                let expected = engine
+                    .evaluate_integral(&settings, (&scalar * &topology).as_view())
+                    .unwrap();
+                let mut free_preserved = false;
+                direct.as_view().visitor(&mut |value| {
+                    free_preserved |= value == free.as_view();
+                    true
+                });
+                assert!(free_preserved);
+                assert_eq!(direct.contains_symbol(S.dot), dots);
+                assert_eq!(staged.contains_symbol(S.dot), dots);
+                let canonical = |value: &Atom| {
+                    VakintTerm::scalar_product_form(&settings, value.as_view()).unwrap()
+                };
+                assert_eq!(canonical(&direct), canonical(&expected));
+                assert_eq!(canonical(&staged), canonical(&expected));
+            }
+        }
+    }
+
+    #[test]
+    fn rustred_support_is_limited_to_shipped_matcher_classes() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings::default();
+        let rustred = EvaluationMethod::RustRed(RustRedEvaluationOptions::default());
+        let alphaloop = EvaluationMethod::AlphaLoop(AlphaLoopOptions::default());
+        let representative_integrals = [
+            vk_parse!("topo(prop(1,edge(1,1),k(1),muvsq,1))").unwrap(),
+            vk_parse!(
+                "topo(\
+                    prop(1,edge(1,2),k(1),muvsq,1)\
+                   *prop(2,edge(1,2),k(2),muvsq,1)\
+                   *prop(3,edge(2,1),k(1)+k(2),muvsq,1)\
+                )"
+            )
+            .unwrap(),
+            vk_parse!(
+                "topo(\
+                    prop(1,edge(1,2),k(1),muvsq,1)\
+                   *prop(2,edge(2,3),k(2),muvsq,1)\
+                   *prop(3,edge(3,1),k(3),muvsq,1)\
+                   *prop(4,edge(1,4),k(3)-k(1),muvsq,1)\
+                   *prop(5,edge(2,4),k(1)-k(2),muvsq,1)\
+                   *prop(6,edge(3,4),k(2)-k(3),muvsq,1)\
+                )"
+            )
+            .unwrap(),
+        ];
+
+        for integral in representative_integrals {
+            let mut integral_specs = vakint
+                .topologies
+                .match_topologies_to_user_input(integral.as_view(), false)
+                .unwrap()
+                .unwrap();
+            integral_specs.apply_replacement_rules().unwrap();
+            assert!(rustred.supports(&settings, &integral_specs.canonical_topology));
+            assert!(alphaloop.supports(&settings, &integral_specs.canonical_topology));
+        }
+    }
+
+    #[test]
+    fn rustred_support_checks_concrete_mass_and_power_before_coverage() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings::default();
+        let rustred = EvaluationMethod::RustRed(RustRedEvaluationOptions::default());
+        let inadmissible = [
+            vk_parse!("topo(prop(1,edge(1,1),k(1),0,1))").unwrap(),
+            vk_parse!("topo(prop(1,edge(1,1),k(1),muvsq,1/2))").unwrap(),
+        ];
+
+        for integral in inadmissible {
+            let mut integral_specs = vakint
+                .topologies
+                .match_topologies_to_user_input(integral.as_view(), false)
+                .unwrap()
+                .unwrap();
+            integral_specs.apply_replacement_rules().unwrap();
+            assert!(!rustred.supports(&settings, &integral_specs.canonical_topology));
+        }
+
+        // Coverage is advisory: a valid concrete integral remains routable even
+        // when its powers lie outside the certified root domain of the data.
+        let integral = vk_parse!("topo(I2L(muvsq,9223372036854775807,1,1))").unwrap();
+        let mut integral_specs = vakint
+            .topologies
+            .match_topologies_to_user_input(integral.as_view(), false)
+            .unwrap()
+            .unwrap();
+        integral_specs.apply_replacement_rules().unwrap();
+        assert!(rustred.supports(&settings, &integral_specs.canonical_topology));
     }
 }

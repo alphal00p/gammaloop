@@ -8,14 +8,30 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use symbolica::coefficient::CoefficientView;
+use symbolica::poly::series::SeriesDepth;
 
-use crate::utils::vakint_macros::vk_symbol;
+use crate::utils::vakint_macros::{vk_parse, vk_symbol};
 use crate::{
-    PySecDecOptions, Vakint, VakintError, VakintSettings, lorentz::LorentzTensor, symbols::S,
+    LoopNormalizationFactor, PySecDecOptions, Vakint, VakintError, VakintSettings,
+    lorentz::LorentzTensor, symbols::S,
 };
 
 type Degrees = BTreeMap<i64, u32>;
 type TensorTerms = BTreeMap<Degrees, Atom>;
+
+/// The symbols that a backend result can contain beyond those of its request:
+/// epsilon, the renormalization scale and the loop normalization. Aliases that
+/// are restored over a result must avoid them as well as the request's.
+pub(crate) fn settings_symbols(settings: &VakintSettings) -> BTreeSet<Symbol> {
+    let mut symbols = BTreeSet::from([vk_symbol!(&settings.epsilon_symbol)]);
+    if let Ok(scale) = vk_parse!(settings.mu_r_sq_symbol.as_str()) {
+        symbols.extend(scale.get_all_symbols(true));
+    }
+    if let Ok(normalization) = settings.get_integral_normalization_factor_atom() {
+        symbols.extend(normalization.get_all_symbols(true));
+    }
+    symbols
+}
 
 /// A coefficient ring over scalar-product monomials. This same owning
 /// representation is used for projected vacuum outputs and for scalar
@@ -264,7 +280,8 @@ impl ScalarTerms {
     }
 
     /// Batch one synthetic scalar kernel, restoring each coefficient only
-    /// after the backend returns. Callers must reserve topology symbols too.
+    /// after the backend returns. Callers must reserve topology symbols too;
+    /// the symbols of the settings are reserved here.
     /// Resolve epsilon dependence before choosing the required backend order;
     /// opaque tensor functions must already have epsilon-independent bodies.
     #[allow(clippy::type_complexity)]
@@ -274,6 +291,7 @@ impl ScalarTerms {
         reserved: &[Atom],
     ) -> Result<(Atom, Vec<(Atom, Atom)>, i64), VakintError> {
         let mut used = self.expression().get_all_symbols(true);
+        used.extend(settings_symbols(settings));
         for expression in reserved {
             used.extend(expression.get_all_symbols(true));
         }
@@ -336,13 +354,7 @@ impl ScalarTerms {
         coefficient_order: i64,
         reserved: &[Atom],
     ) -> Result<(Atom, PySecDecOptions, i64), VakintError> {
-        use symbolica::{
-            domains::{
-                float::{Complex, RealLike},
-                rational::Rational,
-            },
-            poly::series::SeriesDepth,
-        };
+        use symbolica::domains::{float::Complex, rational::Rational};
 
         let _ = vakint.scalar_numerator(settings, self.expression().as_view())?;
         let params = vakint.params_from_complex_f64(settings, &options.numerical_parameters);
@@ -381,7 +393,7 @@ impl ScalarTerms {
                 })?;
                 // Evaluate each epsilon-independent coefficient. Passing the
                 // full Laurent polynomial would unnecessarily narrow powers
-                // through the numeric helper's i8 coefficient collector.
+                // through the numeric helper's coefficient collector.
                 let evaluated = Vakint::full_numerical_evaluation_without_error(
                     settings,
                     coefficient.as_view(),
@@ -390,14 +402,14 @@ impl ScalarTerms {
                     Some(&externals),
                 )?;
                 let mut value = Complex::new(0.0, 0.0);
-                for (coefficient_power, term) in evaluated.0 {
+                for (coefficient_power, term) in evaluated.get_epsilon_coefficients() {
                     if coefficient_power != 0 {
                         return Err(VakintError::InvalidNumerator(
                             "contract Lorentz traces before constructing scalar coefficient sectors".into(),
                         ));
                     }
-                    value.re += term.re.to_f64();
-                    value.im += term.im.to_f64();
+                    value.re += binary64(&term.re)?;
+                    value.im += binary64(&term.im)?;
                 }
                 if !value.re.is_finite() || !value.im.is_finite() {
                     return Err(VakintError::EvaluationError(
@@ -412,9 +424,27 @@ impl ScalarTerms {
             }
         }
         let mut used = self.expression().get_all_symbols(true);
+        used.extend(settings_symbols(settings));
         for expression in reserved {
             used.extend(expression.get_all_symbols(true));
         }
+        // PySecDec identifiers are encoded spellings, and the encoding is not
+        // injective: an alias must also avoid the encoded spelling of every
+        // symbol of the request, the settings and the declared parameters.
+        let mut spellings = used
+            .iter()
+            .map(|symbol| {
+                crate::utils::pysecdec_encode(&crate::utils::undress_vakint_symbols(
+                    &crate::utils::get_full_name(symbol),
+                ))
+            })
+            .collect::<BTreeSet<_>>();
+        spellings.extend(
+            options
+                .numerical_parameters
+                .keys()
+                .map(|name| crate::utils::pysecdec_encode(name)),
+        );
         let mut options = options.clone();
         let mut kernel = Atom::zero();
         let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
@@ -434,7 +464,7 @@ impl ScalarTerms {
                     Rational::try_from(value.im)
                         .map_err(|error| VakintError::EvaluationError(error.into()))?,
                 ));
-                kernel += coefficient * epsilon.clone().pow(shifted_power) * monomial;
+                kernel += coefficient * epsilon.clone().pow(Atom::num(shifted_power)) * monomial;
                 continue;
             }
             let (alias, name) = loop {
@@ -442,14 +472,431 @@ impl ScalarTerms {
                 serial += 1;
                 let alias = Atom::var(symbol);
                 let name = crate::utils::undress_vakint_symbols(&alias.to_canonical_string());
-                if used.insert(symbol) && !options.numerical_parameters.contains_key(&name) {
+                if !options.numerical_parameters.contains_key(&name)
+                    && !spellings.contains(&crate::utils::pysecdec_encode(&name))
+                    && used.insert(symbol)
+                {
                     break (alias, name);
                 }
             };
             options.numerical_parameters.insert(name, value);
-            kernel += alias * epsilon.clone().pow(Atom::num(shifted_power)) * monomial.clone();
+            kernel += alias * epsilon.clone().pow(Atom::num(shifted_power)) * monomial;
         }
         Ok((kernel, options, common_power))
+    }
+}
+
+/// `component` as a binary64 value for the numerical integrator. A nonzero
+/// component outside the normal binary64 range is refused: it would otherwise
+/// underflow to an exact zero (or lose digits as a subnormal), or overflow.
+fn binary64(component: &symbolica::domains::float::Float) -> Result<f64, VakintError> {
+    use symbolica::domains::float::{RealLike, SingleFloat};
+    let value = component.to_f64();
+    if component.is_zero() {
+        return Ok(0.0);
+    }
+    if !value.is_normal() {
+        return Err(VakintError::EvaluationError(format!(
+            "a numerical numerator coefficient component {component} is outside the binary64 range of the numerical integrator"
+        )));
+    }
+    Ok(value)
+}
+
+/// The pole of the integral normalization, which a backend cannot expand: the
+/// backend evaluates with the normalization times `ε^q` through `q` further
+/// raw orders, and the pole is divided out afterwards.
+pub(crate) struct NormalizationPole {
+    /// The pole order `q` of the normalization.
+    orders: i64,
+    /// `ε^q`.
+    power: Atom,
+    /// The normalization times `ε^q`, where `q` is nonzero.
+    regularized: Option<LoopNormalizationFactor>,
+    /// The highest order of the result, `N - L - 1`.
+    target_order: i64,
+}
+
+impl NormalizationPole {
+    /// Inspect the actual loop count: a custom normalization need not scale
+    /// per loop.
+    fn new(settings: &VakintSettings, n_loops: usize) -> Result<Self, VakintError> {
+        let overflow = || VakintError::InvalidNumerator("epsilon order overflow".into());
+        let n_loops = i64::try_from(n_loops).map_err(|_| overflow())?;
+        let epsilon = vk_symbol!(&settings.epsilon_symbol);
+        let normalization = settings
+            .get_integral_normalization_factor_atom()?
+            .replace(S.n_loops.to_pattern())
+            .with(Atom::num(n_loops).to_pattern());
+        let invalid = |reason: String| {
+            VakintError::InvalidLoopNormalization(
+                normalization.to_canonical_string(),
+                reason,
+                LoopNormalizationFactor::allowed_symbols(settings).join(","),
+            )
+        };
+        let order = normalization
+            .series(epsilon, 0, SeriesDepth::relative(1))
+            .map_err(|error| invalid(error.to_string()))?
+            .get_trailing_exponent();
+        let orders = order
+            .is_integer()
+            .then(|| order.numerator().to_i64())
+            .flatten()
+            .and_then(i64::checked_neg)
+            .map(|order| order.max(0))
+            .ok_or_else(|| {
+                invalid(
+                    "normalization requires integer Laurent powers within the supported range"
+                        .into(),
+                )
+            })?;
+        let target_order = settings
+            .number_of_terms_in_epsilon_expansion
+            .checked_sub(n_loops)
+            .and_then(|order| order.checked_sub(1))
+            .ok_or_else(overflow)?;
+        let power = Atom::var(epsilon).pow(Atom::num(orders));
+        // Restore the extracted pole only after backend evaluation. The
+        // backend must truncate the regularized result at the extra raw
+        // order, not request unavailable terms of the normalized series.
+        let regularized = (orders != 0).then(|| {
+            LoopNormalizationFactor::Custom(Vakint::serialize_expression(
+                (normalization * &power).as_view(),
+            ))
+        });
+        Ok(Self {
+            orders,
+            power,
+            regularized,
+            target_order,
+        })
+    }
+
+    /// The backend's settings: the regularized normalization and `extra`
+    /// further terms.
+    fn backend_settings(
+        &self,
+        settings: &VakintSettings,
+        extra: i64,
+    ) -> Result<VakintSettings, VakintError> {
+        let mut backend = settings.clone();
+        if let Some(regularized) = &self.regularized {
+            backend.integral_normalization_factor = regularized.clone();
+        }
+        backend.number_of_terms_in_epsilon_expansion = backend
+            .number_of_terms_in_epsilon_expansion
+            .checked_add(extra)
+            .ok_or_else(|| VakintError::InvalidNumerator("epsilon order overflow".into()))?;
+        Ok(backend)
+    }
+}
+
+/// The numerical (PySecDec) boundary. Every coefficient of the numerator is
+/// evaluated at the requested point through the order that the integral's
+/// poles and the normalization's pole require, and their common pole is
+/// factored out: the integrand sees nonnegative powers of epsilon only. The
+/// backend evaluates through the corresponding further raw orders with the
+/// regularized normalization; [`Self::restore`] multiplies the common pole
+/// back, divides out the normalization's and truncates at the requested
+/// order.
+pub(crate) struct NumericalKernel {
+    /// The numerical integrand: exact complex coefficients, or aliases whose
+    /// values are in [`Self::options`] when projecting onto tensor integrals.
+    pub(crate) kernel: Atom,
+    /// The options with the values of the aliases.
+    pub(crate) options: PySecDecOptions,
+    /// The backend's settings.
+    pub(crate) settings: VakintSettings,
+    /// The common power of epsilon factored out of the coefficients.
+    common_power: i64,
+    pole: NormalizationPole,
+}
+
+impl NumericalKernel {
+    /// `None` when every coefficient vanishes at the requested point. Callers
+    /// reserve the symbols of the integral.
+    pub(crate) fn new(
+        vakint: &Vakint,
+        settings: &VakintSettings,
+        numerator: AtomView<'_>,
+        topology: &crate::topologies::Topology,
+        options: &PySecDecOptions,
+        reserved: &[Atom],
+    ) -> Result<Option<Self>, VakintError> {
+        let overflow = || VakintError::InvalidNumerator("epsilon order overflow".into());
+        let integral = topology.get_integral();
+        let numerator = Vakint::convert_to_dot_notation(settings, numerator)?;
+        let terms = ScalarTerms::parse(numerator.as_view())?;
+        let pole = NormalizationPole::new(settings, integral.n_loops)?;
+        let nonvacuum = integral
+            .graph
+            .edges
+            .values()
+            .any(|edge| edge.momentum.get_all_symbols(true).contains(&S.p));
+        // Massive vacuum integrals have at most one pole per loop. A general
+        // nonvacuum massless integral can have two per loop.
+        let pole_bound = i64::try_from(integral.n_loops)
+            .ok()
+            .and_then(|loops| loops.checked_mul(if nonvacuum { 2 } else { 1 }))
+            .ok_or_else(overflow)?;
+        let coefficient_order = pole
+            .target_order
+            .checked_add(pole_bound)
+            .and_then(|order| order.checked_add(pole.orders))
+            .ok_or_else(overflow)?;
+        let (kernel, options, common_power) =
+            terms.numerical_kernel(vakint, settings, options, coefficient_order, reserved)?;
+        if kernel.is_zero() {
+            return Ok(None);
+        }
+        let extra = pole.orders.checked_sub(common_power).ok_or_else(overflow)?;
+        let settings = pole.backend_settings(settings, extra)?;
+        Ok(Some(Self {
+            kernel,
+            options,
+            settings,
+            common_power,
+            pole,
+        }))
+    }
+
+    /// Multiply the common pole back, divide out the normalization's and
+    /// truncate the backend's result `evaluated` at the requested order.
+    pub(crate) fn restore(
+        &self,
+        settings: &VakintSettings,
+        evaluated: AtomView<'_>,
+    ) -> Result<Atom, VakintError> {
+        let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
+        let restored =
+            evaluated.to_owned() * epsilon.pow(Atom::num(self.common_power)) / &self.pole.power;
+        Ok(ScalarTerms::epsilon_series(
+            restored.as_view(),
+            settings,
+            SeriesDepth::absolute(self.pole.target_order),
+        )?
+        .to_atom())
+    }
+}
+
+/// The coefficient boundary of the analytic backends (AlphaLoop, MATAD and
+/// FMFT). A backend evaluates one kernel in which every complete graph
+/// coefficient is an opaque alias, through the extra Laurent orders that the
+/// poles of those coefficients and of the integral normalization require. The
+/// coefficients keep their factorization and epsilon dependence: they are
+/// restored afterwards, and the result is truncated exactly at the requested
+/// order. A depth that the backend does not support is refused.
+pub(crate) struct AnalyticKernel {
+    /// The alias-weighted loop monomials the backend evaluates.
+    pub(crate) kernel: Atom,
+    /// The Laurent depth of the backend evaluation.
+    pub(crate) depth: AnalyticDepth,
+    aliases: Vec<(Atom, Atom)>,
+}
+
+/// The Laurent depth of one analytic backend evaluation.
+pub(crate) struct AnalyticDepth {
+    /// The backend's settings: the requested terms plus the extra orders, and
+    /// the normalization without its pole.
+    pub(crate) settings: VakintSettings,
+    /// The highest raw order the backend is asked for.
+    pub(crate) kernel_order: i64,
+    /// The normalization's pole, divided out after the backend.
+    pole: NormalizationPole,
+}
+
+impl AnalyticDepth {
+    /// `numerator_orders` is the deepest pole of the numerator coefficients.
+    /// Normalization is multiplied into the backend result after its raw
+    /// integral expansion. Its poles require further raw integral orders, just
+    /// like poles in the numerator coefficients.
+    fn new(
+        settings: &VakintSettings,
+        numerator_orders: i64,
+        n_loops: usize,
+    ) -> Result<Self, VakintError> {
+        let overflow = || VakintError::InvalidNumerator("epsilon order overflow".into());
+        let pole = NormalizationPole::new(settings, n_loops)?;
+        let extra_orders = numerator_orders
+            .checked_add(pole.orders)
+            .ok_or_else(overflow)?;
+        Ok(Self {
+            settings: pole.backend_settings(settings, extra_orders)?,
+            kernel_order: pole
+                .target_order
+                .checked_add(extra_orders)
+                .ok_or_else(overflow)?,
+            pole,
+        })
+    }
+}
+
+impl AnalyticKernel {
+    /// Tensor projection has already completed. The backend sees one kernel,
+    /// while complete graph coefficients retain their factorization and
+    /// epsilon dependence for [`Self::restore`]. Callers reserve the symbols
+    /// of the integral.
+    pub(crate) fn new(
+        settings: &VakintSettings,
+        numerator: AtomView<'_>,
+        n_loops: usize,
+        reserved: &[Atom],
+    ) -> Result<Self, VakintError> {
+        let numerator = Vakint::convert_to_dot_notation(settings, numerator)?;
+        let terms = ScalarTerms::parse(numerator.as_view())?;
+        let (kernel, aliases, numerator_orders) = terms.backend_kernel(settings, reserved)?;
+        Ok(Self {
+            kernel,
+            depth: AnalyticDepth::new(settings, numerator_orders, n_loops)?,
+            aliases,
+        })
+    }
+
+    /// Restore the coefficients in the backend's result `evaluated` and divide
+    /// out the normalization's pole. A Laurent expansion (`expanded`) is then
+    /// truncated exactly at the requested order; unexpanded masters keep their
+    /// exact epsilon dependence. For a result that will be materialized
+    /// numerically, `sums` holds the coefficients' spectator sums opaque.
+    pub(crate) fn restore(
+        &self,
+        settings: &VakintSettings,
+        evaluated: AtomView<'_>,
+        expanded: bool,
+        mut sums: Option<&mut SpectatorSums>,
+    ) -> Result<Atom, VakintError> {
+        let epsilon = vk_symbol!(&settings.epsilon_symbol);
+        let coefficients = self
+            .aliases
+            .iter()
+            .map(|(alias, coefficient)| {
+                let coefficient = match sums.as_deref_mut() {
+                    Some(sums) => sums.protect(coefficient.as_view(), epsilon),
+                    None => coefficient.clone(),
+                };
+                (alias.clone(), coefficient)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let restored = evaluated.replace_map(|term, _, out| {
+            if matches!(term, AtomView::Var(_))
+                && let Some(coefficient) = coefficients.get(&term.to_owned())
+            {
+                **out = coefficient.clone();
+            }
+        }) / &self.depth.pole.power;
+        let mut result = if expanded {
+            ScalarTerms::epsilon_series(
+                restored.as_view(),
+                settings,
+                SeriesDepth::absolute(self.depth.pole.target_order),
+            )?
+            .to_atom()
+        } else {
+            restored
+        };
+        // Coefficients are restored after the backend's notation conversion,
+        // so apply the requested output notation to those coefficients too.
+        if !settings.use_dot_product_notation {
+            result = Vakint::convert_from_dot_notation(result.as_view());
+        }
+        Ok(result)
+    }
+}
+
+/// Epsilon-independent sums of plain symbols and exact numbers in restored
+/// coefficients, held as opaque symbols while a numerical result is
+/// materialized: materialization expands every product, while a coefficient
+/// keeps the spectator factors its caller wrote. Sums with an approximate
+/// number, a function or epsilon stay exposed, so their numerical content is
+/// materialized with tracked precision.
+pub(crate) struct SpectatorSums {
+    symbols: BTreeMap<Atom, Atom>,
+    /// The symbols of the request, of the settings and of every protected
+    /// coefficient: the restored result can contain any of them.
+    used: BTreeSet<Symbol>,
+    serial: usize,
+}
+
+impl SpectatorSums {
+    /// `request` holds every expression of the request whose result is
+    /// restored, all its summands included.
+    pub(crate) fn new<'a>(
+        settings: &VakintSettings,
+        request: impl IntoIterator<Item = AtomView<'a>>,
+    ) -> Self {
+        let mut used = settings_symbols(settings);
+        for expression in request {
+            used.extend(expression.get_all_symbols(true));
+        }
+        Self {
+            symbols: BTreeMap::new(),
+            used,
+            serial: 0,
+        }
+    }
+
+    /// Reserve the symbols of a further expression whose result is restored.
+    pub(crate) fn reserve(&mut self, expression: AtomView<'_>) {
+        self.used.extend(expression.get_all_symbols(true));
+    }
+
+    fn protect(&mut self, coefficient: AtomView<'_>, epsilon: Symbol) -> Atom {
+        self.used.extend(coefficient.get_all_symbols(true));
+        coefficient.replace_map(|term, _, out| {
+            if !Self::is_spectator_sum(term, epsilon) {
+                return;
+            }
+            if !self.symbols.contains_key(&term.to_owned()) {
+                let symbol = loop {
+                    let symbol = vk_symbol!(format!("spectator_sum_{}", self.serial));
+                    self.serial += 1;
+                    if !self.used.contains(&symbol) {
+                        break symbol;
+                    }
+                };
+                self.symbols.insert(term.to_owned(), Atom::var(symbol));
+            }
+            **out = self.symbols[&term.to_owned()].clone();
+        })
+    }
+
+    fn is_spectator_sum(term: AtomView<'_>, epsilon: Symbol) -> bool {
+        if !matches!(term, AtomView::Add(_)) {
+            return false;
+        }
+        let mut plain = true;
+        term.visitor(&mut |part| {
+            plain &= match part {
+                AtomView::Var(variable) => variable.get_symbol() != epsilon,
+                AtomView::Num(number) => matches!(
+                    number.get_coeff_view(),
+                    CoefficientView::Natural(..) | CoefficientView::Large(..)
+                ),
+                AtomView::Fun(_) => false,
+                AtomView::Pow(_) | AtomView::Mul(_) | AtomView::Add(_) => true,
+            };
+            plain
+        });
+        plain
+    }
+
+    /// Restore the held sums in a materialized result.
+    pub(crate) fn restore(&self, value: Atom) -> Atom {
+        if self.symbols.is_empty() {
+            return value;
+        }
+        let sums = self
+            .symbols
+            .iter()
+            .map(|(sum, symbol)| (symbol.clone(), sum.clone()))
+            .collect::<BTreeMap<_, _>>();
+        value.replace_map(|term, _, out| {
+            if matches!(term, AtomView::Var(_))
+                && let Some(sum) = sums.get(&term.to_owned())
+            {
+                **out = sum.clone();
+            }
+        })
     }
 }
 

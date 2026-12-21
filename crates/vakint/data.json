@@ -1,0 +1,1061 @@
+{
+  "schema": 1,
+  "assets": [
+    {
+      "constant": "ALPHALOOP_NUMERICS_0003",
+      "name": "vakint/numerics/alphaloop_numerics/0003.txt",
+      "path": "data/numerics/alphaloop_numerics/0003.txt",
+      "description": "alphaloop_numerics: exact source expression 3, original precision retained"
+    },
+    {
+      "constant": "ALPHALOOP_NUMERICS_0004",
+      "name": "vakint/numerics/alphaloop_numerics/0004.txt",
+      "path": "data/numerics/alphaloop_numerics/0004.txt",
+      "description": "alphaloop_numerics: exact source expression 4, original precision retained"
+    },
+    {
+      "constant": "ALPHALOOP_NUMERICS_0005",
+      "name": "vakint/numerics/alphaloop_numerics/0005.txt",
+      "path": "data/numerics/alphaloop_numerics/0005.txt",
+      "description": "alphaloop_numerics: exact source expression 5, original precision retained"
+    },
+    {
+      "constant": "ALPHALOOP_NUMERICS_0006",
+      "name": "vakint/numerics/alphaloop_numerics/0006.txt",
+      "path": "data/numerics/alphaloop_numerics/0006.txt",
+      "description": "alphaloop_numerics: exact source expression 6, original precision retained"
+    },
+    {
+      "constant": "ALPHALOOP_NUMERICS_0007",
+      "name": "vakint/numerics/alphaloop_numerics/0007.txt",
+      "path": "data/numerics/alphaloop_numerics/0007.txt",
+      "description": "alphaloop_numerics: exact source expression 7, original precision retained"
+    },
+    {
+      "constant": "FMFT_NUMERICS_0008",
+      "name": "vakint/numerics/fmft_numerics/0008.txt",
+      "path": "data/numerics/fmft_numerics/0008.txt",
+      "description": "fmft_numerics: exact source expression 8, original precision retained"
+    },
+    {
+      "constant": "FMFT_NUMERICS_0009",
+      "name": "vakint/numerics/fmft_numerics/0009.txt",
+      "path": "data/numerics/fmft_numerics/0009.txt",
+      "description": "fmft_numerics: exact source expression 9, original precision retained"
+    },
+    {
+      "constant": "FMFT_NUMERICS_0010",
+      "name": "vakint/numerics/fmft_numerics/0010.txt",
+      "path": "data/numerics/fmft_numerics/0010.txt",
+      "description": "fmft_numerics: exact source expression 10, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0000",
+      "name": "vakint/numerics/matad_numerics/0000.txt",
+      "path": "data/numerics/matad_numerics/0000.txt",
+      "description": "matad_numerics: exact source expression 0, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0001",
+      "name": "vakint/numerics/matad_numerics/0001.txt",
+      "path": "data/numerics/matad_numerics/0001.txt",
+      "description": "matad_numerics: exact source expression 1, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0002",
+      "name": "vakint/numerics/matad_numerics/0002.txt",
+      "path": "data/numerics/matad_numerics/0002.txt",
+      "description": "matad_numerics: exact source expression 2, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0003",
+      "name": "vakint/numerics/matad_numerics/0003.txt",
+      "path": "data/numerics/matad_numerics/0003.txt",
+      "description": "matad_numerics: exact source expression 3, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0004",
+      "name": "vakint/numerics/matad_numerics/0004.txt",
+      "path": "data/numerics/matad_numerics/0004.txt",
+      "description": "matad_numerics: exact source expression 4, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0005",
+      "name": "vakint/numerics/matad_numerics/0005.txt",
+      "path": "data/numerics/matad_numerics/0005.txt",
+      "description": "matad_numerics: exact source expression 5, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0006",
+      "name": "vakint/numerics/matad_numerics/0006.txt",
+      "path": "data/numerics/matad_numerics/0006.txt",
+      "description": "matad_numerics: exact source expression 6, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0007",
+      "name": "vakint/numerics/matad_numerics/0007.txt",
+      "path": "data/numerics/matad_numerics/0007.txt",
+      "description": "matad_numerics: exact source expression 7, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0008",
+      "name": "vakint/numerics/matad_numerics/0008.txt",
+      "path": "data/numerics/matad_numerics/0008.txt",
+      "description": "matad_numerics: exact source expression 8, original precision retained"
+    },
+    {
+      "constant": "MATAD_NUMERICS_0009",
+      "name": "vakint/numerics/matad_numerics/0009.txt",
+      "path": "data/numerics/matad_numerics/0009.txt",
+      "description": "matad_numerics: exact source expression 9, original precision retained"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_COVERAGE_JSON",
+      "name": "vakint/rustred/vacuum/1L/coverage.json",
+      "path": "data/rustred/vacuum/1L/coverage.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/coverage.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_GRAPH_MIGRATION_JSON",
+      "name": "vakint/rustred/vacuum/1L/graph-migration.json",
+      "path": "data/rustred/vacuum/1L/graph-migration.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/graph-migration.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_GRAPHS_E74E81B24D3540D6E9AB4E5F073993C715C27E2287A726A892D34A5577BAB7A4_DOT",
+      "name": "vakint/rustred/vacuum/1L/graphs/e74e81b24d3540d6e9ab4e5f073993c715c27e2287a726a892d34a5577bab7a4.dot",
+      "path": "data/rustred/vacuum/1L/graphs/e74e81b24d3540d6e9ab4e5f073993c715c27e2287a726a892d34a5577bab7a4.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/graphs/e74e81b24d3540d6e9ab4e5f073993c715c27e2287a726a892d34a5577bab7a4.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_IBPS_RULES_RRBIN",
+      "name": "vakint/rustred/vacuum/1L/ibps/rules.rrbin",
+      "path": "data/rustred/vacuum/1L/ibps/rules.rrbin",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/ibps/rules.rrbin"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_MANIFEST_JSON",
+      "name": "vakint/rustred/vacuum/1L/manifest.json",
+      "path": "data/rustred/vacuum/1L/manifest.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/manifest.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_MASTERS_P1_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/1L/masters/P1/graph.dot",
+      "path": "data/rustred/vacuum/1L/masters/P1/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/masters/P1/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_MASTERS_P1_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/1L/masters/P1/numerical.json",
+      "path": "data/rustred/vacuum/1L/masters/P1/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/masters/P1/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_MASTERS_P1_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/1L/masters/P1/symbolic.json",
+      "path": "data/rustred/vacuum/1L/masters/P1/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/masters/P1/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_MODEL_JSON",
+      "name": "vakint/rustred/vacuum/1L/model.json",
+      "path": "data/rustred/vacuum/1L/model.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/model.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_1L_PRODUCER_UPDATE_JSON",
+      "name": "vakint/rustred/vacuum/1L/producer-update.json",
+      "path": "data/rustred/vacuum/1L/producer-update.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 1L/producer-update.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_COEFFICIENT_SUPPLEMENT_JSON",
+      "name": "vakint/rustred/vacuum/2L/coefficient-supplement.json",
+      "path": "data/rustred/vacuum/2L/coefficient-supplement.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/coefficient-supplement.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_COVERAGE_JSON",
+      "name": "vakint/rustred/vacuum/2L/coverage.json",
+      "path": "data/rustred/vacuum/2L/coverage.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/coverage.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_GRAPH_MIGRATION_JSON",
+      "name": "vakint/rustred/vacuum/2L/graph-migration.json",
+      "path": "data/rustred/vacuum/2L/graph-migration.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/graph-migration.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_GRAPHS_ECDFF6F39047E4DAE21704B4DE33A15EA53D9826E823496F7BDF62C1AF498DB1_DOT",
+      "name": "vakint/rustred/vacuum/2L/graphs/ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1.dot",
+      "path": "data/rustred/vacuum/2L/graphs/ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/graphs/ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_IBPS_RULES_RRBIN",
+      "name": "vakint/rustred/vacuum/2L/ibps/rules.rrbin",
+      "path": "data/rustred/vacuum/2L/ibps/rules.rrbin",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/ibps/rules.rrbin"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_MANIFEST_JSON",
+      "name": "vakint/rustred/vacuum/2L/manifest.json",
+      "path": "data/rustred/vacuum/2L/manifest.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/manifest.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_MASTERS_P1_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/2L/masters/P1/graph.dot",
+      "path": "data/rustred/vacuum/2L/masters/P1/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/masters/P1/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_MASTERS_P1_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/2L/masters/P1/numerical.json",
+      "path": "data/rustred/vacuum/2L/masters/P1/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/masters/P1/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_MASTERS_P1_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/2L/masters/P1/symbolic.json",
+      "path": "data/rustred/vacuum/2L/masters/P1/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/masters/P1/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_MASTERS_P2_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/2L/masters/P2/graph.dot",
+      "path": "data/rustred/vacuum/2L/masters/P2/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/masters/P2/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_MASTERS_P2_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/2L/masters/P2/numerical.json",
+      "path": "data/rustred/vacuum/2L/masters/P2/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/masters/P2/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_MASTERS_P2_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/2L/masters/P2/symbolic.json",
+      "path": "data/rustred/vacuum/2L/masters/P2/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/masters/P2/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_MODEL_JSON",
+      "name": "vakint/rustred/vacuum/2L/model.json",
+      "path": "data/rustred/vacuum/2L/model.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/model.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_2L_PRODUCER_UPDATE_JSON",
+      "name": "vakint/rustred/vacuum/2L/producer-update.json",
+      "path": "data/rustred/vacuum/2L/producer-update.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 2L/producer-update.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_COEFFICIENT_SUPPLEMENT_JSON",
+      "name": "vakint/rustred/vacuum/3L/coefficient-supplement.json",
+      "path": "data/rustred/vacuum/3L/coefficient-supplement.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/coefficient-supplement.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_COVERAGE_JSON",
+      "name": "vakint/rustred/vacuum/3L/coverage.json",
+      "path": "data/rustred/vacuum/3L/coverage.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/coverage.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_GRAPH_MIGRATION_JSON",
+      "name": "vakint/rustred/vacuum/3L/graph-migration.json",
+      "path": "data/rustred/vacuum/3L/graph-migration.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/graph-migration.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_GRAPHS_56D4AC620F0309E551E825CE435D23EE4B58E887F2EE639E1BF14006BC9E9F93_DOT",
+      "name": "vakint/rustred/vacuum/3L/graphs/56d4ac620f0309e551e825ce435d23ee4b58e887f2ee639e1bf14006bc9e9f93.dot",
+      "path": "data/rustred/vacuum/3L/graphs/56d4ac620f0309e551e825ce435d23ee4b58e887f2ee639e1bf14006bc9e9f93.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/graphs/56d4ac620f0309e551e825ce435d23ee4b58e887f2ee639e1bf14006bc9e9f93.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_IBPS_RULES_RRBIN",
+      "name": "vakint/rustred/vacuum/3L/ibps/rules.rrbin",
+      "path": "data/rustred/vacuum/3L/ibps/rules.rrbin",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/ibps/rules.rrbin"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MANIFEST_JSON",
+      "name": "vakint/rustred/vacuum/3L/manifest.json",
+      "path": "data/rustred/vacuum/3L/manifest.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/manifest.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P1_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P1/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P1/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P1/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P1_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P1/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P1/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P1/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P1_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P1/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P1/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P1/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P10_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P10/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P10/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P10/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P10_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P10/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P10/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P10/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P10_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P10/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P10/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P10/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P11_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P11/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P11/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P11/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P11_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P11/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P11/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P11/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P11_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P11/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P11/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P11/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P12_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P12/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P12/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P12/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P12_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P12/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P12/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P12/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P12_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P12/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P12/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P12/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P13_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P13/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P13/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P13/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P13_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P13/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P13/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P13/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P13_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P13/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P13/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P13/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P14_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P14/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P14/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P14/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P14_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P14/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P14/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P14/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P14_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P14/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P14/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P14/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P15_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P15/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P15/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P15/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P15_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P15/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P15/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P15/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P15_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P15/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P15/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P15/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P16_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P16/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P16/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P16/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P16_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P16/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P16/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P16/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P16_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P16/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P16/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P16/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P17_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P17/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P17/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P17/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P17_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P17/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P17/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P17/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P17_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P17/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P17/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P17/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P18_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P18/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P18/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P18/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P18_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P18/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P18/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P18/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P18_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P18/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P18/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P18/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P19_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P19/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P19/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P19/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P19_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P19/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P19/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P19/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P19_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P19/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P19/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P19/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P2_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P2/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P2/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P2/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P2_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P2/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P2/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P2/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P2_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P2/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P2/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P2/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P20_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P20/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P20/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P20/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P20_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P20/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P20/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P20/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P20_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P20/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P20/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P20/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P21_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P21/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P21/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P21/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P21_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P21/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P21/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P21/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P21_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P21/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P21/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P21/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P22_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P22/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P22/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P22/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P22_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P22/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P22/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P22/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P22_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P22/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P22/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P22/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P23_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P23/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P23/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P23/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P23_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P23/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P23/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P23/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P23_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P23/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P23/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P23/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P24_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P24/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P24/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P24/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P24_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P24/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P24/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P24/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P24_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P24/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P24/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P24/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P25_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P25/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P25/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P25/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P25_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P25/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P25/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P25/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P25_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P25/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P25/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P25/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P26_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P26/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P26/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P26/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P26_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P26/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P26/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P26/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P26_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P26/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P26/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P26/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P27_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P27/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P27/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P27/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P27_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P27/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P27/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P27/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P27_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P27/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P27/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P27/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P28_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P28/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P28/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P28/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P28_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P28/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P28/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P28/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P28_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P28/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P28/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P28/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P29_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P29/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P29/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P29/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P29_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P29/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P29/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P29/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P29_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P29/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P29/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P29/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P3_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P3/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P3/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P3/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P3_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P3/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P3/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P3/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P3_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P3/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P3/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P3/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P30_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P30/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P30/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P30/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P30_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P30/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P30/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P30/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P30_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P30/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P30/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P30/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P31_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P31/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P31/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P31/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P31_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P31/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P31/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P31/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P31_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P31/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P31/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P31/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P32_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P32/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P32/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P32/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P32_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P32/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P32/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P32/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P32_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P32/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P32/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P32/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P33_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P33/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P33/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P33/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P33_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P33/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P33/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P33/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P33_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P33/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P33/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P33/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P34_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P34/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P34/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P34/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P34_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P34/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P34/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P34/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P34_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P34/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P34/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P34/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P35_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P35/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P35/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P35/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P35_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P35/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P35/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P35/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P35_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P35/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P35/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P35/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P36_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P36/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P36/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P36/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P36_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P36/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P36/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P36/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P36_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P36/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P36/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P36/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P37_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P37/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P37/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P37/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P37_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P37/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P37/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P37/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P37_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P37/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P37/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P37/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P38_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P38/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P38/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P38/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P38_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P38/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P38/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P38/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P38_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P38/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P38/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P38/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P4_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P4/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P4/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P4/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P4_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P4/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P4/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P4/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P4_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P4/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P4/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P4/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P5_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P5/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P5/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P5/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P5_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P5/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P5/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P5/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P5_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P5/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P5/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P5/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P6_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P6/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P6/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P6/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P6_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P6/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P6/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P6/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P6_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P6/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P6/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P6/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P7_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P7/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P7/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P7/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P7_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P7/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P7/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P7/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P7_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P7/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P7/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P7/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P8_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P8/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P8/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P8/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P8_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P8/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P8/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P8/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P8_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P8/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P8/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P8/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P9_GRAPH_DOT",
+      "name": "vakint/rustred/vacuum/3L/masters/P9/graph.dot",
+      "path": "data/rustred/vacuum/3L/masters/P9/graph.dot",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P9/graph.dot"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P9_NUMERICAL_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P9/numerical.json",
+      "path": "data/rustred/vacuum/3L/masters/P9/numerical.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P9/numerical.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MASTERS_P9_SYMBOLIC_JSON",
+      "name": "vakint/rustred/vacuum/3L/masters/P9/symbolic.json",
+      "path": "data/rustred/vacuum/3L/masters/P9/symbolic.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/masters/P9/symbolic.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_MODEL_JSON",
+      "name": "vakint/rustred/vacuum/3L/model.json",
+      "path": "data/rustred/vacuum/3L/model.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/model.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_NUMERICAL_PRECISION_SUPPLEMENT_JSON",
+      "name": "vakint/rustred/vacuum/3L/numerical-precision-supplement.json",
+      "path": "data/rustred/vacuum/3L/numerical-precision-supplement.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/numerical-precision-supplement.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_3L_PRODUCER_UPDATE_JSON",
+      "name": "vakint/rustred/vacuum/3L/producer-update.json",
+      "path": "data/rustred/vacuum/3L/producer-update.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: 3L/producer-update.json"
+    },
+    {
+      "constant": "DATA_RUSTRED_VACUUM_MANIFEST_JSON",
+      "name": "vakint/rustred/vacuum/manifest.json",
+      "path": "data/rustred/vacuum/manifest.json",
+      "description": "Vakint RustRed vendored one- to three-loop vacuum data: manifest.json"
+    },
+    {
+      "constant": "FORM_SRC_ALPHALOOP_INTEGRATEDUV_FRM",
+      "name": "vakint/form_src/alphaloop/integrateduv.frm",
+      "path": "form_src/alphaloop/integrateduv.frm",
+      "description": "Vakint FORM source or execution template: integrateduv.frm"
+    },
+    {
+      "constant": "FORM_SRC_ALPHALOOP_PVTAB10_H",
+      "name": "vakint/form_src/alphaloop/pvtab10.h",
+      "path": "form_src/alphaloop/pvtab10.h",
+      "description": "Vakint FORM source or execution template: pvtab10.h"
+    },
+    {
+      "constant": "FORM_SRC_ALPHALOOP_TENSORREDUCE_FRM",
+      "name": "vakint/form_src/alphaloop/tensorreduce.frm",
+      "path": "form_src/alphaloop/tensorreduce.frm",
+      "description": "Vakint FORM source or execution template: tensorreduce.frm"
+    },
+    {
+      "constant": "FORM_SRC_FMFT_FMFT_FRM",
+      "name": "vakint/form_src/fmft/fmft.frm",
+      "path": "form_src/fmft/fmft.frm",
+      "description": "Vakint FORM source or execution template: fmft.frm"
+    },
+    {
+      "constant": "FORM_SRC_MATAD_MATAD_NG_HH",
+      "name": "vakint/form_src/matad/matad-ng.hh",
+      "path": "form_src/matad/matad-ng.hh",
+      "description": "Vakint FORM source or execution template: matad-ng.hh"
+    },
+    {
+      "constant": "TEMPLATES_RUN_ALPHALOOP_INTEGRAL_EVALUATION_TXT",
+      "name": "vakint/templates/run_alphaloop_integral_evaluation.txt",
+      "path": "templates/run_alphaloop_integral_evaluation.txt",
+      "description": "Vakint FORM source or execution template: run_alphaloop_integral_evaluation.txt"
+    },
+    {
+      "constant": "TEMPLATES_RUN_FMFT_TXT",
+      "name": "vakint/templates/run_fmft.txt",
+      "path": "templates/run_fmft.txt",
+      "description": "Vakint FORM source or execution template: run_fmft.txt"
+    },
+    {
+      "constant": "TEMPLATES_RUN_MATAD_TXT",
+      "name": "vakint/templates/run_matad.txt",
+      "path": "templates/run_matad.txt",
+      "description": "Vakint FORM source or execution template: run_matad.txt"
+    },
+    {
+      "constant": "TEMPLATES_RUN_PYSECDEC_TEMPLATE_TXT",
+      "name": "vakint/templates/run_pySecDec_template.txt",
+      "path": "templates/run_pySecDec_template.txt",
+      "description": "Vakint FORM source or execution template: run_pySecDec_template.txt"
+    },
+    {
+      "constant": "TEMPLATES_RUN_TENSOR_REDUCTION_TXT",
+      "name": "vakint/templates/run_tensor_reduction.txt",
+      "path": "templates/run_tensor_reduction.txt",
+      "description": "Vakint FORM source or execution template: run_tensor_reduction.txt"
+    }
+  ]
+}

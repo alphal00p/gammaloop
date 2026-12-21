@@ -7,35 +7,82 @@ use symbolica::{
     domains::rational::Rational,
     function,
 };
-use test_utils::{TestVakint, compare_two_evaluations, get_vakint};
+use test_utils::{
+    RustRedParityPolicy, TensorPrepass, TestVakint, alphaloop_matad_rustred_lanes,
+    compare_evaluations, compare_two_evaluations, get_vakint,
+};
 use vakint::{
     EvaluationOrder, NumericalEvaluationResult, Vakint, VakintSettings, matad::MATAD, vakint_parse,
     vakint_symbol,
 };
-
-use vakint::{externals_from_f64, params_from_f64};
 
 const N_DIGITS_ANLYTICAL_EVALUATION: u32 = 32;
 const COMPARISON_REL_THRESHOLD: f64 = 1.0e-25;
 // No error on anylic expressions
 const MAX_PULL: f64 = 0.0e0;
 
+enum ThreeLoopPeerMode {
+    Legacy,
+    RustRedNumericalParity,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compare_three_loop_peers(
+    mode: ThreeLoopPeerMode,
+    settings: VakintSettings,
+    rustred_tensor_prepass: TensorPrepass,
+    input: AtomView,
+    numerical_masses: HashMap<String, symbolica::domains::float::Float>,
+    numerical_external_momenta: HashMap<usize, vakint::Momentum>,
+    relative_threshold: f64,
+    max_pull: f64,
+    quiet: bool,
+) {
+    match mode {
+        ThreeLoopPeerMode::Legacy => compare_two_evaluations(
+            settings,
+            (
+                (&EvaluationOrder::alphaloop_only(), true),
+                (&EvaluationOrder::matad_only(None), true),
+            ),
+            input,
+            numerical_masses,
+            numerical_external_momenta,
+            relative_threshold,
+            max_pull,
+            quiet,
+        ),
+        ThreeLoopPeerMode::RustRedNumericalParity => compare_evaluations(
+            settings,
+            &alphaloop_matad_rustred_lanes(RustRedParityPolicy::NumericalOnly),
+            rustred_tensor_prepass,
+            input,
+            numerical_masses,
+            numerical_external_momenta,
+            relative_threshold,
+            max_pull,
+            quiet,
+        ),
+    }
+}
+
 #[test]
 fn test_integrate_1l_no_numerator() {
     for pow in 1..=6 {
         #[rustfmt::skip]
-        compare_two_evaluations(
+        compare_evaluations(
             VakintSettings { run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION, number_of_terms_in_epsilon_expansion: 4, ..VakintSettings::default()},
-            ((&EvaluationOrder::alphaloop_only() ,true),(&EvaluationOrder::matad_only(None) ,true)),
+            &alphaloop_matad_rustred_lanes(RustRedParityPolicy::ExactMatadBasis),
+            TensorPrepass::Skip,
             vakint_parse!(
                 format!("( 1 )
                 *topo(\
                     prop(1,edge(1,1),k(1),muvsq,{})
                 )",pow).as_str()
             ).unwrap().as_view(),
-            params_from_f64(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
+            test_utils::params_at_reference_point(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
             N_DIGITS_ANLYTICAL_EVALUATION),
-            externals_from_f64(
+            test_utils::externals_at_reference_point(
             &(1..=2)
                 .map(|i| (i, (0.17*((i+1) as f64), 0.4*((i+2) as f64), 0.3*((i+3) as f64), 0.12*((i+4) as f64))))
                 //.map(|i| (i, (17.0*((0) as f64), 4.0*((0) as f64), 3.0*((0) as f64), 12.0*((0) as f64))))
@@ -51,18 +98,19 @@ fn test_integrate_1l_no_numerator() {
 fn test_integrate_1l_no_numerator_squared_mass() {
     for pow in 1..=2 {
         #[rustfmt::skip]
-        compare_two_evaluations(
+        compare_evaluations(
             VakintSettings { run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION, number_of_terms_in_epsilon_expansion: 4, ..VakintSettings::default()},
-            ((&EvaluationOrder::alphaloop_only() ,true),(&EvaluationOrder::matad_only(None) ,true)),
+            &alphaloop_matad_rustred_lanes(RustRedParityPolicy::ExactMatadBasis),
+            TensorPrepass::Skip,
             vakint_parse!(
                 format!("( 2*user_space::muv - user_space::muv^2 )
                 *topo(\
                     prop(1,edge(1,1),k(1),user_space::muv^2,{})
                 )",pow).as_str()
             ).unwrap().as_view(),
-            params_from_f64(&[("user_space::muv".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
+            test_utils::params_at_reference_point(&[("user_space::muv".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
             N_DIGITS_ANLYTICAL_EVALUATION),
-            externals_from_f64(
+            test_utils::externals_at_reference_point(
             &(1..=2)
                 .map(|i| (i, (0.17*((i+1) as f64), 0.4*((i+2) as f64), 0.3*((i+3) as f64), 0.12*((i+4) as f64))))
                 //.map(|i| (i, (17.0*((0) as f64), 4.0*((0) as f64), 3.0*((0) as f64), 12.0*((0) as f64))))
@@ -77,9 +125,10 @@ fn test_integrate_1l_no_numerator_squared_mass() {
 #[test]
 fn test_integrate_2l_no_numerator() {
     #[rustfmt::skip]
-    compare_two_evaluations(
+    compare_evaluations(
         VakintSettings { run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION, number_of_terms_in_epsilon_expansion: 4, ..VakintSettings::default()},
-        ((&EvaluationOrder::alphaloop_only() ,true),(&EvaluationOrder::matad_only(None) ,true)),
+        &alphaloop_matad_rustred_lanes(RustRedParityPolicy::ExactMatadBasis),
+        TensorPrepass::Skip,
         vakint_parse!(
             "(1)*topo(\
             prop(1,edge(1,2),k(1),muvsq,1)\
@@ -87,9 +136,9 @@ fn test_integrate_2l_no_numerator() {
             * prop(3,edge(2,1),k(1)+k(2),muvsq,1)\
         )"
         ).unwrap().as_view(),
-        params_from_f64(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
+        test_utils::params_at_reference_point(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
         N_DIGITS_ANLYTICAL_EVALUATION),
-        externals_from_f64(
+        test_utils::externals_at_reference_point(
         &(1..=2)
             .map(|i| (i, (0.17*((i+1) as f64), 0.4*((i+2) as f64), 0.3*((i+3) as f64), 0.12*((i+4) as f64))))
             //.map(|i| (i, (17.0*((0) as f64), 4.0*((0) as f64), 3.0*((0) as f64), 12.0*((0) as f64))))
@@ -102,10 +151,20 @@ fn test_integrate_2l_no_numerator() {
 
 #[test]
 fn test_integrate_3l_basketball_a() {
+    test_integrate_3l_basketball_a_with_mode(ThreeLoopPeerMode::Legacy);
+}
+
+#[test]
+fn rustred_numerical_parity_3l_basketball_a() {
+    test_integrate_3l_basketball_a_with_mode(ThreeLoopPeerMode::RustRedNumericalParity);
+}
+
+fn test_integrate_3l_basketball_a_with_mode(mode: ThreeLoopPeerMode) {
     #[rustfmt::skip]
-    compare_two_evaluations(
+    compare_three_loop_peers(
+        mode,
         VakintSettings { run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION, number_of_terms_in_epsilon_expansion: 3, ..VakintSettings::default()},
-        ((&EvaluationOrder::alphaloop_only() ,true),(&EvaluationOrder::matad_only(None) ,true)),
+        TensorPrepass::FeynKit,
         vakint_parse!(
             "( k(1, 1)^2 )*topo(
                 prop(1, edge(2, 1), k(1), muvsq, 1)*\
@@ -114,9 +173,9 @@ fn test_integrate_3l_basketball_a() {
                 prop(4, edge(1, 2), k(1) + k(2) - k(3), muvsq, 1)
             )"
         ).unwrap().as_view(),
-        params_from_f64(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
+        test_utils::params_at_reference_point(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
         N_DIGITS_ANLYTICAL_EVALUATION),
-        externals_from_f64(
+        test_utils::externals_at_reference_point(
         &(1..=2)
             .map(|i| (i, (0.17*((i+1) as f64), 0.4*((i+2) as f64), 0.3*((i+3) as f64), 0.12*((i+4) as f64))))
             //.map(|i| (i, (17.0*((0) as f64), 4.0*((0) as f64), 3.0*((0) as f64), 12.0*((0) as f64))))
@@ -129,10 +188,20 @@ fn test_integrate_3l_basketball_a() {
 
 #[test]
 fn test_integrate_3l_basketball_b() {
+    test_integrate_3l_basketball_b_with_mode(ThreeLoopPeerMode::Legacy);
+}
+
+#[test]
+fn rustred_numerical_parity_3l_basketball_b() {
+    test_integrate_3l_basketball_b_with_mode(ThreeLoopPeerMode::RustRedNumericalParity);
+}
+
+fn test_integrate_3l_basketball_b_with_mode(mode: ThreeLoopPeerMode) {
     #[rustfmt::skip]
-    compare_two_evaluations(
+    compare_three_loop_peers(
+        mode,
         VakintSettings { run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION, number_of_terms_in_epsilon_expansion: 3, ..VakintSettings::default()},
-        ((&EvaluationOrder::alphaloop_only() ,true),(&EvaluationOrder::matad_only(None) ,true)),
+        TensorPrepass::FeynKit,
         vakint_parse!(
             "( k(3, 1)^2 )*topo(
                 prop(1, edge(2, 1), k(1), muvsq, 1)*\
@@ -141,9 +210,9 @@ fn test_integrate_3l_basketball_b() {
                 prop(4, edge(1, 2), k(1) + k(2) - k(3), muvsq, 1)
             )"
         ).unwrap().as_view(),
-        params_from_f64(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
+        test_utils::params_at_reference_point(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
         N_DIGITS_ANLYTICAL_EVALUATION),
-        externals_from_f64(
+        test_utils::externals_at_reference_point(
         &(1..=2)
             .map(|i| (i, (0.17*((i+1) as f64), 0.4*((i+2) as f64), 0.3*((i+3) as f64), 0.12*((i+4) as f64))))
             //.map(|i| (i, (17.0*((0) as f64), 4.0*((0) as f64), 3.0*((0) as f64), 12.0*((0) as f64))))
@@ -156,10 +225,20 @@ fn test_integrate_3l_basketball_b() {
 
 #[test]
 fn test_integrate_3l_no_numerator() {
+    test_integrate_3l_no_numerator_with_mode(ThreeLoopPeerMode::Legacy);
+}
+
+#[test]
+fn rustred_numerical_parity_3l_no_numerator() {
+    test_integrate_3l_no_numerator_with_mode(ThreeLoopPeerMode::RustRedNumericalParity);
+}
+
+fn test_integrate_3l_no_numerator_with_mode(mode: ThreeLoopPeerMode) {
     #[rustfmt::skip]
-    compare_two_evaluations(
+    compare_three_loop_peers(
+        mode,
         VakintSettings { run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION, number_of_terms_in_epsilon_expansion: 4, ..VakintSettings::default()},
-        ((&EvaluationOrder::alphaloop_only() ,true),(&EvaluationOrder::matad_only(None) ,true)),
+        TensorPrepass::Skip,
         vakint_parse!(
             "( 1 )
             *topo(\
@@ -171,9 +250,9 @@ fn test_integrate_3l_no_numerator() {
                 *prop(6,edge(3,4),k(2)-k(3),muvsq,1)\
             )"
         ).unwrap().as_view(),
-        params_from_f64(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
+        test_utils::params_at_reference_point(&[("muvsq".into(), 1.0), ("mursq".into(), 1.0)].iter().cloned().collect(),
         N_DIGITS_ANLYTICAL_EVALUATION),
-        externals_from_f64(
+        test_utils::externals_at_reference_point(
         &(1..=2)
             .map(|i| (i, (0.17*((i+1) as f64), 0.4*((i+2) as f64), 0.3*((i+3) as f64), 0.12*((i+4) as f64))))
             //.map(|i| (i, (17.0*((0) as f64), 4.0*((0) as f64), 3.0*((0) as f64), 12.0*((0) as f64))))
@@ -186,10 +265,20 @@ fn test_integrate_3l_no_numerator() {
 
 #[test]
 fn test_integrate_3l_rank_4() {
+    test_integrate_3l_rank_4_with_mode(ThreeLoopPeerMode::Legacy);
+}
+
+#[test]
+fn rustred_numerical_parity_3l_rank_4() {
+    test_integrate_3l_rank_4_with_mode(ThreeLoopPeerMode::RustRedNumericalParity);
+}
+
+fn test_integrate_3l_rank_4_with_mode(mode: ThreeLoopPeerMode) {
     #[rustfmt::skip]
-    compare_two_evaluations(
+    compare_three_loop_peers(
+        mode,
         VakintSettings { run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION, number_of_terms_in_epsilon_expansion: 4, ..VakintSettings::default()},
-        ((&EvaluationOrder::alphaloop_only() ,true),(&EvaluationOrder::matad_only(None) ,true)),
+        TensorPrepass::FeynKit,
         vakint_parse!(
             "(
                   k(1,11)*k(2,11)*k(1,22)*k(2,22)
@@ -205,9 +294,9 @@ fn test_integrate_3l_rank_4() {
                 *prop(6,edge(3,4),k(2)-k(3),muvsq,1)\
             )"
         ).unwrap().as_view(),
-        params_from_f64(&[("muvsq".into(), 1.0), ("mursq".into(), 2.0)].iter().cloned().collect(),
+        test_utils::params_at_reference_point(&[("muvsq".into(), 1.0), ("mursq".into(), 2.0)].iter().cloned().collect(),
         N_DIGITS_ANLYTICAL_EVALUATION),
-        externals_from_f64(
+        test_utils::externals_at_reference_point(
         &(1..=2)
             .map(|i| (i, (0.17*((i+1) as f64), 0.4*((i+2) as f64), 0.3*((i+3) as f64), 0.12*((i+4) as f64))))
             //.map(|i| (i, (17.0*((0) as f64), 4.0*((0) as f64), 3.0*((0) as f64), 12.0*((0) as f64))))
@@ -218,12 +307,154 @@ fn test_integrate_3l_rank_4() {
     );
 }
 
+/// The massive tetrahedron of a forest node whose three lines in series were
+/// merged into one line of power three, with a rank-four numerator built
+/// from its terms (two external vectors). Its finite part was once reported
+/// to differ between RustRed and MATAD; the three backends agree at every
+/// order, the finite one included.
+const TETRAHEDRON_WITH_MERGED_SERIES_LINES: &str = "(
+          (k(3,11)-k(2,11))*p(1,11)*(k(3,22)-k(2,22))*p(2,22)*k(1,33)*k(1,33)
+        + k(1,11)*p(1,11)*k(1,22)*k(2,22)*k(2,33)*p(2,33)
+     )
+    *topo(\
+         prop(1,edge(1,2),k(1),muvsq,1)\
+        *prop(2,edge(2,3),k(2),muvsq,1)\
+        *prop(3,edge(3,1),k(3),muvsq,3)\
+        *prop(4,edge(1,4),k(3)-k(1),muvsq,1)\
+        *prop(5,edge(2,4),k(1)-k(2),muvsq,1)\
+        *prop(6,edge(3,4),k(2)-k(3),muvsq,1)\
+    )";
+
+fn tetrahedron_reference_point() -> (
+    HashMap<String, symbolica::domains::float::Float>,
+    HashMap<usize, vakint::Momentum>,
+) {
+    (
+        test_utils::params_at_reference_point(
+            &[("muvsq".into(), 1.0), ("mursq".into(), 2.0)]
+                .iter()
+                .cloned()
+                .collect(),
+            N_DIGITS_ANLYTICAL_EVALUATION,
+        ),
+        test_utils::externals_at_reference_point(
+            &(1..=2)
+                .map(|i| {
+                    (
+                        i,
+                        (
+                            0.17 * ((i + 1) as f64),
+                            0.4 * ((i + 2) as f64),
+                            0.3 * ((i + 3) as f64),
+                            0.12 * ((i + 4) as f64),
+                        ),
+                    )
+                })
+                .collect(),
+            N_DIGITS_ANLYTICAL_EVALUATION,
+        ),
+    )
+}
+
+#[test]
+fn rustred_numerical_parity_3l_tetrahedron_with_merged_series_lines() {
+    let (params, externals) = tetrahedron_reference_point();
+    compare_three_loop_peers(
+        ThreeLoopPeerMode::RustRedNumericalParity,
+        VakintSettings {
+            run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION,
+            number_of_terms_in_epsilon_expansion: 4,
+            ..VakintSettings::default()
+        },
+        TensorPrepass::FeynKit,
+        vakint_parse!(TETRAHEDRON_WITH_MERGED_SERIES_LINES)
+            .unwrap()
+            .as_view(),
+        params,
+        externals,
+        COMPARISON_REL_THRESHOLD,
+        MAX_PULL,
+        true,
+    );
+}
+
+/// A finite order that changed with the requested depth would be a
+/// truncation defect: RustRed's orders through eps^0 must not move when one
+/// more order is requested.
+#[test]
+fn rustred_finite_order_of_the_tetrahedron_does_not_depend_on_the_requested_depth() {
+    let vakint = Vakint::new().unwrap();
+    let input = vakint_parse!(TETRAHEDRON_WITH_MERGED_SERIES_LINES).unwrap();
+    let (params, externals) = tetrahedron_reference_point();
+    let orders = |terms: i64| {
+        let settings = VakintSettings {
+            run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION,
+            number_of_terms_in_epsilon_expansion: terms,
+            // RustRed only; a FORM call fails loudly on the guard path.
+            evaluation_order: EvaluationOrder(vec![vakint::EvaluationMethod::RustRed(
+                vakint::RustRedEvaluationOptions {
+                    master_mode: vakint::RustRedMasterMode::Numerical,
+                },
+            )]),
+            form_exe_path: "/this/path/must/not/be/invoked/by/rustred".into(),
+            ..VakintSettings::default()
+        };
+        let value = vakint.evaluate(&settings, input.as_view()).unwrap();
+        vakint
+            .numerical_evaluation(
+                &settings,
+                value.as_view(),
+                &params,
+                &HashMap::default(),
+                Some(&externals),
+            )
+            .unwrap()
+            .0
+            .get_epsilon_coefficients()
+    };
+    let requested = orders(4);
+    let deeper = orders(5);
+    assert_eq!(
+        requested
+            .iter()
+            .map(|(power, _)| *power)
+            .collect::<Vec<_>>(),
+        vec![-2, -1, 0],
+        "the integral starts at eps^-2 and four terms reach eps^0"
+    );
+    for (power, value) in &requested {
+        let (_, deeper_value) = deeper
+            .iter()
+            .find(|(deeper_power, _)| deeper_power == power)
+            .unwrap_or_else(|| panic!("eps^{power} missing at the larger depth"));
+        use symbolica::domains::float::{Float, Real};
+        let difference = (value.re.clone() - deeper_value.re.clone()).norm()
+            + (value.im.clone() - deeper_value.im.clone()).norm();
+        let scale = value.re.norm() + value.im.norm();
+        let threshold = Float::with_val(scale.prec(), COMPARISON_REL_THRESHOLD);
+        assert!(
+            difference <= threshold * scale,
+            "eps^{power}: {value} at four terms, {deeper_value} at five"
+        );
+    }
+}
+
 #[test]
 fn test_integrate_3l_rank_4_different_scales() {
+    test_integrate_3l_rank_4_different_scales_with_mode(ThreeLoopPeerMode::Legacy);
+}
+
+#[test]
+fn rustred_numerical_parity_3l_rank_4_different_scales() {
+    test_integrate_3l_rank_4_different_scales_with_mode(ThreeLoopPeerMode::RustRedNumericalParity);
+}
+
+fn test_integrate_3l_rank_4_different_scales_with_mode(mode: ThreeLoopPeerMode) {
     #[rustfmt::skip]
-    compare_two_evaluations(
+    compare_three_loop_peers(
+        mode,
         VakintSettings { run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION, number_of_terms_in_epsilon_expansion: 4, ..VakintSettings::default()},
-        ((&EvaluationOrder::alphaloop_only() ,true),(&EvaluationOrder::matad_only(None) ,true)),
+        TensorPrepass::FeynKit,
         vakint_parse!(
             "(
                   k(1,11)*k(2,11)*k(1,22)*k(2,22)
@@ -239,9 +470,9 @@ fn test_integrate_3l_rank_4_different_scales() {
                 *prop(6,edge(3,4),k(2)-k(3),muvsq,1)\
             )"
         ).unwrap().as_view(),
-        params_from_f64(&[("muvsq".into(), 3.0), ("mursq".into(), 5.0)].iter().cloned().collect(),
+        test_utils::params_at_reference_point(&[("muvsq".into(), 3.0), ("mursq".into(), 5.0)].iter().cloned().collect(),
         N_DIGITS_ANLYTICAL_EVALUATION),
-        externals_from_f64(
+        test_utils::externals_at_reference_point(
         &(1..=2)
             .map(|i| (i, (0.17*((i+1) as f64), 0.4*((i+2) as f64), 0.3*((i+3) as f64), 0.12*((i+4) as f64))))
             //.map(|i| (i, (17.0*((0) as f64), 4.0*((0) as f64), 3.0*((0) as f64), 12.0*((0) as f64))))
@@ -289,23 +520,13 @@ pub fn evaluate_expression_with_matad(
         .unwrap()
         .to_atom();
 
-    if direct_masters_substitution {
-        // Expanding here is important to improve efficiency and avoid symbolica bugs with floating point coefficients
-        integral = integral.expand();
-        integral = matad.substitute_poly_gamma(integral.as_view()).unwrap();
-        integral = matad
-            .substitute_additional_constants(integral.as_view())
-            .unwrap();
-    } else {
+    if !direct_masters_substitution {
         integral = matad.substitute_masters(integral.as_view()).unwrap();
-        // Expanding here is important to improve efficiency and avoid symbolica bugs with floating point coefficients
-        integral = integral.expand();
-        integral = matad.substitute_hpls(integral.as_view()).unwrap();
-        integral = matad.substitute_poly_gamma(integral.as_view()).unwrap();
-        integral = matad
-            .substitute_additional_constants(integral.as_view())
-            .unwrap();
     }
+    // Keep source identities and exact HPL definitions until the single final
+    // tracked evaluation below. Repeated public numerical substitutions would
+    // correctly round each intermediate and lose avoidable digits.
+    integral = integral.expand();
     let muv_sq_symbol = vakint_symbol!("muvsq");
     let log_muv_mu_sq = function!(
         Symbol::LOG,
@@ -325,7 +546,7 @@ pub fn evaluate_expression_with_matad(
         .replace(vakint_parse!("log_mu_sq").unwrap().to_pattern())
         .with((log_mu_sq).to_pattern());
 
-    let test_params = params_from_f64(
+    let test_params = test_utils::params_at_reference_point(
         &[("muvsq".into(), 1.0), ("mursq".into(), 1.0)]
             .iter()
             .cloned()
@@ -367,7 +588,7 @@ pub fn test_eval_matad_masters() {
                 (  0, ("-10.03527847976878917191470068515890023865".into(), "0.0".into()) ),
                 (  1, (" 41.87670208303157617433490267097099146643".into(), "0.0".into()) ),
                 (  2, ("-146.80128953959941603962375965123680914875".into(), "0.0".into()) ),
-                ], &vakint.settings),
+                ], &vakint.settings).unwrap(),
             5
         ),
         (
@@ -379,7 +600,7 @@ pub fn test_eval_matad_masters() {
                 (  1, ("-24.20892802120359267872133821957094892580".into(), "0.0".into()) ),
                 (  2, ("-38.71759974491583887231661364177794370942".into(), "0.0".into()) ),
                 (  3, ("-101.953991009597114422662478576975778730".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             6
         ),
         (
@@ -389,7 +610,7 @@ pub fn test_eval_matad_masters() {
                 (  0, ("-8.216859817508738062913398338601085824970".into(), "0.0".into()) ),
                 (  1, ("36.47368421155096825994471856976365848559".into(), "0.0".into()) ),
                 (  2, ("-122.5028439280736143862645277852881354128".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             5
         ),
         (
@@ -401,7 +622,7 @@ pub fn test_eval_matad_masters() {
                 (  0, ("39.42929462910208211529996476007305636115".into(), "0.0".into()) ),
                 (  1, ("62.92709375535910070547798992048699891696".into(), "0.0".into()) ),
                 (  2, ("-126.3366653990120700722498217033370728331".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             5
         ),
         (
@@ -412,7 +633,7 @@ pub fn test_eval_matad_masters() {
                 (  2, (" 0.8224670334241132182362075833230125946".into(), "0.0".into()) ),
                 (  3, ("-0.40068563438653142846657938717048333026".into(), "0.0".into()) ),
                 (  4, (" 0.60880681896251523272775207930440694543".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             7
         ),
         (
@@ -423,7 +644,7 @@ pub fn test_eval_matad_masters() {
                 (  2, ("-0.8224670334241132182362075833230125946".into(), "0.0".into()) ),
                 (  3, (" 0.40068563438653142846657938717048333026".into(), "0.0".into()) ),
                 (  4, (" 0.067645202106946136969750231033822993923423".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             7
         ),
         (
@@ -434,7 +655,7 @@ pub fn test_eval_matad_masters() {
                 (  2, (" 3.289868133696452872944830333292050378438".into(), "0.0".into()) ),
                 (  3, ("-3.205485075092251427732635097363866642040".into(), "0.0".into()) ),
                 (  4, (" 9.740909103400243723644033268870511124973".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             7
         ),
         (
@@ -445,7 +666,7 @@ pub fn test_eval_matad_masters() {
                 (  2, ("-3.289868133696452872944830333292050378438".into(), "0.0".into()) ),
                 (  3, (" 3.205485075092251427732635097363866642040".into(), "0.0".into()) ),
                 (  4, (" 1.082323233711138191516003696541167902775".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             7
         ),
         (
@@ -455,7 +676,7 @@ pub fn test_eval_matad_masters() {
                 (  0, ("-5.913204783884020530495717892535405026883".into(), "0.0".into()) ),
                 (  1, ("31.79387586520335091502703130598293231890".into(), "0.0".into()) ),
                 (  2, ("-95.53186858506048154153099646099149596351".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             5
         ),
         (
@@ -465,7 +686,7 @@ pub fn test_eval_matad_masters() {
                 (  0, ("-3.027009493987652019786374701758957286151".into(), "0.0".into()) ),
                 (  1, ("28.73643511952363680901046995862299631519".into(), "0.0".into()) ),
                 (  2, ("-63.46100358831692185768876871928863693891".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             5
         ),
         (
@@ -475,7 +696,7 @@ pub fn test_eval_matad_masters() {
                 (  0, ("-2.860862224139327350272784567773241917561".into(), "0.0".into()) ),
                 (  1, ("29.00667443783775908331902631581722417518".into(), "0.0".into()) ),
                 (  2, ("-62.36139634229625160648107039345983094078".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             5
         ),
         (
@@ -485,7 +706,7 @@ pub fn test_eval_matad_masters() {
                 (  0, ("1.120248397039242082272516548224209526276".into(), "0.0".into()) ),
                 (  1, ("30.68103527534589055078588298235627556530".into(), "0.0".into()) ),
                 (  2, ("-13.30346064085824836188894234098890655258".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             5
         ),
         (
@@ -497,7 +718,7 @@ pub fn test_eval_matad_masters() {
                 (  0, ("-55.65962246120633017136139508642412198254".into(), "0.0".into()) ),
                 (  1, ("-151.9352362017674553145984030189617080164".into(), "0.0".into()) ),
                 (  2, ("-574.6540576129672528661511219788586831297".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             5
         ),
         (
@@ -509,7 +730,7 @@ pub fn test_eval_matad_masters() {
                 (  0, ("21.76198850991296192361111230083506510406".into(), "0.0".into()) ),
                 (  1, ("7.851742836425531175775595591525685030810".into(), "0.0".into()) ),
                 (  2, ("-71.05207017591209503800257696579714623490".into(), "0.0".into()) ),
-            ], &vakint.settings),
+            ], &vakint.settings).unwrap(),
             5
         ),
     ];
@@ -568,7 +789,7 @@ pub fn test_eval_matad_one_master_combination() {
             ( -1, ("20.17312652385648488703674553970843989141".into(),  "0.0".into()) ),
             (  0, ("48.81971591461289153001703696320240598328".into(),  "0.0".into()) ),
             (  1, ("225.02689067182955254127148271373064571626".into(), "0.0".into()) ),
-        ], &vakint.settings),
+        ], &vakint.settings).unwrap(),
         None,
         0.1_f64.powi((vakint.settings.run_time_decimal_precision -2) as i32),
         0.,
@@ -587,7 +808,7 @@ pub fn test_eval_matad_one_master_combination() {
             ( -1, ("20.17312652385648488703674553970843989141".into(),  "0.0".into()) ),
             (  0, ("48.81971591461289153001703696320240598328".into(),  "0.0".into()) ),
             (  1, ("225.02689067182955254127148271373064571626".into(), "0.0".into()) ),
-        ], &vakint.settings),
+        ], &vakint.settings).unwrap(),
         None,
         0.1_f64.powi((vakint.settings.run_time_decimal_precision -2) as i32),
         0.,
