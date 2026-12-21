@@ -7753,7 +7753,6 @@ name = "vakint"
 version = "0.1.2"
 dependencies = [
  "ahash 0.8.12",
- "arrayvec",
  "colored",
  "eyre",
  "feynkit-graph",
@@ -7770,7 +7769,6 @@ dependencies = [
  "pyo3-stub-gen-derive",
  "regex",
  "rug",
- "rustix",
  "rustred",
  "rustred-app",
  "serde",
