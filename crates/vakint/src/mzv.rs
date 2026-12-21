@@ -125,18 +125,22 @@ const TRUNCATION_MARGIN_BITS: u32 = 4;
 ///
 /// # Errors
 ///
-/// A term count that does not fit in `u32` is refused before anything is
+/// A depth above [`MAX_MZV_WEIGHT`] (outside the bound above) or a term count
+/// that does not fit in `u32` is refused before anything is computed or
 /// allocated for the sum.
 fn series_terms(depth: u32, bits: u32) -> Result<u32, String> {
     const OUT_OF_RANGE: &str = "MZV series length out of range";
+    if i64::from(depth) > MAX_MZV_WEIGHT {
+        return Err(OUT_OF_RANGE.into());
+    }
     let j = depth.saturating_sub(1);
-    let log2_factorial = (2..=j).map(|i| f64::from(i).log2()).sum::<f64>();
     let margin = TRUNCATION_MARGIN_BITS
         .checked_add(depth)
         .and_then(|margin| margin.checked_add(9))
         .ok_or(OUT_OF_RANGE)?;
-    let target = f64::from(bits) + f64::from(margin) + 3_f64.log2();
     let mut terms = j.checked_mul(2).ok_or(OUT_OF_RANGE)?.max(bits);
+    let log2_factorial = (2..=j).map(|i| f64::from(i).log2()).sum::<f64>();
+    let target = f64::from(bits) + f64::from(margin) + 3_f64.log2();
     loop {
         let growth = f64::from(j) * (1.0 + f64::from(terms).ln()).log2() - log2_factorial;
         let estimate = (target + growth.max(0.0)).ceil();
@@ -355,6 +359,7 @@ mod tests {
             assert!(series_terms(depth, bits).is_err(), "{bits}");
             assert!(series_terms(1, bits).is_err(), "{bits}");
         }
+        assert!(series_terms(depth + 1, 64).is_err());
         assert!(series_terms(u32::MAX, 64).is_err());
     }
 

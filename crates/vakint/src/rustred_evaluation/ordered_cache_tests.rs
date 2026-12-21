@@ -1,6 +1,10 @@
 //! Ordered step cache: cold and warm evaluations are identical, persisted
 //! caches replay every step, foreign caches are rejected.
+use std::collections::BTreeSet;
+use std::fs;
 use std::path::Path;
+use std::slice;
+use std::sync::Arc;
 
 use symbolica::atom::Atom;
 
@@ -9,6 +13,9 @@ use crate::{
     OrderedCacheMode, OrderedCacheSettings, RustRedEvaluationOptions, RustRedMasterMode, Vakint,
     VakintSettings, vakint_parse,
 };
+
+use super::AfterSave;
+use super::shipped_cache::RUSTRED_MANIFEST;
 
 const THREE_LOOP: [&str; 3] = [
     "topo(I3L(muvsq,2,2,2,1,1,1))",
@@ -68,7 +75,7 @@ fn opaque_hits(statistics: &crate::OrderedCacheStatistics) -> u64 {
 }
 
 fn program_directories(root: &Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(root)
+    let mut names: Vec<_> = fs::read_dir(root)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
@@ -238,7 +245,7 @@ fn a_cache_directory_of_another_program_is_rejected() {
     let two_loop = names.iter().find(|name| name.starts_with("2L-")).unwrap();
     let three_loop = names.iter().find(|name| name.starts_with("3L-")).unwrap();
     // Replace the 3L manifest by the 2L one: its stamp names another program.
-    std::fs::copy(
+    fs::copy(
         directory
             .path()
             .join(two_loop)
@@ -285,15 +292,15 @@ fn ordered_cache_settings_select_the_attached_caches() {
     evaluate_all(
         &engine,
         &settings(OrderedCacheSettings::off(), "exact"),
-        std::slice::from_ref(&input),
+        slice::from_ref(&input),
     );
     let mut read_only = settings(OrderedCacheSettings::default(), "exact");
     read_only.ordered_cache.mode = OrderedCacheMode::ReadOnly;
-    evaluate_all(&engine, &read_only, std::slice::from_ref(&input));
+    evaluate_all(&engine, &read_only, slice::from_ref(&input));
     assert!(engine.ordered_cache_statistics().programs.is_empty());
     // The default records in memory only.
     let in_memory = settings(OrderedCacheSettings::default(), "exact");
-    evaluate_all(&engine, &in_memory, std::slice::from_ref(&input));
+    evaluate_all(&engine, &in_memory, slice::from_ref(&input));
     let statistics = engine.ordered_cache_statistics();
     assert_eq!(statistics.programs.len(), 1);
     assert_eq!(statistics.programs[0].program, "2L-unit-mass-vacuum-k3");
@@ -304,7 +311,7 @@ fn ordered_cache_settings_select_the_attached_caches() {
     let mut manual = settings(OrderedCacheSettings::read_write(directory.path()), "exact");
     manual.ordered_cache.autosave = OrderedCacheAutosave::Never;
     let clone = engine.clone();
-    evaluate_all(&clone, &manual, std::slice::from_ref(&input));
+    evaluate_all(&clone, &manual, slice::from_ref(&input));
     assert!(program_directories(directory.path()).is_empty());
     let saved = engine.save_ordered_cache().unwrap();
     assert_eq!(saved.programs.len(), 1);
@@ -339,7 +346,7 @@ fn ordered_cache_settings_select_the_attached_caches() {
     on_drop.ordered_cache.autosave = OrderedCacheAutosave::OnDrop;
     let engine = Vakint::new().unwrap();
     let clone = engine.clone();
-    evaluate_all(&engine, &on_drop, std::slice::from_ref(&input));
+    evaluate_all(&engine, &on_drop, slice::from_ref(&input));
     drop(engine);
     assert!(program_directories(on_drop_directory.path()).is_empty());
     drop(clone);
@@ -430,18 +437,18 @@ fn caches_are_keyed_by_program_rule_tables_and_binding_stamp() {
     let settings = OrderedCacheSettings::default();
     let cache = |program| registry.cache(&settings, program, None).unwrap().unwrap();
     let first = cache(&release);
-    assert!(std::sync::Arc::ptr_eq(&first, &cache(&release)));
-    assert!(std::sync::Arc::ptr_eq(&first, &cache(&next_release)));
+    assert!(Arc::ptr_eq(&first, &cache(&release)));
+    assert!(Arc::ptr_eq(&first, &cache(&next_release)));
     let edited_cache = cache(&same_version);
-    assert!(!std::sync::Arc::ptr_eq(&first, &edited_cache));
-    assert!(!std::sync::Arc::ptr_eq(&first, &cache(&other_program)));
+    assert!(!Arc::ptr_eq(&first, &edited_cache));
+    assert!(!Arc::ptr_eq(&first, &cache(&other_program)));
     let reported = || {
         registry
             .statistics()
             .programs
             .into_iter()
             .map(|program| (program.program, program.data_version, program.rule_tables))
-            .collect::<std::collections::BTreeSet<_>>()
+            .collect::<BTreeSet<_>>()
     };
     let entry = |program: &str, version: &str, tables: &[u8]| {
         (program.to_owned(), version.to_owned(), super::hex(tables))
@@ -451,20 +458,14 @@ fn caches_are_keyed_by_program_rule_tables_and_binding_stamp() {
         entry("1L-unit-mass-vacuum-k1", "v0.2.0", &tables),
         entry("1L-unit-mass-vacuum-k3", "v0.1.2", &tables),
     ];
-    let mut expected: std::collections::BTreeSet<_> = kept.iter().cloned().collect();
+    let mut expected: BTreeSet<_> = kept.iter().cloned().collect();
     expected.insert(entry("1L-unit-mass-vacuum-k1", "v0.1.2", &edited));
     assert_eq!(reported(), expected);
     // Superseded programs are detached; the others keep their cache.
     registry.detach_except(&[next_release.clone(), other_program.clone()], &[]);
-    assert_eq!(
-        reported(),
-        kept.into_iter().collect::<std::collections::BTreeSet<_>>()
-    );
-    assert!(std::sync::Arc::ptr_eq(&first, &cache(&release)));
-    assert!(!std::sync::Arc::ptr_eq(
-        &edited_cache,
-        &cache(&same_version)
-    ));
+    assert_eq!(reported(), kept.into_iter().collect::<BTreeSet<_>>());
+    assert!(Arc::ptr_eq(&first, &cache(&release)));
+    assert!(!Arc::ptr_eq(&edited_cache, &cache(&same_version)));
 }
 
 /// The rule-table identities are the digests the loader verified: a closed
@@ -484,7 +485,7 @@ fn rule_tables_are_the_verified_data_digests() {
         assert_eq!(super::hex(&program.rule_tables), declared.sha256);
         assert_eq!(program.data_version, data.version);
     }
-    let cold = evaluate_all(&engine, &in_memory, std::slice::from_ref(&input));
+    let cold = evaluate_all(&engine, &in_memory, slice::from_ref(&input));
     let before = engine.ordered_cache_statistics();
     assert_eq!(before.programs.len(), 1);
     assert!(before.inserts > 0);
@@ -492,7 +493,7 @@ fn rule_tables_are_the_verified_data_digests() {
     // same rule tables, so the attached cache and its records are kept.
     let rules = tempfile::tempdir().unwrap();
     let three_loop = &data.loops[&3];
-    std::fs::write(
+    fs::write(
         rules.path().join("rules.rrbin"),
         three_loop.read("ibps/rules.rrbin").unwrap(),
     )
@@ -510,7 +511,7 @@ fn rule_tables_are_the_verified_data_digests() {
             })
             .collect::<Vec<_>>()
     );
-    let warm = evaluate_all(&engine, &in_memory, std::slice::from_ref(&input));
+    let warm = evaluate_all(&engine, &in_memory, slice::from_ref(&input));
     assert_eq!(warm, cold);
     let after = engine.ordered_cache_statistics();
     assert_eq!(after.programs.len(), 1);
@@ -556,8 +557,7 @@ fn four_loop_rule_tables_are_the_declared_input_digests() {
             assert_ne!(other, expected);
         }
     }
-    let distinct: std::collections::BTreeSet<_> =
-        programs.iter().map(|program| program.rule_tables).collect();
+    let distinct: BTreeSet<_> = programs.iter().map(|program| program.rule_tables).collect();
     assert_eq!(distinct.len(), 4);
 }
 
@@ -571,7 +571,7 @@ fn a_replaced_cache_handle_never_saves_over_its_successor() {
     let engine = Vakint::new().unwrap();
     let mut manual = settings(OrderedCacheSettings::read_write(directory.path()), "exact");
     manual.ordered_cache.autosave = OrderedCacheAutosave::Never;
-    evaluate_all(&engine, &manual, std::slice::from_ref(&input));
+    evaluate_all(&engine, &manual, slice::from_ref(&input));
     let registry = &engine.ordered_cache;
     let attached = || {
         registry
@@ -586,23 +586,23 @@ fn a_replaced_cache_handle_never_saves_over_its_successor() {
     // Another configuration of the same directory replaces the handle.
     let mut reopened = manual.clone();
     reopened.ordered_cache.max_resident_bytes = Some(1 << 30);
-    evaluate_all(&engine, &reopened, std::slice::from_ref(&input));
+    evaluate_all(&engine, &reopened, slice::from_ref(&input));
     let [(successor_key, successor)] = attached().try_into().ok().unwrap();
     assert_eq!(successor_key, key);
     assert_eq!(
         successor.configuration.directory,
         stale.configuration.directory
     );
-    assert!(!std::sync::Arc::ptr_eq(&stale.cache, &successor.cache));
+    assert!(!Arc::ptr_eq(&stale.cache, &successor.cache));
     let manifests = || {
-        std::fs::read_dir(directory.path())
+        fs::read_dir(directory.path())
             .unwrap()
             .filter(|entry| {
                 entry
                     .as_ref()
                     .unwrap()
                     .path()
-                    .join(super::shipped_cache::RUSTRED_MANIFEST)
+                    .join(RUSTRED_MANIFEST)
                     .is_file()
             })
             .count()
@@ -611,7 +611,7 @@ fn a_replaced_cache_handle_never_saves_over_its_successor() {
     assert!(stale.has_unsaved_records());
     assert!(
         registry
-            .save_current(&key, &stale, super::AfterSave::Keep)
+            .save_current(&key, &stale, AfterSave::Keep)
             .unwrap()
             .is_none()
     );

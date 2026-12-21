@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use symbolica::domains::rational::Rational;
 
 use super::RustRedEvaluationError;
-use super::fast_laurent::{UniPoly, UniRatEps};
+use super::fast_laurent::{MAX_RATIONAL_DEGREE, UniPoly, UniRatEps};
 
 // ---------------------------------------------------------------------------
 // Families and their symmetries
@@ -754,6 +754,8 @@ pub enum LoweringError {
     Powers(usize),
     /// A power or degree overflow.
     Overflow,
+    /// A combined coefficient of degree above [`MAX_RATIONAL_DEGREE`].
+    DegreeOverflow,
     /// More than [`MAX_LOWERED_TERMS`] terms.
     TooManyTerms,
     /// The lowering memo's lock is poisoned.
@@ -766,6 +768,12 @@ impl std::fmt::Display for LoweringError {
             Self::LoopIndex(i, j) => write!(f, "scalar product ({i},{j}) outside the family"),
             Self::Powers(n) => write!(f, "{n} propagator powers for the family"),
             Self::Overflow => write!(f, "power overflow"),
+            Self::DegreeOverflow => {
+                write!(
+                    f,
+                    "lowered coefficient of degree above {MAX_RATIONAL_DEGREE}"
+                )
+            }
             Self::TooManyTerms => write!(f, "more than {MAX_LOWERED_TERMS} lowered terms"),
             Self::Poisoned => write!(f, "the lowering memo lock is poisoned"),
         }
@@ -1044,7 +1052,11 @@ pub fn lower_numerator(
                 .ok_or(LoweringError::Overflow)?;
             let contribution = term.coefficient.scale(q);
             match grouped.get_mut(&(powers.clone(), weight)) {
-                Some(existing) => *existing = existing.add(&contribution),
+                Some(existing) => {
+                    *existing = existing
+                        .checked_add(&contribution)
+                        .map_err(|_| LoweringError::DegreeOverflow)?;
+                }
                 None => {
                     if grouped.len() == MAX_LOWERED_TERMS {
                         return Err(LoweringError::TooManyTerms);
@@ -1071,6 +1083,8 @@ pub fn lower_numerator(
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::*;
 
     fn q(n: i64, d: i64) -> Rational {
@@ -1583,6 +1597,37 @@ mod tests {
         assert_eq!(
             lower_numerator(VacuumFamily::K3, &[1, 1], &[ragged]).unwrap_err(),
             LoweringError::Powers(2)
+        );
+    }
+
+    /// `s11/(1+eps^64)^9 + s22/(2+eps^64)^8` on K3: each coefficient is within
+    /// [`MAX_RATIONAL_DEGREE`], but both monomials contribute to the
+    /// unshifted integral, whose combined denominator has degree 1088.
+    #[test]
+    fn lowering_refuses_combined_coefficients_above_the_degree_ceiling() {
+        let coefficient = |constant: i64, exponent: i64| {
+            let mut coefficients = vec![q(0, 1); 65];
+            coefficients[0] = q(constant, 1);
+            coefficients[64] = q(1, 1);
+            UniRatEps::from_poly(UniPoly::from_coefficients(coefficients))
+                .pow(-exponent)
+                .unwrap()
+        };
+        let first = ScalarTerm {
+            monomial: vec![((1, 1), 1)],
+            coefficient: coefficient(1, 9),
+        };
+        let second = ScalarTerm {
+            monomial: vec![((2, 2), 1)],
+            coefficient: coefficient(2, 8),
+        };
+        for term in [&first, &second] {
+            assert!(term.coefficient.denominator().degree() <= Some(MAX_RATIONAL_DEGREE));
+            assert!(lower_numerator(VacuumFamily::K3, &[1, 1, 1], slice::from_ref(term)).is_ok());
+        }
+        assert_eq!(
+            lower_numerator(VacuumFamily::K3, &[1, 1, 1], &[first, second]).unwrap_err(),
+            LoweringError::DegreeOverflow
         );
     }
 }

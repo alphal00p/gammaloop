@@ -3,11 +3,13 @@
 //! in-memory mode (opened in place, nothing written into the data) and from a
 //! cache directory (installed copy); caches of another version or rule tables
 //! and corrupt files are rejected and the evaluation runs cold.
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use rustred::resources::{ResourceBudget, ResourceLimitError, ResourceLimits};
 use sha2::{Digest, Sha256};
 use symbolica::atom::Atom;
 
@@ -360,14 +362,12 @@ fn shipped_caches_replay_in_memory_and_from_a_cache_directory() {
 /// again and replayed from there.
 #[test]
 fn resource_limits_never_reject_a_shipped_cache_for_later_requests() {
-    use rustred::resources::{ResourceBudget, ResourceLimitError, ResourceLimits};
-
     let work = tempfile::tempdir().unwrap();
     let (data, cold) = shipping_data(work.path());
     let mut engine = load_engine(data.path());
     let defaults = settings(OrderedCacheSettings::default());
     let expired = ResourceBudget::new(ResourceLimits {
-        max_elapsed: Some(std::time::Duration::ZERO),
+        max_elapsed: Some(Duration::ZERO),
         ..Default::default()
     });
     let budget_error = |result: Result<(), crate::VakintError>| {
@@ -661,8 +661,6 @@ fn export_refuses_shards_outside_the_shard_directory() {
 #[cfg(unix)]
 #[test]
 fn export_refuses_symlinks_below_the_cache_root() {
-    use std::os::unix::fs::symlink;
-
     let work = tempfile::tempdir().unwrap();
     let engine = Vakint::new().unwrap();
     let program = engine

@@ -163,15 +163,25 @@ impl Mode {
         }
     }
 
-    /// [`Self::subscript`] of an arbitrary name, written as literal text:
-    /// `\text{…}` in LaTeX, a string in Typst and `<mi>` text in MathML, with
-    /// every character that is special there escaped. `<`, `>` and `&` are
-    /// never written raw in any target, so the source carries no HTML markup
-    /// even where it is embedded in a page unescaped. Braces need no escape
-    /// inside a Typst string.
+    /// [`Self::subscript`] of an arbitrary name, written as [`Self::literal`]
+    /// text.
     fn literal_subscript(self, base: &str, sub: &str) -> String {
-        let mut text = String::with_capacity(base.len());
-        for character in base.chars() {
+        let base = self.literal(base);
+        match self {
+            Self::Latex => format!("{base}_{{{sub}}}"),
+            Self::MathMl => format!("<msub>{base}{sub}</msub>"),
+            Self::Typst => format!("{base}_({sub})"),
+        }
+    }
+
+    /// An arbitrary name written as literal text: `\text{…}` in LaTeX, a string
+    /// in Typst and `<mi>` text in MathML, with every character that is special
+    /// there escaped. `<`, `>` and `&` are never written raw in any target, so
+    /// the source carries no HTML markup even where it is embedded in a page
+    /// unescaped. Braces need no escape inside a Typst string.
+    fn literal(self, name: &str) -> String {
+        let mut text = String::with_capacity(name.len());
+        for character in name.chars() {
             match (self, character) {
                 (Self::Latex, '\\') => text.push_str(r"\textbackslash "),
                 (Self::Latex, '^') => text.push_str(r"\textasciicircum "),
@@ -204,9 +214,9 @@ impl Mode {
             }
         }
         match self {
-            Self::Latex => format!(r"\text{{{text}}}_{{{sub}}}"),
-            Self::MathMl => format!("<msub><mi>{text}</mi>{sub}</msub>"),
-            Self::Typst => format!("\"{text}\"_({sub})"),
+            Self::Latex => format!(r"\text{{{text}}}"),
+            Self::MathMl => format!("<mi>{text}</mi>"),
+            Self::Typst => format!("\"{text}\""),
         }
     }
 }
@@ -279,14 +289,14 @@ fn parenthesised(atom: AtomView<'_>, options: &PrintOptions, mode: Mode) -> Opti
 /// accepts it. Any other head (a quoted or imported name) is written as
 /// escaped literal text ([`Mode::literal_subscript`]), never through
 /// Symbolica's formatter, which copies symbol names into LaTeX and Typst
-/// source unescaped.
+/// source unescaped. A variable label is treated alike ([`vector_label`]).
 fn vector(atom: AtomView<'_>, options: &PrintOptions, mode: Mode) -> Option<String> {
     if let AtomView::Fun(function) = atom
         && function.get_nargs() == 1
     {
         let symbol = function.get_symbol();
         let base = symbol.get_stripped_name();
-        let label = render(function.iter().next()?, options, mode)?;
+        let label = vector_label(function.iter().next()?, options, mode)?;
         return Some(if is_markup_safe_name(base) {
             mode.subscript(base, &label)
         } else {
@@ -294,6 +304,21 @@ fn vector(atom: AtomView<'_>, options: &PrintOptions, mode: Mode) -> Option<Stri
         });
     }
     parenthesised(atom, options, mode)
+}
+
+/// The subscript of a one-argument vector. A variable whose name
+/// [`is_markup_safe_name`] rejects and that has no display form of its own
+/// (a quoted or imported label) is written as escaped literal text
+/// ([`Mode::literal`]); any other label is rendered as usual.
+fn vector_label(label: AtomView<'_>, options: &PrintOptions, mode: Mode) -> Option<String> {
+    if let AtomView::Var(variable) = label {
+        let symbol = variable.get_symbol();
+        let name = symbol.get_stripped_name();
+        if !is_markup_safe_name(name) && symbol.get_print_function().is_none() {
+            return Some(mode.literal(name));
+        }
+    }
+    render(label, options, mode)
 }
 
 /// A name that can be written verbatim into LaTeX, MathML and Typst source: an
@@ -1013,6 +1038,50 @@ mod tests {
                     }
                     _ => {}
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn vector_labels_are_escaped_before_entering_markup() {
+        let dot = display_form("vakint::dot").unwrap();
+        let hostile = symbolica::symbol!(r#"vakint_display_test::"h<script>&\\{}""#);
+        let name = hostile.get_stripped_name();
+        assert!(
+            ["<script>", "&", "\\", "{", "}", "\""]
+                .iter()
+                .all(|part| name.contains(part)),
+            "{name}"
+        );
+        let atom = FunctionBuilder::new(crate::symbols::S.dot)
+            .add_arg(symbolica::function!(
+                symbolica::symbol!("vakint_display_test::p"),
+                Atom::var(hostile)
+            ))
+            .add_arg(symbolica::function!(
+                symbolica::symbol!("vakint_display_test::k"),
+                1
+            ))
+            .finish();
+        for (options, mode) in [
+            (PrintOptions::latex(), Mode::Latex),
+            (PrintOptions::mathml(), Mode::MathMl),
+            (PrintOptions::typst(), Mode::Typst),
+        ] {
+            let text = dot.print_bare(atom.as_view(), &options, mode).unwrap();
+            let label = mode.literal(name);
+            assert!(
+                text.contains(&mode.subscript("p", &label)),
+                "{mode:?}: {text}"
+            );
+            // Nothing of the name reaches the markup outside its escaped
+            // literal.
+            let rest = text.replace(&label, "");
+            assert!(!text.contains("<script"), "{mode:?}: {text}");
+            assert!(!rest.contains("script"), "{mode:?}: {text}");
+            assert!(!rest.contains(['&', '"']), "{mode:?}: {text}");
+            if mode != Mode::MathMl {
+                assert!(!text.contains(['<', '>']), "{mode:?}: {text}");
             }
         }
     }
