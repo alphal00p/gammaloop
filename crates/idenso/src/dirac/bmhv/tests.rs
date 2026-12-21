@@ -2364,3 +2364,7 @@ fn free_full_index_splits_keep_summed_subspace_labels() {
 mod embedding_scope;
 
 mod projection;
+
+mod closed_traces;
+
+mod word_memo;

@@ -9,13 +9,18 @@ use super::inference::{
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
 use crate::color::ColorSimplifySettings;
-use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings};
+#[cfg(test)]
+use crate::dirac::word_memo_test_switch;
+use crate::dirac::{
+    BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings, WordMemo, evaluate_closed_traces,
+};
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::{Canonicalized, TensorStructure};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use symbolica::atom::{Atom, AtomView};
@@ -40,7 +45,7 @@ pub enum ReductionStatus {
 }
 
 /// Structural work permitted in addition to identity prerequisites.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AlgebraContraction {
     /// All structural contractions, including chain and trace collection.
     #[default]
@@ -58,7 +63,7 @@ pub enum AlgebraContraction {
 
 /// Independent identity and output capabilities for the shared domain planner.
 /// Enabling a family always authorizes its structural prerequisites.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AlgebraSettings {
     pub gamma: Option<GammaSimplifySettings>,
     pub color: Option<ColorSimplifySettings>,
@@ -359,6 +364,68 @@ impl SymbolicTensor<PartialStructure> {
         self.plan_reduction(ReductionRequest::Algebra(settings))
     }
 
+    /// Evaluate every closed Dirac trace in `self` (both pre-collected
+    /// `trace(...)` nodes and explicit-spinor closed loops) to a fixed point
+    /// under the Dirac scheme in `settings`, without touching open fermion
+    /// chains, external projections, or Levi-Civita tensors outside the
+    /// evaluated traces. The arguments of scalar functions are opaque data and
+    /// stay verbatim.
+    ///
+    /// Useful ahead of downstream expansions (such as Taylor expansion or
+    /// tensor reduction) so closed fermion loops are reduced once rather than
+    /// once per expanded branch. Trace nodes inside powers (`Pow`) are left
+    /// untouched so fresh internal dummies are never duplicated across repeated
+    /// factors. Any indices present in `reserve_extra` (for example unexpanded
+    /// outer spectator factors) are reserved alongside `self`'s own indices so
+    /// generated dummies cannot collide with them.
+    ///
+    /// Under [`GammaScheme::Bmhv`], this uses the BMHV canonicalized word memo
+    /// and shared split labels; under [`GammaScheme::FourDimensional`],
+    /// [`GammaScheme::AnticommutingGamma5Pairs`], [`GammaScheme::Ndr`],
+    /// [`GammaScheme::Larin`], and [`GammaScheme::Kks`], each closed trace is
+    /// evaluated in isolation with internal dummies freshened against `self`
+    /// and `reserve_extra`.
+    ///
+    /// If `settings` does not enable reduced Dirac trace evaluation, `self` is
+    /// returned unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a failure to re-establish the unchanged tensor interface.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::GammaSimplifySettings;
+    /// use idenso::tensor::{AlgebraSettings, SymbolicTensor};
+    /// use idenso::{bis, gamma};
+    /// use spenso::network::library::symbolic::ETS;
+    /// use spenso::{mink, trace};
+    /// use symbolica::atom::{Atom, AtomCore};
+    /// use symbolica::symbol;
+    ///
+    /// let (mu, nu) = (symbol!("st_closed::mu"), symbol!("st_closed::nu"));
+    /// let word = trace!(bis!(4); [gamma!(mink!(4, mu)), gamma!(mink!(4, nu))]);
+    /// let settings = AlgebraSettings {
+    ///     gamma: Some(GammaSimplifySettings::default()),
+    ///     ..Default::default()
+    /// };
+    /// let tensor = SymbolicTensor::infer(word)?;
+    /// let reduced = tensor.evaluate_closed_traces(&settings, None)?;
+    /// assert_eq!(
+    ///     reduced.expression().expand(),
+    ///     Atom::num(4) * ETS.metric_literal(mink!(4, mu), mink!(4, nu))
+    /// );
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn evaluate_closed_traces(
+        &self,
+        settings: &AlgebraSettings,
+        reserve_extra: Option<AtomView<'_>>,
+    ) -> Result<Self, TensorInferenceError> {
+        evaluate_closed_traces(self, settings, reserve_extra)
+    }
+
     pub fn reduction_status(&self) -> ReductionStatus {
         self.work
             .record()
@@ -375,19 +442,33 @@ impl SymbolicTensor<PartialStructure> {
         &self,
         request: ReductionRequest<'_>,
     ) -> Result<Self, TensorInferenceError> {
-        Self::plan_reduction_source(std::borrow::Cow::Borrowed(self), request)
+        Self::plan_reduction_source(Cow::Borrowed(self), request, true)
     }
 
     pub(crate) fn into_plan_reduction(
         self,
         request: ReductionRequest<'_>,
     ) -> Result<Self, TensorInferenceError> {
-        Self::plan_reduction_source(std::borrow::Cow::Owned(self), request)
+        Self::plan_reduction_source(Cow::Owned(self), request, true)
+    }
+
+    /// Evaluate a single isolated Dirac word under `settings` without re-entering
+    /// BMHV separate-word memoization.
+    pub(crate) fn simplify_algebra_isolated(
+        &self,
+        settings: &AlgebraSettings,
+    ) -> Result<Self, TensorInferenceError> {
+        Self::plan_reduction_source(
+            Cow::Borrowed(self),
+            ReductionRequest::Algebra(settings),
+            false,
+        )
     }
 
     fn plan_reduction_source(
-        source: std::borrow::Cow<'_, Self>,
+        source: Cow<'_, Self>,
         request: ReductionRequest<'_>,
+        allow_bmhv_word_memo: bool,
     ) -> Result<Self, TensorInferenceError> {
         #[cfg(feature = "reference-cases")]
         let _phase =
@@ -414,6 +495,23 @@ impl SymbolicTensor<PartialStructure> {
         let bmhv = match request {
             ReductionRequest::Algebra(settings) => BmhvSpaces::of(settings),
             ReductionRequest::Contract(_) => None,
+        };
+        #[cfg(test)]
+        let word_memo_enabled = !word_memo_test_switch::is_disabled();
+        #[cfg(not(test))]
+        let word_memo_enabled = true;
+        let bmhv_memo = match (bmhv, request) {
+            (Some(_), ReductionRequest::Algebra(settings))
+                if allow_bmhv_word_memo
+                    && word_memo_enabled
+                    && settings.max_passes.is_none()
+                    && settings
+                        .gamma
+                        .is_some_and(|gamma| gamma.output == GammaOutput::Reduced) =>
+            {
+                Some(WordMemo::new(settings))
+            }
+            _ => None,
         };
         let larin_powers = matches!(request, ReductionRequest::Algebra(settings)
             if settings.gamma.is_some_and(|gamma| gamma.scheme == GammaScheme::Larin
@@ -487,7 +585,7 @@ impl SymbolicTensor<PartialStructure> {
                 && eligible & BMHV != 0
                 && eligible & !(BMHV | DOTS) == 0
                 && let (Some(spaces), ReductionRequest::Algebra(settings)) = (bmhv, request)
-                && spaces.tensor_step(&plan.value, settings)? == plan.value
+                && spaces.tensor_step(&plan.value, settings, None)? == plan.value
             {
                 plan.pending &= !BMHV;
                 eligible &= !BMHV;
@@ -567,7 +665,7 @@ impl SymbolicTensor<PartialStructure> {
                     if operation == BMHV {
                         let spaces = bmhv.expect("only the BMHV scheme enables this domain");
                         (
-                            spaces.tensor_step(&before, settings)?,
+                            spaces.tensor_step(&before, settings, bmhv_memo.as_ref())?,
                             ReductionStatus::Complete,
                         )
                     } else if operation == LARIN_POWER {

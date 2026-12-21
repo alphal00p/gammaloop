@@ -28,7 +28,7 @@ use crate::{
     tensor::{AlgebraSettings, ContractSettings, SymbolicTensor, inference::TensorInferenceError},
 };
 
-use super::{AGS, GammaOutput, GammaScheme};
+use super::{AGS, GammaOutput, GammaScheme, WordMemo};
 
 #[derive(Clone, Copy)]
 struct TensorRules {
@@ -39,7 +39,7 @@ struct TensorRules {
 }
 
 /// A subspace and the positions of the one or two free slots its label joins.
-type SharedLabelKey = (LorentzSpace, usize, Option<usize>);
+pub(crate) type SharedLabelKey = (LorentzSpace, usize, Option<usize>);
 
 /// Subspace labels for the splits of full Minkowski indices in one
 /// contraction scope.
@@ -104,7 +104,16 @@ impl<'a> SplitLabels<'a> {
             .to_atom()
     }
 
-    fn shared_key(&self, space: LorentzSpace, slots: &[AtomView<'_>]) -> Option<SharedLabelKey> {
+    /// Whether this scope carries any free full slots for shared split labels.
+    pub(crate) fn has_free(&self) -> bool {
+        !self.free.is_empty()
+    }
+
+    pub(crate) fn shared_key(
+        &self,
+        space: LorentzSpace,
+        slots: &[AtomView<'_>],
+    ) -> Option<SharedLabelKey> {
         let position =
             |slot: AtomView<'_>| self.free.iter().position(|free| free.as_view() == slot);
         match *slots {
@@ -673,6 +682,7 @@ impl BmhvSpaces {
         &self,
         tensor: &SymbolicTensor<PartialStructure>,
         settings: &AlgebraSettings,
+        memo: Option<&WordMemo<'_>>,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
         let gamma = settings
             .gamma
@@ -687,13 +697,13 @@ impl BmhvSpaces {
         let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
         let free = self.free_full_slots(tensor);
         let labels = SplitLabels::new(&dummies, &free);
-        let next = self.tensor_rule_pass(tensor.expression.as_view(), &labels, rules);
+        let next = self.tensor_rule_pass(tensor.expression.as_view(), &labels, rules, memo);
         tensor.with_identity_result(next, None)
     }
 
     /// The free full Minkowski slots of the interface of `tensor`. Each one
     /// occurs at most once in every summand.
-    fn free_full_slots(&self, tensor: &SymbolicTensor<PartialStructure>) -> Vec<Atom> {
+    pub(crate) fn free_full_slots(&self, tensor: &SymbolicTensor<PartialStructure>) -> Vec<Atom> {
         tensor
             .structure
             .logical_slots()
@@ -723,7 +733,7 @@ impl BmhvSpaces {
         let labels = SplitLabels::new(&dummies, &free);
         let mut expression = tensor.expression.clone();
         loop {
-            let next = self.tensor_rule_pass(expression.as_view(), &labels, rules);
+            let next = self.tensor_rule_pass(expression.as_view(), &labels, rules, None);
             if next == expression {
                 break;
             }
@@ -741,6 +751,7 @@ impl BmhvSpaces {
         expression: AtomView<'_>,
         labels: &SplitLabels<'_>,
         rules: TensorRules,
+        memo: Option<&WordMemo<'_>>,
     ) -> Atom {
         expression.replace_map(|node, context, out| {
             let nested;
@@ -768,8 +779,8 @@ impl BmhvSpaces {
                         // Visiting a power's base just once would otherwise reuse
                         // the same generated projector indices in every copy.
                         let scoped = labels.scoped();
-                        let rewritten = self.tensor_rule_pass(base, &scoped, rules);
-                        let exponent = self.tensor_rule_pass(exponent, &scoped, rules);
+                        let rewritten = self.tensor_rule_pass(base, &scoped, rules, memo);
+                        let exponent = self.tensor_rule_pass(exponent, &scoped, rules, memo);
                         **out = if rewritten.as_view() == base {
                             rewritten.pow(exponent)
                         } else {
@@ -787,7 +798,7 @@ impl BmhvSpaces {
                 }
                 AtomView::Mul(product) => {
                     let factors = product.iter().collect::<Vec<_>>();
-                    if let Some(rewritten) = self.rewrite_factors(&factors, labels, rules) {
+                    if let Some(rewritten) = self.rewrite_factors(&factors, labels, rules, memo) {
                         **out = rewritten;
                     }
                 }
@@ -796,7 +807,7 @@ impl BmhvSpaces {
                         .reduce_gammas
                         .then(|| self.split_full_word(node, labels, rules.evaluate_traces))
                         .flatten()
-                        .or_else(|| self.rewrite_factors(&[node], labels, rules))
+                        .or_else(|| self.rewrite_factors(&[node], labels, rules, memo))
                     {
                         **out = rewritten;
                     }
@@ -812,11 +823,22 @@ impl BmhvSpaces {
         factors: &[AtomView<'_>],
         labels: &SplitLabels<'_>,
         rules: TensorRules,
+        memo: Option<&WordMemo<'_>>,
     ) -> Option<Atom> {
         let evaluate_traces = rules.evaluate_traces;
         // Closed cycles of separate full matrices (kernel in `4 + dh`), before the
         // single-factor split below would cut them into `2^n` terms.
         if evaluate_traces && let Some(rewritten) = self.full_cycles(factors, labels) {
+            return Some(rewritten);
+        }
+        // Dirac words of separate matrices (traces and open lines): each
+        // distinct word is evaluated once per call and reused across calls via
+        // the bounded process-wide canonicalized memo.
+        if rules.reduce_gammas
+            && let Some(memo) = memo
+            && let Some(rewritten) =
+                self.evaluate_dirac_words(factors, labels, evaluate_traces, memo)
+        {
             return Some(rewritten);
         }
         // Single-factor rules: the Levi-Civita tensor on the barred subspace and
@@ -905,7 +927,7 @@ impl BmhvSpaces {
 
     /// `(space, full port, subspace port)` of an embedding tensor: a projection
     /// `Π` between the full space and one of its two subspaces.
-    fn embedding_parts<'a>(
+    pub(crate) fn embedding_parts<'a>(
         &self,
         factor: AtomView<'a>,
     ) -> Option<(LorentzSpace, AtomView<'a>, AtomView<'a>)> {

@@ -412,12 +412,16 @@ pub fn id_atom(i: impl Into<Atom>, j: impl Into<Atom>) -> Atom {
 mod bmhv;
 mod macros;
 mod simplify;
-pub(crate) use bmhv::SplitLabels;
 pub use bmhv::{BmhvError, BmhvSpaces, LorentzSpace};
-pub(crate) use simplify::DiracSimplifier;
+pub(crate) use bmhv::{SharedLabelKey, SplitLabels};
+#[cfg(test)]
+pub(crate) use simplify::word_memo_test_switch;
+pub(crate) use simplify::{
+    DiracSimplifier, WordMemo, evaluate_closed_traces, initialize_word_memo,
+};
 pub use simplify::{
     GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings, KksTrace, KksTraceError,
-    Larin,
+    Larin, global_word_memo_enabled,
 };
 #[cfg(test)]
 mod test;

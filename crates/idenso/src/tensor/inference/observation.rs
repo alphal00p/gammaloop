@@ -133,16 +133,35 @@ impl InterfaceInference {
         argument: AtomView<'_>,
         slots: &mut SlotMatcher,
     ) -> bool {
-        if SPENSO_TAG.is_scalar_metadata(parent) {
+        if !Self::owns_tensor_operands(parent) {
             return false;
         }
         if parent == SPENSO_TAG.dot {
             // An inner product's operands write its explicit contraction.
             return Self::tensor_argument(argument);
         }
-        (parent.has_tag(&SPENSO_TAG.tensor) || composition::is_composite_head(parent, &SPENSO_TAG))
-            && (slots.parse::<LibraryRep, AbstractIndex>(argument).is_ok()
-                || Self::nested_index_argument(argument, slots))
+        slots.parse::<LibraryRep, AbstractIndex>(argument).is_ok()
+            || Self::nested_index_argument(argument, slots)
+    }
+
+    /// Whether the arguments of `head` are tensor syntax: indices, operands or
+    /// matrix factors.
+    fn owns_tensor_operands(head: Symbol) -> bool {
+        let tags = &*SPENSO_TAG;
+        !tags.is_scalar_metadata(head)
+            && (head.has_tag(&tags.tensor)
+                || head == tags.dot
+                || composition::is_composite_head(head, tags))
+    }
+
+    /// Whether `value` is a call whose arguments are opaque scalar data: scalar
+    /// metadata, or any function which is neither tensor syntax nor a slot or
+    /// representation. A rewrite of tensor syntax leaves such a call verbatim,
+    /// whatever its arguments look like.
+    pub(crate) fn is_opaque_call(value: AtomView<'_>, slots: &mut SlotMatcher) -> bool {
+        matches!(value, AtomView::Fun(function)
+            if !Self::owns_tensor_operands(function.get_symbol())
+                && matches!(slots.classify(value), SlotMatch::Other))
     }
 
     /// Whether a slot written directly at `position` of a `parent` call is a
