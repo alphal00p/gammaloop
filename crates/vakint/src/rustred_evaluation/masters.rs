@@ -332,22 +332,29 @@ impl Master {
     ) -> Result<BTreeMap<i64, Atom>, VakintError> {
         // Every Gamma factor and inverted polynomial is expanded through
         // `ε^depth`; the poles of the closed form lower the orders this leaves
-        // exact, so the depth grows until they reach `through`.
+        // exact, so the depth grows until they reach `through`. Every depth is
+        // checked before its expansion runs.
+        let too_deep = || {
+            failure(format!(
+                "Gamma closed form needs orders beyond ε^{MAX_GAMMA_EXPANSION_DEPTH}"
+            ))
+        };
         let loops = i64::try_from(self.loop_count).map_err(failure)?;
         let mut depth = through
             .max(0)
             .checked_add(loops)
             .and_then(|depth| depth.checked_add(2))
-            .ok_or_else(|| failure("Gamma closed form order out of range"))?;
+            .filter(|depth| *depth <= MAX_GAMMA_EXPANSION_DEPTH)
+            .ok_or_else(too_deep)?;
         let series = loop {
             let series = ExactLaurent::of(basis.as_view(), depth)?;
             if series.order.is_none_or(|order| order > through) {
                 break series;
             }
-            if depth > 1024 {
-                return Err(failure("Gamma closed form needs orders beyond ε^1024").into());
+            if depth >= MAX_GAMMA_EXPANSION_DEPTH {
+                return Err(too_deep().into());
             }
-            depth *= 2;
+            depth = depth.saturating_mul(2).min(MAX_GAMMA_EXPANSION_DEPTH);
         };
         (from..=through)
             .map(|power| {
@@ -396,6 +403,10 @@ fn log_gamma_coefficients(depth: usize) -> Vec<Atom> {
 
 /// The largest power [`ExactLaurent::pow`] expands.
 const MAX_CLOSED_FORM_POWER: u64 = 1024;
+
+/// The deepest order through which [`Master::gamma_basis_orders`] expands the
+/// Gamma factors of a closed form.
+const MAX_GAMMA_EXPANSION_DEPTH: i64 = 1024;
 
 /// A Laurent series in `ep` with exact coefficients: `coefficients[i]`
 /// multiplies `ep^(valuation + i)`, and every order below `order` is known
@@ -2742,6 +2753,30 @@ mod tests {
             number_of_terms_in_epsilon_expansion: terms,
             ..Default::default()
         }
+    }
+
+    /// An excessive order is refused before any Gamma factor is expanded: the
+    /// basis below is not even a closed form, and its own refusal would
+    /// surface if the expansion ran first.
+    #[test]
+    fn excessive_gamma_expansion_depths_fail_before_expanding() {
+        let (catalog, symbol) = catalog(None, 30);
+        let master = &catalog.masters[&symbol];
+        let not_closed = vk_parse!("gamma_depth_test_x").unwrap();
+        for through in [MAX_GAMMA_EXPANSION_DEPTH, 1 << 40, i64::MAX] {
+            let error = master
+                .gamma_basis_orders(&not_closed, 0, through)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("beyond ε^1024"), "{through}: {error}");
+        }
+        let error = master
+            .gamma_basis_orders(&not_closed, 0, 2)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not a Gamma closed form"), "{error}");
+        let tadpole = vk_parse!("Gam(1,1)/(ep*(1-ep))").unwrap();
+        assert_eq!(master.gamma_basis_orders(&tadpole, -1, 2).unwrap().len(), 4);
     }
 
     #[test]
