@@ -11,6 +11,8 @@ use symbolica::{
 };
 
 use std::collections::HashMap;
+use std::env;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use vakint::{
@@ -60,11 +62,24 @@ pub fn externals_at_reference_point(
         .collect()
 }
 
+/// The shipped one- to three-loop RustRed vacuum data at run time.
+///
+/// Relocated Nix test runners export the workspace root because the compiled-in
+/// manifest directory no longer exists there; plain Cargo falls back to it.
+#[allow(dead_code)]
+pub fn shipped_vacuum_data_path() -> PathBuf {
+    env::var_os("GAMMALOOP_WORKSPACE_ROOT")
+        .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
+        .map(|root| PathBuf::from(root).join("crates/vakint"))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+        .join("data/rustred/vacuum")
+}
+
 /// The public retained result uses family-qualified integral identities.
 /// Project through the vendored exact map only for the MATAD coefficient oracle.
 #[allow(dead_code)]
 pub fn retained_masters_in_matad_basis(mut expression: Atom, settings: &VakintSettings) -> Atom {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/rustred/vacuum");
+    let root = shipped_vacuum_data_path();
     for loops in 1..=3 {
         let manifest: serde_json::Value = serde_json::from_slice(
             &std::fs::read(root.join(format!("{loops}L/manifest.json"))).unwrap(),
@@ -104,10 +119,10 @@ pub fn retained_masters_in_matad_basis(mut expression: Atom, settings: &VakintSe
 /// `VAKINT_TEST_EXTERNAL_DATA` (1L-4L packs). Vakint downloads nothing: the
 /// tests that need it are ignored by default and run with that variable set.
 #[allow(dead_code)]
-fn external_dataset() -> &'static (Vakint, std::path::PathBuf) {
-    static EXTERNAL_DATASET: OnceLock<(Vakint, std::path::PathBuf)> = OnceLock::new();
+fn external_dataset() -> &'static (Vakint, PathBuf) {
+    static EXTERNAL_DATASET: OnceLock<(Vakint, PathBuf)> = OnceLock::new();
     EXTERNAL_DATASET.get_or_init(|| {
-        let path = std::path::PathBuf::from(std::env::var_os("VAKINT_TEST_EXTERNAL_DATA").expect(
+        let path = PathBuf::from(env::var_os("VAKINT_TEST_EXTERNAL_DATA").expect(
             "set VAKINT_TEST_EXTERNAL_DATA to a local external-data checkout with the 1L-4L packs",
         ));
         let mut vakint = Vakint::new().unwrap();
@@ -119,7 +134,7 @@ fn external_dataset() -> &'static (Vakint, std::path::PathBuf) {
 }
 
 #[allow(dead_code)]
-pub fn external_data_path() -> std::path::PathBuf {
+pub fn external_data_path() -> PathBuf {
     external_dataset().1.clone()
 }
 
@@ -271,7 +286,7 @@ pub fn get_vakint_on(engine: Option<Vakint>, mut vakint_settings: VakintSettings
 }
 
 fn pysecdec_tests_enabled() -> bool {
-    std::env::var("RUN_PYSECDEC_TESTS").is_ok_and(|value| {
+    env::var("RUN_PYSECDEC_TESTS").is_ok_and(|value| {
         let value = value.trim();
         value == "1" || value.eq_ignore_ascii_case("true")
     })
@@ -732,7 +747,7 @@ fn compare_evaluations_impl(
             &original_form_path,
         );
         #[cfg(feature = "experimental-rustred")]
-        if std::env::var_os("VAKINT_ACCEPTANCE_EXACT_DIAGNOSTICS").is_some() {
+        if env::var_os("VAKINT_ACCEPTANCE_EXACT_DIAGNOSTICS").is_some() {
             log_laurent_diagnostics(
                 &lane.evaluation_order.to_string(),
                 evaluated.as_view(),

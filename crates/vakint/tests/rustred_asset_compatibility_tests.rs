@@ -11,7 +11,7 @@ use rustred_app::{CandidateBundleLimits, load_generated_candidate_bundle};
 fn asset(name: &str) -> PathBuf {
     let directory = if name.starts_with("1L/") || name.starts_with("2L/") || name.starts_with("3L/")
     {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/rustred/vacuum")
+        test_utils::shipped_vacuum_data_path()
     } else {
         test_utils::external_data_path()
     };

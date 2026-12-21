@@ -2107,7 +2107,9 @@ anchor = "pub struct Vakint {"
 # NumericalEvaluationResult values, and adds master inspection and display forms; the FORM-based backends,
 # pySecDec and native FeynKit tensor reduction remain. The architecture note does not describe the RustRed path
 # yet: owner update required.
-digest = "5ae209cf7a86705c0dd4dd9b7144d16b226f1d93"
+# No-impact attestation 2026-12-21: stub collection and the display-form tests share one run-time
+# package root that honors the relocated workspace root. Evaluation is unchanged.
+digest = "2f8709c29f94f7ecd316ba51f5d810522382a1c9"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
@@ -2916,7 +2918,9 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Reviewed 2026-12-20 (pending owner confirmation): vakint production sources add data.json, data and
 # src/display_forms.json (embedded at compile time); its test sources add src/display_forms.golden, tests/fixtures
 # and tests/resources.
-digest = "676451c3785c8cd879eda9e243f5c8c8e486f693"
+# No-impact attestation 2026-12-21: vakint's runtime test sources declare the shipped vacuum data
+# and src/ trees its asset and display-form tests read from the relocated workspace root.
+digest = "9d32b757a3c8747455e3ef20ee2de603e94fa5b4"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

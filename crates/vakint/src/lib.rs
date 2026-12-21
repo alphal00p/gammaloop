@@ -193,15 +193,23 @@ use symbolica::{
 #[cfg(feature = "python")]
 pub mod symbolica_community_module;
 
+/// The Vakint package directory at run time.
+///
+/// A caller can be another crate's test binary, whose manifest directory is not
+/// ours, or a relocated Nix test runner, whose compiled-in builder path no longer
+/// exists. Both export the workspace root; plain Cargo falls back to the manifest.
+#[cfg(any(test, feature = "python-stubs"))]
+pub(crate) fn package_root() -> PathBuf {
+    env::var_os("GAMMALOOP_WORKSPACE_ROOT")
+        .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
+        .map(|root| PathBuf::from(root).join("crates/vakint"))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+}
+
 /// Gather the Python API registered for the Vakint Symbolica community module.
 #[cfg(feature = "python-stubs")]
 pub fn stub_info() -> StubResult<StubInfo> {
-    // A caller can be another crate's test binary; its manifest directory is not ours.
-    let project_root = env::var_os("GAMMALOOP_WORKSPACE_ROOT")
-        .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
-        .map(|root| PathBuf::from(root).join("crates/vakint"))
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
-    StubInfo::from_project_root("symbolica".to_owned(), project_root)
+    StubInfo::from_project_root("symbolica".to_owned(), package_root())
 }
 
 use crate::alphaloop_numerics::DIRECT_SUBSTITUTIONS;

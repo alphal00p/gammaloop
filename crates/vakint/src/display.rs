@@ -510,6 +510,7 @@ pub fn from_spenso_dot_notation(expression: AtomView<'_>) -> Atom {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::package_root;
     use crate::utils::vakint_macros::vk_parse;
     use std::collections::BTreeSet;
     use std::fmt::Write;
@@ -567,11 +568,7 @@ mod tests {
     fn display_forms_render_as_stored() {
         let actual = rendered();
         if std::env::var_os("VAKINT_DISPLAY_BLESS").is_some() {
-            std::fs::write(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/src/display_forms.golden"),
-                &actual,
-            )
-            .unwrap();
+            std::fs::write(package_root().join("src/display_forms.golden"), &actual).unwrap();
             return;
         }
         for form in DISPLAY_TABLE.forms.iter().filter(|form| form.rust) {
@@ -695,10 +692,7 @@ mod tests {
             .unwrap(),
         ];
         let mut unclassified = BTreeSet::new();
-        let mut stack = vec![std::path::PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src"
-        ))];
+        let mut stack = vec![package_root().join("src")];
         while let Some(path) = stack.pop() {
             for entry in std::fs::read_dir(&path).unwrap() {
                 let path = entry.unwrap().path();

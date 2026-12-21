@@ -722,6 +722,12 @@
       "tests/resources/graphs/uv_tests/rqft_a_3l_no_ghost.dot"
       "tests/resources/graphs/uv_tests/rqft_ghG_3l.dot"
     ];
+    # The display-form audit scans the sources; the asset tests read the
+    # shipped manifests and rule files from the relocated workspace root.
+    vakint = [
+      "crates/vakint/data/rustred/vacuum"
+      "crates/vakint/src"
+    ];
     "gammaloop-integration-tests" = [
       "assets/plot_approach_result.py"
       "benchmarks/performance/gg-hhh-gl15.dot"
