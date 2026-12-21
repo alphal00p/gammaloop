@@ -569,3 +569,20 @@ fn protected_masses_avoid_the_settings_symbols() {
     );
     assert!(value.contains_symbol(symbolica::symbol!(scale)), "{value}");
 }
+
+/// A mass that the existing path's final `simplify_real` rewrites
+/// (`log(x^2)` into `2*log(x)`) is declined by the fast route, directly and
+/// in the shadow run, and the existing path decides. A polynomial mass is
+/// still served.
+#[test]
+fn fast_path_declines_masses_that_simplification_rewrites() {
+    let engine = Vakint::new().unwrap();
+    let settings = settings(2);
+    let _ = assert_route(&engine, &settings, "topo(I1L(user_space::x^2,1))", true);
+    let _ = assert_route(
+        &engine,
+        &settings,
+        "topo(I1L(log(user_space::x^2),1))",
+        false,
+    );
+}
