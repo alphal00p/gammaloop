@@ -180,6 +180,27 @@ family = "tensor-reduction"
 process = "gamma_star_ddbar"
 graph_name = "top_bubble_vertex"
 
+# Operations of the `idenso` crate that no CLI card reaches. `idenso_sample.rs`
+# owns each case's workload; the runner compares its exact canonical results.
+# A case that times other operations declares its own `required_metrics`, named
+# `<operation>_seconds_per_sample`. Each operation runs one untimed warmup and then
+# exactly `iterations` timed reductions, which a case may also override.
+[idenso]
+fixture_timeout_seconds = 120
+iterations = 5
+required_metrics = ["simplify_seconds_per_sample", "projection_seconds_per_sample"]
+correctness_tolerance = { absolute = 0.0, relative = 0.0 }
+
+[idenso.corpus]
+inputs = [
+  "benchmarks/performance/idenso_sample.rs",
+  "benchmarks/performance/idenso_sample.nix",
+]
+
+[workloads.bmhv-settled-summands]
+family = "idenso"
+case = "bmhv-settled-summands"
+
 # The slow gate measures native Arb evaluator and complete physical-call times.
 # Generation runs once per revision, without a paired generation verdict.
 [precise]

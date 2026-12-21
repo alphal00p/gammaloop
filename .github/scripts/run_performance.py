@@ -37,6 +37,9 @@ THRESHOLDS = {
         for method in EVALUATOR_METHODS
     },
 }
+# Native `idenso` operations take tens of milliseconds; one millisecond is
+# below their relative limit and only guards much shorter future operations.
+IDENSO_THRESHOLD = (0.15, 1e-3)
 
 
 def positive_number(value, label):
@@ -188,6 +191,8 @@ class Fixture:
     def from_suite(cls, suite, name, input_root, representation=None):
         workload, route = cls.cases(suite)[name]
         family = suite[workload["family"]]
+        if workload["family"] == "idenso":
+            return IdensoFixture.from_workload(suite, workload, input_root)
         config = suite["settings"] | {
             key: value for key, value in family.items() if key not in ("card", "corpus")
         }
@@ -294,35 +299,20 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         self.corpus = corpus
         self.config = config
         self.precise = config.get("family") == "precise"
+        self.idenso = False
         self.representation = None
         self.certified_imaginary_zero = None
         self.shared_card = None
         self.combined_dot = None
-        fixture_hash = hashlib.sha256(card.encode())
         inputs = self.corpus["inputs"]
-        if not isinstance(inputs, list) or any(not isinstance(p, str) for p in inputs):
-            raise ValueError("Fixture inputs must be relative paths")
-        if len(set(inputs)) != len(inputs):
-            raise ValueError("Fixture inputs must be distinct")
-        for input_file in inputs:
-            source = self.source(self.input_root, input_file)
-            fixture_hash.update(b"\0" + input_file.encode() + b"\0")
-            fixture_hash.update(source.read_bytes())
-        self.hashes = {
-            "fixture_sha256": fixture_hash.hexdigest(),
-            "corpus_sha256": hashlib.sha256(
-                json.dumps(corpus, sort_keys=True, allow_nan=False).encode()
-            ).hexdigest(),
-            "config_sha256": hashlib.sha256(
-                json.dumps(config, sort_keys=True, allow_nan=False).encode()
-            ).hexdigest(),
-        }
+        self.hashes = self.fingerprints()
         card = tomllib.loads(card)
         if card["default_runtime_settings"]["general"]["enable_cache"] is not False:
             raise ValueError("The production benchmark must disable point caching")
         if self.config["schema_version"] != 2 or self.config["pairs"] != 5:
             raise ValueError("The performance gate requires schema 2 and five pairs")
         self.methods = self.config["evaluator_methods"]
+        self.reference = self.config["reference_method"]
         if (
             not isinstance(self.methods, list)
             or not self.methods
@@ -453,6 +443,27 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         if len({tuple(p) for p in points}) != len(points):
             raise ValueError("The fixed-point corpus must contain distinct points")
 
+    def fingerprints(self):
+        inputs = self.corpus["inputs"]
+        if not isinstance(inputs, list) or any(not isinstance(p, str) for p in inputs):
+            raise ValueError("Fixture inputs must be relative paths")
+        if len(set(inputs)) != len(inputs):
+            raise ValueError("Fixture inputs must be distinct")
+        fixture_hash = hashlib.sha256((self.card or "").encode())
+        for input_file in inputs:
+            source = self.source(self.input_root, input_file)
+            fixture_hash.update(b"\0" + input_file.encode() + b"\0")
+            fixture_hash.update(source.read_bytes())
+        return {
+            "fixture_sha256": fixture_hash.hexdigest(),
+            "corpus_sha256": hashlib.sha256(
+                json.dumps(self.corpus, sort_keys=True, allow_nan=False).encode()
+            ).hexdigest(),
+            "config_sha256": hashlib.sha256(
+                json.dumps(self.config, sort_keys=True, allow_nan=False).encode()
+            ).hexdigest(),
+        }
+
     def expected_graph_names(self):
         if "graph_name" in self.corpus:
             return [self.corpus["graph_name"]]
@@ -571,6 +582,181 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
                 "construction_orientation_counts": orientation_counts,
             },
         )
+
+
+class IdensoFixture(Fixture):
+    """One case of `idenso_sample.rs`, for operations without a CLI card.
+
+    The producer owns the workload and the exact canonical witness. This adapter
+    checks its report and hands the gate one numeric vector: for every operation
+    the eight words of SHA-256(canonical string), the term and the slot count, and
+    the eight words of the ordered slots' SHA-256.
+    """
+
+    GROUP = "canonical"
+    METRIC_SUFFIX = "_seconds_per_sample"
+
+    @classmethod
+    def from_workload(cls, suite, workload, input_root):
+        family = suite["idenso"]
+        config = (
+            {key: suite["settings"][key] for key in ("schema_version", "pairs")}
+            | {key: value for key, value in family.items() if key != "corpus"}
+            # Cases can time different operations of the shared producer.
+            | {
+                key: value
+                for key, value in workload.items()
+                if key in ("required_metrics", "iterations")
+            }
+            | {"family": "idenso"}
+        )
+        corpus = family["corpus"] | {"case": workload["case"]}
+        return cls(corpus, config, input_root)
+
+    def __init__(self, corpus, config, input_root):
+        self.card = self.shared_card = None
+        self.input_root = input_root.resolve()
+        self.corpus = corpus
+        self.config = config
+        self.precise = False
+        self.idenso = True
+        self.representation = None
+        self.certified_imaginary_zero = None
+        self.hashes = self.fingerprints()
+        if config["schema_version"] != 2 or config["pairs"] != 5:
+            raise ValueError("The performance gate requires schema 2 and five pairs")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", corpus["case"]):
+            raise ValueError("Invalid idenso case")
+        self.metrics = config["required_metrics"]
+        if (
+            not isinstance(self.metrics, list)
+            or not self.metrics
+            or any(
+                not isinstance(metric, str)
+                or not re.fullmatch(r"[a-z0-9_]+" + self.METRIC_SUFFIX, metric)
+                for metric in self.metrics
+            )
+            or len(set(self.metrics)) != len(self.metrics)
+        ):
+            raise ValueError("Unexpected required idenso metrics")
+        self.operations = [
+            metric.removesuffix(self.METRIC_SUFFIX) for metric in self.metrics
+        ]
+        # A canonical form is either identical or wrong.
+        if config["correctness_tolerance"] != {"absolute": 0, "relative": 0}:
+            raise ValueError("Canonical idenso results require exact agreement")
+        self.timeout = positive_number(
+            config["fixture_timeout_seconds"], "Fixture timeout"
+        )
+        if self.timeout > 240:
+            raise ValueError("The fixture timeout exceeds its family's budget")
+        self.iterations = config["iterations"]
+        if type(self.iterations) is not int or self.iterations < 1:
+            raise ValueError("An idenso case requires a positive iteration count")
+        self.methods = [self.GROUP]
+        self.reference = self.GROUP
+
+    @staticmethod
+    def digest_words(message):
+        digest = hashlib.sha256(message).digest()
+        return [int.from_bytes(digest[i : i + 4], "big") for i in range(0, 32, 4)]
+
+    @classmethod
+    def slots_words(cls, slots):
+        """The digest of the ordered slots, as `Digest::ordered` computes it."""
+        if not isinstance(slots, list) or any(
+            not isinstance(slot, str) for slot in slots
+        ):
+            raise ValueError("Idenso producer reported malformed canonical slots")
+        encoded = [slot.encode() for slot in slots]
+        return cls.digest_words(
+            b"".join(len(slot).to_bytes(8, "big") + slot for slot in encoded)
+        )
+
+    def result(self, path, commit):
+        """Validate one private report and split off its numeric evidence."""
+        value = json.loads(path.read_text())
+        warmup, iterations = value["warmup_iterations"], value["timed_iterations"]
+        if (
+            value["commit"] != commit
+            or value["case"] != self.corpus["case"]
+            # JSON `true` equals one in Python, so check the types as well.
+            or type(warmup) is not int
+            or warmup != 1
+            or type(iterations) is not int
+            or iterations != self.iterations
+        ):
+            raise ValueError("Idenso producer changed revision, case or iterations")
+        if [operation["name"] for operation in value["operations"]] != self.operations:
+            raise ValueError("Idenso producer changed the measured operations")
+        metrics, output, metadata = {}, [], {"timed_iterations": iterations}
+        for metric, operation in zip(self.metrics, value["operations"]):
+            name = operation["name"]
+            samples = [
+                positive_number(sample, f"{name} sample")
+                for sample in operation["sample_seconds"]
+            ]
+            mean = positive_number(operation["seconds_per_sample"], f"{name} time")
+            if len(samples) != iterations or not math.isclose(
+                statistics.mean(samples), mean, rel_tol=1e-6
+            ):
+                raise ValueError("Idenso producer reported inconsistent timings")
+            words = operation["canonical_sha256_words"]
+            if (
+                len(words) != 8
+                or any(type(word) is not int or not 0 <= word < 2**32 for word in words)
+                or "".join(f"{word:08x}" for word in words)
+                != operation["canonical_sha256"]
+            ):
+                raise ValueError("Idenso producer reported a malformed SHA-256")
+            slots = operation["canonical_slots"]
+            slots_words = self.slots_words(slots)
+            reported_words = operation["canonical_slots_sha256_words"]
+            if (
+                not isinstance(reported_words, list)
+                or any(type(word) is not int for word in reported_words)
+                or reported_words != slots_words
+            ):
+                raise ValueError(
+                    "Idenso producer reported a wrong ordered-slot SHA-256"
+                )
+            terms, slot_count = operation["canonical_terms"], operation["slot_count"]
+            if (
+                type(terms) is not int
+                or terms < 1
+                or type(slot_count) is not int
+                or slot_count != len(slots)
+            ):
+                raise ValueError("Idenso producer reported an invalid canonical shape")
+            if operation["warmup_agrees"] is not True:
+                raise ValueError("Timed idenso results disagree with their warmup")
+            metrics[metric] = mean
+            output += [*words, terms, slot_count, *slots_words]
+            # The hex digest and slot strings stay in the private report.
+            metadata[name] = {
+                "admit_seconds_per_sample": positive_number(
+                    operation["admit_seconds_per_sample"], f"{name} admission"
+                ),
+                "canonical_terms": terms,
+                "slot_count": slot_count,
+            }
+        return metrics, {self.GROUP: output}, metadata
+
+    def measure(self, producer, directory, commit, deadline):
+        directory.mkdir(parents=True, exist_ok=False)
+        report = directory / "sample.json"
+        run_cli(
+            [
+                str(producer),
+                self.corpus["case"],
+                str(self.iterations),
+                str(report),
+            ],
+            self.input_root,
+            directory / "sample.log",
+            deadline,
+        )
+        return self.result(report, commit)
 
 
 def run_cli(command, repository, log_path, deadline, *, logfile_filter="off"):
@@ -1238,6 +1424,23 @@ def run_case(args, suite, name):
     from gammabench.snapshot import sha256
 
     fixture = Fixture.from_suite(suite, name, args.input_root)
+    if fixture.idenso:
+        # The producers replace the CLI as the measured executables. The CLI's
+        # package identity does not describe them, but its build context does.
+        producers = {
+            side + "_binary": getattr(args, side + "_idenso_producer", None)
+            for side in ("baseline", "candidate")
+        }
+        if any(
+            producer is None or not producer.is_file()
+            for producer in producers.values()
+        ):
+            raise ValueError("An idenso case requires both source-bound producers")
+        build = {
+            side: {"context": value.get("context", {})}
+            for side, value in getattr(args, "build", {}).items()
+        }
+        args = argparse.Namespace(**(vars(args) | producers | {"build": build}))
     if fixture.representation:
         # The historical executable has no LTD. Both roles deliberately use the
         # same candidate binary; only their explicit representation differs.
@@ -1264,7 +1467,9 @@ def run_case(args, suite, name):
         shutil.copyfile(fixture.source(args.input_root, relative), target)
         inputs[f"input-{index}"] = str(target.relative_to(prepared))
     card = fixture.shared_card or fixture.card
-    (prepared / "card.toml").write_text(card)
+    if card is not None:
+        (prepared / "card.toml").write_text(card)
+        inputs["card"] = "card.toml"
     representation_hashes = (
         {
             representation: Fixture.from_suite(
@@ -1286,7 +1491,7 @@ def run_case(args, suite, name):
         },
     )
     shutil.copyfile(__file__, prepared / "adapter.py")
-    inputs.update(card="card.toml", fixture="fixture.json")
+    inputs["fixture"] = "fixture.json"
     tools = {
         side: {
             "kind": "executable",
@@ -1296,13 +1501,14 @@ def run_case(args, suite, name):
         }
         for side in ("baseline", "candidate")
     }
-    binding = hyperfine.resolve()
-    tools["hyperfine"] = {
-        "kind": "executable",
-        "path": binding["path"],
-        "sha256": binding["sha256"],
-        "version": binding["version"],
-    }
+    if not fixture.idenso:
+        binding = hyperfine.resolve()
+        tools["hyperfine"] = {
+            "kind": "executable",
+            "path": binding["path"],
+            "sha256": binding["sha256"],
+            "version": binding["version"],
+        }
     tools["python"] = {
         "kind": "executable",
         "path": sys.executable,
@@ -1323,17 +1529,39 @@ def run_case(args, suite, name):
                 "version": getattr(args, side + "_commit"),
             }
     ci = getattr(args, "ci", {})
-    contract = "fixed-point-integrand-v1"
+    if fixture.idenso:
+        contract = "exact-canonical-form-v1"
+        contract_definition = {
+            "description": "Canonical results have the same SHA-256, term count and ordered slots across revisions and iterations",
+            "included": [
+                "Public idenso reductions of freshly admitted tensors",
+                "Exact canonical-form validation",
+            ],
+            "excluded": ["Compilation", "Admission", "Canonicalization", "Warmup"],
+        }
+    else:
+        contract = "fixed-point-integrand-v1"
+        contract_definition = {
+            "description": "Finite nonzero integrands agree within the declared tolerance across revisions and requested evaluators",
+            "included": [
+                "Fresh generated state",
+                "Declared evaluator implementations",
+                "Fixed-point numerical validation",
+            ],
+            "excluded": ["CLI compilation", "Point caching", "Event processing"],
+        }
     metrics = {
         metric: {
             "unit": "bytes"
             if metric.endswith("bytes")
             else "s/sample"
-            if metric.startswith("warm_runtime")
+            if metric.startswith("warm_runtime") or fixture.idenso
             else "s",
             "direction": "lower",
             "result_field": "metrics." + metric,
-            "scope": "Hyperfine 2.0.0 complete generation CLI process including import and state save"
+            "scope": "Mean native reduction seconds in one fresh process; admission, warmup and canonicalization excluded"
+            if fixture.idenso
+            else "Hyperfine 2.0.0 complete generation CLI process including import and state save"
             if metric == "generation_seconds"
             else "Native whole-generation peak RAM"
             if metric.endswith("bytes")
@@ -1352,17 +1580,7 @@ def run_case(args, suite, name):
         "runner": "paired-gate-v1",
         "id": "gammaloop-ci-" + name,
         "description": "GammaLoop CI " + name,
-        "contracts": {
-            contract: {
-                "description": "Finite nonzero integrands agree within the declared tolerance across revisions and requested evaluators",
-                "included": [
-                    "Fresh generated state",
-                    "Declared evaluator implementations",
-                    "Fixed-point numerical validation",
-                ],
-                "excluded": ["CLI compilation", "Point caching", "Event processing"],
-            }
-        },
+        "contracts": {contract: contract_definition},
         "metadata": {
             "schema_version": 1,
             "values": {
@@ -1444,6 +1662,15 @@ def run_case(args, suite, name):
             task.pop("process_measurements")
             task["tool_ids"].append(side + "-producer")
             task["argv"].extend(["--producer", "{tool:" + side + "-producer}"])
+    if fixture.idenso:
+        for task in definition["tasks"]:
+            task.pop("process_measurements")
+            task["tool_ids"].remove("hyperfine")
+    thresholds = (
+        dict.fromkeys(fixture.metrics, IDENSO_THRESHOLD)
+        if fixture.idenso
+        else THRESHOLDS
+    )
     policy = {
         "schema_version": 1,
         "pairs": 5,
@@ -1451,13 +1678,13 @@ def run_case(args, suite, name):
         "budget_seconds": fixture.timeout,
         "thresholds": {
             metric: [
-                0.5 if fixture.representation else THRESHOLDS[metric][0],
-                THRESHOLDS[metric][1],
+                0.5 if fixture.representation else thresholds[metric][0],
+                thresholds[metric][1],
             ]
             for metric in fixture.metrics
         },
         "output_groups": fixture.methods,
-        "reference_group": fixture.config["reference_method"],
+        "reference_group": fixture.reference,
         "metric_families": list(MODE_METRICS),
         "correctness_tolerance": fixture.config["correctness_tolerance"],
         **(
@@ -1500,6 +1727,18 @@ def sample_main():
     parser.add_argument("--producer", type=Path)
     args = parser.parse_args(sys.argv[2:])
     value = json.loads(args.fixture.read_text())
+    if value["config"].get("family") == "idenso":
+        fixture = IdensoFixture(
+            value["corpus"], value["config"], args.fixture.parent / "inputs"
+        )
+        metrics, outputs, metadata = fixture.measure(
+            args.binary, args.work_dir / "trial", args.commit, args.deadline
+        )
+        write_json(
+            args.result,
+            {"metrics": metrics, "outputs": outputs, "metadata": metadata},
+        )
+        return 0
     card = value["card"]
     representation = None
     if value["config"].get("comparison") == "ltd_vs_cff":
@@ -1623,9 +1862,12 @@ def sample_main():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for side in ("baseline", "candidate"):
-        parser.add_argument(f"--{side}-binary", type=Path, required=True)
+        parser.add_argument(
+            f"--{side}-binary", type=Path, help="CLI, unused by idenso cases"
+        )
         parser.add_argument(f"--{side}-commit", required=True)
         parser.add_argument(f"--{side}-precise-producer", type=Path)
+        parser.add_argument(f"--{side}-idenso-producer", type=Path)
     parser.add_argument(
         "--input-root",
         type=Path,
@@ -1639,7 +1881,7 @@ def main():
         "--lane",
         choices=("fast", "slow", "all"),
         default="fast",
-        help="Default: seventeen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
+        help="Default: eighteen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
     )
     parser.add_argument(
         "--work-dir",
@@ -1664,16 +1906,14 @@ def main():
         for side in ("baseline", "candidate"):
             if not re.fullmatch(r"[0-9a-f]{40}", getattr(args, side + "_commit")):
                 raise ValueError("Commit identities must be complete hexadecimal SHA1s")
-            binary = getattr(args, side + "_binary").resolve()
-            if not binary.is_file() or not os.access(binary, os.X_OK):
-                raise ValueError("Missing executable")
-            setattr(args, side + "_binary", binary)
-            producer = getattr(args, side + "_precise_producer")
-            if producer is not None:
-                producer = producer.resolve()
-                if not producer.is_file() or not os.access(producer, os.X_OK):
-                    raise ValueError("Missing precise performance producer")
-                setattr(args, side + "_precise_producer", producer)
+            for kind in ("binary", "precise_producer", "idenso_producer"):
+                executable = getattr(args, f"{side}_{kind}")
+                if executable is None:
+                    continue
+                executable = executable.resolve()
+                if not executable.is_file() or not os.access(executable, os.X_OK):
+                    raise ValueError(f"Missing {side} {kind.replace('_', ' ')}")
+                setattr(args, f"{side}_{kind}", executable)
         args.input_root = args.input_root.resolve()
         if not args.input_root.is_dir():
             raise ValueError("Missing shared input repository")
@@ -1709,6 +1949,10 @@ def main():
         )
         if any(name not in cases for name in names):
             raise ValueError("Unknown performance case")
+        if None in (args.baseline_binary, args.candidate_binary) and any(
+            cases[name][0]["family"] != "idenso" for name in names
+        ):
+            raise ValueError("CLI cases require both CLI binaries")
         args.work_dir.mkdir(parents=True, exist_ok=False)
         args.output_dir.mkdir(parents=True, exist_ok=False)
         status = 0
