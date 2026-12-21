@@ -39,7 +39,9 @@
 //!   finite `Z_5^s` restoration of a closed loop are independent of its mass
 //!   and cancel in every anomaly-free doublet sum, the qualified use.
 
+mod bmhv;
 mod fermion_lines;
+mod larin;
 mod levi_civita;
 #[cfg(test)]
 pub(in crate::uv) mod tests;
@@ -48,20 +50,16 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use bincode_trait_derive::{Decode, Encode};
-use eyre::{Result, eyre};
-use idenso::dirac::{AGS, BMHV, BmhvSpaces, GammaScheme, GammaSimplifySettings, Larin};
+use eyre::Result;
+use idenso::dirac::{AGS, BmhvSpaces, GammaScheme, GammaSimplifySettings};
 use idenso::tensor::SymbolicTensor;
 use linnet::half_edge::NodeIndex;
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use spenso::network::library::symbolic::ETS;
 use spenso::structure::IndexedStructure;
-use spenso::structure::partial::PartialStructure;
-use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
-use spenso::structure::slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher};
-use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
-use symbolica::function;
+use spenso::structure::representation::{LibraryRep, Minkowski};
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use thiserror::Error;
 
 use self::fermion_lines::ChiralLines;
@@ -70,13 +68,12 @@ use crate::graph::{Edge, Graph};
 use crate::model::Model;
 use crate::numerator::aind::Aind;
 use crate::numerator::ufo::UFO;
-use crate::utils::{GS, W_};
-use crate::uv::UltravioletGraph;
 
 /// Lorentz and Dirac scheme of analytically integrated UV subgraphs.
 ///
 /// ```
-/// use gammalooprs::uv::{UVgenerationSettings, lorentz::UvLorentzScheme};
+/// use gammalooprs::uv::UVgenerationSettings;
+/// use gammalooprs::uv::lorentz::UvLorentzScheme;
 ///
 /// assert_eq!(UVgenerationSettings::default().lorentz_scheme, UvLorentzScheme::Conventional);
 /// let bmhv: UvLorentzScheme = serde_json::from_str(r#""bmhv""#)?;
@@ -135,7 +132,14 @@ impl fmt::Display for UvLorentzScheme {
 }
 
 /// Where a chiral factor of an integrated UV subgraph was found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// ```
+/// use gammalooprs::uv::lorentz::ChiralSource;
+///
+/// assert_eq!(ChiralSource::Edge(2).to_string(), "edge 2");
+/// assert_eq!(ChiralSource::Vertex(5).to_string(), "vertex 5");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChiralSource {
     /// A propagator numerator.
     Edge(usize),
@@ -153,7 +157,14 @@ impl fmt::Display for ChiralSource {
 }
 
 /// Why the BMHV scheme refuses a chiral UV subgraph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// ```
+/// use gammalooprs::uv::lorentz::BmhvRefusal;
+///
+/// assert!(BmhvRefusal::SingletLoop.to_string().contains("singlet"));
+/// assert!(BmhvRefusal::Multiloop(2).to_string().contains("2 loops"));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BmhvRefusal {
     /// Only one-loop subgraphs are qualified.
     Multiloop(usize),
@@ -323,7 +334,7 @@ impl fmt::Display for LarinRefusal {
 /// };
 /// assert!(error.to_string().contains("singlet"));
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
 pub enum LorentzError {
     /// The conventional scheme has no `gamma5` prescription.
     #[error(
@@ -388,8 +399,9 @@ impl LorentzCtx {
     }
 
     /// The BMHV spaces of GammaLoop: full dimension `d` and hatted dimension `dh`.
+    #[cfg(test)]
     pub(crate) fn bmhv_spaces() -> BmhvSpaces {
-        BmhvSpaces::new(GS.dim, GS.dim_hat).expect("d and dh are distinct symbols")
+        bmhv::spaces()
     }
 
     /// Resolve the algebra of `subgraph`, inspecting its original propagator
@@ -481,8 +493,8 @@ impl LorentzCtx {
                 reason,
             }),
             UvLorentzScheme::Bmhv => {
-                Self::admit_bmhv(graph, subgraph, first, sources.len(), chiral_propagator)
-                    .map(|()| Self::BmhvAxial(Self::bmhv_spaces()))
+                bmhv::admit(graph, subgraph, first, sources.len(), chiral_propagator)
+                    .map(|()| Self::BmhvAxial(bmhv::spaces()))
                     .map_err(|reason| LorentzError::UnsupportedBmhvInsertion {
                         subgraph: subgraph.string_label(),
                         graph: graph.name.clone(),
@@ -490,57 +502,6 @@ impl LorentzCtx {
                     })
             }
         }
-    }
-
-    /// Qualify a BMHV subgraph with chiral factors at `first` and `count - 1`
-    /// further sources: one loop, one chiral vertex that is an axial-vector
-    /// current leaving the subgraph, on a fermion line with a vector exchange.
-    fn admit_bmhv(
-        graph: &Graph,
-        subgraph: &SuBitGraph,
-        first: ChiralSource,
-        count: usize,
-        chiral_propagator: bool,
-    ) -> Result<(), BmhvRefusal> {
-        let loops = graph.n_loops(subgraph);
-        if loops != 1 {
-            return Err(BmhvRefusal::Multiloop(loops));
-        }
-        if chiral_propagator {
-            return Err(BmhvRefusal::ChiralPropagator);
-        }
-        if count != 1 {
-            return Err(BmhvRefusal::SeveralInsertions(count));
-        }
-        let (vertex, mut hedges, _) = graph
-            .underlying
-            .iter_nodes_of(subgraph)
-            .find(|(vertex, _, _)| ChiralSource::Vertex(vertex.0) == first)
-            .expect("the chiral vertex belongs to the subgraph");
-        if hedges.all(|hedge| subgraph.includes(&hedge)) {
-            return Err(BmhvRefusal::InternalCurrent);
-        }
-        let model = &graph.model;
-        let (fermions, bosons): (Vec<_>, Vec<_>) = graph
-            .underlying
-            .iter_edges_of(subgraph)
-            .filter(|(pair, _, _)| pair.is_paired())
-            .map(|(_, _, data)| data.data)
-            .partition(|edge| edge.particle.is_fermion(model));
-        if bosons.is_empty() {
-            return Err(BmhvRefusal::SingletLoop);
-        }
-        // The finite restoration assumes a vectorially coupled vector-boson
-        // exchange in Feynman gauge.
-        if fermions.is_empty() || !bosons.iter().all(|edge| Self::is_vector(edge, model)) {
-            return Err(BmhvRefusal::NonVectorExchange);
-        }
-        // The restoration -4 R_A is the Ward identity of an axial-vector
-        // current.
-        if !Self::is_axial_current(graph, subgraph, vertex) {
-            return Err(BmhvRefusal::NonAxialCurrent);
-        }
-        Ok(())
     }
 
     /// Whether every chiral monomial of the numerator of `vertex` is an
@@ -597,6 +558,12 @@ impl LorentzCtx {
             .is_ok_and(|particle| particle.is_vector())
     }
 
+    /// Whether this context requires extracting the `1/epsilon` residue for
+    /// [`Self::restore_axial_ward_identity`].
+    pub(crate) fn needs_axial_ward_restoration(&self) -> bool {
+        matches!(self, Self::BmhvAxial(_))
+    }
+
     /// The finite non-singlet axial renormalization of a BMHV subgraph, as an
     /// addend to its integrated counterterm, given the `1/epsilon` residue of
     /// that counterterm.
@@ -604,44 +571,21 @@ impl LorentzCtx {
     /// The renormalized current is `Z_5^{ns} Z_5^{MS} J_5` with
     /// `Z_5^{ns} = 1 - 4 C_F alpha_s/(4 pi)`, which restores the anticommuting
     /// Ward identity `d_mu J^mu_5 = 2 m P`. For the qualified one-loop vertex
-    /// with a vector exchange (QCD: the Feynman-gauge MS-bar residue of the axial part is
-    /// `R_A = C_F alpha_s/(4 pi)` times the tree insertion), the restoration is
-    /// `-4 R_A`. Equivalently, the BMHV Dirac factor `(2 - dh)^2` of the axial
-    /// vertex differs from the anticommuting `(2 + dh)^2` by `-8 dh`, which turns
-    /// the pole into exactly `+4 R_A` at order `epsilon^0`.
+    /// with a vector exchange (QCD: the Feynman-gauge MS-bar residue of the
+    /// axial part is `R_A = C_F alpha_s/(4 pi)` times the tree insertion), the
+    /// restoration is `-4 R_A`. Equivalently, the BMHV Dirac factor `(2 - dh)^2`
+    /// of the axial vertex differs from the anticommuting `(2 + dh)^2` by
+    /// `-8 dh`, which turns the pole into exactly `+4 R_A` at order `epsilon^0`.
     ///
-    /// The axial part keeps the `gamma5` of each term and the `+-gamma5/2` of a
-    /// chiral projector `P+-` (the BMHV canonical form has at most one per
-    /// term). The conventional scheme returns zero, and so does NDR: its
-    /// anticommuting `gamma5` already satisfies the Ward identity, so
-    /// `Z_5^{ns} = 1` at every admitted loop order. A closed Larin loop also
-    /// returns zero: its MS-bar pole and the finite singlet renormalization
-    /// `Z_5^s` (at two loops `3 C_F T_R / 4 (alpha_s / (2 pi))^2` per flavour,
-    /// hep-ph/0504190) do not depend on the loop mass, so they cancel in the
-    /// anomaly-free doublet sums for which the scheme is qualified.
+    /// Other contexts return zero: NDR already satisfies the anticommuting Ward
+    /// identity (`Z_5^{ns} = 1`), and for a closed Larin loop the MS-bar pole
+    /// and finite `Z_5^s` are mass-independent and cancel in anomaly-free
+    /// doublet sums.
     pub(crate) fn restore_axial_ward_identity(&self, residue: &Atom) -> Atom {
-        let Self::BmhvAxial(_) = self else {
-            return Atom::Zero;
-        };
-        let gamma5 = function!(AGS.gamma5, W_.x_, W_.y_);
-        let axial = residue
-            .replace(function!(AGS.projp, W_.x_, W_.y_))
-            .with(&gamma5 / Atom::num(2))
-            .replace(function!(AGS.projm, W_.x_, W_.y_))
-            .with(-&gamma5 / Atom::num(2))
-            .expand();
-        let axial_terms = match axial.as_view() {
-            AtomView::Add(sum) => sum
-                .iter()
-                .filter(|term| term.contains_symbol(AGS.gamma5))
-                .map(|term| term.to_owned())
-                .collect::<Vec<_>>(),
-            view => [view.to_owned()]
-                .into_iter()
-                .filter(|term| term.contains_symbol(AGS.gamma5))
-                .collect(),
-        };
-        Atom::num(-4) * Atom::add_many(&axial_terms)
+        match self {
+            Self::BmhvAxial(_) => bmhv::restore_axial_ward_identity(residue),
+            Self::Conventional | Self::Ndr | Self::ClosedLarin => Atom::Zero,
+        }
     }
 
     /// The Dirac algebra of the analytic UV numerator.
@@ -658,125 +602,43 @@ impl LorentzCtx {
 
     /// Lower the closed-loop axial currents of a [`Self::ClosedLarin`]
     /// integrand to Idenso's typed Larin current `J^mu = epsilon(mu, a, b, c)
-    /// gamma^a gamma^b gamma^c / 6`, before the Dirac algebra closes the loop
-    /// into a cyclic trace and can no longer tell which gamma matrix belongs to
-    /// the vertex.
-    ///
-    /// Chiral projectors become `(1 +- gamma5) / 2`, so the vector part of the
-    /// vertex is kept unchanged. A `gamma^mu gamma5` pair whose `mu` is an
-    /// open Lorentz port of the integrand, as admitted from the vertex's Dirac
-    /// structure, becomes `J^mu` with the same spinor row and column, and
-    /// `gamma5 gamma^mu` becomes `-J^mu`. Both agree with the original product
-    /// in four dimensions, so the coupling, its normalization, the fermion
-    /// orientation and the model's Levi-Civita phase are preserved; only the
-    /// `d`-dimensional continuation is Larin's. The four-dimensional local
-    /// counterterms keep the original vertex. Any other `gamma5` is reduced as
-    /// Larin's pseudoscalar four-form by the subgraph algebra. Other contexts
-    /// return the integrand unchanged.
+    /// gamma^a gamma^b gamma^c / 6` before the Dirac algebra closes the loop
+    /// into a cyclic trace. Other contexts return `integrand` unchanged.
     ///
     /// # Errors
     ///
     /// Propagates tensor-interface failures.
     pub(crate) fn lower_closed_axial_currents(
         &self,
-        integrand: &SymbolicTensor<IndexedStructure>,
+        integrand: SymbolicTensor<IndexedStructure>,
     ) -> Result<SymbolicTensor<IndexedStructure>> {
-        let Self::ClosedLarin = self else {
-            return Ok(integrand.clone());
-        };
-        let current = Self::larin_current_head()?;
-        let minkowski = LibraryRep::from(Minkowski {}).symbol();
-        let ports = integrand
-            .structure()
-            .logical_slots()
-            .iter()
-            .map(|slot| slot.to_atom())
-            .filter(|port| matches!(port.as_view(), AtomView::Fun(rep) if rep.get_symbol() == minkowski))
-            .collect::<Vec<_>>();
-        let port = W_
-            .c_
-            .filter(move |index| ports.iter().any(|port| port.as_view() == index));
-        let identity = function!(ETS.metric, W_.x_, W_.y_);
-        let gamma5 = function!(AGS.gamma5, W_.x_, W_.y_);
-        let lowered = integrand
-            .expression()
-            .replace(function!(AGS.projp, W_.x_, W_.y_))
-            .with((&identity + &gamma5) / Atom::num(2))
-            .replace(function!(AGS.projm, W_.x_, W_.y_))
-            .with((&identity - &gamma5) / Atom::num(2))
-            .expand_in(Atom::var(AGS.gamma5))
-            .replace(
-                function!(AGS.gamma, W_.a_, W_.x_, W_.c_) * function!(AGS.gamma5, W_.x_, W_.b_),
-            )
-            .when(port.clone())
-            .with(function!(current, W_.a_, W_.b_, W_.c_))
-            .replace(
-                function!(AGS.gamma5, W_.a_, W_.x_) * function!(AGS.gamma, W_.x_, W_.b_, W_.c_),
-            )
-            .when(port)
-            .with(-function!(current, W_.a_, W_.b_, W_.c_));
-        Ok(integrand.with_checked_expression(lowered)?)
-    }
-
-    /// The head of Idenso's typed Larin axial current, whose leaf carries the
-    /// spinor row, the spinor column and the Lorentz slot of the current.
-    fn larin_current_head() -> Result<Symbol> {
-        let current = Larin::axial_current(GS.dim.into())?;
-        match current.expression().as_view() {
-            AtomView::Fun(leaf) if leaf.get_nargs() == 3 => Ok(leaf.get_symbol()),
-            leaf => Err(eyre!(
-                "Idenso's Larin axial current is not a rank-three leaf: {leaf}"
-            )),
+        match self {
+            Self::ClosedLarin => larin::lower_closed_axial_currents(integrand),
+            Self::Conventional | Self::Ndr | Self::BmhvAxial(_) => Ok(integrand),
         }
     }
 
     /// Bar the open Lorentz ports of a BMHV numerator: every free
-    /// `mink(d, mu)` becomes `PiBar(mink(d, mu), mink(4, x)) [...]_x`, so the
-    /// physical current is four-dimensional while its port is unchanged. The
-    /// identity under [`Self::project_physical_ports`] restores `mu`.
+    /// `mink(d, mu)` becomes `proj(mink(d, mu), mink(slice(d, 0, 4), x)) [...]_x`,
+    /// so the physical current is four-dimensional while its port is unchanged.
+    /// Other contexts return `integrand` unchanged.
     ///
     /// # Errors
     ///
     /// Propagates tensor-interface failures.
     pub(crate) fn bar_open_ports(
         &self,
-        integrand: &SymbolicTensor<IndexedStructure>,
+        integrand: SymbolicTensor<IndexedStructure>,
     ) -> Result<SymbolicTensor<IndexedStructure>> {
-        let Self::BmhvAxial(_) = self else {
-            return Ok(integrand.clone());
-        };
-        let full = LibraryRep::from(Minkowski {});
-        let dummies = SymbolicTensor::<IndexedStructure>::reserved_dummies([integrand]);
-        let mut expression = integrand.expression().clone();
-        for slot in integrand.structure().logical_slots() {
-            let port = slot.to_atom();
-            let mut slots = SlotMatcher::default();
-            let SlotMatch::Explicit(explicit) = slots.classify(port.as_view()) else {
-                continue;
-            };
-            let representation = explicit.representation();
-            if representation.head() != full.symbol()
-                || explicit.dimension() != Atom::var(GS.dim).as_view()
-            {
-                continue;
-            }
-            let barred = full.to_symbolic([Atom::num(4), dummies.fresh_index().to_atom()]);
-            expression = expression
-                .replace(port.to_pattern())
-                .with(barred.to_pattern())
-                * FunctionBuilder::new(BMHV.bar)
-                    .add_arg(&port)
-                    .add_arg(&barred)
-                    .finish();
+        match self {
+            Self::BmhvAxial(spaces) => bmhv::bar_open_ports(*spaces, integrand),
+            Self::Conventional | Self::Ndr | Self::ClosedLarin => Ok(integrand),
         }
-        Ok(integrand.with_checked_expression(expression)?)
     }
 
     /// Write the barred and hatted components of every loop momentum through
-    /// its full components and the embedding tensors,
-    /// [`BmhvSpaces::embed_in_full_space`], so that Vakint's `d`-dimensional
-    /// angular projection sees full vectors only. The BMHV algebra after the
-    /// projection closes the embeddings into `gbar`, `ghat` and the tag `dh`.
+    /// its full components and the embedding tensors so that Vakint's
+    /// `d`-dimensional angular projection sees full vectors only.
     ///
     /// # Errors
     ///
@@ -785,105 +647,26 @@ impl LorentzCtx {
         &self,
         integrand: &SymbolicTensor<IndexedStructure>,
     ) -> Result<SymbolicTensor<IndexedStructure>> {
-        let Self::BmhvAxial(spaces) = self else {
-            return Ok(integrand.clone());
-        };
-        let minkowski = LibraryRep::from(Minkowski {});
-        let full = minkowski.to_symbolic([Atom::var(GS.dim)]);
-        let hat_dimension = Atom::var(GS.dim_hat);
-        let mut vectors = Vec::new();
-        integrand.expression().visitor(&mut |node| {
-            if let AtomView::Fun(vector) = node
-                && [GS.emr_mom, GS.loop_mom].contains(&vector.get_symbol())
-                && let Some(AtomView::Fun(representation)) = vector.iter().last()
-                && representation.get_symbol() == minkowski.symbol()
-                && representation.get_nargs() > 0
-                && (representation.get(0) == Atom::num(4).as_view()
-                    || representation.get(0) == hat_dimension.as_view())
-            {
-                let compact_full = FunctionBuilder::new(vector.get_symbol())
-                    .add_args(vector.iter().take(vector.get_nargs() - 1))
-                    .add_arg(&full)
-                    .finish();
-                if !vectors.contains(&compact_full) {
-                    vectors.push(compact_full);
-                }
-            }
-            true
-        });
-        if vectors.is_empty() {
-            return Ok(integrand.clone());
+        match self {
+            Self::BmhvAxial(spaces) => bmhv::embed_loop_momenta(*spaces, integrand),
+            Self::Conventional | Self::Ndr | Self::ClosedLarin => Ok(integrand.clone()),
         }
-        let partial = SymbolicTensor::<PartialStructure>::from(integrand.clone());
-        Ok(spaces
-            .embed_in_full_space(&partial, vectors)?
-            .try_into_indexed()?)
     }
 
-    /// Undo [`Self::bar_open_ports`] after the BMHV algebra: in every term,
-    /// each `PiBar(mink(d, mu), mink(4, x))` identifies `x` with the port `mu`,
-    /// and each `PiBar(mink(d, mu), p(mink(4)))`, whose barred index Idenso
-    /// compacted into the vector it contracts, is the component `p(mink(d, mu))`.
-    /// Every contraction is closed by then, so this is the physical projection
-    /// of the open ports.
+    /// Undo [`Self::bar_open_ports`] after the BMHV algebra closes the
+    /// embeddings, restoring open ports in both indexed and compacted vector
+    /// spellings. Other contexts return `integrand` unchanged.
     ///
     /// # Errors
     ///
     /// Propagates tensor-interface failures.
     pub(crate) fn project_physical_ports(
         &self,
-        integrand: &SymbolicTensor<IndexedStructure>,
+        integrand: SymbolicTensor<IndexedStructure>,
     ) -> Result<SymbolicTensor<IndexedStructure>> {
-        let Self::BmhvAxial(spaces) = self else {
-            return Ok(integrand.clone());
-        };
-        let expanded = integrand.expression().expand();
-        let terms = match expanded.as_view() {
-            AtomView::Add(sum) => sum.iter().map(|term| term.to_owned()).collect::<Vec<_>>(),
-            view => vec![view.to_owned()],
-        };
-        let projected = terms.into_iter().map(|mut term| {
-            // Each port's dummy is local to its term after the algebra
-            // renamed dummies, so identify the ports term by term.
-            while let Some((embedding, port, barred)) = Self::first_bar_embedding(&term) {
-                term = if let AtomView::Fun(vector) = barred.as_view()
-                    && spaces.vector_space(barred.as_view()).is_some()
-                {
-                    let component = FunctionBuilder::new(vector.get_symbol())
-                        .add_args(vector.iter().take(vector.get_nargs() - 1))
-                        .add_arg(&port)
-                        .finish();
-                    term.replace(embedding.to_pattern())
-                        .with(component.to_pattern())
-                } else {
-                    term.replace(embedding.to_pattern())
-                        .with(Atom::one())
-                        .replace(barred.to_pattern())
-                        .with(port.to_pattern())
-                };
-            }
-            term
-        });
-        Ok(integrand.with_checked_expression(Atom::add_many(projected))?)
-    }
-
-    /// The first `PiBar(full, barred)` factor of `term` and its two ports.
-    fn first_bar_embedding(term: &Atom) -> Option<(Atom, Atom, Atom)> {
-        let mut found = None;
-        term.visitor(&mut |node| {
-            if found.is_none()
-                && let AtomView::Fun(function) = node
-                && function.get_symbol() == BMHV.bar
-                && function.get_nargs() == 2
-            {
-                found = Some((
-                    node.to_owned(),
-                    function.get(0).to_owned(),
-                    function.get(1).to_owned(),
-                ));
-            }
-            found.is_none()
-        });
-        found
+        match self {
+            Self::BmhvAxial(spaces) => bmhv::project_physical_ports(*spaces, integrand),
+            Self::Conventional | Self::Ndr | Self::ClosedLarin => Ok(integrand),
+        }
     }
 }

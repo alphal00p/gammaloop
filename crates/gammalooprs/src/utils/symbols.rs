@@ -261,6 +261,13 @@ pub struct GammaloopSymbols {
     /// The `(d - 4)`-dimensional evanescent subspace dimension `dh` of the
     /// BMHV scheme; see `uv::lorentz`.
     pub dim_hat: Symbol,
+    /// Opaque Vakint-boundary carrier for Spenso's `ETS.proj` slice embedding.
+    ///
+    /// Vakint's single-dimension tensor reducer retargets every `mink(...)`
+    /// slot to `4 - 2*eps`; `ETS.proj` would normalize equal-dimension slots
+    /// into `ETS.metric` and contract across BMHV subspaces. Carrying it under
+    /// an inert symmetric tensor head preserves its ports across Vakint.
+    pub vakint_proj: Symbol,
     pub coeff: Symbol,
 
     pub localizing_integrand: Symbol,
@@ -861,6 +868,7 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     dot: symbol!("dot"),
     dim: feynkit_graph::symbols::dimension(),
     dim_hat: symbol!("dim_hat"),
+    vakint_proj: spenso::tensor_symbol!("gammalooprs::uv::vakint_proj"; Symmetric, Real, Linear),
     v: feynkit_graph::symbols::v(),
     u: feynkit_graph::symbols::u(),
     emr_mom: kinematics_symbols::momentum(),

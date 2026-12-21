@@ -314,6 +314,16 @@ where
 
 /// The structure of the four-dimensional Levi-Civita tensor
 /// [`EPSILON_SYMBOL`] with four Minkowski ports.
+///
+/// ```
+/// use spenso::structure::TensorStructure;
+/// use spenso::structure::abstract_index::AbstractIndex;
+/// use spenso_hep_lib::levi_civita_strct;
+///
+/// let structure = levi_civita_strct::<AbstractIndex>();
+/// assert_eq!(structure.canonical().order(), 4);
+/// ```
+#[must_use]
 pub fn levi_civita_strct<Aind: AbsInd>() -> Canonicalized<ExplicitKey<Aind>> {
     ExplicitKey::from_iter([Minkowski {}.new_rep(4).to_lib(); 4], *EPSILON_SYMBOL, None)
 }
@@ -322,6 +332,20 @@ pub fn levi_civita_strct<Aind: AbsInd>() -> Canonicalized<ExplicitKey<Aind>> {
 /// normalization: `epsilon^{0123} = -i` times the sign of the permutation, so
 /// that `Tr[gamma5 gamma^a gamma^b gamma^c gamma^d] = 4 epsilon^{abcd}` with
 /// the Weyl-basis `gamma5 = i gamma^0 gamma^1 gamma^2 gamma^3` of this library.
+///
+/// ```
+/// use spenso::algebra::complex::Complex;
+/// use spenso::structure::abstract_index::AbstractIndex;
+/// use spenso::tensors::data::GetTensorData;
+/// use spenso_hep_lib::{levi_civita_data, levi_civita_strct};
+///
+/// let tensor = levi_civita_data(levi_civita_strct::<AbstractIndex>(), 1.0_f64, 0.0_f64);
+/// assert_eq!(
+///     tensor.canonical().get_ref(&[0, 1, 2, 3]).unwrap(),
+///     &Complex::new(0.0, -1.0),
+/// );
+/// ```
+#[must_use]
 pub fn levi_civita_data<T, N>(
     structure: Canonicalized<N>,
     one: T,
@@ -352,7 +376,9 @@ where
             };
             epsilon
                 .set(&indices, Complex::new(zero.clone(), value))
-                .unwrap();
+                .expect(
+                    "four distinct indices in 0..4 fit the four-dimensional Levi-Civita tensor",
+                );
         }
     })
 }

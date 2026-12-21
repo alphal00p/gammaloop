@@ -652,8 +652,8 @@ impl Integrated<'_> {
                         .map_produced_vector_components(GS.os_mom, |node| {
                             GS.resolve_os_momentum(node)
                         })?;
-                    let physical = lorentz.bar_open_ports(&physical)?;
-                    let physical = lorentz.lower_closed_axial_currents(&physical)?;
+                    let physical = lorentz.bar_open_ports(physical)?;
+                    let physical = lorentz.lower_closed_axial_currents(physical)?;
                     let simplified = simplify(&physical, &lorentz)?;
                     if !simplified.is_zero() {
                         let coefficient = integrator
@@ -683,7 +683,7 @@ impl Integrated<'_> {
                 // Only the BMHV restoration reads the residue; the other schemes
                 // need the single expansion below.
                 let integrated =
-                    if matches!(lorentz, LorentzCtx::BmhvAxial(_)) {
+                    if lorentz.needs_axial_ward_restoration() {
                         let residue = series(integrated.expression(), depth)?
                             .terms()
                             .filter(|(power, _)| *power == -1)
@@ -749,15 +749,17 @@ impl Integrated<'_> {
         // Vakint's configured per-loop normalization hook. Forest-subtraction
         // signs are folded into the expression at the integrated CT composition
         // sites.
-        let embedded = self.lorentz.embed_loop_momenta(integrand)?;
-        let integrand_vakint = to_vakint_integrand(
-            &embedded,
+        let integrand_vakint = to_vakint_integrand_in_scheme(
+            integrand,
             graph,
             current.subgraph(),
             given.subgraph(),
             &sector.active_components,
-            &settings.vakint,
-            false,
+            VakintConversion {
+                settings: &settings.vakint,
+                lorentz: &self.lorentz,
+                substitute_masses_to_m_uv: false,
+            },
         )?;
 
         let propagator = function!(
@@ -1322,7 +1324,7 @@ impl Integrated<'_> {
         let numerator = simplify(&numerator, &self.lorentz)?;
         // The BMHV algebra has closed every embedding of the loop momenta;
         // the barred current ports are now identified with their full ports.
-        let numerator = self.lorentz.project_physical_ports(&numerator)?;
+        let numerator = self.lorentz.project_physical_ports(numerator)?;
         Self::ensure_resolved_lorentz_tensor_contractions(&numerator)?;
         let numerator = numerator
             .with_algebra_result(Self::dimensionally_regularized(numerator.expression()))?;
@@ -1639,6 +1641,13 @@ impl Integrated<'_> {
             });
             **out = function!(ETS.metric, &slots[0], &slots[1]);
         });
+        res = res.replace_map(|view, _, out| {
+            let AtomView::Fun(proj) = view else { return };
+            if proj.get_symbol() != GS.vakint_proj || proj.get_nargs() != 2 {
+                return;
+            }
+            **out = ETS.proj_literal(proj.get(0), proj.get(1));
+        });
         res = res.replace(VS.cmplx_i).with(Atom::i());
 
         Ok(res)
@@ -1734,7 +1743,9 @@ impl Integrated<'_> {
                 vakint::symbols::S.metric,
                 Minkowski {}.to_symbolic([W_.a__]),
                 Minkowski {}.to_symbolic([W_.b__])
-            )))
+            ))
+            .replace(function!(ETS.proj, W_.a_, W_.b_))
+            .with(function!(GS.vakint_proj, W_.a_, W_.b_)))
     }
 }
 
@@ -1853,6 +1864,45 @@ pub(crate) fn to_vakint_integrand<
     settings: &VakintSettings,
     substitute_masses_to_m_uv: bool,
 ) -> Result<VakintExpression> {
+    to_vakint_integrand_in_scheme(
+        integrand,
+        graph,
+        reduced,
+        dependent_subgraph,
+        active_components,
+        VakintConversion {
+            settings,
+            lorentz: &LorentzCtx::Conventional,
+            substitute_masses_to_m_uv,
+        },
+    )
+}
+
+struct VakintConversion<'a> {
+    settings: &'a VakintSettings,
+    lorentz: &'a LorentzCtx,
+    substitute_masses_to_m_uv: bool,
+}
+
+fn to_vakint_integrand_in_scheme<
+    E: UVE,
+    V,
+    H,
+    S: SubGraphLike + SubSetLike<Base = SuBitGraph>,
+    SS: SubGraphLike,
+>(
+    integrand: &SymbolicTensor<IndexedStructure>,
+    graph: &HedgeGraph<E, V, H>,
+    reduced: &S,
+    dependent_subgraph: &SS,
+    active_components: &[(SuBitGraph, SuBitGraph, LoopMomentumBasis)],
+    conversion: VakintConversion<'_>,
+) -> Result<VakintExpression> {
+    let VakintConversion {
+        settings,
+        lorentz,
+        substitute_masses_to_m_uv,
+    } = conversion;
     let additional_normalization =
         SymbolicTensor::infer_indexed(parse!(&settings.additional_normalization))?;
     if !additional_normalization.is_scalar() {
@@ -2449,6 +2499,10 @@ pub(crate) fn to_vakint_integrand<
             "Vakint trace after loop normalization"
         );
 
+        // Embed barred/hatted BMHV loop momenta into full d-dimensional
+        // vectors after metric contraction and momentum routing so projection
+        // contraction cannot restrict them back before Vakint sees them.
+        let numerator = lorentz.embed_loop_momenta(&numerator)?;
         // Vakint needs explicit tensor indices; only translate metric shorthands
         // to dot notation here, without reintroducing Schoonschip rank-1 factors.
         let numerator = numerator.to_dots()?;
@@ -2701,7 +2755,6 @@ mod tests {
     use crate::numerator::AppliedFeynmanRule;
     use crate::utils;
     use crate::utils::symbolica_ext::Q_I;
-    use idenso::dirac::BMHV;
     use vakint::VakintSettings as BackendSettings;
     use vakint::{VakintTerm, vakint_parse};
 
@@ -6994,8 +7047,7 @@ mod tests {
         tensor: &SymbolicTensor<IndexedStructure>,
     ) -> Result<SymbolicTensor<IndexedStructure>> {
         let opened = tensor
-            .expression()
-            .parse_to_symbolic_net::<Aind>(&ParseSettings {
+            .parse_to_symbolic_net::<AbstractIndex>(&ParseSettings {
                 shorthand_parsing: ShorthandParsing::Expand {
                     schoonschip: SchoonschipExpansionMode {
                         inner_products: false,
@@ -7008,13 +7060,13 @@ mod tests {
                 ..Default::default()
             })?
             .simple_execute::<()>()?;
-        Ok(AppliedFeynmanRule::new(opened)?.expr)
+        Ok(tensor.with_materialized_expression("tadpole bridge shorthands", opened)?)
     }
 
     /// Run a one-loop tadpole numerator through the analytic bridge exactly as
     /// `Integrated::integrate` does: bar the open Lorentz ports, reduce with
-    /// the subgraph algebra, embed the split loop momenta, open the remaining
-    /// shorthands, project in Vakint's full `d` dimensions with the tensor
+    /// the subgraph algebra, open the remaining shorthands, embed the split
+    /// loop momenta, project in Vakint's full `d` dimensions with the tensor
     /// reduction of `settings`, and close the algebra (and the BMHV
     /// embeddings). Returns the regularized Vakint numerator of
     /// `topo(I1L(mUVsq, power))`.
@@ -7026,10 +7078,11 @@ mod tests {
     ) -> Result<Atom> {
         let vakint = utils::vakint()?;
         let integrated = Integrated::new(vakint, settings).with_lorentz(lorentz);
-        let source = AppliedFeynmanRule::new(numerator.clone())?.expr;
-        let barred = lorentz.bar_open_ports(&source)?;
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let source = SymbolicTensor::infer_indexed(cooking.try_cook(numerator.as_view())?)?;
+        let barred = lorentz.bar_open_ports(source)?;
         let simplified = super::simplify(&barred, &lorentz)?;
-        let embedded = open_shorthands(&lorentz.embed_loop_momenta(&simplified)?)?;
+        let embedded = lorentz.embed_loop_momenta(&open_shorthands(&simplified)?)?;
         let mut term = VakintTerm {
             integral: vakint_parse!(format!("topo(I1L(mUVsq,{power}))")).unwrap(),
             numerator: Integrated::to_vakint_numerator(&embedded)?.expand(),
@@ -7038,7 +7091,7 @@ mod tests {
         term.tensor_reduce(vakint, settings)?;
         let resolved = integrated.simplify_projected_numerator(&term.numerator)?;
         assert!(
-            !resolved.contains_symbol(GS.dim_hat) && !resolved.contains_symbol(BMHV.bar),
+            !resolved.contains_symbol(GS.dim_hat) && !resolved.contains_symbol(ETS.proj),
             "the bridge must close every embedding and regularize dh: {resolved}"
         );
         Ok(resolved)
@@ -7074,9 +7127,10 @@ mod tests {
     #[test]
     fn bmhv_metric_traces_use_the_gammaloop_dimensions() -> Result<()> {
         test_initialise()?;
-        let lorentz = LorentzCtx::BmhvAxial(LorentzCtx::bmhv_spaces());
-        let bar = Minkowski {}.new_rep(4);
-        let hat = Minkowski {}.new_rep(GS.dim_hat);
+        let spaces = LorentzCtx::bmhv_spaces();
+        let lorentz = LorentzCtx::BmhvAxial(spaces);
+        let bar = spaces.bar_rep();
+        let hat = spaces.hat_rep();
         let index = |n: usize| Atom::var(symbol!(&format!("bmhv_trace_test::i{n}")));
         let simplify_scalar = |expression: Atom| -> Result<Atom> {
             let tensor = SymbolicTensor::infer_indexed(expression)?;
@@ -7091,32 +7145,22 @@ mod tests {
             simplify_scalar(trace(hat.to_symbolic([index(1)])))?,
             Atom::var(GS.dim_hat)
         );
-        // PiBar(mu, x) PiHat(mu, y): the barred and hatted parts of one full
+        // proj(mu, x) proj(mu, y): the barred and hatted parts of one full
         // index are orthogonal.
-        let full = Minkowski {}.new_rep(GS.dim);
-        let mixed = function!(
-            BMHV.bar,
-            full.to_symbolic([index(1)]),
-            bar.to_symbolic([index(2)])
-        ) * function!(
-            BMHV.hat,
-            full.to_symbolic([index(1)]),
-            hat.to_symbolic([index(3)])
-        );
+        let full = spaces.full_rep();
+        let mixed = ETS.proj_literal(full.to_symbolic([index(1)]), bar.to_symbolic([index(2)]))
+            * ETS.proj_literal(full.to_symbolic([index(1)]), hat.to_symbolic([index(3)]));
         assert_eq!(simplify_scalar(mixed)?, Atom::Zero);
         // The Levi-Civita tensor lives on the barred subspace: the hatted
         // part of one of its full indices annihilates it.
         let epsilon = function!(
-            *idenso::epsilon::EPSILON_SYMBOL,
+            *EPSILON_SYMBOL,
             full.to_symbolic([index(5)]),
             full.to_symbolic([index(6)]),
             full.to_symbolic([index(7)]),
             full.to_symbolic([index(8)])
-        ) * function!(
-            BMHV.hat,
-            full.to_symbolic([index(5)]),
-            hat.to_symbolic([index(9)])
-        );
+        ) * ETS
+            .proj_literal(full.to_symbolic([index(5)]), hat.to_symbolic([index(9)]));
         assert_eq!(simplify_scalar(epsilon)?, Atom::Zero);
         Ok(())
     }
@@ -7126,7 +7170,8 @@ mod tests {
     #[test]
     fn bmhv_bridge_projects_subspace_moments_in_the_full_dimension() -> Result<()> {
         test_initialise()?;
-        let lorentz = LorentzCtx::BmhvAxial(LorentzCtx::bmhv_spaces());
+        let spaces = LorentzCtx::bmhv_spaces();
+        let lorentz = LorentzCtx::BmhvAxial(spaces);
         let epsilon = Atom::var(GS.dim_epsilon);
         let d = Atom::num(4) - Atom::num(2) * &epsilon;
         let k_squared = vakint::symbols::S.dot(
@@ -7134,11 +7179,8 @@ mod tests {
             function!(vakint::symbols::S.k, 1),
         );
         for (space, expected) in [
-            (
-                Minkowski {}.new_rep(GS.dim_hat),
-                Atom::num(-2) * &epsilon / &d,
-            ),
-            (Minkowski {}.new_rep(4), Atom::num(4) / &d),
+            (spaces.hat_rep(), Atom::num(-2) * &epsilon / &d),
+            (spaces.bar_rep(), Atom::num(4) / &d),
         ] {
             let dimension = space.to_symbolic([]);
             let k = function!(GS.loop_mom, 1, &dimension);

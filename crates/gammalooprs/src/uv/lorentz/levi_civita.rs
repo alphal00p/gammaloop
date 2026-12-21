@@ -46,16 +46,20 @@ pub(crate) fn distribute_levi_civita_vectors(expression: &Atom) -> Atom {
                 .collect();
         }
         if distributed {
-            **out = Atom::add_many(terms.into_iter().map(|(coefficient, arguments)| {
-                coefficient
-                    * arguments
-                        .iter()
-                        .fold(
-                            FunctionBuilder::new(*EPSILON_SYMBOL),
-                            |builder, argument| builder.add_arg(argument),
-                        )
-                        .finish()
-            }));
+            let sum_terms = terms
+                .into_iter()
+                .map(|(coefficient, arguments)| {
+                    coefficient
+                        * arguments
+                            .iter()
+                            .fold(
+                                FunctionBuilder::new(*EPSILON_SYMBOL),
+                                |builder, argument| builder.add_arg(argument),
+                            )
+                            .finish()
+                })
+                .collect::<Vec<_>>();
+            **out = Atom::sum(sum_terms);
         }
     })
 }
@@ -80,7 +84,7 @@ fn vector_term(term: AtomView<'_>) -> (Atom, Atom) {
         .partition(|factor| factor.contains_symbol(minkowski));
     match vectors[..] {
         [vector] => (
-            Atom::mul_many(scalars.iter().map(|scalar| scalar.to_owned())),
+            Atom::product(scalars.iter().map(|scalar| scalar.to_owned())),
             vector.to_owned(),
         ),
         _ => (Atom::one(), term.to_owned()),

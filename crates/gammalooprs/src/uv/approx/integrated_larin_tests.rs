@@ -71,13 +71,11 @@ fn singlet(flavour: &str, reversed: bool, part: Part) -> Result<SingletCts> {
     let AtomView::Add(terms) = expanded.as_view() else {
         panic!("the Z vertex has vector and axial monomials: {expanded}");
     };
-    let kept = Atom::add_many(
+    let kept = Atom::sum(
         terms
             .iter()
             .filter(|term| term.contains_symbol(AGS.gamma5) == (part == Part::Axial))
-            .map(|term| term.to_owned())
-            .collect::<Vec<_>>()
-            .as_slice(),
+            .map(|term| term.to_owned()),
     );
     let coupling = kept
         .replace(function!(AGS.gamma, W_.x___))

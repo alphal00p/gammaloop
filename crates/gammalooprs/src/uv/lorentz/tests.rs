@@ -6,14 +6,18 @@ use idenso::tensor::{AlgebraSettings, ContractSettings};
 use idenso::{bis, gamma5};
 use linnet::half_edge::involution::EdgeIndex;
 use linnet::half_edge::subgraph::SubSetOps;
+use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
-use spenso::structure::slot::DummyAind;
+use spenso::structure::representation::RepName;
+use spenso::structure::slot::{DummyAind, ParseableAind};
 use spenso::trace;
+use symbolica::function;
 
 use super::*;
 use crate::initialisation::test_initialise;
 use crate::numerator::AppliedFeynmanRule;
-use crate::utils;
+use crate::utils::{self, GS};
+use crate::uv::uv_graph::UltravioletGraph;
 
 fn import(source: &str) -> Graph {
     let mut graphs = Graph::from_dot(source, &utils::load_generic_model("sm"))
@@ -299,9 +303,10 @@ fn ndr_caps_each_connected_chiral_component_at_three_loops() {
 #[test]
 fn bmhv_projects_indexed_and_compacted_barred_ports() -> Result<()> {
     test_initialise()?;
-    let lorentz = LorentzCtx::BmhvAxial(LorentzCtx::bmhv_spaces());
-    let full = Minkowski {}.new_rep(GS.dim);
-    let barred = Minkowski {}.new_rep(4);
+    let spaces = LorentzCtx::bmhv_spaces();
+    let lorentz = LorentzCtx::BmhvAxial(spaces);
+    let full = spaces.full_rep();
+    let barred = spaces.bar_rep();
     let port = |n: usize| full.to_symbolic([Atom::from(Aind::Normal(n))]);
     let dummy = barred.to_symbolic([Aind::new_dummy().to_atom()]);
     let vector = |edge: usize, slot: &Atom| function!(GS.emr_mom, edge, slot);
@@ -309,11 +314,11 @@ fn bmhv_projects_indexed_and_compacted_barred_ports() -> Result<()> {
     let square = function!(SPENSO_TAG.dot, compact(1), compact(1));
 
     let (mu, nu) = (port(21), port(22));
-    let embedded = function!(BMHV.bar, &mu, compact(1))
-        * function!(BMHV.bar, &nu, &dummy)
+    let embedded = ETS.proj_literal(&mu, compact(1))
+        * ETS.proj_literal(&nu, &dummy)
         * vector(2, &dummy)
         * &square;
-    let projected = lorentz.project_physical_ports(&SymbolicTensor::infer_indexed(embedded)?)?;
+    let projected = lorentz.project_physical_ports(SymbolicTensor::infer_indexed(embedded)?)?;
     assert_eq!(
         projected.expression(),
         &(vector(1, &mu) * vector(2, &nu) * &square)
@@ -323,7 +328,7 @@ fn bmhv_projects_indexed_and_compacted_barred_ports() -> Result<()> {
     // whichever spelling the algebra leaves behind.
     let source = SymbolicTensor::infer_indexed(vector(1, &mu))?;
     let simplified = lorentz
-        .bar_open_ports(&source)?
+        .bar_open_ports(source.clone())?
         .simplify_algebra(&AlgebraSettings {
             gamma: Some(lorentz.gamma_settings()),
             epsilon: true,
@@ -335,7 +340,7 @@ fn bmhv_projects_indexed_and_compacted_barred_ports() -> Result<()> {
             ..Default::default()
         })?;
     assert_eq!(
-        lorentz.project_physical_ports(&simplified)?.expression(),
+        lorentz.project_physical_ports(simplified)?.expression(),
         source.expression()
     );
     Ok(())

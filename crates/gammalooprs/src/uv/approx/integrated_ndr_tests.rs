@@ -501,13 +501,11 @@ fn nested_axial_vertex() -> Result<Graph> {
     let AtomView::Add(terms) = expanded.as_view() else {
         panic!("the Z vertex has vector and axial monomials: {expanded}");
     };
-    let axial = Atom::add_many(
+    let axial = Atom::sum(
         terms
             .iter()
             .filter(|term| term.contains_symbol(AGS.gamma5))
-            .map(|term| term.to_owned())
-            .collect::<Vec<_>>()
-            .as_slice(),
+            .map(|term| term.to_owned()),
     );
     graph.underlying[z].num.value = AppliedFeynmanRule::new(axial)?.expr;
     Ok(graph)

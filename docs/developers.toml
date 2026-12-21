@@ -1137,7 +1137,12 @@ end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # Reviewed 2026-12-16: the residual guard also exempts the loop-independent
 # Levi-Civita spectator tensor left on an open fermion line by an NDR-Larin
 # closed-loop trace. The UV note records the NDR-Larin scheme.
-digest = "6598de79ffc23c749a632e523c14397b9ce64086"
+# Reviewed 2026-12-21: project_physical_ports takes the numerator by value to
+# avoid a no-op clone outside BMHV, and to_vakint_numerator/restore_numerator
+# carry Spenso's ETS.proj slice embeddings across Vakint's single-dimension
+# tensor reducer under the inert GS.vakint_proj head; behavior and contracts are
+# unchanged.
+digest = "96609b835344aea868546ca1d9e66f1c97c35a22"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"

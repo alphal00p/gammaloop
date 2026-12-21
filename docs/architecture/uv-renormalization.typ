@@ -220,14 +220,15 @@ triangle counterterm exactly.
 
 For an admitted subgraph the analytic addback runs Idenso's BMHV algebra with
 full dimension `d` and hatted dimension `dh`. The open Lorentz ports are barred
-(four-dimensional) through `PiBar` embeddings, while loop momenta and internal
-lines stay full. After the BMHV reduction, the barred and hatted loop-momentum
-components are written through their full components and the embedding tensors,
-so the Vakint tensor projection runs in `d` dimensions. The BMHV algebra then
-closes the embeddings into `gbar`, `ghat` and the evanescent tag `dh`, the
-barred ports are identified with their original ports, and only then are
-`d = 4 - 2 epsilon` and `dh = -2 epsilon` substituted before the Laurent
-expansion. A pole multiplying `dh` therefore leaves its finite remainder.
+(four-dimensional) through `proj` slice embeddings (`slice(d, 0, 4)`), while
+loop momenta and internal lines stay full. After the BMHV reduction, the barred
+and hatted loop-momentum components are written through their full components
+and the embedding tensors, so the Vakint tensor projection runs in `d`
+dimensions. The BMHV algebra then closes the embeddings into `gbar`, `ghat` and
+the evanescent tag `dh`, the barred ports are identified with their original
+ports, and only then are `d = 4 - 2 epsilon` and `dh = -2 epsilon` substituted
+before the Laurent expansion. A pole multiplying `dh` therefore leaves its
+finite remainder.
 
 The renormalized non-singlet axial current carries the finite factor
 `Z_5 = 1 - 4 C_F alpha_s/(4 pi)`, restoring the anticommuting Ward identity.

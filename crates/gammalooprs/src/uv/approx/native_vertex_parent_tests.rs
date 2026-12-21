@@ -16,7 +16,6 @@ use crate::{
     },
 };
 use color_eyre::eyre::ensure;
-use idenso::dirac::AGS;
 use idenso::tensor::{SymbolicNetExt, SymbolicNetParse};
 use idenso::{
     color::{CS, ColorSimplifySettings},

@@ -1122,8 +1122,10 @@ impl QcdMassReference {
                 // The normalized mass trace calibrates both independently
                 // constructed matrices, but is not used to infer their equality.
                 for matrix in [&open_identity, &open_kinetic] {
-                    let trace =
-                        super::super::simplify(&projector.try_mul(matrix)?, &LorentzCtx::Conventional)?;
+                    let trace = super::super::simplify(
+                        &projector.try_mul(matrix)?,
+                        &LorentzCtx::Conventional,
+                    )?;
                     ensure!(trace.is_scalar());
                     let trace = Kinematics::in_dimension(&d)?
                         .with_mass_squared(&external, Atom::one())?
