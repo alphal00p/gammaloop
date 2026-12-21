@@ -20,8 +20,9 @@ use std::sync::{LazyLock, Mutex};
 
 use symbolica::atom::{Atom, AtomView, EvaluationInfo, Symbol};
 use symbolica::domains::float::{
-    Complex, ComplexBall, ErrorQuality, Float, RealBall, TrackedComplex,
+    Complex, ComplexBall, ErrorQuality, Float, RealBall, RoundingDirection, TrackedComplex,
 };
+use symbolica::domains::rational::Rational;
 use symbolica::symbol;
 
 /// The inert tag `vakint::mzv_indices(n_1, ..., n_k)`.
@@ -72,23 +73,69 @@ fn parse_tags(tags: &[AtomView]) -> Result<Vec<i64>, String> {
         .map(|n| i64::try_from(n).ok())
         .collect::<Option<Vec<_>>>()
         .ok_or("MZV indices must be exact integers")?;
-    if indices.is_empty() || indices[0] < 2 || indices.iter().any(|&n| n < 1) {
-        return Err(format!("divergent or malformed MZV{indices:?}"));
+    if !evaluable_indices(&indices) {
+        return Err(format!(
+            "divergent, malformed or above weight {MAX_MZV_WEIGHT}: MZV{indices:?}"
+        ));
     }
     Ok(indices)
 }
 
-/// Whether `indices` are those of an MZV this evaluator accepts (the rule of
-/// `parse_tags`, which a test pins against it): at least one index, every
-/// index at least 1, the first at least 2 (MZV(1, ..) diverges). The data atom
-/// `vakint::MZV(..)` of a marked record is accepted only with such indices.
-#[cfg(test)]
+/// Largest weight `n_1 + ... + n_k` of an evaluable MZV. The master tables
+/// need weight twelve; the bound keeps a hostile index such as `i64::MAX` from
+/// allocating its word, and keeps the depth within [`series_terms`]'s bound.
+pub(crate) const MAX_MZV_WEIGHT: i64 = 64;
+
+/// Whether `indices` are those of an MZV this evaluator accepts: at least one
+/// index, every index at least 1, the first at least 2 (MZV(1, ..) diverges)
+/// and a weight of at most [`MAX_MZV_WEIGHT`]. The data atom `vakint::MZV(..)`
+/// of a marked record is accepted only with such indices.
 pub(crate) fn evaluable_indices(indices: &[i64]) -> bool {
-    !indices.is_empty() && indices[0] >= 2 && indices.iter().all(|&n| n >= 1)
+    let Some((&first, _)) = indices.split_first() else {
+        return false;
+    };
+    if first < 2 || indices.iter().any(|&n| n < 1) {
+        return false;
+    }
+    indices
+        .iter()
+        .try_fold(0_i64, |weight, &n| weight.checked_add(n))
+        .is_some_and(|weight| weight <= MAX_MZV_WEIGHT)
 }
 
 /// Guard bits of the internal summation.
 const GUARD_BITS: u32 = 64;
+
+/// Bits by which the truncation error of the Hölder sum stays below one unit
+/// of the requested precision (see [`series_terms`]).
+const TRUNCATION_MARGIN_BITS: u32 = 4;
+
+/// The number of terms `N` after which every truncated `Li_(s_1..s_k)(1/2)` of
+/// depth `k <= depth` in the Hölder sum of a weight-`depth` MZV leaves a total
+/// error below `2^-(bits + TRUNCATION_MARGIN_BITS)`.
+///
+/// With `j = k - 1`, the inner sum at `m_1 = m` is an elementary symmetric sum
+/// of `1, 1/2, ..., 1/(m-1)`, at most `a_m = H_(m-1)^j / j!`. For `m >= 2j`,
+/// `a_(m+1) / (2 a_m) <= e^(1/2) / 2`, so the tail beyond `N >= 2j` is at most
+/// `3 · 2^-N (1 + ln N)^j / j!`. Every factor of the sum is at most
+/// `Σ_m 2^-m m^j / j! <= 2^(j+1) <= 2^depth`, and there are at most
+/// `depth + 1 <= 2^7` splits of two factors each, so a tail below
+/// `2^-(bits + margin + depth + 9)` bounds the total. The logarithms are an
+/// integer term-count estimate, computed in `f64` with one spare term.
+fn series_terms(depth: u32, bits: u32) -> u32 {
+    let j = depth.saturating_sub(1);
+    let log2_factorial = (2..=j).map(|i| f64::from(i).log2()).sum::<f64>();
+    let target = f64::from(bits) + f64::from(TRUNCATION_MARGIN_BITS + depth + 9) + 3_f64.log2();
+    let mut terms = (2 * j).max(bits);
+    loop {
+        let growth = f64::from(j) * (1.0 + f64::from(terms).ln()).log2() - log2_factorial;
+        let needed = (target + growth.max(0.0)).ceil() as u32 + 1;
+        if terms >= needed {
+            return terms;
+        }
+        terms = needed;
+    }
+}
 
 /// `Li_(s_1..s_k)(1/2) = Σ_(m_1 > ... > m_k >= 1) 2^(-m_1) Π m_i^(-s_i)`,
 /// truncated at `m_1 <= terms`.
@@ -139,25 +186,34 @@ fn word_indices(letters: &[u8]) -> Vec<usize> {
     indices
 }
 
-/// The MZV at `bits` of precision (summed with guard bits, the series tail
-/// below `2^-(bits + 32)`).
+/// The MZV at `bits` of precision, summed with [`GUARD_BITS`] guard bits and a
+/// series truncation error below `2^-(bits + TRUNCATION_MARGIN_BITS)`
+/// ([`series_terms`]).
 fn mzv_float(indices: &[i64], bits: u32) -> Result<Float, String> {
     type Cache = BTreeMap<(Vec<i64>, u32), Float>;
     static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
+    if !evaluable_indices(indices) {
+        return Err(format!(
+            "divergent, malformed or above weight {MAX_MZV_WEIGHT}: MZV{indices:?}"
+        ));
+    }
     let key = (indices.to_vec(), bits);
     if let Some(value) = CACHE.lock().map_err(|_| "MZV cache is poisoned")?.get(&key) {
         return Ok(value.clone());
     }
-    let working = bits + GUARD_BITS;
+    let working = bits
+        .checked_add(GUARD_BITS)
+        .ok_or("MZV precision out of range")?;
+    // `evaluable_indices` bounds every index by MAX_MZV_WEIGHT.
     let letters = indices
         .iter()
         .flat_map(|&n| std::iter::repeat_n(0_u8, n as usize - 1).chain([1]))
         .collect::<Vec<_>>();
-    // The nested sums are bounded by (1 + ln m)^(k-1) <= 2^24 for the depths
-    // and term counts used here, so 2^-terms bounds the tail.
-    let terms = (bits + GUARD_BITS / 2 + 32) as usize;
+    let weight = u32::try_from(letters.len()).map_err(|_| "MZV weight out of range")?;
+    let terms = series_terms(weight, bits) as usize;
     let mut total = Float::new(working);
     for split in 0..=letters.len() {
+        crate::execution::checkpoint().map_err(|error| error.to_string())?;
         let first = letters[..split]
             .iter()
             .rev()
@@ -178,14 +234,35 @@ fn mzv_float(indices: &[i64], bits: u32) -> Result<Float, String> {
 
 fn tracked_mzv(indices: &[i64], bits: u32) -> Result<TrackedComplex, String> {
     let value = mzv_float(indices, bits)?;
-    // Rounding of the guarded summation plus the series tail, relative to a
-    // value below two: well inside one unit of the requested precision.
-    let radius = (0..bits + 4).fold(Float::with_val(bits, 1), |radius, _| radius / 2);
+    let radius = mzv_radius(&value, bits);
     let ball: ComplexBall = Complex::new(
         RealBall::new(value, radius),
         RealBall::exact(Float::new(bits)),
     );
     Ok(TrackedComplex::from_ball(ball, ErrorQuality::Bounded))
+}
+
+/// An upper bound of the error of [`mzv_float`]'s `value` at `bits`:
+/// `|value| 2^(1-bits) + 2^-(bits + TRUNCATION_MARGIN_BITS)`. Every term of
+/// the sum is positive, so the guarded summation's relative rounding error
+/// stays below `2^-(bits+4)` for fewer than `2^60` chained operations; the final
+/// rounding to `bits` adds `2^-bits` relative, and [`series_terms`] bounds the
+/// truncation. The powers of two are exact and the bound is rounded upwards.
+fn mzv_radius(value: &Float, bits: u32) -> Float {
+    let power_of_two = |exponent: u32| {
+        let exact = Rational::new(1_i64, 2).pow(u64::from(exponent));
+        Float::from_rational_round(&exact, bits, RoundingDirection::Up)
+    };
+    let rounding = value.mul_round(
+        &power_of_two(bits.saturating_sub(1)),
+        bits,
+        RoundingDirection::Up,
+    );
+    rounding.add_round(
+        &power_of_two(bits + TRUNCATION_MARGIN_BITS),
+        bits,
+        RoundingDirection::Up,
+    )
 }
 
 #[cfg(test)]
@@ -198,9 +275,10 @@ mod tests {
         ((a - b) / b.clone()).to_f64().abs()
     }
 
-    /// `evaluable_indices` is exactly `parse_tags`'s rule: on every index list
-    /// of length 0 to 3 over {i64::MIN, -1, 0, 1, 2, 3, 64, i64::MAX} the two
-    /// agree.
+    /// `evaluable_indices` is exactly `parse_tags`'s rule, and both match the
+    /// written-out rule (first index >= 2, every index >= 1, weight <= 64), on
+    /// every index list of length 0 to 3 over
+    /// {i64::MIN, -1, 0, 1, 2, 3, 64, i64::MAX}.
     #[test]
     fn evaluable_indices_is_the_rule_of_the_evaluator() {
         let values = [i64::MIN, -1, 0, 1, 2, 3, 64, i64::MAX];
@@ -223,11 +301,60 @@ mod tests {
         for indices in lists {
             let tag =
                 indices_symbol().call(&indices.iter().map(|&n| Atom::num(n)).collect::<Vec<_>>());
+            let rule = indices.first().is_some_and(|&first| first >= 2)
+                && indices.iter().all(|&n| n >= 1)
+                && indices.iter().map(|&n| i128::from(n)).sum::<i128>() <= 64;
+            assert_eq!(evaluable_indices(&indices), rule, "{indices:?}");
             assert_eq!(
                 evaluable_indices(&indices),
                 parse_tags(&[tag.as_view()]).is_ok(),
                 "{indices:?}"
             );
+        }
+    }
+
+    /// Oversized indices are refused before their word is built.
+    #[test]
+    fn oversized_indices_are_rejected_without_allocating() {
+        for indices in [
+            vec![i64::MAX],
+            vec![i64::MAX, i64::MAX],
+            vec![MAX_MZV_WEIGHT + 1],
+            vec![MAX_MZV_WEIGHT - 1, 2],
+        ] {
+            assert!(!evaluable_indices(&indices), "{indices:?}");
+            assert!(mzv_float(&indices, 64).is_err(), "{indices:?}");
+            assert!(tracked_mzv(&indices, 64).is_err(), "{indices:?}");
+        }
+        assert!(evaluable_indices(&[MAX_MZV_WEIGHT]));
+    }
+
+    /// The bounded ball contains a far more precise evaluation, at weight
+    /// twelve and at the maximal depth (duality: `ζ(2, {1}^62) = ζ(64)`).
+    #[test]
+    fn tracked_values_bound_the_error() {
+        let mut deepest = vec![2];
+        deepest.extend([1; 62]);
+        for (indices, reference) in [
+            (vec![6, 4, 1, 1], vec![6, 4, 1, 1]),
+            (vec![2; 6], vec![2; 6]),
+            (deepest, vec![64]),
+        ] {
+            for bits in [53, 200] {
+                let value = mzv_float(&indices, bits).unwrap();
+                let radius = mzv_radius(&value, bits);
+                let exact = mzv_float(&reference, bits + 200).unwrap();
+                let mut wide = value.clone();
+                wide.set_prec(bits + 200);
+                let difference = wide - &exact;
+                assert!(
+                    difference <= radius && -difference <= radius,
+                    "{indices:?} at {bits} bits"
+                );
+                // Every MZV is below two: the radius stays within a few units
+                // of the requested precision.
+                assert!(radius <= mzv_radius(&Float::with_val(bits, 2), bits));
+            }
         }
     }
 

@@ -13,7 +13,7 @@ use symbolica::coefficient::CoefficientView;
 use symbolica::transcendental::{euler_gamma, polylog, zeta};
 
 use crate::utils::vakint_macros::vk_symbol;
-use crate::{VakintError, get_integer_from_atom, hpl, matad};
+use crate::{VakintError, get_integer_from_atom, hpl, matad, mzv};
 
 pub(crate) const NAMED_CONSTANTS: [&str; 12] = [
     "z2",
@@ -171,14 +171,16 @@ pub(crate) fn builtin_definition(source: AtomView<'_>) -> Result<Option<Atom>, V
             if symbol == S.mzv {
                 let arguments = function.iter().collect::<Vec<_>>();
                 // Symbolica's GPL evaluator stops at weight six; the
-                // evaluable terminal sums the MZV directly at any weight.
+                // evaluable terminal sums the MZV directly up to
+                // `mzv::MAX_MZV_WEIGHT`.
                 return integer_indices(&arguments)
-                    .filter(|indices| mzv_word(indices).is_some())
-                    .map(|indices| Some(crate::mzv::mzv_value(&indices)))
+                    .filter(|indices| mzv::evaluable_indices(indices))
+                    .map(|indices| Some(mzv::mzv_value(&indices)))
                     .ok_or_else(|| {
                         invalid(
                             source,
-                            "expected MZV(n_1,...,n_k) with integers n_1 >= 2, n_i >= 1",
+                            "expected MZV(n_1,...,n_k) with integers n_1 >= 2, n_i >= 1 \
+                             and a weight of at most 64",
                         )
                     });
             }
@@ -242,9 +244,10 @@ fn integer_indices(arguments: &[AtomView]) -> Option<Vec<i64>> {
 /// The multiple zeta value `MZV(n_1, ..., n_k) = Σ_(m_1 > ... > m_k >= 1) Π m_i^(-n_i)`
 /// (the MZV datamine convention) as a GPL at one:
 /// `(-1)^k G(0^(n_1-1), 1, ..., 0^(n_k-1), 1; 1)`. Returns the sign and the
-/// letters, or `None` for a divergent or malformed index list.
+/// letters, or `None` for a divergent, malformed or oversized index list
+/// ([`mzv::evaluable_indices`]).
 pub(crate) fn mzv_word(indices: &[i64]) -> Option<(i64, Vec<i64>)> {
-    if indices.is_empty() || indices[0] < 2 || indices.iter().any(|&n| n < 1) {
+    if !mzv::evaluable_indices(indices) {
         return None;
     }
     let letters = indices
