@@ -4519,7 +4519,7 @@ impl VakintTerm {
         scalar_only: bool,
     ) -> Result<Atom, VakintError> {
         let dimension = reducer.dimension();
-        let opaque_minkowski_slots = Self::collect_opaque_minkowski_slots(numerator);
+        let opaque_minkowski_slots = Self::collect_opaque_minkowski_slots(numerator, scalar_only);
         let opaque_compact_vectors = Self::collect_opaque_compact_vectors(numerator, dimension);
         let numerator = Self::vakint_to_spenso_numerator(
             numerator,
@@ -4571,7 +4571,7 @@ impl VakintTerm {
                 **out = Atom::sum(
                     sum.iter()
                         .map(|summand| {
-                            let slots = Self::collect_opaque_minkowski_slots(summand);
+                            let slots = Self::collect_opaque_minkowski_slots(summand, scalar_only);
                             Self::vakint_to_spenso_numerator(
                                 summand,
                                 dimension,
@@ -5010,15 +5010,25 @@ impl VakintTerm {
         Some((arguments[0], arguments[1]))
     }
 
-    fn collect_opaque_minkowski_slots(numerator: AtomView<'_>) -> BTreeMap<Atom, Atom> {
-        fn collect(expression: AtomView<'_>, slots: &mut BTreeMap<Atom, Atom>) {
+    fn collect_opaque_minkowski_slots(
+        numerator: AtomView<'_>,
+        scalar_only: bool,
+    ) -> BTreeMap<Atom, Atom> {
+        fn collect(expression: AtomView<'_>, scalar_only: bool, slots: &mut BTreeMap<Atom, Atom>) {
             if let AtomView::Fun(function) = expression {
                 if function.get_symbol() == Minkowski::selfless_symbol()
                     || function.get_symbol() == ETS.metric
-                    || function.get_symbol().has_tag(&SPENSO_TAG.rank1)
+                    || (function.get_symbol().has_tag(&SPENSO_TAG.rank1)
+                        && (scalar_only || ![S.k, S.p].contains(&function.get_symbol())))
                 {
                     return;
                 }
+                // Explicit source slots on integrated and external momenta
+                // retain their original representation, like opaque tensor
+                // ports. Otherwise a surviving numeric source label becomes
+                // indistinguishable from a raw backend dummy on restoration. Scalar admission
+                // instead keeps them in the vector metadata of its represented
+                // external momenta, where closed contractions can still resolve.
                 for argument in function.iter() {
                     if let Some((_dimension, index)) =
                         VakintTerm::spenso_minkowski_slot_parts(argument)
@@ -5027,18 +5037,18 @@ impl VakintTerm {
                             .entry(index.to_owned())
                             .or_insert_with(|| argument.to_owned());
                     } else {
-                        collect(argument, slots);
+                        collect(argument, scalar_only, slots);
                     }
                 }
                 return;
             }
             for child in expression.children() {
-                collect(child, slots);
+                collect(child, scalar_only, slots);
             }
         }
 
         let mut slots = BTreeMap::new();
-        collect(numerator, &mut slots);
+        collect(numerator, scalar_only, &mut slots);
         slots
     }
 
