@@ -811,6 +811,13 @@ impl Vakint {
         let Some(dimension) = S.rustred_dimension.get_symbol() else {
             return Ok(None);
         };
+        // The existing path multiplies the mass factor in before its final
+        // `simplify_real`, which can rewrite it (`log(x^2)` into
+        // `2*log(x)`); the fast route reattaches the mass as it is. Decline
+        // a mass that is not an admissible spectator.
+        if !is_spectator(matched.mass_squared.as_view(), &epsilons, dimension) {
+            return Ok(None);
+        }
 
         // the numerator in the parent's scalar products, as the legacy
         // unweighted service receives it
