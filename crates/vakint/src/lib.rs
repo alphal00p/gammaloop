@@ -3092,6 +3092,25 @@ impl VakintSettings {
         ((self.run_time_decimal_precision.max(17) as f64) * LOG2_10).floor() as u32
     }
 
+    /// The binary precision at which to embed an exactly known input
+    /// parameter (a model value or a scale), so that the numerical evaluator
+    /// credits it with at least `run_time_decimal_precision` (and at least 17)
+    /// full decimal digits. [`Self::get_binary_precision`] rounds down and
+    /// can leave such an input one digit short of the request.
+    ///
+    /// ```
+    /// use vakint::VakintSettings;
+    /// let settings = VakintSettings {
+    ///     run_time_decimal_precision: 100,
+    ///     ..Default::default()
+    /// };
+    /// assert_eq!(settings.get_binary_precision(), 332);
+    /// assert_eq!(settings.exact_input_binary_precision(), 334);
+    /// ```
+    pub fn exact_input_binary_precision(&self) -> u32 {
+        precision::exact_input_bits(self.run_time_decimal_precision.max(17))
+    }
+
     pub fn real_to_prec(&self, re: &str) -> Float {
         let prec = self.get_binary_precision();
         Float::parse(re, Some(prec)).unwrap()

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::{fmt, fs, iter};
 use three_dimensional_reps::RepresentationMode;
 
-use ahash::AHashSet;
+use ahash::{AHashSet, RandomState};
 // use bincode::{Decode, Encode};
 use crate::cff::PhaseQuenchedDifference;
 use bincode_trait_derive::{Decode, Encode};
@@ -40,7 +40,8 @@ use crate::integrands::process::amplitude::{
     AmplitudeGraphTerm, AmplitudeIntegrand, AmplitudeIntegrandData,
 };
 use crate::integrands::process::{
-    GenericEvaluator, LmbMultiChannelingSetup, graph_to_group_id_for_group_structure,
+    GenericEvaluator, LmbMultiChannelingSetup, ParamValuePairs,
+    graph_to_group_id_for_group_structure,
 };
 use crate::model::ParticleId;
 use crate::momentum::sample::{ExternalIndex, SubspaceData};
@@ -71,6 +72,7 @@ use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair};
 use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubGraphLike, SubSetOps};
 use spenso::shadowing::symbolica_utils::LogPrint;
 use symbolica::atom::Var;
+use symbolica::domains::float::Complex as SymbolicaComplex;
 use symbolica::prelude::*;
 use three_dimensional_reps::GeneratedThreeDExpression;
 use tracing::{debug, info, warn};
@@ -1316,80 +1318,63 @@ impl AmplitudeGraph {
             }
         });
 
-        let complex_params_vakint =
-            if config.evaluate_numerically || pysec_dec_enabled_in_vakint.is_some() {
-                let mut param_builder = self.graph.param_builder.clone(); //ParamBuilder::<f64>::new(&self.graph, model);
-                param_builder.update_model_values(config.model)?;
-                param_builder.m_uv_value(Complex::new_re(F(config.run_time_settings.general.m_uv)));
-                param_builder.renormalization_localization_scale_value(Complex::new_re(F(config
-                    .run_time_settings
-                    .general
-                    .renormalization_localization_scale)));
-                param_builder.mu_r_sq_value(Complex::new_re(F(config
-                    .run_time_settings
-                    .general
-                    .mu_r_sq())));
-                param_builder.inverse_temperature_value(Complex::new_re(F(config
-                    .run_time_settings
-                    .general
-                    .inverse_temperature)));
+        let complex_params_vakint = if config.evaluate_numerically
+            || pysec_dec_enabled_in_vakint.is_some()
+        {
+            let mut param_builder = self.graph.param_builder.clone(); //ParamBuilder::<f64>::new(&self.graph, model);
+            param_builder.update_model_values(config.model)?;
+            param_builder.m_uv_value(Complex::new_re(F(config.run_time_settings.general.m_uv)));
+            param_builder.renormalization_localization_scale_value(Complex::new_re(F(config
+                .run_time_settings
+                .general
+                .renormalization_localization_scale)));
+            param_builder.mu_r_sq_value(Complex::new_re(F(config
+                .run_time_settings
+                .general
+                .mu_r_sq())));
+            param_builder.inverse_temperature_value(Complex::new_re(F(config
+                .run_time_settings
+                .general
+                .inverse_temperature)));
 
-                // println!("\nParamBuilder parameters:\n{}", param_builder);
+            // println!("\nParamBuilder parameters:\n{}", param_builder);
 
-                let mut complex_params: HashMap<String, symbolica::domains::float::Complex<f64>> =
-                    HashMap::default();
-                for params in param_builder.pairs.into_iter() {
-                    let ps: crate::integrands::process::ParamValuePairs = params;
-                    for (p_name, p_value) in
-                        ps.params
-                            .iter()
-                            .zip(ps.value_range)
-                            .map(|(a, value_index)| {
-                                (
-                                    a.to_canonical_string(),
-                                    param_builder.values[0][value_index],
-                                )
-                            })
-                    {
-                        complex_params.insert(
-                            p_name,
-                            symbolica::domains::float::Complex::new(
-                                p_value.re.into(),
-                                p_value.im.into(),
-                            ),
-                        );
-                    }
+            // Model values and scales define the evaluation point exactly. Embed them
+            // with at least the requested digits; Vakint's own `f64` conversion instead
+            // treats them as measurements and limits the result to 15 digits.
+            let precision = true_settings.exact_input_binary_precision();
+            let to_float = |value: f64| Float::with_val(precision, value);
+            let mut complex_params: HashMap<String, SymbolicaComplex<Float>, RandomState> =
+                HashMap::default();
+            for pairs in param_builder.pairs.into_iter() {
+                let pairs: ParamValuePairs = pairs;
+                for (parameter, value_index) in pairs.params.iter().zip(pairs.value_range) {
+                    let value = param_builder.values[0][value_index];
+                    complex_params.insert(
+                        parameter.to_canonical_string(),
+                        SymbolicaComplex::new(to_float(value.re.into()), to_float(value.im.into())),
+                    );
                 }
-                // Make sure to remove entries already supported by vakint, as they may not match required precision
-                for atom in &[
-                    Atom::Var(Var::new(Symbol::PI)),
-                    Atom::Var(Var::new(vakint_symbol!("EulerGamma"))),
-                    function!(Symbol::LOG, Atom::num(2)),
-                ] {
-                    _ = complex_params.remove(&atom.to_string());
-                }
-
-                // Model values and scales define the evaluation point exactly. Embed them
-                // at the requested precision; Vakint's own `f64` conversion instead treats
-                // them as measurements and limits the result to 15 digits.
-                let precision = true_settings.get_binary_precision();
-                let to_float =
-                    |value: f64| symbolica::domains::float::Float::with_val(precision, value);
-                complex_params
-                    .into_iter()
-                    .map(|(name, value)| {
-                        (
-                            name,
-                            symbolica::domains::float::Complex::new(
-                                to_float(value.re),
-                                to_float(value.im),
-                            ),
-                        )
-                    })
-                    .collect()
-            } else {
-                HashMap::default()
-            };
+            }
+            // The setting is mu_r: square it at the embedding precision, not in `f64`.
+            if let Some(mu_r_sq) =
+                complex_params.get_mut(&Atom::var(GS.mu_r_sq).to_canonical_string())
+            {
+                let mu_r = to_float(config.run_time_settings.general.mu_r);
+                *mu_r_sq = SymbolicaComplex::new(mu_r.clone() * &mu_r, Float::new(precision));
+            }
+            // Make sure to remove entries already supported by vakint, as they may not match required precision
+            for atom in &[
+                Atom::Var(Var::new(Symbol::PI)),
+                Atom::Var(Var::new(vakint_symbol!("EulerGamma"))),
+                function!(Symbol::LOG, Atom::num(2)),
+            ] {
+                _ = complex_params.remove(&atom.to_string());
+            }
+            complex_params
+        } else {
+            HashMap::default()
+        };
 
         if let Some(pysec_dec_opts) = pysec_dec_enabled_in_vakint {
             true_settings.evaluation_order.adjust(

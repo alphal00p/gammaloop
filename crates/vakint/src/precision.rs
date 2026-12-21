@@ -743,6 +743,22 @@ pub(crate) fn decimal_bits(digits: u32) -> u32 {
         .clamp(2, u128::from(u32::MAX)) as u32
 }
 
+/// The full decimal digits a value of `bits` binary digits supports, with a
+/// lower bound on log10(2) (the leading bit carries none). An input parameter
+/// reports this as its available precision.
+pub(crate) fn available_decimal_digits(bits: u32) -> u32 {
+    ((u128::from(bits.saturating_sub(1)) * 301_029_995_663_981_195) / 1_000_000_000_000_000_000)
+        as u32
+}
+
+/// The smallest binary precision whose [`available_decimal_digits`] reaches
+/// `digits`.
+pub(crate) fn exact_input_bits(digits: u32) -> u32 {
+    (decimal_bits(digits)..=u32::MAX)
+        .find(|bits| available_decimal_digits(*bits) >= digits)
+        .unwrap_or(u32::MAX)
+}
+
 /// A literal/parameter zero component declares an exact zero. Uncertain zeros
 /// produced by arithmetic enter through TrackedComplex and never use this path.
 fn declared_value(value: Complex<Float>, bits: u32) -> TrackedComplex {
@@ -922,10 +938,7 @@ fn evaluate_named_coefficient(
         let available = [&value.re, &value.im]
             .into_iter()
             .filter(|component| !component.is_zero())
-            .map(|component| {
-                ((u128::from(component.prec().saturating_sub(1)) * 301_029_995_663_981_195)
-                    / 1_000_000_000_000_000_000) as u32
-            })
+            .map(|component| available_decimal_digits(component.prec()))
             .min();
         let name = caller_keys.get(symbol).unwrap_or(symbol);
         let identity = PrecisionSource {

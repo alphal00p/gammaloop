@@ -8,6 +8,25 @@ fn settings(digits: u32) -> VakintSettings {
     }
 }
 
+/// An exact input embedded at `exact_input_bits(digits)` is credited with the
+/// requested digits by the same count the evaluator reports, and no fewer bits
+/// would do.
+#[test]
+fn exact_input_bits_reach_the_requested_digits() {
+    assert_eq!(available_decimal_digits(decimal_bits(100) - 2), 99);
+    assert_eq!(exact_input_bits(100), 334);
+    for digits in 1..=4096 {
+        let bits = exact_input_bits(digits);
+        assert!(available_decimal_digits(bits) >= digits, "{digits}");
+        assert!(available_decimal_digits(bits - 1) < digits, "{digits}");
+    }
+    assert_eq!(settings(100).exact_input_binary_precision(), 334);
+    assert_eq!(
+        settings(5).exact_input_binary_precision(),
+        exact_input_bits(17)
+    );
+}
+
 #[test]
 fn public_numerical_evaluation_collects_orders_beyond_the_old_i8_range() {
     let engine = Vakint::new().unwrap();

@@ -2120,7 +2120,10 @@ anchor = "pub struct Vakint {"
 # No-impact attestation 2026-12-21: explicit k/p source slots retain their provenance through the
 # tensor prepass again, as reviewed on 2026-10-16, and expanded MATAD and FMFT masters combine
 # their scale logarithms. Topology, backend and evaluation contracts are unchanged.
-digest = "07ef09f90cad55b198f73fc8dd48a394144a42aa"
+# No-impact attestation 2026-12-21: VakintSettings::exact_input_binary_precision gives callers
+# the binary precision at which an exactly known parameter is credited with the requested
+# digits. get_binary_precision, topology, backend and evaluation contracts are unchanged.
+digest = "c16c18d2146d207e1e3d7233ff5b15a3350f9120"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
