@@ -510,8 +510,8 @@ impl NumeratorGroups {
         Self::try_new_with(numerator, opaque_coefficients_enabled()).ok()
     }
 
-    /// [`Self::new`], with the reason of a refusal; opaque coefficient atoms
-    /// as set by the debug switch ([`opaque_coefficients_enabled`]).
+    /// Build numerator groups with the reason of a refusal; opaque coefficient
+    /// atoms as set by the debug switch ([`opaque_coefficients_enabled`]).
     pub(super) fn try_new(numerator: AtomView, regulator: Option<Symbol>) -> Result<Self, Refusal> {
         Self::try_new_regulated(numerator, opaque_coefficients_enabled(), regulator)
     }

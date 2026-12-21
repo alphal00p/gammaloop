@@ -435,7 +435,7 @@ impl Vakint {
 
     /// Exact selection among verified witnesses, identical to taking the first
     /// witness (in enumeration order) with the minimal admitted key of
-    /// [`Self::rustred_matched_input_key`], or `None` if no witness is admitted,
+    /// `rustred_matched_input_key`, or `None` if no witness is admitted,
     /// except that admitted witnesses whose whole exact support consists of
     /// the package's remaining terminals (masters) are preferred over all
     /// others. Every witness is the same integral; a terminal-only witness
