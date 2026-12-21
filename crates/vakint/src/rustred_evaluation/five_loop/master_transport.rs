@@ -33,11 +33,24 @@
 //! degree than the master is abandoned (every map preserves the degree), and
 //! non-master outcomes are memoized per contracted input.
 
-use super::*;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+
+use rustred::family::IntegralKey;
+use rustred::scalar_numerator::FamilyScalarNumeratorService;
+use sha2::{Digest, Sha256};
+use symbolica::atom::{Atom, AtomCore, AtomView};
+
+use super::{SavedApplication, WitnessPolicy, native_failure, poisoned, select};
 use crate::rustred_evaluation::master_transport::{
     contract, find, resource_error, transport_numerator, union,
 };
+use crate::rustred_evaluation::numerator::{MatchedScalarInput, ScalarNumeratorForm};
+use crate::symbols::S;
+use crate::topologies::RegistryIdentity;
+use crate::topologies::five_loop::common_momentum_rows;
 use crate::topologies::five_loop::data as census;
+use crate::{ReplacementRules, Topology, Vakint, VakintError, VakintSettings};
 
 /// One package master in its own contracted long form.
 pub(crate) struct MasterForm {
@@ -168,66 +181,117 @@ fn memo_key(contracted: &Atom, numerator: &Atom, mass: &Atom) -> [u8; 32] {
     hasher.finalize().into()
 }
 
+/// Bound on the memoized non-master inputs of one loaded package.
+const MAX_MISSES: usize = 1024;
+
+/// Key of one memoized non-master input: the matcher registry and the
+/// matching and lowering policy it was ruled out under, and the contracted
+/// input itself.
+#[derive(PartialEq, Eq)]
+struct MissKey {
+    registry: RegistryIdentity,
+    policy: WitnessPolicy,
+    input: [u8; 32],
+}
+
+/// Bounded first-in-first-out memo of contracted inputs that no package
+/// master accepts under a given registry and policy.
+#[derive(Default)]
+pub(super) struct MasterTransportMisses {
+    entries: VecDeque<MissKey>,
+}
+
+impl MasterTransportMisses {
+    fn contains(&self, key: &MissKey) -> bool {
+        self.entries.contains(key)
+    }
+
+    fn insert(&mut self, key: MissKey) {
+        if self.contains(&key) {
+            return;
+        }
+        while self.entries.len() >= MAX_MISSES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(key);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// A structural failure is an absent value; resource limits propagate.
+fn structural<T>(result: Result<Option<T>, VakintError>) -> Result<Option<T>, VakintError> {
+    match result {
+        Err(error) if !resource_error(&error) => Ok(None),
+        result => result,
+    }
+}
+
+/// The master's contracted form, or `None` when it has no contracted
+/// canonical graph. Only resource limits are errors.
+fn master_form(key: &IntegralKey) -> Result<Option<MasterForm>, VakintError> {
+    let Some(parent) = first_parent(key) else {
+        return Ok(None);
+    };
+    let Some(contracted) = contracted_form(key, parent) else {
+        return Ok(None);
+    };
+    let Some(canonical) = structural(crate::topologies::power_colored_canonical_graph(
+        contracted.as_view(),
+        5,
+    ))?
+    else {
+        return Ok(None);
+    };
+    let profile = structural(crate::topologies::power_colored_matroid_profile(
+        contracted.as_view(),
+        5,
+    ))?;
+    let degree = key
+        .powers()
+        .iter()
+        .filter(|power| **power < 0)
+        .map(|power| power.unsigned_abs() as usize)
+        .sum();
+    Ok(Some(MasterForm {
+        key: key.clone(),
+        parent,
+        canonical,
+        profile,
+        degree,
+        contracted,
+    }))
+}
+
 impl SavedApplication {
-    /// Remaining terminals of the package's own family.
-    pub(super) fn own_terminals(&self) -> Result<BTreeSet<IntegralKey>, RustRedEvaluationError> {
-        let prepared = self.prepared.lock().map_err(failure)?;
-        Ok(prepared
-            .remaining_terminals()
-            .iter()
-            .filter(|terminal| terminal.family_fingerprint() == prepared.family().fingerprint())
-            .map(|terminal| terminal.integral().clone())
-            .collect())
-    }
-
-    /// The package's own (common-basis) family.
-    fn own_family(&self) -> Result<Arc<rustred::family::IntegralFamily>, RustRedEvaluationError> {
-        let prepared = self.prepared.lock().map_err(failure)?;
-        prepared
-            .output_family_shared(prepared.family().fingerprint())
-            .ok_or_else(|| failure("saved application has no output family"))
-    }
-
-    fn master_forms(&self) -> &[MasterForm] {
-        self.master_forms.get_or_init(|| {
-            let started = std::time::Instant::now();
-            let terminals = self.own_terminals().unwrap_or_default();
-            let mut forms = Vec::new();
-            let mut skipped = 0;
-            for key in terminals {
-                let form = first_parent(&key).and_then(|parent| {
-                    let contracted = contracted_form(&key, parent)?;
-                    let canonical =
-                        crate::topologies::power_colored_canonical_graph(contracted.as_view(), 5)
-                            .ok()
-                            .flatten()?;
-                    let profile =
-                        crate::topologies::power_colored_matroid_profile(contracted.as_view(), 5)
-                            .ok()
-                            .flatten();
-                    let degree = key
-                        .powers()
-                        .iter()
-                        .filter(|power| **power < 0)
-                        .map(|power| power.unsigned_abs() as usize)
-                        .sum();
-                    Some(MasterForm {
-                        key: key.clone(),
-                        parent,
-                        canonical,
-                        profile,
-                        degree,
-                        contracted,
-                    })
-                });
-                match form {
-                    Some(form) => forms.push(form),
-                    None => skipped += 1,
-                }
+    /// The package masters in their contracted long forms, computed once.
+    /// A stopped computation (cancellation or a resource limit) is not
+    /// retained: the next call computes the forms again.
+    fn master_forms(&self) -> Result<Arc<Vec<MasterForm>>, VakintError> {
+        if let Some(forms) = self.master_forms.lock().map_err(poisoned)?.as_ref() {
+            return Ok(Arc::clone(forms));
+        }
+        let started = std::time::Instant::now();
+        let mut forms = Vec::new();
+        let mut skipped = 0;
+        for key in self.own_terminals().keys() {
+            crate::execution::checkpoint()?;
+            match master_form(key)? {
+                Some(form) => forms.push(form),
+                None => skipped += 1,
             }
-            log::debug!(target: "vakint::saved_application", "phase=master_forms masters={} skipped={skipped} elapsed_seconds={:.6}", forms.len(), started.elapsed().as_secs_f64());
-            forms
-        })
+        }
+        log::debug!(target: "vakint::saved_application", "phase=master_forms masters={} skipped={skipped} elapsed_seconds={:.6}", forms.len(), started.elapsed().as_secs_f64());
+        // A concurrent first computation may have finished first; keep it.
+        let mut slot = self.master_forms.lock().map_err(poisoned)?;
+        Ok(Arc::clone(slot.get_or_insert_with(|| Arc::new(forms))))
     }
 }
 
@@ -245,14 +309,7 @@ impl Vakint {
         numerator: AtomView,
         matched: &ReplacementRules,
     ) -> Result<Vec<IntegralKey>, VakintError> {
-        let family = application.own_family()?;
-        let scalar = FamilyScalarNumeratorService::try_new(
-            &family,
-            S.dot,
-            (1..=5).map(|axis| S.k.call(axis)).collect(),
-            settings.rustred_scalar_numerator_limits,
-        )
-        .map_err(native_failure)?;
+        let scalar = application.scalar_numerator_service(settings)?;
         self.witness_keys_with(settings, &scalar, numerator, matched)
     }
 
@@ -349,7 +406,7 @@ impl Vakint {
                 Err(error) => return Err(error),
             };
         let application = self.saved_application(settings)?;
-        let forms = application.master_forms();
+        let forms = application.master_forms()?;
         // Masters on the same colored graph first; then masters on another
         // graph with the same colored line-matroid profile (2-isomorphic
         // embeddings), compared by matroid-level maps.
@@ -376,29 +433,33 @@ impl Vakint {
             outcome("no_candidate", 0, 0);
             return Ok(None);
         }
-        let memo = memo_key(&contracted, &contracted_numerator, &mass);
+        // A miss holds for the registry the candidates were matched in and
+        // for the matching and lowering policy they were ruled out under.
+        let memo = MissKey {
+            registry: self.topologies.registry_identity(),
+            policy: WitnessPolicy::from(settings),
+            input: memo_key(&contracted, &contracted_numerator, &mass),
+        };
         if application
             .master_transport_misses
             .lock()
-            .map_err(failure)?
+            .map_err(poisoned)?
             .contains(&memo)
         {
             outcome("not_a_master_memoized", candidates.len(), 0);
             return Ok(None);
         }
-        let terminals = application.own_terminals()?;
+        let terminals = application.own_terminals();
         // One lowering service for every map of this call.
-        let family = application.own_family()?;
-        let scalar = FamilyScalarNumeratorService::try_new(
-            &family,
-            S.dot,
-            (1..=5).map(|axis| S.k.call(axis)).collect(),
-            settings.rustred_scalar_numerator_limits,
-        )
-        .map_err(native_failure)?;
+        let scalar = application.scalar_numerator_service(settings)?;
         let mut tried = 0;
+        // Whether every candidate was ruled out by the master test itself;
+        // a candidate abandoned on a structural failure leaves the input
+        // undecided, and an undecided input is not memoized.
+        let mut definitive = true;
         for (form, matroid) in &candidates {
             let Some((target, base)) = parent_form(&form.key, form.parent, &mass) else {
+                definitive = false;
                 continue;
             };
             let Some(witness) = self
@@ -406,6 +467,7 @@ impl Vakint {
                 .match_topologies_to_user_input(target.as_view(), settings.allow_unknown_integrals)?
                 .filter(|witness| matches!(witness.canonical_topology, Topology::FiveLoop(_)))
             else {
+                definitive = false;
                 continue;
             };
             // The maps are offered lazily: the first map whose transported
@@ -426,9 +488,12 @@ impl Vakint {
                 ) {
                     Ok(keys) => keys,
                     Err(error) if resource_error(&error) => return Err(error),
-                    Err(_) => return Ok(false),
+                    Err(_) => {
+                        definitive = false;
+                        return Ok(false);
+                    }
                 };
-                if !keys.is_empty() && keys.iter().all(|key| terminals.contains(key)) {
+                if !keys.is_empty() && keys.iter().all(|key| terminals.contains_key(key)) {
                     accepted = Some((transported, keys.len()));
                     return Ok(true);
                 }
@@ -450,7 +515,8 @@ impl Vakint {
                 )
             };
             match found {
-                Ok(_) | Err(VakintError::InvalidIntegralFormat(_)) => {}
+                Ok(_) => {}
+                Err(VakintError::InvalidIntegralFormat(_)) => definitive = false,
                 Err(error) => return Err(error),
             }
             let Some((transported, keys)) = accepted else {
@@ -462,21 +528,79 @@ impl Vakint {
             outcome("master", candidates.len(), tried);
             return Ok(Some(witness));
         }
-        application
-            .master_transport_misses
-            .lock()
-            .map_err(failure)?
-            .insert(memo);
-        outcome("not_a_master", candidates.len(), tried);
+        if definitive {
+            application
+                .master_transport_misses
+                .lock()
+                .map_err(poisoned)?
+                .insert(memo);
+            outcome("not_a_master", candidates.len(), tried);
+        } else {
+            outcome("undecided", candidates.len(), tried);
+        }
         Ok(None)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use rustred::solver::CandidateRoutedApplicationObserver;
+
     use super::*;
     use crate::rustred_evaluation::master_transport::tests::{lines, long_form};
-    use crate::utils::vakint_macros::vk_parse;
+    use crate::utils::vakint_macros::{vk_parse, vk_symbol};
+
+    fn miss(registry: &RegistryIdentity, settings: &VakintSettings, index: u16) -> MissKey {
+        let mut input = [0u8; 32];
+        input[..2].copy_from_slice(&index.to_le_bytes());
+        MissKey {
+            registry: registry.clone(),
+            policy: WitnessPolicy::from(settings),
+            input,
+        }
+    }
+
+    /// A memoized non-master holds only for its registry and policy, and the
+    /// memo keeps the newest [`MAX_MISSES`] inputs.
+    #[test]
+    fn non_master_memo_is_bounded_and_keyed_by_registry_and_policy() {
+        Vakint::initialize_vakint_symbols();
+        let registry = crate::topologies::Topologies::generate_topologies()
+            .unwrap()
+            .registry_identity();
+        let other = crate::topologies::Topologies::generate_topologies()
+            .unwrap()
+            .registry_identity();
+        let settings = VakintSettings::default();
+        let strict = VakintSettings {
+            verify_numerator_identification: true,
+            ..Default::default()
+        };
+        let indexed = VakintSettings {
+            use_dot_product_notation: !settings.use_dot_product_notation,
+            ..Default::default()
+        };
+        let mut misses = MasterTransportMisses::default();
+        misses.insert(miss(&registry, &settings, 0));
+        misses.insert(miss(&registry, &settings, 0));
+        assert_eq!(misses.len(), 1);
+        assert!(misses.contains(&miss(&registry, &settings, 0)));
+        assert!(!misses.contains(&miss(&other, &settings, 0)));
+        assert!(!misses.contains(&miss(&registry, &strict, 0)));
+        assert!(!misses.contains(&miss(&registry, &indexed, 0)));
+        let last = u16::try_from(MAX_MISSES).unwrap();
+        for index in 1..=last {
+            misses.insert(miss(&registry, &settings, index));
+        }
+        assert_eq!(misses.len(), MAX_MISSES);
+        assert!(!misses.contains(&miss(&registry, &settings, 0)));
+        assert!(misses.contains(&miss(&registry, &settings, 1)));
+        assert!(misses.contains(&miss(&registry, &settings, last)));
+        misses.clear();
+        assert_eq!(misses.len(), 0);
+    }
 
     /// A common-basis integrand in its first defining parent, as
     /// `admission_census_tests::input_for_key` builds it.
@@ -773,7 +897,11 @@ mod tests {
             .with_rustred_application(&mut settings, &directory)
             .unwrap();
         let application = engine.saved_application(&settings).unwrap();
-        let terminals = application.own_terminals().unwrap();
+        let terminals = application
+            .own_terminals()
+            .keys()
+            .cloned()
+            .collect::<BTreeSet<_>>();
         let transported_keys = |integral: &Atom, numerator: &Atom| {
             let (mut integral, mut numerator) = (integral.clone(), numerator.clone());
             engine
@@ -897,7 +1025,11 @@ mod tests {
                 .collect::<BTreeSet<_>>();
             (fingerprint, products)
         };
-        let terminals = application.own_terminals().unwrap();
+        let terminals = application
+            .own_terminals()
+            .keys()
+            .cloned()
+            .collect::<BTreeSet<_>>();
         let masters = vk_parse!("RustRedMaster(args__)").unwrap().to_pattern();
         // The identity of a master the loaded package declares without any
         // coefficient (every five-loop terminal up to data v0.2.0; none from

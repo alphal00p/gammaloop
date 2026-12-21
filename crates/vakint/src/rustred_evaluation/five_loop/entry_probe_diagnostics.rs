@@ -1,7 +1,7 @@
 //! Manual two-case eligibility diagnosis. No IBPs or new admission authority.
 //! The rank-zero-order hypothesis below is retained as negative diagnostic
-//! evidence: it fails on gen54's singleton high-rank candidate, as recorded in
-//! five_loop_application.typ. It is not an acceptance gate or a slow-CI test.
+//! evidence: it fails on gen54's singleton high-rank candidate. It is not an
+//! acceptance gate or a slow-CI test.
 use super::*;
 use serde_json::json;
 

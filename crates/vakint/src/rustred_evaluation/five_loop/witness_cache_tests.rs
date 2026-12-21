@@ -1,5 +1,8 @@
 use super::*;
-use crate::{Topologies, Vakint};
+use crate::{
+    EvaluationMethod, EvaluationOrder, RustRedEvaluationError, RustRedEvaluationOptions,
+    Topologies, Vakint, VakintError, vakint_parse,
+};
 
 fn registry() -> Topologies {
     Vakint::initialize_vakint_symbols();
@@ -213,10 +216,42 @@ fn same_witness(left: &ReplacementRules, right: &ReplacementRules) {
     assert_eq!(left.short_expression, right.short_expression);
 }
 
+/// A looked-up candidate counts as a hit only once its caller reuses it; an
+/// invalidated candidate counts as a miss.
+#[test]
+fn witness_memo_counts_reused_candidates_as_hits_and_invalidated_ones_as_misses() {
+    let registry = registry();
+    let policy = Policy::from(&VakintSettings::default());
+    let mut cache = WitnessCache::new(4, 1024 * 1024);
+    insert(&mut cache, &registry, 1);
+    let lookup = |cache: &mut WitnessCache| {
+        cache.get(
+            &registry.registry_identity(),
+            &policy,
+            Atom::num(1).as_view(),
+            Atom::one().as_view(),
+        )
+    };
+    let candidate = lookup(&mut cache).unwrap();
+    assert_eq!(cache.statistics().hits, 0);
+    assert_eq!(cache.statistics().misses, 0);
+    cache.record_hit();
+    assert_eq!(cache.statistics().hits, 1);
+    cache.invalidate(&candidate);
+    let statistics = cache.statistics();
+    assert_eq!(
+        (statistics.hits, statistics.misses, statistics.invalidations),
+        (1, 1, 1)
+    );
+    assert_eq!(statistics.retained_entries, 0);
+    assert_eq!(statistics.tracked_atom_bytes, 0);
+    assert!(lookup(&mut cache).is_none());
+    assert_eq!(cache.statistics().misses, 2);
+}
+
 #[test]
 #[ignore = "requires an external five-loop saved application admitting the scalar banana; no IBP generation"]
 fn external_package_witness_memo_preserves_native_minimum_and_policy() {
-    use crate::{EvaluationMethod, EvaluationOrder, RustRedEvaluationOptions, vakint_parse};
     let path = std::env::var_os("VAKINT_SAVED_APPLICATION").expect("external application required");
     let mut settings = VakintSettings {
         evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
@@ -288,7 +323,9 @@ fn external_package_witness_memo_preserves_native_minimum_and_policy() {
         1
     );
 
+    // Count limits are diagnostics: they bind only with diagnostics enabled.
     let mut strict = settings.clone();
+    strict.rustred_momentum_match_limits = strict.rustred_momentum_match_limits.with_diagnostics();
     strict
         .rustred_momentum_match_limits
         .max_orientation_candidates = 0;
@@ -297,6 +334,8 @@ fn external_package_witness_memo_preserves_native_minimum_and_policy() {
         Err(crate::VakintError::MomentumMatchResourceLimit { .. })
     ));
     let mut strict = settings.clone();
+    strict.rustred_scalar_numerator_limits =
+        strict.rustred_scalar_numerator_limits.with_diagnostics();
     strict.rustred_scalar_numerator_limits.max_input_nodes = 0;
     assert!(
         engine
@@ -411,6 +450,14 @@ fn external_package_witness_memo_preserves_native_minimum_and_policy() {
             .invalidations,
         1
     );
+    // The invalidated candidate is a miss, not a hit.
+    assert_eq!(
+        engine
+            .rustred_application_witness_cache_statistics()
+            .unwrap()
+            .hits,
+        3
+    );
     println!("native_minimum_witness_exact_parity=passed");
     println!(
         "witness_memo={:?}",
@@ -425,18 +472,25 @@ fn external_package_witness_memo_preserves_native_minimum_and_policy() {
     assert_eq!(cleared.retained_entries, 0);
     assert_eq!(cleared.tracked_atom_bytes, 0);
 
-    // A panic in optional observational memo state must not prevent the
-    // unchanged exact matching path from succeeding afterward.
+    // A panic while the memo is held leaves its state unknown: matching and
+    // the memo statistics fail explicitly instead of bypassing it.
     let application = engine.saved_application(&settings).unwrap();
     let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _guard = application.witnesses.lock().unwrap();
         panic!("intentional witness-memo poisoning control");
     }));
     assert!(poisoned.is_err());
-    let without_memo = engine
-        .match_rustred_input(&settings, input.as_view(), numerator.as_view())
-        .unwrap()
-        .unwrap();
-    same_witness(&first, &without_memo);
-    println!("poisoned_optional_witness_memo_bypassed=passed");
+    assert!(matches!(
+        engine.match_rustred_input(&settings, input.as_view(), numerator.as_view()),
+        Err(VakintError::RustRedEvaluation(
+            RustRedEvaluationError::CacheLockPoisoned
+        ))
+    ));
+    assert!(matches!(
+        engine.rustred_application_witness_cache_statistics(),
+        Err(VakintError::RustRedEvaluation(
+            RustRedEvaluationError::CacheLockPoisoned
+        ))
+    ));
+    println!("poisoned_witness_memo_fails_explicitly=passed");
 }

@@ -48,10 +48,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustred::family::IntegralKey;
+use rustred::resources::ResourceLimitError;
 use rustred::scalar_numerator::FamilyScalarNumeratorService;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::domains::rational::Rational;
-use symbolica::id::Replacement;
 
 use super::super::numerator::{MatchedScalarInput, ScalarNumeratorForm};
 use crate::symbols::S;
@@ -115,6 +115,9 @@ pub(super) enum Refusal {
     Coefficient(String),
     /// The distinct coefficients were not proven independent over Q.
     DependentCoefficients(usize),
+    /// Cancellation or a resource limit stopped the screen: the request
+    /// stops as well, instead of falling back to the full lowering.
+    Stopped(ResourceLimitError),
 }
 
 impl std::fmt::Display for Refusal {
@@ -129,6 +132,7 @@ impl std::fmt::Display for Refusal {
             Self::DependentCoefficients(count) => {
                 write!(f, "{count} coefficients not proven independent")
             }
+            Self::Stopped(error) => write!(f, "stopped: {error}"),
         }
     }
 }
@@ -244,28 +248,6 @@ fn collect_opaque(view: AtomView, opaque: &mut Vec<Atom>) {
     }
 }
 
-/// Replace every opaque atom of a coefficient by its value.
-fn substitute_opaque(view: AtomView, opaque: &[Atom], values: &[Atom]) -> Atom {
-    match view {
-        AtomView::Fun(_) => opaque
-            .iter()
-            .position(|known| known.as_view() == view)
-            .map_or_else(|| view.to_owned(), |index| values[index].clone()),
-        AtomView::Add(sum) => Atom::sum(
-            sum.iter()
-                .map(|term| substitute_opaque(term, opaque, values))
-                .collect::<Vec<_>>(),
-        ),
-        AtomView::Mul(product) => product.iter().fold(Atom::one(), |value, factor| {
-            value * substitute_opaque(factor, opaque, values)
-        }),
-        AtomView::Pow(power) => {
-            substitute_opaque(power.get_base(), opaque, values).pow(power.get_exp().to_owned())
-        }
-        AtomView::Num(_) | AtomView::Var(_) => view.to_owned(),
-    }
-}
-
 /// Whether `view` has the variable `symbol` outside function atoms (opaque
 /// atoms may carry it inside: they are independent of it in the zero test).
 fn has_free_variable(view: AtomView, symbol: Symbol) -> bool {
@@ -325,10 +307,12 @@ fn decompose_regulator(view: AtomView, regulator: Symbol) -> Option<(Atom, BTree
                 *number = &*number * &view.to_owned().pow(Atom::num(exponent));
             }
             AtomView::Var(variable) if variable.get_symbol() == regulator => {
-                *bases.entry(view.to_owned()).or_insert(0) += exponent;
+                let total = bases.entry(view.to_owned()).or_insert(0);
+                *total = total.checked_add(exponent)?;
             }
             AtomView::Add(_) if regulator_degree(view, regulator).is_some() => {
-                *bases.entry(view.to_owned()).or_insert(0) += exponent;
+                let total = bases.entry(view.to_owned()).or_insert(0);
+                *total = total.checked_add(exponent)?;
             }
             AtomView::Add(_) if rewrite => {
                 let fraction = view.to_owned().together();
@@ -375,18 +359,18 @@ fn decompose_regulator(view: AtomView, regulator: Symbol) -> Option<(Atom, BTree
 /// Deterministic, well spread sample value of variable `index` at `point`.
 /// `generic` (tensor grammar) draws each value independently; otherwise the
 /// plain grammar's original points (each variable a quadratic in the point).
-fn sample_value(index: usize, point: usize, generic: bool) -> Atom {
+fn sample_value(index: usize, point: usize, generic: bool) -> Rational {
     let numerator = if generic {
-        let mut z = ((index as u64) << 32 | point as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        let mut z = ((index as u64) << 32 | point as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ (z >> 31)) % 999_983) as i64 + 1
     } else {
         7919 * (index as i64 + 1)
             + 104_729 * (point as i64 + 1)
             + (index as i64 + 3) * (point as i64 + 5) * (point as i64 + 7)
     };
-    Atom::num(numerator) / Atom::num(1_000_003)
+    Rational::new(numerator, 1_000_003)
 }
 
 /// Polynomial or rational function of plain variables with rational numbers
@@ -455,23 +439,52 @@ fn scalar_product_degree(view: AtomView) -> Option<u32> {
     }
 }
 
-/// Evaluate a coefficient at a rational point (its opaque atoms at `values`),
-/// or `None` at a pole.
+/// Largest integer exponent magnitude [`power`] evaluates; a larger one is
+/// left to the full lowering.
+const MAX_EVALUATED_EXPONENT: u64 = 4096;
+
+/// `base^exponent` exactly, or `None` for a negative power of zero or an
+/// exponent above [`MAX_EVALUATED_EXPONENT`] in magnitude.
+fn power(base: &Rational, exponent: i64) -> Option<Rational> {
+    let magnitude = exponent.unsigned_abs();
+    if magnitude > MAX_EVALUATED_EXPONENT || (exponent < 0 && base.is_zero()) {
+        return None;
+    }
+    let value = base.pow(magnitude);
+    Some(if exponent < 0 { value.inv() } else { value })
+}
+
+/// Exact value of a coefficient with its variables at `point` and its opaque
+/// atoms at `values`, or `None` at a pole, at an unassigned variable or
+/// function atom, or outside the rational grammar.
 fn evaluate(
-    coefficient: &Atom,
-    point: &[Replacement],
+    view: AtomView,
+    point: &BTreeMap<Symbol, Rational>,
     opaque: &[Atom],
-    values: &[Atom],
-) -> Option<Atom> {
-    let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if opaque.is_empty() {
-            coefficient.replace_multiple(point)
-        } else {
-            substitute_opaque(coefficient.as_view(), opaque, values).replace_multiple(point)
+    values: &[Rational],
+) -> Option<Rational> {
+    match view {
+        AtomView::Num(_) => rational(view),
+        AtomView::Var(variable) => point.get(&variable.get_symbol()).cloned(),
+        AtomView::Fun(_) => opaque
+            .iter()
+            .position(|known| known.as_view() == view)
+            .map(|index| values[index].clone()),
+        AtomView::Add(sum) => sum.iter().try_fold(Rational::zero(), |total, term| {
+            Some(&total + &evaluate(term, point, opaque, values)?)
+        }),
+        AtomView::Mul(product) => product.iter().try_fold(Rational::one(), |total, factor| {
+            Some(&total * &evaluate(factor, point, opaque, values)?)
+        }),
+        AtomView::Pow(pow) => {
+            let exponent = rational(pow.get_exp())?;
+            if !exponent.is_integer() {
+                return None;
+            }
+            let exponent = exponent.numerator().to_i64()?;
+            power(&evaluate(pow.get_base(), point, opaque, values)?, exponent)
         }
-    }))
-    .ok()?;
-    rational(value.as_view()).map(|_| value)
+    }
 }
 
 /// Exact rank test over Q: Gaussian elimination on normalized numeric atoms.
@@ -528,8 +541,10 @@ impl NumeratorGroups {
             && has_opaque_atom(numerator)
         {
             let distributed = numerator.to_owned().expand_in(Atom::var(S.dot));
-            if let Ok(groups) = Self::regulated(distributed.as_view(), regulator) {
-                return Ok(groups);
+            let regulated = Self::regulated(distributed.as_view(), regulator);
+            // A stopped screen is not retried through another grammar.
+            if matches!(regulated, Ok(_) | Err(Refusal::Stopped(_))) {
+                return regulated;
             }
         }
         Self::try_new_with(numerator, opaque)
@@ -629,9 +644,13 @@ impl NumeratorGroups {
             // Tensor grammar: dependent coefficients are folded onto a basis.
             return decomposition
                 .fold_onto_basis()
+                .map_err(Refusal::Stopped)?
                 .ok_or(Refusal::DependentCoefficients(count));
         }
-        if decomposition.coefficients_are_independent() {
+        if decomposition
+            .coefficients_are_independent()
+            .map_err(Refusal::Stopped)?
+        {
             Ok(decomposition)
         } else {
             Err(Refusal::DependentCoefficients(count))
@@ -736,7 +755,16 @@ impl NumeratorGroups {
             let mut degree = 0u64;
             for (base, low) in &lowest {
                 let exponent = bases.get(base).copied().unwrap_or(0);
-                degree += u64::from(degrees[base]) * (exponent - low) as u64;
+                // `low` is the lowest exponent of `base`, so the excess is
+                // never negative.
+                degree = exponent
+                    .checked_sub(*low)
+                    .and_then(|excess| u64::try_from(excess).ok())
+                    .and_then(|excess| u64::from(degrees[base]).checked_mul(excess))
+                    .and_then(|excess| degree.checked_add(excess))
+                    .ok_or_else(|| {
+                        Refusal::Coefficient("regulator degree bound overflow".into())
+                    })?;
             }
             bound = bound.max(degree);
         }
@@ -746,18 +774,19 @@ impl NumeratorGroups {
             )));
         }
         // bound + 1 distinct regulator values where no base vanishes.
-        let mut points = Vec::<Vec<Atom>>::new();
+        let mut points = Vec::<Vec<Rational>>::new();
         let mut candidate = 0i64;
         while points.len() as u64 <= bound {
             candidate += 1;
             if candidate > 4 * (bound as i64 + 8) {
                 return Err(Refusal::Coefficient("no regulator points".into()));
             }
-            let value = Atom::num(2 * candidate + 1) / Atom::num(17);
-            let point = [Replacement::new(Atom::var(regulator), value)];
+            let point = BTreeMap::from([(regulator, Rational::new(2 * candidate + 1, 17))]);
             let values = lowest
                 .keys()
-                .map(|base| evaluate(base, &point, &[], &[]).filter(|value| !value.is_zero()))
+                .map(|base| {
+                    evaluate(base.as_view(), &point, &[], &[]).filter(|value| !value.is_zero())
+                })
                 .collect::<Option<Vec<_>>>();
             if let Some(values) = values {
                 points.push(values);
@@ -768,13 +797,13 @@ impl NumeratorGroups {
             points
                 .iter()
                 .map(|values| {
-                    let mut value = number * factor;
+                    let mut value = rational((number * factor).as_view())?;
                     for (base, base_value) in lowest.keys().zip(values) {
                         if let Some(exponent) = bases.get(base) {
-                            value *= base_value.pow(Atom::num(*exponent));
+                            value = &value * &power(base_value, *exponent)?;
                         }
                     }
-                    rational(value.as_view())
+                    Some(value)
                 })
                 .collect()
         };
@@ -815,6 +844,7 @@ impl NumeratorGroups {
         } else {
             class_groups
                 .basis_relations()
+                .map_err(Refusal::Stopped)?
                 .ok_or(Refusal::DependentCoefficients(count))?
         };
         let position = basis
@@ -890,13 +920,13 @@ impl NumeratorGroups {
 
     /// Prove linear independence of the distinct coefficients over Q with a
     /// nonsingular matrix of exact values at deterministic rational points.
-    fn coefficients_are_independent(&self) -> bool {
+    fn coefficients_are_independent(&self) -> Result<bool, ResourceLimitError> {
         // A single coefficient needs one nonzero exact value too: an
         // unexpanded identically zero coefficient is refused.
         if self.coefficients.is_empty() {
-            return true;
+            return Ok(true);
         }
-        self.evaluation_rows(false).is_some_and(full_row_rank)
+        Ok(self.evaluation_rows(false)?.is_some_and(full_row_rank))
     }
 
     /// Tensor grammar: an exact basis of the coefficients' span over Q, with
@@ -911,39 +941,47 @@ impl NumeratorGroups {
     /// The basis rows are independent, so the remaining coefficients are
     /// proven independent as before. `None` (full lowering) at a pole or when
     /// a candidate relation does not hold.
-    fn fold_onto_basis(self) -> Option<Self> {
+    fn fold_onto_basis(self) -> Result<Option<Self>, ResourceLimitError> {
         // A single coefficient too: identically zero, it is folded away.
         if self.coefficients.is_empty() {
-            return Some(self);
+            return Ok(Some(self));
         }
-        let (basis, lambdas) = self.basis_relations()?;
+        let Some((basis, lambdas)) = self.basis_relations()? else {
+            return Ok(None);
+        };
         if lambdas.is_empty() {
-            return Some(self);
+            return Ok(Some(self));
         }
         let position = basis
             .iter()
             .enumerate()
             .map(|(position, original)| (*original, position))
             .collect::<BTreeMap<_, _>>();
-        self.fold_parts(basis, lambdas, position)
+        Ok(self.fold_parts(basis, lambdas, position))
     }
 
     /// The basis of [`Self::fold_onto_basis`] (original indices, in order) and,
     /// for every other coefficient, its exactly verified expansion
     /// `(basis position, lambda)`. `None` at a pole, above 96 coefficients
-    /// (cubic cost) or when a candidate relation does not hold.
+    /// (cubic cost) or when a candidate relation does not hold; an error when
+    /// cancellation or a resource limit stops it.
     #[allow(clippy::type_complexity)]
-    fn basis_relations(&self) -> Option<(Vec<usize>, BTreeMap<usize, Vec<(usize, Atom)>>)> {
+    fn basis_relations(
+        &self,
+    ) -> Result<Option<(Vec<usize>, BTreeMap<usize, Vec<(usize, Atom)>>)>, ResourceLimitError> {
         if self.coefficients.len() > 96 {
-            return None;
+            return Ok(None);
         }
-        let rows = self.evaluation_rows(true)?;
+        let Some(rows) = self.evaluation_rows(true)? else {
+            return Ok(None);
+        };
         // Echelon rows with their pivot column and their combination of
         // original rows (only basis rows occur in a combination).
         let mut echelon = Vec::<(Vec<Atom>, usize, BTreeMap<usize, Atom>)>::new();
         let mut basis = Vec::<usize>::new();
         let mut relations = Vec::<(usize, BTreeMap<usize, Atom>)>::new();
         for (index, row) in rows.into_iter().enumerate() {
+            crate::execution::checkpoint()?;
             let mut reduced = row;
             let mut combination = BTreeMap::from([(index, Atom::num(1))]);
             for (echelon_row, pivot, echelon_combination) in &echelon {
@@ -968,10 +1006,11 @@ impl NumeratorGroups {
             }
         }
         if relations.is_empty() {
-            return Some((basis, BTreeMap::new()));
+            return Ok(Some((basis, BTreeMap::new())));
         }
         // Verify every candidate relation exactly.
         for (_, combination) in &relations {
+            crate::execution::checkpoint()?;
             let relation = Atom::sum(
                 combination
                     .iter()
@@ -979,7 +1018,7 @@ impl NumeratorGroups {
                     .collect::<Vec<_>>(),
             );
             if !relation.together().is_zero() {
-                return None;
+                return Ok(None);
             }
         }
         let position = basis
@@ -998,7 +1037,7 @@ impl NumeratorGroups {
                 (dependent, lambda)
             })
             .collect::<BTreeMap<_, _>>();
-        Some((basis, lambdas))
+        Ok(Some((basis, lambdas)))
     }
 
     /// Fold the coefficients' parts onto the basis (see [`Self::fold_onto_basis`]).
@@ -1063,8 +1102,9 @@ impl NumeratorGroups {
     }
 
     /// Exact values of every coefficient at `count + 2` deterministic rational
-    /// points ([`sample_value`]), or `None` at a pole.
-    fn evaluation_rows(&self, generic: bool) -> Option<Vec<Vec<Atom>>> {
+    /// points ([`sample_value`]), or `None` at a pole; an error when
+    /// cancellation or a resource limit stops it.
+    fn evaluation_rows(&self, generic: bool) -> Result<Option<Vec<Vec<Atom>>>, ResourceLimitError> {
         let count = self.coefficients.len();
         let symbols = self.symbols.iter().copied().collect::<Vec<_>>();
         // Two extra points tolerate an unlucky singular square sample.
@@ -1076,10 +1116,8 @@ impl NumeratorGroups {
                 symbols
                     .iter()
                     .enumerate()
-                    .map(|(index, symbol)| {
-                        Replacement::new(Atom::var(*symbol), sample_value(index, point, generic))
-                    })
-                    .collect::<Vec<_>>()
+                    .map(|(index, symbol)| (*symbol, sample_value(index, point, generic)))
+                    .collect::<BTreeMap<_, _>>()
             })
             .collect::<Vec<_>>();
         // Each opaque atom is a further independent variable.
@@ -1092,13 +1130,18 @@ impl NumeratorGroups {
             .collect::<Vec<_>>();
         let mut rows = Vec::with_capacity(count);
         for coefficient in &self.coefficients {
+            crate::execution::checkpoint()?;
             let mut row = Vec::with_capacity(points.len());
             for (point, values) in points.iter().zip(&opaque_values) {
-                row.push(evaluate(coefficient, point, &self.opaque, values)?);
+                let Some(value) = evaluate(coefficient.as_view(), point, &self.opaque, values)
+                else {
+                    return Ok(None);
+                };
+                row.push(Atom::num(value));
             }
             rows.push(row);
         }
-        Some(rows)
+        Ok(Some(rows))
     }
 
     /// Decide the admission of `witness` from the exact key support of the
@@ -1210,9 +1253,20 @@ impl NumeratorGroups {
         if regulated.entries.is_empty() {
             return Ok(Some(Screen::Admitted(Vec::new())));
         }
+        // Folding can cancel every entry of a part; such a part contributes
+        // nothing and is not lowered.
+        let referenced = regulated
+            .entries
+            .iter()
+            .map(|(_, part, _)| *part)
+            .collect::<BTreeSet<_>>();
         let mut numeric_mass = None;
         let mut lowered = Vec::with_capacity(regulated.parts.len());
-        for (degree, part) in &regulated.parts {
+        for (index, (degree, part)) in regulated.parts.iter().enumerate() {
+            if !referenced.contains(&index) {
+                lowered.push(Vec::new());
+                continue;
+            }
             let group = Group {
                 coefficient: 0,
                 degree: *degree,
@@ -1364,6 +1418,70 @@ mod tests {
     use crate::Vakint;
     use crate::utils::vakint_macros::vk_parse;
 
+    fn variable(name: &str) -> Symbol {
+        match vk_parse!(name).unwrap().as_view() {
+            AtomView::Var(variable) => variable.get_symbol(),
+            other => panic!("{other} is not a variable"),
+        }
+    }
+
+    /// Exact evaluation: rational values, integer powers (negative ones
+    /// inverted), opaque atoms at their values, and `None` at a pole, at an
+    /// unassigned variable or function atom, or above the exponent bound.
+    #[test]
+    fn exact_evaluation_handles_powers_poles_and_opaque_atoms() {
+        Vakint::initialize_vakint_symbols();
+        let x = variable("x");
+        let opaque = [vk_parse!("dot(p(1),p(2))").unwrap()];
+        let values = [Rational::new(2, 1)];
+        let at = |value: (i64, i64)| BTreeMap::from([(x, Rational::new(value.0, value.1))]);
+        let coefficient = vk_parse!("x^-2*(1+x)^3/3 + dot(p(1),p(2))").unwrap();
+        assert_eq!(
+            evaluate(coefficient.as_view(), &at((1, 2)), &opaque, &values),
+            Some(Rational::new(13, 2))
+        );
+        assert_eq!(
+            evaluate(coefficient.as_view(), &at((0, 1)), &opaque, &values),
+            None
+        );
+        assert_eq!(evaluate(coefficient.as_view(), &at((1, 2)), &[], &[]), None);
+        for outside in ["y*x", "log(x)", "x^(1/2)", "x^5000"] {
+            let outside = vk_parse!(outside).unwrap();
+            assert_eq!(
+                evaluate(outside.as_view(), &at((1, 2)), &opaque, &values),
+                None,
+                "{outside}"
+            );
+        }
+    }
+
+    /// A cancelled request stops the screen with its typed error instead of
+    /// refusing the numerator (which would run the full lowering).
+    #[test]
+    fn a_cancelled_screen_stops_instead_of_refusing() {
+        Vakint::initialize_vakint_symbols();
+        let plain = vk_parse!("x*dot(k(1),k(1)) + x^2*dot(k(2),k(2))").unwrap();
+        let tensor = vk_parse!(
+            "g(hedge(1,1),hedge(2,1))*dot(k(1),k(1)) + dot(p(1),p(1))*g(hedge(1,1),hedge(2,1))*dot(k(2),k(2))"
+        )
+        .unwrap();
+        assert!(NumeratorGroups::try_new_with(plain.as_view(), false).is_ok());
+        let cancellation = crate::Cancellation::default();
+        cancellation.cancel();
+        for (numerator, opaque) in [(&plain, false), (&tensor, true)] {
+            let refusal = cancellation
+                .run(|| NumeratorGroups::try_new_with(numerator.as_view(), opaque))
+                .err()
+                .unwrap();
+            assert!(matches!(refusal, Refusal::Stopped(_)), "{refusal}");
+        }
+        let regulated = cancellation
+            .run(|| NumeratorGroups::try_new_regulated(tensor.as_view(), true, Some(variable("ε"))))
+            .err()
+            .unwrap();
+        assert!(matches!(regulated, Refusal::Stopped(_)), "{regulated}");
+    }
+
     #[test]
     fn groups_split_coefficients_and_scalar_product_degrees() {
         Vakint::initialize_vakint_symbols();
@@ -1508,7 +1626,7 @@ mod tests {
             let numerator = vk_parse!(numerator).unwrap();
             let groups = NumeratorGroups::try_new_with(numerator.as_view(), true).unwrap();
             assert_eq!(groups.shape(), shape, "{numerator}");
-            assert!(groups.coefficients_are_independent());
+            assert!(groups.coefficients_are_independent().unwrap());
             let rebuilt = groups.groups.iter().fold(Atom::Zero, |sum, group| {
                 sum + &groups.coefficients[group.coefficient] * &group.part
             });

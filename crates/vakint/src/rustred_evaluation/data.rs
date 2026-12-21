@@ -778,6 +778,18 @@ impl Vakint {
     /// and RustRed reduction policy. Validates admission first via the active
     /// RustRed data loader, so an engine with forbidden vacuum data fails
     /// immediately before any outer process-wide scalar memo lookup.
+    ///
+    /// A request with a five-loop application (a configured
+    /// `rustred_artifact_path`, or loaded five-loop data) also identifies the
+    /// package it evaluates with, loaded or not: its authenticated content
+    /// digest, prepared options and frontend limits. The identity does not
+    /// depend on [`VakintSettings::n_cores`] or on whether the package is
+    /// already loaded.
+    ///
+    /// # Errors
+    ///
+    /// Forbidden or unreadable vacuum data, an unavailable or unreadable
+    /// five-loop application, or a poisoned application lock.
     pub fn scalar_memo_identity(&self, settings: &VakintSettings) -> Result<String, VakintError> {
         let data = self.rustred_data()?;
         let mut hasher = Sha256::new();
@@ -806,22 +818,14 @@ impl Vakint {
             format!(
                 "{:?}|{:?}",
                 settings.rustred_application_options.reduction_limits,
-                settings.rustred_ordered_weight_arithmetic()
+                // The selection, not its resolution on `n_cores` workers.
+                settings.ordered_weight_arithmetic
             )
             .as_bytes(),
         );
-        if let Ok(guard) = self.rustred_application.lock()
-            && let Some(app) = guard.as_ref()
-        {
-            hasher.update(b"|app:");
-            hasher.update(app.path.to_string_lossy().as_bytes());
-            hasher.update(
-                format!(
-                    "|{:?}|{:?}|{:?}",
-                    app.options, app.product_limits, app.application
-                )
-                .as_bytes(),
-            );
+        if let Some(application) = self.five_loop_application_identity(&data, settings)? {
+            hasher.update(b"|5L:");
+            hasher.update(application);
         }
         Ok(format!("{:x}", hasher.finalize()))
     }
@@ -833,19 +837,19 @@ impl Vakint {
         path: impl AsRef<Path>,
         max_loop_count: usize,
     ) -> Result<(), VakintError> {
-        self.load_external_data_on(path, max_loop_count, crate::default_n_cores())
+        self.load_external_data_on(path, max_loop_count, &default_activation())
     }
 
-    /// [`Self::load_external_data`] with the five-loop routes verified on
-    /// `n_cores` workers.
+    /// [`Self::load_external_data`] with a five-loop application prepared as
+    /// a request under `settings` would use it.
     pub(crate) fn load_external_data_on(
         &mut self,
         path: impl AsRef<Path>,
         max_loop_count: usize,
-        n_cores: usize,
+        settings: &VakintSettings,
     ) -> Result<(), VakintError> {
         let data = RustRedData::from_directory(path.as_ref(), "latest", max_loop_count)?;
-        self.activate_external_data(data, n_cores)
+        self.activate_external_data(data, settings)
     }
 
     /// Load native IBPs from a local pack or a sealed 1L–3L rules file. A bare
@@ -855,20 +859,20 @@ impl Vakint {
         loop_count: usize,
         path: impl AsRef<Path>,
     ) -> Result<(), VakintError> {
-        self.load_rustred_artifacts_on(loop_count, path, crate::default_n_cores())
+        self.load_rustred_artifacts_on(loop_count, path, &default_activation())
     }
 
-    /// [`Self::load_rustred_artifacts`] with the five-loop routes verified on
-    /// `n_cores` workers.
+    /// [`Self::load_rustred_artifacts`] with a five-loop application prepared
+    /// as a request under `settings` would use it.
     pub(crate) fn load_rustred_artifacts_on(
         &mut self,
         loop_count: usize,
         path: impl AsRef<Path>,
-        n_cores: usize,
+        settings: &VakintSettings,
     ) -> Result<(), VakintError> {
         let path = path.as_ref();
         if let Some(root) = RustRedData::release_root(path)? {
-            return self.load_external_data_on(root, loop_count, n_cores);
+            return self.load_external_data_on(root, loop_count, settings);
         }
         let family = super::artifact::shipped_family_for_loop_count(loop_count)
             .ok_or_else(|| failure("4L/5L IBPs require a local external-data pack; the explicit saved-application API also accepts a bare 5L application"))?;
@@ -903,24 +907,24 @@ impl Vakint {
         data.lower
             .insert(loop_count, LowerProgram::loaded(family, pack, snapshot));
         data.version = format!("local-{}", &digest[..16]);
-        self.activate_external_data(Arc::new(data), n_cores)
+        self.activate_external_data(Arc::new(data), settings)
     }
 
-    /// Validate and activate loaded packs; a five-loop application is
-    /// prepared with its routes verified on `n_cores` workers.
+    /// Validate and activate loaded packs. A five-loop application is
+    /// prepared as a request under `settings` would use it (the caller runs
+    /// this under their resource budget), so that request does not load it
+    /// again.
     pub(super) fn activate_external_data(
         &mut self,
         data: Arc<RustRedData>,
-        n_cores: usize,
+        settings: &VakintSettings,
     ) -> Result<(), VakintError> {
         let mut staged = self.clone();
         staged.rustred_data = Some(Arc::clone(&data));
         staged.rustred_application = Arc::default();
+        staged.rustred_application_loader = Arc::default();
         if data.loops.contains_key(&5) {
-            staged.saved_application(&crate::VakintSettings {
-                n_cores,
-                ..Default::default()
-            })?;
+            staged.saved_application(settings)?;
         }
         crate::execution::checkpoint()?;
         *self = staged;
@@ -930,11 +934,24 @@ impl Vakint {
     }
 }
 
+/// The settings the public loaders prepare a five-loop application with:
+/// the defaults, with routes verified on the default worker count.
+fn default_activation() -> VakintSettings {
+    VakintSettings {
+        n_cores: crate::default_n_cores(),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use resources::{ResourceBudget, ResourceLimitError, ResourceLimits};
+
     use super::*;
     use crate::{RustRedMasterMode, VakintSettings, vakint_parse};
-    use std::collections::BTreeSet;
 
     fn vendored_directory() -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();
@@ -1184,10 +1201,6 @@ mod tests {
 
     #[test]
     fn failed_vendored_initialization_remains_retryable_and_warm_hits_check_resources() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        use resources::{ResourceBudget, ResourceLimitError, ResourceLimits};
-
         let cell = OnceCell::new();
         let calls = AtomicUsize::new(0);
         let budget = ResourceBudget::with_memory_monitor(
@@ -1231,7 +1244,6 @@ mod tests {
 
     #[test]
     fn finite_constant_payloads_are_validated_and_participate_in_snapshot_identity() {
-        use symbolica::atom::AtomCore;
         let original = RustRedData::vendored().unwrap();
         let valid = serde_json::json!({
             "symbol": "vakint::K5Moment(1)", "value": "1.25",
@@ -1309,7 +1321,6 @@ mod tests {
 
     #[test]
     fn finite_constant_symbolic_definitions_are_validated_and_checked_against_metadata() {
-        use symbolica::atom::AtomCore;
         let original = RustRedData::vendored().unwrap();
         let load = |rows: Vec<serde_json::Value>| {
             let bytes = serde_json::to_vec(&rows).unwrap();
@@ -1614,8 +1625,6 @@ mod tests {
                 );
                 #[cfg(feature = "feynkit-ingress")]
                 {
-                    use symbolica::atom::AtomCore;
-
                     let dimension = symbolica::atom::Atom::var(feynkit_graph::symbols::dimension());
                     let kinematics =
                         feynkit_kinematics::Kinematics::in_dimension(&dimension).unwrap();
@@ -1857,6 +1866,52 @@ mod tests {
             data.manifest.masters.len(),
             release.version,
             graph.display(),
+        );
+    }
+
+    /// The five-loop part of the scalar memo identity names the package a
+    /// request evaluates with before it is loaded: two packages never share
+    /// it, switching between them is stable, replacing a package's content
+    /// changes it, the worker count does not, and an absent package is an
+    /// error rather than an identity without one.
+    #[test]
+    fn scalar_memo_identity_names_the_requested_unloaded_five_loop_application() {
+        let engine = Vakint::new().unwrap();
+        let package = |content: &str| {
+            let directory = tempfile::tempdir().unwrap();
+            fs::write(directory.path().join("application.json"), content).unwrap();
+            directory
+        };
+        let (a, b) = (package(r#"{"package":"a"}"#), package(r#"{"package":"b"}"#));
+        let request = |path: &Path, n_cores: usize| VakintSettings {
+            rustred_artifact_path: Some(path.to_owned()),
+            n_cores,
+            ..Default::default()
+        };
+        let identity = |settings: &VakintSettings| engine.scalar_memo_identity(settings).unwrap();
+        let without = identity(&VakintSettings::default());
+        let first = identity(&request(a.path(), 1));
+        assert_ne!(first, without);
+        let second = identity(&request(b.path(), 1));
+        assert_ne!(first, second);
+        assert_eq!(identity(&request(a.path(), 1)), first);
+        assert_eq!(identity(&request(b.path(), 1)), second);
+        assert_eq!(identity(&request(a.path(), 4)), first);
+        assert_eq!(
+            identity(&VakintSettings {
+                n_cores: 4,
+                ..Default::default()
+            }),
+            without
+        );
+        fs::write(a.path().join("application.json"), r#"{"package":"a2"}"#).unwrap();
+        let replaced = identity(&request(a.path(), 1));
+        assert_ne!(replaced, first);
+        assert_ne!(replaced, second);
+        assert!(
+            engine
+                .scalar_memo_identity(&request(&a.path().join("missing"), 1))
+                .is_err()
         );
     }
 }

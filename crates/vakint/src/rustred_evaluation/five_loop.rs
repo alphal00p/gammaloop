@@ -7,17 +7,17 @@
 //! guards retain their scalar parameters. RustRed owns scalar lowering and rule
 //! application; this adapter performs no IBP search or master substitution.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-    path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex},
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use super::data::RustRedData;
 use super::experimental::timing::MathSpan;
 use super::parallel;
 use rustred::algebra::Coefficient;
-use rustred::family::IntegralKey;
+use rustred::family::{IntegralFamily, IntegralKey};
 use rustred::input::{Compiler, Limits, LoweringLimits, TextProject, TextPropagator};
 use rustred::reduction::terminal_normalization::{
     VacuumFactor, VacuumProductChartLimits, VacuumProductProjection, VacuumProductReducer,
@@ -27,23 +27,23 @@ use rustred::reduction::terminal_normalization::{
 use rustred::scalar_numerator::{FamilyScalarNumeratorService, ScalarNumeratorLimits};
 use rustred::solver::CandidateRoutedApplicationObserver;
 use rustred_app::{
-    PreparedSavedApplication, SAVED_ROUTE_PREPARATION_SCHEMA, SavedApplicationOptions,
-    SavedApplicationProductChartStatistics, SavedApplicationProductStatistics, SavedRouteAddon,
-    SavedRoutePreparationSource, load_saved_application_with_route_addon,
+    PreparedSavedApplication, SAVED_ROUTE_PREPARATION_SCHEMA, SavedApplicationIntegral,
+    SavedApplicationOptions, SavedApplicationProductChartStatistics,
+    SavedApplicationProductStatistics, SavedRouteAddon, SavedRoutePreparationSource,
+    load_saved_application_with_route_addon,
 };
 use sha2::{Digest, Sha256};
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
-use super::{
-    MatchedContribution, RustRedEvaluationError, factor_projection,
-    factor_provider::ShippedFactorProvider,
-    numerator::{MatchedScalarInput, ScalarNumeratorForm},
-};
+use super::factor_provider::ShippedFactorProvider;
+use super::numerator::{MatchedScalarInput, ScalarNumeratorForm};
+use super::{MatchedContribution, RustRedEvaluationError, cache, factor_projection};
+use crate::symbols::S;
+use crate::topologies::FiveLoopCatalogue;
 use crate::topologies::five_loop::{ParentDescriptor, common_momentum_rows, descriptors};
 use crate::utils::vakint_macros::vk_symbol;
 use crate::{
     ReplacementRules, Topology, Vakint, VakintError, VakintExpression, VakintSettings, VakintTerm,
-    symbols::S,
 };
 
 static PARENTS: LazyLock<Vec<ParentDescriptor>> = LazyLock::new(descriptors);
@@ -133,30 +133,42 @@ impl Drop for RetainedBatchCleanup {
     }
 }
 
+/// One loaded, authenticated five-loop application package.
+///
+/// Only operations on the native application itself (admission, reduction,
+/// terminal products and their per-request reduction state) lock `prepared`.
+/// The immutable family and terminal inventory fixed at load are held
+/// outside it, so scalar lowering and master recognition run unlocked.
 pub(crate) struct SavedApplication {
     pub(super) prepared: Mutex<PreparedSavedApplication<15>>,
+    /// The package's own (common-basis) output family.
+    own_family: Arc<IntegralFamily>,
+    /// The remaining terminals (masters) of the package's own family, by
+    /// integral key: such a key reduces to itself.
+    own_terminals: BTreeMap<IntegralKey, SavedApplicationIntegral>,
     fingerprint: String,
     data_version: String,
     products: SavedApplicationProductStatistics,
     product_charts: SavedApplicationProductChartStatistics,
-    data: Arc<super::data::RustRedData>,
+    data: Arc<RustRedData>,
     witnesses: Mutex<WitnessCache>,
     /// The package masters in their own contracted long forms, prepared on
     /// the first master-transport attempt (see
-    /// [`Vakint::transport_rustred_master_term`]).
-    master_forms: std::sync::OnceLock<Vec<master_transport::MasterForm>>,
-    /// Contracted scalar inputs (digests) the master transport found not to
-    /// be masters, so a repeated input skips its map enumeration; cleared with
-    /// the witness memo.
-    master_transport_misses: Mutex<BTreeSet<[u8; 32]>>,
+    /// [`Vakint::transport_rustred_master_term`]). Only a completed
+    /// preparation is kept: a stopped or failed one is retried.
+    master_forms: Mutex<Option<Arc<Vec<master_transport::MasterForm>>>>,
+    /// Contracted scalar inputs the master transport definitively found not
+    /// to be masters under one recognition policy, so a repeated input skips
+    /// its map enumeration; bounded, and cleared with the witness memo.
+    master_transport_misses: Mutex<master_transport::MasterTransportMisses>,
     /// Ordered step-cache identity of the loaded package: its
     /// saved-application identity as rule tables and RustRed's binding
     /// (family, variables, policy).
-    step_cache: super::cache::OrderedCacheProgram,
+    step_cache: cache::OrderedCacheProgram,
     /// A request stopped by a cancellation or a resource limit left a failed
     /// one-time owner preparation behind: the native application keeps that
     /// failure for good, so the next request reloads the package.
-    poisoned: std::sync::atomic::AtomicBool,
+    poisoned: AtomicBool,
 }
 
 #[derive(Debug, Clone)]
@@ -166,7 +178,66 @@ pub(crate) struct LoadedApplication {
     pub(super) product_limits: VacuumProductReductionLimits,
     pub(super) application: Arc<SavedApplication>,
     bare: bool,
-    catalogue: Arc<crate::topologies::FiveLoopCatalogue>,
+    catalogue: Arc<FiveLoopCatalogue>,
+}
+
+impl LoadedApplication {
+    /// Whether this package serves a request for the canonical `path` under
+    /// `settings` without a reload: the same package, prepared with the same
+    /// options (see [`prepared_identity`]) and product limits, and not
+    /// poisoned by a stopped request.
+    fn serves(&self, path: &Path, settings: &VakintSettings) -> bool {
+        !self.application.is_poisoned()
+            && self.path == path
+            && prepared_identity(self.options)
+                == prepared_identity(super::application_options(settings))
+            && self.product_limits == settings.rustred_product_limits
+    }
+}
+
+/// The options that change a prepared application. Requests select their
+/// weight arithmetic and scheduler under the prepared-owner lock before
+/// reducing, and preparation workers only parallelize route verification
+/// during the load: none of them (all following [`VakintSettings::n_cores`])
+/// changes the prepared application, so none may reload and re-prepare it.
+fn prepared_identity(options: SavedApplicationOptions) -> SavedApplicationOptions {
+    SavedApplicationOptions {
+        ordered_weight_arithmetic: Default::default(),
+        ordered_scheduler: Default::default(),
+        preparation_workers: 1,
+        ..options
+    }
+}
+
+/// The official pack's five-loop saved application (`5L/ibps`), if the
+/// loaded external data have one on the file system.
+fn official_application_path(data: &RustRedData) -> Result<Option<PathBuf>, VakintError> {
+    Ok(data
+        .loops
+        .get(&5)
+        .map(|pack| pack.path("ibps"))
+        .transpose()?
+        .flatten())
+}
+
+/// The canonical application path a request selects: its configured
+/// `rustred_artifact_path`, otherwise the official pack's application.
+fn requested_application_path(
+    settings: &VakintSettings,
+    official: Option<&Path>,
+) -> Result<PathBuf, VakintError> {
+    let path = settings
+        .rustred_artifact_path
+        .as_deref()
+        .or(official)
+        .ok_or(RustRedEvaluationError::SavedApplicationUnavailable)?;
+    Ok(path.canonicalize().map_err(failure)?)
+}
+
+/// A poisoned lock of the loaded application's state: a panic interrupted
+/// an operation on it, so the state is not used again.
+fn poisoned<T>(_: PoisonError<T>) -> RustRedEvaluationError {
+    RustRedEvaluationError::CacheLockPoisoned
 }
 
 impl fmt::Debug for SavedApplication {
@@ -319,22 +390,20 @@ impl Vakint {
         let cached = application
             .witnesses
             .lock()
-            .ok()
-            .and_then(|mut cache| cache.get(&registry, &policy, integral, numerator));
+            .map_err(poisoned)?
+            .get(&registry, &policy, integral, numerator);
         if let Some(cached) = cached {
             // The memo lock is released before native lowering/package locking.
             // Typed policy errors propagate; a scope miss invalidates the entry.
-            match self.rustred_matched_input_support(settings, numerator, &cached.witness)? {
-                Some(support) if support == cached.accepted => {
-                    log::debug!(target: "vakint::saved_application", "phase=frontend_witness_memo_hit");
-                    return Ok(Some(cached.witness.clone()));
-                }
-                _ => {
-                    if let Ok(mut cache) = application.witnesses.lock() {
-                        cache.invalidate(&cached);
-                    }
-                }
+            let support =
+                self.rustred_matched_input_support(settings, numerator, &cached.witness)?;
+            let mut cache = application.witnesses.lock().map_err(poisoned)?;
+            if support.as_ref() == Some(&cached.accepted) {
+                cache.record_hit();
+                log::debug!(target: "vakint::saved_application", "phase=frontend_witness_memo_hit");
+                return Ok(Some(cached.witness.clone()));
             }
+            cache.invalidate(&cached);
         }
         let Some((witness, support)) =
             self.match_rustred_input_selected(settings, integral, numerator)?
@@ -346,9 +415,12 @@ impl Vakint {
         // the exact support their selection proved admitted.
         if matches!(witness.canonical_topology, Topology::FiveLoop(_))
             && let Some(support) = support.flatten()
-            && let Ok(mut cache) = application.witnesses.lock()
         {
-            cache.insert(registry, policy, integral, numerator, &witness, support);
+            application
+                .witnesses
+                .lock()
+                .map_err(poisoned)?
+                .insert(registry, policy, integral, numerator, &witness, support);
         }
         Ok(Some(witness))
     }
@@ -472,15 +544,7 @@ impl Vakint {
         let started = std::time::Instant::now();
         let threads = frontend_threads(settings);
         let application = self.saved_application(settings)?;
-        let prepared = application.prepared.lock().map_err(failure)?;
-        let scalar = FamilyScalarNumeratorService::try_new(
-            prepared.family(),
-            S.dot,
-            (1..=5).map(|axis| S.k.call(axis)).collect(),
-            settings.rustred_scalar_numerator_limits,
-        )
-        .map_err(native_failure)?;
-        let prepared = &*prepared;
+        let scalar = application.scalar_numerator_service(settings)?;
         let record = selection_record::enabled().then(selection_record::next_sequence);
         let groups = if settings.verify_numerator_identification
             || settings.rustred_scalar_numerator_limits.diagnostics_enabled
@@ -494,22 +558,25 @@ impl Vakint {
                 witness_screen::regulator_symbol(settings),
             )
         };
+        // A stopped grouping (cancellation, resource limit) stops the selection.
+        if let Err(witness_screen::Refusal::Stopped(error)) = &groups {
+            return Err(error.clone().into());
+        }
         let refusal = groups.as_ref().err().map(ToString::to_string);
         let groups = groups.ok();
         log::debug!(target: "vakint::five_loop_match", "phase=witness_screen_groups witnesses={} threads={threads} groups={:?}", witnesses.len(), groups.as_ref().map(witness_screen::NumeratorGroups::shape));
-        // Admission of a key is a pure function of the locked package; share
-        // it between witnesses. Errors are never cached.
+        // Admission of a key is a pure function of the immutable package;
+        // share it between witnesses. Errors are never cached. Only the
+        // native admission check itself locks the package.
         let admission = Mutex::new(BTreeMap::<IntegralKey, bool>::new());
         let admitted = |key: &IntegralKey| -> Result<bool, VakintError> {
-            if let Some(known) = admission.lock().map_err(failure)?.get(key) {
+            if let Some(known) = admission.lock().map_err(poisoned)?.get(key) {
                 return Ok(*known);
             }
-            let known = prepared
-                .routed_entry_is_admitted(key)
-                .map_err(native_failure)?;
+            let known = application.is_admitted(key)?;
             admission
                 .lock()
-                .map_err(failure)?
+                .map_err(poisoned)?
                 .insert(key.clone(), known);
             Ok(known)
         };
@@ -540,7 +607,7 @@ impl Vakint {
                 settings,
                 numerator,
                 &witnesses[index],
-                prepared,
+                &admitted,
                 &scalar,
             );
             if let Some(sequence) = record {
@@ -638,18 +705,13 @@ impl Vakint {
         // input is then already in masters and its reduction is the identity.
         // An empty support (a vanishing integrand) qualifies vacuously and still
         // precedes every nonempty key below.
-        let terminals = prepared
-            .remaining_terminals()
-            .iter()
-            .filter(|terminal| terminal.family_fingerprint() == prepared.family().fingerprint())
-            .map(|terminal| terminal.integral().clone())
-            .collect::<BTreeSet<IntegralKey>>();
+        let terminals = application.own_terminals();
         let terminal_only = heads
             .iter()
             .filter(|(index, _)| {
                 support_of(*index, &keys)
                     .iter()
-                    .all(|key| terminals.contains(key))
+                    .all(|key| terminals.contains_key(key))
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -742,23 +804,24 @@ impl Vakint {
         matched: &ReplacementRules,
     ) -> Result<Option<Vec<(IntegralKey, Atom)>>, VakintError> {
         let application = self.saved_application(settings)?;
-        let prepared = application.prepared.lock().map_err(failure)?;
-        let scalar = FamilyScalarNumeratorService::try_new(
-            prepared.family(),
-            S.dot,
-            (1..=5).map(|axis| S.k.call(axis)).collect(),
-            settings.rustred_scalar_numerator_limits,
+        let scalar = application.scalar_numerator_service(settings)?;
+        self.matched_input_key_with(
+            settings,
+            numerator,
+            matched,
+            &|key| application.is_admitted(key),
+            &scalar,
         )
-        .map_err(native_failure)?;
-        self.matched_input_key_with(settings, numerator, matched, &prepared, &scalar)
     }
 
+    /// The full key of one witness; `admitted` decides the saved entry-union
+    /// admission of each lowered key.
     fn matched_input_key_with(
         &self,
         settings: &VakintSettings,
         numerator: AtomView,
         matched: &ReplacementRules,
-        prepared: &PreparedSavedApplication<15>,
+        admitted: &(dyn Fn(&IntegralKey) -> Result<bool, VakintError> + Sync),
         scalar: &FamilyScalarNumeratorService<'_>,
     ) -> Result<Option<Vec<(IntegralKey, Atom)>>, VakintError> {
         #[cfg(all(
@@ -796,10 +859,7 @@ impl Vakint {
             .map_err(native_failure)?;
         let mut key = Vec::with_capacity(lowered.terms().len());
         for term in lowered.terms() {
-            if !prepared
-                .routed_entry_is_admitted(term.integral())
-                .map_err(native_failure)?
-            {
+            if !admitted(term.integral())? {
                 log::debug!(target: "vakint::five_loop_match", "phase=candidate_rejected lowered_count={} rejected_key={:?} lowered_keys_prefix={:?}", lowered.terms().len(), term.integral().powers(), lowered.terms().iter().take(4).map(|term| term.integral().powers()).collect::<Vec<_>>());
                 #[cfg(all(
                     test,
@@ -844,7 +904,9 @@ impl Vakint {
     /// terminals remain symbolic or produce an explicit numerical-data error.
     /// Clones share this immutable package and synchronized application cache.
     /// Only successful loading prepares and publishes the five-loop catalogue;
-    /// `Vakint::new` prepares just the ordinary lower-loop registry.
+    /// `Vakint::new` prepares just the ordinary lower-loop registry. An
+    /// official release is activated with the package prepared for
+    /// `settings`, under their resource budget, so it is loaded only once.
     pub fn with_rustred_application(
         mut self,
         settings: &mut VakintSettings,
@@ -853,19 +915,29 @@ impl Vakint {
         let mut configured = settings.clone();
         let path = path.as_ref();
         configured.rustred_artifact_path = Some(path.canonicalize().map_err(failure)?);
-        let data = self.rustred_data()?;
-        let root = super::data::RustRedData::release_root(path)?
-            .or_else(|| data.directory_root_for_ibps(5, path));
-        if let Some(root) = root
-            && !data.matches_directory(&root, 5)?
-        {
-            self.load_external_data_on(root, 5, configured.n_cores)?;
-        }
-        self.saved_application(&configured)?;
+        configured.with_resource_budget(|| {
+            let data = self.rustred_data()?;
+            let root =
+                RustRedData::release_root(path)?.or_else(|| data.directory_root_for_ibps(5, path));
+            if let Some(root) = root
+                && !data.matches_directory(&root, 5)?
+            {
+                self.load_external_data_on(root, 5, &configured)?;
+            }
+            self.saved_application(&configured).map(drop)
+        })?;
         *settings = configured;
         Ok(self)
     }
 
+    /// The application package of a request under `settings`, loaded and
+    /// prepared when the loaded one does not serve it (see
+    /// [`LoadedApplication::serves`]).
+    ///
+    /// The session lock is held only to inspect or install the loaded
+    /// package: reading, loading, preparing and the catalogue run outside it,
+    /// one load at a time (the engine's loader lock), so concurrent requests
+    /// never load the same package twice and readers never wait for a load.
     pub(crate) fn saved_application(
         &self,
         settings: &VakintSettings,
@@ -875,7 +947,7 @@ impl Vakint {
             /// The official 5L pack declares it and its sha256 matched.
             Declared(PathBuf),
             /// Declared but unusable here (missing, unlisted, sha256
-            /// mismatch, other format; reported on stderr): verify every
+            /// mismatch, other format; reported as a warning): verify every
             /// route.
             Rejected,
             /// Not declared: RustRed's default (a `route-preparation.rrbin`
@@ -885,10 +957,10 @@ impl Vakint {
         /// The add-on applies only to the official pack's own `ibps/` saved
         /// application; its file is checked against the pack manifest here
         /// (the data load skips it, like a shipped Ordered cache). A refusal
-        /// prints one line on stderr, as RustRed does for an add-on it
+        /// is logged as one warning, as RustRed reports an add-on it
         /// rejects; resource limits stopping the check are the load's error.
         fn route_preparation_addon(
-            data: &super::data::RustRedData,
+            data: &RustRedData,
             official: Option<&Path>,
             path: &Path,
         ) -> Result<RouteAddonChoice, RustRedEvaluationError> {
@@ -926,7 +998,7 @@ impl Vakint {
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| PathBuf::from(format!("5L/{}", declared.path)));
-            eprintln!(
+            log::warn!(
                 "vakint: 5L route preparation add-on {} not used ({reason}); verifying every \
                  route",
                 shown.display()
@@ -935,135 +1007,208 @@ impl Vakint {
         }
 
         let data = self.rustred_data()?;
-        let official_path = data
-            .loops
-            .get(&5)
-            .map(|pack| pack.path("ibps"))
-            .transpose()?
-            .flatten();
-        let path = settings
-            .rustred_artifact_path
-            .as_ref()
-            .or(official_path.as_ref())
-            .ok_or(RustRedEvaluationError::SavedApplicationUnavailable)?;
-        let path = path.canonicalize().map_err(failure)?;
-        let options = super::application_options(settings);
-        // Requests select their weight arithmetic and scheduler under the
-        // prepared-owner lock before reducing, and preparation workers only
-        // parallelize route verification during the load: none of them
-        // changes the prepared application, so none may reload and re-prepare
-        // the package.
-        let prepared_identity = |options: SavedApplicationOptions| SavedApplicationOptions {
-            ordered_weight_arithmetic: Default::default(),
-            ordered_scheduler: Default::default(),
-            preparation_workers: 1,
-            ..options
-        };
-        let mut loaded = self.rustred_application.lock().map_err(failure)?;
+        let official_path = official_application_path(&data)?;
+        let path = requested_application_path(settings, official_path.as_deref())?;
+        if let Some(application) = self.serving_application(&path, settings)? {
+            return Ok(application);
+        }
+        let _loading = self.rustred_application_loader.lock().map_err(poisoned)?;
+        // Another request may have installed the package while this one waited.
+        if let Some(application) = self.serving_application(&path, settings)? {
+            return Ok(application);
+        }
         // A package poisoned by a stopped request is dropped before its
-        // replacement loads (its memory is not held twice); the catalogue is
-        // kept. Cache records survive: the reloaded package has the same
-        // rule-table identity.
-        let mut kept_catalogue = None;
-        if loaded
-            .as_ref()
-            .is_some_and(|current| current.application.is_poisoned())
-            && let Some(poisoned) = loaded.take()
-        {
-            eprintln!(
+        // replacement loads (its memory is not held twice; it is released
+        // outside the session lock); the catalogue is kept. Cache records
+        // survive: the reloaded package has the same rule-table identity.
+        let (current_catalogue, stopped) = {
+            let mut loaded = self.rustred_application.lock().map_err(poisoned)?;
+            let stopped = loaded.take_if(|current| current.application.is_poisoned());
+            (
+                loaded
+                    .as_ref()
+                    .map(|current| Arc::clone(&current.catalogue)),
+                stopped,
+            )
+        };
+        let stopped = stopped.map(|stopped| stopped.catalogue);
+        if stopped.is_some() {
+            log::warn!(
                 "vakint: reloading the 5L application: a stopped request left a failed \
                  one-time owner preparation in it"
             );
-            kept_catalogue = Some(poisoned.catalogue);
         }
-        if loaded.as_ref().is_none_or(|current| {
-            current.path != path
-                || prepared_identity(current.options) != prepared_identity(options)
-                || current.product_limits != settings.rustred_product_limits
-        }) {
-            let bare = super::data::RustRedData::release_root(&path)?.is_none();
-            let started = std::time::Instant::now();
-            let identity = super::cache::saved_application_digest(&data, &path)?;
-            log::debug!(target: "vakint::saved_application", "phase=native_load_begin");
-            let route_addon = route_preparation_addon(&data, official_path.as_deref(), &path)?;
-            crate::execution::checkpoint().map_err(VakintError::from)?;
-            let prepared = load_saved_application_with_route_addon::<15>(
-                &path,
-                options,
-                match &route_addon {
-                    RouteAddonChoice::Declared(addon) => SavedRouteAddon::File(addon),
-                    RouteAddonChoice::Rejected => SavedRouteAddon::Disabled,
-                    RouteAddonChoice::Undeclared => SavedRouteAddon::Auto,
-                },
-            )
-            .map_err(native_failure)?;
-            // RustRed prints its own line when it rejects the add-on.
-            let routes = prepared.route_preparation();
-            log::debug!(
-                target: "vakint::saved_application",
-                "phase=native_routes source={}",
-                match routes.source {
-                    SavedRoutePreparationSource::Addon => "addon",
-                    SavedRoutePreparationSource::Verified => "verified",
-                }
+        let options = super::application_options(settings);
+        let bare = RustRedData::release_root(&path)?.is_none();
+        let started = std::time::Instant::now();
+        let identity = cache::saved_application_digest(&data, &path)?;
+        log::debug!(target: "vakint::saved_application", "phase=native_load_begin");
+        let route_addon = route_preparation_addon(&data, official_path.as_deref(), &path)?;
+        crate::execution::checkpoint().map_err(VakintError::from)?;
+        let prepared = load_saved_application_with_route_addon::<15>(
+            &path,
+            options,
+            match &route_addon {
+                RouteAddonChoice::Declared(addon) => SavedRouteAddon::File(addon),
+                RouteAddonChoice::Rejected => SavedRouteAddon::Disabled,
+                RouteAddonChoice::Undeclared => SavedRouteAddon::Auto,
+            },
+        )
+        .map_err(native_failure)?;
+        // RustRed prints its own line when it rejects the add-on.
+        let routes = prepared.route_preparation();
+        log::debug!(
+            target: "vakint::saved_application",
+            "phase=native_routes source={}",
+            match routes.source {
+                SavedRoutePreparationSource::Addon => "addon",
+                SavedRoutePreparationSource::Verified => "verified",
+            }
+        );
+        if cache::saved_application_digest(&data, &path)? != identity {
+            return Err(
+                failure("saved application changed while its native payload was loading").into(),
             );
-            if super::cache::saved_application_digest(&data, &path)? != identity {
-                return Err(failure(
-                    "saved application changed while its native payload was loading",
-                )
-                .into());
-            }
-            log::debug!(target: "vakint::saved_application", "phase=native_load_end elapsed_seconds={:.6}", started.elapsed().as_secs_f64());
-            crate::execution::checkpoint().map_err(VakintError::from)?;
-            let application = Arc::new(SavedApplication::new(
-                prepared,
-                identity,
-                settings.rustred_product_limits,
-                Arc::clone(&data),
-            )?);
-            // Only a fully authenticated, prepared publication can activate
-            // the optional catalogue. Cache/options reloads reuse its Arc.
-            let catalogue = match self
-                .topologies
-                .five_loop_catalogue()
-                .or_else(|| loaded.as_ref().map(|current| &current.catalogue))
-                .or(kept_catalogue.as_ref())
-            {
-                Some(catalogue) => Arc::clone(catalogue),
-                None => crate::topologies::FiveLoopCatalogue::prepare()?,
-            };
-            let replaced = loaded.replace(LoadedApplication {
-                path,
-                options,
-                product_limits: settings.rustred_product_limits,
-                application: Arc::clone(&application),
-                bare,
-                catalogue,
-            });
-            // The replaced package's cache is unreachable unless both share
-            // their rule tables (a copy, or an options reload).
-            if replaced.is_some() {
-                let mut programs = data.decoded_ordered_cache_programs();
-                programs.push(application.ordered_cache_program().clone());
-                self.ordered_cache
-                    .detach_except(&programs, &data.undecoded_lower_programs());
-            }
         }
-        let loaded = loaded
+        log::debug!(target: "vakint::saved_application", "phase=native_load_end elapsed_seconds={:.6}", started.elapsed().as_secs_f64());
+        crate::execution::checkpoint().map_err(VakintError::from)?;
+        let application = Arc::new(SavedApplication::new(
+            prepared,
+            identity,
+            settings.rustred_product_limits,
+            Arc::clone(&data),
+        )?);
+        // Only a fully authenticated, prepared publication can activate
+        // the optional catalogue. Cache/options reloads reuse its Arc.
+        let catalogue = match self
+            .topologies
+            .five_loop_catalogue()
+            .cloned()
+            .or(current_catalogue)
+            .or(stopped)
+        {
+            Some(catalogue) => catalogue,
+            None => FiveLoopCatalogue::prepare()?,
+        };
+        let replaced =
+            self.rustred_application
+                .lock()
+                .map_err(poisoned)?
+                .replace(LoadedApplication {
+                    path,
+                    options,
+                    product_limits: settings.rustred_product_limits,
+                    application: Arc::clone(&application),
+                    bare,
+                    catalogue: Arc::clone(&catalogue),
+                });
+        // The replaced package's cache is unreachable unless both share
+        // their rule tables (a copy, or an options reload).
+        if replaced.is_some() {
+            let mut programs = data.decoded_ordered_cache_programs();
+            programs.push(application.ordered_cache_program().clone());
+            self.ordered_cache
+                .detach_except(&programs, &data.undecoded_lower_programs());
+        }
+        drop(replaced);
+        self.topologies.install_five_loop_catalogue(catalogue);
+        Ok(application)
+    }
+
+    /// The loaded package, if it serves a request for the canonical `path`
+    /// under `settings`. A Vakint cloned before the shared package was loaded
+    /// has its own empty registry view: a served package publishes its
+    /// catalogue to that view as well.
+    fn serving_application(
+        &self,
+        path: &Path,
+        settings: &VakintSettings,
+    ) -> Result<Option<Arc<SavedApplication>>, VakintError> {
+        let served = self
+            .rustred_application
+            .lock()
+            .map_err(poisoned)?
             .as_ref()
-            .expect("successful load installed a package");
-        // A Vakint cloned before the shared package was loaded has its own
-        // empty registry view; cache hits must publish to that view as well.
-        self.topologies
-            .install_five_loop_catalogue(Arc::clone(&loaded.catalogue));
-        Ok(Arc::clone(&loaded.application))
+            .filter(|current| current.serves(path, settings))
+            .map(|current| {
+                (
+                    Arc::clone(&current.application),
+                    Arc::clone(&current.catalogue),
+                )
+            });
+        let Some((application, catalogue)) = served else {
+            return Ok(None);
+        };
+        self.topologies.install_five_loop_catalogue(catalogue);
+        Ok(Some(application))
+    }
+
+    /// The identity of the five-loop application package a request under
+    /// `settings` evaluates with, without loading it; `None` when the request
+    /// has no five-loop application. A loaded package that serves the request
+    /// is the one it uses, even if its file has since been replaced; any
+    /// other request loads the current file, whose authenticated
+    /// saved-application digest (its `application.json`, which pins every
+    /// payload, with the pack's families and masters) is read and bounded
+    /// here. The digest is the package's rule-table identity; with the
+    /// prepared options ([`prepared_identity`], invariant under `n_cores`)
+    /// and the frontend limits it determines the step-cache binding.
+    ///
+    /// # Errors
+    ///
+    /// An unavailable or unreadable package, or a poisoned session lock.
+    pub(super) fn five_loop_application_identity(
+        &self,
+        data: &RustRedData,
+        settings: &VakintSettings,
+    ) -> Result<Option<[u8; 32]>, VakintError> {
+        if settings.rustred_artifact_path.is_none() && !self.has_rustred_loop(5) {
+            return Ok(None);
+        }
+        let official_path = official_application_path(data)?;
+        let path = requested_application_path(settings, official_path.as_deref())?;
+        let reused = self
+            .rustred_application
+            .lock()
+            .map_err(poisoned)?
+            .as_ref()
+            .filter(|current| current.serves(&path, settings))
+            .map(|current| current.application.step_cache.rule_tables);
+        let rule_tables = match reused {
+            Some(rule_tables) => rule_tables,
+            None => cache::saved_application_digest(data, &path)?,
+        };
+        let mut hasher = Sha256::new();
+        hasher.update(b"vakint-five-loop-application-identity-v1\0");
+        hasher.update(rule_tables);
+        hasher.update(
+            format!(
+                "{:?}|{:?}|{:?}|{:?}",
+                prepared_identity(super::application_options(settings)),
+                settings.rustred_product_limits,
+                settings.rustred_momentum_match_limits,
+                settings.rustred_scalar_numerator_limits,
+            )
+            .as_bytes(),
+        );
+        Ok(Some(hasher.finalize().into()))
+    }
+
+    /// The loaded package, if any. A poisoned session lock is an error, not
+    /// an absent package.
+    pub(super) fn loaded_application_if_any(
+        &self,
+    ) -> Result<Option<Arc<SavedApplication>>, VakintError> {
+        Ok(self
+            .rustred_application
+            .lock()
+            .map_err(poisoned)?
+            .as_ref()
+            .map(|current| Arc::clone(&current.application)))
     }
 
     pub(super) fn loaded_application(&self) -> Result<Arc<SavedApplication>, VakintError> {
-        let loaded = self.rustred_application.lock().map_err(failure)?;
-        loaded
-            .as_ref()
-            .map(|current| Arc::clone(&current.application))
+        self.loaded_application_if_any()?
             .ok_or_else(|| RustRedEvaluationError::SavedApplicationUnavailable.into())
     }
 
@@ -1073,7 +1218,7 @@ impl Vakint {
         &self,
     ) -> Result<super::masters::BareMasterDeclarations, VakintError> {
         let (path, application) = {
-            let loaded = self.rustred_application.lock().map_err(failure)?;
+            let loaded = self.rustred_application.lock().map_err(poisoned)?;
             let Some(source) = loaded.as_ref().filter(|source| source.bare) else {
                 return Ok(BTreeMap::new());
             };
@@ -1082,7 +1227,7 @@ impl Vakint {
         // Release the session lock before acquiring the native application.
         // All declarations belong to this immutable prepared snapshot.
         let data = self.rustred_data()?;
-        let prepared = application.prepared.lock().map_err(failure)?;
+        let prepared = application.prepared.lock().map_err(poisoned)?;
         Ok(prepared
             .remaining_terminals()
             .iter()
@@ -1116,17 +1261,18 @@ impl Vakint {
     /// no other result state between requests.
     pub fn clear_rustred_application_witness_cache(&self) -> Result<(), VakintError> {
         let application = self.loaded_application()?;
-        application.witnesses.lock().map_err(failure)?.clear();
+        application.witnesses.lock().map_err(poisoned)?.clear();
         application
             .master_transport_misses
             .lock()
-            .map_err(failure)?
+            .map_err(poisoned)?
             .clear();
         Ok(())
     }
 
     /// Observe the optional frontend witness memo, not the IBP coefficient cache.
-    /// A poisoned memo is bypassed during matching and reported as unavailable.
+    /// A poisoned memo fails matching and these statistics alike
+    /// ([`RustRedEvaluationError::CacheLockPoisoned`]).
     pub fn rustred_application_witness_cache_statistics(
         &self,
     ) -> Result<RustRedWitnessCacheStatistics, VakintError> {
@@ -1134,7 +1280,7 @@ impl Vakint {
             .loaded_application()?
             .witnesses
             .lock()
-            .map_err(failure)?
+            .map_err(poisoned)?
             .statistics())
     }
 
@@ -1152,6 +1298,25 @@ impl Vakint {
         Ok(self.loaded_application()?.product_charts.clone())
     }
 
+    /// Cumulative statistics of the loaded package's deferred candidate
+    /// owners: those prepared on first use by a reduction (one-time work kept
+    /// by the native application, excluded from warm requests), their summed
+    /// preparation time, and those whose preparation failed (only a reload
+    /// retries them).
+    ///
+    /// # Errors
+    ///
+    /// [`RustRedEvaluationError::SavedApplicationUnavailable`] without a
+    /// loaded package, or [`RustRedEvaluationError::CacheLockPoisoned`].
+    ///
+    /// ```no_run
+    /// let mut settings = vakint::VakintSettings::default();
+    /// let vakint = vakint::Vakint::new()?
+    ///     .with_rustred_application(&mut settings, "external-data/5L/ibps")?;
+    /// let owners = vakint.rustred_application_owner_preparation_statistics()?;
+    /// assert_eq!(owners.failed_owners, 0);
+    /// # Ok::<(), vakint::VakintError>(())
+    /// ```
     pub fn rustred_application_owner_preparation_statistics(
         &self,
     ) -> Result<rustred::solver::DeferredCandidateOwnerStatistics, VakintError> {
@@ -1159,7 +1324,7 @@ impl Vakint {
             .loaded_application()?
             .prepared
             .lock()
-            .map_err(failure)?
+            .map_err(poisoned)?
             .owner_preparation_statistics())
     }
 
@@ -1274,6 +1439,9 @@ impl Vakint {
                 let batch_started = std::time::Instant::now();
                 let step_cache =
                     self.ordered_step_cache(settings, application.ordered_cache_program())?;
+                // The batch is the internal scalar handoff in closed dot products
+                // (as for every loop count in `rustred_reduce_ordered`);
+                // `finalize_rustred` below presents it in the public notation.
                 let result = application.evaluate_ordered_batch(
                     &tensor_settings,
                     &contributions,
@@ -1313,13 +1481,13 @@ impl Vakint {
 }
 
 impl SavedApplication {
-    /// `identity` is the package's [`super::cache::saved_application_digest`],
+    /// `identity` is the package's [`cache::saved_application_digest`],
     /// the rule-table identity of its Ordered step cache.
     fn new(
         mut prepared: PreparedSavedApplication<15>,
         identity: [u8; 32],
         product_limits: VacuumProductReductionLimits,
-        data: Arc<super::data::RustRedData>,
+        data: Arc<RustRedData>,
     ) -> Result<Self, RustRedEvaluationError> {
         let started = std::time::Instant::now();
         // Compile the same complete common basis through RustRed's existing
@@ -1341,16 +1509,17 @@ impl SavedApplication {
             })
             .map_err(native_failure)?;
         log::debug!(target: "vakint::saved_application", "phase=products_prepared elapsed_seconds={:.6}", started.elapsed().as_secs_f64());
-        if prepared
+        let own_family = prepared
             .output_family_shared(prepared.family().fingerprint())
-            .is_none()
-        {
-            return Err(failure(
-                "saved application does not expose its authenticated family",
-            ));
-        }
+            .ok_or_else(|| failure("saved application does not expose its authenticated family"))?;
+        let own_terminals = prepared
+            .remaining_terminals()
+            .iter()
+            .filter(|terminal| terminal.family_fingerprint() == own_family.fingerprint())
+            .map(|terminal| (terminal.integral().clone(), terminal.clone()))
+            .collect();
         let data_version = data.masters.version.clone();
-        let step_cache = super::cache::OrderedCacheProgram::new(
+        let step_cache = cache::OrderedCacheProgram::new(
             5,
             prepared.family().name(),
             &data.version,
@@ -1361,46 +1530,84 @@ impl SavedApplication {
             step_cache,
             fingerprint: prepared.family().fingerprint().to_owned(),
             data_version,
+            own_family,
+            own_terminals,
             prepared: Mutex::new(prepared),
             products,
             product_charts,
             data,
             witnesses: Mutex::new(WitnessCache::default()),
-            master_forms: std::sync::OnceLock::new(),
-            master_transport_misses: Mutex::new(BTreeSet::new()),
-            poisoned: std::sync::atomic::AtomicBool::new(false),
+            master_forms: Mutex::new(None),
+            master_transport_misses: Mutex::new(Default::default()),
+            poisoned: AtomicBool::new(false),
         })
     }
 
     /// Whether a stopped request left a failed owner preparation behind.
     pub(super) fn is_poisoned(&self) -> bool {
-        self.poisoned.load(std::sync::atomic::Ordering::Acquire)
+        self.poisoned.load(Ordering::Acquire)
+    }
+
+    /// The remaining terminals (masters) of the package's own family.
+    pub(super) fn own_terminals(&self) -> &BTreeMap<IntegralKey, SavedApplicationIntegral> {
+        &self.own_terminals
+    }
+
+    /// A scalar-numerator lowering service over the package's own family,
+    /// built without locking the native application.
+    pub(super) fn scalar_numerator_service(
+        &self,
+        settings: &VakintSettings,
+    ) -> Result<FamilyScalarNumeratorService<'_>, RustRedEvaluationError> {
+        FamilyScalarNumeratorService::try_new(
+            &self.own_family,
+            S.dot,
+            (1..=self.own_family.loop_count())
+                .map(|axis| S.k.call(axis))
+                .collect(),
+            settings.rustred_scalar_numerator_limits,
+        )
+        .map_err(native_failure)
+    }
+
+    /// Whether `key` is inside the package's recorded entry union; locks the
+    /// native application for this check only.
+    pub(super) fn is_admitted(&self, key: &IntegralKey) -> Result<bool, VakintError> {
+        Ok(self
+            .prepared
+            .lock()
+            .map_err(poisoned)?
+            .routed_entry_is_admitted(key)
+            .map_err(native_failure)?)
     }
 
     /// Deferred owners whose one-time preparation failed (RustRed keeps the
     /// failure; only a reload retries them).
-    fn failed_owners(&self) -> Option<usize> {
-        self.prepared
+    fn failed_owners(&self) -> Result<usize, RustRedEvaluationError> {
+        Ok(self
+            .prepared
             .lock()
-            .ok()
-            .map(|prepared| prepared.owner_preparation_statistics().failed_owners)
+            .map_err(poisoned)?
+            .owner_preparation_statistics()
+            .failed_owners)
     }
 
     /// RustRed retries an owner preparation refused by a typed resource
     /// error, but a cancellation or limit reached inside its exact algebra
     /// can arrive as an ordinary failure, which the owner then keeps. After
     /// a request that was cancelled or stopped by a limit and left a new
-    /// failed owner, the package is reloaded before its next use.
-    fn note_stopped_request(&self, failed_before: Option<usize>, error: &VakintError) {
+    /// failed owner, the package is reloaded before its next use. A package
+    /// whose owner state can no longer be read (a poisoned lock) is reloaded
+    /// as well: its state is never inspected again.
+    fn note_stopped_request(&self, failed_before: usize, error: &VakintError) {
         let stopped = crate::Cancellation::current().is_some_and(|scope| scope.is_cancelled())
             || stopped_by_resource_limit(error);
-        let failed_after = self.failed_owners();
-        if stopped
-            && let (Some(before), Some(after)) = (failed_before, failed_after)
-            && after > before
-        {
-            self.poisoned
-                .store(true, std::sync::atomic::Ordering::Release);
+        let reload = match self.failed_owners() {
+            Ok(failed_after) => stopped && failed_after > failed_before,
+            Err(_) => true,
+        };
+        if reload {
+            self.poisoned.store(true, Ordering::Release);
         }
     }
 
@@ -1448,7 +1655,7 @@ impl SavedApplication {
     }
 
     /// Ordered step-cache identity of this package.
-    pub(super) fn ordered_cache_program(&self) -> &super::cache::OrderedCacheProgram {
+    pub(super) fn ordered_cache_program(&self) -> &cache::OrderedCacheProgram {
         &self.step_cache
     }
 
@@ -1505,7 +1712,15 @@ impl SavedApplication {
         observation: Option<&mut CandidateRoutedApplicationObserver<'_>>,
         progress: Option<&super::progress::CallerProgress>,
     ) -> Result<RustRedSymbolicEvaluation, VakintError> {
-        let failed_before = self.failed_owners();
+        let failed_before = match self.failed_owners() {
+            Ok(failed) => failed,
+            Err(error) => {
+                // A poisoned native application is not used again: the next
+                // request reloads the package.
+                self.poisoned.store(true, Ordering::Release);
+                return Err(error.into());
+            }
+        };
         let result = self.evaluate_ordered_batch_locked(
             settings,
             contributions,
@@ -1527,43 +1742,14 @@ impl SavedApplication {
         mut observation: Option<&mut CandidateRoutedApplicationObserver<'_>>,
         progress: Option<&super::progress::CallerProgress>,
     ) -> Result<RustRedSymbolicEvaluation, VakintError> {
-        let mut application = self.prepared.lock().map_err(failure)?;
-        application.set_reduction_strategy(rustred::reduction::ReductionStrategy::Ordered);
-        application
-            .set_ordered_weight_arithmetic(super::five_loop_ordered_weight_arithmetic(settings));
-        let scheduler = super::ordered_scheduler(settings);
-        application.set_ordered_scheduler_options(scheduler);
-        // The cache is the one of this package's own program (its rule tables
-        // and binding); RustRed checks family, variables and policy again
-        // here and at every request.
-        application
-            .set_ordered_step_cache(step_cache)
-            .map_err(super::cache::operation)?;
-        let family = application.family();
+        // Transport and weighted lowering only read the package's immutable
+        // own family, so they run before the native application is locked.
+        let family = &self.own_family;
         let loop_count = family.loop_count();
         let dimension = family.dimension().to_expression();
         let epsilon = Atom::var(vk_symbol!(settings.epsilon_symbol.as_str()));
         let physical_dimension = Atom::num(4) - Atom::num(2) * &epsilon;
-        let scalar = FamilyScalarNumeratorService::try_new(
-            family,
-            S.dot,
-            (1..=loop_count).map(|axis| S.k.call(axis)).collect(),
-            settings.rustred_scalar_numerator_limits,
-        )
-        .map_err(native_failure)?;
-        let mut batches = BTreeMap::<(Atom, Atom, i64), Vec<(IntegralKey, Coefficient)>>::new();
-        let mut uncovered = BTreeSet::new();
-        // The remaining terminals (masters) of the package's own family: such a
-        // key reduces to itself, inside or outside the recorded entry union.
-        let own_terminals = application
-            .remaining_terminals()
-            .iter()
-            .filter(|terminal| terminal.family_fingerprint() == family.fingerprint())
-            .map(|terminal| (terminal.integral().clone(), terminal.clone()))
-            .collect::<BTreeMap<_, _>>();
-        let mut conditions = BTreeSet::new();
-        let mut mass_exponent_origins = BTreeMap::<Atom, i64>::new();
-        let mut symbolic_masses = BTreeSet::new();
+        let scalar = self.scalar_numerator_service(settings)?;
         let mut input_progress = progress.map(|owner| {
             owner.phase(
                 "matched_input_batching",
@@ -1575,7 +1761,7 @@ impl SavedApplication {
         // and run first (in parallel when configured); everything below then
         // consumes them strictly in contribution order, as before.
         let batch_started = std::time::Instant::now();
-        let lowered = super::parallel::map_ordered_by_cost(
+        let lowered = parallel::map_ordered_by_cost(
             frontend_threads(settings),
             contributions,
             // Lowering cost grows with the numerator; start the largest first.
@@ -1617,6 +1803,26 @@ impl SavedApplication {
         log::debug!(target: "vakint::saved_application",
             "phase=scalar_lowering contributions={} threads={} elapsed_seconds={:.6}",
             contributions.len(), frontend_threads(settings), batch_started.elapsed().as_secs_f64());
+        let mut application = self.prepared.lock().map_err(poisoned)?;
+        application.set_reduction_strategy(rustred::reduction::ReductionStrategy::Ordered);
+        application
+            .set_ordered_weight_arithmetic(super::five_loop_ordered_weight_arithmetic(settings));
+        let scheduler = super::ordered_scheduler(settings);
+        application.set_ordered_scheduler_options(scheduler);
+        // The cache is the one of this package's own program (its rule tables
+        // and binding); RustRed checks family, variables and policy again
+        // here and at every request.
+        application
+            .set_ordered_step_cache(step_cache)
+            .map_err(cache::operation)?;
+        let mut batches = BTreeMap::<(Atom, Atom, i64), Vec<(IntegralKey, Coefficient)>>::new();
+        let mut uncovered = BTreeSet::new();
+        // The remaining terminals (masters) of the package's own family: such a
+        // key reduces to itself, inside or outside the recorded entry union.
+        let own_terminals = &self.own_terminals;
+        let mut conditions = BTreeSet::new();
+        let mut mass_exponent_origins = BTreeMap::<Atom, i64>::new();
+        let mut symbolic_masses = BTreeSet::new();
         for (input_index, lowered) in lowered.into_iter().enumerate() {
             let (input, input_conditions, lowering) = lowered?;
             conditions.extend(input_conditions);
@@ -1750,7 +1956,7 @@ impl SavedApplication {
             // terminal rows attach the package-wide guard vector, which the
             // identity does not need.
             let direct =
-                Self::remaining_terminal_request(&application, &own_terminals, &terms, settings)?;
+                Self::remaining_terminal_request(&application, own_terminals, &terms, settings)?;
             let native;
             let direct_terms;
             let (reduced_terms, reduced_conditions): (
@@ -1776,7 +1982,7 @@ impl SavedApplication {
                             ),
                         None => application.reduce_routed_linear_combination(terms),
                     }
-                    .map_err(super::cache::operation)?;
+                    .map_err(native_failure)?;
                     if let Some(before) = preparation_before {
                         // Native reports elapsed WALL time for each deferred owner.
                         // The prepared-owner mutex and one-worker qualification keep
@@ -1989,14 +2195,10 @@ impl SavedApplication {
         }
         conditions.extend(symbolic_masses);
         let normalization_started = std::time::Instant::now();
+        // The raw value keeps closed dot products for surviving external
+        // spectators whatever the public notation: `finalize_rustred` presents
+        // it in the requested notation, as for every other loop count.
         let value = value * Self::normalization(settings, loop_count)?;
-        let value = if settings.use_dot_product_notation {
-            value
-        } else {
-            // All integrated scalar products have been eliminated. Apply the
-            // requested presentation only to surviving external spectators.
-            Vakint::convert_from_dot_notation(value.as_view())
-        };
         log::debug!(target: "vakint::saved_application", "phase=retained_normalization_and_notation elapsed_seconds={:.6}", normalization_started.elapsed().as_secs_f64());
         let packing_started = std::time::Instant::now();
         let result = RustRedSymbolicEvaluation {
@@ -2016,9 +2218,19 @@ impl SavedApplication {
 
 #[cfg(test)]
 mod tests {
+    use rustred::algebra::CoefficientContext;
+    use rustred::family::AffineDenominator;
+    use rustred::reduction::terminal_normalization::VacuumProductChartPlan;
+    use rustred::resources::ResourceLimitError;
+    #[cfg(feature = "experimental-rustred")]
+    use rustred::solver::{
+        CandidateRoutedApplicationEnvelope, CandidateRoutedObservationOptions,
+        CandidateRoutedObserverFault, CandidateRoutedObserverStatus,
+    };
+
     use super::*;
     use crate::utils::vakint_macros::vk_parse;
-    use crate::{EvaluationMethod, EvaluationOrder, RustRedEvaluationOptions};
+    use crate::{EvaluationMethod, EvaluationOrder, RustRedEvaluationOptions, RustRedMasterMode};
 
     #[test]
     fn fmft_measure_conversion_cancels_exactly_in_each_epsilon_spelling() {
@@ -2075,11 +2287,6 @@ mod tests {
 
     #[test]
     fn chart_projector_resource_refusal_preserves_the_original_cause() {
-        use rustred::algebra::CoefficientContext;
-        use rustred::family::{AffineDenominator, IntegralFamily};
-        use rustred::reduction::terminal_normalization::VacuumProductChartPlan;
-        use rustred::resources::ResourceLimitError;
-
         let context = CoefficientContext::try_new(["d"]).unwrap();
         let family = IntegralFamily::new(
             "projector-resource-test",
@@ -2200,20 +2407,20 @@ mod tests {
         ));
     }
 
+    /// Observation never changes a result. The five-loop entry point refuses
+    /// a missing package exactly as without an observer, before any
+    /// reduction reaches it; a failing callback on a reduction that does
+    /// deliver events faults the observer and leaves the exact result as is.
     #[test]
     #[cfg(feature = "experimental-rustred")]
     fn raw_observer_preserves_public_admission_errors_and_isolates_faults() {
-        use rustred::solver::{
-            CandidateRoutedObservationOptions, CandidateRoutedObserverFault,
-            CandidateRoutedObserverStatus,
-        };
         let vakint = Vakint::new().unwrap();
         let settings = settings();
         let input = root();
         let ordinary = vakint
             .evaluate_rustred_symbolic(&settings, input.as_view())
             .unwrap_err();
-        let mut callback = |_: &rustred::solver::CandidateRoutedApplicationEnvelope<'_>| Err(());
+        let mut callback = |_: &CandidateRoutedApplicationEnvelope<'_>| Err(());
         let mut observer = CandidateRoutedApplicationObserver::new(
             CandidateRoutedObservationOptions::default(),
             &mut callback,
@@ -2226,10 +2433,56 @@ mod tests {
             observed,
             VakintError::RustRedEvaluation(RustRedEvaluationError::SavedApplicationUnavailable)
         ));
+        assert_eq!(observer.status(), CandidateRoutedObserverStatus::Active);
+
+        // A shipped one-loop reduction delivers events to the observer.
+        let one_loop = vk_parse!("topo(I1L(muvsq,3))").unwrap();
+        let expected = vakint
+            .evaluate_integral(&settings, one_loop.as_view())
+            .unwrap();
+        let mut callback = |_: &CandidateRoutedApplicationEnvelope<'_>| Err(());
+        let mut observer = CandidateRoutedApplicationObserver::new(
+            CandidateRoutedObservationOptions::default(),
+            &mut callback,
+        );
+        let observed = vakint
+            .evaluate_integral_observed(&settings, one_loop.as_view(), Some(&mut observer), None)
+            .unwrap();
+        assert_eq!(observed, expected);
         assert_eq!(
             observer.status(),
             CandidateRoutedObserverStatus::Faulted(CandidateRoutedObserverFault::CallbackError)
         );
+    }
+
+    /// The five-loop raw value keeps closed dot products for surviving
+    /// external spectators; the public boundary presents them in the
+    /// requested notation, as for every other loop count.
+    #[test]
+    fn five_loop_results_follow_the_requested_dot_notation() {
+        let vakint = Vakint::new().unwrap();
+        let master = SavedApplication::symbolic_integral(
+            "five-loop-presentation-test",
+            &IntegralKey::try_new([1; 15]).unwrap(),
+            vk_symbol!("RustRedMaster"),
+            &mut BTreeMap::new(),
+        );
+        let raw = vk_parse!("dot(p(1),p(2))").unwrap() * master;
+        for use_dot_product_notation in [true, false] {
+            let settings = VakintSettings {
+                use_dot_product_notation,
+                ..settings()
+            };
+            let presented = vakint
+                .finalize_rustred(raw.clone(), &settings, 5, RustRedMasterMode::Retain, None)
+                .unwrap();
+            let mut dots = false;
+            presented.as_view().visitor(&mut |part| {
+                dots |= matches!(part, AtomView::Fun(function) if function.get_symbol() == S.dot);
+                !dots
+            });
+            assert_eq!(dots, use_dot_product_notation, "{presented}");
+        }
     }
 
     #[test]
@@ -2262,7 +2515,6 @@ mod tests {
     #[test]
     #[ignore = "requires VAKINT_SAVED_APPLICATION pointing to <data root>/5L/ibps of the external 640-terminal package"]
     fn external_package_all_factorized_terminals_reduce_through_existing_lower_programs() {
-        use rustred::reduction::terminal_normalization::VacuumProductProjection;
         let path = PathBuf::from(
             std::env::var_os("VAKINT_SAVED_APPLICATION")
                 .expect("set VAKINT_SAVED_APPLICATION to the uncommitted external package"),

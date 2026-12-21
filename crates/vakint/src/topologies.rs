@@ -1043,46 +1043,20 @@ impl Topology {
                         )));
                     }
 
-                    let mut loop_momenta_ids = HashSet::new();
-                    for i_prop in 1..=prop_id - 1 {
-                        for (mom_symbol, (_, mom_id)) in get_individual_momenta(
+                    let momenta = (1..prop_id)
+                        .map(|i_prop| {
                             get_prop_with_id(input, i_prop)
-                                .unwrap()
-                                .get(&vk_symbol!("q_"))
-                                .unwrap()
-                                .as_view(),
-                        )?
-                        .iter()
-                        {
-                            if *mom_symbol != S.k {
-                                return Err(VakintError::InvalidIntegralFormat(format!(
-                                    "Unknown integrals must have only loop momenta with symbol {}: {}",
-                                    S.k, mom_symbol
-                                )));
-                            }
-                            if *mom_id < 1 {
-                                return Err(VakintError::InvalidIntegralFormat(format!(
-                                    "Unknown integrals must have loop momenta ids starting from 1, not {}",
-                                    mom_id
-                                )));
-                            }
-                            loop_momenta_ids.insert(*mom_id);
-                        }
-                    }
-                    let mut sorted_loop_momenta_ids = loop_momenta_ids
-                        .iter()
-                        .map(|mom_id| *mom_id as usize)
+                                .and_then(|mut prop| prop.remove(&vk_symbol!("q_")))
+                                .expect("propagator ids 1..prop_id were all matched above")
+                        })
                         .collect::<Vec<_>>();
-                    sorted_loop_momenta_ids.sort();
-                    if sorted_loop_momenta_ids
-                        != (1..=sorted_loop_momenta_ids.len()).collect::<Vec<_>>()
-                    {
+                    let n_loops = unknown_loop_count(momenta.iter().map(Atom::as_view))?;
+                    if n_loops == 0 {
                         return Err(VakintError::InvalidIntegralFormat(format!(
-                            "Unknown integrals must have loop momenta ids ranging from 1 to their maximal number of loop momenta, not {:?}",
-                            sorted_loop_momenta_ids
+                            "Unknown integrals must depend on at least one loop momentum: {}",
+                            input
                         )));
                     }
-                    let n_loops = *sorted_loop_momenta_ids.last().unwrap();
                     //println!("Found a match!");
                     let mut replacement_rules = ReplacementRules {
                         canonical_topology: Topology::Unknown(unknown_integral.clone()),
@@ -1121,4 +1095,43 @@ impl Topology {
             }
         }
     }
+}
+
+/// Validated loop census of Unknown-lane propagator momenta. Every momentum is
+/// a linear combination of loop momenta `k(i)` with `i >= 1`, and together
+/// they use exactly `k(1)..=k(n)`. Returns `n`, which is zero when no
+/// propagator carries a loop momentum.
+fn unknown_loop_count<'a>(
+    momenta: impl IntoIterator<Item = AtomView<'a>>,
+) -> Result<usize, VakintError> {
+    let mut loop_momenta_ids = HashSet::new();
+    for momentum in momenta {
+        for (mom_symbol, (_, mom_id)) in get_individual_momenta(momentum)? {
+            if mom_symbol != S.k {
+                return Err(VakintError::InvalidIntegralFormat(format!(
+                    "Unknown integrals must have only loop momenta with symbol {}: {}",
+                    S.k, mom_symbol
+                )));
+            }
+            if mom_id < 1 {
+                return Err(VakintError::InvalidIntegralFormat(format!(
+                    "Unknown integrals must have loop momenta ids starting from 1, not {}",
+                    mom_id
+                )));
+            }
+            loop_momenta_ids.insert(mom_id);
+        }
+    }
+    let mut sorted_loop_momenta_ids = loop_momenta_ids
+        .into_iter()
+        .map(|mom_id| mom_id as usize)
+        .collect::<Vec<_>>();
+    sorted_loop_momenta_ids.sort_unstable();
+    if sorted_loop_momenta_ids != (1..=sorted_loop_momenta_ids.len()).collect::<Vec<_>>() {
+        return Err(VakintError::InvalidIntegralFormat(format!(
+            "Unknown integrals must have loop momenta ids ranging from 1 to their maximal number of loop momenta, not {:?}",
+            sorted_loop_momenta_ids
+        )));
+    }
+    Ok(sorted_loop_momenta_ids.len())
 }

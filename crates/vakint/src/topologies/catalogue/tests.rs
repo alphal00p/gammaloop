@@ -329,3 +329,64 @@ fn lazy_gate_uses_exact_symbols_and_native_loop_census_errors() {
         Err(VakintError::InvalidIntegralFormat(_))
     ));
 }
+
+#[test]
+fn sparse_zero_based_propagator_ids_open_the_lazy_five_loop_gate() {
+    let vakint = Vakint::new().unwrap();
+    // Native five-loop and FeynKit ingress emit zero-based, sparse ids, which
+    // the Unknown matcher's contiguous-id requirement rejects.
+    let input = vk_parse!(
+        "topo(prop(0,edge(1,7),k(1),mUV^2,2)*prop(1,edge(3,5),k(2),mUV^2,2)*prop(10,edge(3,5),-k(2)-k(3)+k(4)+k(5),mUV^2,1)*prop(11,edge(1,7),-k(1)+k(4),mUV^2,1)*prop(2,edge(0,1),k(3),mUV^2,1)*prop(3,edge(0,3),-k(3)+k(4),mUV^2,2)*prop(4,edge(7,0),k(4),mUV^2,2)*prop(7,edge(1,3),k(5),mUV^2,1)*prop(8,edge(5,1),-k(3)+k(4)+k(5),mUV^2,2))"
+    )
+    .unwrap();
+    assert!(matches!(
+        vakint
+            .topologies
+            .match_topologies_to_user_input(input.as_view(), true),
+        Err(VakintError::InvalidIntegralFormat(_))
+    ));
+    assert!(Topologies::needs_five_loop_catalogue(input.as_view()).unwrap());
+    assert!(
+        vakint
+            .topologies
+            .match_topologies_to_user_input(input.as_view(), false)
+            .unwrap()
+            .is_none()
+    );
+
+    let unloaded = VakintSettings {
+        evaluation_order: EvaluationOrder::rustred_only(),
+        ..Default::default()
+    };
+    let error = vakint
+        .to_canonical(&unloaded, input.as_view(), false)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("5L RustRed data is not loaded"), "{error}");
+
+    // A configured package is opened lazily for the sparse ids; the missing
+    // package fails without publishing a catalogue or an application.
+    let configured = VakintSettings {
+        rustred_artifact_path: Some("/nonexistent-sparse-five-loop-package".into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        vakint.to_canonical(&configured, input.as_view(), false),
+        Err(VakintError::RustRedEvaluation(
+            crate::rustred_evaluation::RustRedEvaluationError::Reduction { .. }
+        ))
+    ));
+    assert!(vakint.topologies.five_loop_catalogue_statistics().is_none());
+    assert!(vakint.rustred_application.lock().unwrap().is_none());
+
+    vakint
+        .topologies
+        .prepare_five_loop_catalogue_for_tests()
+        .unwrap();
+    let matched = vakint
+        .topologies
+        .match_topologies_to_user_input(input.as_view(), false)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(matched.canonical_topology, Topology::FiveLoop(_)));
+}

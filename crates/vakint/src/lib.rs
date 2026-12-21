@@ -3480,6 +3480,9 @@ pub struct Vakint {
     pub topologies: Topologies,
     rustred_application:
         Arc<std::sync::Mutex<Option<rustred_evaluation::five_loop::LoadedApplication>>>,
+    /// Serializes loading of the five-loop package across clones; the
+    /// package slot itself is locked only to read or install it.
+    rustred_application_loader: Arc<std::sync::Mutex<()>>,
     rustred_data: Option<Arc<rustred_evaluation::data::RustRedData>>,
     /// Ordered step caches of the loaded programs, shared by clones.
     ordered_cache: Arc<rustred_evaluation::cache::OrderedCacheRegistry>,
@@ -6320,6 +6323,7 @@ impl Vakint {
         Ok(Vakint {
             topologies,
             rustred_application: Arc::default(),
+            rustred_application_loader: Arc::default(),
             rustred_data: None,
             ordered_cache: Arc::default(),
         })

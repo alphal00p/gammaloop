@@ -66,11 +66,20 @@ fn exported_digits(coefficient: &Atom) -> u32 {
     u32::try_from(digits.count()).unwrap()
 }
 
+/// The real value of a coefficient, whose imaginary part must vanish to
+/// within 1e-30 relative to it.
 fn real_value(coefficient: &Atom) -> Float {
-    coefficient
+    let value = coefficient
         .evaluate_with_prec(&HashMap::<Atom, Complex<Float>>::default(), 256)
-        .unwrap_or_else(|error| panic!("{coefficient}: {error}"))
-        .re
+        .unwrap_or_else(|error| panic!("{coefficient}: {error}"));
+    let tolerance =
+        Float::parse("1e-30", Some(256)).unwrap() * (value.re.norm() + Float::with_val(256, 1));
+    assert!(
+        value.im.norm() <= tolerance,
+        "{coefficient}: imaginary part {}",
+        value.im
+    );
+    value.re
 }
 
 #[test]

@@ -9,11 +9,15 @@ pub(crate) mod data;
 #[path = "five_loop_census_tests.rs"]
 mod census_tests;
 
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
 use symbolica::atom::{Atom, AtomView, Symbol};
 
 use super::Topology;
-use crate::{EvaluationOrder, VakintError, symbols::S, utils::vakint_macros::vk_symbol};
+use crate::symbols::S;
+use crate::utils::vakint_macros::vk_symbol;
+use crate::{EvaluationMethod, EvaluationOrder, VakintError};
 
 pub(crate) struct ParentDescriptor {
     pub momenta: Vec<Atom>,
@@ -60,7 +64,7 @@ pub(super) fn is_known_short_form(input: AtomView) -> bool {
                             .physical_slots
                             .iter()
                             .position(|physical| physical == slot)
-                            .unwrap()
+                            .expect("a census deletion is a physical slot of its parent")
                             + 1
                     })
                     .collect::<Vec<_>>();
@@ -94,12 +98,12 @@ pub(super) fn generate() -> Result<Vec<Topology>, VakintError> {
                     .vertices
                     .iter()
                     .position(|v| v.contains(&signed_slot))
-                    .unwrap();
+                    .expect("every physical slot leaves a parent vertex");
                 let target = parent
                     .vertices
                     .iter()
                     .position(|v| v.contains(&-signed_slot))
-                    .unwrap();
+                    .expect("every physical slot enters a parent vertex");
                 expression *= S.prop.call((
                     physical + 1,
                     S.edge.call((source + 1, target + 1)),
@@ -126,7 +130,7 @@ pub(super) fn generate() -> Result<Vec<Topology>, VakintError> {
                         .physical_slots
                         .iter()
                         .position(|p| p == slot)
-                        .unwrap()
+                        .expect("a census deletion is a physical slot of its parent")
                         + 1
                 })
                 .collect();
@@ -136,8 +140,8 @@ pub(super) fn generate() -> Result<Vec<Topology>, VakintError> {
                 short.as_view(),
                 contractions,
                 EvaluationOrder(vec![
-                    crate::EvaluationMethod::RustRed(Default::default()),
-                    crate::EvaluationMethod::PySecDec(Default::default()),
+                    EvaluationMethod::RustRed(Default::default()),
+                    EvaluationMethod::PySecDec(Default::default()),
                 ]),
             )
             .map_err(|error| {
@@ -152,8 +156,25 @@ pub(super) fn generate() -> Result<Vec<Topology>, VakintError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    #[cfg(feature = "feynkit-ingress")]
+    use feynkit_generator::{Loops, NumeratorOptions, Process, Run, TopologyRules};
+    #[cfg(feature = "feynkit-ingress")]
+    use feynkit_graph::FeynmanDiagram;
+    #[cfg(feature = "feynkit-ingress")]
+    use feynkit_kinematics::Kinematics;
+    #[cfg(feature = "feynkit-ingress")]
+    use feynkit_model::Model;
     use symbolica::atom::AtomCore;
+    use symbolica::id::Replacement;
+
+    use super::*;
+    #[cfg(feature = "feynkit-ingress")]
+    use crate::VakintExpression;
+    #[cfg(feature = "feynkit-ingress")]
+    use crate::diagram_integral::DiagramIntegralOptions;
+    use crate::get_prop_with_id;
+    use crate::utils::vakint_macros::vk_parse;
+    use crate::{Vakint, VakintSettings, VakintTerm};
 
     #[test]
     fn registry_keeps_pysecdec_numerical_fallback_eligible() {
@@ -270,8 +291,6 @@ mod tests {
 
     #[test]
     fn five_loop_basis_changes_retain_simultaneous_exact_witnesses() {
-        use crate::get_prop_with_id;
-        use symbolica::id::Replacement;
         crate::Vakint::initialize_vakint_symbols();
         let topologies = generate().unwrap();
         let routing = [
@@ -326,8 +345,6 @@ mod tests {
 
     #[test]
     fn factorized_graph_attachments_share_an_exact_momentum_match() {
-        use crate::utils::vakint_macros::vk_parse;
-        use crate::{Vakint, VakintSettings, VakintTerm};
         let vakint = Vakint::new().unwrap();
         vakint
             .topologies
@@ -370,8 +387,6 @@ mod tests {
 
     #[test]
     fn disconnected_vacuum_products_match_all_independent_loops() {
-        use crate::Vakint;
-        use crate::utils::vakint_macros::vk_parse;
         let vakint = Vakint::new().unwrap();
         vakint
             .topologies
@@ -413,7 +428,6 @@ mod tests {
 
     #[test]
     fn native_five_loop_matching_refuses_nonconservation_and_preserves_unknown_fallback() {
-        use crate::utils::vakint_macros::vk_parse;
         let vakint = crate::Vakint::new().unwrap();
         vakint
             .topologies
@@ -478,12 +492,6 @@ mod tests {
     #[cfg(feature = "feynkit-ingress")]
     #[test]
     fn generated_scalar_vacuum_graphs_match_registered_integral_classes() {
-        use crate::{Vakint, VakintExpression, diagram_integral::DiagramIntegralOptions};
-        use feynkit_generator::{Loops, NumeratorOptions, Process, Run, TopologyRules};
-        use feynkit_graph::FeynmanDiagram;
-        use feynkit_kinematics::Kinematics;
-        use feynkit_model::Model;
-
         let run = Run::default().threads(1);
         let generated = Process::new(Vec::<&str>::new(), Vec::<&str>::new())
             .amplitude(Loops::total(5..=5))
@@ -546,11 +554,6 @@ mod tests {
 
     #[cfg(feature = "feynkit-ingress")]
     fn native_dot_roundtrips<'a>(witnesses: impl IntoIterator<Item = &'a data::Witness>) {
-        use crate::{Vakint, VakintExpression, diagram_integral::DiagramIntegralOptions};
-        use feynkit_graph::FeynmanDiagram;
-        use feynkit_kinematics::Kinematics;
-        use feynkit_model::Model;
-
         let vakint = Vakint::new().unwrap();
         vakint
             .topologies

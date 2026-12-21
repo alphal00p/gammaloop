@@ -257,38 +257,22 @@ fn result(
     }
 }
 
-#[derive(Debug)]
+/// Why the shipped lower-loop factor provider could not reduce a factor.
+#[derive(Debug, thiserror::Error)]
 pub(super) enum FactorProviderError {
+    /// The factor or its shipped data are outside the provider's scope.
+    #[error("{0}")]
     Invalid(String),
-    Native(VacuumProductReductionError),
-    Resource(ResourceLimitError),
+    /// RustRed's product reduction refused the factor.
+    #[error("{0}")]
+    Native(#[from] VacuumProductReductionError),
+    /// Cancellation or a resource limit stopped the reduction.
+    #[error("{0}")]
+    Resource(#[from] ResourceLimitError),
 }
 impl FactorProviderError {
     fn find_resource(error: &(dyn std::error::Error + 'static)) -> Option<ResourceLimitError> {
         super::RustRedEvaluationError::resource_cause(error).cloned()
-    }
-}
-impl std::fmt::Display for FactorProviderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Invalid(error) => f.write_str(error),
-            Self::Native(error) => error.fmt(f),
-            Self::Resource(error) => error.fmt(f),
-        }
-    }
-}
-impl std::error::Error for FactorProviderError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Invalid(_) => None,
-            Self::Native(error) => Some(error),
-            Self::Resource(error) => Some(error),
-        }
-    }
-}
-impl From<ResourceLimitError> for FactorProviderError {
-    fn from(error: ResourceLimitError) -> Self {
-        Self::Resource(error)
     }
 }
 impl From<String> for FactorProviderError {
@@ -301,12 +285,6 @@ impl From<&str> for FactorProviderError {
         Self::Invalid(error.into())
     }
 }
-impl From<VacuumProductReductionError> for FactorProviderError {
-    fn from(error: VacuumProductReductionError) -> Self {
-        Self::Native(error)
-    }
-}
-
 impl VacuumFactorProvider for ShippedFactorProvider {
     type Error = FactorProviderError;
     fn resource_limit_error(error: &Self::Error) -> Option<ResourceLimitError> {
@@ -453,13 +431,15 @@ impl VacuumFactorProvider for ShippedFactorProvider {
                 reduce_closed(artifact, &mapped, limits).map_err(error)?;
             return Ok(result(shared, reduced.terms(), conditions, work));
         }
-        let Some(programs) = data.four_loop.as_ref() else {
-            return Err(FactorProviderError::Native(
-                VacuumProductReductionError::UnresolvedFactor {
-                    family: family.fingerprint().into(),
-                    target: target.clone(),
-                },
-            ));
+        let unresolved = || {
+            FactorProviderError::Native(VacuumProductReductionError::UnresolvedFactor {
+                family: family.fingerprint().into(),
+                target: target.clone(),
+            })
+        };
+        // The shipped candidate programs are four-loop families only.
+        let Some(programs) = data.four_loop.as_ref().filter(|_| family.loop_count() == 4) else {
+            return Err(unresolved());
         };
         // Line momenta of the factor's positive slots, for the exact profile
         // pre-check below (a program whose physical lines have another profile
@@ -476,9 +456,6 @@ impl VacuumFactorProvider for ShippedFactorProvider {
             .and_then(|momenta| basis_profile(&momenta, family.loop_count()));
         let mut index = 0;
         while let Some(momenta) = programs.physical_momenta(index) {
-            if family.loop_count() != 4 {
-                break;
-            }
             let destination = physical_family(momenta, family.loop_count())?;
             let mapping_started = std::time::Instant::now();
             let excluded = momenta.len() == slots.len()
@@ -523,23 +500,18 @@ impl VacuumFactorProvider for ShippedFactorProvider {
             }
             index += 1;
         }
-        Err(FactorProviderError::Native(
-            VacuumProductReductionError::UnresolvedFactor {
-                family: family.fingerprint().into(),
-                target: target.clone(),
-            },
-        ))
+        Err(unresolved())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use rustred::resources::{ResourceBudget, ResourceLimits};
+
     use super::*;
 
     #[test]
     fn lower_provider_resource_errors_are_not_coverage_and_allow_healthy_reuse() {
-        use rustred::resources::{ResourceBudget, ResourceLimits};
-
         crate::Vakint::initialize_vakint_symbols();
         let artifact = shipped_family_for_loop_count(1)
             .unwrap()

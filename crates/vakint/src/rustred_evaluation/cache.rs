@@ -47,6 +47,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{self, Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -1100,7 +1101,8 @@ impl Vakint {
 
     /// Detach the caches of programs this engine no longer has, after its
     /// data were replaced. Nothing is detached if the programs cannot be
-    /// listed.
+    /// listed; a poisoned application lock is reported as a warning (the
+    /// data are already active, and keeping caches attached is safe).
     ///
     /// Lower-loop programs that were not decoded yet are kept by their
     /// declared rule tables rather than decoded here.
@@ -1109,8 +1111,13 @@ impl Vakint {
             return;
         };
         let mut programs = data.decoded_ordered_cache_programs();
-        if let Ok(application) = self.loaded_application() {
-            programs.push(application.ordered_cache_program().clone());
+        match self.loaded_application_if_any() {
+            Ok(Some(application)) => programs.push(application.ordered_cache_program().clone()),
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!("vakint: Ordered step caches not detached: {error}");
+                return;
+            }
         }
         self.ordered_cache
             .detach_except(&programs, &data.undecoded_lower_programs());
@@ -1120,7 +1127,7 @@ impl Vakint {
     pub(super) fn ordered_cache_programs(&self) -> Result<Vec<OrderedCacheProgram>, VakintError> {
         let data = self.rustred_data()?;
         let mut programs = data.ordered_cache_programs()?;
-        if let Ok(application) = self.loaded_application() {
+        if let Some(application) = self.loaded_application_if_any()? {
             programs.push(application.ordered_cache_program().clone());
         }
         Ok(programs)
@@ -1139,6 +1146,38 @@ fn failure(error: impl std::fmt::Display) -> VakintError {
     .into()
 }
 
+/// Largest saved-application manifest read, RustRed's own metadata bound.
+pub(super) const MAX_APPLICATION_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Read an `application.json` of at most [`MAX_APPLICATION_MANIFEST_BYTES`],
+/// checking for cancellation and limits between chunks.
+fn read_application_manifest(path: &Path) -> Result<Vec<u8>, VakintError> {
+    const CHUNK: usize = 1 << 20;
+    crate::execution::checkpoint()?;
+    let mut reader = fs::File::open(path)
+        .map_err(failure)?
+        .take(MAX_APPLICATION_MANIFEST_BYTES + 1);
+    let mut bytes = Vec::new();
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        let read = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(failure(error)),
+        };
+        bytes.extend_from_slice(&chunk[..read]);
+        if bytes.len() as u64 > MAX_APPLICATION_MANIFEST_BYTES {
+            return Err(failure(format!(
+                "saved-application manifest {} exceeds {MAX_APPLICATION_MANIFEST_BYTES} bytes",
+                path.display()
+            )));
+        }
+        crate::execution::checkpoint()?;
+    }
+    Ok(bytes)
+}
+
 /// An application identity deliberately excludes cache inventory, release names
 /// and numerical master coefficients: none changes a raw Route/Apply record.
 pub(super) fn saved_application_digest(
@@ -1150,7 +1189,7 @@ pub(super) fn saved_application_digest(
     } else {
         path.to_owned()
     };
-    let application = fs::read(manifest).map_err(failure)?;
+    let application = read_application_manifest(&manifest)?;
     let mut digest = Sha256::new();
     digest.update(b"vakint-saved-application-cache-v1\0");
     digest.update((application.len() as u64).to_le_bytes());

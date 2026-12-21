@@ -647,3 +647,18 @@ fn a_replaced_cache_handle_never_saves_over_its_successor() {
     assert!(stale.has_unsaved_records());
     assert!(!successor.has_unsaved_records());
 }
+
+/// An `application.json` above RustRed's metadata bound is refused without
+/// being read whole; one at the bound is read.
+#[test]
+fn oversized_saved_application_manifest_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = std::fs::File::create(directory.path().join("application.json")).unwrap();
+    file.set_len(super::MAX_APPLICATION_MANIFEST_BYTES + 1)
+        .unwrap();
+    let data = super::RustRedData::vendored().unwrap();
+    let error = super::saved_application_digest(&data, directory.path()).unwrap_err();
+    assert!(error.to_string().contains("exceeds"), "{error}");
+    file.set_len(super::MAX_APPLICATION_MANIFEST_BYTES).unwrap();
+    super::saved_application_digest(&data, directory.path()).unwrap();
+}

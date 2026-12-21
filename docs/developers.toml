@@ -2124,7 +2124,9 @@ anchor = "pub struct Vakint {"
 # No-impact attestation 2026-12-21: VakintSettings::exact_input_binary_precision gives callers
 # the binary precision at which an exactly known parameter is credited with the requested
 # digits. get_binary_precision, topology, backend and evaluation contracts are unchanged.
-digest = "7fe94d887757657aa4b5e9ec68af2a33d1da73f8"
+# Reviewed 2026-12-21: Vakint gains a loader lock shared by clones, so a five-loop package loads once,
+# outside the session slot lock; matching, evaluation and backend contracts are unchanged.
+digest = "18b853f8f0f8dd41a4905237bdcbbb0bab503f05"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
@@ -2139,7 +2141,9 @@ anchor = "pub fn match_topologies_to_user_input("
 # routing witnesses for RustRed inputs; registered five-loop topologies (the five-loop catalogue) match
 # through one native verified momentum mapping before the lower-loop sweep. Owner review of the note's matching
 # description required.
-digest = "831b52312b5acffdc123c7fa382506bad4b9cceb"
+# Reviewed 2026-12-21: the loop-momentum census of unknown integrals moves into a helper that the lazy
+# five-loop catalogue gate shares (sparse and zero-based propagator ids); matching is unchanged.
+digest = "606333498286d28c6982f4924c68329c43737544"
 
 [[section.note.scope]]
 path = "crates/vakint/src/graph.rs"

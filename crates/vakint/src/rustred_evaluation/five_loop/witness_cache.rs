@@ -2,8 +2,12 @@
 //!
 //! Bytes count packed Symbolica atoms, not RSS: graph/pattern/container metadata
 //! and shared symbol storage are excluded. The separate entry limit bounds
-//! metadata growth. Oversized entries and a poisoned optional cache are misses,
-//! never reduction failures. Admission and scalar policy are checked on hits.
+//! metadata growth. Oversized entries are not memoized. A poisoned memo lock is
+//! an explicit [`RustRedEvaluationError::CacheLockPoisoned`] failure of
+//! matching, not a silent miss. Admission and scalar policy are re-checked on
+//! every candidate before it counts as a hit.
+//!
+//! [`RustRedEvaluationError::CacheLockPoisoned`]: crate::RustRedEvaluationError::CacheLockPoisoned
 
 use std::{collections::VecDeque, sync::Arc};
 
@@ -90,6 +94,9 @@ impl WitnessCache {
         }
     }
 
+    /// A candidate entry for this input; the caller re-derives it and then
+    /// counts it with [`Self::record_hit`] or drops it with
+    /// [`Self::invalidate`]. An absent entry counts as a miss.
     pub fn get(
         &mut self,
         registry: &RegistryIdentity,
@@ -109,11 +116,20 @@ impl WitnessCache {
         };
         let entry = self.entries.remove(position).expect("observed entry");
         self.entries.push_back(Arc::clone(&entry));
-        self.statistics.hits = self.statistics.hits.saturating_add(1);
         Some(entry)
     }
 
+    /// Count a candidate returned by [`Self::get`] whose witness was
+    /// re-derived and reused. A candidate is counted as a hit or, through
+    /// [`Self::invalidate`], as a miss, never both.
+    pub fn record_hit(&mut self) {
+        self.statistics.hits = self.statistics.hits.saturating_add(1);
+    }
+
+    /// Drop a candidate returned by [`Self::get`] that failed its
+    /// re-derivation; the lookup counts as a miss.
     pub fn invalidate(&mut self, old: &Arc<Entry>) {
+        self.statistics.misses = self.statistics.misses.saturating_add(1);
         if let Some(position) = self
             .entries
             .iter()

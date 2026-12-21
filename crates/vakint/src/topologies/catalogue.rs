@@ -1,14 +1,12 @@
 //! Immutable optional matching data, prepared at the saved-artifact boundary.
 
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
+use std::time::Instant;
 use symbolica::atom::{Atom, AtomCore, AtomView};
 
-use super::{Topologies, Topology, five_loop};
-use crate::{
-    Integral, VakintError, get_integer_from_atom,
-    symbols::S,
-    utils::vakint_macros::{vk_parse, vk_symbol},
-};
+use super::{Topologies, Topology, five_loop, unknown_loop_count};
+use crate::utils::vakint_macros::{vk_parse, vk_symbol};
+use crate::{Integral, VakintError};
 
 /// One-time catalogue preparation, separate from artifact loading and reduction.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -42,38 +40,52 @@ impl FiveLoopCatalogue {
 
 impl Topologies {
     /// This only decides whether artifact loading is relevant, never entry
-    /// admission. Reuse the ordinary Unknown matcher's validated loop census
-    /// for long forms, including five-loop forms outside the saved catalogue.
+    /// admission. Long forms reuse the Unknown lane's propagator pattern and
+    /// validated loop census, including five-loop forms outside the saved
+    /// catalogue. Propagator ids are irrelevant to that census: native
+    /// five-loop and FeynKit ingress emit sparse, zero-based ids, which the
+    /// Unknown matcher's contiguous-id requirement would reject.
+    ///
+    /// # Errors
+    ///
+    /// [`VakintError::InvalidIntegralFormat`] when the propagator momenta are
+    /// not combinations of the contiguous loop momenta `k(1)..=k(n)`.
     pub(crate) fn needs_five_loop_catalogue(input: AtomView) -> Result<bool, VakintError> {
         if five_loop::is_known_short_form(input) {
             return Ok(true);
         }
-        // The legacy Unknown matcher assumes at least one loop momentum.
-        // Avoid invoking it for constant rows or unrelated short-form heads.
-        let momentum_pattern = vk_parse!("prop(id_,edge(nl_,nr_),q_,m_,power_)")
-            .unwrap()
-            .to_pattern();
-        if !input
-            .pattern_match(&momentum_pattern, None, None)
-            .any(|matched| matched[&vk_symbol!("q_")].contains_symbol(S.k))
+        let unknown = Integral::default();
+        let pattern = &unknown.generic_pattern;
+        let undirected = input
+            .replace(
+                vk_parse!("edge(x_,y_)")
+                    .expect("static edge pattern parses")
+                    .to_pattern(),
+            )
+            .with(
+                vk_parse!("uedge(x_,y_)")
+                    .expect("static edge pattern parses")
+                    .to_pattern(),
+            );
+        if undirected
+            .pattern_match(
+                &pattern.pattern,
+                Some(&pattern.conditions),
+                Some(&pattern.match_settings),
+            )
+            .next()
+            .is_none()
         {
             return Ok(false);
         }
-        let Some(matched) =
-            Topology::Unknown(Integral::default()).match_topology_to_user_input(input)?
-        else {
-            return Ok(false);
-        };
-        let loops = matched
-            .canonical_expression_substitutions
-            .get(&vk_parse!("n_loops").unwrap())
-            .and_then(|value| get_integer_from_atom(value.as_view()))
-            .ok_or_else(|| {
-                VakintError::InvalidIntegralFormat(
-                    "native unknown-topology match omitted its loop count".into(),
-                )
-            })?;
-        Ok(loops == 5)
+        let momentum_pattern = vk_parse!("prop(id_,edge(nl_,nr_),q_,m_,power_)")
+            .expect("static propagator pattern parses")
+            .to_pattern();
+        let momenta = input
+            .pattern_match(&momentum_pattern, None, None)
+            .map(|matched| matched[&vk_symbol!("q_")].clone())
+            .collect::<Vec<_>>();
+        Ok(unknown_loop_count(momenta.iter().map(Atom::as_view))? == 5)
     }
 
     /// Observe preparation without creating a catalogue or opening an artifact.
