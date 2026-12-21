@@ -2910,6 +2910,7 @@ mod tests {
     use symbolica::{atom::Symbol, parse_lit, state::State};
 
     use crate::processes::NumeratorFamilySplit;
+    use crate::utils::hyperdual_utils;
     use crate::{
         GammaLoopContextContainer, initialisation::test_initialise,
         integrands::process::param_builder::ParamValuePairs, model::Model,
@@ -4038,7 +4039,7 @@ mod tests {
             let mut evaluator = GenericEvaluator::new_from_builder(
                 atoms,
                 &prepared,
-                Some(crate::utils::hyperdual_utils::simple_n_deriv_shape(1)),
+                Some(hyperdual_utils::simple_n_deriv_shape(1)),
                 settings.optimization_settings(),
                 &settings,
             )
@@ -5250,7 +5251,7 @@ mod tests {
             let mut evaluator = GenericEvaluator::new_from_builder(
                 atoms,
                 &prepared,
-                Some(crate::utils::hyperdual_utils::simple_n_deriv_shape(1)),
+                Some(hyperdual_utils::simple_n_deriv_shape(1)),
                 settings.optimization_settings(),
                 &settings,
             )
@@ -9537,6 +9538,44 @@ mod tests {
                     inlining,
                 )
                 .unwrap();
+                let component_entries = prepared
+                    .reps
+                    .iter()
+                    .filter(|entry| !entry.is_alias)
+                    .collect::<Vec<_>>();
+                assert!(!component_entries.is_empty());
+                let family_tags = component_entries
+                    .iter()
+                    .filter_map(|entry| entry.tags.first())
+                    .collect::<HashSet<_>>();
+                if rule == NumeratorFamilySplit::FormalSupport {
+                    assert_eq!(
+                        family_tags.len(),
+                        2,
+                        "FormalSupport classes must survive combination as two separate families"
+                    );
+                    assert!(
+                        component_entries.iter().all(|entry| entry.args.len() <= 1
+                            && entry.inlining == InliningPolicy::Always),
+                        "FormalSupport classes must survive combination unfused and keep forced inlining: {:?}",
+                        component_entries
+                            .iter()
+                            .map(|entry| (&entry.tags, entry.args.len(), entry.inlining))
+                            .collect::<Vec<_>>()
+                    );
+                } else {
+                    assert_eq!(
+                        family_tags.len(),
+                        1,
+                        "InterfaceSize should keep one unsplit family"
+                    );
+                    assert!(
+                        component_entries
+                            .iter()
+                            .all(|entry| entry.inlining == inlining),
+                        "InterfaceSize should preserve the caller's inlining policy"
+                    );
+                }
                 let mut evaluator = GenericEvaluator::new_from_builder(
                     atoms,
                     &prepared,

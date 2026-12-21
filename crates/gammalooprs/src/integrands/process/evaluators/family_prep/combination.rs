@@ -195,9 +195,12 @@ pub(crate) fn combine_numerator_families(
             // cograph `resnum`) separate from distinct non-trivial bounded
             // families, so it can be raw-inlined into the outer Spenso
             // contraction alongside them instead of being expanded into joint
-            // bodies. Products of bounded families alone are fused: leaving
-            // them separate moves every contraction of their open components
-            // into the outer atoms, which grows by the number of products.
+            // bodies. Also keep deliberately split `FormalSupport` classes
+            // separate so combination does not undo the split and drop their
+            // projected-call savings or forced inlining. Other products of
+            // bounded families alone are fused: leaving them separate moves
+            // every contraction of their open components into the outer atoms,
+            // which grows by the number of products.
             let distinct_families = calls
                 .windows(2)
                 .any(|pair| pair[0].family != pair[1].family);
@@ -208,6 +211,12 @@ pub(crate) fn combine_numerator_families(
                     .as_view()
                     .get_byte_size()
                     >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES
+            });
+            let has_formal_support_class = calls.iter().any(|call| {
+                definitions[call.family]
+                    .lhs
+                    .as_fun_view()
+                    .is_some_and(|head| head.get_symbol() == symbols.formal_support)
             });
             let mut bounded_count = 0usize;
             let mut oversized_inlinable_count = 0usize;
@@ -229,8 +238,10 @@ pub(crate) fn combine_numerator_families(
                     oversized_non_inlinable = true;
                 }
             }
-            let interfaces_allow_separate =
-                !oversized_non_inlinable && bounded_count > 0 && oversized_inlinable_count == 1;
+            let interfaces_allow_separate = !oversized_non_inlinable
+                && bounded_count > 0
+                && (oversized_inlinable_count == 1
+                    || (oversized_inlinable_count == 0 && has_formal_support_class));
             if distinct_families && has_nontrivial_body && interfaces_allow_separate {
                 return None;
             }
@@ -357,6 +368,9 @@ pub(crate) fn combine_numerator_families(
     let collect_factored_open_sums = |root: AtomView<'_>| {
         let mut sums = HashSet::new();
         root.visitor(&mut |part| {
+            if matches!(part, AtomView::Fun(_) | AtomView::Pow(_)) {
+                return false;
+            }
             if let AtomView::Mul(product) = part {
                 let open_sums = product
                     .iter()

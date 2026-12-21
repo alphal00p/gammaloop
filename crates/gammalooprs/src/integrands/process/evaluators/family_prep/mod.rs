@@ -286,9 +286,9 @@ impl EvaluatorStack {
             .iter()
             .map(|atom| cooking.try_cook(atom.as_atom_view()))
             .collect::<Result<Vec<_>, _>>()?;
-        // Algebraic preprocessing simplifies color symbolically across each
-        // complete atom, so pulling color out of families first only repeats
-        // that work at every call occurrence.
+        // Algebraic preprocessing simplifies color inside `preprocess_tensor`
+        // for lowered family bodies and across raw-inlined outer atoms, so
+        // factoring color out of families first duplicates that work.
         let atoms = if settings.do_algebra {
             atoms
         } else {
