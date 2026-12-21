@@ -472,6 +472,30 @@ impl SubspaceData {
             .filter(|e| edges.contains(e))
     }
 
+    /// Every occurrence in `edges` of an edge outside the subspace, in graph order. Unlike
+    /// [`Self::does_not_contain`], an edge listed `n` times is yielded `n` times.
+    pub(crate) fn does_not_contain_with_multiplicity<'a>(
+        &'a self,
+        edges: &'a [EdgeIndex],
+        graph: &'a Graph,
+    ) -> impl Iterator<Item = EdgeIndex> + 'a {
+        graph
+            .iter_edges_of(&self.complement_subgraph)
+            .flat_map(move |(_, edge, _)| edges.iter().copied().filter(move |&e| e == edge))
+    }
+
+    /// Every occurrence in `edges` of an edge inside the subspace, in graph order. Unlike
+    /// [`Self::contains`], an edge listed `n` times is yielded `n` times.
+    pub(crate) fn contains_with_multiplicity<'a>(
+        &'a self,
+        edges: &'a [EdgeIndex],
+        graph: &'a Graph,
+    ) -> impl Iterator<Item = EdgeIndex> + 'a {
+        graph
+            .iter_edges_of(&self.subgraph)
+            .flat_map(move |(_, edge, _)| edges.iter().copied().filter(move |&e| e == edge))
+    }
+
     pub(crate) fn project_loop_signature<'a>(
         &'a self,
         signature: &'a LoopSignature,
