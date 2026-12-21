@@ -108,7 +108,7 @@ pub static DISPLAY_TABLE: LazyLock<DisplayTable> = LazyLock::new(|| {
     serde_json::from_str(DISPLAY_FORMS_JSON).expect("display_forms.json is valid")
 });
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Latex,
     MathMl,
@@ -226,14 +226,33 @@ fn parenthesised(atom: AtomView<'_>, options: &PrintOptions, mode: Mode) -> Opti
 }
 
 /// A one-argument vector `p(0)` as `p_0`; anything else as [`parenthesised`].
+///
+/// The head's name enters the markup verbatim only when [`is_markup_safe_name`]
+/// accepts it; any other head (a quoted or imported name) is left to
+/// Symbolica's own formatter.
 fn vector(atom: AtomView<'_>, options: &PrintOptions, mode: Mode) -> Option<String> {
     if let AtomView::Fun(function) = atom
         && function.get_nargs() == 1
     {
-        let label = render(function.iter().next()?, options, mode)?;
-        return Some(mode.subscript(function.get_symbol().get_stripped_name(), &label));
+        let symbol = function.get_symbol();
+        let base = symbol.get_stripped_name();
+        if is_markup_safe_name(base) {
+            let label = render(function.iter().next()?, options, mode)?;
+            return Some(mode.subscript(base, &label));
+        }
     }
     parenthesised(atom, options, mode)
+}
+
+/// A name that can be written verbatim into LaTeX, MathML and Typst source: an
+/// ASCII letter followed by ASCII letters and digits. Markup, escape and
+/// grouping characters, `_` and non-ASCII text are all rejected.
+fn is_markup_safe_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && characters.all(|character| character.is_ascii_alphanumeric())
 }
 
 fn join(arguments: &[AtomView<'_>], options: &PrintOptions, mode: Mode) -> Option<String> {
@@ -837,6 +856,45 @@ mod tests {
         };
         assert!(with_forms.len() > 100, "{}", with_forms.len());
         assert_eq!(strip(&with_forms), strip(&without));
+    }
+
+    #[test]
+    fn vector_names_are_allowlisted_before_entering_markup() {
+        assert!(is_markup_safe_name("p"));
+        assert!(is_markup_safe_name("k12"));
+        for name in ["", "1p", "p_1", r"p<script>&\{}", "\"p\"", "\u{3c0}"] {
+            assert!(!is_markup_safe_name(name), "{name}");
+        }
+
+        let safe = symbolica::function!(symbolica::symbol!("vakint_display_test::p"), 0);
+        assert_eq!(
+            vector(safe.as_view(), &PrintOptions::latex(), Mode::Latex).as_deref(),
+            Some("p_{0}")
+        );
+
+        let hostile = symbolica::function!(
+            symbolica::symbol!(r#"vakint_display_test::"p<script>&\\{}""#),
+            0
+        );
+        for (options, mode) in [
+            (PrintOptions::latex(), Mode::Latex),
+            (PrintOptions::mathml(), Mode::MathMl),
+            (PrintOptions::typst(), Mode::Typst),
+        ] {
+            // The name is left to Symbolica's own printer instead of being
+            // spliced into vakint's subscript markup.
+            let text = vector(hostile.as_view(), &options, mode).unwrap();
+            assert_eq!(
+                Some(text.as_str()),
+                parenthesised(hostile.as_view(), &options, mode).as_deref(),
+                "{mode:?}"
+            );
+            assert!(
+                !text.contains("_{0}") && !text.contains("_(0)"),
+                "{mode:?}: {text}"
+            );
+            assert!(!text.contains("<msub>"), "{mode:?}: {text}");
+        }
     }
 
     #[test]
