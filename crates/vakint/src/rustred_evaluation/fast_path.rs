@@ -634,7 +634,9 @@ fn parse_scalar_numerator(
             }
             // numbers and the regulator
             if let Ok(value) = UniRatEps::from_atom(factor, epsilons) {
-                coefficient = coefficient.mul(&value);
+                // Individually accepted factors may still exceed the degree
+                // ceiling together: the fast path is then declined.
+                coefficient = coefficient.checked_mul(&value).ok()?;
                 continue;
             }
             if !is_spectator(factor, epsilons, dimension) {
@@ -648,7 +650,7 @@ fn parse_scalar_numerator(
             .or_default()
             .entry(monomial)
             .or_insert_with(UniRatEps::zero);
-        *entry = entry.add(&coefficient.reduced()).reduced();
+        *entry = entry.checked_add(&coefficient).ok()?;
     }
     Some(
         grouped

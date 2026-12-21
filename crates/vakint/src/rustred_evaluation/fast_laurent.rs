@@ -75,6 +75,9 @@ pub enum LaurentError {
     NotRationalInEpsilon(String),
     /// A power with a non-integer or too large exponent.
     UnsupportedExponent(String),
+    /// A sum or product whose reduced numerator or denominator degree exceeds
+    /// [`MAX_RATIONAL_DEGREE`].
+    DegreeOverflow,
     /// A power of `ell` was emitted without the `ell` atom.
     MissingLogAtom,
     /// An order, shift or length left the representable range, or a series
@@ -91,6 +94,9 @@ impl fmt::Display for LaurentError {
                 write!(f, "not a rational function of the regulator: {a}")
             }
             Self::UnsupportedExponent(a) => write!(f, "unsupported exponent in {a}"),
+            Self::DegreeOverflow => {
+                write!(f, "rational function of degree above {MAX_RATIONAL_DEGREE}")
+            }
             Self::MissingLogAtom => write!(f, "a log power without its log atom"),
             Self::OrderOverflow => write!(f, "Laurent order or length out of range"),
         }
@@ -103,8 +109,9 @@ impl std::error::Error for LaurentError {}
 pub const MAX_PARSED_POWER: i64 = 64;
 
 /// The largest numerator or denominator degree of a [`UniRatEps`] built by
-/// [`UniRatEps::pow`] or [`UniRatEps::from_atom`]: nested powers such as
-/// `((1+eps)^64)^64` are refused instead of expanded.
+/// [`UniRatEps::pow`], [`UniRatEps::checked_add`], [`UniRatEps::checked_mul`]
+/// or [`UniRatEps::from_atom`]: nested powers such as `((1+eps)^64)^64`, and
+/// sums or products of many accepted factors, are refused instead of expanded.
 pub const MAX_RATIONAL_DEGREE: usize = 1024;
 
 // ---------------------------------------------------------------------------
@@ -259,7 +266,9 @@ impl UniPoly {
             if !factor.is_zero() {
                 let shift = top - dd;
                 for (j, b) in other.c.iter().enumerate() {
-                    rem[shift + j] -= &(&factor * b);
+                    if !b.is_zero() {
+                        rem[shift + j] -= &(&factor * b);
+                    }
                 }
                 quo[shift] = factor;
             }
@@ -442,6 +451,25 @@ impl UniRatEps {
         }
     }
 
+    /// `self + other`, [`Self::reduced`], refused when its numerator or
+    /// denominator degree exceeds [`MAX_RATIONAL_DEGREE`]. With operands
+    /// within the limit, the unreduced intermediate stays below twice it.
+    pub fn checked_add(&self, other: &Self) -> Result<Self, LaurentError> {
+        self.add(other).reduced().within_degree_limit()
+    }
+
+    /// `self * other`, [`Self::reduced`], refused like [`Self::checked_add`].
+    pub fn checked_mul(&self, other: &Self) -> Result<Self, LaurentError> {
+        self.mul(other).reduced().within_degree_limit()
+    }
+
+    fn within_degree_limit(self) -> Result<Self, LaurentError> {
+        if self.num.degree().max(self.den.degree()).unwrap_or(0) > MAX_RATIONAL_DEGREE {
+            return Err(LaurentError::DegreeOverflow);
+        }
+        Ok(self)
+    }
+
     pub fn scale(&self, factor: &Rational) -> Self {
         Self {
             num: self.num.scale(factor),
@@ -578,25 +606,12 @@ impl UniRatEps {
                     Err(refuse())
                 }
             }
-            AtomView::Add(sum) => {
-                let mut out = Self::zero();
-                for term in sum.iter() {
-                    out = out.add(&Self::from_atom(term, epsilons)?).reduced();
-                }
-                Ok(out)
-            }
-            AtomView::Mul(product) => {
-                let mut out = Self::one();
-                for factor in product.iter() {
-                    out = out.mul(&Self::from_atom(factor, epsilons)?).reduced();
-                    if out.num.degree().max(out.den.degree()).unwrap_or(0) > MAX_RATIONAL_DEGREE {
-                        return Err(LaurentError::UnsupportedExponent(
-                            view.to_canonical_string(),
-                        ));
-                    }
-                }
-                Ok(out)
-            }
+            AtomView::Add(sum) => sum.iter().try_fold(Self::zero(), |out, term| {
+                out.checked_add(&Self::from_atom(term, epsilons)?)
+            }),
+            AtomView::Mul(product) => product.iter().try_fold(Self::one(), |out, factor| {
+                out.checked_mul(&Self::from_atom(factor, epsilons)?)
+            }),
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
                 let n = match exponent {
@@ -1296,8 +1311,64 @@ mod tests {
             .join("*");
         assert!(matches!(
             UniRatEps::from_atom(parse!(&product).as_view(), &[e]),
-            Err(LaurentError::UnsupportedExponent(_))
+            Err(LaurentError::DegreeOverflow)
         ));
+    }
+
+    /// Sums and products of individually accepted factors are held to the
+    /// same degree ceiling as powers. The sums use the pairwise coprime,
+    /// sparse `eps^64 + k`: their reduced common denominators have the same
+    /// degrees as those of distinct `(eps+k)^-64` (1024 for 16 terms, 1088 for
+    /// 17), without the dense coefficients that make each gcd slow.
+    #[test]
+    fn sums_and_products_respect_the_degree_ceiling() {
+        let e = eps();
+        let parsed = |text: &str| UniRatEps::from_atom(parse!(text).as_view(), &[e]);
+        let terms = |count: i64, base: &str, exponent: i64| {
+            (1..=count)
+                .map(|k| format!("({k}+fast_laurent_test::{base})^{exponent}"))
+                .collect::<Vec<_>>()
+        };
+        let accepted = parsed(&terms(16, "eps^64", -1).join("+")).unwrap();
+        assert_eq!(accepted.denominator().degree(), Some(MAX_RATIONAL_DEGREE));
+        assert!(matches!(
+            parsed(&terms(17, "eps^64", -1).join("+")),
+            Err(LaurentError::DegreeOverflow)
+        ));
+        for product in [
+            terms(17, "eps", 64),
+            terms(17, "eps", -64),
+            terms(17, "eps^64", 1),
+        ] {
+            assert!(matches!(
+                parsed(&product.join("*")),
+                Err(LaurentError::DegreeOverflow)
+            ));
+        }
+        // The checked operations themselves, on factors parsed one by one.
+        let wide = parsed("1+fast_laurent_test::eps^64")
+            .unwrap()
+            .pow(9)
+            .unwrap();
+        let other = parsed("2+fast_laurent_test::eps^64")
+            .unwrap()
+            .pow(8)
+            .unwrap();
+        assert!(matches!(
+            wide.checked_mul(&other),
+            Err(LaurentError::DegreeOverflow)
+        ));
+        assert!(matches!(
+            wide.inv().unwrap().checked_add(&other.inv().unwrap()),
+            Err(LaurentError::DegreeOverflow)
+        ));
+        // Cancellation below the ceiling is accepted: the degree is checked
+        // after reduction.
+        assert_eq!(
+            wide.checked_mul(&wide.inv().unwrap()).unwrap(),
+            UniRatEps::one()
+        );
+        assert_eq!(wide.checked_add(&wide.neg()).unwrap(), UniRatEps::zero());
     }
 
     #[test]
