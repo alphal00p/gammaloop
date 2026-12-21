@@ -11,7 +11,9 @@ use super::{ContractSettings, SymbolicTensor};
 use crate::color::ColorSimplifySettings;
 #[cfg(test)]
 use crate::dirac::word_memo_test_switch;
-use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings, WordMemo};
+use crate::dirac::{
+    BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings, WordMemo, evaluate_closed_traces,
+};
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
 use spenso::shadowing::TensorCollectFilter;
@@ -359,6 +361,67 @@ impl SymbolicTensor<PartialStructure> {
         settings: &AlgebraSettings,
     ) -> Result<Self, TensorInferenceError> {
         self.plan_reduction(ReductionRequest::Algebra(settings))
+    }
+
+    /// Evaluate every closed Dirac trace in `self` (both pre-collected
+    /// `trace(...)` nodes and explicit-spinor closed loops) to a fixed point
+    /// under the Dirac scheme in `settings`, without touching open fermion
+    /// chains, external projections, or Levi-Civita tensors outside the
+    /// evaluated traces.
+    ///
+    /// Useful ahead of downstream expansions (such as Taylor expansion or
+    /// tensor reduction) so closed fermion loops are reduced once rather than
+    /// once per expanded branch. Trace nodes inside powers (`Pow`) are left
+    /// untouched so fresh internal dummies are never duplicated across repeated
+    /// factors. Any indices present in `reserve_extra` (for example unexpanded
+    /// outer spectator factors) are reserved alongside `self`'s own indices so
+    /// generated dummies cannot collide with them.
+    ///
+    /// Under [`GammaScheme::Bmhv`], this uses the BMHV canonicalized word memo
+    /// and shared split labels; under [`GammaScheme::FourDimensional`],
+    /// [`GammaScheme::AnticommutingGamma5Pairs`], [`GammaScheme::Ndr`],
+    /// [`GammaScheme::Larin`], and [`GammaScheme::Kks`], each closed trace is
+    /// evaluated in isolation with internal dummies freshened against `self`
+    /// and `reserve_extra`.
+    ///
+    /// If `settings` does not enable reduced Dirac trace evaluation, `self` is
+    /// returned unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a failure to re-establish the unchanged tensor interface.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::GammaSimplifySettings;
+    /// use idenso::tensor::{AlgebraSettings, SymbolicTensor};
+    /// use idenso::{bis, gamma};
+    /// use spenso::network::library::symbolic::ETS;
+    /// use spenso::{mink, trace};
+    /// use symbolica::atom::{Atom, AtomCore};
+    /// use symbolica::symbol;
+    ///
+    /// let (mu, nu) = (symbol!("st_closed::mu"), symbol!("st_closed::nu"));
+    /// let word = trace!(bis!(4); [gamma!(mink!(4, mu)), gamma!(mink!(4, nu))]);
+    /// let settings = AlgebraSettings {
+    ///     gamma: Some(GammaSimplifySettings::default()),
+    ///     ..Default::default()
+    /// };
+    /// let tensor = SymbolicTensor::infer(word)?;
+    /// let reduced = tensor.evaluate_closed_traces(&settings, None)?;
+    /// assert_eq!(
+    ///     reduced.expression().expand(),
+    ///     Atom::num(4) * ETS.metric_literal(mink!(4, mu), mink!(4, nu))
+    /// );
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn evaluate_closed_traces(
+        &self,
+        settings: &AlgebraSettings,
+        reserve_extra: Option<AtomView<'_>>,
+    ) -> Result<Self, TensorInferenceError> {
+        evaluate_closed_traces(self, settings, reserve_extra)
     }
 
     pub fn reduction_status(&self) -> ReductionStatus {

@@ -703,7 +703,7 @@ impl BmhvSpaces {
 
     /// The free full Minkowski slots of the interface of `tensor`. Each one
     /// occurs at most once in every summand.
-    fn free_full_slots(&self, tensor: &SymbolicTensor<PartialStructure>) -> Vec<Atom> {
+    pub(crate) fn free_full_slots(&self, tensor: &SymbolicTensor<PartialStructure>) -> Vec<Atom> {
         tensor
             .structure
             .logical_slots()

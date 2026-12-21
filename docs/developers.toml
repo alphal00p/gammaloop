@@ -1783,7 +1783,10 @@ anchor = "pub struct AlgebraSettings {"
 # threads a per-call BMHV WordMemo into unlimited BMHV tensor_step calls, with an
 # isolated non-reentrant entry point for individual words; scheduling, budgets,
 # and ReductionPolicy semantics are unchanged.
-digest = "0cf3e6533e085e8fe27051b828e9cbacbc461574"
+# No-impact attestation 2026-12-20: SymbolicTensor::evaluate_closed_traces adds a
+# pre-expansion closed-trace helper delegating to dirac::evaluate_closed_traces;
+# AlgebraSettings, planner scheduling, budgets, and ReductionPolicy are unchanged.
+digest = "11b788aa90ce225c2b6ae95176d0d1bfcabc1684"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
