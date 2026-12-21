@@ -608,6 +608,7 @@ class ProducerTests(unittest.TestCase):
                 "gl16-evaluator-aliases",
                 "gl1-evaluator-guards",
                 "gl1-thermal",
+                "gl1-thermal-tensors",
                 "gamma-star-ddbar-top-bubble",
                 "gl297-nnlo-thresholds",
                 "paper-massless-soft-cff4d-arb",
@@ -728,6 +729,24 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(fixture.methods, ["SingleParametric", "SummedFunctionMap"])
         self.assertEqual(fixture.config["reference_method"], "SingleParametric")
 
+    def test_thermal_tensor_probe_only_leaves_the_tensor_algebra_to_generation(self):
+        thermal = producer.Fixture.from_suite(
+            self.suite, "gl1-thermal", self.repository
+        )
+        fixture = producer.Fixture.from_suite(
+            self.suite, "gl1-thermal-tensors", self.repository
+        )
+        self.assertEqual(fixture.methods, ["SingleParametric"])
+        self.assertEqual(fixture.corpus, thermal.corpus)
+        expected = producer.tomllib.loads(thermal.card)
+        generation = expected["cli_settings"]["global"]["generation"]
+        self.assertIs(generation["evaluator"]["do_algebra"], True)
+        generation["evaluator"] |= {"do_algebra": False, "summed_function_map": False}
+        generation["orientation_pattern"] = {"pat": "(0,0,+,x_,y_,z_,w_)"}
+        # The baseline of the pull request adding this case lacks this setting.
+        self.assertNotIn("numerator_family_split", generation["evaluator"])
+        self.assertEqual(producer.tomllib.loads(fixture.card), expected)
+
     def test_tensor_reduction_probe_keeps_nested_integrated_uv(self):
         fixture = producer.Fixture.from_suite(
             self.suite, "gamma-star-ddbar-top-bubble", self.repository
@@ -825,7 +844,7 @@ class ProducerTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
-    def test_all_eighteen_cases_run_through_real_hyperfine_and_seal(self):
+    def test_all_nineteen_cases_run_through_real_hyperfine_and_seal(self):
         from gammabench.snapshot import load, verify
 
         self.hyperfine_read.stop()
@@ -906,7 +925,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 18)
+        self.assertEqual(len(main_cases), 19)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -944,7 +963,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 19)
+        self.assertEqual(len(names), 20)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -1869,7 +1888,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 19), ("slow", 1), ("all", 20)):
+        for lane, count in (("fast", 20), ("slow", 1), ("all", 21)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
