@@ -44,14 +44,13 @@
 //! and their transport) were removed together with depth-first reduction: a
 //! completed terminal image replaces a frontier key and would skip every
 //! grouping and cancellation below it.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-    path::{Path, PathBuf},
-    str::FromStr,
-    sync::{Arc, Mutex, MutexGuard},
-    time::Instant,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs;
+use std::path::{self, Path, PathBuf};
+use std::str::FromStr;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use rustred::reduction::{OrderedStepCache, OrderedStepCacheBinding, OrderedStepCacheOptions};
 use sha2::{Digest, Sha256};
@@ -490,8 +489,18 @@ impl Attached {
 /// The `attached` and `shipped` maps are locked only to read or update them;
 /// saves, verifications, installs and opens run outside those locks. Opening
 /// (and installing) is serialized by `opening`, so two requests never copy
-/// into, or open, the same directory at once. A poisoned lock fails the
-/// operation with [`RustRedEvaluationError::CacheLockPoisoned`].
+/// into, or open, the same directory at once.
+///
+/// RustRed allows one writer per cache directory. Every operation that reads
+/// or writes a directory (install, open, save) holds that directory's lock
+/// from `directories`, and a save first checks, under that lock, that its
+/// handle is still the one attached for its program: a handle replaced by a
+/// reopen of the same directory never saves over its successor's manifest
+/// and shards. Lock order: `opening`, then a directory lock, then `attached`
+/// (held only for a lookup or swap); a directory lock is never taken while
+/// `attached` is held, and at most one directory lock is held at a time. A
+/// poisoned lock fails the operation with
+/// [`RustRedEvaluationError::CacheLockPoisoned`].
 #[derive(Default)]
 pub(crate) struct OrderedCacheRegistry {
     attached: Mutex<BTreeMap<ProgramKey, Attached>>,
@@ -502,6 +511,42 @@ pub(crate) struct OrderedCacheRegistry {
     shipped: Mutex<BTreeMap<ShippedKey, ShippedOrderedCache>>,
     /// Held while a cache is saved for replacement, installed and opened.
     opening: Mutex<()>,
+    /// The I/O lock of each cache directory, by [`normalized_directory`].
+    /// The map itself is locked only to look a lock up.
+    directories: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>>,
+}
+
+/// What a save does with a cache that is still attached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AfterSave {
+    /// It stays attached.
+    Keep,
+    /// It is detached (under the directory lock) before it is saved.
+    Detach,
+}
+
+/// `directory` with its deepest existing ancestor canonicalized, so that the
+/// key of a directory is the same before and after it is created and
+/// whichever spelling (relative, through symlinks) reaches it.
+fn normalized_directory(directory: &Path) -> PathBuf {
+    let absolute = path::absolute(directory).unwrap_or_else(|_| directory.to_path_buf());
+    let mut existing = absolute.as_path();
+    let mut missing = Vec::new();
+    loop {
+        if let Ok(canonical) = fs::canonicalize(existing) {
+            return missing
+                .iter()
+                .rev()
+                .fold(canonical, |path, name| path.join(name));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name.to_owned());
+                existing = parent;
+            }
+            _ => return absolute,
+        }
+    }
 }
 
 impl fmt::Debug for OrderedCacheRegistry {
@@ -544,6 +589,45 @@ impl OrderedCacheRegistry {
         &self,
     ) -> Result<MutexGuard<'_, BTreeMap<ProgramKey, Attached>>, RustRedEvaluationError> {
         lock(&self.attached)
+    }
+
+    /// The I/O lock of `directory` (created on first use). Only the map is
+    /// locked here; the caller locks the returned mutex.
+    fn directory_lock(&self, directory: &Path) -> Result<Arc<Mutex<()>>, RustRedEvaluationError> {
+        let key = normalized_directory(directory);
+        Ok(Arc::clone(lock(&self.directories)?.entry(key).or_default()))
+    }
+
+    /// Save `snapshot` (taken from `attached` under `key`) when its handle is
+    /// still the attached one, under its directory's lock; `None` when it was
+    /// replaced, detached or cleared meanwhile, or has nothing to save. With
+    /// [`AfterSave::Detach`] it is removed from `attached` before the save.
+    fn save_current(
+        &self,
+        key: &ProgramKey,
+        snapshot: &Attached,
+        after: AfterSave,
+    ) -> Result<Option<OrderedCacheProgramSaveReport>, RustRedEvaluationError> {
+        let directory = snapshot
+            .configuration
+            .directory
+            .as_deref()
+            .map(|directory| self.directory_lock(directory))
+            .transpose()?;
+        let _io = directory.as_deref().map(lock).transpose()?;
+        {
+            let mut attached = self.lock()?;
+            let current = attached
+                .get(key)
+                .is_some_and(|current| Arc::ptr_eq(&current.cache, &snapshot.cache));
+            if !current {
+                return Ok(None);
+            }
+            if after == AfterSave::Detach {
+                attached.remove(key);
+            }
+        }
+        snapshot.save()
     }
 
     /// The verified shipped cache of `program` in `data`, resolved once per
@@ -644,10 +728,19 @@ impl OrderedCacheRegistry {
         let replaced = self.lock()?.get(&key).cloned();
         if let Some(current) = replaced
             && current.autosave != OrderedCacheAutosave::Never
-            && let Err(error) = current.save()
+            && let Err(error) = self.save_current(&key, &current, AfterSave::Keep)
         {
             self.autosave_failed(error);
         }
+        // Installed into, opened and attached under the directory's lock: a
+        // save of the replaced handle either completes before the open or
+        // finds it replaced.
+        let directory_lock = configuration
+            .directory
+            .as_deref()
+            .map(|directory| self.directory_lock(directory))
+            .transpose()?;
+        let _io = directory_lock.as_deref().map(lock).transpose()?;
         let options = OrderedStepCacheOptions {
             populate: configuration.populate,
             max_resident_bytes: configuration.max_resident_bytes,
@@ -767,15 +860,15 @@ impl OrderedCacheRegistry {
         policy: Option<OrderedCacheAutosave>,
     ) -> Result<OrderedCacheSaveReport, RustRedEvaluationError> {
         // Saved outside the lock; each `Attached` shares its cache's handle.
-        let attached: Vec<Attached> = self
+        let attached: Vec<(ProgramKey, Attached)> = self
             .lock()?
-            .values()
-            .filter(|program| policy.is_none_or(|policy| program.autosave == policy))
-            .cloned()
+            .iter()
+            .filter(|(_, program)| policy.is_none_or(|policy| program.autosave == policy))
+            .map(|(key, program)| (key.clone(), program.clone()))
             .collect();
         let mut report = OrderedCacheSaveReport::default();
-        for program in &attached {
-            if let Some(saved) = program.save()? {
+        for (key, program) in &attached {
+            if let Some(saved) = self.save_current(key, program, AfterSave::Keep)? {
                 report.shards_written += saved.native.shards_written;
                 report.records_written += saved.native.records_written;
                 report.bytes_written += saved.native.bytes_written;
@@ -831,7 +924,9 @@ impl OrderedCacheRegistry {
         tables: &[(String, [u8; 32])],
     ) {
         let keep: BTreeSet<ProgramKey> = programs.iter().map(OrderedCacheProgram::key).collect();
-        let detached: Vec<Attached> = {
+        // Caches that are not saved are detached at once; the others are
+        // detached and saved under their directory's lock.
+        let to_save: Vec<(ProgramKey, Attached)> = {
             let mut attached = match self.lock() {
                 Ok(attached) => attached,
                 Err(error) => {
@@ -849,15 +944,21 @@ impl OrderedCacheRegistry {
                 })
                 .cloned()
                 .collect();
-            superseded
-                .iter()
-                .filter_map(|key| attached.remove(key))
-                .collect()
+            let mut to_save = Vec::new();
+            for key in superseded {
+                match attached.get(&key) {
+                    Some(program) if program.autosave != OrderedCacheAutosave::Never => {
+                        to_save.push((key, program.clone()));
+                    }
+                    _ => {
+                        attached.remove(&key);
+                    }
+                }
+            }
+            to_save
         };
-        for program in detached {
-            if program.autosave != OrderedCacheAutosave::Never
-                && let Err(error) = program.save()
-            {
+        for (key, program) in &to_save {
+            if let Err(error) = self.save_current(key, program, AfterSave::Detach) {
                 self.autosave_failed(error);
             }
         }

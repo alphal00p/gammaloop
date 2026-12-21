@@ -560,3 +560,67 @@ fn four_loop_rule_tables_are_the_declared_input_digests() {
         programs.iter().map(|program| program.rule_tables).collect();
     assert_eq!(distinct.len(), 4);
 }
+
+/// A handle replaced by a reopen of the same directory (here without
+/// autosave, so its records are dropped) never saves over its successor's
+/// manifest and shards; the successor saves as usual.
+#[test]
+fn a_replaced_cache_handle_never_saves_over_its_successor() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = "topo(I2L(muvsq,2,1,1))".to_owned();
+    let engine = Vakint::new().unwrap();
+    let mut manual = settings(OrderedCacheSettings::read_write(directory.path()), "exact");
+    manual.ordered_cache.autosave = OrderedCacheAutosave::Never;
+    evaluate_all(&engine, &manual, std::slice::from_ref(&input));
+    let registry = &engine.ordered_cache;
+    let attached = || {
+        registry
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(key, program)| (key.clone(), program.clone()))
+            .collect::<Vec<_>>()
+    };
+    let [(key, stale)] = attached().try_into().ok().unwrap();
+    assert!(stale.has_unsaved_records());
+    // Another configuration of the same directory replaces the handle.
+    let mut reopened = manual.clone();
+    reopened.ordered_cache.max_resident_bytes = Some(1 << 30);
+    evaluate_all(&engine, &reopened, std::slice::from_ref(&input));
+    let [(successor_key, successor)] = attached().try_into().ok().unwrap();
+    assert_eq!(successor_key, key);
+    assert_eq!(
+        successor.configuration.directory,
+        stale.configuration.directory
+    );
+    assert!(!std::sync::Arc::ptr_eq(&stale.cache, &successor.cache));
+    let manifests = || {
+        std::fs::read_dir(directory.path())
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .path()
+                    .join(super::shipped_cache::RUSTRED_MANIFEST)
+                    .is_file()
+            })
+            .count()
+    };
+    // The stale handle still holds unsaved records, but does not save them.
+    assert!(stale.has_unsaved_records());
+    assert!(
+        registry
+            .save_current(&key, &stale, super::AfterSave::Keep)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(manifests(), 0);
+    // An explicit save writes the successor only.
+    let saved = engine.save_ordered_cache().unwrap();
+    assert_eq!(saved.programs.len(), 1);
+    assert!(saved.records_written > 0);
+    assert_eq!(manifests(), 1);
+    assert!(stale.has_unsaved_records());
+    assert!(!successor.has_unsaved_records());
+}
