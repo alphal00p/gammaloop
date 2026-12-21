@@ -147,13 +147,47 @@ class Fixture:
         "ltd": "2f8adf3a299964b374ca84b0a3897003f6217bd6dfb42e9c2c2d1f1e3cbbd1b8",
     }
 
+    TENSOR_REDUCTION_METHODS: ClassVar[dict[str, str]] = {
+        "baseline": "feynkit",
+        "candidate": "fastvacuum",
+    }
+
     @staticmethod
     def cases(suite):
+        # A comparison makes both roles run the candidate binary. Only the two
+        # comparison tables below may declare one; a stray key in the shared
+        # settings, a family or a workload would silently skip the old revision.
+        families = {
+            workload.get("family")
+            for table in ("workloads", "tensor_reduction_comparisons")
+            for workload in suite.get(table, {}).values()
+        }
+        if any(
+            "comparison" in table
+            for table in (
+                suite["settings"],
+                *(suite[family] for family in families if family in suite),
+                *suite["workloads"].values(),
+            )
+        ):
+            raise ValueError("Only comparison tables may declare a comparison")
         cases = {
             f"{name}-{route}" if route else name: (workload, route)
             for name, workload in suite["workloads"].items()
             for route in (suite["routes"] if workload["family"] == "scalar" else [None])
         }
+        for name, comparison in suite.get("tensor_reduction_comparisons", {}).items():
+            if (
+                name in cases
+                or set(comparison)
+                != {"comparison", "family", "route", "process", "graph_name", "graph"}
+                or comparison["comparison"] != "feynkit_vs_fastvacuum"
+                or comparison["family"] != "vacuum-tensor"
+                or comparison["route"] not in suite["routes"]
+            ):
+                raise ValueError("Invalid tensor reduction comparison")
+            workload = dict(comparison)
+            cases[name] = (workload, workload.pop("route"))
         for name, comparison in suite.get("representation_comparisons", {}).items():
             workload, route = cases[comparison["case"]]
             if (
@@ -185,7 +219,15 @@ class Fixture:
         return source
 
     @classmethod
-    def from_suite(cls, suite, name, input_root, representation=None):
+    def from_suite(
+        cls,
+        suite,
+        name,
+        input_root,
+        representation=None,
+        *,
+        tensor_reduction_method=None,
+    ):
         workload, route = cls.cases(suite)[name]
         family = suite[workload["family"]]
         config = suite["settings"] | {
@@ -243,6 +285,11 @@ class Fixture:
                     for key, value in values.items()
                 }
             )
+        if (
+            tensor_reduction_method is not None
+            and workload.get("comparison") != "feynkit_vs_fastvacuum"
+        ):
+            raise ValueError("Tensor reduction overrides require a declared comparison")
         if workload.get("comparison") == "ltd_vs_cff":
             if representation not in (None, "cff", "ltd"):
                 raise ValueError("Unknown representation")
@@ -286,6 +333,24 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
             return fixture
         if representation is not None:
             raise ValueError("Representation overrides require a declared comparison")
+        if workload.get("comparison") == "feynkit_vs_fastvacuum":
+            selected = tensor_reduction_method or "feynkit"
+            if selected not in cls.TENSOR_REDUCTION_METHODS.values():
+                raise ValueError("Unknown tensor reduction method")
+            config["comparison"] = "feynkit_vs_fastvacuum"
+            # The two rendered cards differ only in this declaration.
+            card += '\n[cli_settings.global.generation.uv.vakint]\ntensor_reduction_method = "$tensor_reduction_method"\n'
+            shared = cls(card, corpus, config, input_root)
+            fixture = cls(
+                Template(card).substitute(tensor_reduction_method=selected),
+                corpus,
+                config,
+                input_root,
+            )
+            fixture.tensor_reduction_method = selected
+            fixture.hashes["shared_fixture_sha256"] = shared.hashes["fixture_sha256"]
+            fixture.shared_card = card
+            return fixture
         return cls(card, corpus, config, input_root)
 
     def __init__(self, card, corpus, config, input_root):
@@ -295,6 +360,7 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         self.config = config
         self.precise = config.get("family") == "precise"
         self.representation = None
+        self.tensor_reduction_method = None
         self.certified_imaginary_zero = None
         self.shared_card = None
         self.combined_dot = None
@@ -673,19 +739,14 @@ def benchmark_result(path, fixture, index, *, metadata=None):
     timing = positive_number(totals[0]["mean_seconds_per_sample"], "Bench Total")
     if not math.isclose(timing, statistics.mean(batch_totals), rel_tol=1e-12):
         raise ValueError("Bench Total disagrees with its per-sample batch timings")
-    if fixture.representation is not None:
-        representation = fixture.representation
-        expected_attempt = [
-            {
-                "precision": "Double",
-                "three_dimensional_representation": representation,
-                "status": {"Stable": 2},
-            }
-        ]
-        sample_counts = []
+    if (
+        fixture.representation is not None
+        or fixture.tensor_reduction_method is not None
+    ):
+        # Timed rows use the same fixed point and displayed normalization as the
+        # warmup. Only the same-candidate comparisons enforce these bounds.
+        tolerance = fixture.config["correctness_tolerance"]
         for batch in batches:
-            # Timed rows use the same fixed point and displayed normalization as
-            # the warmup. Only this new representation gate enforces the bounds.
             bounds = batch.get("displayed_result_bounds")
             invalid = batch.get("invalid_result_samples")
             if (
@@ -708,7 +769,6 @@ def benchmark_result(path, fixture, index, *, metadata=None):
                 raise ValueError(
                     "Timed displayed results require finite component bounds"
                 )
-            tolerance = fixture.config["correctness_tolerance"]
             if any(
                 not math.isclose(
                     endpoint,
@@ -720,6 +780,17 @@ def benchmark_result(path, fixture, index, *, metadata=None):
                 for endpoint in component
             ):
                 raise ValueError("Timed displayed results disagree with the warmup")
+    if fixture.representation is not None:
+        representation = fixture.representation
+        expected_attempt = [
+            {
+                "precision": "Double",
+                "three_dimensional_representation": representation,
+                "status": {"Stable": 2},
+            }
+        ]
+        sample_counts = []
+        for batch in batches:
             signatures = batch["attempt_signatures"]
             if not signatures or any(
                 set(signature) != {"samples", "attempts"}
@@ -927,6 +998,13 @@ def generate(binary, repository, directory, fixture, deadline):
         raise ValueError("Generation CLI failed")
     generation_seconds = measured["process_wall_ns"] / 1e9
     peak_ram = read_hyperfine_peak_ram_bytes(export)
+    if fixture.tensor_reduction_method is not None:
+        # A backend that ignored the selection would compare one method with itself.
+        vakint = tomllib.loads((state / "global_settings.toml").read_text())["global"][
+            "generation"
+        ]["uv"]["vakint"]
+        if vakint["tensor_reduction_method"] != fixture.tensor_reduction_method:
+            raise ValueError("Generation did not use the requested tensor reduction")
     if fixture.certified_imaginary_zero is not None:
         # Check implicit native defaults after the generation timer. The frozen
         # card/model hashes alone cannot constrain a changed native default.
@@ -1238,9 +1316,17 @@ def run_case(args, suite, name):
     from gammabench.snapshot import sha256
 
     fixture = Fixture.from_suite(suite, name, args.input_root)
-    if fixture.representation:
-        # The historical executable has no LTD. Both roles deliberately use the
-        # same candidate binary; only their explicit representation differs.
+    if fixture.representation is not None:
+        comparison = "ltd_vs_cff"
+    elif fixture.tensor_reduction_method is not None:
+        comparison = "feynkit_vs_fastvacuum"
+    else:
+        comparison = None
+    if fixture.config.get("comparison") != comparison:
+        raise ValueError("Unexpected performance comparison")
+    if comparison is not None:
+        # Historical executables lack LTD and FastVacuum. Both roles deliberately
+        # use the same candidate binary; only their explicit selection differs.
         args = argparse.Namespace(
             **(
                 vars(args)
@@ -1275,6 +1361,16 @@ def run_case(args, suite, name):
         if fixture.representation
         else {}
     )
+    tensor_reduction_hashes = (
+        {
+            method: Fixture.from_suite(
+                suite, name, args.input_root, tensor_reduction_method=method
+            ).hashes["fixture_sha256"]
+            for method in Fixture.TENSOR_REDUCTION_METHODS.values()
+        }
+        if fixture.tensor_reduction_method
+        else {}
+    )
     write_json(
         prepared / "fixture.json",
         {
@@ -1282,6 +1378,7 @@ def run_case(args, suite, name):
             "corpus": fixture.corpus,
             "config": fixture.config,
             "representation_hashes": representation_hashes,
+            "tensor_reduction_hashes": tensor_reduction_hashes,
             "certified_imaginary_zero": fixture.certified_imaginary_zero,
         },
     )
@@ -1505,6 +1602,12 @@ def sample_main():
     if value["config"].get("comparison") == "ltd_vs_cff":
         representation = "cff" if args.side == "baseline" else "ltd"
         card = Template(card).substitute(representation=representation)
+    tensor_reduction_method = None
+    if value["config"].get("comparison") == "feynkit_vs_fastvacuum":
+        tensor_reduction_method = Fixture.TENSOR_REDUCTION_METHODS[args.side]
+        card = Template(card).substitute(
+            tensor_reduction_method=tensor_reduction_method
+        )
     fixture = Fixture(
         card, value["corpus"], value["config"], args.fixture.parent / "inputs"
     )
@@ -1532,6 +1635,13 @@ def sample_main():
             ):
                 raise ValueError("Prepared source-zero certificate identity changed")
             fixture.certified_imaginary_zero = certificate
+    if tensor_reduction_method:
+        if (
+            fixture.hashes["fixture_sha256"]
+            != value["tensor_reduction_hashes"][tensor_reduction_method]
+        ):
+            raise ValueError("Prepared tensor reduction fixture identity changed")
+        fixture.tensor_reduction_method = tensor_reduction_method
     # Gammabench creates private/phase/repeat/role. This cache belongs only to
     # the current fresh capture and shares each expensive precise preparation
     # across its five native samples and any independent confirmation.
@@ -1612,6 +1722,10 @@ def sample_main():
             row["native_residue_count"] for row in evidence
         ]
         metadata["representation_is_ltd"] = int(representation == "ltd")
+    if tensor_reduction_method:
+        metadata["tensor_reduction_is_fastvacuum"] = int(
+            tensor_reduction_method == "fastvacuum"
+        )
     result = {"metrics": metrics, "outputs": outputs, "metadata": metadata}
     qualification = fixture.qualification_policy()
     if qualification:
@@ -1639,7 +1753,7 @@ def main():
         "--lane",
         choices=("fast", "slow", "all"),
         default="fast",
-        help="Default: sixteen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
+        help="Default: sixteen revision comparisons, one LTD/CFF and one tensor-reduction comparison; slow generation needs a >=30GB host",
     )
     parser.add_argument(
         "--work-dir",

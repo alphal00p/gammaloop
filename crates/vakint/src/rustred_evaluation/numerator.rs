@@ -182,8 +182,8 @@ pub(super) fn route_to_parent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Vakint;
     use crate::utils::vakint_macros::vk_parse;
+    use crate::{TensorReductionMethod, Vakint};
     use rustred::algebra::CoefficientContext;
     use rustred::family::{AffineDenominator, IntegralFamily};
     use rustred::scalar_numerator::FamilyScalarNumeratorService;
@@ -320,31 +320,45 @@ mod tests {
             .topologies
             .prepare_five_loop_catalogue_for_tests()
             .unwrap();
-        let settings = VakintSettings {
-            rustred_artifact_path: Some("/prepass-does-not-load-this-artifact".into()),
-            use_dot_product_notation: false,
-            evaluation_order: crate::EvaluationOrder(vec![crate::EvaluationMethod::RustRed(
-                crate::RustRedEvaluationOptions {
-                    master_mode: crate::RustRedMasterMode::Retain,
-                },
-            )]),
-            ..Default::default()
-        };
         let input = vk_parse!("(dot(k(1),k(1))-1)^11*topo(I5L_32745(1,0,0,0,0,1,0,0,1,1,0,1,16))")
             .unwrap()
             .expand();
-        let mut expression = crate::VakintExpression::try_from(input).unwrap();
-        expression
-            .canonicalize(&settings, &vakint.topologies, false)
-            .unwrap();
-        let expected = expression.0[0].numerator.clone();
-        expression.0[0]
-            .tensor_reduce_for_evaluation(&vakint, &settings)
-            .unwrap();
-        let scalar =
-            VakintTerm::scalar_product_form(&settings, expression.0[0].numerator.as_view())
+        for tensor_reduction_method in [
+            TensorReductionMethod::FeynKit,
+            TensorReductionMethod::FastVacuum,
+        ] {
+            let settings = VakintSettings {
+                rustred_artifact_path: Some("/prepass-does-not-load-this-artifact".into()),
+                use_dot_product_notation: false,
+                tensor_reduction_method,
+                evaluation_order: crate::EvaluationOrder(vec![crate::EvaluationMethod::RustRed(
+                    crate::RustRedEvaluationOptions {
+                        master_mode: crate::RustRedMasterMode::Retain,
+                    },
+                )]),
+                ..Default::default()
+            };
+            let mut expression = crate::VakintExpression::try_from(input.clone()).unwrap();
+            expression
+                .canonicalize(&settings, &vakint.topologies, false)
                 .unwrap();
-        assert!((scalar - expected).expand().together().is_zero());
+            let expected = expression.0[0].numerator.clone();
+            expression.0[0]
+                .tensor_reduce_for_evaluation(&vakint, &settings)
+                .unwrap();
+            // The indexed presentation would replace every dot product by a pair
+            // of loop vectors.
+            let numerator = &expression.0[0].numerator;
+            assert!(
+                numerator.contains_symbol(S.dot)
+                    && *numerator != Vakint::convert_from_dot_notation(numerator.as_view()),
+                "{tensor_reduction_method}: {numerator}"
+            );
+            let scalar =
+                VakintTerm::scalar_product_form(&settings, expression.0[0].numerator.as_view())
+                    .unwrap();
+            assert!((scalar - expected).expand().together().is_zero());
+        }
     }
 
     #[test]

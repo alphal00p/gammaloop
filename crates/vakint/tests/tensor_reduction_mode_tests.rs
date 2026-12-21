@@ -219,6 +219,43 @@ fn projected_high_rank_numerators_match_alphaloop_through_rank_ten() {
 }
 
 #[test]
+fn fast_vacuum_projector_matches_feynkit_through_rank_ten() {
+    let fast = vakint_with(TensorReductionMethod::FastVacuum);
+    let feynkit = vakint_with(TensorReductionMethod::FeynKit);
+    for fixture in PARITY_FIXTURES {
+        let input = projected_input(*fixture);
+        let fast_output = fast.tensor_reduce(input.as_view()).unwrap();
+        let feynkit_output = feynkit.tensor_reduce(input.as_view()).unwrap();
+        assert_equivalent_outputs(
+            &feynkit.settings,
+            fixture.name,
+            &fast_output,
+            &feynkit_output,
+        );
+    }
+}
+
+#[test]
+fn fast_vacuum_method_round_trips_through_its_name() {
+    let method = "fastvacuum".parse::<TensorReductionMethod>().unwrap();
+    assert_eq!(method, TensorReductionMethod::FastVacuum);
+    assert_eq!(method.to_string(), "fastvacuum");
+}
+
+#[test]
+fn unknown_method_error_names_every_method() {
+    let error = "fastvacum".parse::<TensorReductionMethod>().unwrap_err();
+    assert!(matches!(
+        &error,
+        VakintError::InvalidTensorReductionMethod(name) if name == "fastvacum"
+    ));
+    let message = error.to_string();
+    for method in ["'alphaloop'", "'feynkit'", "'fastvacuum'"] {
+        assert!(message.contains(method), "{message}");
+    }
+}
+
+#[test]
 fn focused_tensor_structures_match_alphaloop() {
     let alphaloop = vakint_with(TensorReductionMethod::AlphaLoop);
     let feynkit = vakint_with(TensorReductionMethod::FeynKit);

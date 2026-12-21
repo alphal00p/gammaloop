@@ -613,15 +613,15 @@ always run afresh.
 The single manifest in `benchmarks/performance/suite.toml` defines sixteen
 CFF revision comparisons: the physical workload, twelve scalar route cases
 (three single-graph probes and one combined three-graph scalar corpus across
-all three routes), two evaluator-layout cases and one thermal case. A
-seventeenth fast comparison runs LTD and CFF on the same candidate; the slow
-Arb comparison requires explicit selection. Scalar route cases share their
-point corpus and settings. The runner renders `scalar.toml` with each
-workload's graph (or combined multi-graph corpus DOT) and route settings; the
-other cases use fixed cards. The exact rendered card and declared inputs,
-including DOT graphs and shared model and restriction files, are hashed before
-measurement. Both
-revisions receive those same bytes.
+all three routes), two evaluator-layout cases and one thermal case. Two more
+fast comparisons run on the candidate alone: LTD against CFF, and the
+FastVacuum tensor reduction against FeynKit. The slow Arb comparison requires
+explicit selection. Scalar route cases share their point corpus and settings.
+The runner renders `scalar.toml` with each workload's graph (or combined
+multi-graph corpus DOT) and route settings; the tensor-reduction case reuses
+that card, and the other cases use fixed cards. The exact rendered card and
+declared inputs, including DOT graphs and shared model and restriction files,
+are hashed before measurement. Both revisions receive those same bytes.
 
 #table(
   columns: (1fr, 1fr, 1fr),
@@ -689,6 +689,34 @@ the existing dimensioned scalar zero policy. Real components retain the 10⁻⁹
 relative check with no absolute allowance. Raw outputs and strict mismatch counts
 remain recorded; timed extrema retain their strict per-point warmup comparison.
 
+The `gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d` case compares the two native
+tensor-reduction backends of the integrated UV counterterms. FastVacuum is
+opt-in and older baselines cannot parse its name, so both roles run the
+candidate executable: the baseline role selects `feynkit`, the candidate role
+`fastvacuum`. The two rendered cards differ only in
+`global.generation.uv.vakint.tensor_reduction_method`; both card hashes are
+recorded, and each trial checks the method saved in its generated state. The
+fixture is GL04 on the projected local 4D route, with q₅² and q₈² on edges 5
+and 8. Every edge factor depends only on its own momentum, as the numerator
+locality rule requires, and the producer tests enforce this for every edge.
+Taylor expansion shifts q₈ and the propagator of edge 6 by momenta external to
+the UV subgraph. Expanding the one- and two-loop UV subgraphs yields 158 vacuum
+monomials with up to eight loop-momentum indices, up to three of them contracted
+with external edge momenta. FastVacuum accepts all of them, and the remaining
+generation work is common to both roles. FastVacuum declines open indices
+carried by a vector with an explicit representation. These arise when an
+edge-split contraction pairs an edge inside a UV subgraph with one outside it,
+and when an external momentum is spelled `P(0)`. The gate does not observe such
+a fallback, so recheck acceptance when changing the fixture or the numerator
+handed to Vakint. Every timed batch must report no invalid samples and finite
+displayed extrema within the correctness tolerance of the warmup, as in the
+LTD/CFF case. Generation and warmed runtime keep the standard
+thresholds. The case therefore fails when FastVacuum makes the
+whole generation slower than FeynKit by more than 20% and 0.5 seconds; it does
+not measure the projector in isolation. The two backends must agree within
+10⁻⁹ relative; the absolute allowance of 10⁻¹⁴ only covers rounding noise in
+the vanishing imaginary parts.
+
 The thermal probe generates the same GL1 graph, without its orientation
 pattern, in thermodynamic equilibrium at inverse temperature one and muB = 3,
 with a fixed timelike external momentum. Its quark loop and triple-gluon vertex
@@ -724,8 +752,8 @@ gated separately from Hyperfine's exact kernel `memory_peak_resident` export;
 it is not attributed to individual evaluator modes, while the CLI's polled
 `generation_summary.json` sample is retained only as auxiliary metadata.
 Runtime measures the existing `bench` command at four distinct fixed points
-for the original cases, and two points for each evaluator or thermal probe,
-with caching disabled and evaluator compilation disabled. Each point is
+for the original cases, and two points for each evaluator, thermal or
+tensor-reduction probe, with caching disabled and evaluator compilation disabled. Each point is
 repeated within its own warmed benchmark. GL15 fixes one helicity/external
 configuration and selects one orientation and LMB channel, with stability
 rotations disabled. Scalar route cases retain the correctness tests' rotation settings
@@ -739,8 +767,8 @@ compiled evaluators and isolated cold-load cost remain outside this fast gate.
 The extended scalar correctness suite supplies timing telemetry for the
 long Lorentz-quartic cases, including GL16 q₇⁴, on main.
 The requested benchmark duration per point is five seconds for GL15, two
-seconds for the scalar route cases, 0.75 seconds per evaluator for GL16 and
-thermal GL1, and one second per evaluator for GL1. Shorter runs let runner
+seconds for the scalar route and tensor-reduction cases, 0.75 seconds per
+evaluator for GL16 and thermal GL1, and one second per evaluator for GL1. Shorter runs let runner
 timing noise alone make unchanged warm runtimes inconclusive, while a
 comparison with confirmation must still fit its four-minute budget. Every point uses ten warmup samples and ten timed batches. The CLI
 calibrates sample counts from its warmup, so the actual warmed loop can be
@@ -766,7 +794,7 @@ plus its noise margin also exceeds the absolute budget. Large relative noise
 on a tiny operation does not by itself block the gate.
 This is a noise-screening policy, not a statistical confidence interval.
 Every physical result must be finite, nonzero and agree between the paired
-revisions or representations.
+revisions, representations or tensor reductions.
 Scalar results use relative tolerance 10⁻⁹ with no absolute allowance, because
 an absolute floor suitable for GL15 could mask changes to their smaller values.
 Each topology/route comparison, including any confirmation run, has a
@@ -859,7 +887,7 @@ Both producers receive identical source and fixture bytes. The manifest hashes
 the physical certificate, graph, model, prescriptions and producer source;
 measurement metadata also records the actual executable hashes. Run with the
 usual licensed environment and memory watchdog. `--lane all` includes this
-slow case together with the seventeen fast comparisons.
+slow case together with the eighteen fast comparisons.
 
 The comparator exits zero for a clean comparison, one for a confirmed
 regression or changed result, and two for invalid, incomplete or inconclusive
@@ -891,7 +919,7 @@ do not trigger this workflow. Manual benchmark dispatch remains available.
 A relevant new commit while `final-review` remains set must rerun the gate.
 Returning to development means removing that label; PR-number concurrency
 cancels superseded work. Compiled CLI packages are reused from Nix caches. When a comparison runs,
-the benchmark measures fresh states. All seventeen fast cases run sequentially on
+the benchmark measures fresh states. All eighteen fast cases run sequentially on
 one worker in a single runner invocation and pinned runtime shell, to avoid timing
 interference and reuse the two CLI packages built once before measurement.
 The runner gives each case separate work and output subdirectories. Every case

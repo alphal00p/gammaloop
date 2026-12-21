@@ -18209,11 +18209,12 @@
     {
       "path": "cli.global.generation.uv.vakint.tensor_reduction_method",
       "value_type": "string",
-      "description": "Numerator tensor reduction: native FeynKit by default, or the FORM-based AlphaLoop projector.",
+      "description": "Numerator tensor reduction: native FeynKit by default, the opt-in FastVacuum projector, or the FORM-based AlphaLoop projector.",
       "required": false,
       "default": "feynkit",
       "possible_values": [
         "alphaloop",
+        "fastvacuum",
         "feynkit"
       ]
     },

@@ -9,6 +9,7 @@ mod citations;
 pub mod diagram_integral;
 pub mod display;
 mod execution;
+pub mod fast_vacuum_tensor;
 pub mod fmft;
 pub mod fmft_numerics;
 pub mod graph;
@@ -244,6 +245,7 @@ use version_compare::{Cmp, compare_to};
 use symbols::SYMBOL_REGISTRY;
 use symbols::{EXTERNAL_MOMENTUM_SYMBOL, LOOP_MOMENTUM_SYMBOL, METRIC_SYMBOL, S};
 
+use crate::fast_vacuum_tensor::CoreError as FastVacuumError;
 use crate::{
     symbols::DOT_SYMBOL,
     utils::{get_full_name, pysecdec_encode, to_symbol, undress_vakint_symbols},
@@ -540,8 +542,15 @@ pub enum VakintError {
     FeynKitBridgeSyntax(String),
     #[error("unsupported Spenso dot containing an integrated loop momentum: {0}")]
     FeynKitLoopDot(String),
-    #[error("unknown numerator tensor reduction method '{0}'; expected 'alphaloop' or 'feynkit'")]
+    #[error(
+        "unknown numerator tensor reduction method '{0}'; expected 'alphaloop', 'feynkit', or 'fastvacuum'"
+    )]
     InvalidTensorReductionMethod(String),
+    /// An internal failure of the exact vacuum projector of
+    /// [`TensorReductionMethod::FastVacuum`]; monomials outside its domain fall
+    /// back to FeynKit instead.
+    #[error("fast vacuum tensor projection: {0}")]
+    FastVacuum(#[from] FastVacuumError),
     #[error("invalid n_cores = {n_cores}: {reason}")]
     InvalidNCores { n_cores: usize, reason: String },
     #[error("{0}")]
@@ -2836,11 +2845,18 @@ pub enum InputFloatRationalizationPrecision {
 /// `AlphaLoop` invokes the historical FORM projector bundled with Vakint.
 /// `FeynKit` uses FeynKit's native symmetry-aware projector and therefore does
 /// not require FORM for numerator reduction.
+/// `FastVacuum` reduces every vacuum tensor monomial it accepts with the exact
+/// orbit-Gram projector of [`fast_vacuum_tensor`] (coefficients rational in
+/// the dimension, proven identically in `d`, ranks up to
+/// [`fast_vacuum_tensor::MAX_RANK`], index distributions with at most
+/// [`fast_vacuum_tensor::MAX_ORBITS`] orbits) and every other monomial with
+/// FeynKit. It does not require FORM either.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TensorReductionMethod {
     AlphaLoop,
     #[default]
     FeynKit,
+    FastVacuum,
 }
 
 impl fmt::Display for TensorReductionMethod {
@@ -2848,6 +2864,7 @@ impl fmt::Display for TensorReductionMethod {
         match self {
             Self::AlphaLoop => write!(f, "alphaloop"),
             Self::FeynKit => write!(f, "feynkit"),
+            Self::FastVacuum => write!(f, "fastvacuum"),
         }
     }
 }
@@ -2859,6 +2876,7 @@ impl std::str::FromStr for TensorReductionMethod {
         match value.to_ascii_lowercase().as_str() {
             "alphaloop" => Ok(Self::AlphaLoop),
             "feynkit" => Ok(Self::FeynKit),
+            "fastvacuum" => Ok(Self::FastVacuum),
             _ => Err(VakintError::InvalidTensorReductionMethod(value.to_owned())),
         }
     }
@@ -2957,7 +2975,8 @@ pub struct VakintSettings {
     /// set), so callers that build their settings elsewhere (gammaloop's R*,
     /// the beta-function driver) can allow them without a code change.
     pub allow_unknown_master_coefficients: bool,
-    /// Numerator tensor reduction: native FeynKit by default, or the FORM-based AlphaLoop projector.
+    /// Numerator tensor reduction: native FeynKit by default, the FORM-based AlphaLoop projector,
+    /// or the exact fast vacuum projector with FeynKit as fallback.
     pub tensor_reduction_method: TensorReductionMethod,
     // This quantity is typically set equal to *one plus the maximum loop count* of the UV regularisation problem considered.
     // For example when considering a 2-loop problem, then:
@@ -4105,7 +4124,10 @@ impl VakintTerm {
             .any(|edge| edge.momentum.get_all_symbols(true).contains(&S.p));
         if nonvacuum {
             self.numerator = Vakint::convert_to_dot_notation(settings, self.numerator.as_view())?;
-        } else if settings.tensor_reduction_method == TensorReductionMethod::FeynKit {
+        } else if matches!(
+            settings.tensor_reduction_method,
+            TensorReductionMethod::FeynKit | TensorReductionMethod::FastVacuum
+        ) {
             self.tensor_reduce_feynkit(settings, false)?;
         } else if !settings.project_onto_tensor_integrals {
             // Validate and contract existing Lorentz factors before FORM can
@@ -4286,7 +4308,7 @@ impl VakintTerm {
         let compact = (settings.rustred_artifact_path.is_some() || vakint.has_rustred_loop(5))
             && matches!(
                 settings.tensor_reduction_method,
-                TensorReductionMethod::FeynKit
+                TensorReductionMethod::FeynKit | TensorReductionMethod::FastVacuum
             )
             && vakint
                 .topologies
@@ -4501,6 +4523,10 @@ impl VakintTerm {
         });
         let indexed_numerator = Vakint::convert_from_dot_notation(tensor_numerator.as_view());
         let reducer = TensorReducer::new(dimension.clone()).with_integrated_head(S.k);
+        // Only called for vacuum topologies: the fast projector applies. The
+        // scalar-only admission keeps the checked FeynKit reducer.
+        let fast_vacuum =
+            !scalar_only && settings.tensor_reduction_method == TensorReductionMethod::FastVacuum;
         let mut next_bridge_dummy = Self::next_dot_dummy_index(indexed_numerator.as_view());
         let lorentz = TensorCollectFilter::Reps([Minkowski {}.into()]);
         // The frontend still carries Vakint's raw-index k/p/g leaves here.
@@ -4537,6 +4563,22 @@ impl VakintTerm {
                         unreachable!("map_collects visits only collector wrappers")
                     };
                     let term = collected.iter().next().expect("collector wrapper payload");
+                    if fast_vacuum {
+                        // Monomials outside the projector's domain fall back
+                        // to FeynKit; internal projector failures propagate.
+                        match fast_vacuum_tensor::reduce_vakint_monomial(term, reducer.dimension())
+                        {
+                            Ok(Some(value)) => {
+                                **out = value;
+                                return;
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                failure = Some(error.into());
+                                return;
+                            }
+                        }
+                    }
                     match Self::tensor_reduce_feynkit_term(
                         term,
                         &reducer,

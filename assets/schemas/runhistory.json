@@ -6480,7 +6480,7 @@
           ]
         },
         "tensor_reduction_method": {
-          "description": "Numerator tensor reduction: native FeynKit by default, or the FORM-based AlphaLoop projector.",
+          "description": "Numerator tensor reduction: native FeynKit by default, the opt-in FastVacuum projector, or the FORM-based AlphaLoop projector.",
           "$ref": "#/$defs/VakintTensorReductionMethod"
         }
       },
@@ -6498,6 +6498,11 @@
           "description": "Native, FORM-less FeynKit tensor projector.",
           "type": "string",
           "const": "feynkit"
+        },
+        {
+          "description": "Exact vacuum projector for the monomials it accepts, FeynKit for the rest.",
+          "type": "string",
+          "const": "fastvacuum"
         }
       ]
     },

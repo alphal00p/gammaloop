@@ -736,7 +736,7 @@ impl VakintWrapper {
     /// temporary_directory : Optional[str]
     ///     The path to the temporary directory to be used. Default is None, in which case a system temporary directory will be used.
     /// tensor_reduction_method : Optional[str]
-    ///     Keyword-only. Numerator tensor-reduction backend: "feynkit" is the default, native backend and does not require FORM; "alphaloop" explicitly selects the historical FORM projector.
+    ///     Keyword-only. Numerator tensor-reduction backend: "feynkit" is the default, native backend and does not require FORM; "alphaloop" explicitly selects the historical FORM projector; "fastvacuum" reduces vacuum tensor monomials with the exact orbit-Gram projector (FeynKit for the rest) and does not require FORM.
     pub fn new(
         run_time_decimal_precision: Option<u32>,
         evaluation_order: Option<Vec<PyRef<VakintEvaluationMethodWrapper>>>,
@@ -1131,6 +1131,14 @@ mod tests {
             assert_eq!(
                 selected.settings.tensor_reduction_method,
                 TensorReductionMethod::AlphaLoop
+            );
+
+            kwargs.set_item("tensor_reduction_method", "fastvacuum")?;
+            let fast = class.call((), Some(&kwargs))?;
+            let fast = fast.extract::<PyRef<'_, VakintWrapper>>()?;
+            assert_eq!(
+                fast.settings.tensor_reduction_method,
+                TensorReductionMethod::FastVacuum
             );
             Ok(())
         })

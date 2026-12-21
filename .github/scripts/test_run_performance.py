@@ -2,6 +2,7 @@ import copy
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -610,6 +611,7 @@ class ProducerTests(unittest.TestCase):
                 "gl1-thermal",
                 "paper-massless-soft-cff4d-arb",
                 "gl04-q1-squared-ltd-vs-cff-4d",
+                "gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d",
             },
         )
         for name in expected:
@@ -846,7 +848,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), 18)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -1041,6 +1043,374 @@ else:
             outputs[0]["metadata"]["physical_inventory_sha256_words"],
             outputs[1]["metadata"]["physical_inventory_sha256_words"],
         )
+
+    def test_tensor_reduction_fixture_changes_only_the_method(self):
+        name = "gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d"
+        methods = ("feynkit", "fastvacuum")
+        fixtures = [
+            producer.Fixture.from_suite(
+                self.suite, name, self.repository, tensor_reduction_method=method
+            )
+            for method in methods
+        ]
+        cards = [producer.tomllib.loads(fixture.card) for fixture in fixtures]
+        for fixture, card, method in zip(fixtures, cards, methods):
+            self.assertEqual(fixture.tensor_reduction_method, method)
+            self.assertIsNone(fixture.representation)
+            self.assertEqual(fixture.qualification_policy(), {})
+            self.assertEqual(fixture.timeout, 240)
+            self.assertEqual(
+                fixture.metrics,
+                [
+                    "generation_seconds",
+                    "warm_runtime_seconds_per_sample.SingleParametric",
+                ],
+            )
+            self.assertEqual(
+                fixture.config["correctness_tolerance"],
+                {"absolute": 1e-14, "relative": 1e-9},
+            )
+            vakint = card["cli_settings"]["global"]["generation"]["uv"]["vakint"]
+            self.assertEqual(vakint.pop("tensor_reduction_method"), method)
+            self.assertEqual(vakint, {})
+            for setting in (
+                "subtract_uv=true",
+                "generate_integrated=true",
+                "local_uv_cts_from_expanded_4d_integrands=true",
+            ):
+                self.assertIn(setting, card["commands"][2])
+        self.assertEqual(cards[0], cards[1])
+        self.assertNotEqual(
+            fixtures[0].hashes["fixture_sha256"], fixtures[1].hashes["fixture_sha256"]
+        )
+        for key in ("shared_fixture_sha256", "corpus_sha256", "config_sha256"):
+            self.assertEqual(fixtures[0].hashes[key], fixtures[1].hashes[key])
+
+        # Numerator oracles must stay physically local: every edge factor depends
+        # only on its own momentum, and the vertices carry none. A factor that
+        # names another edge, an external P or a loop K would not certify UV
+        # subtraction. Squares avoid a split contraction with an edge outside a
+        # UV subgraph, which leaves a represented slot that FastVacuum declines.
+        def local_edges(dot):
+            edges = {}
+            for line in dot.splitlines():
+                numerator = re.search(r'\bnum="([^"]*)"', line)
+                if line.lstrip().startswith("//") or numerator is None:
+                    continue
+                numerator = numerator.group(1)
+                edge = re.search(r"\[id=(\d+) ", line)
+                owners = {int(owner) for owner in re.findall(r"\bQ\((\d+)", numerator)}
+                if re.search(r"\b[PK]\(", numerator) or owners - (
+                    {int(edge.group(1))} if edge else set()
+                ):
+                    raise ValueError(f"Non-local numerator: {line}")
+                if edge:
+                    dod = re.search(r'\bdod="(-?\d+)"', line).group(1)
+                    edges[int(edge.group(1))] = (numerator, dod)
+            return edges
+
+        for line in (
+            (
+                '[id=5 num="spenso::dot(gammalooprs::Q(5,spenso::mink(gammalooprs::dim)),'
+                'gammalooprs::Q(0,spenso::mink(gammalooprs::dim)))"]'
+            ),
+            '[id=5 num="gammalooprs::P(0,spenso::cind(0))"]',
+            '"2" [num="gammalooprs::Q(5,spenso::cind(0))"]',
+        ):
+            with self.assertRaisesRegex(ValueError, "Non-local"):
+                local_edges(line)
+        edges = local_edges(
+            (
+                self.repository
+                / "benchmarks/performance/scalar-3l-gl04-q5-q8-squared.dot"
+            ).read_text()
+        )
+        self.assertEqual(sorted(edges), list(range(10)))
+        squared = {
+            edge: "1𝑖*spenso::dot("
+            f"gammalooprs::Q({edge},spenso::mink(gammalooprs::dim)),"
+            f"gammalooprs::Q({edge},spenso::mink(gammalooprs::dim)))"
+            for edge in (5, 8)
+        }
+        for edge, (numerator, dod) in edges.items():
+            if edge in squared:
+                self.assertEqual((numerator, dod), (squared[edge], "0"))
+            else:
+                self.assertIn(numerator, ("1", "1𝑖"))
+                self.assertEqual(dod, "-2")
+        for case, method in ((name, "alphaloop"), ("gl15", "fastvacuum")):
+            with self.assertRaises(ValueError):
+                producer.Fixture.from_suite(
+                    self.suite, case, self.repository, tensor_reduction_method=method
+                )
+        with self.assertRaises(ValueError):
+            producer.Fixture.from_suite(self.suite, name, self.repository, "ltd")
+
+    def test_tensor_reduction_comparison_rejects_malformed_declarations(self):
+        name = "gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d"
+        for field, value in (
+            ("comparison", "ltd_vs_cff"),
+            ("family", "scalar"),
+            ("route", "unknown"),
+            ("graph", None),
+            ("extra", "field"),
+        ):
+            with self.subTest(field=field):
+                suite = copy.deepcopy(self.suite)
+                entry = suite["tensor_reduction_comparisons"][name]
+                if value is None:
+                    del entry[field]
+                else:
+                    entry[field] = value
+                with self.assertRaisesRegex(
+                    ValueError, "Invalid tensor reduction comparison"
+                ):
+                    producer.Fixture.cases(suite)
+
+    def test_undeclared_comparison_never_substitutes_the_candidate_binary(self):
+        args = SimpleNamespace(
+            baseline_commit="a" * 40,
+            candidate_commit="b" * 40,
+            baseline_binary=Path("old-main"),
+            candidate_binary=Path(sys.executable),
+            input_root=self.repository,
+            work_dir=self.directory / "private",
+            output_dir=self.directory / "public",
+        )
+        # Only the comparison tables may make both roles run the candidate.
+        for path in (
+            ("settings",),
+            ("physical",),
+            ("scalar",),
+            ("vacuum-tensor",),
+            ("workloads", "gl15"),
+        ):
+            for value in ("typo", "ltd_vs_cff", "feynkit_vs_fastvacuum"):
+                with self.subTest(path=path, value=value):
+                    suite = copy.deepcopy(self.suite)
+                    table = suite
+                    for key in path:
+                        table = table[key]
+                    table["comparison"] = value
+                    with self.assertRaisesRegex(
+                        ValueError, "Only comparison tables may declare"
+                    ):
+                        producer.Fixture.cases(suite)
+                    with (
+                        patch("gammabench.gate.run") as run,
+                        self.assertRaisesRegex(
+                            ValueError, "Only comparison tables may declare"
+                        ),
+                    ):
+                        producer.run_case(args, suite, "gl15")
+                    run.assert_not_called()
+        # A comparison that reached the configuration by any other route must
+        # still match the validated fixture selection before roles are pinned.
+        for name, comparison in (
+            ("gl15", "typo"),
+            ("gl15", "ltd_vs_cff"),
+            ("gl04-q1-squared-ltd-vs-cff-4d", "feynkit_vs_fastvacuum"),
+            ("gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d", "ltd_vs_cff"),
+            ("gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d", None),
+        ):
+            with self.subTest(name=name, comparison=comparison):
+                fixture = producer.Fixture.from_suite(self.suite, name, self.repository)
+                fixture.config.pop("comparison", None)
+                if comparison is not None:
+                    fixture.config["comparison"] = comparison
+                with (
+                    patch.object(producer.Fixture, "from_suite", return_value=fixture),
+                    patch("gammabench.gate.run") as run,
+                    self.assertRaisesRegex(
+                        ValueError, "Unexpected performance comparison"
+                    ),
+                ):
+                    producer.run_case(args, self.suite, name)
+                run.assert_not_called()
+
+    def test_tensor_reduction_timed_rows_require_valid_bounds(self):
+        fixture = producer.Fixture.from_suite(
+            self.suite,
+            "gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d",
+            self.repository,
+            tensor_reduction_method="fastvacuum",
+        )
+        self.assertIsNone(fixture.representation)
+        value = self.value | {
+            "integrand_name": "numerator",
+            "point": fixture.corpus["points"][0],
+            "discrete_dim": [],
+            "target_seconds": 2.0,
+            "displayed_result": {"re": 1e-4, "im": 0.0},
+            "batches": [
+                {
+                    "total": 0.001,
+                    "displayed_result_bounds": [[1e-4, 1e-4], [-1e-18, 1e-18]],
+                    "invalid_result_samples": 0,
+                }
+                for _ in range(10)
+            ],
+        }
+
+        def read(value):
+            path = self.directory / "tensor-bench.json"
+            path.write_text(json.dumps(value))
+            return producer.benchmark_result(path, fixture, 0)
+
+        self.assertEqual(read(value), (0.001, [1e-4, 0.0], 50))
+        for invalid in (None, True, 1, 0.0):
+            changed = copy.deepcopy(value)
+            changed["batches"][3]["invalid_result_samples"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                read(changed)
+        for bounds in (
+            None,
+            [[1e-4, 1e-4]],
+            [[1e-4, math.nan], [0.0, 0.0]],
+            [[1e-4, 1e-4], [1e-18, -1e-18]],
+            # Outside the 1e-9 relative tolerance of the warmup real part.
+            [[1e-4, 1e-4 * (1 + 1e-8)], [0.0, 0.0]],
+            # Outside the 1e-14 absolute allowance of the vanishing imaginary part.
+            [[1e-4, 1e-4], [0.0, 1e-13]],
+        ):
+            changed = copy.deepcopy(value)
+            changed["batches"][7]["displayed_result_bounds"] = bounds
+            with (
+                self.subTest(bounds=bounds),
+                self.assertRaisesRegex(ValueError, "Timed displayed results"),
+            ):
+                read(changed)
+        for key in ("displayed_result_bounds", "invalid_result_samples"):
+            changed = copy.deepcopy(value)
+            del changed["batches"][0][key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                read(changed)
+
+    def test_tensor_reduction_preparation_pins_one_candidate(self):
+        name = "gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d"
+        args = Namespace(
+            baseline_commit="a" * 40,
+            candidate_commit="b" * 40,
+            baseline_binary=Path("never-run-old-main-without-fastvacuum"),
+            candidate_binary=Path(sys.executable),
+            input_root=self.repository,
+            work_dir=self.directory / "private",
+            output_dir=self.directory / "public",
+        )
+        with patch("gammabench.gate.run", return_value=0) as run:
+            self.assertEqual(producer.run_case(args, self.suite, name), 0)
+        prepared = run.call_args.args[0].parent
+        definition = json.loads(run.call_args.args[0].read_text())
+        policy = json.loads(run.call_args.kwargs["policy_path"].read_text())
+        for section in ("tools", "gate"):
+            self.assertEqual(
+                definition[section]["baseline"], definition[section]["candidate"]
+            )
+        self.assertEqual(definition["gate"]["baseline"]["commit"], "b" * 40)
+        self.assertEqual(policy["budget_seconds"], 240)
+        self.assertEqual(policy["pairs"], 5)
+        self.assertEqual(
+            policy["thresholds"],
+            {
+                "generation_seconds": [0.20, 0.5],
+                "warm_runtime_seconds_per_sample.SingleParametric": [0.15, 1e-6],
+            },
+        )
+        self.assertNotIn("certified_zero", policy)
+        fixture = json.loads((prepared / "fixture.json").read_text())
+        self.assertIn("$tensor_reduction_method", fixture["card"])
+        self.assertEqual(fixture["representation_hashes"], {})
+        self.assertEqual(
+            fixture["tensor_reduction_hashes"].keys(), {"feynkit", "fastvacuum"}
+        )
+        self.assertEqual(len(set(fixture["tensor_reduction_hashes"].values())), 2)
+
+        def sample(side, path):
+            work = self.directory / "capture" / "discovery" / path.stem / side
+            work.mkdir(parents=True)
+            arguments = [
+                "adapter.py",
+                "sample",
+                "--fixture",
+                str(path),
+                "--binary",
+                sys.executable,
+                "--work-dir",
+                str(work),
+                "--result",
+                str(work / "result.json"),
+                "--deadline",
+                str(time.monotonic() + 240),
+                "--side",
+                side,
+                "--commit",
+                "b" * 40,
+            ]
+            with (
+                patch.object(sys, "argv", arguments),
+                patch.object(
+                    producer,
+                    "measure",
+                    return_value=({}, {"SingleParametric": [1.0, 0.0] * 2}, {}),
+                ) as measure,
+            ):
+                self.assertEqual(producer.sample_main(), 0)
+            result = json.loads((work / "result.json").read_text())
+            return measure.call_args.args[3], result["metadata"]
+
+        for side, method in (("baseline", "feynkit"), ("candidate", "fastvacuum")):
+            measured, metadata = sample(side, prepared / "fixture.json")
+            self.assertEqual(measured.tensor_reduction_method, method)
+            self.assertEqual(
+                measured.hashes["fixture_sha256"],
+                fixture["tensor_reduction_hashes"][method],
+            )
+            self.assertEqual(
+                metadata["tensor_reduction_is_fastvacuum"], int(side == "candidate")
+            )
+        fixture["tensor_reduction_hashes"]["fastvacuum"] = "0" * 64
+        changed = prepared / "changed.json"
+        changed.write_text(json.dumps(fixture))
+        with self.assertRaisesRegex(ValueError, "identity changed"):
+            sample("candidate", changed)
+
+    def test_generation_requires_the_requested_tensor_reduction_to_be_saved(self):
+        fixture = producer.Fixture.from_suite(
+            self.suite,
+            "gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d",
+            self.repository,
+            tensor_reduction_method="fastvacuum",
+        )
+        for saved in ("fastvacuum", "feynkit"):
+            with self.subTest(saved=saved):
+                directory = self.directory / saved
+
+                def generate(*_, directory=directory, saved=saved, **_kwargs):
+                    state = directory / "state"
+                    summary = copy.deepcopy(self.generation_summary)
+                    summary["reports"][0]["graph_name"] = "GL04"
+                    producer.write_json(state / "generation_summary.json", summary)
+                    (state / "global_settings.toml").write_text(
+                        "[global.generation.uv.vakint]\n"
+                        f'tensor_reduction_method = "{saved}"\n'
+                    )
+
+                arguments = (
+                    sys.executable,
+                    self.repository,
+                    directory,
+                    fixture,
+                    time.monotonic() + 10,
+                )
+                with patch.object(producer, "run_cli", side_effect=generate):
+                    if saved == "fastvacuum":
+                        _, seconds, _ = producer.generate(*arguments)
+                        self.assertEqual(seconds, 10)
+                    else:
+                        with self.assertRaisesRegex(
+                            ValueError, "requested tensor reduction"
+                        ):
+                            producer.generate(*arguments)
 
     def test_precise_preparation_stays_inside_one_deadline_and_is_reused_per_role(self):
         fixture = producer.Fixture.from_suite(
@@ -1771,7 +2141,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 17), ("slow", 1), ("all", 18)):
+        for lane, count in (("fast", 18), ("slow", 1), ("all", 19)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",

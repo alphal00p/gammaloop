@@ -1065,7 +1065,10 @@ end_anchor = "    /// Optional parent directory for uniquely named external-back
 # unknown master coefficients)
 # next to the evaluation order. Tensor backend, coefficient-one projection, dot notation and epsilon depth
 # remain distinct policies.
-digest = "e83a6c95f2fa190dbe7465cfffa932cea115b391"
+# Reviewed 2026-12-21 (pending owner confirmation): the tensor_reduction_method field documents the opt-in
+# FastVacuum backend (exact vacuum projector, FeynKit for the rest) next to FeynKit and AlphaLoop. The default stays
+# FeynKit; tensor backend, coefficient-one projection, dot notation and epsilon depth remain distinct policies.
+digest = "f63a47cbb730670b795f58ba61cce1fcbd7fecb4"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
@@ -1078,7 +1081,10 @@ end_anchor = "    fn tensor_reduce_form("
 # Reviewed 2026-12-20 (pending owner confirmation): the native FeynKit dispatch calls the reducer in its
 # full-numerator mode (no scalar-only restriction); dispatch and topology validation are
 # unchanged.
-digest = "c365d5a11a028b6be3ff3528e6025157e2ba18c8"
+# Reviewed 2026-12-21 (pending owner confirmation): FastVacuum takes the native FeynKit dispatch for
+# vacuum topologies; non-vacuum numerators and the AlphaLoop FORM paths are unchanged, and topology validation
+# and scalar evaluation order stay independent.
+digest = "fa45800ff2f47967f6230e3cf9c97d84a284e616"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/numerator/symbolica_ext.rs"
@@ -2077,7 +2083,17 @@ anchor = "pub struct Vakint {"
 # NumericalEvaluationResult values, and adds master inspection and display forms; the FORM-based backends,
 # pySecDec and native FeynKit tensor reduction remain. The architecture note does not describe the RustRed path
 # yet: owner update required.
-digest = "a59dac2bee1b45e59469a710db5a210ffbdf970d"
+# Reviewed 2026-12-21 (pending owner confirmation): Vakint adds the public module fast_vacuum_tensor
+# (the exact orbit-Gram vacuum tensor projector, coefficients rational in d, ranks up to MAX_RANK) and the opt-in
+# TensorReductionMethod::FastVacuum ("fastvacuum"): tensor_reduce_feynkit offers each collected vacuum monomial to
+# reduce_vakint_monomial and keeps FeynKit for every monomial it declines. The default backend, topology
+# matching and scalar evaluation are unchanged.
+# Reviewed 2026-12-21 (pending owner confirmation): vakint-architecture now describes FastVacuum. Only
+# domain declines (grammar, rank above MAX_RANK, orbits above MAX_ORBITS, exponent overflow) fall back to
+# FeynKit; internal projector failures (singular or unproven tables, too many loops, a poisoned memo lock) are the typed
+# VakintError::FastVacuum. The RustRed scalar-only admission keeps FeynKit, and an unknown method name lists
+# all three backends. FastVacuum shares the compact five-loop RustRed scalar handoff with FeynKit.
+digest = "21a27f8c9ac46a32ca2f96bf456f8eaaff194479"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
@@ -2126,7 +2142,11 @@ anchor = "pub struct VakintWrapper {"
 # (`substitute_masters` selects numerical or retained masters), `to_expression`, `formatted` and `_repr_html_`
 # displays and the `integral_from_diagram` stub entry; an omitted evaluation order is EvaluationOrder::available
 # for the resolved FORM and Python executables; evaluation and error conversion stay in Rust.
-digest = "62ce1ca9b477a1b668993027d076d6b85672138f"
+# Reviewed 2026-12-21 (pending owner confirmation): the Python tensor_reduction_method documentation
+# names "fastvacuum"; registration, signatures and evaluation behaviour are unchanged.
+# No-impact attestation 2026-12-21: the constructor test also selects "fastvacuum"; the Python surface is
+# unchanged.
+digest = "ff5bafcc1fd7642a40eb0f4c22b23c699599456a"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lorentz.rs"
