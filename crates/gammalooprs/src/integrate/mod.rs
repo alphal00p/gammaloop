@@ -2682,6 +2682,31 @@ fn write_interrupted_numerical_stability_outputs(
     )
 }
 
+/// Compute the point count for `iter` clamped to the remaining budget
+/// `n_max - num_points`, rejecting zero-point iterations while `num_points < n_max`
+/// so the integration loop cannot stall indefinitely.
+fn next_iteration_points(
+    n_start: usize,
+    n_increase: usize,
+    n_max: usize,
+    num_points: usize,
+    iter: usize,
+) -> Result<usize> {
+    if num_points >= n_max {
+        return Ok(0);
+    }
+    let remaining = n_max - num_points;
+    let cur_points = n_start
+        .saturating_add(n_increase.saturating_mul(iter))
+        .min(remaining);
+    if cur_points == 0 {
+        return Err(eyre::eyre!(
+            "integrator would evaluate 0 points on iteration {iter} with {num_points}/{n_max} completed (n_start={n_start}, n_increase={n_increase})"
+        ));
+    }
+    Ok(cur_points)
+}
+
 /// Partition `0..cur_points` across `cores` workers as evenly as possible,
 /// returning `(start_index, point_count)` per worker. The first
 /// `cur_points % cores` workers receive one extra point so the counts differ
@@ -2893,6 +2918,13 @@ where
     let n_start = primary.settings.integrator.n_start;
     let n_increase = primary.settings.integrator.n_increase;
     let n_max = primary.settings.integrator.n_max;
+    next_iteration_points(
+        n_start,
+        n_increase,
+        n_max,
+        integration_state.num_points,
+        integration_state.iter,
+    )?;
 
     let cont_dim_str = if is_tropical_sampling {
         format!("a median continious dimension of {}", dimension)
@@ -2942,15 +2974,13 @@ where
     let mut emitted_latest_numerical_stability_paths = Vec::new();
     clear_iteration_abort_request();
     'integrateLoop: while integration_state.num_points < n_max {
-        // ensure we do not overshoot
-        let cur_points = {
-            let cur_points_not_final_iter = n_start + n_increase * integration_state.iter;
-            if cur_points_not_final_iter + integration_state.num_points > n_max {
-                n_max - integration_state.num_points
-            } else {
-                cur_points_not_final_iter
-            }
-        };
+        let cur_points = next_iteration_points(
+            n_start,
+            n_increase,
+            n_max,
+            integration_state.num_points,
+            integration_state.iter,
+        )?;
 
         let points_per_core = distribute_points_per_core(cur_points, cores);
 
@@ -4611,6 +4641,17 @@ mod tests {
             );
         }
         assert!(distribute_points_per_core(10, 0).is_empty());
+    }
+
+    #[test]
+    fn next_iteration_points_rejects_zero_progress_and_clamps_budget() {
+        assert!(next_iteration_points(0, 0, 100, 0, 0).is_err());
+        assert!(next_iteration_points(0, 10, 100, 0, 0).is_err());
+        assert_eq!(next_iteration_points(0, 0, 0, 0, 0).unwrap(), 0);
+        assert_eq!(next_iteration_points(10, 5, 100, 100, 2).unwrap(), 0);
+        assert_eq!(next_iteration_points(10, 5, 100, 0, 0).unwrap(), 10);
+        assert_eq!(next_iteration_points(10, 5, 100, 25, 2).unwrap(), 20);
+        assert_eq!(next_iteration_points(10, 5, 100, 92, 3).unwrap(), 8);
     }
 
     #[test]
