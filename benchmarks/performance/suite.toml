@@ -103,6 +103,23 @@ discrete_dim = [0, 0]
 inputs = ["benchmarks/performance/gamma-star-ddbar-top-bubble.dot"]
 points = [[0.3684805278343727, 0.20242350926484026, 0.48242524836619227, 0.3919994435419629, 0.14345675651437087, 0.47075342347077187], [0.23, 0.31, 0.41, 0.53, 0.67, 0.79]]
 
+[nnlo-thresholds]
+card = "epem-tth-gl297-evaluators.toml"
+bench_duration_seconds = 1.0
+required_metrics = ["generation_seconds", "evaluator_build_seconds", "warm_runtime_seconds_per_sample", "generation_peak_ram_bytes"]
+correctness_tolerance = { absolute = 0.0, relative = 1e-9 }
+
+[nnlo-thresholds.corpus]
+process_id = 0
+integrand = "NNLO"
+continuous_dimension = 12
+discrete_dim = [0, 0]
+inputs = ["benchmarks/performance/epem-tth-gl297.dot"]
+points = [
+  [0.13, 0.47, 0.62, 0.41, 0.27, 0.83, 0.55, 0.36, 0.19, 0.33, 0.68, 0.44],
+  [0.1, 0.64, 0.37, 0.35, 0.75, 0.48, 0.35, 0.48, 0.66, 0.15, 0.88, 0.12],
+]
+
 [routes.orientation-3d]
 explicit_orientation_sum_only = false
 summed = true
@@ -179,6 +196,11 @@ graph_name = "GL1"
 family = "tensor-reduction"
 process = "gamma_star_ddbar"
 graph_name = "top_bubble_vertex"
+
+[workloads.gl297-nnlo-thresholds]
+family = "nnlo-thresholds"
+process = "epem_a_tth"
+graph_name = "GL297"
 
 # The slow gate measures native Arb evaluator and complete physical-call times.
 # Generation runs once per revision, without a paired generation verdict.

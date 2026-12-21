@@ -609,6 +609,7 @@ class ProducerTests(unittest.TestCase):
                 "gl1-evaluator-guards",
                 "gl1-thermal",
                 "gamma-star-ddbar-top-bubble",
+                "gl297-nnlo-thresholds",
                 "paper-massless-soft-cff4d-arb",
                 "gl04-q1-squared-ltd-vs-cff-4d",
             },
@@ -764,8 +765,67 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(fixture.corpus["continuous_dimension"], 6)
         self.assertEqual(len(fixture.corpus["points"]), 2)
 
+    def test_nnlo_probe_keeps_threshold_and_uv_counterterms(self):
+        name = "gl297-nnlo-thresholds"
+        fixture = producer.Fixture.from_suite(self.suite, name, self.repository)
+        self.assertEqual(fixture.timeout, 240)
+        self.assertEqual(fixture.corpus["continuous_dimension"], 12)
+        self.assertEqual(fixture.corpus["discrete_dim"], [0, 0])
+        self.assertEqual(len(fixture.corpus["points"]), 2)
+        self.assertEqual(
+            fixture.config["correctness_tolerance"],
+            {"absolute": 0.0, "relative": 1e-9},
+        )
+        self.assertEqual(
+            set(fixture.metrics),
+            {
+                "generation_seconds",
+                "generation_peak_ram_bytes",
+                "evaluator_build_seconds.SingleParametric",
+                "warm_runtime_seconds_per_sample.SingleParametric",
+            },
+        )
+        card = producer.tomllib.loads(fixture.card)
+        commands = [shlex.split(command) for command in card["commands"]]
+        # Each revision loads its own embedded model. Threshold existence is
+        # decided at generation, so the masses must be set before it.
+        self.assertEqual(commands[0], ["import", "model", "sm-default"])
+        self.assertEqual(commands[1][:2], ["set", "model"])
+        self.assertNotIn("generate", [command[0] for command in commands[:2]])
+        generation = card["cli_settings"]["global"]["generation"]
+        uv = {"subtract_uv": True, "generate_integrated": True, "softct": False}
+        self.assertEqual({key: generation["uv"][key] for key in uv}, uv)
+        thresholds = generation["threshold_subtraction"]
+        self.assertIs(thresholds["enable_thresholds"], True)
+        self.assertIs(thresholds["check_esurface_at_generation"], True)
+        runtime = card["default_runtime_settings"]
+        self.assertIs(runtime["subtraction"]["disable_threshold_subtraction"], False)
+        self.assertEqual(runtime["sampling"]["orientations"], "summed")
+        # The baseline of the pull request adding this case lacks this setting.
+        self.assertNotIn("numerator_family_split", generation["evaluator"])
+        graph_input = "benchmarks/performance/epem-tth-gl297.dot"
+        self.assertEqual(fixture.corpus["inputs"], [graph_input])
+        self.assertTrue(
+            any(
+                command[:3] == ["import", "graphs", graph_input] for command in commands
+            )
+        )
+        graph_path = self.repository / graph_input
+        self.assertIn("threshold_counterterms", graph_path.read_text())
+        read_bytes = Path.read_bytes
+
+        def changed_graph(path):
+            contents = read_bytes(path)
+            return contents + b"\n" if path == graph_path else contents
+
+        with patch.object(Path, "read_bytes", changed_graph):
+            changed = producer.Fixture.from_suite(self.suite, name, self.repository)
+        self.assertNotEqual(
+            fixture.hashes["fixture_sha256"], changed.hashes["fixture_sha256"]
+        )
+
     @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
-    def test_all_seventeen_cases_run_through_real_hyperfine_and_seal(self):
+    def test_all_eighteen_cases_run_through_real_hyperfine_and_seal(self):
         from gammabench.snapshot import load, verify
 
         self.hyperfine_read.stop()
@@ -846,7 +906,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 17)
+        self.assertEqual(len(main_cases), 18)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -884,7 +944,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 18)
+        self.assertEqual(len(names), 19)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -1809,7 +1869,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 18), ("slow", 1), ("all", 19)):
+        for lane, count in (("fast", 19), ("slow", 1), ("all", 20)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
