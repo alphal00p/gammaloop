@@ -2113,7 +2113,11 @@ anchor = "pub struct Vakint {"
 # package root that honors the relocated workspace root. Evaluation is unchanged.
 # No-impact attestation 2026-12-21: the unknown-master-coefficient documentation records that
 # GammaLoop's integrated UV settings turn the option off explicitly; behavior is unchanged.
-digest = "566683bc7fad8447f502d7326a45bca8c24ed9e2"
+# No-impact attestation 2026-12-21: external-command probes and the normalization memo
+# no longer hold their locks across I/O and bypass a poisoned memo, and f64 inputs at zero
+# requested digits convert at one bit instead of panicking. Topology, backend and
+# evaluation contracts are unchanged.
+digest = "40aa259a3dfbbb135545d33c53a6802395c517e1"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
