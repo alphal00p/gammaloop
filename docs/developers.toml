@@ -2126,7 +2126,7 @@ anchor = "pub struct Vakint {"
 # digits. get_binary_precision, topology, backend and evaluation contracts are unchanged.
 # Reviewed 2026-12-21: Vakint gains a loader lock shared by clones, so a five-loop package loads once,
 # outside the session slot lock; matching, evaluation and backend contracts are unchanged.
-digest = "18b853f8f0f8dd41a4905237bdcbbb0bab503f05"
+digest = "f8c8f3eb4d2ab80a2318a700bd60a17b5b85bb75"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"

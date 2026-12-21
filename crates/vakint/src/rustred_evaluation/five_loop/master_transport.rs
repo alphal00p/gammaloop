@@ -35,6 +35,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use std::time::Instant;
 
 use rustred::family::IntegralKey;
 use rustred::scalar_numerator::FamilyScalarNumeratorService;
@@ -42,11 +43,14 @@ use sha2::{Digest, Sha256};
 use symbolica::atom::{Atom, AtomCore, AtomView};
 
 use super::{SavedApplication, WitnessPolicy, native_failure, poisoned, select};
+use crate::execution;
+use crate::rustred_evaluation::RustRedEvaluationError;
 use crate::rustred_evaluation::master_transport::{
     contract, find, resource_error, transport_numerator, union,
 };
 use crate::rustred_evaluation::numerator::{MatchedScalarInput, ScalarNumeratorForm};
 use crate::symbols::S;
+use crate::topologies;
 use crate::topologies::RegistryIdentity;
 use crate::topologies::five_loop::common_momentum_rows;
 use crate::topologies::five_loop::data as census;
@@ -226,16 +230,27 @@ impl MasterTransportMisses {
     }
 }
 
-/// A structural failure is an absent value; resource limits propagate.
+/// Whether `error` stops the request instead of only disabling the
+/// recognition: a resource limit ([`resource_error`]), or a poisoned lock,
+/// whose state is not used again.
+fn fatal_error(error: &VakintError) -> bool {
+    resource_error(error)
+        || matches!(
+            error,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::CacheLockPoisoned)
+        )
+}
+
+/// A structural failure is an absent value; fatal errors propagate.
 fn structural<T>(result: Result<Option<T>, VakintError>) -> Result<Option<T>, VakintError> {
     match result {
-        Err(error) if !resource_error(&error) => Ok(None),
+        Err(error) if !fatal_error(&error) => Ok(None),
         result => result,
     }
 }
 
 /// The master's contracted form, or `None` when it has no contracted
-/// canonical graph. Only resource limits are errors.
+/// canonical graph. Only fatal errors ([`fatal_error`]) are errors.
 fn master_form(key: &IntegralKey) -> Result<Option<MasterForm>, VakintError> {
     let Some(parent) = first_parent(key) else {
         return Ok(None);
@@ -243,14 +258,14 @@ fn master_form(key: &IntegralKey) -> Result<Option<MasterForm>, VakintError> {
     let Some(contracted) = contracted_form(key, parent) else {
         return Ok(None);
     };
-    let Some(canonical) = structural(crate::topologies::power_colored_canonical_graph(
+    let Some(canonical) = structural(topologies::power_colored_canonical_graph(
         contracted.as_view(),
         5,
     ))?
     else {
         return Ok(None);
     };
-    let profile = structural(crate::topologies::power_colored_matroid_profile(
+    let profile = structural(topologies::power_colored_matroid_profile(
         contracted.as_view(),
         5,
     ))?;
@@ -278,11 +293,11 @@ impl SavedApplication {
         if let Some(forms) = self.master_forms.lock().map_err(poisoned)?.as_ref() {
             return Ok(Arc::clone(forms));
         }
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let mut forms = Vec::new();
         let mut skipped = 0;
         for key in self.own_terminals().keys() {
-            crate::execution::checkpoint()?;
+            execution::checkpoint()?;
             match master_form(key)? {
                 Some(form) => forms.push(form),
                 None => skipped += 1,
@@ -367,9 +382,9 @@ impl Vakint {
     ) -> Result<Option<ReplacementRules>, VakintError> {
         // Recognition is an optimization: a structural failure on an input
         // the ordinary path accepts leaves the term untouched; only resource
-        // limits propagate.
+        // limits and poisoned locks propagate.
         match self.transport_rustred_master_term_checked(settings, integral, numerator) {
-            Err(error) if !resource_error(&error) => {
+            Err(error) if !fatal_error(&error) => {
                 log::debug!(target: "vakint::saved_application", "phase=master_transport outcome=skipped error={error}");
                 Ok(None)
             }
@@ -487,7 +502,7 @@ impl Vakint {
                     &witness,
                 ) {
                     Ok(keys) => keys,
-                    Err(error) if resource_error(&error) => return Err(error),
+                    Err(error) if fatal_error(&error) => return Err(error),
                     Err(_) => {
                         definitive = false;
                         return Ok(false);
@@ -515,8 +530,9 @@ impl Vakint {
                 )
             };
             match found {
-                Ok(_) => {}
-                Err(VakintError::InvalidIntegralFormat(_)) => definitive = false,
+                Ok(Some(_)) => {}
+                // The search does not support this input: nothing is ruled out.
+                Ok(None) | Err(VakintError::InvalidIntegralFormat(_)) => definitive = false,
                 Err(error) => return Err(error),
             }
             let Some((transported, keys)) = accepted else {
@@ -545,11 +561,16 @@ impl Vakint {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fs;
+    use std::panic::{self, AssertUnwindSafe};
+    use std::sync::Mutex;
 
     use rustred::solver::CandidateRoutedApplicationObserver;
 
     use super::*;
     use crate::rustred_evaluation::master_transport::tests::{lines, long_form};
+    use crate::rustred_evaluation::test_data;
+    use crate::topologies::Topologies;
     use crate::utils::vakint_macros::{vk_parse, vk_symbol};
 
     fn miss(registry: &RegistryIdentity, settings: &VakintSettings, index: u16) -> MissKey {
@@ -567,10 +588,10 @@ mod tests {
     #[test]
     fn non_master_memo_is_bounded_and_keyed_by_registry_and_policy() {
         Vakint::initialize_vakint_symbols();
-        let registry = crate::topologies::Topologies::generate_topologies()
+        let registry = Topologies::generate_topologies()
             .unwrap()
             .registry_identity();
-        let other = crate::topologies::Topologies::generate_topologies()
+        let other = Topologies::generate_topologies()
             .unwrap()
             .registry_identity();
         let settings = VakintSettings::default();
@@ -881,6 +902,134 @@ mod tests {
                 Some(false)
             );
         }
+    }
+
+    /// Leave `lock` poisoned, as a panic while it is held does.
+    fn poison<T>(lock: &Mutex<T>) {
+        let poisoned = panic::catch_unwind(AssertUnwindSafe(|| {
+            let _guard = lock.lock().unwrap();
+            panic!("intentional lock poisoning control");
+        }));
+        assert!(poisoned.is_err());
+    }
+
+    fn assert_poisoned(result: Result<Option<ReplacementRules>, VakintError>) {
+        assert!(matches!(
+            result,
+            Err(VakintError::RustRedEvaluation(
+                RustRedEvaluationError::CacheLockPoisoned
+            ))
+        ));
+    }
+
+    /// The contracted form of the five-loop master P463 and a Whitney twist
+    /// of it (the same integral, a non-isomorphic graph).
+    fn contracted_and_twist() -> (Atom, Atom) {
+        let key = IntegralKey::try_new(vec![1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1]).unwrap();
+        let contracted = contracted_form(&key, first_parent(&key).unwrap()).unwrap();
+        let twist = whitney_twists(&contracted).swap_remove(0);
+        (contracted, twist)
+    }
+
+    /// Every loop momentum doubled: the lines keep their matroid, but no
+    /// basis of them is unimodular.
+    fn doubled(atom: &Atom) -> Atom {
+        let images = (1..=5)
+            .map(|axis| Atom::num(2) * S.k.call(axis))
+            .collect::<Vec<_>>();
+        transport_numerator(atom, &images)
+    }
+
+    /// Package-free: a poisoned lock stops the request; it is not a
+    /// structural failure that leaves the term to the ordinary path.
+    #[test]
+    fn a_poisoned_lock_is_not_an_unrecognised_master() {
+        Vakint::initialize_vakint_symbols();
+        let package = tempfile::tempdir().unwrap();
+        fs::write(package.path().join("application.json"), "{}").unwrap();
+        let settings = VakintSettings {
+            rustred_artifact_path: Some(package.path().to_owned()),
+            ..Default::default()
+        };
+        let engine = Vakint::new().unwrap();
+        let (mut integral, _) = contracted_and_twist();
+        let mut numerator = Atom::one();
+        // An unreadable package only disables the recognition.
+        assert!(
+            engine
+                .transport_rustred_master_term(&settings, &mut integral, &mut numerator)
+                .unwrap()
+                .is_none()
+        );
+        poison(&engine.rustred_application);
+        assert_poisoned(engine.transport_rustred_master_term(
+            &settings,
+            &mut integral,
+            &mut numerator,
+        ));
+    }
+
+    /// Package-free: an input that is a matroid-level candidate of a master
+    /// (equal profiles) but has no unimodular line basis is not searched;
+    /// `None` is not the `Some(false)` of a completed search.
+    #[test]
+    fn a_matroid_candidate_without_a_unimodular_basis_is_not_searched() {
+        Vakint::initialize_vakint_symbols();
+        let (contracted, twist) = contracted_and_twist();
+        let doubled = doubled(&twist);
+        let profile = |input: &Atom| {
+            topologies::power_colored_matroid_profile(input.as_view(), 5)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(profile(&doubled), profile(&contracted));
+        assert_ne!(canonical(&doubled), canonical(&contracted));
+        assert_eq!(
+            topologies::find_power_preserving_matroid_momentum_map(
+                doubled.as_view(),
+                contracted.as_view(),
+                5,
+                |_| Ok(true),
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    /// Only a completed search memoizes a non-master, and a poisoned
+    /// recognition state of the loaded package stops the request.
+    #[test]
+    #[ignore = "loads the official five-loop saved application (minutes)"]
+    fn unsupported_searches_are_not_memoized_and_poisoned_state_is_an_error() {
+        let directory = test_data::external_path_through(5).join("5L/ibps");
+        let mut settings = VakintSettings::default();
+        let engine = Vakint::new()
+            .unwrap()
+            .with_rustred_application(&mut settings, &directory)
+            .unwrap();
+        let application = engine.saved_application(&settings).unwrap();
+        let transport = |integral: &Atom, numerator: &Atom| {
+            engine.transport_rustred_master_term(
+                &settings,
+                &mut integral.clone(),
+                &mut numerator.clone(),
+            )
+        };
+        let misses = || application.master_transport_misses.lock().unwrap().len();
+        let (_, twist) = contracted_and_twist();
+        assert!(transport(&twist, &Atom::one()).unwrap().is_some());
+        assert!(transport(&doubled(&twist), &Atom::one()).unwrap().is_none());
+        assert_eq!(misses(), 0);
+        // P387 with its numerator squared is a decided non-master.
+        let key = IntegralKey::try_new(vec![1, 1, 0, 1, 2, -2, 1, 1, 1, 1, 0, 1, 0, 0, 1]).unwrap();
+        let (integral, numerator) = parent_input(&key).unwrap();
+        assert!(transport(&integral, &numerator).unwrap().is_none());
+        assert_eq!(misses(), 1);
+
+        poison(&application.master_transport_misses);
+        assert_poisoned(transport(&integral, &numerator));
+        poison(&application.master_forms);
+        assert_poisoned(transport(&twist, &Atom::one()));
     }
 
     /// Every package master in its parent form, contracted, and relabelled in

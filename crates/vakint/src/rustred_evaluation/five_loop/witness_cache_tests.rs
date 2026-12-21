@@ -263,7 +263,7 @@ fn external_package_witness_memo_preserves_native_minimum_and_policy() {
         ..Default::default()
     };
     let engine = Vakint::new().unwrap();
-    let mut early_clone = engine.clone();
+    let early_clone = engine.clone();
     assert!(
         early_clone
             .topologies
@@ -273,6 +273,21 @@ fn external_package_witness_memo_preserves_native_minimum_and_policy() {
     let engine = engine
         .with_rustred_application(&mut settings, path)
         .unwrap();
+    // A bare application fills the slot every clone shares. An official
+    // release (`<root>/5L/ibps`) is activated with its data: the engine gets
+    // a slot of its own, shared only by clones made afterwards.
+    let bare = !engine.has_rustred_loop(5);
+    let mut sharing_clone = if bare {
+        early_clone
+    } else {
+        assert!(matches!(
+            early_clone.loaded_application(),
+            Err(VakintError::RustRedEvaluation(
+                RustRedEvaluationError::SavedApplicationUnavailable
+            ))
+        ));
+        engine.clone()
+    };
     let input = vakint_parse!("topo(prop(1,edge(1,2),k(1),1,1)*prop(2,edge(1,2),k(2),1,1)*prop(3,edge(1,2),k(3),1,1)*prop(4,edge(1,2),k(4),1,1)*prop(5,edge(1,2),k(5),1,1)*prop(6,edge(1,2),-k(1)-k(2)-k(3)-k(4)-k(5),1,4))").unwrap();
     let numerator = Atom::one();
     let uncached = engine
@@ -302,15 +317,16 @@ fn external_package_witness_memo_preserves_native_minimum_and_policy() {
         1
     );
 
-    // A clone created before loading must install the same immutable catalogue
-    // before looking up the shared package's memo.
-    let cloned = early_clone
+    // A clone that shares the package, also one created before a bare package
+    // was loaded, must install the same immutable catalogue before looking up
+    // the shared package's memo.
+    let cloned = sharing_clone
         .match_rustred_input(&settings, input.as_view(), numerator.as_view())
         .unwrap()
         .unwrap();
     same_witness(&first, &cloned);
     assert!(
-        early_clone
+        sharing_clone
             .topologies
             .five_loop_catalogue_statistics()
             .is_some()
@@ -344,11 +360,19 @@ fn external_package_witness_memo_preserves_native_minimum_and_policy() {
     );
     let mut disabled = settings.clone();
     disabled.rustred_artifact_path = None;
-    assert!(
-        engine
-            .evaluate_rustred_symbolic(&disabled, input.as_view())
-            .is_err()
-    );
+    if bare {
+        assert!(
+            engine
+                .evaluate_rustred_symbolic(&disabled, input.as_view())
+                .is_err()
+        );
+    } else {
+        // The loaded five-loop data provide the same package without a path.
+        assert!(Arc::ptr_eq(
+            &engine.saved_application(&disabled).unwrap(),
+            &engine.loaded_application().unwrap()
+        ));
+    }
     assert_eq!(
         engine
             .rustred_application_witness_cache_statistics()
@@ -401,8 +425,8 @@ fn external_package_witness_memo_preserves_native_minimum_and_policy() {
         3
     );
     // Public registry replacement must miss even when its contents are equal.
-    early_clone.topologies = registry();
-    let replaced = early_clone
+    sharing_clone.topologies = registry();
+    let replaced = sharing_clone
         .match_rustred_input(&settings, input.as_view(), numerator.as_view())
         .unwrap()
         .unwrap();

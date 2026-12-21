@@ -46,7 +46,7 @@
 //! grouping and cancellation below it.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{self, Path, PathBuf};
 use std::str::FromStr;
@@ -62,6 +62,7 @@ use super::{
     data::RustRedData,
     shipped_cache::{self, ShippedOrderedCache, ShippedOrderedCacheStatus, ShippedOrderedCacheUse},
 };
+use crate::execution;
 use crate::{EvaluationMethod, EvaluationOrder, Vakint, VakintError, VakintSettings};
 
 pub use rustred::reduction::{
@@ -1153,8 +1154,8 @@ pub(super) const MAX_APPLICATION_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 /// checking for cancellation and limits between chunks.
 fn read_application_manifest(path: &Path) -> Result<Vec<u8>, VakintError> {
     const CHUNK: usize = 1 << 20;
-    crate::execution::checkpoint()?;
-    let mut reader = fs::File::open(path)
+    execution::checkpoint()?;
+    let mut reader = File::open(path)
         .map_err(failure)?
         .take(MAX_APPLICATION_MANIFEST_BYTES + 1);
     let mut bytes = Vec::new();
@@ -1173,7 +1174,7 @@ fn read_application_manifest(path: &Path) -> Result<Vec<u8>, VakintError> {
                 path.display()
             )));
         }
-        crate::execution::checkpoint()?;
+        execution::checkpoint()?;
     }
     Ok(bytes)
 }

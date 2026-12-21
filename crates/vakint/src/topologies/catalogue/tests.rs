@@ -1,4 +1,5 @@
 use super::*;
+use crate::rustred_evaluation::RustRedEvaluationError;
 use crate::topologies::TopologyContractions;
 use crate::utils::vakint_macros::vk_parse;
 use crate::{
@@ -373,7 +374,7 @@ fn sparse_zero_based_propagator_ids_open_the_lazy_five_loop_gate() {
     assert!(matches!(
         vakint.to_canonical(&configured, input.as_view(), false),
         Err(VakintError::RustRedEvaluation(
-            crate::rustred_evaluation::RustRedEvaluationError::Reduction { .. }
+            RustRedEvaluationError::Reduction { .. }
         ))
     ));
     assert!(vakint.topologies.five_loop_catalogue_statistics().is_none());

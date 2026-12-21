@@ -54,6 +54,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::domains::rational::Rational;
 
 use super::super::numerator::{MatchedScalarInput, ScalarNumeratorForm};
+use crate::execution;
 use crate::symbols::S;
 use crate::utils::vakint_macros::vk_parse;
 use crate::{ReplacementRules, VakintError, VakintSettings, VakintTerm};
@@ -981,7 +982,7 @@ impl NumeratorGroups {
         let mut basis = Vec::<usize>::new();
         let mut relations = Vec::<(usize, BTreeMap<usize, Atom>)>::new();
         for (index, row) in rows.into_iter().enumerate() {
-            crate::execution::checkpoint()?;
+            execution::checkpoint()?;
             let mut reduced = row;
             let mut combination = BTreeMap::from([(index, Atom::num(1))]);
             for (echelon_row, pivot, echelon_combination) in &echelon {
@@ -1010,7 +1011,7 @@ impl NumeratorGroups {
         }
         // Verify every candidate relation exactly.
         for (_, combination) in &relations {
-            crate::execution::checkpoint()?;
+            execution::checkpoint()?;
             let relation = Atom::sum(
                 combination
                     .iter()
@@ -1130,7 +1131,7 @@ impl NumeratorGroups {
             .collect::<Vec<_>>();
         let mut rows = Vec::with_capacity(count);
         for coefficient in &self.coefficients {
-            crate::execution::checkpoint()?;
+            execution::checkpoint()?;
             let mut row = Vec::with_capacity(points.len());
             for (point, values) in points.iter().zip(&opaque_values) {
                 let Some(value) = evaluate(coefficient.as_view(), point, &self.opaque, values)
@@ -1415,8 +1416,8 @@ impl NumeratorGroups {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Vakint;
     use crate::utils::vakint_macros::vk_parse;
+    use crate::{Cancellation, Vakint};
 
     fn variable(name: &str) -> Symbol {
         match vk_parse!(name).unwrap().as_view() {
@@ -1466,7 +1467,7 @@ mod tests {
         )
         .unwrap();
         assert!(NumeratorGroups::try_new_with(plain.as_view(), false).is_ok());
-        let cancellation = crate::Cancellation::default();
+        let cancellation = Cancellation::default();
         cancellation.cancel();
         for (numerator, opaque) in [(&plain, false), (&tensor, true)] {
             let refusal = cancellation

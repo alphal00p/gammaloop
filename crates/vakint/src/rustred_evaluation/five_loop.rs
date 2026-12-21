@@ -12,6 +12,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Instant;
 
 use super::data::RustRedData;
 use super::experimental::timing::MathSpan;
@@ -19,6 +20,7 @@ use super::parallel;
 use rustred::algebra::Coefficient;
 use rustred::family::{IntegralFamily, IntegralKey};
 use rustred::input::{Compiler, Limits, LoweringLimits, TextProject, TextPropagator};
+use rustred::reduction::ReductionStrategy;
 use rustred::reduction::terminal_normalization::{
     VacuumFactor, VacuumProductChartLimits, VacuumProductProjection, VacuumProductReducer,
     VacuumProductReductionLimits, VacuumTensorProjection, VacuumTensorProjectionInput,
@@ -38,6 +40,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use super::factor_provider::ShippedFactorProvider;
 use super::numerator::{MatchedScalarInput, ScalarNumeratorForm};
 use super::{MatchedContribution, RustRedEvaluationError, cache, factor_projection};
+use crate::execution;
 use crate::symbols::S;
 use crate::topologies::FiveLoopCatalogue;
 use crate::topologies::five_loop::{ParentDescriptor, common_momentum_rows, descriptors};
@@ -182,10 +185,11 @@ pub(crate) struct LoadedApplication {
 }
 
 impl LoadedApplication {
-    /// Whether this package serves a request for the canonical `path` under
-    /// `settings` without a reload: the same package, prepared with the same
-    /// options (see [`prepared_identity`]) and product limits, and not
-    /// poisoned by a stopped request.
+    /// Whether this package was loaded from the canonical `path` as a request
+    /// under `settings` would load it: prepared with the same options (see
+    /// [`prepared_identity`]) and product limits, and not poisoned by a
+    /// stopped request. The file may have been replaced since; only
+    /// [`Vakint::serving_application`] compares its content.
     fn serves(&self, path: &Path, settings: &VakintSettings) -> bool {
         !self.application.is_poisoned()
             && self.path == path
@@ -932,7 +936,7 @@ impl Vakint {
 
     /// The application package of a request under `settings`, loaded and
     /// prepared when the loaded one does not serve it (see
-    /// [`LoadedApplication::serves`]).
+    /// [`Vakint::serving_application`]).
     ///
     /// The session lock is held only to inspect or install the loaded
     /// package: reading, loading, preparing and the catalogue run outside it,
@@ -1009,12 +1013,12 @@ impl Vakint {
         let data = self.rustred_data()?;
         let official_path = official_application_path(&data)?;
         let path = requested_application_path(settings, official_path.as_deref())?;
-        if let Some(application) = self.serving_application(&path, settings)? {
+        if let Some(application) = self.serving_application(&data, &path, settings)? {
             return Ok(application);
         }
         let _loading = self.rustred_application_loader.lock().map_err(poisoned)?;
         // Another request may have installed the package while this one waited.
-        if let Some(application) = self.serving_application(&path, settings)? {
+        if let Some(application) = self.serving_application(&data, &path, settings)? {
             return Ok(application);
         }
         // A package poisoned by a stopped request is dropped before its
@@ -1040,11 +1044,11 @@ impl Vakint {
         }
         let options = super::application_options(settings);
         let bare = RustRedData::release_root(&path)?.is_none();
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let identity = cache::saved_application_digest(&data, &path)?;
         log::debug!(target: "vakint::saved_application", "phase=native_load_begin");
         let route_addon = route_preparation_addon(&data, official_path.as_deref(), &path)?;
-        crate::execution::checkpoint().map_err(VakintError::from)?;
+        execution::checkpoint().map_err(VakintError::from)?;
         let prepared = load_saved_application_with_route_addon::<15>(
             &path,
             options,
@@ -1071,7 +1075,7 @@ impl Vakint {
             );
         }
         log::debug!(target: "vakint::saved_application", "phase=native_load_end elapsed_seconds={:.6}", started.elapsed().as_secs_f64());
-        crate::execution::checkpoint().map_err(VakintError::from)?;
+        execution::checkpoint().map_err(VakintError::from)?;
         let application = Arc::new(SavedApplication::new(
             prepared,
             identity,
@@ -1116,11 +1120,15 @@ impl Vakint {
     }
 
     /// The loaded package, if it serves a request for the canonical `path`
-    /// under `settings`. A Vakint cloned before the shared package was loaded
-    /// has its own empty registry view: a served package publishes its
-    /// catalogue to that view as well.
+    /// under `settings` without a reload: it was loaded as this request would
+    /// load it ([`LoadedApplication::serves`]) and the saved application at
+    /// `path` still has the content it was loaded from. That content is read
+    /// without holding the session lock. A Vakint cloned before the shared
+    /// package was loaded has its own empty registry view: a served package
+    /// publishes its catalogue to that view as well.
     fn serving_application(
         &self,
+        data: &RustRedData,
         path: &Path,
         settings: &VakintSettings,
     ) -> Result<Option<Arc<SavedApplication>>, VakintError> {
@@ -1139,18 +1147,21 @@ impl Vakint {
         let Some((application, catalogue)) = served else {
             return Ok(None);
         };
+        if cache::saved_application_digest(data, path)? != application.step_cache.rule_tables {
+            return Ok(None);
+        }
         self.topologies.install_five_loop_catalogue(catalogue);
         Ok(Some(application))
     }
 
     /// The identity of the five-loop application package a request under
     /// `settings` evaluates with, without loading it; `None` when the request
-    /// has no five-loop application. A loaded package that serves the request
-    /// is the one it uses, even if its file has since been replaced; any
-    /// other request loads the current file, whose authenticated
-    /// saved-application digest (its `application.json`, which pins every
-    /// payload, with the pack's families and masters) is read and bounded
-    /// here. The digest is the package's rule-table identity; with the
+    /// has no five-loop application. Whether or not a package is loaded, the
+    /// request uses the current file's content (a loaded package whose file
+    /// was replaced is reloaded, see [`Self::serving_application`]): its
+    /// authenticated saved-application digest (its `application.json`, which
+    /// pins every payload, with the pack's families and masters) is read and
+    /// bounded here. The digest is the package's rule-table identity; with the
     /// prepared options ([`prepared_identity`], invariant under `n_cores`)
     /// and the frontend limits it determines the step-cache binding.
     ///
@@ -1167,17 +1178,9 @@ impl Vakint {
         }
         let official_path = official_application_path(data)?;
         let path = requested_application_path(settings, official_path.as_deref())?;
-        let reused = self
-            .rustred_application
-            .lock()
-            .map_err(poisoned)?
-            .as_ref()
-            .filter(|current| current.serves(&path, settings))
-            .map(|current| current.application.step_cache.rule_tables);
-        let rule_tables = match reused {
-            Some(rule_tables) => rule_tables,
-            None => cache::saved_application_digest(data, &path)?,
-        };
+        // The request itself could not use a poisoned session.
+        drop(self.rustred_application.lock().map_err(poisoned)?);
+        let rule_tables = cache::saved_application_digest(data, &path)?;
         let mut hasher = Sha256::new();
         hasher.update(b"vakint-five-loop-application-identity-v1\0");
         hasher.update(rule_tables);
@@ -1804,7 +1807,7 @@ impl SavedApplication {
             "phase=scalar_lowering contributions={} threads={} elapsed_seconds={:.6}",
             contributions.len(), frontend_threads(settings), batch_started.elapsed().as_secs_f64());
         let mut application = self.prepared.lock().map_err(poisoned)?;
-        application.set_reduction_strategy(rustred::reduction::ReductionStrategy::Ordered);
+        application.set_reduction_strategy(ReductionStrategy::Ordered);
         application
             .set_ordered_weight_arithmetic(super::five_loop_ordered_weight_arithmetic(settings));
         let scheduler = super::ordered_scheduler(settings);
@@ -2218,6 +2221,9 @@ impl SavedApplication {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::panic::{self, AssertUnwindSafe};
+
     use rustred::algebra::CoefficientContext;
     use rustred::family::AffineDenominator;
     use rustred::reduction::terminal_normalization::VacuumProductChartPlan;
@@ -2229,6 +2235,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::rustred_evaluation::test_data;
     use crate::utils::vakint_macros::vk_parse;
     use crate::{EvaluationMethod, EvaluationOrder, RustRedEvaluationOptions, RustRedMasterMode};
 
@@ -2283,6 +2290,82 @@ mod tests {
                 "n_cores = {n_cores} reloaded the package"
             );
         }
+    }
+
+    /// A saved application replaced at its own path is another package: the
+    /// loaded one no longer serves it, and the memo identity follows the
+    /// file, whether or not a package is loaded.
+    #[test]
+    #[ignore = "loads a copy of the official five-loop application twice (minutes); needs VAKINT_TEST_EXTERNAL_DATA"]
+    fn a_replaced_application_file_is_reloaded_and_changes_the_memo_identity() {
+        let official = test_data::external_path_through(5).join("5L/ibps");
+        let package = tempfile::tempdir().unwrap();
+        for directory in ["", "objects"] {
+            fs::create_dir_all(package.path().join(directory)).unwrap();
+            for entry in fs::read_dir(official.join(directory)).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    let target = package.path().join(directory).join(entry.file_name());
+                    fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+        let mut settings = VakintSettings::default();
+        let vakint = Vakint::new()
+            .unwrap()
+            .with_rustred_application(&mut settings, package.path())
+            .unwrap();
+        let loaded = vakint.loaded_application().unwrap();
+        let identity = vakint.scalar_memo_identity(&settings).unwrap();
+        assert!(Arc::ptr_eq(
+            &loaded,
+            &vakint.saved_application(&settings).unwrap()
+        ));
+
+        // The same rules in another spelling: a valid package of its own.
+        let manifest = package.path().join("application.json");
+        let mut contents = fs::read(&manifest).unwrap();
+        contents.push(b'\n');
+        fs::write(&manifest, contents).unwrap();
+        let replaced = vakint.scalar_memo_identity(&settings).unwrap();
+        assert_ne!(replaced, identity);
+        let reloaded = vakint.saved_application(&settings).unwrap();
+        assert!(!Arc::ptr_eq(&loaded, &reloaded));
+        assert_eq!(vakint.scalar_memo_identity(&settings).unwrap(), replaced);
+        assert!(Arc::ptr_eq(
+            &reloaded,
+            &vakint.saved_application(&settings).unwrap()
+        ));
+
+        // A removed package is an error, not the loaded one.
+        fs::remove_file(&manifest).unwrap();
+        assert!(vakint.saved_application(&settings).is_err());
+        assert!(vakint.scalar_memo_identity(&settings).is_err());
+    }
+
+    /// The memo identity reads the package file whatever is loaded, but a
+    /// session no request could use has no identity.
+    #[test]
+    fn a_poisoned_session_has_no_memo_identity() {
+        let package = tempfile::tempdir().unwrap();
+        fs::write(package.path().join("application.json"), "{}").unwrap();
+        let settings = VakintSettings {
+            rustred_artifact_path: Some(package.path().to_owned()),
+            ..Default::default()
+        };
+        let vakint = Vakint::new().unwrap();
+        assert!(vakint.scalar_memo_identity(&settings).is_ok());
+        let poisoned = panic::catch_unwind(AssertUnwindSafe(|| {
+            let _guard = vakint.rustred_application.lock().unwrap();
+            panic!("intentional session poisoning control");
+        }));
+        assert!(poisoned.is_err());
+        assert!(matches!(
+            vakint.scalar_memo_identity(&settings),
+            Err(VakintError::RustRedEvaluation(
+                RustRedEvaluationError::CacheLockPoisoned
+            ))
+        ));
     }
 
     #[test]
