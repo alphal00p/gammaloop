@@ -17634,6 +17634,17 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.evaluator.numerator_family_split",
+      "value_type": "string",
+      "description": "Rule for splitting shared numerator families before contraction.",
+      "required": false,
+      "default": "interface_size",
+      "possible_values": [
+        "formal_support",
+        "interface_size"
+      ]
+    },
+    {
       "path": "cli.global.generation.evaluator.spenso_execution_mode",
       "value_type": "tuple<ExecutionMode, ContractionMode>",
       "description": "Spenso execution and contraction modes used by the lowered tensor network.",
