@@ -54,6 +54,7 @@ use thiserror::Error;
 #[cfg(feature = "symbolica")]
 use crate::algebra::complex::RealOrComplexRef;
 use crate::contraction::ContractionError;
+use crate::contraction::trace::checked_internal_contract;
 use crate::structure::{CastStructure, HasStructure, ScalarTensor, TensorStructure};
 use crate::tensors::complex::RealOrComplexTensor;
 use crate::tensors::data::{DataTensor, DenseTensor, SparseTensor};
@@ -391,7 +392,7 @@ where
                     .next()
                     .expect("single atom exists")
                     .to_owned(),
-                _ => Atom::add_many(&atoms),
+                _ => Atom::sum(&atoms),
             };
             (!atom.as_view().is_zero()).then_some((index, atom))
         };
@@ -1344,7 +1345,7 @@ where
                     .next()
                     .expect("single grouped atom exists")
                     .to_owned(),
-                _ => Atom::add_many(&atoms),
+                _ => Atom::sum(&atoms),
             };
             if left_negative {
                 contribution = -contribution;
@@ -1389,7 +1390,7 @@ where
                     .into_iter()
                     .next()
                     .expect("single grouped atom exists"),
-                _ => Atom::add_many(&atoms),
+                _ => Atom::sum(&atoms),
             };
             if left_negative {
                 contribution = -contribution;
@@ -1436,7 +1437,7 @@ where
             let atom = match atoms.len() {
                 0 => Atom::Zero,
                 1 => atoms.into_iter().next().expect("single output atom exists"),
-                _ => Atom::add_many(&atoms),
+                _ => Atom::sum(&atoms),
             };
             (!atom.as_view().is_zero()).then_some((flat_index, atom))
         };
@@ -4315,7 +4316,7 @@ where
             );
         }
 
-        let result = Atom::add_many(atoms);
+        let result = Atom::sum(atoms);
         if profile::verbose()
             && let Some(start) = start
         {
@@ -5222,17 +5223,17 @@ where
 
     let traced = match &graph.graph[node] {
         NetworkNode::Leaf(NetworkLeaf::LocalTensor(local)) => {
-            store.tensor(*local).internal_contract()
+            checked_internal_contract(store.tensor(*local))?
         }
         NetworkNode::Leaf(NetworkLeaf::LibraryKey { .. }) => {
-            Store::Tensor::from(graph.get_lib_data(lib, node)?).internal_contract()
+            checked_internal_contract(&Store::Tensor::from(graph.get_lib_data(lib, node)?))?
         }
         NetworkNode::Leaf(NetworkLeaf::TensorSum(indices)) => {
             let materialized = materialize_tensor_sum::<K, Aind, Store>(store, indices, None);
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor sum is a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::ScaledTensor(term)) => {
             let materialized = materialize_scaled_tensors::<K, Aind, Store>(
@@ -5243,14 +5244,14 @@ where
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor term is a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::ScaledTensorSum(terms)) => {
             let materialized = materialize_scaled_tensors::<K, Aind, Store>(store, terms, None);
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor terms are a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::Scalar(_)) => return Ok(false),
         NetworkNode::Op(_) => unreachable!("self-loop trace search only selects tensor leaves"),
@@ -5314,17 +5315,17 @@ where
 
     let traced = match &graph.graph[node] {
         NetworkNode::Leaf(NetworkLeaf::LocalTensor(local)) => {
-            store.tensor(*local).internal_contract()
+            checked_internal_contract(store.tensor(*local))?
         }
         NetworkNode::Leaf(NetworkLeaf::LibraryKey { .. }) => {
-            Store::Tensor::from(graph.get_lib_data(lib, node)?).internal_contract()
+            checked_internal_contract(&Store::Tensor::from(graph.get_lib_data(lib, node)?))?
         }
         NetworkNode::Leaf(NetworkLeaf::TensorSum(indices)) => {
             let materialized = materialize_tensor_sum::<K, Aind, Store>(store, indices, None);
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor sum is a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::ScaledTensor(term)) => {
             let materialized = materialize_scaled_tensors::<K, Aind, Store>(
@@ -5335,14 +5336,14 @@ where
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor term is a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::ScaledTensorSum(terms)) => {
             let materialized = materialize_scaled_tensors::<K, Aind, Store>(store, terms, None);
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor terms are a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::Scalar(_)) => return Ok(false),
         NetworkNode::Op(_) => unreachable!("self-loop trace search only selects tensor leaves"),

@@ -439,6 +439,10 @@
           "description": "`vacuum`, `thermodynamic_equilibrium` at `runtime.general.inverse_temperature`, or its\n`zero_temperature_equilibrium` limit; equilibrium modes use the model's chemical potentials.",
           "$ref": "#/$defs/MediumMode"
         },
+        "phase_quenched_difference": {
+          "description": "Generate the phase-quenched minus unquenched difference; requires a non-vacuum mode.\nEvery fermion must lie on a closed quark loop, and no boson, including the external\nlegs, may carry an adjustable chemical potential. This interpretation holds when\n`det D_f(-mu_f) = det D_f(mu_f)^*` for each quark flavor, as with vector gauge and\nscalar couplings; axial and pseudoscalar quark couplings (Z, G0) are accepted but\nneed separate justification. For QCD vacuum graphs this is the contribution to\n`p_PQ - p_QCD`, with the usual Minkowski pressure conversion.",
+          "type": "boolean"
+        },
         "vacuum_subtraction": {
           "description": "Subtract each medium weight's vacuum limit, keeping only the medium-dependent part;\nrequires a non-vacuum mode.",
           "type": "boolean"

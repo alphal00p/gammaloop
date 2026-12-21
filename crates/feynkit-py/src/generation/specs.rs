@@ -2,6 +2,7 @@
 
 use spenso_macros::track_usage;
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
 use feynkit_amplitude::AmplitudeOptions;
 use feynkit_generator::{
@@ -19,11 +20,14 @@ use pyo3::prelude::PyResult;
 use pyo3::prelude::Python;
 use pyo3::prelude::pyclass;
 use pyo3::prelude::pymethods;
-use pyo3::types::{PyBool, PyModule};
+use pyo3::types::{PyBool, PyDict, PyDictMethods, PyInt, PyModule};
+use pyo3::{Borrowed, FromPyObject, PyErr};
 use symbolica::api::python::{ConvertibleToExpression, PythonExpression};
 
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::{PyStubType, TypeInfo};
 
 use super::{DiagramSelectionInput, OrderRangeInput, SelectorInput, VertexInput};
 use crate::error;
@@ -56,6 +60,141 @@ impl PyRange {
         }
         value.extract()
     }
+
+    /// Parse an exact non-negative count or a `(minimum, maximum)` pair whose maximum may be
+    /// None. Booleans are rejected in either form; ordering checks belong to the caller.
+    pub(super) fn bounds(value: &Bound<'_, PyAny>) -> PyResult<(usize, Option<usize>)> {
+        if value.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "expected a non-negative integer or a (minimum, maximum) pair, not bool",
+            ));
+        }
+        match value.extract::<usize>() {
+            Ok(exact) => return Ok((exact, Some(exact))),
+            // A negative integer keeps the OverflowError of Range.exact and the pair form.
+            Err(error) if value.is_instance_of::<PyInt>() => return Err(error),
+            Err(_) => {}
+        }
+        if let Ok((minimum, maximum)) =
+            value.extract::<(Bound<'_, PyAny>, Option<Bound<'_, PyAny>>)>()
+        {
+            Ok((
+                Self::integer(&minimum)?,
+                maximum.as_ref().map(Self::integer).transpose()?,
+            ))
+        } else {
+            Err(PyTypeError::new_err(
+                "expected a non-negative integer or a (minimum, maximum) pair",
+            ))
+        }
+    }
+}
+
+/// Count-interval input: a `Range`, an exact count `n` (`Range.exact(n)`), or a
+/// `(minimum, maximum)` pair (`Range.between`, or `Range.at_least` for a None maximum).
+/// Contradictory pairs give the same empty interval as `Range.between`.
+pub(super) struct RangeInput(Range);
+
+impl From<RangeInput> for Range {
+    fn from(value: RangeInput) -> Self {
+        value.0
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for RangeInput {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(range) = value.cast::<PyRange>() {
+            return Ok(Self(range.get().inner));
+        }
+        let (min, max) = PyRange::bounds(&value)?;
+        Ok(Self(Range::Inclusive { min, max }))
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl PyStubType for RangeInput {
+    fn type_input() -> TypeInfo {
+        PyRange::type_input() | usize::type_input() | <(usize, Option<usize>)>::type_input()
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
+    }
+}
+
+/// Non-negative integer input that rejects Python `bool` values (`True`/`False`) instead of
+/// silently coercing them to `1`/`0`.
+pub(super) struct NonNegativeInt(pub(super) usize);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for NonNegativeInt {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        PyRange::integer(&value).map(Self)
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl PyStubType for NonNegativeInt {
+    fn type_input() -> TypeInfo {
+        usize::type_input()
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
+    }
+}
+
+/// String-keyed mapping input matching `typing.Mapping[str, V]` in stubs, accepting both `dict`
+/// and any `collections.abc.Mapping` (such as `collections.UserDict` or `MappingProxyType`).
+pub(super) struct StringMapping<V>(BTreeMap<String, V>);
+
+impl<'a, 'py, V> FromPyObject<'a, 'py> for StringMapping<V>
+where
+    for<'b> V: FromPyObject<'b, 'py, Error = PyErr>,
+{
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        let mut map = BTreeMap::new();
+        if let Ok(dict) = value.cast::<PyDict>() {
+            for (key, item) in dict.iter() {
+                map.insert(key.extract::<String>()?, item.extract::<V>()?);
+            }
+            return Ok(Self(map));
+        }
+        let mapping_abc = value.py().import("collections.abc")?.getattr("Mapping")?;
+        if !value.is_instance(&mapping_abc)? {
+            return Err(PyTypeError::new_err("expected a mapping with string keys"));
+        }
+        for pair in value.call_method0("items")?.try_iter()? {
+            let (key, item): (String, V) = pair?.extract()?;
+            map.insert(key, item);
+        }
+        Ok(Self(map))
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl<V: PyStubType> PyStubType for StringMapping<V> {
+    fn type_input() -> TypeInfo {
+        BTreeMap::<String, V>::type_input()
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
+    }
+}
+
+/// Convert optional shorthand bounds keyed by coupling label.
+fn ranges(map: Option<StringMapping<RangeInput>>) -> BTreeMap<String, Range> {
+    map.map(|mapping| mapping.0)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, range)| (name, range.into()))
+        .collect()
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -261,7 +400,7 @@ impl PyLoops {
     #[staticmethod]
     fn total(range: OrderRangeInput) -> Self {
         Self {
-            inner: Loops::total(range.minimum..=range.maximum.expect("finite loop input")),
+            inner: Loops::total(range.finite()),
         }
     }
 
@@ -279,7 +418,7 @@ impl PyLoops {
     #[staticmethod]
     fn forward(range: OrderRangeInput) -> Self {
         Self {
-            inner: Loops::forward(range.minimum..=range.maximum.expect("finite loop input")),
+            inner: Loops::forward(range.finite()),
         }
     }
 
@@ -313,6 +452,46 @@ impl PyLoops {
     }
 }
 
+/// Required loop input: an explicit `Loops`, or a finite count or `(minimum, maximum)` pair
+/// in the domain of the request receiving it.
+pub(super) enum LoopsInput {
+    Loops(Loops),
+    Range(OrderRangeInput),
+}
+
+impl LoopsInput {
+    /// Place a shorthand in `domain`. Explicit `Loops` keep their own domain, so the native
+    /// request validation still rejects a total range for a cross section and vice versa.
+    pub(super) fn into_loops(self, domain: fn(RangeInclusive<usize>) -> Loops) -> Loops {
+        match self {
+            Self::Loops(loops) => loops,
+            Self::Range(range) => domain(range.finite()),
+        }
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for LoopsInput {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        match value.cast::<PyLoops>() {
+            Ok(loops) => Ok(Self::Loops(loops.get().inner.clone())),
+            Err(_) => value.extract().map(Self::Range),
+        }
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl PyStubType for LoopsInput {
+    fn type_input() -> TypeInfo {
+        PyLoops::type_input() | OrderRangeInput::<false>::type_input()
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
+    }
+}
+
 /// Immutable coupling-order constraints. Plain and squared bounds intersect; contradictory intervals remain empty.
 ///
 /// Examples
@@ -332,19 +511,6 @@ pub struct PyOrders {
     pub(super) inner: Orders,
 }
 
-impl PyOrders {
-    fn perturbative_powers(value: &Bound<'_, PyAny>) -> PyResult<Option<BTreeMap<String, usize>>> {
-        let Some(powers) = value.extract::<Option<BTreeMap<String, Bound<'_, PyAny>>>>()? else {
-            return Ok(None);
-        };
-        let powers = powers
-            .into_iter()
-            .map(|(name, power)| Ok((name, PyRange::integer(&power)?)))
-            .collect::<PyResult<_>>()?;
-        Ok(Some(powers))
-    }
-}
-
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[track_usage(crate::record_usage)]
 #[pymethods]
@@ -353,39 +519,40 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders(plain={"QED": hep.Range.exact(2)})
+    /// >>> orders = hep.Orders(plain={"QED": hep.Range.exact(2), "QCD": (0, 2)})
     /// >>> assert not orders.is_empty()
+    /// >>> assert repr(hep.Orders(plain={"QED": 2})) == repr(hep.Orders().exact("QED", 2))
     ///
     /// Parameters
     /// ----------
-    /// plain : dict[str, Range] | None
-    ///     Bounds on coupling powers of each amplitude or generated diagram.
-    /// squared : dict[str, Range] | None
-    ///     Bounds on summed coupling powers of interfering amplitude pairs.
-    /// perturbative : dict[str, int] | None
+    /// plain : Mapping[str, Range | int | tuple[int, int | None]] | None
+    ///     Bounds on coupling powers of each amplitude or generated diagram. An int is an
+    ///     exact power and a pair matches Range.between, or Range.at_least for a None maximum.
+    /// squared : Mapping[str, Range | int | tuple[int, int | None]] | None
+    ///     Bounds on summed coupling powers of interfering amplitude pairs, with the same
+    ///     shorthands as plain.
+    /// perturbative : Mapping[str, int] | None
     ///     Perturbative expansion powers for cross-section cut-content resolution.
     #[new]
     #[pyo3(signature = (*, plain=None, squared=None, perturbative=None))]
     fn new(
-        plain: Option<BTreeMap<String, PyRange>>,
-        squared: Option<BTreeMap<String, PyRange>>,
-        #[pyo3(from_py_with=PyOrders::perturbative_powers)] perturbative: Option<
-            BTreeMap<String, usize>,
-        >,
+        plain: Option<StringMapping<RangeInput>>,
+        squared: Option<StringMapping<RangeInput>>,
+        perturbative: Option<StringMapping<NonNegativeInt>>,
     ) -> Self {
         Self {
             inner: Orders {
-                plain: plain
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(name, range)| (name, range.inner))
-                    .collect(),
-                squared: squared
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(name, range)| (name, range.inner))
-                    .collect(),
-                perturbative: perturbative.unwrap_or_default(),
+                plain: ranges(plain),
+                squared: ranges(squared),
+                perturbative: perturbative
+                    .map(|mapping| {
+                        mapping
+                            .0
+                            .into_iter()
+                            .map(|(name, power)| (name, power.0))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             },
         }
     }
@@ -573,6 +740,42 @@ impl PyOrders {
     /// >>> assert "Orders" in repr(hep.Orders())
     fn __repr__(&self) -> String {
         format!("Orders({:?})", self.inner)
+    }
+}
+
+/// Order input: explicit `Orders`, or a mapping of plain bounds equivalent to `Orders(plain=...)`.
+/// Squared and perturbative constraints always require an explicit `Orders`.
+pub(super) struct OrdersInput(Orders);
+
+impl From<OrdersInput> for Orders {
+    fn from(value: OrdersInput) -> Self {
+        value.0
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for OrdersInput {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(orders) = value.cast::<PyOrders>() {
+            return Ok(Self(orders.get().inner.clone()));
+        }
+        let plain = value.extract::<StringMapping<RangeInput>>()?;
+        Ok(Self(Orders {
+            plain: ranges(Some(plain)),
+            ..Orders::default()
+        }))
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl PyStubType for OrdersInput {
+    fn type_input() -> TypeInfo {
+        PyOrders::type_input() | StringMapping::<RangeInput>::type_input()
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
     }
 }
 
@@ -803,7 +1006,8 @@ impl PyVeto {
     }
 }
 
-/// Topology constraints with shared native defaults and no process-dependent presets.
+/// Topology constraints with shared native defaults. The defaults are unrestricted; the only
+/// preset, amputated(), is the same opt-in as Rust's TopologyRules::amputated().
 ///
 /// Examples
 /// --------
@@ -822,6 +1026,51 @@ pub struct PyTopologyRules {
     pub(super) inner: TopologyRules,
 }
 
+impl PyTopologyRules {
+    /// Apply the Python keyword fields to `base`; None keeps the field of `base`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the independent keyword-only TopologyRules fields"
+    )]
+    fn configure(
+        mut inner: TopologyRules,
+        bridges: Option<PyBridges>,
+        self_loops: bool,
+        zero_flow_edges: bool,
+        max_vertices: Option<usize>,
+        self_energies: Option<PyVeto>,
+        tadpoles: Option<PyVeto>,
+        snails: Option<PyVeto>,
+        fermion_loops: Option<RangeInput>,
+        factorized_loops: Option<RangeInput>,
+    ) -> Self {
+        if let Some(bridges) = bridges {
+            inner.bridges = bridges.into();
+        }
+        inner.self_loops = self_loops;
+        inner.zero_flow_edges = zero_flow_edges;
+        inner.max_vertices = max_vertices;
+        for (field, veto) in [
+            (&mut inner.self_energies, self_energies),
+            (&mut inner.tadpoles, tadpoles),
+            (&mut inner.snails, snails),
+        ] {
+            if let Some(veto) = veto {
+                *field = veto.inner;
+            }
+        }
+        for (field, range) in [
+            (&mut inner.fermion_loops, fermion_loops),
+            (&mut inner.factorized_loops, factorized_loops),
+        ] {
+            if let Some(range) = range {
+                *field = range.into();
+            }
+        }
+        Self { inner }
+    }
+}
+
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[track_usage(crate::record_usage)]
 #[pymethods]
@@ -830,8 +1079,9 @@ impl PyTopologyRules {
     ///
     /// Examples
     /// --------
-    /// >>> rules = hep.TopologyRules(max_vertices=4, fermion_loops=hep.Range.exact(0))
+    /// >>> rules = hep.TopologyRules(max_vertices=4, fermion_loops=0, factorized_loops=(0, 1))
     /// >>> assert rules.max_vertices == 4 and 1 not in rules.fermion_loops
+    /// >>> assert 1 in rules.factorized_loops and 2 not in rules.factorized_loops
     ///
     /// Parameters
     /// ----------
@@ -849,37 +1099,108 @@ impl PyTopologyRules {
     ///     Mass-qualified tadpole veto; None disables it.
     /// snails : Veto | None
     ///     Mass-qualified snail veto; None disables it.
-    /// fermion_loops : Range | None
-    ///     Allowed number of closed fermion loops; None is unrestricted.
-    /// factorized_loops : Range | None
-    ///     Allowed number of factorized loops; None is unrestricted.
+    /// fermion_loops : Range | int | tuple[int, int | None] | None
+    ///     Allowed number of closed fermion loops; an int is exact, a pair matches
+    ///     Range.between (Range.at_least for a None maximum), and None is unrestricted.
+    /// factorized_loops : Range | int | tuple[int, int | None] | None
+    ///     Allowed number of factorized loops, with the same shorthands; None is unrestricted.
     #[new]
     #[pyo3(signature = (*, bridges=None, self_loops=true, zero_flow_edges=false, max_vertices=None, self_energies=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None))]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python exposes the independent topology fields as keyword-only arguments"
+    )]
     fn new(
         bridges: Option<PyBridges>,
         self_loops: bool,
         zero_flow_edges: bool,
-        max_vertices: Option<usize>,
+        max_vertices: Option<NonNegativeInt>,
         self_energies: Option<PyVeto>,
         tadpoles: Option<PyVeto>,
         snails: Option<PyVeto>,
-        fermion_loops: Option<PyRange>,
-        factorized_loops: Option<PyRange>,
+        fermion_loops: Option<RangeInput>,
+        factorized_loops: Option<RangeInput>,
     ) -> Self {
-        let mut inner = TopologyRules::default();
-        if let Some(bridges) = bridges {
-            inner.bridges = bridges.into();
-        }
-        inner.self_loops = self_loops;
-        inner.zero_flow_edges = zero_flow_edges;
-        inner.max_vertices = max_vertices;
-        inner.self_energies = self_energies.unwrap_or_default().inner;
-        inner.tadpoles = tadpoles.unwrap_or_default().inner;
-        inner.snails = snails.unwrap_or_default().inner;
-        inner.fermion_loops = fermion_loops.unwrap_or_default().inner;
-        inner.factorized_loops = factorized_loops.unwrap_or_default().inner;
-        Self { inner }
+        Self::configure(
+            TopologyRules::default(),
+            bridges,
+            self_loops,
+            zero_flow_edges,
+            max_vertices.map(|limit| limit.0),
+            self_energies,
+            tadpoles,
+            snails,
+            fermion_loops,
+            factorized_loops,
+        )
+    }
+
+    /// Amputated-amplitude preset shared with Rust's TopologyRules::amputated(): enable the
+    /// self_energies, tadpoles and snails vetoes for both massive and massless insertions
+    /// (Veto.all()). All other fields retain their TopologyRules() defaults.
+    ///
+    /// The keywords match the constructor. Omitted or None self_energies, tadpoles and snails
+    /// keep the preset's Veto.all(); an explicit Veto, such as Veto() or Veto.massless(),
+    /// replaces it.
+    ///
+    /// Examples
+    /// --------
+    /// >>> rules = hep.TopologyRules.amputated(snails=hep.Veto.massless())
+    /// >>> assert rules.self_energies.enabled() and rules.tadpoles.enabled()
+    /// >>> assert repr(rules.snails) == repr(hep.Veto.massless())
+    /// >>> assert not hep.TopologyRules.amputated(tadpoles=hep.Veto()).tadpoles.enabled()
+    ///
+    /// Parameters
+    /// ----------
+    /// bridges : Bridges | None
+    ///     Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.
+    /// self_loops : bool
+    ///     Allow graph edges joining a vertex to itself.
+    /// zero_flow_edges : bool
+    ///     Allow edges carrying identically zero momentum.
+    /// max_vertices : int | None
+    ///     Optional upper bound on the number of internal vertices.
+    /// self_energies : Veto | None
+    ///     Mass-qualified self-energy veto; None keeps Veto.all().
+    /// tadpoles : Veto | None
+    ///     Mass-qualified tadpole veto; None keeps Veto.all().
+    /// snails : Veto | None
+    ///     Mass-qualified snail veto; None keeps Veto.all().
+    /// fermion_loops : Range | int | tuple[int, int | None] | None
+    ///     Allowed number of closed fermion loops, with the constructor's shorthands; None is
+    ///     unrestricted.
+    /// factorized_loops : Range | int | tuple[int, int | None] | None
+    ///     Allowed number of factorized loops, with the constructor's shorthands; None is
+    ///     unrestricted.
+    #[staticmethod]
+    #[pyo3(signature = (*, bridges=None, self_loops=true, zero_flow_edges=false, max_vertices=None, self_energies=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python exposes the independent topology fields as keyword-only arguments"
+    )]
+    fn amputated(
+        bridges: Option<PyBridges>,
+        self_loops: bool,
+        zero_flow_edges: bool,
+        max_vertices: Option<NonNegativeInt>,
+        self_energies: Option<PyVeto>,
+        tadpoles: Option<PyVeto>,
+        snails: Option<PyVeto>,
+        fermion_loops: Option<RangeInput>,
+        factorized_loops: Option<RangeInput>,
+    ) -> Self {
+        Self::configure(
+            TopologyRules::amputated(),
+            bridges,
+            self_loops,
+            zero_flow_edges,
+            max_vertices.map(|limit| limit.0),
+            self_energies,
+            tadpoles,
+            snails,
+            fermion_loops,
+            factorized_loops,
+        )
     }
 
     /// Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.
@@ -1023,20 +1344,24 @@ impl PyCutAmplitude {
     /// --------
     /// >>> side = hep.CutAmplitude(orders=hep.Orders().max("QED", 2), loops=hep.Range.exact(0))
     /// >>> assert not side.orders.is_empty()
+    /// >>> short = hep.CutAmplitude(orders={"QED": (0, 2)}, loops=0)
+    /// >>> assert repr(short) == repr(side)
     ///
     /// Parameters
     /// ----------
-    /// orders : Orders | None
-    ///     Coupling-order constraints for each cut amplitude.
-    /// loops : Range | None
-    ///     Loop interval for each cut amplitude; None is unrestricted.
+    /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
+    ///     Coupling-order constraints for each cut amplitude; a mapping gives plain orders,
+    ///     exactly as Orders(plain=...).
+    /// loops : Range | int | tuple[int, int | None] | None
+    ///     Loop interval for each cut amplitude; an int is exact, a pair matches Range.between
+    ///     (Range.at_least for a None maximum), and None is unrestricted.
     #[new]
     #[pyo3(signature = (*, orders=None, loops=None))]
-    fn new(orders: Option<PyOrders>, loops: Option<PyRange>) -> Self {
+    fn new(orders: Option<OrdersInput>, loops: Option<RangeInput>) -> Self {
         Self {
             inner: CutAmplitude {
-                orders: orders.unwrap_or_default().inner,
-                loops: loops.unwrap_or_default().inner,
+                orders: orders.map(Into::into).unwrap_or_default(),
+                loops: loops.map(Into::into).unwrap_or_default(),
             },
         }
     }
@@ -1103,17 +1428,19 @@ impl PyCuts {
     ///
     /// Examples
     /// --------
-    /// >>> cuts = hep.Cuts(spectators=hep.Range.exact(0), symmetrize_left_right=True)
+    /// >>> cuts = hep.Cuts(blobs=1, spectators=hep.Range.exact(0), symmetrize_left_right=True)
     /// >>> assert 1 not in cuts.spectators and cuts.symmetrize_left_right
+    /// >>> assert 2 not in cuts.blobs and 5 in hep.Cuts(blobs=(1, None)).blobs
     ///
     /// Parameters
     /// ----------
     /// amplitude : CutAmplitude | None
     ///     Constraints on each amplitude separated by the cut.
-    /// blobs : Range | None
-    ///     Allowed number of cut blobs; None is unrestricted.
-    /// spectators : Range | None
-    ///     Allowed spectator count; None is unrestricted.
+    /// blobs : Range | int | tuple[int, int | None] | None
+    ///     Allowed number of cut blobs; an int is exact, a pair matches Range.between
+    ///     (Range.at_least for a None maximum), and None is unrestricted.
+    /// spectators : Range | int | tuple[int, int | None] | None
+    ///     Allowed spectator count, with the same shorthands; None is unrestricted.
     /// sewn_tadpoles : bool
     ///     Veto graphs in which sewing each incoming leg to its outgoing partner
     ///     creates a tadpole; False keeps them.
@@ -1123,16 +1450,16 @@ impl PyCuts {
     #[pyo3(signature = (*, amplitude=None, blobs=None, spectators=None, sewn_tadpoles=false, symmetrize_left_right=false))]
     fn new(
         amplitude: Option<PyCutAmplitude>,
-        blobs: Option<PyRange>,
-        spectators: Option<PyRange>,
+        blobs: Option<RangeInput>,
+        spectators: Option<RangeInput>,
         sewn_tadpoles: bool,
         symmetrize_left_right: bool,
     ) -> Self {
         Self {
             inner: Cuts {
                 amplitude: amplitude.unwrap_or_default().inner,
-                blobs: blobs.unwrap_or_default().inner,
-                spectators: spectators.unwrap_or_default().inner,
+                blobs: blobs.map(Into::into).unwrap_or_default(),
+                spectators: spectators.map(Into::into).unwrap_or_default(),
                 sewn_tadpoles,
                 symmetrize_left_right,
             },
@@ -1443,6 +1770,41 @@ impl PyNaming {
     }
 }
 
+/// Naming input: an explicit `Naming`, or a prefix string equivalent to `Naming.named(prefix)`.
+/// Callers keep None as `Naming.none()`, so names remain an explicit demand.
+pub(super) struct NamingInput(Naming);
+
+impl From<NamingInput> for Naming {
+    fn from(value: NamingInput) -> Self {
+        value.0
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for NamingInput {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(naming) = value.cast::<PyNaming>() {
+            return Ok(Self(naming.get().inner.clone()));
+        }
+        let prefix = value
+            .extract::<String>()
+            .map_err(|_| PyTypeError::new_err("naming must be a Naming or a prefix string"))?;
+        Ok(Self(Naming::prefix(prefix)))
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl PyStubType for NamingInput {
+    fn type_input() -> TypeInfo {
+        PyNaming::type_input() | String::type_input()
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
+    }
+}
+
 /// Options for the explicit numerator-build stage. These do not construct graphs during discovery.
 ///
 /// Examples
@@ -1462,6 +1824,47 @@ pub struct PyNumeratorOptions {
     pub(super) inner: NumeratorOptions,
 }
 
+/// Loop-momentum edge indices keyed by a diagram, stable ID string, or explicit name.
+pub(super) type LoopMomentumBases = Vec<(DiagramSelectionInput, Vec<NonNegativeInt>)>;
+
+impl PyNumeratorOptions {
+    /// Resolve a build stage's `options=` argument and its inline keyword fields.
+    ///
+    /// Inline fields construct `NumeratorOptions(...)` with the same defaults. Supplying
+    /// `options=` alongside any non-`None` inline field (including `filter_zero_color=False`)
+    /// raises TypeError instead of letting either silently override the other; omitted or `None`
+    /// inline fields do not conflict.
+    pub(super) fn resolve(
+        options: Option<&Self>,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        naming: Option<NamingInput>,
+        filter_zero_color: Option<bool>,
+        loop_momentum_bases: Option<LoopMomentumBases>,
+    ) -> PyResult<NumeratorOptions> {
+        let inline = prefactor.is_some()
+            || projector.is_some()
+            || naming.is_some()
+            || filter_zero_color.is_some()
+            || loop_momentum_bases.is_some();
+        match options {
+            Some(_) if inline => Err(PyTypeError::new_err(
+                "pass numerator options either as options=NumeratorOptions(...) or as keyword \
+                 fields, not both",
+            )),
+            Some(options) => Ok(options.inner.clone()),
+            None => Self::new(
+                prefactor,
+                projector,
+                naming,
+                filter_zero_color.unwrap_or_default(),
+                loop_momentum_bases,
+            )
+            .map(|options| options.inner),
+        }
+    }
+}
+
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[track_usage(crate::record_usage)]
 #[pymethods]
@@ -1474,6 +1877,7 @@ impl PyNumeratorOptions {
     /// >>> factor = S("factor")
     /// >>> options = hep.NumeratorOptions(prefactor=factor)
     /// >>> assert options.prefactor == factor
+    /// >>> assert repr(hep.NumeratorOptions(naming="D").naming) == repr(hep.Naming.named("D"))
     ///
     /// Parameters
     /// ----------
@@ -1481,8 +1885,9 @@ impl PyNumeratorOptions {
     ///     Global numerator prefactor; None uses one.
     /// projector : Expression | None
     ///     Optional numerator projector.
-    /// naming : Naming | None
-    ///     Explicit graph naming policy; None requests no names.
+    /// naming : Naming | str | None
+    ///     Explicit graph naming policy; a string is the prefix of Naming.named(prefix), and
+    ///     None requests no names.
     /// filter_zero_color : bool
     ///     Remove diagrams whose constructed color numerator vanishes.
     /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
@@ -1492,21 +1897,24 @@ impl PyNumeratorOptions {
     fn new(
         prefactor: Option<PythonExpression>,
         projector: Option<PythonExpression>,
-        naming: Option<PyNaming>,
+        naming: Option<NamingInput>,
         filter_zero_color: bool,
-        loop_momentum_bases: Option<Vec<(DiagramSelectionInput, Vec<usize>)>>,
+        loop_momentum_bases: Option<LoopMomentumBases>,
     ) -> PyResult<Self> {
         let mut inner = NumeratorOptions::default();
         if let Some(prefactor) = prefactor {
             inner.prefactor = prefactor.expr;
         }
         inner.projector = projector.map(|value| value.expr);
-        inner.naming = naming.unwrap_or_default().inner;
+        inner.naming = naming.map(Into::into).unwrap_or_default();
         inner.filter_zero_color = filter_zero_color;
         for (diagram, edges) in loop_momentum_bases.unwrap_or_default() {
             let (mut ids, mut names) = (Vec::new(), Vec::new());
             diagram.split(&mut ids, &mut names)?;
-            let edges = edges.into_iter().map(EdgeId).collect::<Vec<_>>();
+            let edges = edges
+                .into_iter()
+                .map(|edge| EdgeId(edge.0))
+                .collect::<Vec<_>>();
             inner = if let Some(id) = ids.into_iter().next() {
                 inner.with_loop_momentum_basis(id, edges)
             } else {

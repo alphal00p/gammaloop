@@ -7,6 +7,7 @@ use linnet::half_edge::subgraph::{OrientedCut, SubGraphLike};
 use serde::{Deserialize, Serialize};
 use typed_index_collections::TiVec;
 
+use crate::symbols;
 use crate::{CffError, EdgeId, VertexId};
 
 pub(crate) const MAX_VERTEX_COUNT: usize = u64::BITS as usize;
@@ -566,13 +567,13 @@ impl SurfaceCache {
 
 impl From<EnergySurfaceId> for symbolica::atom::Atom {
     fn from(id: EnergySurfaceId) -> Self {
-        symbolica::parse!(&format!("η({})", id.index()))
+        symbolica::function!(symbols::energy_surface(), id.index() as i64)
     }
 }
 
 impl From<HSurfaceId> for symbolica::atom::Atom {
     fn from(id: HSurfaceId) -> Self {
-        symbolica::parse!(&format!("H({})", id.index()))
+        symbolica::function!(symbols::h_surface(), id.index() as i64)
     }
 }
 

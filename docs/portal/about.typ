@@ -4,29 +4,23 @@
 #let about = [
   #about-hero[
     = Research on Local Unitarity
-
-    #portal.summary
   ]
   #about-origin[
-    #about-origin-copy[
-        == Precision is another path to discovery.
+    #about-intro[
+      == How Local Unitarity combines real and virtual contributions
 
-      Precision predictions test the Standard Model and help us search for indirect evidence of new physics through small departures from its expectations.
+      #about-origin-copy[
+        The αLoop collaboration develops methods and software for computing scattering cross sections at higher orders in perturbation theory.
 
-      Our collaboration develops theoretical methods and algorithms for the automated computation of cross-sections in quantum field theory at arbitrary perturbative orders. _Local Unitarity_ (LU) puts real and virtual contributions into a shared numerical representation, so infrared singularities cancel locally before integration.
+        _Local Unitarity_ (LU) expresses real and virtual contributions in terms of the same loop momenta. Their infrared singularities cancel point by point before integration.
 
-      #navigation("Learn about Local Unitarity")[
-        #button("https://arxiv.org/abs/2110.15662", [Read the introduction #arrow()], primary: true)
-        #button("../publications/", [Explore publications #arrow(symbol: "→")])
+        #navigation("Learn about Local Unitarity")[
+          #button("https://arxiv.org/abs/2110.15662", [Read the introduction #arrow()], primary: true)
+          #button("../publications/", [Explore publications #arrow(symbol: "→")])
+        ]
       ]
     ]
-    #about-equation(
-      "../assets/about-double-triangle-light.svg",
-      "../assets/about-double-triangle-dark.svg",
-      "../assets/about-local-unitarity-equation-light.svg",
-      "../assets/about-local-unitarity-equation-dark.svg",
-      [Real and virtual contributions share one numerical representation.],
-    )
+    #lu-workbench()
   ]
   #about-pillars[
     #section-header[
@@ -36,9 +30,7 @@
   ]
   #about-affiliations[
     #section-header[
-        #anchored-heading(2, "about-affiliations-title")[Research across institutions.]
-
-      αLoop connects collider-physics research, mathematical structures, and open scientific-software development.
+        #anchored-heading(2, "about-affiliations-title")[Research across institutions]
     ]
     #affiliation-grid[
       #for affiliation in portal.affiliation { about-affiliation(affiliation) }
@@ -54,7 +46,7 @@
       #portal.funding
   ]
   #about-next[
-    == Meet the people doing the work.
+    == Meet the people doing the work
 
     #navigation("Explore the collaboration")[
       #button("../people/", [People #arrow(symbol: "→")], primary: true)

@@ -1,5 +1,6 @@
 use linnet::num_traits::SignOrZero;
 use std::fmt::Display;
+use symbolica::printer::RenderExt;
 
 use bincode_trait_derive::{Decode, Encode};
 use derive_more::{From, Into};
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use symbolica::atom::{Atom, AtomCore, AtomOrView, FunctionBuilder, Symbol};
 use symbolica::id::Replacement;
 use symbolica::poly::PolyVariable;
-use symbolica::printer::PrintOptions;
+use symbolica::printer::RenderOptions;
 use symbolica::{function, symbol};
 use tabled::builder::Builder;
 use tabled::settings::Style;
@@ -560,12 +561,13 @@ impl<E, V, H> LMBext for HedgeGraph<E, V, H> {
                     GS.emr_mom
                         .call_args([usize::from(e)])
                         .replace_multiple(&reps)
-                        .printer(PrintOptions {
-                            color_builtin_symbols: false,
-                            color_top_level_sum: false,
-                            bracket_level_colors: None,
-                            ..Default::default()
-                        })
+                        .render()
+                        .with(
+                            &RenderOptions::new()
+                                .color_builtin_symbols(false)
+                                .color_top_level_sum(false)
+                                .bracket_level_colors(None),
+                        )
                         .to_string(),
                     Orientation::Default,
                 )
@@ -733,9 +735,9 @@ impl LMBwithEdges<[&EdgeIndex]> for CrossSectionGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -748,9 +750,9 @@ impl LMBwithEdges<[EdgeIndex]> for CrossSectionGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -763,9 +765,9 @@ impl LMBwithEdges<[&EdgeIndex]> for AmplitudeGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -778,9 +780,9 @@ impl LMBwithEdges<[EdgeIndex]> for AmplitudeGraphTerm {
             .lmbs
             .iter_enumerated()
             .find(|(_, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-            .ok_or(LmbError::NotLoopEdges {
+            .ok_or_else(|| LmbError::NotLoopEdges {
                 loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(","),
-                loop_edges_dot: self.graph.debug_dot(),
+                loop_edges_dot: self.graph.underlying.base_dot(),
             })?
             .1
             .clone())
@@ -1266,10 +1268,10 @@ pub mod test {
             digraph tadpole { graph [projector=1] edge[num="1𝑖"]
                 ext [style=invis]
                 node[num=1]
-                ext->v:0[particle=H mass=0 id=0]
-                ext->v:1[particle=H mass=0 id=1]
-                v:2->ext[particle=H mass=0 id=2]
-                v:3->ext[particle=H mass=0 id=3]
+                ext->v:0[particle=H mass=0 id=0 num=1]
+                ext->v:1[particle=H mass=0 id=1 num=1]
+                v:2->ext[particle=H mass=0 id=2 num=1]
+                v:3->ext[particle=H mass=0 id=3 num=1]
                 v->v[particle=H id=4 num=1 mass=1]
             }
         )

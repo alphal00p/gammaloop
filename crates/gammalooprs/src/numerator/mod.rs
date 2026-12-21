@@ -68,6 +68,7 @@ use symbolica::state::Workspace;
 
 use crate::numerator::ufo::UFO;
 use symbolica::prelude::*;
+use symbolica::printer::RenderOptions;
 
 pub mod symbolica_ext;
 
@@ -109,11 +110,11 @@ pub enum ExpressionFormat {
     Symbolica,
 }
 
-impl From<ExpressionFormat> for PrintOptions {
+impl From<ExpressionFormat> for RenderOptions {
     fn from(value: ExpressionFormat) -> Self {
         match value {
-            ExpressionFormat::Symbolica => PrintOptions::file(),
-            ExpressionFormat::Mathematica => PrintOptions::mathematica(),
+            ExpressionFormat::Symbolica => RenderOptions::file(),
+            ExpressionFormat::Mathematica => RenderOptions::mathematica(),
         }
     }
 }

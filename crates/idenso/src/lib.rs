@@ -29,12 +29,12 @@ use spenso::symbol_set;
 use spenso::symbolica_init::in_symbolica_initializer;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::id::{Pattern, Replacement};
-use symbolica::printer::AtomPrinter;
+use symbolica::printer::RenderExt;
 use symbolica::{function, initialize};
 use thiserror::Error;
 
 use crate::color::{CS, color_conj_impl};
-use crate::dirac::AGS;
+use crate::dirac::{AGS, Larin};
 use crate::epsilon::EPSILON_SYMBOL;
 use crate::rep_symbols::RS;
 use crate::representations::{
@@ -43,6 +43,7 @@ use crate::representations::{
 use crate::shorthands::UndoShorthands;
 use crate::shorthands::chain::Chain;
 use crate::tensor::SymbolicNetParse;
+use crate::tensor::canonicalize::ordered_trace;
 
 initialize!(|| {
     in_symbolica_initializer(|| {
@@ -60,6 +61,8 @@ initialize!(|| {
         let _ = CS.force_in_initializer().cas;
         let _ = ETS.force_in_initializer().delta;
         let _ = ETS.force_in_initializer().metric;
+        // Register opt-in scheme heads after the original algebra symbols.
+        Larin::initialize();
     });
 });
 
@@ -211,7 +214,8 @@ pub trait IndexTooling {
     fn wrap_indices(&self, header: Symbol) -> Atom;
 
     fn spenso_conj(&self) -> Atom;
-    fn spenso_print<'a>(&'a self, settings: &SpensoPrintSettings) -> AtomPrinter<'a>;
+    /// Format the expression in Symbolica notation with these tensor presentation settings.
+    fn spenso_print(&self, settings: &SpensoPrintSettings) -> String;
     /// Wraps only the dummy (contracted) abstract indices within the expression using a header symbol.
     ///
     /// Identifies indices that appear contracted (e.g., one covariant, one contravariant)
@@ -270,8 +274,8 @@ impl IndexTooling for Atom {
         self.as_view().canonize(new_dummy)
     }
 
-    fn spenso_print<'a>(&'a self, settings: &SpensoPrintSettings) -> AtomPrinter<'a> {
-        self.printer(settings.nice_symbolica())
+    fn spenso_print(&self, settings: &SpensoPrintSettings) -> String {
+        self.as_view().spenso_print(settings)
     }
 
     fn spenso_conj(&self) -> Atom {
@@ -704,13 +708,16 @@ impl SymbolicTensor<PartialStructure> {
 }
 
 impl IndexTooling for AtomView<'_> {
-    fn spenso_print(&self, settings: &SpensoPrintSettings) -> AtomPrinter<'_> {
-        self.printer(settings.nice_symbolica())
+    fn spenso_print(&self, settings: &SpensoPrintSettings) -> String {
+        self.render().with(&settings.nice_symbolica()).to_string()
     }
     fn canonize<Aind: AbsInd + ParseableAind + DummyAind>(
         &self,
         mut new_dummy: impl FnMut(usize) -> Aind,
     ) -> Result<Atom, CanonicalizationError> {
+        if ordered_trace::contains_ordered_trace(*self) {
+            return ordered_trace::canonize_atom(*self, &ParseSettings::default(), &mut new_dummy);
+        }
         let net = self
             .parse_to_symbolic_net::<Aind>(&ParseSettings::default())
             .map_err(|error| NetworkToolingError::Parse {

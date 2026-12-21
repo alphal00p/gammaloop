@@ -5,10 +5,10 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
-    },
+};
+pub use symbolica_utils::serde_defaults::{
+    IsDefault, SHOWDEFAULTS, ShowDefaultsGuard, is_false, is_float, is_true, is_u64, is_usize,
+    show_defaults_helper,
 };
 
 use color_eyre::{Result, Section};
@@ -297,51 +297,6 @@ use crate::{
     utils::F,
 };
 
-pub trait IsDefault {
-    fn is_default(&self) -> bool;
-}
-
-pub static SHOWDEFAULTS: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn show_defaults_helper(condition: bool) -> bool {
-    if SHOWDEFAULTS.load(Ordering::Relaxed) {
-        false
-    } else {
-        condition
-    }
-}
-
-pub struct ShowDefaultsGuard {
-    _lock: MutexGuard<'static, ()>,
-    previous: bool,
-}
-
-impl ShowDefaultsGuard {
-    pub fn new(show_defaults: bool) -> Self {
-        static SHOWDEFAULTS_MUTEX: Mutex<()> = Mutex::new(());
-        let lock = SHOWDEFAULTS_MUTEX
-            .lock()
-            .expect("SHOWDEFAULTS serialization mutex must not be poisoned");
-        let previous = SHOWDEFAULTS.swap(show_defaults, Ordering::Relaxed);
-        Self {
-            _lock: lock,
-            previous,
-        }
-    }
-}
-
-impl Drop for ShowDefaultsGuard {
-    fn drop(&mut self) {
-        SHOWDEFAULTS.store(self.previous, Ordering::Relaxed);
-    }
-}
-
-impl<T: Default + PartialEq> IsDefault for T {
-    fn is_default(&self) -> bool {
-        show_defaults_helper(self == &T::default())
-    }
-}
-
 pub fn is_default_pysecdec_relative_precision(val: &f64) -> bool {
     show_defaults_helper(*val == 1.0e-7_f64)
 }
@@ -358,27 +313,8 @@ pub fn is_one_string(val: &String) -> bool {
     show_defaults_helper(val == "1")
 }
 
-pub fn is_float<const D: i64>(val: &f64) -> bool {
-    show_defaults_helper(*val == D as f64)
-}
 pub fn is_ffloat<const D: i64>(val: &F<f64>) -> bool {
     show_defaults_helper(*val == F(D as f64))
-}
-
-pub fn is_usize<const D: usize>(val: &usize) -> bool {
-    show_defaults_helper(*val == D)
-}
-
-pub fn is_u64<const D: u64>(val: &u64) -> bool {
-    show_defaults_helper(*val == D)
-}
-
-pub fn is_false(val: &bool) -> bool {
-    show_defaults_helper(!*val)
-}
-
-pub fn is_true(val: &bool) -> bool {
-    show_defaults_helper(*val)
 }
 
 pub fn is_default_input_rescaling(input_rescaling: &Vec<Vec<(f64, f64)>>) -> bool {

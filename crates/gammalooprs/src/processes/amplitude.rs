@@ -57,6 +57,7 @@ use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::subtraction::amplitude_counterterm::AmplitudeCountertermAtom;
 use crate::utils::{F, GS, Length, W_};
+use crate::uv;
 use crate::uv::approx::integrated::{Integrated, to_vakint_integrand};
 use crate::uv::approx::{CutStructure, OrientationProjection};
 use crate::uv::settings::VakintSettings;
@@ -68,7 +69,6 @@ use eyre::{Context, eyre};
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair};
 use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubGraphLike, SubSetOps};
-use linnet::parser::DotGraph;
 use spenso::shadowing::symbolica_utils::LogPrint;
 use symbolica::atom::Var;
 use symbolica::prelude::*;
@@ -785,7 +785,7 @@ impl Amplitude {
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
+    ) -> Result<()> {
         for graph in &self.graphs {
             graph.write_dot_fmt(writer, settings)?;
             writeln!(writer)?;
@@ -1009,7 +1009,7 @@ impl AmplitudeGraph {
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
+    ) -> Result<()> {
         if let Some(graph) = self.graph_with_materialized_threshold_counterterms(settings) {
             graph.dot_serialize_fmt(writer, settings)
         } else {
@@ -1141,7 +1141,7 @@ impl AmplitudeGraph {
         self.build_lmbs();
 
         if self.graph.is_group_master {
-            self.build_multi_channeling_channels(settings.override_lmb_heuristics);
+            self.build_multi_channeling_channels(model, settings)?;
         }
 
         if let Some(mut raised_data) = raised_data {
@@ -1209,15 +1209,27 @@ impl AmplitudeGraph {
     }
 
     #[instrument(skip_all)]
-    fn build_multi_channeling_channels(&mut self, override_lmb_heuristics: bool) {
+    fn build_multi_channeling_channels(
+        &mut self,
+        model: &Model,
+        settings: &GenerationSettings,
+    ) -> Result<()> {
         let _progress_guard =
             generation_progress::enter_detailed_progress_span("Building Multi-Channeling Channels");
+        let os_soft_carrier_edges = uv::on_shell_soft_carrier_edges(
+            &self.graph,
+            &self.graph.full_filter(),
+            model,
+            &settings.uv,
+        )?;
         let channels = self.graph.build_multi_channeling_channels(
             self.derived_data.lmbs.as_ref().unwrap(),
-            override_lmb_heuristics,
+            settings.override_lmb_heuristics,
+            os_soft_carrier_edges,
         );
 
-        self.derived_data.multi_channeling_setup = Some(channels)
+        self.derived_data.multi_channeling_setup = Some(channels);
+        Ok(())
     }
 
     //  pub fn ct_params(&self, model: &Model) -> ParamBuilder<f64> {
@@ -2740,7 +2752,7 @@ impl Amplitude {
                         "Found {} externals, expected {} for the graph {}",
                         new_external_particels.len(),
                         self.external_particles.len(),
-                        DotGraph::from(&graph).debug_dot()
+                        graph.debug_dot()
                     )
                 });
             }
@@ -3349,8 +3361,8 @@ pub mod test {
                 edge [particle=scalar_1 num="1𝑖"]
                 node [num=1]
                 e [style=invis]
-                e -> A:0 [id=4]
-                C:1 -> e [id=3]
+                e -> A:0 [id=4 num=1]
+                C:1 -> e [id=3 num=1]
                 A -> B [id=0]
                 B -> C [id=1]
                 A -> C [id=2 lmb_id=0]

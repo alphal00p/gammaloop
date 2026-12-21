@@ -1,3 +1,4 @@
+use super::ExternalCompiledArtifact;
 use bincode_trait_derive::{Decode, Encode};
 use color_eyre::{Result, Section};
 use eyre::{Context, eyre};
@@ -927,7 +928,7 @@ impl EvaluatorStack {
                     }
                     calls.push(call);
                 }
-                summed.map_root(|_| Atom::add_many(calls))
+                summed.map_root(|_| Atom::sum(calls))
             })
             .collect::<Vec<_>>();
         GenericEvaluator::new_from_builder(
@@ -1818,9 +1819,9 @@ impl EvaluatorStack {
                         }
                     }
                     if !open.is_empty() {
-                        remaining.push(join(Atom::mul_many(open).as_view()));
+                        remaining.push(join(Atom::product(open).as_view()));
                     }
-                    **out = Atom::mul_many(remaining);
+                    **out = Atom::product(remaining);
                 })
                 .unwrap_collect()
         };
@@ -3063,7 +3064,7 @@ pub struct GenericEvaluator {
     pub exprs_len: usize,
     pub backend_policy: EvaluatorBackendPolicy,
     pub rational: Option<ExpressionEvaluator<symbolica::domains::float::Complex<Rational>>>,
-    pub f64_compiled: Option<CompiledCode<Complex<f64>>>,
+    pub f64_compiled: Option<ExternalCompiledArtifact>,
     pub f64_eager: ExpressionEvaluator<Complex<F<f64>>>,
     pub f128: ExpressionEvaluator<Complex<F<f128>>>,
     pub dual_shape: Option<Vec<Vec<usize>>>,
@@ -3087,7 +3088,7 @@ impl GenericEvaluator {
         self.activate_eager();
     }
 
-    fn is_eager_only(&self) -> bool {
+    pub(super) fn is_eager_only(&self) -> bool {
         matches!(self.backend_policy, EvaluatorBackendPolicy::EagerOnly)
     }
 
@@ -3128,7 +3129,10 @@ impl GenericEvaluator {
             .map_err(|err| eyre!(err))?;
         let loaded = compiled.load().map_err(|err| eyre!(err))?;
 
-        self.f64_compiled = Some(compiled);
+        self.f64_compiled = Some(ExternalCompiledArtifact::new(
+            lib_path.as_ref(),
+            function_name.as_ref(),
+        ));
         self.loaded_f64_compiled.set(loaded);
         self.symjit_f64.invalidate();
         self.active_f64_backend
@@ -3414,11 +3418,11 @@ impl GenericEvaluator {
                 .build()
                 .map_err(|e| {
                     let mut settings = SpensoPrintSettings::compact().nice_symbolica();
-                    settings.max_line_length = Some(120);
-                    settings.hide_all_namespaces = false;
+                    settings.layout.max_line_length = Some(120);
+                    settings.namespaces.hide_all_namespaces = false;
                     eyre!(
                         "Failed to create evaluator for atom: {:120}\n: {}, with params: \n {:120}, and fn_map_entries: \n {}",
-                        n.printer(settings),
+                        n.render().with(&settings),
                         e,
                         params
                             .iter()
@@ -4066,8 +4070,8 @@ mod tests {
             EdgeVec::from_iter([Orientation::Reversed]),
             EdgeVec::from_iter([Orientation::Undirected]),
         ];
-        let source = ids[0].atom()
-            * Atom::add_many(extras.iter().map(|x| Symbol::SIN.call_args([&a * &b * x])));
+        let source =
+            ids[0].atom() * Atom::sum(extras.iter().map(|x| Symbol::SIN.call_args([&a * &b * x])));
         let mut builder = ParamBuilder::new_empty();
         builder.pairs.residue_map_id = ParamValuePairs::default_from_symbol(GS.residue_map_id);
         builder.pairs.orientations = [GS.sign(EdgeIndex(0))].into_iter().collect();
@@ -4149,7 +4153,7 @@ mod tests {
         let definition = Arc::new(
             NumeratorDefinition::try_from(FnMapEntry {
                 lhs: function!(family, 0, q),
-                rhs: Atom::add_many((1..=16).map(|i| (Atom::var(q) + &g + i).pow(-1))),
+                rhs: Atom::sum((1..=16).map(|i| (Atom::var(q) + &g + i).pow(-1))),
                 args: vec![q.into()],
                 tags: vec![Atom::num(0)],
                 inlining: InliningPolicy::Always,
@@ -4157,7 +4161,7 @@ mod tests {
             })
             .unwrap(),
         );
-        let source = Atom::add_many((1..=32).map(|j| function!(family, 0, &x + j)));
+        let source = Atom::sum((1..=32).map(|j| function!(family, 0, &x + j)));
         let mut builder = ParamBuilder::new_empty();
         builder.pairs.additional_params = [x.clone(), g.clone()].into_iter().collect();
         builder.pairs.update_ranges();
@@ -4403,7 +4407,7 @@ mod tests {
             parse_lit!(spenso::mink(4, 105)),
             parse_lit!(spenso::mink(4, 106)),
         ];
-        let metric_product = Atom::mul_many(
+        let metric_product = Atom::product(
             indices
                 .as_chunks::<2>()
                 .0
@@ -4424,7 +4428,7 @@ mod tests {
         let declared_slots = definition.rhs.structure().logical_slots();
         assert_eq!(declared_slots.len(), 6);
         let selector = |components: [i64; 6]| {
-            Atom::mul_many(indices.iter().zip(components).map(|(index, component)| {
+            Atom::product(indices.iter().zip(components).map(|(index, component)| {
                 function!(ETS.delta, function!(AIND_SYMBOLS.cind, component), index)
             }))
         };
@@ -4641,7 +4645,7 @@ mod tests {
         let index = parse_lit!(spenso::mink(4, 1));
         let temporal = GS.energy_delta(index.as_view());
         let spatial = GS.emr_vec(EdgeIndex(7), index.as_view());
-        let weight = Atom::add_many((1..512).map(|i| (&x + i).pow(2)));
+        let weight = Atom::sum((1..512).map(|i| (&x + i).pow(2)));
         assert!(weight.as_view().get_byte_size() >= NETWORK_SCALAR_ALIAS_MIN_BYTES);
         let definitions = [
             // All four components exist, but the outer temporal projector uses one.
@@ -4787,7 +4791,7 @@ mod tests {
         let q = Atom::var(symbol!("evaluator_test::filtered_numerator_q"));
         let x = Atom::var(symbol!("evaluator_test::filtered_numerator_x"));
         let tensor = SPENSO_TAG.tensor_symbol("evaluator_test::unused_numerator_tensor");
-        let weight = Atom::add_many((1..512).map(|i| (&x + i).pow(2)));
+        let weight = Atom::sum((1..512).map(|i| (&x + i).pow(2)));
         let definitions = [
             Arc::new(
                 NumeratorDefinition::try_from(FnMapEntry {
@@ -5206,7 +5210,7 @@ mod tests {
         let x = Atom::var(symbol!("evaluator_test::pruned_numerator_x"));
         let vector = SPENSO_TAG.tensor_symbol("evaluator_test::pruned_numerator_vector");
         let index = parse_lit!(spenso::mink(4, 1));
-        let weight = Atom::add_many((1..512).map(|i| (&x + i).pow(2)));
+        let weight = Atom::sum((1..512).map(|i| (&x + i).pow(2)));
         assert!(weight.as_view().get_byte_size() >= NETWORK_SCALAR_ALIAS_MIN_BYTES);
         let formals = [q1.clone(), q2.clone()]
             .into_iter()
@@ -5807,9 +5811,9 @@ mod tests {
                 .collect::<Vec<_>>();
             let sums = parameters
                 .chunks(terms)
-                .map(|chunk| Atom::add_many(chunk.iter().cloned()))
+                .map(|chunk| Atom::sum(chunk.iter().cloned()))
                 .collect::<Vec<_>>();
-            let product = Atom::mul_many(sums.iter().cloned());
+            let product = Atom::product(sums.iter().cloned());
             assert!(matches!(product.as_view(), AtomView::Mul(mul) if mul.get_nargs() == 3));
             for alias_kind in 0..3 {
                 let mut source = AliasedAtom::from(product.clone());
@@ -5818,7 +5822,7 @@ mod tests {
                     let aliases = (0..3)
                         .map(|i| function!(symbol!("evaluator_test::independent_sum_alias"), i))
                         .collect::<Vec<_>>();
-                    source = Atom::mul_many(aliases.iter().cloned()).into();
+                    source = Atom::product(aliases.iter().cloned()).into();
                     for (alias, sum) in aliases.into_iter().zip(&sums) {
                         if alias_kind == 1 {
                             source.register_alias(alias, sum.clone());
@@ -5871,7 +5875,7 @@ mod tests {
         let q2 = Atom::var(symbol!("evaluator_test::preparation_comparison_q2"));
         let family = symbol!("evaluator_test::preparation_comparison_family");
         let weight_alias = function!(symbol!("evaluator_test::preparation_comparison_weight"), 0);
-        let weight = Atom::add_many((1..17).map(|i| (&x + i).pow(2)));
+        let weight = Atom::sum((1..17).map(|i| (&x + i).pow(2)));
         assert!(weight.as_view().get_byte_size() < NETWORK_SCALAR_ALIAS_MIN_BYTES);
         let first_index = parse_lit!(spenso::mink(4, 1));
         let second_index = parse_lit!(spenso::mink(4, 2));
@@ -5995,7 +5999,7 @@ mod tests {
                         )
                         .unwrap();
                 }
-                let root = Atom::add_many(rows.iter().zip(&production_ids).enumerate().map(
+                let root = Atom::sum(rows.iter().zip(&production_ids).enumerate().map(
                     |(i, ((a, b), id))| {
                         let numerator = if variant == 1 {
                             function!(family, 1, *a) * function!(family, 2, *b)
@@ -6271,7 +6275,7 @@ mod tests {
         let x = Atom::var(symbol!("evaluator_test::numerator_family_x"));
         let q = function!(symbol!("evaluator_test::numerator_coefficient"), 2, 0);
         let family = symbol!("evaluator_test::numerator_family");
-        let weight = Atom::add_many((1..512).map(|i| (&x + i).pow(2)));
+        let weight = Atom::sum((1..512).map(|i| (&x + i).pow(2)));
         assert!(weight.as_view().get_byte_size() >= NETWORK_SCALAR_ALIAS_MIN_BYTES);
         let definition = Arc::new(
             NumeratorDefinition::try_from(FnMapEntry {
@@ -6903,8 +6907,7 @@ mod tests {
             orientations[OrientationID(0)].select(&undirected_sign),
             undirected_sign
         );
-        let atom =
-            atom + Atom::add_many(production_ids.iter().map(|id| id.atom())) * undirected_sign;
+        let atom = atom + Atom::sum(production_ids.iter().map(|id| id.atom())) * undirected_sign;
         for store_atom in [false, true] {
             let evaluator_settings = EvaluatorSettings {
                 iterative_orientation_optimization: true,
@@ -7395,7 +7398,7 @@ mod tests {
     fn evaluator_retained_aliases_preserve_residue_map_modes() {
         test_initialise().unwrap();
         let x = Atom::var(symbol!("evaluator_test::retained_orientation_x"));
-        let weight = Atom::add_many((1..512).map(|i| (&x + i).pow(2)));
+        let weight = Atom::sum((1..512).map(|i| (&x + i).pow(2)));
         assert!(weight.as_view().get_byte_size() >= NETWORK_SCALAR_ALIAS_MIN_BYTES);
         let orientations = TiVec::<OrientationID, _>::from_iter([
             EdgeVec::from_iter([Orientation::Reversed]),
@@ -7883,9 +7886,7 @@ mod tests {
             symbol!("evaluator_test::sum_coefficient_right"),
         ]
         .into_iter()
-        .map(|symbol| {
-            Atom::add_many((0..512).map(|i| function!(symbol, i)).collect::<Vec<_>>()).pow(7)
-        })
+        .map(|symbol| Atom::sum((0..512).map(|i| function!(symbol, i)).collect::<Vec<_>>()).pow(7))
         .collect();
         let numerator = Bispinor {}.new_rep(4).g(9, 9) * &coefficients[0]
             + Bispinor {}.new_rep(4).g(8, 8) * &coefficients[1];
@@ -7915,8 +7916,8 @@ mod tests {
             .collect::<Vec<_>>();
         // A product keeps the scalar in one network instead of separate
         // top-level summands, matching the projected-4D input shape.
-        let source = &z * Atom::add_many(factors.iter().map(|factor| &x * factor + &y * factor));
-        let expected = z * (&x + &y) * Atom::add_many(factors);
+        let source = &z * Atom::sum(factors.iter().map(|factor| &x * factor + &y * factor));
+        let expected = z * (&x + &y) * Atom::sum(factors);
         let scalar = EvaluatorStack::preprocess_atom(
             &source,
             0,
@@ -8248,7 +8249,7 @@ mod tests {
         let factor = (&x + 2).pow(-3);
         let old = function!(symbol!("evaluator_test::existing_factor_alias"));
         let source =
-            Atom::add_many((0..32).map(|i| OrientationID(i).atom() * &factor * (&x + i + &old)));
+            Atom::sum((0..32).map(|i| OrientationID(i).atom() * &factor * (&x + i + &old)));
         let mut input = AliasedAtom::from(source.clone());
         input.register_alias(old.clone(), &x + 7);
         let expected = input.clone().into_inner();
@@ -8272,11 +8273,11 @@ mod tests {
         test_initialise().unwrap();
         let x = parse_lit!(evaluator_test::shared_key_x);
         let y = parse_lit!(evaluator_test::shared_key_y);
-        let key = Atom::add_many((1..=8).map(|power| x.pow(power))).pow(-1);
-        let free = Atom::add_many((1..=8).map(|power| y.pow(power))).pow(-1);
+        let key = Atom::sum((1..=8).map(|power| x.pow(power))).pow(-1);
+        let free = Atom::sum((1..=8).map(|power| y.pow(power))).pow(-1);
         let head = symbol!("evaluator_test::shared_key_function");
         let call = function!(head, &key);
-        let source = Atom::add_many(
+        let source = Atom::sum(
             (1..=4).map(|i| (&x + i) * call.pow(2) + (&y + i) * &key + (&x + &y + i) * &free),
         );
         for mode in 0..5 {
@@ -8372,7 +8373,7 @@ mod tests {
         let q = parse_lit!(evaluator_test::shared_singular_q);
         let r = parse_lit!(evaluator_test::shared_singular_r);
         let key = Atom::var(GS.residue_map_id);
-        let inverse = Atom::add_many((1..=8).map(|power| q.pow(power))).pow(-1);
+        let inverse = Atom::sum((1..=8).map(|power| q.pow(power))).pow(-1);
         let source = Symbol::IF.call_args([&key - 4, Atom::Zero, inverse.clone()])
             + Symbol::IF.call_args([&key - 9, Atom::Zero, (&r + 1) * &inverse])
             + Symbol::IF.call_args([&key - 17, Atom::Zero, Atom::num(5)]);
@@ -8425,7 +8426,7 @@ mod tests {
         let q = parse_lit!(evaluator_test::shared_dag_q);
         let r = parse_lit!(evaluator_test::shared_dag_r);
         let key = Atom::var(GS.residue_map_id);
-        let inverse = Atom::add_many((1..=8).map(|power| q.pow(power))).pow(-1);
+        let inverse = Atom::sum((1..=8).map(|power| q.pow(power))).pow(-1);
         let old_a = function!(symbol!("evaluator_test::shared_dag_a"));
         let old_b = function!(symbol!("evaluator_test::shared_dag_b"));
         let outer = function!(symbol!("evaluator_test::shared_dag_outer"));

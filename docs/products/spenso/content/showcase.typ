@@ -12,8 +12,8 @@ to a checked scalar result.
 
 Choose Ports, Schoonschip, or Function call notation, then change dimensions, spacing,
 parentheses, or symbol scripts. The cells are editable: changing a constructor or an
-Idenso pass recomputes the affected results. The first visit downloads the browser Python
-runtime and this documentation version's WebAssembly wheels.
+Idenso pass recomputes the affected results. The first run downloads Python and the
+example packages.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -22,8 +22,8 @@ runtime and this documentation version's WebAssembly wheels.
     "aria-label": "Spenso and Idenso tensor display showcase",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This notebook requires JavaScript and the documentation build's notebook assets.
-      Open the #source-link("examples/notebooks/spenso_idenso_display.py", label: "Marimo source")
+      Enable JavaScript to edit this example here, or open the
+      #source-link("examples/notebooks/spenso_idenso_display.py", label: "notebook source")
       to run it locally.
     ]
   ]
@@ -52,6 +52,7 @@ connects these symbolic tools to models, Feynman diagrams, CFF, and tensor reduc
 - #product-link("spenso", page: "guides/current-kernel/", label: "Derive a quark current"): contract the vertex and propagator and check four complex components.
 - #product-link("spenso", page: "guides/notation/", label: "Read tensor notation"): compare display conventions and verify component identities.
 - #product-link("spenso", page: "guides/tensor-explorer/", label: "Explore a spinor tensor"): execute the current and select any of its 256 components.
+- #product-link("idenso", page: "guides/gamma5-slices/", label: "Gamma five, slices and projections"): compare gamma-five schemes and epsilon conventions, and project a BMHV result to four dimensions.
 
 == Run and edit locally
 
@@ -62,7 +63,4 @@ Spenso and Idenso, plus Marimo 0.25.1, Typst 0.15.0, and this checkout's Linnet 
 ```sh
 just notebook spenso_idenso_display /path/to/python
 ```
-
-The notebook source is shared by the browser export and the local editor. The browser
-export installs the versioned wheels; a local editor uses the chosen interpreter's packages.
 ]

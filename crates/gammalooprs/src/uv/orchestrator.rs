@@ -1,6 +1,6 @@
 use crate::processes::GraphGenerationStats;
 use crate::uv::approx::projected_4d::Local4dProjectionContext;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -8,7 +8,9 @@ use color_eyre::Result;
 use eyre::{WrapErr, eyre};
 use idenso::tensor::SymbolicTensor;
 use idenso::{CookMode, CookSettings, IndexTooling};
-use linnet::half_edge::subgraph::{Inclusion, InternalSubGraph, SubSetLike, SubSetOps};
+use itertools::Itertools;
+use linnet::half_edge::involution::{EdgeIndex, SignOrZero};
+use linnet::half_edge::subgraph::{Inclusion, InternalSubGraph, SuBitGraph, SubSetLike, SubSetOps};
 use spenso::structure::IndexedStructure;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::slot::IsAbstractSlot;
@@ -19,9 +21,11 @@ use vakint::Vakint;
 
 use crate::graph::Graph;
 use crate::graph::cuts::CutSet;
+use crate::graph::edge::EdgeMass;
 use crate::graph::feynman_graph::FeynmanGraph;
 use crate::integrands::process::param_builder::NumeratorDefinition;
 use crate::model::Model;
+use crate::momentum::sample::LoopIndex;
 use crate::numerator::aind::Aind;
 use crate::settings::global::GenerationSettings;
 use crate::uv::approx::local_3d::Localizer;
@@ -32,7 +36,8 @@ use crate::uv::marker::UvMarker;
 use crate::uv::settings::FinalIntegrandDimension;
 use crate::uv::wood::CutWoods;
 use crate::uv::{
-    Integrands, RenormalizationPart, UVOrchestrator, UVgenerationSettings, UltravioletGraph,
+    ApproximationType, Integrands, RenormalizationPart, Spinney, UVOrchestrator,
+    UVgenerationSettings, UltravioletGraph,
 };
 
 impl Graph {
@@ -55,17 +60,14 @@ impl Graph {
         }
         let has_massive_on_shell_component =
             validate_local_counterterm_schemes(graph, &cut_structure, &settings.uv)?;
-        let fixed_on_shell_spatial_velocity = if has_massive_on_shell_component
-            && settings.uv.on_shell_velocity()?[1..]
-                .iter()
-                .any(|value| !value.is_zero())
-        {
-            Some(std::array::from_fn(|index| {
-                settings.uv.on_shell_subtraction_velocity[index + 1].clone()
-            }))
-        } else {
-            None
-        };
+        let fixed_on_shell_spatial_velocity =
+            if has_massive_on_shell_component && !settings.uv.has_rest_frame_on_shell_velocity()? {
+                Some(std::array::from_fn(|index| {
+                    settings.uv.on_shell_subtraction_velocity[index + 1].clone()
+                }))
+            } else {
+                None
+            };
 
         settings.validate_explicit_orientation_sum_options()?;
 
@@ -145,6 +147,62 @@ impl UVOrchestrator {
     }
 }
 
+fn is_massive_on_shell_component(graph: &Graph, spinney: &Spinney, model: &Model) -> bool {
+    spinney.n_components() == 1
+        && spinney.renormalization_scheme == ApproximationType::OS
+        && graph.has_massive_boundary_external(spinney.filter(), model)
+}
+
+/// Identify massive loop edges of the master LMB that carry an on-shell
+/// soft-gluon/photon singularity at `q_e = 0` under rest-frame OS subtraction.
+///
+/// When a connected OS self-energy component has a massive boundary external
+/// and rest-frame subtraction velocity (`v = [1, 0, 0, 0]`, so `p_OS` has zero
+/// spatial momentum), every massless internal edge whose OS momentum depends on
+/// a massive sub-LMB edge `e` develops a `1/|q_e|^2` soft singularity at
+/// `q_e = 0`.
+pub(crate) fn on_shell_soft_carrier_edges(
+    graph: &Graph,
+    subgraph: &SuBitGraph,
+    model: &Model,
+    uv_settings: &UVgenerationSettings,
+) -> Result<BTreeSet<EdgeIndex>> {
+    if !uv_settings.subtract_uv || !uv_settings.has_rest_frame_on_shell_velocity()? {
+        return Ok(BTreeSet::new());
+    }
+    let spinneys =
+        graph.classified_spinneys(subgraph, model, uv_settings, &graph.loop_momentum_basis)?;
+    let mut carriers = BTreeSet::new();
+    for spinney in spinneys {
+        if !is_massive_on_shell_component(graph, &spinney, model) {
+            continue;
+        }
+        let massless_edges = graph
+            .underlying
+            .iter_edges_of(spinney.filter())
+            .filter_map(|(pair, edge_id, edge)| {
+                (pair.is_paired() && matches!(edge.data.mass, EdgeMass::Zero)).then_some(edge_id)
+            })
+            .collect_vec();
+        if massless_edges.is_empty() {
+            continue;
+        }
+        for (slot, &loop_edge) in spinney.lmb.loop_edges.iter().enumerate() {
+            if matches!(graph.underlying[loop_edge].mass, EdgeMass::Zero) {
+                continue;
+            }
+            let loop_index = LoopIndex::from(slot);
+            let drives_massless_edge = massless_edges.iter().any(|&massless_edge| {
+                spinney.lmb.edge_signatures[massless_edge].internal[loop_index] != SignOrZero::Zero
+            });
+            if drives_massless_edge {
+                carriers.insert(loop_edge);
+            }
+        }
+    }
+    Ok(carriers)
+}
+
 /// Validate the classified woods and report whether any massive OS component
 /// contributes a fixed subtraction reference to the generated graph.
 pub(crate) fn validate_local_counterterm_schemes(
@@ -188,9 +246,9 @@ pub(crate) fn validate_local_counterterm_schemes(
         // The subtraction point is set by the boundary fermion mass. A
         // massive internal bubble cannot give a massless OS parent a frame:
         // its two points both vanish and the projectors sum to the identity.
-        has_massive_on_shell_component |= os_components
-            .clone()
-            .any(|component| graph.has_massive_boundary_external(component.filter(), &graph.model));
+        has_massive_on_shell_component |= spinneys
+            .iter()
+            .any(|component| is_massive_on_shell_component(graph, component, &graph.model));
         let pole_components = spinneys.iter().filter(|spinney| {
             spinney.n_components() == 1
                 && spinney.renormalization_scheme == crate::uv::ApproximationType::PolePart

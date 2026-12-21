@@ -285,7 +285,7 @@ fn rewritten_and_collected_traces_expand_the_complete_body() {
             .expand();
         assert_expanded(&(&spectator * input), &(&spectator * expected));
     }
-    let closed = Atom::mul_many((0..4).map(|i| {
+    let closed = Atom::product((0..4).map(|i| {
         function!(
             AGS.gamma,
             parse(&format!("bis(4,expanded_api::s{i})")),

@@ -1,4 +1,4 @@
-#import "layout.typ": layout, layout-with-cut-curves, parse-graph
+#import "layout.typ": layout, layout-with-cut-curves
 #import "../theme.typ": palette
 #import "../../../../assets/embedded/drawing/templates/physics-edge-style.typ": (
   momentum-arrow-defaults,
@@ -20,7 +20,7 @@
   let draw-layout = if cut-curves { layout-with-cut-curves } else { layout }
 
   context draw-layout(
-    parse-graph(input),
+    input,
     columns: 1,
     unit: 1.5,
     typst-fields: "plain",

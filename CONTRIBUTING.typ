@@ -647,6 +647,26 @@ validation performed and any checks that could not be completed.
   their edge momentum, and vertex factors only on incident momenta. Non-local
   algebraic diagnostics do not certify UV subtraction or graph reconstruction.
 
+=== Performance Benchmarks
+<performance-benchmarks>
+
+Every performance-based change, whether to generation, evaluator builds, runtime or
+memory use, must add representative benchmark coverage in both places:
+
+- *CI gate:* add a case to `benchmarks/performance/suite.toml`, with any minimal
+  card or graph fixture it needs under `benchmarks/performance/`, and update the
+  suite expectations in `.github/scripts/test_run_performance.py`. The case must
+  exercise the changed path, gate the metric the change improves, and run in the
+  fast lane; the slow lane does not run in CI.
+- *Gammabench:* add the corresponding representative benchmark to
+  #link("https://github.com/alphal00p/gammabench")[`alphal00p/gammabench`], then
+  set `benchmarks/performance/gammabench.rev` to the complete commit ID of a
+  revision that contains it.
+
+One-off local timings do not replace either benchmark. See
+#link("docs/architecture/ci.typ")[CI maintenance and measurements] for the suite
+format, measurement procedure and gate policy.
+
 === Docs
 
 - Documentation should explain conventions and algorithmic intent, not restate
@@ -1096,6 +1116,8 @@ do not change the toggle. Keep `enable = true` on `main`.
 
 Before requesting final review:
 
++ For performance-based changes, add the required CI gate and gammabench
+  coverage described under #link(<performance-benchmarks>)[Performance Benchmarks].
 + Set top-level `enable = true` in `nix-ci.nix`.
 + On `itphlies`, reuse/download matching cache outputs through Nix substitution.
   Run static checks and prepare/upload the selected runtime producers against
@@ -1404,6 +1426,9 @@ rather than leaving all cleanup until the final handoff.
 - If there is already a commit, prefer making a new one.
 - PRs should include a clear summary, test command(s) run, and any example
   command card used to validate behavior.
+- PRs with performance-based changes must identify the CI gate case and the
+  gammabench benchmark required by
+  #link(<performance-benchmarks>)[Performance Benchmarks].
 - If changes touch CLI state, mention `gammaloop_state/` impacts or migration
   steps.
 
@@ -1514,7 +1539,12 @@ preferences; they protect behavior that has been easy to regress.
   - histogram-level `sample_count`;
   - per-bin raw stats `entry_count`, `sum_weights`, `sum_weights_squared`,
     `mitigated_fill_count`;
+  - mergeable centered means and second/co-moments as the authoritative
+    uncertainty state, with omitted zero draws accounted for lazily;
   - underflow and overflow as full bins with the same raw-stat structure.
+  Preserve raw sums for reporting, but never reconstruct variance by subtracting
+  nearly equal raw moments. Recorded integral moments retain their own first
+  moments rather than reconstructing them with a different bin summation order.
 - Histogram snapshots are intentionally raw-stat snapshots, not presentation-only
   views. They must remain mergeable and reconstructible back into live histogram
   state. Rust-side helpers already exist for `merge(...)`, `merge_in_place(...)`,

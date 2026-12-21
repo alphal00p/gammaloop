@@ -717,6 +717,51 @@ except Exception as exc:
 points = np.array([{}, {}], dtype=float)
 raw_batch = api.evaluate_samples(points)
 batch = summarize_batch_result(raw_batch)
+definition = api.observable_bundle_definition()
+receiver = api.observable_bundle()
+sparse = api.evaluate_samples(points, return_observables=True)
+assert sparse.observable_delta.sample_count == 2
+assert all(not sample.event_groups for sample in sparse.samples)
+receiver.merge_delta(gammaloop.ObservableBatchDelta.from_json(sparse.observable_delta.to_json()))
+assert all(hist.sample_count == 2 for hist in receiver.snapshot().values())
+delta = api.evaluate_observables(points)
+assert isinstance(delta, gammaloop.ObservableBatchDelta)
+assert not hasattr(delta, "samples")
+assert json.loads(delta.to_json()) == json.loads(sparse.observable_delta.to_json())
+delta_receiver = api.observable_bundle()
+delta_receiver.merge_delta(delta)
+assert delta_receiver.snapshot_json() == receiver.snapshot_json()
+assert api.evaluate_observables(points[:1]).sample_count == 1
+assert api.evaluate_observables(points[:0]).sample_count == 0
+assert isinstance(delta.to_bytes(), bytes)
+assert gammaloop.ObservableBatchDelta.from_bytes(delta.to_bytes()).to_json() == delta.to_json()
+histogram = receiver.snapshot()["leading_jet_pt_hist"]
+options = histogram.rebinning_descriptor()
+assert options.uniform_factors() == [1, len(histogram.bins)]
+assert options.allows([0, options.bin_count])
+assert not options.allows([0, 3, options.bin_count])
+assert options.rejection_reason([0, 3, options.bin_count])
+coarse = histogram.rebin_at([0, options.bin_count])
+assert len(coarse.bins) == 1 and coarse.sample_count == 2
+assert coarse.covariance(0, 0) >= 0
+worker = api.observable_accumulator()
+part = worker.prepare_sample(raw_batch.samples[0], 1.0)
+empty = worker.prepare_sample(raw_batch.samples[0], 0.0)
+complete = worker.combine_same_draw([gammaloop.ObservableSample.from_bytes(part.to_bytes()), empty])
+assert complete.to_json() == part.to_json()
+worker.accumulate_contribution(complete)
+assert worker.take_delta().sample_count == 1
+independent_receiver = gammaloop.ObservableBundle.from_definition_json(json.dumps(definition))
+single_sparse = api.evaluate_sample(points[0].tolist(), return_observables=True)
+assert single_sparse.observable_delta.sample_count == 1
+independent_receiver.merge_delta(single_sparse.observable_delta)
+assert all(hist.sample_count == 1 for hist in independent_receiver.snapshot().values())
+try:
+    api.observable_accumulator().add_sample(sparse.samples[0], 1.0)
+except Exception:
+    pass
+else:
+    raise AssertionError("elided event buffers were silently accumulated as zero")
 left = api.observable_accumulator()
 right = api.observable_accumulator()
 for sample in raw_batch.samples:

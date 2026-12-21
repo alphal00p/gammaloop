@@ -134,16 +134,17 @@ class Fixture:
         "point_count": 4,
     }
     GL04_SOURCE_HASHES: ClassVar[dict[str, str]] = {
-        # FeynKit spells the external sewn edge as incoming/outgoing halves.
+        # FeynKit spells the external sewn edge as incoming/outgoing halves,
+        # and layered DOT import drops legacy name_autogen/num_autogen markers.
         # Internal edges 1..8, Q1 squared, phase, model, card and corpus retain
         # their certified contents; runtime cut/support checks remain required.
-        "shared_fixture_sha256": "2f44fe6754e7d935280ee1cfa3b882bfae9ced6f5e859a80d656e3c7b4855a43",
+        "shared_fixture_sha256": "4b1514119a7a80364482523ba8a9c013a043a2cceba94d3141677ce87dee0499",
         "corpus_sha256": "91546c7de9b78fac35c1f29dd55d7e08033c13d8e4c40b8719ae2ae1cfbb497c",
         "config_sha256": "a1c9331b0dc3de9cdfd1e895d0c39c6bf5fe99981ec041cc8acdd9f11e65dbef",
     }
     GL04_REPRESENTATION_HASHES: ClassVar[dict[str, str]] = {
-        "cff": "aa7df23d4bdbc507e3690ab89e1c4d1ffdceb1b1c92ccdd6245b6011537e3707",
-        "ltd": "77e29c4ab900b2972432c4e3ae93dec445756b620eba633eca8a5c3f6255c1ab",
+        "cff": "0f8c5dd2aff1e5ad3991ea5441a8203fa56faa06a73de9554d5c8862e728bfbc",
+        "ltd": "2f8adf3a299964b374ca84b0a3897003f6217bd6dfb42e9c2c2d1f1e3cbbd1b8",
     }
 
     @staticmethod

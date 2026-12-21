@@ -39,7 +39,9 @@
           ];
         }),
     );
-    const navigation = native.querySelector("script")?.textContent || "";
+    const navigationScript = native.querySelector("script");
+    const navigation = navigationScript?.textContent || "";
+    const navigationType = navigationScript?.getAttribute("type");
     const physicalScale =
       native.width.baseVal.value / native.viewBox.baseVal.width;
     const instance = "ltd-" + Math.random().toString(36).slice(2);
@@ -337,8 +339,11 @@
       st.el.querySelector("[data-graph-host]").append(svg);
       st.svg = svg;
       const script = document.createElement("script");
+      if (navigationType) script.type = navigationType;
       script.textContent = navigation;
       st.el.querySelector("[data-graph-host]").append(script);
+      if (typeof svg.linnetShade !== "function")
+        document.dispatchEvent(new Event("linnet:activate"));
     }
     function scopeIds(svg, prefix) {
       const ids = new Map();

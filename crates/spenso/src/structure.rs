@@ -13,6 +13,8 @@ use linnet::half_edge::swap::Swap;
 use thiserror::Error;
 
 #[cfg(feature = "symbolica")]
+use crate::network::library::symbolic::ETS;
+#[cfg(feature = "symbolica")]
 use crate::structure::slot::ParseableAind;
 #[cfg(feature = "symbolica")]
 use crate::{
@@ -236,9 +238,10 @@ where
     T::Args: IntoArgs,
 {
     fn concrete_atom(&self, id: FlatIndex) -> ExpandedCoefficent<()> {
+        let name = self.name().map(|n| n.ref_into_symbol());
         ExpandedCoefficent {
-            name: self.name().map(|n| n.ref_into_symbol()),
-            index: self.co_expanded_index(id).unwrap(),
+            name,
+            index: self.component_label(name, id).unwrap(),
             args: None,
         }
     }
@@ -779,6 +782,57 @@ pub trait TensorStructure {
         Ok(indices.into())
     }
 
+    /// Expands a flat index into the coordinates that label a component of a
+    /// symbolic tensor named `head`.
+    ///
+    /// An axis of a slice with a concrete offset is labelled by its root
+    /// coordinates, so restricting a tensor to a subspace keeps the labels of
+    /// its components: `k(mink(slice(4, 1, 3), x))` has the components `k(1)`,
+    /// `k(2)` and `k(3)` of `k(mink(4, mu))`. A symbolic offset cannot be added
+    /// to a coordinate, which then stays local. The coordinate selector `δ`
+    /// always counts within its own space.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the flat index is out of bounds or a dimension has
+    /// no concrete size.
+    ///
+    /// ```
+    /// use spenso::network::library::symbolic::ExplicitKey;
+    /// use spenso::structure::TensorStructure;
+    /// use spenso::structure::abstract_index::AbstractIndex;
+    /// use spenso::structure::concrete_index::DualConciousIndex;
+    /// use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
+    /// use symbolica::symbol;
+    ///
+    /// let space = LibraryRep::from(Minkowski {}).new_rep(4).slice(1, 3)?;
+    /// let k = symbol!("component_label_doc::k");
+    /// let key = ExplicitKey::<AbstractIndex>::from_iter([space], k, None).into_canonical();
+    /// let label = key.component_label(Some(k), 0.into())?;
+    /// assert_eq!(label[0], DualConciousIndex::SelfDual(1));
+    /// # Ok::<(), eyre::Report>(())
+    /// ```
+    #[cfg(feature = "symbolica")]
+    fn component_label(
+        &self,
+        head: Option<Symbol>,
+        flat_index: FlatIndex,
+    ) -> Result<DualConciousExpandedIndex> {
+        let index = self.co_expanded_index(flat_index)?;
+        if head == Some(ETS.delta) {
+            return Ok(index);
+        }
+        let label: Vec<_> = index
+            .iter()
+            .zip(self.external_reps_iter())
+            .map(|(index, space)| match space.dim.offset() {
+                Dimension::Concrete(offset) => index.shifted(offset),
+                _ => *index,
+            })
+            .collect();
+        Ok(label.into())
+    }
+
     /// yields an iterator over the indices of the tensor
     fn index_iter(&self) -> TensorStructureIndexIterator<'_, Self>
     where
@@ -926,9 +980,10 @@ pub trait HasName {
         Self::Name: IntoSymbol,
         Self::Args: IntoArgs,
     {
+        let name = self.name().map(|n| n.ref_into_symbol());
         ExpandedCoefficent {
-            name: self.name().map(|n| n.ref_into_symbol()),
-            index: self.co_expanded_index(id).unwrap(),
+            name,
+            index: self.component_label(name, id).unwrap(),
             args: self.args(),
         }
     }

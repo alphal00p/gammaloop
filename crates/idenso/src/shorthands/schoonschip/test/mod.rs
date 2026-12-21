@@ -111,7 +111,7 @@ fn network_sum_matches_ordered_single_term_callbacks() {
     );
     let a = mink!(4, 91301);
     let b = mink!(4, 91302);
-    let source = Atom::add_many((0..8).map(|i| g!(&a, &b) * function!(tensor, i, &a)));
+    let source = Atom::sum((0..8).map(|i| g!(&a, &b) * function!(tensor, i, &a)));
     let AtomView::Add(sum) = source.as_view() else {
         panic!("the fixture must exercise whole-sum accumulation");
     };

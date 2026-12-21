@@ -2,7 +2,7 @@
 <uv-renormalization-architecture>
 #let slash(body) = math.cancel(body, stroke: 0.55pt)
 #quote(block: true)[
-#strong[Scope:] Shared soft/UV preparation, CFF and vacuum LTD projection,
+#strong[Scope:] Shared soft/UV preparation, CFF and LTD projection,
 and component-local on-shell operations and their admitted forest histories.
 
 #strong[Lifecycle:] Current implementation architecture. Unsupported
@@ -629,7 +629,7 @@ For accepted tails, tables label the sparse terminal-zero evidence as `zero tail
   vacuum subtraction. Integrated counterterms also use vacuum coefficients;
   their thermal-weight ownership is documented in
   #link("architecture-current.typ#3-2-three-dimensional-representations-and-numerator-energy-ownership")[the current architecture].
-- LTD uses the projected local-4D route in vacuum and both equilibrium media. Direct local-3D Taylor
+- LTD uses the projected local-4D route. Direct local-3D Taylor
   subtraction and orientation-local evaluation remain CFF-only.
 - The legacy DAG executor constructs union-shaped nodes but does not
   execute multi-parent unions. Disconnected generation therefore

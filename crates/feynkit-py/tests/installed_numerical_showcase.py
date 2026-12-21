@@ -40,7 +40,12 @@ def main():
             defs={
                 "regime": SimpleNamespace(value=regime),
                 "mass": SimpleNamespace(value=mass),
-                "integration_settings": SimpleNamespace(value=settings),
+                "batch_size": SimpleNamespace(value=settings["batch_size"]),
+                "batches": SimpleNamespace(value=settings["batches"]),
+                "map_scale": SimpleNamespace(value=settings["scale"]),
+                "channel_alpha": SimpleNamespace(value=settings["alpha"]),
+                "random_seed": SimpleNamespace(value=settings["seed"]),
+                "run_integration": SimpleNamespace(value=True),
             }
         )
         assert definitions["integrable"] == integrable

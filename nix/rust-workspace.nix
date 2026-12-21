@@ -112,6 +112,9 @@
     (workspaceRoot + "/crates/feynkit-py/src/collection.css")
     (workspaceRoot + "/crates/feynkit-py/src/collection.js")
     (workspaceRoot + "/crates/feynkit-py/src/notebook.js")
+    (workspaceRoot + "/crates/feynkit-py/src/explorer.css")
+    (workspaceRoot + "/crates/feynkit-py/src/explorer.js")
+    (workspaceRoot + "/crates/feynkit-py/src/explorer.py")
     (workspaceRoot + "/crates/feynkit-py/src/expression.css")
     (workspaceRoot + "/crates/feynkit-py/src/expression.js")
     (workspaceRoot + "/crates/feynkit-py/src/cff/display.css")
@@ -465,6 +468,9 @@
       "crates/feynkit-py/src/collection.css"
       "crates/feynkit-py/src/collection.js"
       "crates/feynkit-py/src/notebook.js"
+      "crates/feynkit-py/src/explorer.css"
+      "crates/feynkit-py/src/explorer.js"
+      "crates/feynkit-py/src/explorer.py"
       "crates/feynkit-py/src/expression.css"
       "crates/feynkit-py/src/expression.js"
       "crates/feynkit-py/src/cff/display.css"
@@ -472,6 +478,7 @@
       "crates/feynkit-py/src/cff/display.js"
       "crates/feynkit-py/src/ltd/display.css"
       "crates/feynkit-py/src/ltd/display.js"
+      "crates/linnest/src/svg/interactive.js"
     ];
     "alphal00p-docs-catalogs" = documentationCatalogAnnotatedItemSourcePaths;
 
@@ -528,6 +535,7 @@
   };
 
   workspacePackageExtraSourceRoots.compileTimeTest = {
+    "feynkit-observables" = ["crates/feynkit-observables/tests/fixtures/v3-legacy-distance.json"];
     spynso3 = [
       "crates/spynso3/tests/evaluator_horner.py"
       "crates/spynso3/tests/installed_symbolic_preview.py"
@@ -574,11 +582,13 @@
       "crates/feynkit-py/tests/fixtures"
       "crates/feynkit-py/tests/cff_display.py"
       "crates/feynkit-py/tests/browser_display_fixtures.py"
+      "crates/feynkit-py/tests/installed_energy_notation.py"
       "crates/feynkit-py/tests/installed_squared_amplitude_display.py"
       "crates/feynkit-py/tests/installed_wavefunctions.py"
       "crates/feynkit-py/tests/installed_offline_rendering.py"
       "crates/feynkit-py/tests/native_forwarding.py"
       "crates/feynkit-py/tests/request_decorator_contract.py"
+      "crates/feynkit-py/tests/staged_shorthand_contract.py"
       "crates/spynso3/tests/installed_tensor_network_display.py"
       "crates/linnet-py/tests/test_community_rendering.py"
       "crates/linnet-py/tests/rendering_metrics.py"
@@ -650,6 +660,7 @@
       "crates/idenso/CHANGELOG.typ"
       "crates/kurvst/typst/docs"
       "crates/linnest/typst/docs"
+      "crates/linnet-py/examples/graph_showcase.py"
       "crates/linnet-py/examples/layout_stream.py"
       "crates/linnet-py/examples/physics_render_settings.py"
       "crates/linnet-py/examples/rendering_api.py"

@@ -3,7 +3,7 @@
 #let showcase-tensor-reduction = [
 = Vacuum tensor reduction
 
-The `feynkit-tensor` showcase distinguishes integrated and external momenta, preserves the symbolic dimension, and uses contraction symmetry to keep high-rank results compact. It then reduces the numerator of a two-loop gluon vacuum graph.
+Distinguish integrated and external momenta, preserve the symbolic dimension, and use contraction symmetry to reduce the numerator of a two-loop gluon vacuum graph.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -12,9 +12,9 @@ The `feynkit-tensor` showcase distinguishes integrated and external momenta, pre
     "aria-label": "FeynKit: Vacuum tensor reduction",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This notebook needs JavaScript and this documentation build's notebook assets.
-      Open the #source-link("examples/notebooks/feynkit/07_tensor_reduction_marimo.py", label: "notebook source")
-      to run the same example locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("examples/notebooks/feynkit/07_tensor_reduction_marimo.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {

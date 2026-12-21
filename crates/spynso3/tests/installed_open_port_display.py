@@ -1,6 +1,7 @@
 """Unresolved axes remain distinct from assigned and contracted index labels."""
 
 import importlib.util
+import itertools
 import re
 import unicodedata
 import unittest
@@ -45,6 +46,10 @@ def visible(node):
     return "".join(text.split()).replace("·", "⋅")
 
 
+def slash_count(nodes):
+    return sum("linear-gradient(" in node.get("style", "") for node in nodes)
+
+
 class OpenPortDisplayTests(unittest.TestCase):
     def assert_renderers_agree(self, expression, expected, settings=None):
         settings = settings or DisplaySettings()
@@ -55,8 +60,8 @@ class OpenPortDisplayTests(unittest.TestCase):
             root = mathml(document)
             if isinstance(expected, tuple):
                 # Indexed components commute; each factor must retain its ports.
-                self.assertCountEqual(
-                    [visible(factor) for factor in root if visible(factor)], expected
+                self.assertIn(
+                    visible(root), map("".join, itertools.permutations(expected))
                 )
             else:
                 self.assertEqual(visible(root), expected)
@@ -91,7 +96,7 @@ class OpenPortDisplayTests(unittest.TestCase):
                         self.assertNotEqual(nodes[i - 1].tag, "mspace")
                         self.assertNotEqual(nodes[i + 1].tag, "mspace")
                     if value == product:
-                        self.assertIn(visible(root), ("p⋅qr⋅s", "r⋅sp⋅q"))
+                        self.assertIn(visible(root), ("(p⋅q)(r⋅s)", "(r⋅s)(p⋅q)"))
                         gaps = [
                             n for n in nodes[dots[0] + 1 : dots[1]] if n.tag == "mspace"
                         ]
@@ -102,7 +107,7 @@ class OpenPortDisplayTests(unittest.TestCase):
                     if value == power:
                         powers = [node for node in nodes if node.tag == "msup"]
                         self.assertEqual(len(powers), 1)
-                        self.assertEqual(visible(powers[0][0]), "p⋅q")
+                        self.assertEqual(visible(powers[0][0]), "(p⋅q)")
                         self.assertEqual(visible(powers[0][1]), "2")
                     if value == single:
                         self.assertEqual(visible(root), "p⋅q")
@@ -117,8 +122,8 @@ class OpenPortDisplayTests(unittest.TestCase):
             for expression, expected, axes in (
                 (a, "A□0□1", ["0", "1"]),
                 (a(AUTO, "j"), "A□j", ["0"]),
-                (gamma, "γ□0□1□2", ["0", "1", "2"]),
-                (gamma("a", "b", AUTO), "γab□", ["2"]),
+                (gamma, "γ□2□0□1", ["0", "1", "2"]),
+                (gamma("a", "b", AUTO), "γ□ab", ["2"]),
             ):
                 with self.subTest(style=style, expected=expected):
                     nodes = self.assert_renderers_agree(
@@ -152,13 +157,13 @@ class OpenPortDisplayTests(unittest.TestCase):
         p = TensorName.vector("open_display::p")(Representation.mink(4))
         self.assert_renderers_agree(p, "p□")
         scalar_product = dot(p, p)
-        self.assert_renderers_agree(scalar_product**2, "p⋅p2")
+        self.assert_renderers_agree(scalar_product**2, "(p⋅p)2")
         self.assertNotIn("□", scalar_product.format_tensor())
         self.assertNotIn(r"\square", scalar_product.to_latex())
         self.assert_renderers_agree(gamma * gamma, "[γ□γ□]□0□1")
         chain = (gamma * gamma).index("a", "c", "μ", "ν")
         indexed = chain.undo_chain()
-        self.assert_renderers_agree(indexed, ("γabμ", "γbcν"))
+        self.assert_renderers_agree(indexed, ("γμab", "γνbc"))
         self.assertEqual(indexed.contract().canonize(), chain.canonize())
         self.assertEqual(indexed.structure, chain.structure)
         self.assertNotIn("□", indexed.format_tensor())
@@ -184,12 +189,10 @@ class OpenPortDisplayTests(unittest.TestCase):
                     ],
                     axes,
                 )
-                self.assertEqual(
-                    sum("data-spenso-cancel" in node.attrib for node in nodes), 1
-                )
+                self.assertEqual(slash_count(nodes), 1)
                 self.assertIn("cancel(p)", slash.to_typst())
-                self.assertIn("slash(p)", slash.format_tensor())
-                self.assertIn(r"\not{p}", slash.to_latex())
+                self.assertIn("slashed(p)", slash.format_tensor())
+                self.assertIn(r"\cancel{p}", slash.to_latex())
                 self.assertEqual(slash.format_tensor().count("□"), len(axes))
                 self.assertEqual(slash.to_latex().count(r"\square"), len(axes))
                 self.assertEqual(
@@ -217,9 +220,7 @@ class OpenPortDisplayTests(unittest.TestCase):
                 nodes = self.assert_renderers_agree(expression, expected)
                 self.assertEqual(expression.rank, rank)
                 self.assertEqual(expression.to_typst().count("cancel("), 2)
-                self.assertEqual(
-                    sum("data-spenso-cancel" in node.attrib for node in nodes), 2
-                )
+                self.assertEqual(slash_count(nodes), 2)
                 self.assertNotIn("⋅", visible(mathml(expression.to_html())))
 
     def test_contracted_momentum_difference_retains_each_slash_and_spinor_port(self):
@@ -232,7 +233,7 @@ class OpenPortDisplayTests(unittest.TestCase):
         difference = (gamma(AUTO, AUTO, "mu") * (p("mu") - q("mu"))).contract()
         nodes = self.assert_renderers_agree(difference, "p□0□1−q□0□1")
         self.assertEqual(difference.rank, 2)
-        self.assertEqual(sum("data-spenso-cancel" in node.attrib for node in nodes), 2)
+        self.assertEqual(slash_count(nodes), 2)
         self.assertEqual(difference.to_typst().count("cancel("), 2)
         self.assertEqual(difference.format_tensor().count("□"), 4)
         self.assertEqual(difference.to_latex().count(r"\square"), 4)

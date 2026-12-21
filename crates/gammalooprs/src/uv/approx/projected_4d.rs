@@ -737,8 +737,8 @@ mod tests {
             graph [projector=1]
             edge [particle=H num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            a -> b [id=1 mass=2 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            a -> b [id=0 lmb_id=0]
+            a -> b [id=1 mass=2]
         })?;
         let numerator = GS.emr_mom(EdgeIndex(0), GS.cind(0)).pow(2) + Atom::one();
         let mut coefficient = numerator;
@@ -950,10 +950,10 @@ mod tests {
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:0}"]
-            a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            a -> b [id=2 source="{ufo_order:2}" sink="{ufo_order:1}"]
-            b -> outgoing [id=3 source="{ufo_order:2}"]
+            incoming -> a [id=0]
+            a -> b [id=1 lmb_id=0]
+            a -> b [id=2]
+            b -> outgoing [id=3]
         }, &model)?;
         let owners = graph
             .full_filter()
@@ -1159,10 +1159,10 @@ mod tests {
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:0}"]
-            a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            a -> b [id=2 source="{ufo_order:2}" sink="{ufo_order:1}"]
-            b -> outgoing [id=3 source="{ufo_order:2}"]
+            incoming -> a [id=0]
+            a -> b [id=1 lmb_id=0]
+            a -> b [id=2]
+            b -> outgoing [id=3]
         }, &model)?;
         let owners = graph
             .full_filter()
@@ -1386,10 +1386,10 @@ mod tests {
             node [num=1]
             incoming [style=invis]
             outgoing [style=invis]
-            incoming -> a [id=0 sink="{ufo_order:0}"]
-            a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            a -> b [id=2 source="{ufo_order:2}" sink="{ufo_order:1}"]
-            b -> outgoing [id=3 source="{ufo_order:2}"]
+            incoming -> a [id=0]
+            a -> b [id=1 lmb_id=0]
+            a -> b [id=2]
+            b -> outgoing [id=3]
         }, &model)?;
         let owners = graph
             .full_filter()

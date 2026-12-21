@@ -40,6 +40,14 @@ impl Recipe {
         }
     }
 
+    /// Python source for a dimension accepted by the `Representation` constructors.
+    fn dimension(py: Python<'_>, dimension: Dimension) -> PyResult<String> {
+        match dimension {
+            Dimension::Concrete(dimension) => Ok(dimension.to_string()),
+            _ => Self::argument(py, &dimension.to_symbolic()),
+        }
+    }
+
     fn new(py: Python<'_>, tensor: &Spensor) -> PyResult<Self> {
         let name = tensor.descriptor_name.expect("library tensors are named");
         let mut arguments = tensor
@@ -53,10 +61,7 @@ impl Recipe {
         for slot in tensor.descriptor.structure().logical_slots() {
             let rep = slot.rep();
             let base = rep.rep.base();
-            let dimension = match rep.dim {
-                Dimension::Concrete(dimension) => dimension.to_string(),
-                _ => Self::argument(py, &rep.dim.to_symbolic())?,
-            };
+            let root = Self::dimension(py, rep.dim.root())?;
             let constructor = match base.symbol().get_name() {
                 "spenso::euc" => "euc",
                 "spenso::mink" => "mink",
@@ -66,16 +71,23 @@ impl Recipe {
                 "spenso::cos" => "cos",
                 _ => "",
             };
-            dimensions.push(dimension.clone());
+            dimensions.push(Self::dimension(py, rep.dim)?);
             let mut source = if constructor.is_empty() {
                 format!(
-                    "Representation({}, {dimension}, is_self_dual={})",
+                    "Representation({}, {root}, is_self_dual={})",
                     Self::quote(py, base.symbol().get_name())?,
                     if base.is_self_dual() { "True" } else { "False" }
                 )
             } else {
-                format!("Representation.{constructor}({dimension})")
+                format!("Representation.{constructor}({root})")
             };
+            if matches!(rep.dim, Dimension::Slice(_)) {
+                source.push_str(&format!(
+                    ".slice({}, {})",
+                    Self::dimension(py, rep.dim.offset())?,
+                    Self::dimension(py, rep.dim.size())?
+                ));
+            }
             if !rep.rep.is_base() {
                 source.push_str(".dual()");
             }
@@ -106,6 +118,9 @@ impl Recipe {
                 format!("TensorExpression.g({}, {})", arguments[0], arguments[1])
             }
             ("spenso::flat", [_, _]) => format!("TensorExpression.flat({})", arguments[0]),
+            ("spenso::Π", [_, _]) => {
+                format!("TensorExpression.proj({}, {})", arguments[0], arguments[1])
+            }
             _ => format!("TensorName({})({call})", Self::quote(py, name.get_name())?),
         };
         let imports = if constructor.starts_with("TensorExpression.") {

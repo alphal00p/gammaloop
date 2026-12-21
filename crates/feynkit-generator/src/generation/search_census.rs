@@ -202,11 +202,17 @@ impl SearchCensus {
         let tracker = Arc::new(Mutex::new(Tracker::default()));
         let skeleton_recorder = Arc::clone(&tracker);
         let dressing_recorder = Arc::clone(&tracker);
-        let prepared = generator.search(
+        let prepared = generator.search_with(
             &request,
             Classes::None,
-            move |view, kept| skeleton_recorder.lock().unwrap().skeleton(view, kept),
-            move |view, kept| dressing_recorder.lock().unwrap().dressing(view, kept),
+            Some((
+                move |view: &GenerationSkeletonView<'_>, kept| {
+                    skeleton_recorder.lock().unwrap().skeleton(view, kept)
+                },
+                move |view: &GenerationDressingView<'_>, kept| {
+                    dressing_recorder.lock().unwrap().dressing(view, kept)
+                },
+            )),
         )?;
         assert!(!prepared.externals.vetoed(&prepared.restrictions));
         let run = Run::default();
@@ -226,7 +232,7 @@ impl SearchCensus {
 
         // Reuse production's raw-assignment execution owner without preparing physical
         // graphs or numerators. The independent traversal above remains scalar.
-        let production = generator.search(&request, Classes::None, |_, _| {}, |_, _| {})?;
+        let production = generator.search(&request, Classes::None)?;
         let (report, _) = production.enumerate(&crate::Run::default().threads(1), |_| Ok(()))?;
         assert_eq!(
             (census.topologies, census.diagrams),

@@ -129,7 +129,7 @@ impl Collectable for AtomView<'_> {
         if content.is_one() {
             return value.to_owned();
         }
-        &content * Atom::add_many(sum.iter().map(|term| term / content.as_view()))
+        &content * Atom::sum(sum.iter().map(|term| term / content.as_view()))
     }
 
     fn collect_collects(self) -> Atom {
@@ -180,7 +180,7 @@ impl Collectable for AtomView<'_> {
                 }
                 if selected.len() > 1 {
                     changed = true;
-                    **out = Atom::mul_many(selected).wrap_in_collect() * Atom::mul_many(spectators);
+                    **out = Atom::product(selected).wrap_in_collect() * Atom::product(spectators);
                 }
             });
             if !changed {
@@ -465,9 +465,11 @@ impl<const N: usize> TensorCollectFilter<N> {
             );
         }
         if symbol == SPENSO_TAG.trace {
-            return fun.iter().skip(1).any(
-                |arg| matches!(arg, AtomView::Fun(arg) if Self::function_contains_rep(arg, reps)),
-            );
+            let args = fun.iter().collect::<Vec<_>>();
+            return args.len() > 1
+                && super::trace_factor_views(&args[1..]).into_iter().any(|arg| {
+                    matches!(arg, AtomView::Fun(arg) if Self::function_contains_rep(arg, reps))
+                });
         }
 
         // A registered tensor can carry an explicitly scalar metadata field.

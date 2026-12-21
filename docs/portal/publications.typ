@@ -1,10 +1,33 @@
 #import "shared.typ": *
 #import "components.typ": *
 
-#let compact-authors(authors) = if authors.len() <= 8 {
-  authors.join("; ")
-} else {
-  authors.slice(0, 6).join("; ") + "; et al."
+#let collaboration-author-id(author-name, publication-people) = {
+  for member in publication-cache.authors {
+    if member.id not in publication-people { continue }
+    let last = member.name.split(" ").last()
+    if author-name.starts-with(last + ",") or (member.id == "ben-ruijl" and author-name.starts-with("Ruij,")) {
+      return member.id
+    }
+  }
+  none
+}
+
+#let compact-authors(publication) = {
+  let shown = if publication.authors.len() <= 8 {
+    publication.authors
+  } else {
+    publication.authors.slice(0, 6)
+  }
+  for (idx, author) in shown.enumerate() {
+    if idx > 0 { "; " }
+    let member-id = collaboration-author-id(author, publication.people)
+    if member-id != none {
+      link("../people/#" + member-id)[#author]
+    } else {
+      author
+    }
+  }
+  if publication.authors.len() > 8 { "; et al." }
 }
 
 #let publication-type-label(kind) = (
@@ -25,17 +48,16 @@
 
     == #link(publication.url)[#publication.title]
 
-    #publication-authors[#compact-authors(publication.authors)]
+    #publication-authors[#compact-authors(publication)]
 
     #navigation("Citation links")[
-      #link(publication.url)[INSPIRE #arrow()]
       #if doi != none {
-        link("https://doi.org/" + doi)[DOI #arrow()]
+        link("https://doi.org/" + doi)[DOI]
       }
       #if arxiv != none {
-        link("https://arxiv.org/abs/" + arxiv)[arXiv #arrow()]
+        link("https://arxiv.org/abs/" + arxiv)[arXiv]
       }
-      #link(publication.bibtex_url)[BibTeX #arrow()]
+      #link(publication.bibtex_url)[BibTeX]
     ]
   ]
 }
@@ -52,8 +74,6 @@
 #let publications = [
   #page-hero(class: "portal-page-hero-compact")[
     = Publications
-
-    Research on Local Unitarity, perturbative calculations, and the methods behind the software.
 
     #publication-provenance[
       Updated #publication-cache.updated · #link(publication-cache.api_url)[

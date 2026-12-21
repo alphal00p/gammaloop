@@ -10,6 +10,7 @@ use super::tests::{
 use super::{InferenceResult, InterfaceInference, LeafInference, TensorInferenceError};
 use crate::color::CS;
 use crate::dirac::AGS;
+use crate::epsilon::EPSILON_SYMBOL;
 use crate::tensor::TensorProofs;
 use crate::tensor::composition;
 use crate::tensor::composition::ExplicitIndexOccurrences;
@@ -17,7 +18,7 @@ use ahash::AHashMap;
 use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::{AtomStructureExt, ChainNestingError, StrictTensorFilter};
 use spenso::network::tags::SPENSO_TAG;
-use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
+use spenso::shadowing;
 use spenso::structure::TensorStructure;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
@@ -157,13 +158,13 @@ impl InterfaceInference {
             if SPENSO_TAG.is_scalar_metadata(symbol) {
                 return false;
             }
-            if symbol == *SYM || symbol == *ANTISYM || symbol == *CYCLIC {
+            if shadowing::is_factor_container(symbol) {
                 return true;
             }
             if symbol.has_tag(&SPENSO_TAG.tensor)
                 && !symbol.has_tag(&SPENSO_TAG.broadcast)
                 && symbol != SPENSO_TAG.bracket
-                && symbol != ETS.metric
+                && !Self::is_pairing_head(symbol)
             {
                 return true;
             }
@@ -265,14 +266,14 @@ impl InterfaceInference {
         )
     }
 
-    /// An admitted metric whose arguments are tensors consumes one axis from
-    /// each. A direct slot, representation or fixed component belongs to the
+    /// An admitted metric or projection whose arguments are tensors consumes one
+    /// axis from each. A direct slot, representation or fixed component belongs to the
     /// ordinary metric constructor. Only the two argument heads are inspected.
     pub(in crate::tensor) fn is_compound_metric(
         function: FunView<'_>,
         slots: &mut SlotMatcher,
     ) -> bool {
-        function.get_symbol() == ETS.metric
+        Self::is_pairing_head(function.get_symbol())
             && function.get_nargs() == 2
             && function.iter().all(|argument| {
                 !matches!(argument, AtomView::Num(_) | AtomView::Var(_))
@@ -386,9 +387,7 @@ impl InterfaceInference {
         if !Self::has_special_port_signature(head)
             && function.iter().enumerate().any(|(position, argument)| {
                 !Self::is_constructor_port::<Aind>(argument, slots)
-                    && !(head == AGS.gamma
-                        && function.get_nargs() == 3
-                        && position == 2
+                    && !(Self::consumes_compact_vector(function, position)
                         && Self::is_compact_gamma_vector::<Aind>(argument, slots))
                     && match slots.concrete_component(argument) {
                         Some(component) => component.is_err(),
@@ -411,6 +410,15 @@ impl InterfaceInference {
             }
         }
         Some(ports)
+    }
+
+    /// Whether the argument at `position` can be a compact vector contracted
+    /// with that port: a slash, a Levi-Civita axis or a port of `Π`.
+    fn consumes_compact_vector(function: FunView<'_>, position: usize) -> bool {
+        let head = function.get_symbol();
+        (head == AGS.gamma && function.get_nargs() == 3 && position == 2)
+            || head == *EPSILON_SYMBOL
+            || head == ETS.proj
     }
 
     /// A slash consumes one compact vector, with an optional scalar weight.

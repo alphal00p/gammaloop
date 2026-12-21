@@ -240,7 +240,7 @@ impl UFOSymbols {
                     .with(r.to_atom())
             }
         }
-        // debug!(in = atom.printer(LOGPRINTOPTS).to_string());
+        // debug!(in = atom.render().with(&LOGPRINTOPTS).to_string());
 
         // Handle dummies:
 
@@ -292,7 +292,7 @@ impl UFOSymbols {
 
         let mink = Minkowski {}.new_rep(4);
         let bis = Bispinor {}.new_rep(4);
-        // debug!(after_dummies = atom.printer(LOGPRINTOPTS).to_string());
+        // debug!(after_dummies = atom.render().with(&LOGPRINTOPTS).to_string());
         // debug!("After dummies{}", atom);
 
         let reps: Vec<_> = [
@@ -412,7 +412,7 @@ impl UFOSymbols {
             .replace(function!(UFO.momentum, W_.a_))
             .with(GS.emr_mom(momenta[0].1, W_.a_));
 
-        // debug!(out = atom.printer(LOGPRINTOPTS).to_string());
+        // debug!(out = atom.render().with(&LOGPRINTOPTS).to_string());
         // println!("out:{atom:#}");
 
         if atom

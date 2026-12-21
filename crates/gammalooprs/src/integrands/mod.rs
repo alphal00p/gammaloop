@@ -1,17 +1,21 @@
 pub mod evaluation;
 pub mod process;
 
+#[cfg(test)]
+use crate::integrands::evaluation::StatisticsCounter;
 use crate::integrands::evaluation::{EvaluationResult, RawBatchEvaluationResult};
 use crate::integrands::process::{EvaluationTarget, ProcessIntegrand};
 use crate::integrands::process::{amplitude, cross_section};
 use crate::model::Model;
 use crate::observables::{
-    ObservableAccumulatorBundle, ObservableFileFormat, ObservableSnapshotBundle,
+    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableError, ObservableFileFormat,
+    ObservableSnapshotBundle,
 };
 use crate::settings::runtime::IntegratorSettings;
 use crate::utils::F;
 #[cfg(test)]
 use crate::{is_interrupted, settings::RuntimeSettings};
+use std::borrow::Cow;
 
 use color_eyre::Result;
 use enum_dispatch::enum_dispatch;
@@ -109,7 +113,7 @@ impl Integrand {
                     )?);
                 }
                 Ok(RawBatchEvaluationResult {
-                    statistics: evaluation::StatisticsCounter::from_evaluation_results(&results),
+                    statistics: StatisticsCounter::from_evaluation_results(&results)?,
                     samples: results,
                 })
             }
@@ -157,29 +161,57 @@ impl Integrand {
         }
     }
 
-    pub fn merge_runtime_results(&mut self, other: &mut Integrand) -> Result<()> {
+    /// Drain another integrand's pending observable draws; retained history stays at its source.
+    /// See [`ProcessIntegrand::drain_pending_observables_from`] for the process-level contract.
+    ///
+    /// # Errors
+    /// Rejects incompatible initialized runtimes or invalid statistics before either is changed.
+    pub fn drain_pending_observables_from(
+        &mut self,
+        other: &mut Integrand,
+    ) -> Result<(), ObservableError> {
         match (self, other) {
             (Integrand::ProcessIntegrand(lhs), Integrand::ProcessIntegrand(rhs)) => {
-                lhs.merge_event_processing_runtime(rhs)
+                lhs.drain_pending_observables_from(rhs)
             }
             #[cfg(test)]
             _ => Ok(()),
         }
     }
 
-    pub fn update_runtime_results(&mut self, iter: usize) {
+    /// Discard observable draws; see [`ProcessIntegrand::reset_observable_statistics`].
+    pub fn reset_observable_statistics(&mut self) {
         match self {
-            Integrand::ProcessIntegrand(integrand) => {
-                integrand.update_event_processing_runtime(iter)
-            }
+            Integrand::ProcessIntegrand(integrand) => integrand.reset_observable_statistics(),
             #[cfg(test)]
             Integrand::TestProbe(_) => {}
         }
     }
 
-    pub fn observable_accumulator_bundle(&self) -> Option<ObservableAccumulatorBundle> {
+    /// Uncommitted observable draws; see [`ProcessIntegrand::pending_observable_sample_count`].
+    pub fn pending_observable_sample_count(&self) -> usize {
         match self {
-            Integrand::ProcessIntegrand(integrand) => integrand.observable_accumulator_bundle(),
+            Integrand::ProcessIntegrand(integrand) => integrand.pending_observable_sample_count(),
+            #[cfg(test)]
+            Integrand::TestProbe(_) => 0,
+        }
+    }
+
+    /// Commit pending observable draws; see [`ProcessIntegrand::update_event_processing_runtime`].
+    ///
+    /// # Errors
+    /// Rejects invalid moments or counter overflow without draining pending draws.
+    pub fn update_runtime_results(&mut self) -> Result<(), ObservableError> {
+        match self {
+            Integrand::ProcessIntegrand(integrand) => integrand.update_event_processing_runtime(),
+            #[cfg(test)]
+            Integrand::TestProbe(_) => Ok(()),
+        }
+    }
+
+    pub fn take_observable_delta(&mut self) -> Option<ObservableBatchDelta> {
+        match self {
+            Integrand::ProcessIntegrand(integrand) => integrand.take_observable_delta(),
             #[cfg(test)]
             Integrand::TestProbe(_) => None,
         }
@@ -193,11 +225,27 @@ impl Integrand {
         }
     }
 
-    pub fn observable_snapshot_bundle(&self) -> Option<ObservableSnapshotBundle> {
+    /// Snapshot configured observables; see [`ProcessIntegrand::observable_snapshot_bundle`].
+    ///
+    /// # Errors
+    /// Rejects invalid pending moments or counter overflow without changing the integrand.
+    pub fn observable_snapshot_bundle(
+        &self,
+    ) -> Result<Option<ObservableSnapshotBundle>, ObservableError> {
         match self {
             Integrand::ProcessIntegrand(integrand) => integrand.observable_snapshot_bundle(),
             #[cfg(test)]
-            Integrand::TestProbe(_) => None,
+            Integrand::TestProbe(_) => Ok(None),
+        }
+    }
+
+    pub(crate) fn observable_accumulator_view(
+        &self,
+    ) -> Result<Option<Cow<'_, ObservableAccumulatorBundle>>, ObservableError> {
+        match self {
+            Integrand::ProcessIntegrand(integrand) => integrand.observable_accumulator_view(),
+            #[cfg(test)]
+            Integrand::TestProbe(_) => Ok(None),
         }
     }
 

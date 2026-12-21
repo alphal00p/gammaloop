@@ -41,9 +41,7 @@ impl ScalarFixture {
     }
 
     fn surface() -> Self {
-        Self::new(|x, y| {
-            Atom::add_many((1..=4).map(|power| x.pow(-power) * (x + y).pow(-power - 1)))
-        })
+        Self::new(|x, y| Atom::sum((1..=4).map(|power| x.pow(-power) * (x + y).pow(-power - 1))))
     }
 
     fn call(&self, x: Atom, y: Atom) -> Atom {

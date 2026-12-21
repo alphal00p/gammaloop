@@ -1689,6 +1689,10 @@ impl<const N: u32> SymFloatLike for VarFloat<N> {
     fn fixed_precision(&self) -> bool {
         true
     }
+
+    fn conj(&self) -> Self {
+        self.clone()
+    }
 }
 
 impl<const N: u32> SingleFloat for VarFloat<N> {
@@ -1744,10 +1748,6 @@ impl<const N: u32> RealLike for VarFloat<N> {
 impl<const N: u32> Real for VarFloat<N> {
     fn i(&self) -> Option<Self> {
         None
-    }
-
-    fn conj(&self) -> Self {
-        self.clone()
     }
 
     #[inline(always)]
@@ -1940,6 +1940,10 @@ impl SymFloatLike for QuadFloat {
     fn fixed_precision(&self) -> bool {
         self.0.fixed_precision()
     }
+
+    fn conj(&self) -> Self {
+        *self
+    }
 }
 
 impl SingleFloat for QuadFloat {
@@ -1981,10 +1985,6 @@ impl RealLike for QuadFloat {
 impl Real for QuadFloat {
     fn i(&self) -> Option<Self> {
         None
-    }
-
-    fn conj(&self) -> Self {
-        *self
     }
 
     #[inline(always)]
@@ -3177,6 +3177,10 @@ impl<T: FloatLike> SymFloatLike for F<T> {
     fn fixed_precision(&self) -> bool {
         self.0.fixed_precision()
     }
+
+    fn conj(&self) -> Self {
+        F(self.0.conj())
+    }
 }
 
 impl<T: FloatLike + Constructible> Constructible for F<T> {
@@ -3200,10 +3204,6 @@ impl<T: FloatLike + Constructible> Constructible for F<T> {
 impl<T: FloatLike> Real for F<T> {
     fn atan2(&self, x: &Self) -> Self {
         F(self.0.atan2(&x.0))
-    }
-
-    fn conj(&self) -> Self {
-        F(self.0.conj())
     }
 
     fn i(&self) -> Option<Self> {
@@ -3487,7 +3487,7 @@ impl<T: FloatLike> F<T> {
         self.0.into_f64()
     }
     pub(crate) fn square(&self) -> Self {
-        F(self.0.square())
+        F(FloatLike::square(&self.0))
     }
     pub(crate) fn powi(&self, n: i32) -> Self {
         F(self.0.powi(n))
@@ -4890,7 +4890,10 @@ pub(crate) fn compute_surface_and_volume<T: FloatLike>(n_dim: usize, radius: F<T
     )
 }
 
-pub(crate) fn get_n_dim_for_n_loop_momenta(
+/// Continuous x-space dimension shared by evaluation and saved-state descriptions.
+/// Tropical sampling requires the selected graph's loop-edge count in `n_edges`.
+/// See `ProcessIntegrand::expected_x_space_dimension` for validated discrete selections.
+pub fn get_n_dim_for_n_loop_momenta(
     settings: &SamplingSettings,
     n_loop_momenta: usize,
     n_edges: Option<usize>, // for tropical parameterization, we need to know the number of edges

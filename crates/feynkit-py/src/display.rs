@@ -1,7 +1,7 @@
 use crate::error;
 use crate::graph::PyFeynmanDiagram;
 use feynkit_graph::{FeynmanDiagram, SceneOptions};
-use feynkit_model::{Model, ParticleId};
+use feynkit_model::{Model, ModelError, Particle, ParticleId};
 use linnet_render_py::PyErrExt;
 use linnet_render_py::PyRenderSettings;
 use pyo3::exceptions::PyValueError;
@@ -14,6 +14,9 @@ use pyo3::{PyResult, Python};
 use std::fmt::Write;
 
 use linnet_render_py::PyDiagramView;
+
+mod tex;
+pub(crate) use tex::{tex_to_mathml, text_mathml};
 
 /// Energy representations reuse Linnet's layout with their own orientation marks.
 pub(crate) fn energy_graph_view(
@@ -216,10 +219,176 @@ pub(crate) fn process_view(
     PyDiagramView::from_scenes(py, scenes, None)?.map_svg(themed_svg)
 }
 
+/// A particle's `texname` as MathML, or its escaped name when the label is
+/// empty or not math-mode TeX the translator understands.
+pub(crate) fn particle_mathml(particle: &Particle) -> String {
+    let tex = particle.texname.trim();
+    (!tex.is_empty())
+        .then(|| tex_to_mathml(tex))
+        .flatten()
+        .unwrap_or_else(|| text_mathml(&particle.name))
+}
+
+/// The reaction `a + b → c + d | e + f` as an inline MathML formula.
+pub(crate) fn process_mathml(
+    model: &Model,
+    incoming: &[ParticleId],
+    outgoing: &[Vec<ParticleId>],
+) -> Result<String, ModelError> {
+    let state = |particles: &[ParticleId]| -> Result<String, ModelError> {
+        if particles.is_empty() {
+            return Ok("<mi mathvariant=\"normal\">\u{2205}</mi>".into());
+        }
+        Ok(particles
+            .iter()
+            .map(|id| model.particle_by_id(*id).map(particle_mathml))
+            .collect::<Result<Vec<_>, _>>()?
+            .join("<mo>+</mo>"))
+    };
+    let finals = if outgoing.is_empty() {
+        vec![state(&[])?]
+    } else {
+        outgoing
+            .iter()
+            .map(|alternative| state(alternative))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    Ok(format!(
+        "<math display=\"inline\"><mrow>{}<mo stretchy=\"false\">\u{2192}</mo>{}</mrow></math>",
+        state(incoming)?,
+        finals.join("<mo lspace=\"0.6em\" rspace=\"0.6em\">|</mo>")
+    ))
+}
+
+/// `11, -11 → 22, 22 | 13, -13`, with `∅` for an empty state.
+fn process_pdg_signature(
+    model: &Model,
+    incoming: &[ParticleId],
+    outgoing: &[Vec<ParticleId>],
+) -> Result<String, ModelError> {
+    let state = |particles: &[ParticleId]| -> Result<String, ModelError> {
+        if particles.is_empty() {
+            return Ok("\u{2205}".into());
+        }
+        Ok(particles
+            .iter()
+            .map(|id| Ok(model.particle_by_id(*id)?.pdg_code.to_string()))
+            .collect::<Result<Vec<_>, ModelError>>()?
+            .join(", "))
+    };
+    let finals = if outgoing.is_empty() {
+        vec![state(&[])?]
+    } else {
+        outgoing
+            .iter()
+            .map(|alternative| state(alternative))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    Ok(format!(
+        "{} \u{2192} {}",
+        state(incoming)?,
+        finals.join(" | ")
+    ))
+}
+
+/// `2 → 2`, or `2 → 2 | 2 (2 final-state alternatives)` for inclusive processes.
+fn process_channel_summary(incoming: usize, outgoing: &[Vec<ParticleId>]) -> String {
+    let counts = if outgoing.is_empty() {
+        "0".into()
+    } else {
+        outgoing
+            .iter()
+            .map(|state| state.len().to_string())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    let mut summary = format!("{incoming} \u{2192} {counts}");
+    if outgoing.len() > 1 {
+        write!(summary, " ({} final-state alternatives)", outgoing.len())
+            .expect("formatting into a String cannot fail");
+    }
+    summary
+}
+
+// The schematic stays a compact thumbnail: side by side down to tablet widths,
+// and smaller (never larger) once stacked on narrow screens. Sits flush inside
+// the notebook cell without an extra card border, matching record_html and Spenso.
+const PROCESS_CSS: &str = concat!(
+    ".feynkit-process{container-type:inline-size;max-width:100%;padding:.35rem 0;color:inherit}",
+    ".feynkit-process .fk-process-card{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);",
+    "gap:.65rem 1.25rem;align-items:center;padding:0;box-sizing:border-box;border:0;background:transparent}",
+    ".feynkit-process[data-channels=\"multiple\"] .fk-process-card{grid-template-columns:minmax(220px,320px) minmax(0,1fr)}",
+    ".feynkit-process .fk-process-schematic{min-width:0;width:100%;max-width:240px;margin-inline:auto;overflow:hidden;display:flex;",
+    "flex-wrap:wrap;gap:.4rem;align-items:center;justify-content:center}",
+    ".feynkit-process[data-channels=\"multiple\"] .fk-process-schematic{max-width:320px}",
+    // The schematic box carries every size cap: the combined multi-channel SVG has an
+    // inline `max-width:100%` that a selector on the SVG itself could never override.
+    ".feynkit-process .fk-process-schematic>svg{width:100%;max-width:100%;height:auto}",
+    ".feynkit-process .fk-process-record{min-width:0;max-width:100%}",
+    ".feynkit-process .fk-process-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.2rem .7rem;margin-bottom:.35rem;min-width:0}",
+    ".feynkit-process .fk-process-reaction{min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;display:inline-flex;align-items:center;line-height:1.35;padding-block:1px}",
+    ".feynkit-process .fk-process-reaction math{font-size:1.08rem;color:inherit}",
+    ".feynkit-process .fk-process-kind{opacity:.65;font-size:.82em}",
+    ".feynkit-process .fk-process-record code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;",
+    "font-size:.9em;background:none;color:inherit;padding:0}",
+    // Stacked cards shrink the schematic box strictly below its desktop cap.
+    "@container (max-width:520px){.feynkit-process[data-channels=\"multiple\"] .fk-process-card{grid-template-columns:minmax(0,1fr)}",
+    ".feynkit-process[data-channels=\"multiple\"] .fk-process-schematic{max-width:min(100%,220px)}}",
+    "@container (max-width:440px){.feynkit-process .fk-process-card{grid-template-columns:minmax(0,1fr)}",
+    ".feynkit-process[data-channels=\"single\"] .fk-process-schematic{max-width:min(100%,160px)}}",
+    "@media (max-width:540px){.feynkit-process[data-channels=\"multiple\"] .fk-process-card{grid-template-columns:minmax(0,1fr)}",
+    ".feynkit-process[data-channels=\"multiple\"] .fk-process-schematic{max-width:min(100%,220px)}}",
+    "@media (max-width:460px){.feynkit-process .fk-process-card{grid-template-columns:minmax(0,1fr)}",
+    ".feynkit-process[data-channels=\"single\"] .fk-process-schematic{max-width:min(100%,160px)}}",
+);
+
+/// Split schematic and record card for `Process.render()`.
+///
+/// The `<!--linnet-svg-0-->` slot receives every channel's SVG; the record
+/// side states the reaction in MathML with the model, PDG and multiplicities.
+pub(crate) fn process_html(
+    model: &Model,
+    incoming: &[ParticleId],
+    outgoing: &[Vec<ParticleId>],
+) -> Result<String, ModelError> {
+    let rows = [
+        ("Model", escape_html(model.name())),
+        (
+            "PDG",
+            format!(
+                "<code>{}</code>",
+                escape_html(&process_pdg_signature(model, incoming, outgoing)?)
+            ),
+        ),
+        (
+            "Channels",
+            escape_html(&process_channel_summary(incoming.len(), outgoing)),
+        ),
+    ];
+    let mut html = format!(
+        "<style>{PROCESS_CSS}</style><section class=\"feynkit-process\" data-channels=\"{}\">\
+         <div class=\"fk-process-card\"><div class=\"fk-process-schematic\"><!--linnet-svg-0--></div>\
+         <div class=\"fk-process-record\"><div class=\"fk-process-head\"><span class=\"fk-process-reaction\">{}</span>\
+         <span class=\"fk-process-kind\">Process</span></div>\
+         <table style=\"border-collapse:collapse;width:auto;max-width:100%;margin:0\"><tbody>",
+        if outgoing.len() > 1 {
+            "multiple"
+        } else {
+            "single"
+        },
+        process_mathml(model, incoming, outgoing)?,
+    );
+    for (label, value) in rows {
+        write!(html, r#"<tr style="background:transparent;border:0"><th scope="row" style="text-align:left;vertical-align:top;font-weight:500;opacity:.7;padding:.2rem 1rem .2rem 0;white-space:nowrap;border:0;background:transparent">{label}</th><td style="text-align:left;padding:.2rem 0;overflow-wrap:anywhere;border:0;background:transparent">{value}</td></tr>"#).expect("formatting into a String cannot fail");
+    }
+    html.push_str("</tbody></table></div></div></section>");
+    Ok(html)
+}
+
 /// Values are escaped text or fragments from Symbolica's native expression printer.
 pub(crate) fn record_html(kind: &str, name: &str, rows: &[(&str, String)]) -> String {
     let mut html = format!(
-        r#"<style>.feynkit-record [data-spenso-math]{{display:inline-block;vertical-align:middle;padding:0;overflow:visible;}}</style><section class="feynkit-record" style="max-width:100%;overflow-x:auto;padding:.6rem 0;color:inherit"><div style="margin-bottom:.55rem"><strong>{}</strong><span style="margin-left:.6rem;opacity:.65">{}</span></div><table style="border-collapse:collapse;width:auto;max-width:100%"><tbody>"#,
+        r#"<style>.feynkit-record [data-spenso-math]{{display:inline-block;vertical-align:middle;padding:0;overflow:visible;}}</style><section class="feynkit-record" style="flex:0 0 auto;max-width:100%;overflow-x:auto;padding:.6rem 0;color:inherit"><div style="margin-bottom:.55rem"><strong>{}</strong><span style="margin-left:.6rem;opacity:.65">{}</span></div><table style="border-collapse:collapse;width:auto;max-width:100%"><tbody>"#,
         escape_html(name),
         escape_html(kind)
     );
@@ -237,7 +406,59 @@ pub(crate) fn expression_html(py: Python<'_>, expression: PythonExpression) -> P
 
 #[cfg(test)]
 mod tests {
-    use super::escape_html;
+    use std::slice;
+
+    use super::{
+        escape_html, particle_mathml, process_html, process_mathml, record_html, tex_to_mathml,
+        text_mathml,
+    };
+    use feynkit_model::{Model, ParticleId};
+
+    const BAR: &str = "<mo stretchy=\"true\">\u{af}</mo>";
+    const TILDE: &str = "<mo>\u{2dc}</mo>";
+
+    fn ids(model: &Model, names: &[&str]) -> Vec<ParticleId> {
+        names
+            .iter()
+            .map(|name| model.particle_id(name).unwrap())
+            .collect()
+    }
+
+    fn mathml(model: &Model, name: &str) -> String {
+        particle_mathml(model.particle(name).unwrap())
+    }
+
+    /// Every MathML/HTML fragment must be balanced and free of raw markup
+    /// characters inside text; a cheap structural check over our own output.
+    fn assert_well_formed(fragment: &str) {
+        let mut stack = Vec::new();
+        let mut rest = fragment;
+        while let Some(open) = rest.find('<') {
+            let close = rest[open..].find('>').unwrap() + open;
+            let tag = &rest[open + 1..close];
+            rest = &rest[close + 1..];
+            if tag.starts_with('!') || tag.ends_with('/') {
+                continue;
+            }
+            let name = tag
+                .trim_start_matches('/')
+                .split([' ', '>'])
+                .next()
+                .unwrap();
+            if let Some(closing) = tag.strip_prefix('/') {
+                assert_eq!(stack.pop(), Some(closing.to_string()), "in {fragment}");
+            } else if !matches!(name, "br" | "hr" | "img" | "meta") {
+                stack.push(name.to_string());
+            }
+        }
+        assert!(stack.is_empty(), "unclosed {stack:?} in {fragment}");
+    }
+
+    #[test]
+    fn record_keeps_intrinsic_width_in_flex_rows() {
+        let html = record_html("parameter", "aS", &[("value", "0.118".to_owned())]);
+        assert!(html.contains("flex:0 0 auto;max-width:100%;overflow-x:auto"));
+    }
 
     #[test]
     fn escapes_html_metadata() {
@@ -245,5 +466,316 @@ mod tests {
             escape_html("<script data-x='a&b'>\"x\"</script>"),
             "&lt;script data-x=&#39;a&amp;b&#39;&gt;&quot;x&quot;&lt;/script&gt;"
         );
+    }
+
+    #[test]
+    fn standard_model_texnames_become_native_mathml() {
+        let model = Model::standard_model();
+        let expected = [
+            ("g", "<mi>g</mi>".to_string()),
+            ("H", "<mi>H</mi>".into()),
+            ("a", "<mi>γ</mi>".into()),
+            ("Z", "<mi>Z</mi>".into()),
+            ("W+", "<msup><mi>W</mi><mo>+</mo></msup>".into()),
+            ("W-", "<msup><mi>W</mi><mo>\u{2212}</mo></msup>".into()),
+            ("e-", "<msup><mi>e</mi><mo>\u{2212}</mo></msup>".into()),
+            ("e+", "<msup><mi>e</mi><mo>+</mo></msup>".into()),
+            ("mu-", "<msup><mi>μ</mi><mo>\u{2212}</mo></msup>".into()),
+            ("ta+", "<msup><mi>τ</mi><mo>+</mo></msup>".into()),
+            (
+                "b~",
+                format!("<mover accent=\"true\"><mi>b</mi>{BAR}</mover>"),
+            ),
+            ("ve", "<msub><mi>ν</mi><mi>e</mi></msub>".into()),
+            (
+                "vm~",
+                format!("<msub><mover accent=\"true\"><mi>ν</mi>{BAR}</mover><mi>μ</mi></msub>"),
+            ),
+            (
+                "ghA~",
+                format!(
+                    "<mover accent=\"true\"><mover accent=\"true\"><mi>γ</mi>{TILDE}</mover>{BAR}</mover>"
+                ),
+            ),
+            (
+                "ghWp~",
+                format!(
+                    "<msup><mover accent=\"true\"><mover accent=\"true\"><mi>W</mi>{TILDE}</mover>{BAR}</mover><mo>+</mo></msup>"
+                ),
+            ),
+            ("G0", "<msub><mi>G</mi><mn>0</mn></msub>".into()),
+        ];
+        for (name, mathml_expected) in expected {
+            assert_eq!(mathml(&model, name), mathml_expected, "particle {name}");
+        }
+        // Every embedded particle label translates without the name fallback.
+        for particle in model.particles() {
+            let rendered = particle_mathml(particle);
+            assert!(
+                !rendered.contains("<mtext>"),
+                "{}: {rendered}",
+                particle.name
+            );
+            assert!(!rendered.contains('\\') && !rendered.contains('{'));
+            assert_well_formed(&rendered);
+        }
+    }
+
+    #[test]
+    fn tex_translation_covers_scripts_accents_fonts_and_greek() {
+        let cases = [
+            (
+                r"\Delta^{++}",
+                "<msup><mi mathvariant=\"normal\">Δ</mi><mrow><mo>+</mo><mo>+</mo></mrow></msup>",
+            ),
+            (
+                r"\Sigma_c^{0}",
+                "<msubsup><mi mathvariant=\"normal\">Σ</mi><mi>c</mi><mn>0</mn></msubsup>",
+            ),
+            (
+                r"\hat{q}",
+                "<mover accent=\"true\"><mi>q</mi><mo>\u{2c6}</mo></mover>",
+            ),
+            (
+                r"\chi^0_1",
+                "<msubsup><mi>χ</mi><mn>1</mn><mn>0</mn></msubsup>",
+            ),
+            (r"Z'", "<msup><mi>Z</mi><mo>′</mo></msup>"),
+            (
+                r"\mathrm{h}_{12}",
+                "<msub><mi mathvariant=\"normal\">h</mi><mn>12</mn></msub>",
+            ),
+            (r"\text{ghost}", "<mtext>ghost</mtext>"),
+            (r"$\phi$", "<mi>ϕ</mi>"),
+            (r"\psi\,\eta", "<mrow><mi>ψ</mi><mi>η</mi></mrow>"),
+            (
+                r"{}^3\mathrm{He}",
+                "<mrow><msup><mrow></mrow><mn>3</mn></msup><mi mathvariant=\"normal\">He</mi></mrow>",
+            ),
+            (
+                r"\Gamma\Phi\Psi\Theta\Pi\Xi\Lambda\Omega",
+                "<mrow><mi mathvariant=\"normal\">Γ</mi><mi mathvariant=\"normal\">Φ</mi><mi mathvariant=\"normal\">Ψ</mi><mi mathvariant=\"normal\">Θ</mi><mi mathvariant=\"normal\">Π</mi><mi mathvariant=\"normal\">Ξ</mi><mi mathvariant=\"normal\">Λ</mi><mi mathvariant=\"normal\">Ω</mi></mrow>",
+            ),
+            (
+                r"\rho\sigma\omega\lambda\alpha\beta\delta\epsilon\theta\zeta\xi\pi",
+                "<mrow><mi>ρ</mi><mi>σ</mi><mi>ω</mi><mi>λ</mi><mi>α</mi><mi>β</mi><mi>δ</mi><mi>ϵ</mi><mi>θ</mi><mi>ζ</mi><mi>ξ</mi><mi>π</mi></mrow>",
+            ),
+        ];
+        for (tex, expected) in cases {
+            assert_eq!(tex_to_mathml(tex).as_deref(), Some(expected), "{tex}");
+        }
+        // Malformed TeX is rejected so callers fall back to the particle name.
+        let deep = format!("{}x{}", "{".repeat(64), "}".repeat(64));
+        let unbraced_accents = format!("{} x", r"\bar ".repeat(32));
+        let unbraced_fonts = format!("{} x", r"\mathrm ".repeat(32));
+        let mixed_chain = format!("{} x", r"\bar \mathrm \tilde ".repeat(10));
+        let oversized = "a".repeat(300);
+        for malformed in [
+            "{e^-",
+            "e^-}",
+            "W^",
+            r"\bar",
+            "x_{",
+            "x^a^b",
+            "x_1_2",
+            "x_1^a^b",
+            "",
+            "   ",
+            deep.as_str(),
+            unbraced_accents.as_str(),
+            unbraced_fonts.as_str(),
+            mixed_chain.as_str(),
+            oversized.as_str(),
+        ] {
+            assert_eq!(tex_to_mathml(malformed), None, "{malformed:?}");
+        }
+        assert_eq!(
+            tex_to_mathml(r"{}^3\mathrm{He}"),
+            Some(
+                "<mrow><msup><mrow></mrow><mn>3</mn></msup><mi mathvariant=\"normal\">He</mi></mrow>"
+                    .into()
+            )
+        );
+        assert_eq!(
+            tex_to_mathml("x'^+"),
+            Some("<msup><mi>x</mi><mrow><mo>′</mo><mo>+</mo></mrow></msup>".into())
+        );
+        assert_eq!(
+            tex_to_mathml("x_1^2"),
+            Some("<msubsup><mi>x</mi><mn>1</mn><mn>2</mn></msubsup>".into())
+        );
+        assert_eq!(
+            tex_to_mathml("x^2_1"),
+            Some("<msubsup><mi>x</mi><mn>1</mn><mn>2</mn></msubsup>".into())
+        );
+        assert_eq!(text_mathml("phi"), "<mtext>phi</mtext>");
+        assert_eq!(text_mathml("φ"), "<mi>φ</mi>");
+    }
+
+    #[test]
+    fn hostile_particle_text_never_injects_markup() {
+        for hostile in [
+            "<script>x</script>",
+            "p<&\"'>",
+            r"\mathrm{<img src=x onerror=alert(1)>}",
+            r"\text{</mtext><script>}",
+            r"\unknown<b>",
+            r"a_{<i>}^{&amp;}",
+            "\\<\\&",
+        ] {
+            for rendered in [tex_to_mathml(hostile), Some(text_mathml(hostile))]
+                .into_iter()
+                .flatten()
+            {
+                for tag in ["<script", "</script", "<img", "<b>", "<i>", "</mtext><"] {
+                    assert!(!rendered.contains(tag), "{hostile:?} -> {rendered}");
+                }
+                assert_well_formed(&rendered);
+            }
+        }
+
+        let mut definition: serde_json::Value =
+            serde_json::from_str(&Model::standard_model().to_json().unwrap()).unwrap();
+        definition["name"] = "sm<&\"'>".into();
+        for particle in definition["particles"].as_array_mut().unwrap() {
+            if particle["name"] == "Z" {
+                particle["texname"] = "<script>x</script>".into();
+            } else if particle["name"] == "H" {
+                particle["texname"] = "{<b>".into();
+            }
+        }
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        // Unbalanced TeX falls back to the escaped particle name.
+        assert_eq!(mathml(&model, "H"), "<mi>H</mi>");
+        let html = process_html(&model, &ids(&model, &["Z", "H"]), &[ids(&model, &["a"])]).unwrap();
+        for tag in ["<script", "<b>"] {
+            assert!(!html.contains(tag), "{tag} in {html}");
+        }
+        assert!(html.contains("<mo>&lt;</mo><mi>script</mi><mo>&gt;</mo>"));
+        assert!(html.contains("sm&lt;&amp;&quot;&#39;&gt;"));
+        assert_well_formed(&html);
+
+        // An untitled particle with a hostile name falls back to escaped text.
+        let mut definition: serde_json::Value = serde_json::from_str(
+            &Model::phi4()
+                .to_json()
+                .unwrap()
+                .replace("\"phi\"", r#""p<&\"'>""#),
+        )
+        .unwrap();
+        definition["particles"][0]["texname"] = "".into();
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        let hostile = model.particle_id("p<&\"'>").unwrap();
+        assert_eq!(
+            mathml(&model, "p<&\"'>"),
+            "<mtext>p&lt;&amp;&quot;&#39;&gt;</mtext>"
+        );
+        let html = process_html(&model, &[hostile], &[vec![hostile]]).unwrap();
+        assert!(!html.contains("p<&"), "{html}");
+        assert_well_formed(&html);
+    }
+
+    #[test]
+    fn process_card_states_reaction_model_pdg_and_channels() {
+        let model = Model::standard_model();
+        let incoming = ids(&model, &["e-", "e+"]);
+        let photons = ids(&model, &["a", "a"]);
+        let muons = ids(&model, &["mu-", "mu+"]);
+
+        let html = process_html(&model, &incoming, slice::from_ref(&photons)).unwrap();
+        assert_well_formed(&html);
+        for needle in [
+            "<section class=\"feynkit-process\" data-channels=\"single\">",
+            "<!--linnet-svg-0-->",
+            "<span class=\"fk-process-reaction\"><math display=\"inline\">",
+            "grid-template-columns:minmax(180px,240px) minmax(0,1fr)",
+            "[data-channels=\"multiple\"] .fk-process-card{grid-template-columns:minmax(220px,320px) minmax(0,1fr)}",
+            "width:100%;max-width:240px;margin-inline:auto",
+            "[data-channels=\"multiple\"] .fk-process-schematic{max-width:320px}",
+            ".fk-process-schematic>svg{width:100%;max-width:100%;height:auto}",
+            ".fk-process-reaction{min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden",
+            "padding:0;box-sizing:border-box;border:0;background:transparent",
+            "gap:.65rem 1.25rem",
+            "math{font-size:1.08rem",
+            "@container (max-width:520px)",
+            "@container (max-width:440px)",
+            "@media (max-width:540px)",
+            "@media (max-width:460px)",
+            // Stacked cards shrink the schematic box below its desktop size.
+            "[data-channels=\"single\"] .fk-process-schematic{max-width:min(100%,160px)}}",
+            "[data-channels=\"multiple\"] .fk-process-schematic{max-width:min(100%,220px)}}",
+            ">Model</th>",
+            ">sm</td>",
+            ">PDG</th>",
+            "<code>11, -11 \u{2192} 22, 22</code>",
+            ">Channels</th>",
+            ">2 \u{2192} 2</td>",
+            "<span class=\"fk-process-kind\">Process</span>",
+        ] {
+            assert!(html.contains(needle), "missing {needle} in {html}");
+        }
+        // Medium widths keep the card side by side; no thumbnail exceeds 320px.
+        for stale in ["640px", "680px", "560px", "340px"] {
+            assert!(!html.contains(stale), "stale {stale} rule in {html}");
+        }
+        // The inline `max-width:100%` of the combined multi-channel SVG overrides any
+        // SVG selector, so every cap lives on the schematic box instead.
+        assert!(
+            !html.contains("svg{max-width:min("),
+            "SVG-level cap in {html}"
+        );
+        let caps = |selector: &str| -> Vec<u32> {
+            html.split(selector)
+                .skip(1)
+                .filter_map(|rest| {
+                    let rule = &rest[..rest.find('}')?];
+                    let cap = rule.strip_prefix("{max-width:")?;
+                    let px = cap.trim_start_matches("min(100%,");
+                    px[..px.find("px")?].parse().ok()
+                })
+                .collect()
+        };
+        let multiple = caps("[data-channels=\"multiple\"] .fk-process-schematic");
+        let stacked_single = caps("[data-channels=\"single\"] .fk-process-schematic");
+        assert_eq!(multiple, [320, 220, 220]);
+        assert_eq!(stacked_single, [160, 160]);
+        assert!(multiple[1..].iter().all(|&stacked| stacked < multiple[0]));
+        assert!(stacked_single.iter().all(|&stacked| stacked < 240));
+        assert_eq!(html.matches("<!--linnet-svg-").count(), 1);
+        assert!(!html.contains("<figure") && !html.contains("Process(\""));
+        // Theme-neutral: ink and tints derive from the surrounding text colour.
+        assert!(!html.contains('#'), "hardcoded colour in {html}");
+        assert_eq!(
+            process_mathml(&model, &incoming, slice::from_ref(&photons)).unwrap(),
+            "<math display=\"inline\"><mrow><msup><mi>e</mi><mo>\u{2212}</mo></msup><mo>+</mo>\
+             <msup><mi>e</mi><mo>+</mo></msup><mo stretchy=\"false\">\u{2192}</mo>\
+             <mi>γ</mi><mo>+</mo><mi>γ</mi></mrow></math>"
+        );
+
+        let inclusive = process_html(&model, &incoming, &[photons.clone(), muons]).unwrap();
+        assert_well_formed(&inclusive);
+        assert!(inclusive.contains("data-channels=\"multiple\""));
+        assert!(inclusive.contains("<code>11, -11 \u{2192} 22, 22 | 13, -13</code>"));
+        assert!(inclusive.contains(">2 \u{2192} 2 | 2 (2 final-state alternatives)</td>"));
+        assert!(inclusive.contains(">|</mo><msup><mi>μ</mi><mo>\u{2212}</mo></msup>"));
+
+        let decay =
+            process_html(&model, &ids(&model, &["H"]), &[ids(&model, &["b", "b~"])]).unwrap();
+        assert!(decay.contains("<code>25 \u{2192} 5, -5</code>"));
+        assert!(decay.contains(">1 \u{2192} 2</td>"));
+        assert!(decay.contains(&format!(
+            "<mi>H</mi><mo stretchy=\"false\">\u{2192}</mo><mi>b</mi><mo>+</mo><mover accent=\"true\"><mi>b</mi>{BAR}</mover>"
+        )));
+
+        for outgoing in [vec![vec![]], vec![]] {
+            let vacuum = process_html(&model, &[], &outgoing).unwrap();
+            assert_well_formed(&vacuum);
+            assert!(vacuum.contains("<code>\u{2205} \u{2192} \u{2205}</code>"));
+            assert!(vacuum.contains(">0 \u{2192} 0</td>"));
+            assert!(vacuum.contains(
+                "<mi mathvariant=\"normal\">\u{2205}</mi><mo stretchy=\"false\">\u{2192}</mo><mi mathvariant=\"normal\">\u{2205}</mi>"
+            ));
+        }
+        assert!(process_html(&model, &[ParticleId::from_index(usize::MAX)], &[]).is_err());
     }
 }

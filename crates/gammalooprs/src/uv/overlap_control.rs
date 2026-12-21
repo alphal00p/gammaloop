@@ -209,12 +209,12 @@ impl ExactControlPoint {
                     builder.finish()
                 }
             }
-            AtomView::Add(sum) => Atom::add_many(
+            AtomView::Add(sum) => Atom::sum(
                 sum.iter()
                     .map(|part| self.substitute(part, depth + 1))
                     .collect::<Result<Vec<_>>>()?,
             ),
-            AtomView::Mul(product) => Atom::mul_many(
+            AtomView::Mul(product) => Atom::product(
                 product
                     .iter()
                     .map(|part| self.substitute(part, depth + 1))
@@ -287,7 +287,7 @@ impl ExactControlPoint {
         );
         // Preserve the actual tensor index/representation, not its printed name.
         let start = usize::from(spatial);
-        Ok(Atom::add_many((start..=3).map(|component| {
+        Ok(Atom::sum((start..=3).map(|component| {
             &components[component]
                 * GS.delta_vec
                     .call_args([GS.cind(component), index.to_owned()])

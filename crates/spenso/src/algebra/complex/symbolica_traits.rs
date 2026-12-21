@@ -366,6 +366,11 @@ where
             im: self.im.zero(),
         }
     }
+
+    #[inline(always)]
+    fn conj(&self) -> Self {
+        Complex::new(self.re.clone(), -self.im.clone())
+    }
 }
 
 #[cfg(feature = "symbolica")]
@@ -378,10 +383,6 @@ where
         + RefOne
         + RefZero,
 {
-    #[inline(always)]
-    fn conj(&self) -> Self {
-        Complex::new(self.re.clone(), -self.im.clone())
-    }
     fn i(&self) -> Option<Self> {
         Some(Complex {
             re: self.re.zero(),

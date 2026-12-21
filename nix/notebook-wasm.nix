@@ -91,7 +91,7 @@
     CARGO_TARGET_DIR = "target";
     CARGO_NET_OFFLINE = "true";
     CARGO_PROFILE_RELEASE_LTO = "thin";
-    RUSTFLAGS = "-C link-arg=-sSIDE_MODULE=2";
+    RUSTFLAGS = "-C link-arg=-sSIDE_MODULE=2 -C link-arg=-Wl,--Bsymbolic -C link-arg=-Wl,-O2";
     PYO3_CROSS = "1";
     PYO3_CROSS_PYTHON_VERSION = "3.14";
     PYO3_CROSS_LIB_DIR = "${crossPython}/sysconfigdata";

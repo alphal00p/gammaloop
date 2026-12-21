@@ -1,6 +1,7 @@
 //! Ordered symbolic products with explicit endpoints and their scalar contractions.
 
 use std::collections::HashMap;
+use std::iter;
 use std::slice;
 use std::sync::Arc;
 
@@ -14,12 +15,13 @@ use spenso::{
         slot::IsAbstractSlot,
     },
 };
-use symbolica::atom::Atom;
+use symbolica::atom::{Atom, AtomView};
 
 use super::{
     ExplicitIndexOccurrences, MatrixChannel, PortPair, SymbolicTensor, TensorCompositionError,
     port_atom,
 };
+use crate::tensor::TensorProofs;
 use crate::tensor::inference::{InterfaceInference, TensorInterface};
 
 impl SymbolicTensor<PartialStructure> {
@@ -73,12 +75,12 @@ impl SymbolicTensor<PartialStructure> {
         let slots = value.structure.logical_slots();
         let input = slots[channel.input];
         let output = slots[channel.output];
-        let (coefficient, payload) = value.chain_parts(channel)?;
-        let projected = projector.apply(payload);
-        let expression = if value.is_zero() || coefficient.is_zero() || projected.is_zero() {
+        let parts = value.chain_parts(channel)?;
+        let projected = projector.apply(parts.factors);
+        let expression = if value.is_zero() || parts.coefficient.is_zero() || projected.is_zero() {
             Atom::Zero
         } else {
-            coefficient * SPENSO_TAG.chain(port_atom(input), port_atom(output), [projected])
+            parts.coefficient * SPENSO_TAG.chain(port_atom(input), port_atom(output), [projected])
         };
         // Composition may have materialized anonymous ports into explicit
         // contractions. Their history belongs to the composed carrier, even
@@ -91,10 +93,15 @@ impl SymbolicTensor<PartialStructure> {
                 .get()
                 .expect("published index history"),
         );
-        let value =
-            Self::from_validated_parts(expression, value.structure, occurrences).finish_parts()?;
-        let value =
-            value.validate_rewrite("project_factors", &factors.iter().collect::<Vec<_>>())?;
+        // The composed carrier owns the raw ports of the leaves that
+        // composition rewrote into chain placeholders.
+        let mut projected = Self::from_validated_parts(expression, value.structure, occurrences);
+        projected
+            .proofs
+            .inherit_interfaces([&parts.templates, &value.proofs]);
+        let value = projected
+            .finish_parts()?
+            .validate_rewrite("project_factors", &factors.iter().collect::<Vec<_>>())?;
         let channel = channel.remap_output(input, output, &value.structure)?;
         Ok((value, channel))
     }
@@ -209,11 +216,15 @@ impl SymbolicTensor<PartialStructure> {
                 output: channel.output,
             });
         }
-        let expression = if self.expression.as_view().is_zero() {
-            Atom::Zero
+        let (expression, templates) = if self.expression.as_view().is_zero() {
+            (Atom::Zero, TensorProofs::default())
         } else {
-            let (coefficient, factors) = self.chain_parts(channel)?;
-            coefficient * SPENSO_TAG.chain(port_atom(input), port_atom(output), factors)
+            let parts = self.chain_parts(channel)?;
+            (
+                parts.coefficient
+                    * SPENSO_TAG.chain(port_atom(input), port_atom(output), parts.factors),
+                parts.templates,
+            )
         };
         let structure = Self::composite_interface(
             [input, output].into_iter().chain(
@@ -227,7 +238,7 @@ impl SymbolicTensor<PartialStructure> {
             ),
         );
         self.explicit_index_occurrences()?;
-        Self::from_validated_parts(
+        let mut value = Self::from_validated_parts(
             expression,
             structure,
             Arc::clone(
@@ -236,9 +247,11 @@ impl SymbolicTensor<PartialStructure> {
                     .get()
                     .expect("published index history"),
             ),
-        )
-        .finish_parts()?
-        .validate_rewrite("chain_form", &[self])
+        );
+        value.proofs.inherit_interfaces([&templates, &self.proofs]);
+        value
+            .finish_parts()?
+            .validate_rewrite("chain_form", &[self])
     }
 
     /// Build an ordered chain with explicit input and output slots.
@@ -328,7 +341,7 @@ impl SymbolicTensor<PartialStructure> {
     ) -> Result<Self, TensorCompositionError> {
         let Some((first, factors)) = factors.split_first() else {
             return Self::from_produced_parts(
-                SPENSO_TAG.trace(representation.to_symbolic([]), std::iter::empty::<Atom>()),
+                SPENSO_TAG.trace(representation.to_symbolic([]), iter::empty::<Atom>()),
                 PartialStructure::from_logical_slots([]),
             )
             .map_err(|error| TensorCompositionError::InvalidResultInterface(error.to_string()));
@@ -346,6 +359,167 @@ impl SymbolicTensor<PartialStructure> {
             ));
         }
         value.trace_ports(channel)
+    }
+
+    fn open_chain_form(&self, channel: MatrixChannel) -> Result<Self, TensorCompositionError> {
+        if channel.input == channel.output {
+            return Err(TensorCompositionError::DegenerateChannel {
+                input: channel.input,
+                output: channel.output,
+            });
+        }
+        let slots = self.structure.logical_slots();
+        let input = super::validate_position(&slots, channel.input)?;
+        let output = super::validate_position(&slots, channel.output)?;
+        if !input.rep().matches(&output.rep())
+            || !(input.rep().rep.is_self_dual()
+                || input.rep().rep.is_base() && output.rep().rep.is_dual())
+        {
+            return Err(TensorCompositionError::InvalidChannelOrientation {
+                input: channel.input,
+                output: channel.output,
+            });
+        }
+        let next_open = slots
+            .iter()
+            .filter_map(|slot| match slot.aind {
+                PartialIndex::Open(index) => Some(index.0 + 1),
+                PartialIndex::Explicit(_) => None,
+            })
+            .max()
+            .unwrap_or(0);
+        let open_input = input.rep().slot(PartialIndex::open(next_open));
+        let open_output = output.rep().slot(PartialIndex::open(next_open + 1));
+        let (expression, templates) = if self.expression.as_view().is_zero() {
+            (Atom::Zero, TensorProofs::default())
+        } else {
+            let parts = self.chain_parts(channel)?;
+            (
+                parts.coefficient
+                    * SPENSO_TAG.chain(
+                        port_atom(open_input),
+                        port_atom(open_output),
+                        parts.factors,
+                    ),
+                parts.templates,
+            )
+        };
+        let structure = Self::composite_interface(
+            [open_input, open_output].into_iter().chain(
+                slots
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(position, _)| {
+                        *position != channel.input && *position != channel.output
+                    })
+                    .map(|(_, slot)| slot),
+            ),
+        );
+        self.explicit_index_occurrences()?;
+        let mut value = Self::from_validated_parts(
+            expression,
+            structure,
+            Arc::clone(
+                self.proofs
+                    .occurrences
+                    .get()
+                    .expect("published index history"),
+            ),
+        );
+        value.proofs.inherit_interfaces([&templates, &self.proofs]);
+        value
+            .finish_parts()?
+            .validate_rewrite("open_chain_form", &[self])
+    }
+
+    /// Close an ordered factor sequence into a non-cyclic trace starting at
+    /// `reading_point`, emitting `spenso::trace(rep, spenso::ordered(...))`.
+    ///
+    /// Unlike [`Self::trace`], each factor is composed along its matrix channel
+    /// so the exact factor sequence and reading cut are preserved symbolically.
+    pub fn trace_ordered(
+        representation: Representation<LibraryRep>,
+        factors: &[Self],
+        reading_point: usize,
+    ) -> Result<Self, TensorCompositionError> {
+        let Some(first) = factors.first() else {
+            if reading_point > 0 {
+                return Err(TensorCompositionError::InvalidResultInterface(format!(
+                    "reading point {reading_point} is outside a trace of length 0"
+                )));
+            }
+            return Self::from_produced_parts(
+                SPENSO_TAG.trace(representation.to_symbolic([]), iter::empty::<Atom>()),
+                PartialStructure::from_logical_slots([]),
+            )
+            .map_err(|error| TensorCompositionError::InvalidResultInterface(error.to_string()));
+        };
+        let mut channels = Vec::with_capacity(factors.len());
+        let mut endpoints = Vec::with_capacity(factors.len());
+        for factor in factors {
+            let mut channel = factor
+                .matrix_channel()
+                .ok_or(TensorCompositionError::NoMatrixChannel)?;
+            let slots = factor.structure.logical_slots();
+            if slots[channel.input].rep() != representation
+                || !representation.matches(&slots[channel.output].rep())
+            {
+                return Err(TensorCompositionError::InvalidResultInterface(
+                    "trace representation does not match the factor channel".into(),
+                ));
+            }
+            // Fully labeled self-dual axes sort by index, while a Dirac leaf's
+            // row and column still follow the order of its first two arguments.
+            if let (PartialIndex::Explicit(_), PartialIndex::Explicit(_)) =
+                (slots[channel.input].aind, slots[channel.output].aind)
+                && let AtomView::Fun(leaf) = factor.expression.as_view()
+                && leaf.get_symbol() != SPENSO_TAG.chain
+                && leaf.get_nargs() >= 2
+                && leaf.get(0) == port_atom(slots[channel.output]).as_view()
+                && leaf.get(1) == port_atom(slots[channel.input]).as_view()
+            {
+                channel = MatrixChannel {
+                    input: channel.output,
+                    output: channel.input,
+                };
+            }
+            endpoints.push((slots[channel.input].aind, slots[channel.output].aind));
+            channels.push(channel);
+        }
+        for ((_, output), (input, _)) in endpoints.iter().zip(endpoints.iter().cycle().skip(1)) {
+            if let (PartialIndex::Explicit(a), PartialIndex::Explicit(b)) = (output, input)
+                && a != b
+            {
+                return Err(TensorCompositionError::InvalidResultInterface(
+                    "explicit channel labels must connect adjacent ordered trace factors in the supplied order"
+                        .into(),
+                ));
+            }
+        }
+        let mut value = first.open_chain_form(channels[0])?;
+        let mut channel = MatrixChannel {
+            input: 0,
+            output: 1,
+        };
+        for (factor, factor_channel) in factors[1..].iter().zip(&channels[1..]) {
+            let opened = factor.open_chain_form(*factor_channel)?;
+            let input = value.structure.logical_slots()[channel.input];
+            let output = opened.structure.logical_slots()[1];
+            value = value.compose(
+                &opened,
+                channel,
+                MatrixChannel {
+                    input: 0,
+                    output: 1,
+                },
+            )?;
+            channel = MatrixChannel {
+                input: 0,
+                output: 1,
+            }
+            .remap_output(input, output, &value.structure)?;
+        }
+        value.trace_ports_ordered(channel, reading_point)
     }
 }
 

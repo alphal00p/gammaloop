@@ -256,8 +256,7 @@ representation for stability levels that omit `three_dimensional_representation`
 LTD requires `global.generation.uv.local_uv_cts_from_expanded_4d_integrands = true` and automatically
 selects complete residue sums. Generation orientation filters and runtime selection or sampling of
 individual orientations are unavailable for these integrands: LTD's cancellation of H-surfaces
-requires summing its residues. Both representations support vacuum and equilibrium
-media, including vacuum subtraction in medium modes. Projected four-dimensional
+requires summing its residues. Projected four-dimensional
 UV counterterms use the vacuum limit of the UV subgraph while retaining the
 medium dependence of the cograph. Direct three-dimensional UV remains CFF-only.
 Both representations share the generated graph and four-dimensional UV counterterms;

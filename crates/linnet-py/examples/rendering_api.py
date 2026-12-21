@@ -66,10 +66,11 @@ def _(mo):
 def _(lp, mo):
     layout_algorithm = mo.ui.dropdown(
         options={
-            "Stable layered": lp.LayoutAlgorithm.StableLayered,
+            "ImPrEd": lp.LayoutAlgorithm.Impred,
             "Force": lp.LayoutAlgorithm.Force,
+            "Stable layered": lp.LayoutAlgorithm.StableLayered,
         },
-        value="Force",
+        value="ImPrEd",
         label="Layout",
     )
     custom_theme = mo.ui.checkbox(
@@ -198,7 +199,9 @@ def _(
         name="document-intake-workflow",
     )
 
-    if layout_algorithm.value == lp.LayoutAlgorithm.Force:
+    if layout_algorithm.value == lp.LayoutAlgorithm.Impred:
+        _layouts = lp.LayoutSettings(algorithm=lp.LayoutAlgorithm.Impred)
+    elif layout_algorithm.value == lp.LayoutAlgorithm.Force:
         _layouts = lp.LayoutSettings(
             algorithm=lp.LayoutAlgorithm.Force,
             direction=lp.LayoutDirection.Right,
@@ -225,36 +228,26 @@ def _(
 
         def _channel_drawing(edge):
             _paint = _channel_colors.get(edge.data.protocol, lp.Color("black"))
+            _dash = (
+                lp.Dash(lp.DashPattern.Dashed)
+                if edge.data.protocol == "stream"
+                else lp.Dash(lp.DashPattern.Dotted)
+                if edge.data.protocol == "append log"
+                else lp.Dash(lp.DashPattern.Solid)
+            )
             return lp.EdgeDrawing(
                 label=lp.TextLabel(edge.name or edge.data.protocol, fill=_paint),
                 style={
                     "stroke": lp.Stroke(
                         paint=_paint,
-                        thickness=lp.Length.pt(0.7),
+                        thickness=lp.Length.pt(1.0),
+                        dash=_dash,
                     )
                 },
-                decoration=(
-                    lp.Pattern.Wave if edge.data.protocol == "stream" else lp.INHERIT
-                ),
-            )
-
-        def _direction_drawing(half_edge):
-            _edge = half_edge.edge
-            _arrow_half = _edge.sink if _edge.sink is not None else _edge.source
-            if _arrow_half is None or half_edge.index != _arrow_half.index:
-                return None
-            return lp.HalfEdgeDrawing(
-                style={
-                    "mark": lp.Mark.straight(),
-                    "mark-position": lp.MarkPosition.CenterIfDangling,
-                    "mark-orientation": lp.MarkOrientation.Edge,
-                }
             )
 
         graph.render_config.selectors = lp.DrawingSelectors(
             edge=_channel_drawing,
-            source=_direction_drawing,
-            sink=_direction_drawing,
         )
     mo.md(f"Constructed **{graph.n_nodes} nodes and {graph.n_edges} edges**.")
     return graph, receive_data, request_channel, request_port, runtime_context
@@ -273,7 +266,7 @@ def _(custom_theme, graph, mo):
 
     The next cell keeps and displays a `DiagramView`, so the notebook browser
     measures its labels before drawing. Generic drawings show
-    $n_i$ and $e_i$; the optional control adds $h_i$. {_overlay_note}
+    $n_i$ and $e_i$. {_overlay_note}
 
     `{graph!r}`
     """)
@@ -349,7 +342,9 @@ def _(
 ):
     _node_identity = graph.node("receive").data is receive_data
     _edge_identity = graph.edge("requests").data is request_channel
-    _half_edge_identity = graph.edge("requests").sink.data is request_port
+    _request_sink = graph.edge("requests").sink
+    assert _request_sink is not None
+    _half_edge_identity = _request_sink.data is request_port
     _shared_alias = (
         graph.node("receive").data.runtime_context
         is graph.edge("requests").data.runtime_context

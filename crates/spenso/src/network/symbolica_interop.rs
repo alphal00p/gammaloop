@@ -171,8 +171,8 @@ impl<K: std::fmt::Debug + Display, Aind: AbsInd> NetworkGraph<K, Symbol, Aind> {
             return Ok(result);
         }
         match op {
-            NetworkOp::Sum => Ok(Atom::add_many(children)),
-            NetworkOp::Product => Ok(Atom::mul_many(children)),
+            NetworkOp::Sum => Ok(Atom::sum(children)),
+            NetworkOp::Product => Ok(Atom::product(children)),
             NetworkOp::Neg | NetworkOp::Power(_) | NetworkOp::Function(_) => {
                 let [value]: [Atom; 1] = children.try_into().map_err(|_| {
                     TensorNetworkError::Other(eyre!(

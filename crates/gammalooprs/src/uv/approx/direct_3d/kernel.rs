@@ -959,22 +959,21 @@ impl Direct3dApproximation<'_> {
                 else {
                     return Ok(atom.clone());
                 };
-                let result =
-                    Atom::add_many(coefficients.into_iter().map(|(power, coefficient)| {
-                        let mut keys = std::collections::BTreeSet::new();
-                        let family = symbol!("gammalooprs::uv::numerator_family");
-                        coefficient.visitor(&mut |part| {
-                            if let AtomView::Fun(call) = part
-                                && call.get_symbol() == family
-                            {
-                                keys.insert(part.to_owned());
-                                return false;
-                            }
-                            true
-                        });
-                        let keys = keys.into_iter().collect_vec();
-                        power * coefficient.cancel_scalar_poles(&keys)
-                    }));
+                let result = Atom::sum(coefficients.into_iter().map(|(power, coefficient)| {
+                    let mut keys = std::collections::BTreeSet::new();
+                    let family = symbol!("gammalooprs::uv::numerator_family");
+                    coefficient.visitor(&mut |part| {
+                        if let AtomView::Fun(call) = part
+                            && call.get_symbol() == family
+                        {
+                            keys.insert(part.to_owned());
+                            return false;
+                        }
+                        true
+                    });
+                    let keys = keys.into_iter().collect_vec();
+                    power * coefficient.cancel_scalar_poles(&keys)
+                }));
                 let result = if result.as_view().get_byte_size() < atom.as_view().get_byte_size() {
                     #[cfg(test)]
                     pole_audit::record(

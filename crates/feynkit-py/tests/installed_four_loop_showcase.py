@@ -48,13 +48,14 @@ def main():
     assert len(regression) == 1, f"expected one diagram with ID {contract_id}"
     selected["contract-regression"] = regression[0]
     assert counts[regression[0]] == {"g": 10}
+    assert initial["explorer"].value.name == result[0].name
     for label, index in selected.items():
         _, values = notebook.app.run(
             defs={
                 "generation_result": result,
                 "model": initial["model"],
                 "process": initial["process"],
-                "topology_choice": SimpleNamespace(value=index),
+                "explorer": SimpleNamespace(value=result[index]),
             }
         )
         assert values["numerator"].structure.rank == 4

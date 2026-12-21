@@ -60,12 +60,7 @@ fn diagram_inputs(generator: &Generator, case: &Case) -> (NumeratorOptions, Vec<
         plan,
         ..
     } = generator
-        .search(
-            &case.request(&generator.model),
-            Classes::Auto,
-            |_, _| {},
-            |_, _| {},
-        )
+        .search(&case.request(&generator.model), Classes::Auto)
         .unwrap();
     let run = EngineRun::default();
     let inputs = plan

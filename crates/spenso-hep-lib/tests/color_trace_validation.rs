@@ -68,7 +68,7 @@ fn multiply(left: &Matrix, right: &Matrix) -> Matrix {
         .map(|i| {
             (0..size)
                 .map(|j| {
-                    scalar(Atom::add_many(
+                    scalar(Atom::sum(
                         (0..size)
                             .filter(|&k| !left[i][k].is_zero() && !right[k][j].is_zero())
                             .map(|k| &left[i][k] * &right[k][j]),
@@ -173,7 +173,7 @@ impl Components {
                 multiply(&product, &matrices[a])
             })
         };
-        let value = scalar(Atom::add_many((0..size).map(|i| matrix[i][i].clone())));
+        let value = scalar(Atom::sum((0..size).map(|i| matrix[i][i].clone())));
         self.traces.insert(key, value.clone());
         value
     }
@@ -294,7 +294,7 @@ impl Components {
                     let trace = if head == CS.idx {
                         self.trace(adjoint, false, vec![0, 0])
                     } else {
-                        Atom::add_many((0..8).map(|a| self.trace(adjoint, false, vec![a, a])))
+                        Atom::sum((0..8).map(|a| self.trace(adjoint, false, vec![a, a])))
                             / Atom::num(if adjoint { 8 } else { 3 })
                     };
                     Kind::Scalar(scalar(Atom::num(sign) * trace))
@@ -441,7 +441,7 @@ impl Component {
         }
         if let Some(label) = self.summed.get(position) {
             assert!(!bindings.contains_key(label));
-            let result = Atom::add_many((0..8).map(|value| {
+            let result = Atom::sum((0..8).map(|value| {
                 bindings.insert(label.clone(), value);
                 self.sum_indices(data, bindings, position + 1)
             }));
@@ -450,9 +450,7 @@ impl Component {
         }
         match &self.kind {
             Kind::Scalar(value) => value.clone(),
-            Kind::Sum(terms) => scalar(Atom::add_many(
-                terms.iter().map(|x| x.evaluate(data, bindings)),
-            )),
+            Kind::Sum(terms) => scalar(Atom::sum(terms.iter().map(|x| x.evaluate(data, bindings)))),
             Kind::Product(factors) => {
                 let mut product = Atom::num(1);
                 for factor in factors
@@ -722,7 +720,7 @@ fn assert_repeated_case(adjoint: bool) {
     // Sum the shared colour coordinate explicitly in the original matrix
     // product, independent of both the tensor parser and the output oracle.
     let expected =
-        scalar(Atom::add_many((0..8).map(|a| {
+        scalar(Atom::sum((0..8).map(|a| {
             components.trace(adjoint, false, vec![a, 7, 7, 7, a, 7, 7, 7])
         })));
     assert!(!expected.is_zero());
@@ -744,7 +742,7 @@ fn assert_cycle_case(length: usize, flipped: bool) {
     let internal = (0..length)
         .map(|i| coad.to_symbolic([Atom::from(AbstractIndex::Normal(i).scoped(scope))]))
         .collect::<Vec<_>>();
-    let cycle = Atom::mul_many((0..length).map(|i| {
+    let cycle = Atom::product((0..length).map(|i| {
         let left = &internal[i];
         let right = &internal[(i + 1) % length];
         let external = coad.to_symbolic([external[i].clone()]);
@@ -886,7 +884,7 @@ fn reduced_scalar(case: &str, source: &Atom, settings: &AlgebraSettings) -> Atom
 fn signed_graph_zero_reduces_algebraically() {
     let mut components = Components::new();
     let edge = |i: usize, j: usize| adjoint_label(&format!("bipartite_{i}{j}"));
-    let graph = Atom::mul_many(
+    let graph = Atom::product(
         (0..3)
             .map(|i| idenso::color_f!(edge(i, 0), edge(i, 1), edge(i, 2)))
             .chain((0..3).map(|j| idenso::color_f!(edge(0, j), edge(1, j), edge(2, j)))),
@@ -936,7 +934,7 @@ fn wildcard_spelled_labels_reach_structural_zeros() {
         * idenso::color_cas!(2, coad).pow(Atom::num(4))
         / Atom::num(4);
     for suffix in ["", "_"] {
-        let graph = Atom::mul_many(edges.map(|labels| {
+        let graph = Atom::product(edges.map(|labels| {
             let [x, y, z] = labels.map(|label| adjoint_label(&format!("fk0522_a{label}{suffix}")));
             idenso::color_f!(x, y, z)
         }));
@@ -960,7 +958,7 @@ fn equal_generated_states_merge_behind_a_spectator() {
         let internal = (0..5)
             .map(|i| adjoint_label(&format!("{prefix}{i}")))
             .collect::<Vec<_>>();
-        Atom::mul_many(
+        Atom::product(
             (0..5).map(|i| idenso::color_f!(&internal[i], &internal[(i + 1) % 5], &external[i])),
         )
     };
@@ -1355,7 +1353,7 @@ fn summand_local_dummies_shadowing_outer_labels() {
         )
     };
     let f = |x: &str, y: &str, z: &str| idenso::color_f!(slot(x), slot(y), slot(z));
-    let cycle = Atom::mul_many([
+    let cycle = Atom::product([
         f("e0", "x1", "x0"),
         f("e1", "x1", "x2"),
         f("x0", "x4", "e4"),
@@ -1632,7 +1630,7 @@ fn foreign_factors_stay_factored_beside_closed_colour() {
             }))
         };
         let v = |k: usize| label(&format!("v{k}"));
-        let product = |factors: Vec<Atom>| Atom::mul_many(factors.iter());
+        let product = |factors: Vec<Atom>| Atom::product(factors.iter());
         // f(a,b,c) * (v0 f(a,b,c) + v1 f(a,c,b)): the minimal reproducer.
         let m1 = f("a", "b", "c") * (v(0) * f("a", "b", "c") + v(1) * f("a", "c", "b"));
         // FK0945: labels in an order whose prefixes close structure constants
@@ -1750,7 +1748,7 @@ fn foreign_factors_stay_factored_beside_closed_colour() {
             let mut nonzero = false;
             for zz in 0..8 {
                 let mut bindings = Bindings::from([(label("zz"), zz)]);
-                let expected = scalar(Atom::add_many(kept.iter().map(|(tensor, core)| {
+                let expected = scalar(Atom::sum(kept.iter().map(|(tensor, core)| {
                     core * components
                         .compile(tensor.as_view())
                         .evaluate(&mut components, &mut bindings.clone())

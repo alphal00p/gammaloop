@@ -8,14 +8,12 @@ uses a document-processing workflow to explore the default drawing, layout selec
 styles computed from application data. Begin with the #link("quickstart/python/")[Python
 quickstart] for installation and basic graph queries.
 
-The notebook below loads automatically when it comes into view. Python and Linnet
-run through WebAssembly; the browser measures MathML labels for native graph drawing.
-The first visit downloads their dependencies;
-no local Python installation or notebook server is needed.
+The notebook below loads automatically when it comes into view. The first run downloads
+Python and the example packages.
 
 == Try the rendering API
 
-Choose a layout and enable the custom line theme or half-edge IDs. Each change rebuilds the
+Choose a layout and optionally enable the custom Python line theme. Each change rebuilds the
 example graph and redraws it. The cells are editable, so you can change the workflow or its
 selectors and run the affected cell with its play button.
 
@@ -26,9 +24,9 @@ selectors and run the affected cell with its play button.
     "aria-label": "Linnet Python rendering notebook",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This interactive notebook requires JavaScript and this documentation build's notebook
-      assets. The #source-link("crates/linnet-py/examples/rendering_api.py", label: "rendering notebook source")
-      is also available to run locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("crates/linnet-py/examples/rendering_api.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {
@@ -39,13 +37,14 @@ selectors and run the affected cell with its play button.
 
 == What to explore
 
-- Switch between *Force* and *Stable layered*. Both render the same graph; force layout tunes
-  geometric positions, while the layered layout organizes the workflow in its chosen direction.
+- Switch between *ImPrEd*, *Force*, and *Stable layered*. All three render the same graph:
+  ImPrEd is Linnet's default planarization pipeline, Force tunes geometric positions directly,
+  and Stable layered organizes the workflow in its chosen direction.
 - Enable *Custom Python line theme*. Edge selectors inspect each channel's protocol to choose
-  its color, label, and pattern. Endpoint selectors place direction marks using source/sink flow.
+  its color, label, and dash style.
 - Compare the incoming request and outgoing publication with internal edges. The notebook
   reports the node, edge, and half-edge counts below the drawings.
-- Switch the node store and inspect the payload checks. Node, edge, and endpoint dataclass
+- Inspect the payload checks below the drawing. Node, edge, and endpoint dataclass
   instances remain attached by identity, including their shared runtime object.
 
 == Default layout and controls
@@ -77,12 +76,13 @@ such as `LayoutAlgorithm.Force` continue to select their respective algorithms.
 
 Returning a `Graph` from a cell invokes its notebook display representation.
 `view = graph.render()` captures selectors and settings in a `DiagramView`;
-displaying it shows a complete snapshot. When AnyWidget is installed, it also
+displaying it shows a complete snapshot. In Marimo (over `MarimoComm` directly, without
+requiring `anywidget`) and in IPython/Jupyter when `anywidget` is installed, it also
 measures MathML labels in the actual notebook browser and refreshes the drawing
 through the existing native `Scene::render` path. Snapshot display does not wait
 for font loading; exact measurements still require the bundled font.
 Marimo isolates the drawing in a frame and reveals it after its theme, controls
-and initial size are ready, including when AnyWidget is absent.
+and initial size are ready, including when `anywidget` is absent.
 The completed drawing has hover labels, pinned click details and local selection
 using Shift-, Ctrl-, or Meta-click. These interactions do not update Python graph
 selections automatically. Display `view` directly in Marimo, IPython or Jupyter.
@@ -139,8 +139,9 @@ Playwright and Chromium. Alternatively, a browser can measure the probes from
 Default `view.snapshot()`, `view.to_svg()` and `view.to_html()` export complete
 static output without launching a browser. They reuse completed measurements,
 otherwise use optional typst-py outlining when available, otherwise estimated
-STIX MathML label bounds. Estimates leave measurement pending. Installing
-`anywidget` adds live notebook measurement; earlier snapshots remain immutable.
+STIX MathML label bounds. Estimates leave measurement pending. Marimo runs live
+notebook measurement over `MarimoComm` directly; in IPython/Jupyter, installing
+`anywidget` adds the same live measurement. Earlier snapshots remain immutable.
 
 
 Use `outlined = view.outlined()` for vector-label SVG through optional Python

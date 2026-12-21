@@ -3001,7 +3001,7 @@ mod tests {
             ),
         ] {
             let source = &spectator
-                * Atom::mul_many(
+                * Atom::product(
                     axes.iter()
                         .map(|axis| function!(GS.loop_mom, 1, GS.cind(*axis))),
                 );
@@ -3024,7 +3024,7 @@ mod tests {
             assert_eq!(
                 source,
                 &spectator
-                    * Atom::mul_many(axes.iter().map(|axis| function!(
+                    * Atom::product(axes.iter().map(|axis| function!(
                         GS.loop_mom,
                         1,
                         GS.cind(*axis)
@@ -3052,7 +3052,7 @@ mod tests {
         let spectator = parse!("(angular_lift_spectator_a+angular_lift_spectator_b)^11");
         let component = |loop_id, axis| function!(GS.loop_mom, loop_id, GS.cind(axis));
         let physical_pair = |left, right| {
-            Atom::add_many((0..4).map(|axis| {
+            Atom::sum((0..4).map(|axis| {
                 let sign = if (Minkowski {}).is_neg(axis) { -1 } else { 1 };
                 Atom::num(sign) * component(left, axis) * component(right, axis)
             }))
@@ -3958,7 +3958,7 @@ mod tests {
         ];
         let slash = |left: &Atom, right: &Atom, slot: &Atom| {
             &velocity[0] * function!(AGS.gamma0, left, right)
-                + Atom::add_many(
+                + Atom::sum(
                     (1..4)
                         .map(|axis| &velocity[axis] * function!(GS.delta_vec, GS.cind(axis), slot)),
                 ) * function!(AGS.gamma, left, right, slot)

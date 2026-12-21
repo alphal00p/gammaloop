@@ -1,12 +1,29 @@
-use std::{cmp::Ordering, collections::BTreeSet};
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
+use bincode_trait_derive::{Decode, Encode};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{FourMomentum, KinematicScalar, momentum::wrapped_delta_phi};
+use crate::momentum;
+use crate::{FourMomentum, KinematicScalar};
 
 /// Generalized-kt exponent choices supported by FastJet's standard algorithms.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    Encode,
+    Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum JetAlgorithm {
     /// `p = 1`: soft particles cluster first.
@@ -174,6 +191,14 @@ pub struct Jet<T> {
 }
 
 impl<T: KinematicScalar> Jet<T> {
+    /// Construct an unrecombined jet with one original constituent index.
+    pub fn from_momentum(index: usize, momentum: FourMomentum<T>) -> Self {
+        Self {
+            momentum,
+            constituents: vec![index],
+        }
+    }
+
     /// Transverse momentum.
     pub fn pt(&self) -> T {
         self.momentum.pt()
@@ -364,7 +389,7 @@ fn pair_distance<T: KinematicScalar>(
     let scale = scale_for_algorithm(&left.pt_squared, algorithm)
         .minimum(scale_for_algorithm(&right.pt_squared, algorithm));
     let delta_rapidity = left.rapidity.clone() - right.rapidity.clone();
-    let delta_phi = wrapped_delta_phi(left.phi.clone(), right.phi.clone());
+    let delta_phi = momentum::wrapped_delta_phi(left.phi.clone(), right.phi.clone());
     let angular_distance = delta_rapidity.clone() * delta_rapidity + delta_phi.clone() * delta_phi;
     match scale {
         Distance::Finite(scale) => {

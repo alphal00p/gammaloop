@@ -56,14 +56,13 @@ from symbolica.community.graph import Bridges
 
 model = fk.Model("crates/feynkit-py/tests/fixtures/scalars_2p_3p.json")
 request = model.process(["scalar_0"], ["scalar_0"]).amplitude(
-    loops=fk.Loops.total(1),
+    loops=1,
     restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-    topology=fk.TopologyRules(
+    topology=fk.TopologyRules.amputated(
         max_vertices=2, self_loops=False, bridges=Bridges.one_pi_in_loops(),
-        self_energies=fk.Veto.all(), tadpoles=fk.Veto.all(), snails=fk.Veto.massless(),
     ),
 )
-diagrams = request.generate().build()
+diagrams = request.build()
 diagram = diagrams[0]
 family = diagram.integral_family()
 p = family.external_momenta[0]

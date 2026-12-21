@@ -271,7 +271,8 @@ pub(crate) fn axis_objects(py: Python<'_>, slots: Vec<PartialSlot>) -> PyResult<
 pub(crate) fn axis_shape(py: Python<'_>, slots: Vec<PartialSlot>) -> PyResult<Py<PyTuple>> {
     let shape = slots
         .into_iter()
-        .map(|slot| match slot.rep().dim {
+        // A slice has as many components as its length.
+        .map(|slot| match slot.rep().dim.size() {
             Dimension::Concrete(n) => n
                 .into_pyobject(py)
                 .map(|v| v.into_any().unbind())
@@ -443,6 +444,7 @@ impl SpensoTensorStructure {
     /// -------
     /// tuple of int or Expression
     ///     Concrete dimensions are integers; symbolic dimensions remain expressions.
+    ///     A ``Representation.slice`` contributes its length.
     ///
     /// Examples
     /// --------

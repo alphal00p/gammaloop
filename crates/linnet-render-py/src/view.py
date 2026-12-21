@@ -62,6 +62,249 @@ def scripts(templates, interactive):
     return list(dict.fromkeys(parser.sources))
 
 
+def _marimo_comm_backend():
+    """Return Marimo's direct widget comm primitives when real Marimo is loaded.
+
+    Bypassing ``anywidget`` avoids importing ``ipywidgets`` and ``IPython`` in
+    Marimo notebooks (saving ~2.5s on desktop WASM and ~18s on mobile Safari)
+    while speaking the exact ``marimo-anywidget`` comm protocol.
+    """
+    import sys
+    import types
+
+    marimo = sys.modules.get("marimo")
+    if not isinstance(marimo, types.ModuleType) or not hasattr(
+        getattr(marimo, "ui", None), "anywidget"
+    ):
+        return None
+    try:
+        from marimo._plugins.ui._impl.anywidget.init import (
+            WIDGET_COMM_MANAGER,
+            CommLifecycleItem,
+        )
+        from marimo._plugins.ui._impl.comm import MarimoComm
+        from marimo._runtime.context import ContextNotInitializedError, get_context
+    except ImportError:
+        return None
+    return (
+        marimo,
+        MarimoComm,
+        WIDGET_COMM_MANAGER,
+        CommLifecycleItem,
+        get_context,
+        ContextNotInitializedError,
+    )
+
+
+def marimo_comm_available():
+    """Whether Marimo's native widget comm backend can host live widgets directly."""
+    return _marimo_comm_backend() is not None
+
+
+def _diagram_esm(javascript):
+    import base64
+    import json
+
+    # AnyWidget loads each source through a fresh Blob URL. Importing a stable
+    # inner URL gives the browser one module owner for document-scoped caches.
+    module_url = "data:text/javascript;base64," + base64.b64encode(
+        javascript.encode("utf-8")
+    ).decode("ascii")
+    module = json.dumps(module_url)
+    return f"export {{ default, measure }} from {module};"
+
+
+def _strip_font_block(html, font_css):
+    # Only the exact block owned by native capture is transported as a
+    # separate resource. Immutable exports retain their embedded font.
+    if font_css:
+        html = html.replace(
+            '<style data-linnet-font="true"><![CDATA[' + font_css + "]]></style>",
+            "",
+        )
+        html = html.replace(
+            '<style data-linnet-font="true">' + font_css + "</style>", ""
+        )
+    return html
+
+
+def marimo_widget(view, request, javascript, completed=None, scripts=()):
+    """Host a live diagram widget directly on Marimo's comm without importing anywidget."""
+    from uuid import uuid4
+
+    backend = _marimo_comm_backend()
+    if backend is None:
+        raise ImportError("Marimo widget comm backend is unavailable")
+    (
+        marimo,
+        MarimoComm,
+        comm_manager,
+        CommLifecycleItem,
+        get_context,
+        ContextNotInitializedError,
+    ) = backend
+
+    esm = _diagram_esm(javascript)
+
+    class MarimoDiagramWidget:
+        _esm = esm
+
+        def __init__(self, owner, initial, html, script_sources):
+            initial = dict(initial)
+            self._font_css = initial.pop("font_css")
+            self._view = owner
+            self._views = set()
+            self._callbacks = []
+            rendered = (
+                {
+                    "id": initial["id"],
+                    "html": _strip_font_block(html, self._font_css),
+                }
+                if html is not None
+                else {}
+            )
+            self._state = {
+                "request": initial,
+                "rendered": rendered,
+                "font": {},
+                "scripts": list(script_sources),
+            }
+            self._model_id = uuid4().hex
+            init_state = {
+                **self._state,
+                "_esm": self._esm,
+                "_model_module": "anywidget",
+            }
+            self.comm = MarimoComm(
+                comm_id=self._model_id,
+                comm_manager=comm_manager,
+                target_name="jupyter.widget",
+                data={"state": init_state, "buffer_paths": [], "method": "open"},
+                buffers=[],
+            )
+            self.comm.on_msg(self._handle_comm_msg)
+            try:
+                get_context().cell_lifecycle_registry.add(CommLifecycleItem(self.comm))
+            except ContextNotInitializedError:
+                pass
+            self.on_msg(self._receive)
+
+        @property
+        def request(self):
+            return self._state["request"]
+
+        @request.setter
+        def request(self, value):
+            self._set_trait("request", value)
+
+        @property
+        def rendered(self):
+            return self._state["rendered"]
+
+        @rendered.setter
+        def rendered(self, value):
+            self._set_trait("rendered", value)
+
+        @property
+        def font(self):
+            return self._state["font"]
+
+        @font.setter
+        def font(self, value):
+            self._set_trait("font", value)
+
+        @property
+        def scripts(self):
+            return self._state["scripts"]
+
+        @scripts.setter
+        def scripts(self, value):
+            self._set_trait("scripts", value)
+
+        def _set_trait(self, name, value):
+            self._state[name] = value
+            self.comm.send(
+                data={"method": "update", "state": {name: value}, "buffer_paths": []},
+                buffers=[],
+            )
+
+        def get_state(self):
+            return dict(self._state)
+
+        def set_state(self, state):
+            if isinstance(state, dict):
+                self._state.update(state)
+
+        def on_msg(self, callback, remove=False):
+            if remove:
+                if callback in self._callbacks:
+                    self._callbacks.remove(callback)
+            else:
+                self._callbacks.append(callback)
+
+        def send(self, content, buffers=None):
+            self.comm.send(
+                data={"method": "custom", "content": content},
+                buffers=buffers or [],
+            )
+
+        def _handle_comm_msg(self, msg):
+            data = (msg.get("content") or {}).get("data") or {}
+            method = data.get("method")
+            if method == "custom":
+                content = data.get("content")
+                buffers = msg.get("buffers") or []
+                for callback in list(self._callbacks):
+                    callback(self, content, buffers)
+            elif method == "update":
+                self.set_state(data.get("state"))
+
+        def _receive(self, widget, content, buffers):
+            if not isinstance(content, dict):
+                return
+            action = content.get("action")
+            if action == "attach":
+                self._views.add(content["view"])
+            elif action == "dispose":
+                # Detaching a frontend does not close a retained widget's comm.
+                self._views.discard(content["view"])
+            elif action == "font" and self._view is not None:
+                if content.get("key") == self.request["font_key"]:
+                    self.font = {"key": self.request["font_key"], "css": self._font_css}
+            elif action == "measure" and self._view is not None:
+                receipt = content.get("measurements", {})
+                if (
+                    not isinstance(receipt, dict)
+                    or not self.request.get("pending", True)
+                    or receipt.get("id") != self.request["id"]
+                ):
+                    return
+                try:
+                    snapshot = self._view.measured(measurements=receipt)
+                    self.request = {**self.request, "pending": False}
+                    self.rendered = {
+                        "id": self.request["id"],
+                        "html": _strip_font_block(snapshot.to_html(), self._font_css),
+                    }
+                except Exception as error:  # noqa: BLE001 -- Report failures in the widget.
+                    # A reentrant/concurrent completion may already have won.
+                    # Keep the initial static snapshot on malformed receipts.
+                    if not self.rendered.get("html"):
+                        self.rendered = {"id": self.request["id"], "error": str(error)}
+
+        def _notebook_html(self, html):
+            return _strip_font_block(html, self._font_css)
+
+        def close(self):
+            if getattr(self, "_view", None) is not None:
+                self.on_msg(self._receive, remove=True)
+                self._view = None
+                self._font_css = ""
+            self.comm.close()
+
+    return marimo.ui.anywidget(MarimoDiagramWidget(view, request, completed, scripts))
+
+
 def widget(view, request, javascript, completed=None, scripts=()):
     # Imports may release the GIL. lru_cache alone permits concurrent initial
     # misses to construct separate classes for the same source.
@@ -82,18 +325,10 @@ def _widget_class(javascript):
             "Scripts can explicitly use measured(browser='chromium')."
         ) from error
 
-    import base64
-    import json
-
-    # AnyWidget loads each source through a fresh Blob URL. Importing a stable
-    # inner URL gives the browser one module owner for document-scoped caches.
-    module_url = "data:text/javascript;base64," + base64.b64encode(
-        javascript.encode("utf-8")
-    ).decode("ascii")
-    module = json.dumps(module_url)
+    esm = _diagram_esm(javascript)
 
     class DiagramWidget(anywidget.AnyWidget):
-        _esm = f"export {{ default, measure }} from {module};"
+        _esm = esm
         request = traitlets.Dict().tag(sync=True)
         rendered = traitlets.Dict().tag(sync=True)
         font = traitlets.Dict().tag(sync=True)
@@ -108,7 +343,7 @@ def _widget_class(javascript):
             if html is not None:
                 self.rendered = {
                     "id": self.request["id"],
-                    "html": self._notebook_html(html),
+                    "html": _strip_font_block(html, self._font_css),
                 }
             self.on_msg(self._receive)
 
@@ -135,7 +370,7 @@ def _widget_class(javascript):
                     self.request = {**self.request, "pending": False}
                     self.rendered = {
                         "id": self.request["id"],
-                        "html": self._notebook_html(snapshot.to_html()),
+                        "html": _strip_font_block(snapshot.to_html(), self._font_css),
                     }
                 except Exception as error:  # noqa: BLE001 -- Report failures in the widget.
                     # A reentrant/concurrent completion may already have won.
@@ -144,19 +379,7 @@ def _widget_class(javascript):
                         self.rendered = {"id": self.request["id"], "error": str(error)}
 
         def _notebook_html(self, html):
-            # Only the exact block owned by native capture is transported as a
-            # separate resource. Immutable exports retain their embedded font.
-            if self._font_css:
-                html = html.replace(
-                    '<style data-linnet-font="true"><![CDATA['
-                    + self._font_css
-                    + "]]></style>",
-                    "",
-                )
-                html = html.replace(
-                    '<style data-linnet-font="true">' + self._font_css + "</style>", ""
-                )
-            return html
+            return _strip_font_block(html, self._font_css)
 
         def close(self):
             if getattr(self, "_view", None) is not None:

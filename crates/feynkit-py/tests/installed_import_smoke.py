@@ -4,6 +4,7 @@ This is intentionally not a workspace test: `feynkit-py` is an rlib, while the
 external Symbolica community host builds and installs the single native wheel.
 """
 
+import json
 import sys
 
 from symbolica import Expression, S
@@ -33,12 +34,72 @@ for exported_type in (
     feynkit.FourMomentum,
     feynkit.JetDefinition,
     feynkit.Helicity,
+    feynkit.ObservableEvent,
+    feynkit.ObservableEntry,
+    feynkit.ObservableQuantity,
+    feynkit.ObservableAccumulator,
+    feynkit.ObservableSnapshot,
 ):
     assert exported_type.__module__ == "symbolica.community.hepkit"
 
 momentum = feynkit.ThreeMomentum(3.0, 4.0, 0.0).on_shell()
 assert momentum.components() == (5.0, 3.0, 4.0, 0.0)
 assert Expression.__module__ == "symbolica.core"
+
+quantity_definition = {"type": "particle", "pdgs": [1], "quantity": "Px"}
+quantity = feynkit.ObservableQuantity(json.dumps(quantity_definition))
+events = [
+    feynkit.ObservableEvent(
+        [], [feynkit.FourMomentum(4, 0.75, 0, 0)], [], [1], (10, 0)
+    ),
+    feynkit.ObservableEvent(
+        [], [feynkit.FourMomentum(4, 1.25, 0, 0)], [], [1], (-6, 0)
+    ),
+]
+assert quantity.evaluate(events[0])[0].value == 0.75
+for incoming, outgoing, incoming_pdgs, outgoing_pdgs in [
+    ([feynkit.FourMomentum(5, 3, 4, 0)], [], [], []),
+    ([], [feynkit.FourMomentum(5, 3, 4, 0)], [], []),
+    ([], [], [1], []),
+    ([], [], [], [1]),
+]:
+    try:
+        feynkit.ObservableEvent(incoming, outgoing, incoming_pdgs, outgoing_pdgs)
+    except feynkit.ObservableError as error:
+        assert error.__cause__ is not None
+    else:
+        raise AssertionError("mismatched momentum and PDG lengths accepted")
+observable_settings = json.dumps(
+    {
+        "quantities": {"px": quantity_definition},
+        "observables": {
+            "px": {
+                "quantity": "px",
+                "kind": "continuous",
+                "x_min": 0,
+                "x_max": 2,
+                "n_bins": 2,
+                "misbinning_max_normalized_distance": 0.51,
+            }
+        },
+    }
+)
+accumulator = feynkit.ObservableAccumulator(observable_settings)
+assert all(accumulator.passes_selectors(event) for event in events)
+accumulator.accumulate_sample([events])
+accumulator.accumulate_sample([events], coefficient=0)
+snapshot = accumulator.snapshot()
+raw_histogram = json.loads(snapshot.to_json())["histograms"]["px"]
+assert raw_histogram["sample_count"] == 2
+assert raw_histogram["statistics"]["mitigated_cluster_count"] == 1
+assert [entry["sum_weights"] for entry in raw_histogram["bins"]] == [2, 2]
+restored = feynkit.ObservableSnapshot.from_json(snapshot.to_json())
+resumed = feynkit.ObservableAccumulator(observable_settings)
+resumed.restore_snapshot(restored)
+assert json.loads(resumed.snapshot().to_json()) == json.loads(snapshot.to_json())
+resumed.merge_snapshot(restored)
+assert json.loads(resumed.snapshot().to_json())["histograms"]["px"]["sample_count"] == 4
+assert "_gammaloop" not in sys.modules
 
 dimension = S("feynkit_install_test::D")
 mu = S("feynkit_install_test::mu")

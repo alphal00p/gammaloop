@@ -1,4 +1,4 @@
-#import "../../shared.typ": callout, boundary, developer-link, product-link
+#import "../../shared.typ": boundary, developer-link, product-link
 
 #let overview = [
 #context if target() == "html" {
@@ -12,12 +12,10 @@ their momentum routing, reduces tensor numerators, and evaluates them analytical
 numerically. Expressions are represented with Symbolica and contain a numerator multiplied by
 a `topo(...)` structure built from propagators.
 
-#callout("Separate matching from evaluation", [
-  Canonical topology matching is useful on its own and is much cheaper than a complete
-  evaluation. The default FeynKit tensor reduction works without FORM. Analytic integral
-  evaluation invokes FORM; numerical sector decomposition invokes pySecDec and FORM. Choose
-  the narrowest operation and evaluation order needed for the task.
-])
+Canonical topology matching and the default FeynKit tensor reduction run without FORM, and
+matching alone is much cheaper than a complete evaluation. Analytic integral evaluation
+requires FORM; numerical sector decomposition requires pySecDec and FORM. Choose the narrowest
+operation and evaluation order needed for the task.
 
 == Choose a task
 

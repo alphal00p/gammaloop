@@ -8,6 +8,8 @@ pub mod context;
 pub mod evaluator;
 pub mod joint;
 pub mod maps;
+mod metadata;
+pub use metadata::SamplingCatalogueInputs;
 pub mod partition;
 pub mod reference;
 pub mod selection;

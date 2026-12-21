@@ -52,8 +52,10 @@ _draw-output OUTPUT *EXTRA_INPUTS:
 
 # Generate drawings from dot files taking into account steps and columns.
 # Amplitudes order external legs by edge id. Cross sections pair both sides by
-# their `is_cut` tag. Override detection by passing `--input` with
-# `amplitude-mode=true|false` or `cross-section-mode=true|false`.
+# their `is_cut` tag; an unsplit forward-scattering graph is opened at each sewn
+# initial-state edge first (`--input split-initial-state=false` keeps it sewn).
+# Override detection by passing `--input` with `amplitude-mode=true|false` or
+# `cross-section-mode=true|false`.
 draw *EXTRA_INPUTS: (_draw-output "drawings.pdf" EXTRA_INPUTS)
 
 # Generate the plain particle-style drawings.

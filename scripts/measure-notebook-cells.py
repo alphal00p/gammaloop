@@ -78,6 +78,27 @@ def select_four_loop_representatives(diagrams):
     return selected, descriptors
 
 
+def _select_four_loop(widget, control, index, diagrams, label_by_index):
+    if control == "topology_choice":
+        if index not in label_by_index:
+            raise RuntimeError(
+                f"Selected four-loop diagram index {index} missing from topology_choice"
+            )
+        widget._update([label_by_index[index]])
+        if widget.value != index:
+            raise RuntimeError(
+                f"topology_choice did not select representative index {index}"
+            )
+        return
+    if hasattr(widget, "_update") and hasattr(widget, "widget"):
+        widget._update({"selected_index": index})
+    else:
+        widget.selected_index = index
+    selected = widget.value
+    if selected is None or selected.name != diagrams[index].name:
+        raise RuntimeError(f"explorer did not select representative index {index}")
+
+
 def downstream_cells(enabled, symbol):
     frontier = {symbol}
     reached = set()
@@ -180,24 +201,29 @@ def measure(path):
     if not enabled:
         raise ValueError(f"No enabled cells in {path}")
     keys, labels = cell_identities(enabled)
-    scenario, control = {
-        FOUR_LOOP_NOTEBOOK: (
-            "four-loop-representatives",
-            "topology_choice",
-        ),
-        "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py": (
-            "submit-integration-defaults",
-            "integration_settings",
-        ),
-        "crates/linnet-py/examples/physics_render_settings.py": (
-            "export-vector-svg",
-            "vector_export",
-        ),
-        "crates/linnet-py/examples/rendering_api.py": (
-            "capture-chromium-svg",
-            "snapshot_request",
-        ),
-    }.get("/".join(path.parts[-4:]), ("default", None))
+    defined_symbols = {name for entry in enabled for name in entry.cell.defs}
+    rel_path = "/".join(path.parts[-4:])
+    if rel_path == FOUR_LOOP_NOTEBOOK:
+        scenario = "four-loop-representatives"
+        control = "explorer" if "explorer" in defined_symbols else "topology_choice"
+    elif rel_path == "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py":
+        scenario = "submit-integration-defaults"
+        control = (
+            "run_integration"
+            if "run_integration" in defined_symbols
+            else "integration_settings"
+        )
+    else:
+        scenario, control = {
+            "crates/linnet-py/examples/physics_render_settings.py": (
+                "export-vector-svg",
+                "vector_export",
+            ),
+            "crates/linnet-py/examples/rendering_api.py": (
+                "capture-chromium-svg",
+                "snapshot_request",
+            ),
+        }.get(rel_path, ("default", None))
     submitted = {}
     layout_stream = path.parts[-4:] == (
         "crates",
@@ -212,7 +238,9 @@ def measure(path):
     label_by_index = {}
     replay_cells = None
     downstream = (
-        downstream_cells(enabled, control) if control == "topology_choice" else set()
+        downstream_cells(enabled, control)
+        if scenario == "four-loop-representatives"
+        else set()
     )
 
     class Timer:
@@ -223,30 +251,38 @@ def measure(path):
                 # This is the next cell's context: Marimo rejects reading
                 # a widget in the cell that defines it. Submit before timing.
                 widget = glbls[control]
-                if control == "integration_settings":
+                if control == "run_integration":
+                    widget._update(1)
+                    if "batch_size" in glbls:
+                        submitted.update(
+                            {
+                                "batch_size": glbls["batch_size"].value,
+                                "batches": glbls["batches"].value,
+                                "scale": glbls["map_scale"].value,
+                                "alpha": glbls["channel_alpha"].value,
+                                "seed": glbls["random_seed"].value,
+                            }
+                        )
+                    else:
+                        submitted[control] = widget.value
+                elif control == "integration_settings":
                     widget._update(widget.element._initial_value_frontend)
                     submitted.update(widget.value)
-                elif control == "topology_choice":
+                elif scenario == "four-loop-representatives":
                     if "generation_result" not in glbls:
                         raise RuntimeError(
                             "Scenario four-loop-representatives requires generation_result"
                         )
-                    indices, descriptors = select_four_loop_representatives(
-                        glbls["generation_result"].diagrams
+                    diagrams = glbls["generation_result"].diagrams
+                    indices, descriptors = select_four_loop_representatives(diagrams)
+                    if control == "topology_choice":
+                        label_by_index.update(
+                            {value: label for label, value in widget.options.items()}
+                        )
+                    _select_four_loop(
+                        widget, control, indices[0], diagrams, label_by_index
                     )
-                    mapping = {value: label for label, value in widget.options.items()}
-                    first = indices[0]
-                    if first not in mapping:
-                        raise RuntimeError(
-                            f"Selected four-loop diagram index {first} missing from topology_choice"
-                        )
-                    widget._update([mapping[first]])
-                    if widget.value != first:
-                        raise RuntimeError(
-                            f"topology_choice did not select representative index {first}"
-                        )
                     selected_indices.extend(indices)
-                    label_by_index.update(mapping)
                     submitted["representatives"] = descriptors
                     submitted["graph_count"] = len(indices)
                 else:
@@ -324,10 +360,10 @@ def measure(path):
             Widget.on_widget_constructed(widgets.append)
             stack.callback(Widget.on_widget_constructed, None)
         _, definitions = app.run()
-        if control == "topology_choice" and selected_indices:
+        if scenario == "four-loop-representatives" and selected_indices:
             if not downstream:
                 raise RuntimeError(
-                    "Scenario four-loop-representatives requires cells downstream of topology_choice"
+                    f"Scenario four-loop-representatives requires cells downstream of {control}"
                 )
             setup_names = set(app._setup._glbls) if app._setup is not None else set()
             upstream_defs = {
@@ -338,17 +374,10 @@ def measure(path):
                 if name in definitions and name not in setup_names
             }
             widget = definitions[control]
+            diagrams = definitions["generation_result"].diagrams
             replay_cells = downstream
             for index in selected_indices[1:]:
-                if index not in label_by_index:
-                    raise RuntimeError(
-                        f"Selected four-loop diagram index {index} missing from topology_choice"
-                    )
-                widget._update([label_by_index[index]])
-                if widget.value != index:
-                    raise RuntimeError(
-                        f"topology_choice did not select representative index {index}"
-                    )
+                _select_four_loop(widget, control, index, diagrams, label_by_index)
                 app.run(defs=upstream_defs)
     missing = keys.keys() - seconds.keys()
     if missing:
@@ -356,14 +385,14 @@ def measure(path):
             f"Enabled cells did not finish in {path}: {[keys[c] for c in sorted(missing)]}"
         )
     if (
-        control == "integration_settings"
+        control in {"run_integration", "integration_settings"}
         and "named.oneloop_c0_reference" in keys.values()
         and definitions.get("reference") is None
     ):
         raise RuntimeError("Native notebook timing requires the OneLOop C0 reference")
     if control and not submitted:
         raise RuntimeError(f"Scenario {scenario} never activated {control}")
-    if control == "topology_choice":
+    if scenario == "four-loop-representatives":
         incomplete = [
             keys[cid]
             for cid in sorted(keys)

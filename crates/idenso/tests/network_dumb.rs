@@ -22,6 +22,7 @@ use spenso::{
     symbol_set,
     tensors::data::{DataTensor, StorageTensor},
 };
+use symbolica::printer::RenderExt;
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, Symbol},
     function, parse, symbol,
@@ -228,13 +229,13 @@ fn spenso_bare_symb_vertex_substitution() {
     assert!(!result.contains("vx("), "{result}");
     assert!(result.contains("mink"), "{result}");
     let mut settings = SpensoPrintSettings::compact().nice_symbolica();
-    settings.max_line_length = Some(80);
-    println!("in:{}", r.printer(settings.clone()));
+    settings.layout.max_line_length = Some(80);
+    println!("in:{}", r.render().with(&settings));
 
     let contraction_settings = ContractSettings::default();
     let out = contract(&r, &contraction_settings);
 
-    println!("out:{}", out.printer(settings.clone()));
+    println!("out:{}", out.render().with(&settings));
 
     // The four internal indices remain bound even when a contraction keeps
     // products of tensor sums. Check physical external slots, not whether the

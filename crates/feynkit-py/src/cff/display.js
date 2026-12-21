@@ -151,7 +151,9 @@
     const template = root.querySelector("[data-drawing]").content;
     const native = template.querySelector("svg");
     native.dataset.linnetViewportHeight = "145";
-    const navigation = native.querySelector("script").textContent;
+    const navigationScript = native.querySelector("script");
+    const navigation = navigationScript.textContent;
+    const navigationType = navigationScript.getAttribute("type");
     native.querySelectorAll("script").forEach((el) => el.remove());
     const carriers = [...native.querySelectorAll("[data-linnet-carrier]")].map(
       (anchor) => ({
@@ -395,8 +397,11 @@
         host.replaceChildren(svg);
         // As in diagram collections, cloned template scripts need activation.
         const script = document.createElement("script");
+        if (navigationType) script.type = navigationType;
         script.textContent = navigation;
         host.append(script);
+        if (typeof svg.linnetShade !== "function")
+          document.dispatchEvent(new Event("linnet:activate"));
       }
       const viewer = previous || svg;
       // Nested circlings keep the same spacing when another surface is toggled.

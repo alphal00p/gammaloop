@@ -112,9 +112,8 @@ impl ProjectorEvaluation {
 
     fn projector(&self, velocity: &[Atom; 4], sign: i32, left: usize, right: usize) -> Atom {
         let [row, column] = [&self.spin[left], &self.spin[right]];
-        let spatial = Atom::add_many(
-            (1..4).map(|axis| &velocity[axis] * Self::basis(axis, &self.lorentz[0])),
-        );
+        let spatial =
+            Atom::sum((1..4).map(|axis| &velocity[axis] * Self::basis(axis, &self.lorentz[0])));
         let slash = &velocity[0] * function!(AGS.gamma0, row, column)
             + spatial * function!(AGS.gamma, row, column, &self.lorentz[0]);
         (function!(ETS.metric, row, column) + Atom::num(sign) * slash) / Atom::num(2)

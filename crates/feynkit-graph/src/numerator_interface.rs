@@ -936,6 +936,7 @@ mod tests {
     use symbolica::domains::rational::Q;
     use symbolica::function;
     use symbolica::id::Replacement;
+    use symbolica::printer::PrintFragment;
     use symbolica::state::State;
     use symbolica::symbol;
 
@@ -1105,9 +1106,9 @@ mod tests {
         let printed_index = symbol!(
             "feynkit_graph::memo_index_diagnostic",
             tags = [SPENSO_TAG.index.clone()],
-            print = move |_, _, _| {
+            print = move |_, _| {
                 observed.fetch_add(1, Ordering::Relaxed);
-                None
+                None::<PrintFragment>
             }
         );
         let rep = Minkowski {}.new_rep(4);
@@ -1139,9 +1140,9 @@ mod tests {
         let observed = Arc::clone(&calls);
         let variable = symbol!(
             "feynkit_graph::memo_bad_index_variable",
-            print = move |_, _, _| {
+            print = move |_, _| {
                 observed.fetch_add(1, Ordering::Relaxed);
-                None
+                None::<PrintFragment>
             }
         );
         let tagged = symbol!(
@@ -1183,9 +1184,9 @@ mod tests {
         let observed = Arc::clone(&calls);
         let printed = symbol!(
             "feynkit_graph::memo_poly_indeterminate",
-            print = move |_, _, _| {
+            print = move |_, _| {
                 let sequence = observed.fetch_add(1, Ordering::Relaxed);
-                Some(format!("printed_{sequence}"))
+                Some(PrintFragment::raw(format!("printed_{sequence}")))
             }
         );
         let polynomial = function!(printed, 1).to_rational_polynomial(&Q, &Z, None);

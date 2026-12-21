@@ -6,19 +6,26 @@
   "Guides, Rust crates, and Python APIs for the αLoop software libraries.",
   active: "libraries",
 )[
-  #page-hero[
-    = Libraries for each part of the calculation
+  #page-hero(class: "portal-page-hero-compact")[
+    = Libraries
 
-    The αLoop collaboration develops libraries for perturbative quantum field theory.
-    Use the FeynKit, Linnet, Spenso, and GammaLoop library families independently or combine
-    them for your calculation. FeynKit brings together model, diagram, and symbolic-physics tools.
-    The #link("../#topics")[topic index] groups the documentation by what you want to calculate.
+    Working on αLoop itself? See the #link("../developers/")[Developer architecture notes].
   ]
   #project-grid[
     #for product in registry.product {
       let root = product-root(product.id, root: "../")
-      let components = product.rust_components + product.python_components
-      let packages = components.map(component => component.package).sorted().dedup()
+      let rust-packages = product.rust_components.map(component => (
+        name: component.package,
+        href: root + "reference/rust/" + component.package.replace("-", "_") + "/",
+      ))
+      let rust-names = rust-packages.map(item => item.name)
+      let python-packages = product.python_components
+        .filter(component => component.package not in rust-names)
+        .map(component => (
+          name: component.package,
+          href: root + "reference/python/" + component.id + "/",
+        ))
+      let packages = (rust-packages + python-packages).sorted(key: item => item.name)
       let guide = product.pages.find(page => page.group == "Guides")
       project-card(product.id)[
         == #link(root)[#product.title]
@@ -29,7 +36,7 @@
 
         #project-links(product.title)[
           #link(page-link((product: product.id, page: "quickstart"), root: "../"))[Get started]
-          #link(root + guide.route)[Guides]
+          #link(root + guide.route)[#guide.title]
           #link(root + "reference/rust/")[Rust API]
           #link(root + "reference/python/")[Python API]
         ]

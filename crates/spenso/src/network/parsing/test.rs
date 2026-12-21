@@ -3,6 +3,7 @@ use crate::network::NetworkState;
 use crate::network::library::symbolic::ETS;
 use crate::structure::OrderedStructure;
 use crate::structure::abstract_index::AIND_SYMBOLS;
+use crate::structure::dimension::Dimension;
 use crate::structure::representation::{Euclidean, Lorentz, Minkowski, RepName};
 use crate::{broadcast_symbol, chain, mink, p, q, slot, tensor, tensor_symbol, trace, vector};
 use symbolica::atom::FunctionBuilder;
@@ -527,6 +528,49 @@ fn parse_single_factor_trace_closes_dualizable_links() {
 
     parsed.simple_execute();
     assert!(parsed.result_scalar().is_ok());
+}
+
+#[test]
+fn empty_trace_over_a_compact_slice_is_its_length() {
+    let d = Dimension::from(symbol!("slice_trace::d"));
+    let dh = Dimension::from(symbol!("slice_trace::dh"));
+    let color = LibraryRep::new_dual("cof").unwrap();
+    for (representation, expected) in [
+        (
+            LibraryRep::from(Minkowski {})
+                .new_rep(4)
+                .slice(1, 3)
+                .unwrap(),
+            Atom::num(3),
+        ),
+        (
+            LibraryRep::from(Minkowski {})
+                .new_rep(d)
+                .slice(0, 4)
+                .unwrap(),
+            Atom::num(4),
+        ),
+        (
+            LibraryRep::from(Minkowski {})
+                .new_rep(d)
+                .slice(4, dh)
+                .unwrap(),
+            dh.to_symbolic(),
+        ),
+        (color.dual().new_rep(d).slice(0, 3).unwrap(), Atom::num(3)),
+    ] {
+        let expr = FunctionBuilder::new(SPENSO_TAG.trace)
+            .add_arg(representation.to_symbolic([]))
+            .finish();
+        let mut parsed = expr
+            .parse_to_atom_net::<AbstractIndex>(&ParseSettings::default())
+            .unwrap();
+        parsed.simple_execute();
+        let ExecutionResult::Val(value) = parsed.result_scalar().unwrap() else {
+            panic!("{expr} has a value");
+        };
+        assert_eq!(value.as_ref(), &expected, "{expr}");
+    }
 }
 
 #[test]
@@ -1347,7 +1391,7 @@ fn materialized_callback_output_rechecks_chain_scope() {
 fn scalar_sum_parsing_preserves_factorized_coefficients() {
     let x = Atom::var(symbol!("sum_parse_x"));
     let y = Atom::var(symbol!("sum_parse_y"));
-    let expression = Atom::add_many(
+    let expression = Atom::sum(
         (1..65).map(|i| function!(symbol!("sum_parse_f"), i) * (&x + i).pow(2) / (&y + i)),
     );
 
@@ -1375,21 +1419,20 @@ fn scalar_sum_parsing_batches_coefficients_alongside_tensor_contractions() {
     let index = slot!(mink4(), sum_parse_i).to_atom();
     let tensors = vector!(sum_parse_p, &index) * vector!(sum_parse_q, &index)
         + vector!(sum_parse_r, &index) * vector!(sum_parse_s, &index);
-    let expected_tensors = Atom::add_many((0..4).map(|component| {
+    let expected_tensors = Atom::sum((0..4).map(|component| {
         let index = function!(AIND_SYMBOLS.cind, component);
         let sign = if component == 0 { 1 } else { -1 };
         Atom::num(sign) * vector!(sum_parse_p, &index) * vector!(sum_parse_q, &index)
             + Atom::num(sign) * vector!(sum_parse_r, &index) * vector!(sum_parse_s, &index)
     }));
-    let coefficients =
-        Atom::add_many((1..65).map(|i| function!(symbol!("sum_parse_coefficient"), i)));
+    let coefficients = Atom::sum((1..65).map(|i| function!(symbol!("sum_parse_coefficient"), i)));
     let x = Atom::var(symbol!("sum_parse_factor_x"));
     let y = Atom::var(symbol!("sum_parse_factor_y"));
     let weights = [
         Atom::num((2, 3)) + Atom::i() * Atom::num((5, 7)),
         Atom::num(2).pow(80) + 1 + Atom::i() * Atom::num((11, 13)),
     ];
-    let factorized_coefficients = Atom::add_many((1..65).map(|i| {
+    let factorized_coefficients = Atom::sum((1..65).map(|i| {
         &weights[i % weights.len()]
             * function!(symbol!("sum_parse_factorized_coefficient"), i, &x + &y)
             * (&x + i).pow(11)
@@ -1425,13 +1468,16 @@ fn mixed_scalar_sum_preserves_inexact_rest_then_first_order() {
     let index = slot!(mink4(), sum_parse_inexact_i).to_atom();
     let tensor = vector!(sum_parse_inexact_p, &index) * vector!(sum_parse_inexact_q, &index);
     let x = Atom::var(symbol!("sum_parse_inexact_x"));
-    let coefficients = Atom::add_many([0.1, -0.2, 1.0e30].into_iter().enumerate().map(
-        |(i, weight)| {
-            Atom::num(weight)
-                * function!(symbol!("sum_parse_inexact_coefficient"), i)
-                * (&x + i + 1).pow(3)
-        },
-    ));
+    let coefficients = Atom::sum(
+        [0.1, -0.2, 1.0e30]
+            .into_iter()
+            .enumerate()
+            .map(|(i, weight)| {
+                Atom::num(weight)
+                    * function!(symbol!("sum_parse_inexact_coefficient"), i)
+                    * (&x + i + 1).pow(3)
+            }),
+    );
     let source = &tensor + &coefficients;
     let AtomView::Add(sum) = source.as_view() else {
         unreachable!()
@@ -1451,7 +1497,7 @@ fn mixed_scalar_sum_preserves_inexact_rest_then_first_order() {
         .unwrap();
     assert_eq!(parsed.state, NetworkState::Scalar);
     assert_eq!(parsed.store.scalar, vec![expected_coefficient.clone()]);
-    let expected_tensor = Atom::add_many((0..4).map(|component| {
+    let expected_tensor = Atom::sum((0..4).map(|component| {
         let index = function!(AIND_SYMBOLS.cind, component);
         let sign = if component == 0 { 1 } else { -1 };
         Atom::num(sign)

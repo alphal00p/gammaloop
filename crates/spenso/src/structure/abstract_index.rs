@@ -15,9 +15,9 @@ use symbolica::atom::AtomOrView;
 #[cfg(feature = "symbolica")]
 use symbolica::{
     atom::Symbol,
-    atom::{Atom, AtomCore, AtomView},
+    atom::{Atom, AtomView},
     get_symbol,
-    printer::{PrintState, PrintUserData},
+    printer::{Precedence, PrintFragment, PrintUserData, RenderExt, RenderOptions},
     symbol, try_parse, try_symbol,
 };
 
@@ -27,6 +27,8 @@ use nu_ansi_term::Color::DarkGray;
 #[cfg(feature = "symbolica")]
 use symbolica::coefficient::CoefficientView;
 
+#[cfg(feature = "symbolica")]
+use crate::network::tags::structured::yields_to_scope;
 #[cfg(feature = "symbolica")]
 use crate::network::tags::{SPENSO_TAG, mathml};
 #[cfg(feature = "symbolica")]
@@ -77,8 +79,11 @@ pub struct AindSymbols {
 #[cfg(test)]
 mod test {
     use std::collections::{BTreeSet, HashSet};
+    use symbolica::printer::ColorMode;
 
-    use symbolica::{atom::AtomCore, function, id::Replacement};
+    use symbolica::atom::{AtomCore, FunctionBuilder};
+    use symbolica::function;
+    use symbolica::id::Replacement;
 
     use crate::shadowing::symbolica_utils::SpensoPrintSettings;
 
@@ -133,19 +138,108 @@ mod test {
     }
 
     #[test]
-    fn concrete_indices_close_in_native_typst_mode() {
+    fn concrete_indices_close_in_every_text_mode() {
         let index = function!(AIND_SYMBOLS.cind, Atom::num(1), Atom::num(2));
 
         assert_eq!(
             index
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             "[1,2]"
         );
 
         let mut compact = SpensoPrintSettings::compact().nice_symbolica();
-        compact.color_builtin_symbols = false;
-        assert_eq!(index.printer(compact).to_string(), "[1,2[");
+        compact.style.color_builtin_symbols = false;
+        assert_eq!(index.render().with(&compact).to_string(), "[1,2]");
+    }
+
+    #[test]
+    fn concrete_indices_are_bracketed_numbers_in_mathml() {
+        let mathml = |atom: &Atom| atom.render().with(&RenderOptions::mathml()).to_string();
+        let cind = function!(AIND_SYMBOLS.cind, Atom::num(0), Atom::num(3));
+        // Each coordinate is printed as an argument in its own row, which can
+        // carry its path and be paged.
+        let html = mathml(&cind);
+        assert!(
+            html.contains(
+                "<mo>[</mo><mrow><mrow><mn>0</mn></mrow><mo>,</mo>\
+                 <mrow><mn>3</mn></mrow></mrow><mo>]</mo>"
+            ),
+            "{html}"
+        );
+        let html = mathml(&function!(AIND_SYMBOLS.find, Atom::num(7)))
+            .replace("<mrow>", "")
+            .replace("</mrow>", "");
+        assert!(html.contains("<mo>{</mo><mn>7</mn><mo>}</mo>"), "{html}");
+        // Symbolic, negative, fractional, missing or extra coordinates keep their call.
+        for (index, name) in [
+            (
+                function!(AIND_SYMBOLS.cind, Atom::var(symbol!("a"))),
+                "cind",
+            ),
+            (function!(AIND_SYMBOLS.cind, Atom::num(-1)), "cind"),
+            (
+                function!(AIND_SYMBOLS.cind, Atom::num(1) / Atom::num(2)),
+                "cind",
+            ),
+            (FunctionBuilder::new(AIND_SYMBOLS.cind).finish(), "cind"),
+            (FunctionBuilder::new(AIND_SYMBOLS.find).finish(), "find"),
+            (
+                function!(AIND_SYMBOLS.find, Atom::num(1), Atom::num(2)),
+                "find",
+            ),
+        ] {
+            let html = mathml(&index);
+            assert!(html.contains(name), "{html}");
+            assert!(!html.contains("<mo>[</mo>"), "{html}");
+            assert!(!html.contains("<mo>{</mo>"), "{html}");
+        }
+        // Text that is read back is unchanged.
+        assert_eq!(cind.to_string(), "cind(0,3)");
+    }
+
+    #[test]
+    fn concrete_indices_keep_their_calls_in_files() {
+        let mode = SpensoPrintSettings::compact().print_mode();
+        let file = RenderOptions::file().custom_print_mode(mode);
+        for index in [
+            function!(AIND_SYMBOLS.cind, Atom::num(1), Atom::num(2)),
+            function!(AIND_SYMBOLS.find, Atom::num(3)),
+            function!(AIND_SYMBOLS.dind, Atom::num(1)),
+        ] {
+            let printed = index.render().with(&file).to_string();
+            assert_eq!(try_parse!(&printed).unwrap(), index, "{printed}");
+        }
+    }
+
+    #[test]
+    fn index_brackets_follow_the_color_policy() {
+        let cind = function!(AIND_SYMBOLS.cind, Atom::num(1), Atom::num(2));
+        let find = function!(AIND_SYMBOLS.find, Atom::num(3));
+        let dind = function!(AIND_SYMBOLS.dind, Atom::num(1));
+        let settings = SpensoPrintSettings::compact();
+        for (index, plain, latex, opening) in [
+            (cind, "[1,2]", "[1,2]", "\u{1b}[90m[\u{1b}[0m"),
+            (find, "{3}", "{3}", "\u{1b}[90m{\u{1b}[0m"),
+            (dind, "_1", "_{1}", "\u{1b}[90m_\u{1b}[0m"),
+        ] {
+            let printed = |options: &RenderOptions| index.render().with(options).to_string();
+            let terminal = settings.nice_symbolica();
+            assert!(terminal.style.color_builtin_symbols);
+            assert_eq!(
+                printed(&terminal.clone().color_mode(ColorMode::Never)),
+                plain
+            );
+            let colored = printed(&terminal.color_mode(ColorMode::Always));
+            assert!(colored.starts_with(opening), "{colored:?}");
+            // Escape codes never enter another syntax, whatever the color mode.
+            let latex_options = RenderOptions::latex()
+                .custom_print_mode(settings.print_mode())
+                .color_builtin_symbols(true)
+                .color_mode(ColorMode::Always);
+            assert_eq!(printed(&latex_options), latex);
+        }
     }
 
     #[test]
@@ -154,14 +248,15 @@ mod test {
 
         assert_eq!(
             index
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             "attach(nothing,b:1)"
         );
 
         let mut compact = SpensoPrintSettings::compact().nice_symbolica();
-        compact.color_builtin_symbols = false;
-        assert_eq!(index.printer(compact).to_string(), "_1");
+        compact.style.color_builtin_symbols = false;
+        assert_eq!(index.render().with(&compact).to_string(), "_1");
     }
 
     #[test]
@@ -385,6 +480,54 @@ mod test {
 }
 
 #[cfg(feature = "symbolica")]
+/// The coordinates of a concrete index call with `arity` arguments, or any positive
+/// number of them. `None` keeps the native call: of non-integer or missing
+/// coordinates, and of output that must be read back.
+fn coordinates(
+    index: AtomView<'_>,
+    options: &RenderOptions,
+    arity: Option<usize>,
+) -> Option<Vec<usize>> {
+    let AtomView::Fun(f) = index else {
+        return None;
+    };
+    let nargs = f.get_nargs();
+    if options.numbers.lossless_floats || nargs == 0 || arity.is_some_and(|n| n != nargs) {
+        return None;
+    }
+    f.iter().map(|c| usize::try_from(c).ok()).collect()
+}
+
+#[cfg(feature = "symbolica")]
+/// Concrete coordinates, delimited like the flat outputs. MathML keeps each
+/// coordinate as an argument, so it retains its path and the list can be paged.
+fn print_coordinates(
+    index: AtomView<'_>,
+    options: &RenderOptions,
+    arity: Option<usize>,
+    (open, close): (&str, &str),
+) -> Option<PrintFragment> {
+    let coordinates = coordinates(index, options, arity)?;
+    if options.mode.is_mathml() {
+        return Some(
+            PrintFragment::fenced(open, PrintFragment::arguments(), close)
+                .with_precedence(Precedence::Atom),
+        );
+    }
+    SpensoPrintSettings::resolve(options)?;
+    let list = coordinates
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    Some(PrintFragment::raw(format!(
+        "{}{list}{}",
+        SpensoPrintSettings::highlight(options, DarkGray, open),
+        SpensoPrintSettings::highlight(options, DarkGray, close)
+    )))
+}
+
+#[cfg(feature = "symbolica")]
 impl AindSymbols {
     pub fn dual<'a, A: Into<AtomOrView<'a>>>(&self, arg: A) -> Atom {
         symbolica::function!(self.dind, arg.into().as_view())
@@ -395,76 +538,11 @@ crate::symbolica_init_lazy_static! {
 pub static AIND_SYMBOLS, AIND_SYMBOLS_INNER: AindSymbols = || AindSymbols {
         cind: symbol!(
             super::concrete_index::CONCRETEIND,
-            print = |a, opt, _state| {
-                match SpensoPrintSettings::resolve(opt) {
-                    Some(resolved) => {
-                        let AtomView::Fun(f) = a else {
-                            return None;
-                        };
-
-                        let mut out = if opt.color_builtin_symbols {
-                            DarkGray.paint("[").to_string()
-                        } else {
-                            "[".to_string()
-                        };
-                        let mut first = true;
-                        for a in f.iter() {
-                            let Ok(a) = usize::try_from(a) else {
-                                return None;
-                            };
-                            if !first {
-                                out.push(',');
-                            }
-                            first = false;
-                            out.push_str(&a.to_string());
-                        }
-                        if opt.color_builtin_symbols {
-                            out.push_str(&DarkGray.paint("]").to_string());
-                        } else if resolved.backend == SpensoPrintBackend::Typst {
-                            out.push(']')
-                        } else {
-                            out.push('[')
-                        };
-                        Some(out)
-                    }
-                    _ => None,
-                }
-            }
+            print = |a, ctx| print_coordinates(a, ctx.options(), None, ("[", "]"))
         ),
         find: symbol!(
             super::concrete_index::FLATIND,
-            print = |a, opt, _state| {
-                match SpensoPrintSettings::resolve(opt) {
-                    Some(_) => {
-                        let AtomView::Fun(f) = a else {
-                            return None;
-                        };
-
-                        let mut out = if opt.color_builtin_symbols {
-                            DarkGray.paint("{").to_string()
-                        } else {
-                            "{".to_string()
-                        };
-                        if f.get_nargs() != 1 {
-                            return None;
-                        }
-                        let arg = f.iter().next().unwrap();
-
-                        let Ok(a) = usize::try_from(arg) else {
-                            return None;
-                        };
-                        out.push_str(&a.to_string());
-
-                        if opt.color_builtin_symbols {
-                            out.push_str(&DarkGray.paint("}").to_string());
-                        } else {
-                            out.push('}')
-                        };
-                        Some(out)
-                    }
-                    _ => None,
-                }
-            }
+            print = |a, ctx| print_coordinates(a, ctx.options(), Some(1), ("{", "}"))
         ),
         aind: symbol!(ABSTRACTIND),
         uind: symbol!(
@@ -477,14 +555,14 @@ pub static AIND_SYMBOLS, AIND_SYMBOLS_INNER: AindSymbols = || AindSymbols {
                 }
             },
             tag = SPENSO_TAG.upper,
-            print = |_, opt, _state| {
-                match opt.custom_print_mode.get("typst") {
+            print = |_, ctx| {
+                match ctx.options().custom_print_mode.get("typst") {
                     Some(PrintUserData::Integer(1)) => {
                         let body = r#"(..arg)={
 let args = arg.pos().map(to-eq).join("")
 (content: args,upper:true)
 }"#;
-                        Some(body.into())
+                        Some(PrintFragment::raw(body))
                     }
                     _ => None,
                 }
@@ -507,9 +585,14 @@ let args = arg.pos().map(to-eq).join("")
                 }
             },
             tag = SPENSO_TAG.lower,
-            print = |a, opt, state| {
+            print = |a, ctx| {
+                let opt = ctx.options();
+                // Output that is read back keeps the call.
+                if yields_to_scope(opt) || opt.numbers.lossless_floats {
+                    return None;
+                }
                 if opt.mode.is_mathml() {
-                    return mathml::render(a, opt, state, &|_, _| None);
+                    return mathml::render(a, opt, ctx.role(), &|_, _| None).map(PrintFragment::raw);
                 }
                 if matches!(
                     opt.custom_print_mode.get("typst"),
@@ -519,7 +602,7 @@ let args = arg.pos().map(to-eq).join("")
 let args = arg.pos().map(to-eq).join("")
 (content: args,lower:true)
 }"#;
-                    Some(body.into())
+                    Some(PrintFragment::raw(body))
                 } else if let Some(resolved) = SpensoPrintSettings::resolve(opt) {
                     let AtomView::Fun(f) = a else {
                         return None;
@@ -529,10 +612,8 @@ let args = arg.pos().map(to-eq).join("")
                     let is_latex = resolved.backend == SpensoPrintBackend::Latex;
                     let mut out = if is_typst {
                         "attach(nothing,b:".to_string()
-                    } else if opt.color_builtin_symbols {
-                        DarkGray.paint("_").to_string()
                     } else {
-                        "_".to_string()
+                        SpensoPrintSettings::highlight(opt, DarkGray, "_")
                     };
                     if f.get_nargs() != 1 {
                         return None;
@@ -541,13 +622,13 @@ let args = arg.pos().map(to-eq).join("")
                     if is_latex {
                         out.push('{');
                     }
-                    arg.format(&mut out, opt, PrintState::new()).unwrap();
+                    out.push_str(&arg.render().with(opt).to_string());
                     if is_typst {
                         out.push(')');
                     } else if is_latex {
                         out.push('}');
                     }
-                    Some(out)
+                    Some(PrintFragment::raw(out))
                 } else {
                     None
                 }

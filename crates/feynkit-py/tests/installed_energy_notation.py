@@ -56,6 +56,9 @@ def check_math(source):
 
 def check_momentum(source, label, index):
     math = ET.fromstring(re.search(r"<math\b.*?</math>", source, re.DOTALL)[0])
+    # Complete MathML declares its namespace, which ElementTree puts into every tag.
+    for node in math.iter():
+        node.tag = node.tag.rsplit("}", 1)[-1]
     assert label in unicodedata.normalize("NFKC", "".join(math.itertext()))
     # The object ID is a subscript, and the selected component is a superscript.
     assert any(
@@ -83,7 +86,7 @@ def main(directory):
         assert value.format_tensor() == f"{label}₂₇^(0)"
         assert value.to_typst() == component.to_typst()
         check_momentum(value._repr_html_(), label, 27)
-        assert "lr((" in (component**2).to_typst()
+        assert (component**2).to_typst() == f"({label}_(27)^(0))^2"
     for edge in (0, 3, 27):
         energy = ose(edge)
         for expression in (energy, energy**2, 1 / (2 * energy) ** 3):

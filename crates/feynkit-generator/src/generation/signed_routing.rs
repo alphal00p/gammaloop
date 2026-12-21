@@ -7,6 +7,8 @@ use feynkit_graph::{
     FeynmanDiagram, LoopMomentumBasis, VertexId, VertexSlot,
 };
 use feynkit_model::{ParticleId, VertexRuleId};
+use linnet::half_edge::EdgeAccessors;
+use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair, Orientation};
 
 use super::{ExternalStatePosition, FermionSigns};
 
@@ -57,9 +59,17 @@ pub struct RoutedVertex<'a> {
 pub struct RoutedEdge<'a> {
     pub particle: ParticleId,
     pub directed: bool,
+    /// Finalized fermion-flow orientation relative to the stored source-to-target
+    /// direction: undirected, or reversed on antiparticle edges so that a drawn
+    /// arrow follows the particle line, exactly as in the full Feynman diagram.
+    pub orientation: Orientation,
     pub external: Option<&'a ExternalLeg>,
     pub source_slot: VertexSlot,
     pub target_slot: VertexSlot,
+    /// Native finalized half-edge at the source end; `None` on an incoming leg.
+    pub source_hedge: Option<usize>,
+    /// Native finalized half-edge at the target end; `None` on an outgoing leg.
+    pub target_hedge: Option<usize>,
 }
 
 impl SignedRoutedDiagram {
@@ -120,16 +130,34 @@ impl SignedRoutedDiagram {
 
     /// Particles, slots and external states in the finalized edge frame. See [`super::DiagramSet::route`].
     pub fn edges(&self) -> impl Iterator<Item = (EdgeId, EdgeEndpoints, RoutedEdge<'_>)> {
-        self.geometry.edges().map(|(id, ends, data)| {
+        let graph = self.geometry.underlying();
+        self.geometry.edges().map(move |(id, ends, data)| {
+            let index = EdgeIndex(id.0);
+            let (source_hedge, target_hedge) = match graph[&index].1 {
+                HedgePair::Paired { source, sink } | HedgePair::Split { source, sink, .. } => {
+                    (Some(source.0), Some(sink.0))
+                }
+                HedgePair::Unpaired {
+                    hedge,
+                    flow: Flow::Source,
+                } => (Some(hedge.0), None),
+                HedgePair::Unpaired {
+                    hedge,
+                    flow: Flow::Sink,
+                } => (None, Some(hedge.0)),
+            };
             (
                 id,
                 ends,
                 RoutedEdge {
                     particle: data.particle,
                     directed: data.directed,
+                    orientation: graph.orientation(index),
                     external: data.external.as_ref(),
                     source_slot: data.source_slot(),
                     target_slot: data.target_slot(),
+                    source_hedge,
+                    target_hedge,
                 },
             )
         })

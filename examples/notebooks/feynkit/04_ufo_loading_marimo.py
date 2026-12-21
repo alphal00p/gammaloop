@@ -8,6 +8,8 @@
 # ]
 # ///
 
+# ruff: noqa: B018, PLR1711 -- marimo uses final expressions and explicit cell returns.
+
 import marimo
 
 __generated_with = "0.24.0"
@@ -62,25 +64,13 @@ def _():
     from pathlib import Path
 
     from symbolica.community.hepkit import (
-        Loops,
-        Naming,
-        NumeratorOptions,
         Restrict,
         TopologyRules,
         UfoLoader,
     )
 
     UFO_MODEL = Path(__file__).resolve().parents[3] / "assets/models/ufo/scalars"
-    return (
-        Loops,
-        Naming,
-        NumeratorOptions,
-        Restrict,
-        TopologyRules,
-        UFO_MODEL,
-        UfoLoader,
-        os,
-    )
+    return Restrict, TopologyRules, UFO_MODEL, UfoLoader, os
 
 
 @app.cell(hide_code=True)
@@ -174,29 +164,52 @@ def _(mo):
     ## Inspect the typed model and restriction card
 
     The loader has now left the Python UFO object model behind. Particle, parameter, coupling, and vertex lookups use FeynKit's typed API. Zero widths in the restriction card become internal zero parameters during simplification, while the scalar coupling, masses, and compatibility inputs remain inspectable in the parameter card.
+
+    Model parameters are symbols as well as numbers. This UFO package supplies a LaTeX `texname` for each one, from which FeynKit derives the MathML shown in the tables and in the numerator below.
     """)
     return
 
 
 @app.cell
-def _(model):
+def _(mo, model, table):
     particle_rows = [
         {
             "name": particle.name,
             "pdg": particle.pdg_code,
-            "mass_parameter": particle.mass_parameter,
+            "mass": mo.Html(particle.mass._repr_html_()),
             "massless": particle.is_massless,
         }
         for particle in model.particles
     ]
-    particle_rows
+    table(particle_rows)
     return
 
 
 @app.cell
-def _(parameters):
-    parameter_values = dict(parameters.items())
-    parameter_values
+def _(mo, model, parameters, table):
+    parameter_rows = [
+        {
+            "name": name,
+            "symbol": mo.Html(model.parameter(name).symbol._repr_html_()),
+            "value": value,
+        }
+        for name, value in parameters.items()
+    ]
+    table(parameter_rows)
+    return
+
+
+@app.cell
+def _(mo, model, table):
+    coupling_rows = [
+        {
+            "coupling": coupling.name,
+            "expression": mo.Html(coupling.expression._repr_html_()),
+            "orders": coupling.orders,
+        }
+        for coupling in model.couplings
+    ]
+    table(coupling_rows)
     return
 
 
@@ -213,19 +226,33 @@ def _(mo):
 
 
 @app.cell
-def _(Loops, Naming, NumeratorOptions, Restrict, TopologyRules, model):
+def _(Restrict, TopologyRules, model):
     _request = model.process(["scalar_0"], ["scalar_0", "scalar_0"]).amplitude(
-        loops=Loops.total(0),
+        loops=0,
         restrict=Restrict().only_vertices(["V_3_SCALAR_000"]),
         topology=TopologyRules(max_vertices=3),
     )
-    generated = _request.generate().build(NumeratorOptions(naming=Naming.named("D")))
+    generated = _request.build(naming="D")
     {
         "diagrams": len(generated.diagrams),
         "topologies_considered": generated.report.topology_count,
         "first_diagram": generated.diagrams[0].name,
     }
     return (generated,)
+
+
+@app.cell
+def _(generated, mo, model):
+    _diagram = generated.diagrams[0]
+    _numerator = model.expand_couplings(_diagram.numerator_expression())
+    mo.vstack(
+        [
+            mo.as_html(_diagram),
+            mo.md("**Numerator of the first diagram**"),
+            mo.Html(_numerator._repr_html_()),
+        ]
+    )
+    return
 
 
 @app.cell(hide_code=True)

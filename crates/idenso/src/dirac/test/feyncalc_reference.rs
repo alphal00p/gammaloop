@@ -140,7 +140,7 @@ fn dirac_simplify_id23_trace_evaluation_can_stay_disabled() {
     let symbolica::atom::AtomView::Add(terms) = independent.as_view() else {
         panic!("the reference must contain distinct tensor summands");
     };
-    let simplified = Atom::add_many(terms.iter().map(|term| {
+    let simplified = Atom::sum(terms.iter().map(|term| {
         crate::tensor::SymbolicTensor::infer(term.to_owned())
             .unwrap()
             .simplify_algebra(&crate::tensor::AlgebraSettings {
@@ -183,7 +183,7 @@ fn dirac_simplify_id24_odd_trace_vanishes() {
     let symbolica::atom::AtomView::Add(terms) = independent.as_view() else {
         panic!("the reference must contain distinct tensor summands");
     };
-    let simplified = Atom::add_many(terms.iter().map(|term| {
+    let simplified = Atom::sum(terms.iter().map(|term| {
         crate::tensor::SymbolicTensor::infer(term.to_owned())
             .unwrap()
             .simplify_algebra(&crate::tensor::AlgebraSettings {
@@ -229,7 +229,7 @@ fn dirac_simplify_id25_four_trace_recurses_beside_open_chain() {
     let symbolica::atom::AtomView::Add(terms) = independent.as_view() else {
         panic!("the reference must contain distinct tensor summands");
     };
-    let simplified = Atom::add_many(terms.iter().map(|term| {
+    let simplified = Atom::sum(terms.iter().map(|term| {
         crate::tensor::SymbolicTensor::infer(term.to_owned())
             .unwrap()
             .simplify_algebra(&crate::tensor::AlgebraSettings {
@@ -333,7 +333,7 @@ fn dirac_simplify_id40_repeated_gamma_and_two_trace() {
     let symbolica::atom::AtomView::Add(terms) = independent.as_view() else {
         panic!("the reference must contain distinct tensor summands");
     };
-    let simplified = Atom::add_many(terms.iter().map(|term| {
+    let simplified = Atom::sum(terms.iter().map(|term| {
         crate::tensor::SymbolicTensor::infer(term.to_owned())
             .unwrap()
             .simplify_algebra(&crate::tensor::AlgebraSettings {

@@ -1,11 +1,13 @@
 //! Owned physical preparation, explicit numerator construction, selection and grouping.
 
+mod counting;
 #[cfg(test)]
 mod routed_tests;
 mod routing;
 mod selection;
 pub use routing::RoutedSet;
 
+use self::counting::Counter;
 use self::selection::Selectors;
 use super::{
     Arc, BTreeMap, BTreeSet, BeamFrame, BigInt, BigRational, BigUint, CompactDiagram, ControlFlow,
@@ -118,11 +120,15 @@ struct OrderClasses {
 }
 
 impl OrderClasses {
+    /// Whether `request` relates the coupling-order classes of its diagrams.
+    fn classifies(request: &Request) -> bool {
+        request.kind == GenerationType::Amplitude && !request.orders.squared.is_empty()
+    }
     fn resolve(
         request: &Request,
         orders: impl IntoIterator<Item = BTreeMap<String, usize>>,
     ) -> Option<Self> {
-        if request.kind != GenerationType::Amplitude || request.orders.squared.is_empty() {
+        if !Self::classifies(request) {
             return None;
         }
         let orders: Vec<_> = orders
@@ -260,6 +266,36 @@ impl BuiltDiagramSet {
     pub fn report(&self) -> &GenerationReport {
         &self.report
     }
+    /// Originating compact discovery set, while it is still retained.
+    ///
+    /// Constructed sets keep it so that grouping can rebuild comparison frames. A
+    /// collapsing [`Self::group`] releases it, so this returns `None` on every grouped
+    /// set, while [`Grouping::None`] keeps it. Clone the `Arc` from
+    /// [`RoutedSet::prepared`] or from here before grouping to keep provenance.
+    pub fn prepared(&self) -> Option<&Arc<DiagramSet>> {
+        self.prepared.as_ref()
+    }
+    /// Indices into [`Self::prepared`] for each retained diagram in order.
+    ///
+    /// After a collapsing [`Self::group`] these are the preparation indices of the group
+    /// masters, while [`Self::prepared`] itself is released: keep the routed set's
+    /// [`RoutedSet::prepared`] `Arc` to resolve them. Member provenance lives in
+    /// [`Self::groups`].
+    pub fn sources(&self) -> &[usize] {
+        &self.sources
+    }
+    /// Convert a completed diagram set into a symbolic [`Amplitude`], retaining its
+    /// squared-amplitude pairing policy.
+    ///
+    /// Completion, model consistency, sewn/selection-only guards, external states, and
+    /// the first diagram's operator are validated eagerly. Remaining diagrams' symbolic
+    /// operators are constructed lazily on demand through [`Amplitude::term`],
+    /// [`Amplitude::try_terms`], [`Amplitude::expression`], or [`Amplitude::squared`].
+    ///
+    /// # Errors
+    /// Returns [`GenerationError::IncompleteAmplitude`] if discovery or construction did
+    /// not complete, or an amplitude error for empty, cross-model, sewn, selection-only,
+    /// or externally mismatched sets.
     pub fn into_amplitude(self, options: AmplitudeOptions) -> Result<Amplitude, GenerationError> {
         if !self.report.completed {
             return Err(GenerationError::IncompleteAmplitude);
@@ -269,8 +305,8 @@ impl BuiltDiagramSet {
             .as_ref()
             .map(|relation| relation.pairing(self.classes.iter().copied()))
             .transpose()?;
-        let amplitude =
-            Amplitude::new(self.diagrams.into_iter().map(Arc::new), options).map_err(Box::new)?;
+        let amplitude = Amplitude::new_deferred(self.diagrams.into_iter().map(Arc::new), options)
+            .map_err(Box::new)?;
         Ok(match pairing {
             Some(pairing) => amplitude.with_pairing(pairing).map_err(Box::new)?,
             None => amplitude,
@@ -534,18 +570,13 @@ impl PreparedSearch {
         };
         let mut orders = BTreeMap::<String, usize>::new();
         for rule in input.representative.graph.vertices() {
-            for (name, power) in generator
-                .model
-                .vertex_rule_by_id(rule)?
-                .coupling_orders(&generator.model)
-            {
-                let entry = orders.entry(name).or_default();
+            for (name, &power) in &self.rule_orders[rule.index()] {
+                let entry = orders.entry(name.clone()).or_default();
                 *entry = entry
                     .checked_add(power)
                     .ok_or(GenerationError::ArithmeticOverflow("coupling order"))?
             }
         }
-        orders.retain(|_, power| *power != 0);
         let skeleton = compact.skeleton_snapshot();
         Ok(Some(PreparedDiagram {
             input: Arc::new(input),
@@ -588,7 +619,9 @@ impl PreparedSearch {
                     accept(diagram)?;
                 }
                 prepared += 1u8;
-                run.report_progress(Stage::Prepare, prepared.clone(), None);
+                if run.has_progress() {
+                    run.report_progress(Stage::Prepare, prepared.clone(), None);
+                }
                 if run.cancellation_requested() {
                     break;
                 }
@@ -615,7 +648,9 @@ impl PreparedSearch {
                 let delta = &update.topologies - &progress.0;
                 progress.0 = update.topologies.clone();
                 progress.1.entry(update.loops).or_default().skeletons += delta;
-                run.report_progress(Stage::Skeletons, update.topologies.clone(), None);
+                if run.has_progress() {
+                    run.report_progress(Stage::Skeletons, update.topologies.clone(), None);
+                }
                 if run.cancellation_requested() {
                     ControlFlow::Break(())
                 } else {
@@ -638,7 +673,9 @@ impl PreparedSearch {
             if run.cancellation_requested() {
                 return Ok(());
             }
-            run.report_progress(Stage::Dressing, dressings.clone(), None);
+            if run.has_progress() {
+                run.report_progress(Stage::Dressing, dressings.clone(), None);
+            }
             if run.cancellation_requested() {
                 return Ok(());
             }
@@ -768,21 +805,15 @@ impl OrbitKey {
 
 impl Request {
     pub fn explain(&self, model: &Model) -> Result<PlanReport, GenerationError> {
-        let search = Generator::new(Arc::new(model.clone())).search(
-            self,
-            Classes::Auto,
-            |_, _| {},
-            |_, _| {},
-        )?;
+        let search = Generator::new(Arc::new(model.clone())).search(self, Classes::Auto)?;
+        let pruner = super::enumeration::Pruner::new(model, self, search.externals.legs().count());
         let mut report = search.report;
-        let mut criterion = |name: &str, effective: String, stage, role| {
+        let mut criterion = |name: &str, effective: String, stage, hereditary, role| {
             report.criteria.push(PlanCriterion {
                 criterion: name.into(),
                 effective,
                 stage,
-                // These entries describe completed-state checks or compiled restrictions,
-                // never an additional hereditary veto on a partial native search state.
-                hereditary: false,
+                hereditary,
                 role,
             });
         };
@@ -794,9 +825,12 @@ impl Request {
                     search.restrictions
                 ),
                 PlanStage::Planning,
+                false,
                 PlanRole::Restriction,
             );
-            if search.restrictions.vertices.is_some() || !search.restrictions.vertex_veto.is_empty()
+            if search.resolved.identifies_mirror_images()
+                && (search.restrictions.vertices.is_some()
+                    || !search.restrictions.vertex_veto.is_empty())
             {
                 criterion(
                     "interaction restriction after CP repair",
@@ -805,6 +839,7 @@ impl Request {
                         search.restrictions.vertices, search.restrictions.vertex_veto
                     ),
                     PlanStage::Preparation,
+                    false,
                     PlanRole::FinalCheck,
                 );
             }
@@ -815,17 +850,41 @@ impl Request {
             || topology.snails.enabled()
             || topology.factorized_loops != Range::Unrestricted
         {
-            for stage in [PlanStage::Skeletons, PlanStage::Dressing] {
+            if pruner.prunes_insertion_bridges() {
+                criterion(
+                    "hereditary insertion-bridge veto",
+                    "partial skeletons: finalized bridges with a loop and at most one external leg"
+                        .into(),
+                    PlanStage::Skeletons,
+                    true,
+                    PlanRole::Propagator,
+                );
+            }
+            criterion(
+                "physical topology vetoes",
+                format!(
+                    "complete states only; self_energies={:?}, tadpoles={:?}, snails={:?}, factorized_loops={:?}; unknown mass vetoed only when both masses are excluded",
+                    topology.self_energies,
+                    topology.tadpoles,
+                    topology.snails,
+                    topology.factorized_loops
+                ),
+                PlanStage::Skeletons,
+                false,
+                PlanRole::FinalCheck,
+            );
+            if pruner.needs_dressing_check() {
                 criterion(
                     "physical topology vetoes",
                     format!(
-                        "complete states only; self_energies={:?}, tadpoles={:?}, snails={:?}, factorized_loops={:?}; unknown mass vetoed only when both masses are excluded",
+                        "complete states only; mass-selective check with self_energies={:?}, tadpoles={:?}, snails={:?}, factorized_loops={:?}",
                         topology.self_energies,
                         topology.tadpoles,
                         topology.snails,
                         topology.factorized_loops
                     ),
-                    stage,
+                    PlanStage::Dressing,
+                    false,
                     PlanRole::FinalCheck,
                 );
             }
@@ -838,6 +897,7 @@ impl Request {
                     self.symmetrization
                 ),
                 PlanStage::Planning,
+                false,
                 PlanRole::Restriction,
             );
             if self.kind == GenerationType::CrossSection && self.symmetrization.initial {
@@ -845,6 +905,7 @@ impl Request {
                     "sewn-pair orbit",
                     "canonical orbit representative with exact orbit multiplicity".into(),
                     PlanStage::Preparation,
+                    false,
                     PlanRole::FinalCheck,
                 );
             }
@@ -867,6 +928,7 @@ impl Request {
                     self.cuts.spectators
                 ),
                 PlanStage::Preparation,
+                false,
                 PlanRole::FinalCheck,
             );
             if self.cuts.amplitude != CutAmplitude::default() {
@@ -877,6 +939,7 @@ impl Request {
                         self.cuts.amplitude.loops, self.cuts.amplitude.orders.plain
                     ),
                     PlanStage::Preparation,
+                    false,
                     PlanRole::FinalCheck,
                 );
             }
@@ -890,6 +953,7 @@ impl Request {
                         unresolved.maximum_multiplicity
                     ),
                     PlanStage::Preparation,
+                    false,
                     PlanRole::FinalCheck,
                 );
             }
@@ -898,6 +962,7 @@ impl Request {
                     "sewn tadpoles",
                     "exclude tadpole creation under initial-state sewing".into(),
                     PlanStage::Preparation,
+                    false,
                     PlanRole::FinalCheck,
                 );
             }
@@ -906,6 +971,7 @@ impl Request {
                     "left/right quotient",
                     "one global exchange of every sewn initial pair; canonical representatives merge with summed multiplicities".into(),
                     PlanStage::Preparation,
+                    false,
                     PlanRole::FinalCheck,
                 );
             }
@@ -917,6 +983,7 @@ impl Request {
                     self.orders.squared
                 ),
                 PlanStage::Preparation,
+                false,
                 PlanRole::FinalCheck,
             );
         }
@@ -924,6 +991,7 @@ impl Request {
             "physical preparation",
             "cross-section assignments first need the species of some expanded physical-cut target; possible assignments still require canonicalization, CP-rule validation and fermion-flow/sign preparation; no numerator or final diagram is constructed by explain".into(),
             PlanStage::Preparation,
+            false,
             PlanRole::FinalCheck,
         );
         Ok(report)
@@ -937,7 +1005,7 @@ impl Request {
     /// Assignments passing the bound retain their ordinary validation errors.
     pub fn generate(&self, model: Arc<Model>, run: &Run) -> Result<DiagramSet, GenerationError> {
         let generator = Generator::new(model);
-        let mut search = generator.search(self, run.classes, |_, _| {}, |_, _| {})?;
+        let mut search = generator.search(self, run.classes)?;
         let mut diagrams: Vec<PreparedDiagram> = Vec::new();
         let mut firsts = HashMap::new();
         let (mut report, _) = search.visit(&generator, run, |diagram| {
@@ -973,26 +1041,36 @@ impl Request {
         }
         // Canonical positions own GL names, independently of search, Classes and grouping.
         // Warm the cached forms in parallel before sorting; numerator construction preserves
-        // this order. Prefixes remain an explicit build demand.
-        run.in_pool(|| {
+        // this order. Prefixes remain an explicit build demand. A stable sort of positions is
+        // the stable sort of the diagrams, which then move once instead of at every swap.
+        let order = run.in_pool(|| {
+            let canonical = |&left: &usize, &right: &usize| {
+                diagrams[left]
+                    .compact
+                    .canonical_form()
+                    .cmp(diagrams[right].compact.canonical_form())
+            };
+            let mut order = (0..diagrams.len()).collect::<Vec<_>>();
             #[cfg(not(target_arch = "wasm32"))]
             if run.parallel && run.threads != Some(1) {
                 diagrams.par_iter().for_each(|diagram| {
                     diagram.compact.canonical_form();
                 });
-                diagrams.par_sort_by(|left, right| {
-                    left.compact
-                        .canonical_form()
-                        .cmp(right.compact.canonical_form())
-                });
-                return;
+                order.par_sort_by(canonical);
+                return order;
             }
-            diagrams.sort_by(|left, right| {
-                left.compact
-                    .canonical_form()
-                    .cmp(right.compact.canonical_form())
-            });
+            order.sort_by(canonical);
+            order
         })?;
+        let mut unsorted = diagrams.into_iter().map(Some).collect::<Vec<_>>();
+        let diagrams = order
+            .into_iter()
+            .map(|position| {
+                unsorted[position]
+                    .take()
+                    .expect("positions are a permutation")
+            })
+            .collect::<Vec<_>>();
         let mut skeletons = Vec::new();
         let mut seen = HashSet::new();
         for diagram in &diagrams {
@@ -1018,12 +1096,71 @@ impl Request {
             classes,
         })
     }
+    /// Compose [`Self::generate`] and [`DiagramSet::build`] under one [`Run`].
+    ///
+    /// Both stage boundaries stay explicit: this returns the built set, not an amplitude, so
+    /// completion checks and squared-order interference pairs are still resolved by
+    /// [`BuiltDiagramSet::into_amplitude`]. Hooks, cancellation and heredity checks apply to
+    /// discovery exactly as in [`Self::generate`]. When this call returns `Ok` (including an
+    /// incomplete result after cancellation), the progress callback receives one terminal
+    /// [`Stage::Done`] from numerator construction; errors returned as `Err` stop before emitting
+    /// `Stage::Done`. Cancellation observed during discovery or routing yields an incomplete
+    /// result with zero built diagrams, whereas cancellation during numerator construction can
+    /// retain already-built diagrams; in every cancelled case `into_amplitude` rejects the
+    /// incomplete result.
+    ///
+    /// # Errors
+    /// Propagates discovery, routing and numerator-construction errors from the two stages.
+    ///
+    /// ```no_run
+    /// # use std::sync::Arc;
+    /// # use feynkit_amplitude::AmplitudeOptions;
+    /// # use feynkit_generator::{
+    /// #     GenerationError, Loops, Naming, NumeratorOptions, Process, Run, TopologyRules,
+    /// # };
+    /// # use feynkit_model::Model;
+    /// # fn example(model: Arc<Model>) -> Result<(), GenerationError> {
+    /// let request = Process::new(["g", "g"], ["H", "g"])
+    ///     .amplitude(Loops::total(1..=1))
+    ///     .with_topology(TopologyRules::amputated());
+    /// let options = NumeratorOptions::default().with_naming(Naming::prefix("D"));
+    /// let built = request.build(model, &options, &Run::default())?;
+    /// let amplitude = built.into_amplitude(AmplitudeOptions::default())?;
+    /// # Ok(()) }
+    /// ```
+    pub fn build(
+        &self,
+        model: Arc<Model>,
+        options: &NumeratorOptions,
+        run: &Run,
+    ) -> Result<BuiltDiagramSet, GenerationError> {
+        self.generate(model, &run.intermediate_stage())?
+            .build(options, run)
+    }
+    /// Exact totals of the diagrams that [`Self::generate`] retains, without retaining them.
+    ///
+    /// Amplitudes without pruning hooks whose anticommuting lines cannot branch are counted
+    /// from their enumerated assignments; other requests count through physical preparation.
+    /// Both give the same totals and progress.
     pub fn count(&self, model: Arc<Model>, run: &Run) -> Result<Counts, GenerationError> {
         let generator = Generator::new(model);
-        let search = generator.search(self, run.classes, |_, _| {}, |_, _| {})?;
+        let search = generator.search(self, run.classes)?;
+        if let Some(counter) = Counter::new(&search, &generator.model)? {
+            return counter.count(self, run);
+        }
+        self.count_prepared(&generator, &search, run)
+    }
+
+    /// [`Self::count`] through physical preparation.
+    fn count_prepared(
+        &self,
+        generator: &Generator,
+        search: &PreparedSearch,
+        run: &Run,
+    ) -> Result<Counts, GenerationError> {
         let mut by_class = BTreeMap::<BTreeMap<String, usize>, BTreeMap<usize, LoopCounts>>::new();
         let mut seen = HashSet::new();
-        let (report, mut per_loop) = search.visit(&generator, run, |diagram| {
+        let (report, mut per_loop) = search.visit(generator, run, |diagram| {
             let input = &diagram.input;
             let first = search
                 .aggregation_key(&diagram)
@@ -1060,21 +1197,7 @@ impl Request {
                 total.physical_weight += row.physical_weight;
             }
         }
-        let mut result = Counts {
-            skeletons: report.topology_count,
-            dressings: report.interaction_assignment_count,
-            complete: report.completed,
-            per_loop,
-            ..Default::default()
-        };
-        for row in result.per_loop.values() {
-            result.diagrams += &row.diagrams;
-            result.sum_inv_aut += &row.sum_inv_aut;
-            result.physical_weight += &row.physical_weight;
-        }
-        run.report_progress(Stage::Done, result.diagrams.clone(), None);
-        result.complete &= !run.cancellation_requested();
-        Ok(result)
+        Ok(Counts::of(report, per_loop, run))
     }
 }
 
@@ -1147,10 +1270,7 @@ impl BuiltDiagramSet {
                 .canonical_form()
                 .cmp(prepared.diagrams[self.sources[b]].compact.canonical_form())
         });
-        let prepare = |&index: &usize| -> Result<
-            Option<(DiagramPair, Option<DiagramPair>)>,
-            GenerationError,
-        > {
+        let prepare = |&index: &usize| -> Result<Option<PreparedGroupingEntry>, GenerationError> {
             if run.cancellation_requested() {
                 return Ok(None);
             }
@@ -1161,7 +1281,12 @@ impl BuiltDiagramSet {
                 .graph(&source.compact, &context.search.signatures);
             // A cross section with exchangeable beams also compares each source in the
             // beam-exchanged frame of its orbit, prepared like any other source.
-            let has_beam_image = context.search.externals.sewn_pair_images(&raw).next().is_some();
+            let has_beam_image = context
+                .search
+                .externals
+                .sewn_pair_images(&raw)
+                .next()
+                .is_some();
             let image_raw = has_beam_image.then(|| raw.clone());
             let input = context
                 .generator
@@ -1261,20 +1386,29 @@ impl BuiltDiagramSet {
             if !complete_cuts {
                 pair = pair.with_cuts(cuts)?;
             }
-            let explicit_basis = self.explicit_bases.contains(&self.sources[index]);
-            if explicit_basis {
-                let basis = self.diagrams[index]
+            let explicit_basis = if self.explicit_bases.contains(&self.sources[index]) {
+                let edges = self.diagrams[index]
                     .loop_momentum_basis()
                     .loop_edges
                     .iter()
                     .map(map_edge)
                     .collect::<Result<Vec<_>, _>>()?;
-                pair = pair.with_loop_momentum_edges(&basis)?;
-            }
-            // Selected cuts and explicit loop edges are not transported to the image, so such
-            // sources are compared in their own frame only.
+                let overrides_default =
+                    edges != pair.representative().loop_momentum_basis().loop_edges;
+                Some(ExplicitBasis {
+                    edges,
+                    overrides_default,
+                })
+            } else {
+                None
+            };
+            // Selected cuts are not transported to the image, so sources with
+            // restricted cuts are compared in their own frame only. Explicit
+            // loop bases are applied to the grouped representative after
+            // grouping so they never alter comparison buckets or beam-exchange
+            // orbits.
             let beam_image = match image_raw {
-                Some(image) if complete_cuts && !explicit_basis => context
+                Some(image) if complete_cuts => context
                     .generator
                     .diagram_input_in(
                         &context.search.resolved,
@@ -1302,7 +1436,11 @@ impl BuiltDiagramSet {
                     .transpose()?,
                 _ => None,
             };
-            Ok(Some((pair, beam_image)))
+            Ok(Some(PreparedGroupingEntry {
+                pair,
+                beam_image,
+                explicit_basis,
+            }))
         };
         let pairs = run
             .in_pool(|| run.map_ordered(order.iter().collect(), prepare))?
@@ -1323,10 +1461,30 @@ impl BuiltDiagramSet {
             .enumerate()
             .map(|(local, source)| (source, local))
             .collect::<BTreeMap<_, _>>();
-        let pairs = pairs
+        let prepared_entries = pairs
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .expect("an uncancelled preparation builds every pair");
+        let mut pairs = Vec::with_capacity(prepared_entries.len());
+        let mut explicit_bases_by_local = Vec::with_capacity(prepared_entries.len());
+        for entry in prepared_entries {
+            pairs.push((entry.pair, entry.beam_image));
+            explicit_bases_by_local.push(entry.explicit_basis);
+        }
+        let diagram_labels = if self.explicit_bases.is_empty() {
+            Vec::new()
+        } else {
+            self.diagrams
+                .iter()
+                .enumerate()
+                .map(|(i, diagram)| {
+                    diagram
+                        .name()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("#{}", self.sources[i]))
+                })
+                .collect()
+        };
         // Release the replaced inventory before grouping. Provenance belongs to the original
         // singleton members, whose identities can differ from the selected cut geometry.
         drop(mem::take(&mut self.diagrams));
@@ -1360,7 +1518,14 @@ impl BuiltDiagramSet {
         self.prepared = None;
         self.report.zero_numerator_count += BigUint::from(grouped.zero_numerator_count);
         // Grouping moved each master's physical owner to its output, carrying the merged
-        // partitions, routing and factor of its comparison frame.
+        // partitions, routing and factor of its comparison frame. Apply any explicit
+        // loop-momentum basis onto the merged group representative afterwards.
+        let explicit_bases = GroupingExplicitBases {
+            source_lookup: &source_lookup,
+            order: &order,
+            by_local: &explicit_bases_by_local,
+            diagram_labels: &diagram_labels,
+        };
         for (output, (representative, group)) in grouped
             .diagrams
             .into_iter()
@@ -1374,7 +1539,10 @@ impl BuiltDiagramSet {
                     GenerationError::InvalidGroups("group has no representative".into())
                 })?
                 .source_diagram;
-            let original = order[source_lookup[&first]];
+            let master_local = source_lookup[&first];
+            let original = order[master_local];
+            let representative =
+                explicit_bases.apply(representative, group, master_local, original)?;
             self.diagrams.push(representative);
             self.sources.push(ungrouped_sources[original]);
             self.classes.push(ungrouped_classes[original]);
@@ -1431,6 +1599,89 @@ impl Selection {
             Ok(None)
         } else {
             Ok(Some(diagram.with_cuts(cuts)?))
+        }
+    }
+}
+
+struct ExplicitBasis {
+    edges: Vec<EdgeId>,
+    overrides_default: bool,
+}
+
+struct PreparedGroupingEntry {
+    pair: DiagramPair,
+    beam_image: Option<DiagramPair>,
+    explicit_basis: Option<ExplicitBasis>,
+}
+
+struct MemberBasisOverride<'a> {
+    is_master: bool,
+    original_index: usize,
+    edges: &'a [EdgeId],
+}
+
+struct GroupingExplicitBases<'a> {
+    source_lookup: &'a BTreeMap<usize, usize>,
+    order: &'a [usize],
+    by_local: &'a [Option<ExplicitBasis>],
+    diagram_labels: &'a [String],
+}
+
+impl GroupingExplicitBases<'_> {
+    fn apply(
+        &self,
+        representative: FeynmanDiagram,
+        group: &DiagramGroup,
+        master_local: usize,
+        master_original: usize,
+    ) -> Result<FeynmanDiagram, GenerationError> {
+        let overrides = group
+            .members
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, member)| {
+                let local = self.source_lookup[&member.source_diagram];
+                self.by_local[local]
+                    .as_ref()
+                    .filter(|basis| basis.overrides_default)
+                    .map(|basis| MemberBasisOverride {
+                        is_master: pos == 0,
+                        original_index: self.order[local],
+                        edges: basis.edges.as_slice(),
+                    })
+            })
+            .collect::<Vec<_>>();
+        match overrides.as_slice() {
+            [] => {
+                if let Some(basis) = self.by_local[master_local].as_ref()
+                    && representative.loop_momentum_basis().loop_edges != basis.edges
+                {
+                    return Ok(representative.with_loop_momentum_edges(&basis.edges)?);
+                }
+                Ok(representative)
+            }
+            [master, rest @ ..]
+                if master.is_master && rest.iter().all(|other| other.edges == master.edges) =>
+            {
+                Ok(representative.with_loop_momentum_edges(master.edges)?)
+            }
+            [single] => Err(GenerationError::InvalidRequest(format!(
+                "explicit loop-momentum basis on '{}' cannot be applied after grouping into master '{}'; specify the loop-momentum basis on '{}' instead",
+                self.diagram_labels[single.original_index],
+                self.diagram_labels[master_original],
+                self.diagram_labels[master_original],
+            ))),
+            many => {
+                let names = many
+                    .iter()
+                    .map(|member| format!("'{}'", self.diagram_labels[member.original_index]))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(GenerationError::InvalidRequest(format!(
+                    "conflicting explicit loop-momentum bases on grouped diagrams {names} (master '{}')",
+                    self.diagram_labels[master_original],
+                )))
+            }
         }
     }
 }
@@ -1552,9 +1803,7 @@ mod tests {
                         .with_spectators(0..=0)
                         .with_symmetrize_left_right(false),
                 );
-            let search = generator
-                .search(&request, classes, |_, _| {}, |_, _| {})
-                .unwrap();
+            let search = generator.search(&request, classes).unwrap();
             let mut members = Vec::new();
             search
                 .enumerate(&run, |batch| {
@@ -1783,9 +2032,7 @@ mod tests {
                             .with_spectators(0..=0)
                             .with_symmetrize_left_right(mirror),
                     );
-                let search = generator
-                    .search(&request, classes, |_, _| {}, |_, _| {})
-                    .unwrap();
+                let search = generator.search(&request, classes).unwrap();
                 let mut members = Vec::new();
                 search
                     .enumerate(&run, |batch| {
@@ -2438,7 +2685,7 @@ mod tests {
                 members
             );
             assert_eq!(
-                Atom::add_many(grouped.diagrams().iter().map(|diagram| {
+                Atom::sum(grouped.diagrams().iter().map(|diagram| {
                     feynkit_graph::expressions::evaluate_overall_factor(
                         diagram.overall_factor().as_view(),
                     )
@@ -2642,6 +2889,144 @@ mod tests {
         assert_eq!(built.len(), set.len());
         assert!(built.iter().all(|d| d.name().is_none()));
         built.validate_groups().unwrap();
+    }
+
+    #[test]
+    fn amputated_topology_preset_vetoes_only_insertions() {
+        let unrestricted = TopologyRules::default();
+        assert!(
+            !unrestricted.self_energies.enabled()
+                && !unrestricted.tadpoles.enabled()
+                && !unrestricted.snails.enabled()
+        );
+        assert_eq!(
+            TopologyRules::amputated(),
+            unrestricted
+                .with_self_energies(Veto::all())
+                .with_tadpoles(Veto::all())
+                .with_snails(Veto::all())
+        );
+        // Explicit overrides replace the preset's vetoes field by field.
+        let relaxed = TopologyRules::amputated().with_snails(Veto::default());
+        assert!(!relaxed.snails.enabled() && relaxed.tadpoles == Veto::all());
+
+        // The unrestricted default keeps one-loop gg -> Hg diagrams with self-energy, tadpole
+        // or snail insertions on external legs; the preset removes them.
+        let model = Arc::new(Model::standard_model());
+        let run = Run::default().threads(1);
+        let request = |topology| {
+            Process::new(["g", "g"], ["H", "g"])
+                .amplitude(Loops::total(1..=1))
+                .with_orders(Orders::new().exact("QCD", 3))
+                .with_topology(topology)
+        };
+        let all = request(TopologyRules::default())
+            .generate(Arc::clone(&model), &run)
+            .unwrap();
+        let amputated = request(TopologyRules::amputated())
+            .generate(model, &run)
+            .unwrap();
+        assert!(all.report().completed && amputated.report().completed);
+        assert!(!amputated.is_empty() && amputated.len() < all.len());
+    }
+
+    #[test]
+    fn request_build_composes_discovery_and_numerators() {
+        let model = model();
+        let options = NumeratorOptions::default().with_naming(Naming::prefix("D"));
+        let stages = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&stages);
+        let run = Run::default().threads(1).progress(move |p| {
+            captured.lock().unwrap().push(p.stage);
+            GenerationControl::Continue
+        });
+        let built = request().build(Arc::clone(&model), &options, &run).unwrap();
+        // Discovery's Done is intermediate; only numerator construction terminates.
+        let stages = stages.lock().unwrap().clone();
+        assert_eq!(stages.iter().filter(|&&s| s == Stage::Done).count(), 1);
+        assert_eq!(stages.last(), Some(&Stage::Done));
+        assert!(stages.contains(&Stage::Dressing) && stages.contains(&Stage::Numerators));
+
+        let staged = request()
+            .generate(Arc::clone(&model), &Run::default().threads(1))
+            .unwrap()
+            .build(&options, &Run::default().threads(1))
+            .unwrap();
+        assert!(built.report().completed && built.len() == 3);
+        let summary = |set: &BuiltDiagramSet| {
+            set.iter()
+                .map(|d| {
+                    (
+                        d.name().map(str::to_owned),
+                        d.id().unwrap(),
+                        d.to_dot().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(summary(&built), summary(&staged));
+        assert!(built.iter().all(|d| d.name().unwrap().starts_with('D')));
+        built.into_amplitude(Default::default()).unwrap();
+
+        // Discovery hooks run inside the composed operation.
+        let visited = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&visited);
+        let none = request()
+            .select(move |_| {
+                seen.fetch_add(1, AtomicOrdering::Relaxed);
+                false
+            })
+            .build(Arc::clone(&model), &options, &Run::default().threads(1))
+            .unwrap();
+        assert!(none.is_empty() && none.report().completed);
+        assert!(visited.load(AtomicOrdering::Relaxed) > 0);
+
+        // Cancellation before discovery leaves an empty incomplete result that cannot become an
+        // amplitude.
+        let run = Run::default().threads(1);
+        run.cancellation().cancel();
+        let cancelled = request().build(Arc::clone(&model), &options, &run).unwrap();
+        assert!(cancelled.is_empty() && !cancelled.report().completed);
+        assert!(matches!(
+            cancelled.into_amplitude(Default::default()),
+            Err(GenerationError::IncompleteAmplitude)
+        ));
+
+        // Cancellation during numerator construction retains already-built diagrams, still emits
+        // one terminal Done on Ok, and is rejected by into_amplitude.
+        let partial_stages = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&partial_stages);
+        let run = Run::default().threads(1).progress(move |p| {
+            captured.lock().unwrap().push(p.stage);
+            if p.stage == Stage::Numerators && p.completed >= BigUint::from(1u8) {
+                GenerationControl::Cancel
+            } else {
+                GenerationControl::Continue
+            }
+        });
+        let partial = request().build(Arc::clone(&model), &options, &run).unwrap();
+        let partial_stages = partial_stages.lock().unwrap().clone();
+        assert_eq!(partial.len(), 1);
+        assert!(!partial.report().completed);
+        assert_eq!(
+            partial_stages.iter().filter(|&&s| s == Stage::Done).count(),
+            1
+        );
+        assert_eq!(partial_stages.last(), Some(&Stage::Done));
+        assert!(matches!(
+            partial.into_amplitude(Default::default()),
+            Err(GenerationError::IncompleteAmplitude)
+        ));
+
+        // Errors return before emitting Stage::Done.
+        let error_stages = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&error_stages);
+        let run = Run::default().threads(0).progress(move |p| {
+            captured.lock().unwrap().push(p.stage);
+            GenerationControl::Continue
+        });
+        assert!(request().build(model, &options, &run).is_err());
+        assert!(!error_stages.lock().unwrap().contains(&Stage::Done));
     }
 
     #[test]
@@ -3177,6 +3562,51 @@ mod tests {
         assert_eq!(
             first.options(&spatial).unwrap().projector.unwrap(),
             -symbols::spatial_momentum().call(1)
+        );
+    }
+
+    #[test]
+    fn into_amplitude_defers_remaining_terms_and_explain_matches_pruner() {
+        let model = Arc::new(Model::qed());
+        let request = Process::new(["e-", "e+"], ["a", "a"])
+            .amplitude(Loops::total(0..=0))
+            .with_topology(TopologyRules::amputated());
+        let report = request.explain(&model).unwrap();
+        assert!(
+            report
+                .criteria
+                .iter()
+                .any(|c| c.criterion == "hereditary insertion-bridge veto" && c.hereditary)
+        );
+        assert!(
+            !report.criteria.iter().any(
+                |c| c.criterion == "physical topology vetoes" && c.stage == PlanStage::Dressing
+            )
+        );
+
+        let built = request
+            .build(
+                model,
+                &NumeratorOptions::default(),
+                &Run::default().threads(1),
+            )
+            .unwrap();
+        assert_eq!(built.len(), 2);
+        let amplitude = built.into_amplitude(AmplitudeOptions::default()).unwrap();
+        // Only diagram 0 is materialized eagerly to establish external legs.
+        assert!(format!("{amplitude:?}").contains("materialized: 1"));
+        let eager = Amplitude::new(
+            amplitude.diagrams().iter().cloned(),
+            AmplitudeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            amplitude.term(1).unwrap().unwrap().expression(),
+            eager.terms()[1].expression()
+        );
+        assert_eq!(
+            amplitude.expression().unwrap().expression(),
+            eager.expression().unwrap().expression()
         );
     }
 }

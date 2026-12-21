@@ -8,10 +8,13 @@ where
     S: TensorStructure + Clone,
 {
     fn ref_zero(&self) -> Self {
-        let zero = self.data[0].ref_zero();
+        let data = match self.data.first() {
+            Some(component) => vec![component.ref_zero(); self.data.len()],
+            None => Vec::new(),
+        };
         DenseTensor {
             structure: self.structure.clone(),
-            data: vec![zero; self.data.len()],
+            data,
         }
     }
 }

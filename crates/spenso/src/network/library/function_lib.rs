@@ -1,19 +1,22 @@
 use eyre::eyre;
+use nu_ansi_term::Color::Blue;
 use std::collections::HashMap;
+#[cfg(test)]
+use symbolica::printer::{ColorMode, RenderOptions};
 use symbolica::{
-    atom::{Atom, AtomCore, AtomOrView, AtomView, Symbol},
+    atom::{Atom, AtomOrView, AtomView, Symbol},
     function,
-    printer::PrintState,
+    printer::{PrintFragment, RenderExt},
     symbol,
 };
-
-use colored::Colorize;
 
 use crate::{
     network::{
         library::{FunctionLibrary, FunctionLibraryError},
         tags::SPENSO_TAG,
+        tags::structured::unscoped_options,
     },
+    shadowing::symbolica_utils::SpensoPrintSettings,
     structure::{HasStructure, TensorStructure},
     tensors::{
         data::{DataTensor, SparseOrDense, StorageTensor},
@@ -81,14 +84,17 @@ crate::symbolica_init_lazy_static! {
                     }
                 }
             },
-            print = |a, opt, _state| {
-                if opt.color_builtin_symbols {
-                    let mut fmt = "conj".blue().to_string();
+            print = |a, ctx| {
+                let opt = ctx.options();
+                // Other languages have their own syntax for a conjugate.
+                if opt.mode.is_symbolica() && opt.style.color_builtin_symbols {
+                    let opt = &unscoped_options(opt);
+                    let mut fmt = SpensoPrintSettings::highlight(opt, Blue, "conj");
                     if let AtomView::Fun(f) = a {
                         fmt.push('(');
                         let n_args = f.get_nargs();
                         for (i, a) in f.iter().enumerate() {
-                            a.format(&mut fmt, opt, PrintState::new()).unwrap();
+                            fmt.push_str(&a.render().with(opt).to_string());
                             if i < n_args - 1 {
                                 fmt.push(',');
                             }
@@ -96,7 +102,7 @@ crate::symbolica_init_lazy_static! {
                         fmt.push(')');
                     }
 
-                    Some(fmt)
+                    Some(PrintFragment::raw(fmt))
                 } else {
                     None
                 }
@@ -490,6 +496,8 @@ fn fallible_function_adapter_preserves_errors() {
 
 #[test]
 fn parametric_broadcast_preserves_implicit_components_through_contraction() {
+    use symbolica::atom::AtomCore;
+
     use crate::{
         network::{
             ExecutionResult, Network, SequentialRef, SmallestDegree,
@@ -554,4 +562,37 @@ fn parametric_broadcast_preserves_implicit_components_through_contraction() {
         actual.as_ref(),
         &(Atom::num(2) * (function!(h, 1) + function!(h, 0)))
     );
+}
+
+#[test]
+fn conjugates_follow_the_color_policy_of_the_terminal() {
+    let atom = INBUILTS.conj(Atom::var(symbol!("spenso::test_conj_print")));
+    let printed = |options: RenderOptions| atom.render().with(&options).to_string();
+    let terminal = RenderOptions::new().hide_all_namespaces(true);
+    assert!(terminal.style.color_builtin_symbols);
+    assert_eq!(
+        printed(terminal.clone().color_mode(ColorMode::Never)),
+        "conj(test_conj_print)"
+    );
+    assert_eq!(
+        printed(terminal.color_mode(ColorMode::Always)),
+        "\u{1b}[34mconj\u{1b}[0m(test_conj_print)"
+    );
+    // Other output is left to Symbolica, even when colors are requested.
+    for options in [
+        RenderOptions::latex(),
+        RenderOptions::typst(),
+        RenderOptions::mathml(),
+        RenderOptions::sympy(),
+        RenderOptions::mathematica(),
+    ] {
+        let plain = printed(options.clone().color_builtin_symbols(false));
+        let colored = printed(
+            options
+                .color_builtin_symbols(true)
+                .color_mode(ColorMode::Always),
+        );
+        assert!(!colored.contains('\u{1b}'), "{colored:?}");
+        assert_eq!(colored, plain);
+    }
 }

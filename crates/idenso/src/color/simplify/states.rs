@@ -39,7 +39,7 @@ impl ColorAlgebraSimplifier {
         let distributed = if common.is_empty() {
             term
         } else {
-            core = Atom::mul_many(distributed);
+            core = Atom::product(distributed);
             core.as_view()
         };
         // Common factors and those beside the term keep their labels: the
@@ -52,18 +52,18 @@ impl ColorAlgebraSimplifier {
         let mut renamed = false;
         let mut canonical = Vec::with_capacity(count);
         for factors in states {
-            let state = Atom::mul_many(factors);
+            let state = Atom::product(factors);
             let relabelled = self.canonical_state(&state, &blocked)?;
             renamed |= relabelled != state;
             canonical.push(relabelled);
         }
-        let merged = Atom::add_many(canonical);
+        let merged = Atom::sum(canonical);
         let merged_count = match merged.as_view() {
             AtomView::Add(sum) => sum.get_nargs(),
             _ => 1,
         };
         (renamed || merged_count < count)
-            .then(|| Atom::mul_many(common.into_iter().chain([merged.as_view()])))
+            .then(|| Atom::product(common.into_iter().chain([merged.as_view()])))
     }
 }
 
@@ -120,7 +120,7 @@ fn eliminating_metrics(monomial: &Atom) -> Option<Atom> {
     if metrics.is_empty() {
         return None;
     }
-    ProductView::eliminating_emitted_metrics(&Atom::mul_many(metrics), rest.into_iter())
+    ProductView::eliminating_emitted_metrics(&Atom::product(metrics), rest.into_iter())
 }
 
 /// One walk over a monomial: its adjoint slots with their numbers of
@@ -445,7 +445,7 @@ pub(super) fn colour_states_for_test(term: AtomView<'_>) -> Option<usize> {
     let simplifier = ColorAlgebraSimplifier::new(Default::default(), ParseState::default());
     states
         .into_iter()
-        .map(|factors| simplifier.canonical_state(&Atom::mul_many(factors), &[]))
+        .map(|factors| simplifier.canonical_state(&Atom::product(factors), &[]))
         .collect::<Option<Vec<_>>>()
         .map(|states| states.len())
 }

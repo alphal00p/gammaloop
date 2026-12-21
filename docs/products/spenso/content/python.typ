@@ -822,8 +822,14 @@ layouts with vector arguments or vectors in index positions.
 `to_dots()` converts the compact metric form without evaluating component data.
 Compound graph indices and generated dummy indices use each representation's alphabet by default: Lorentz indices
 render as $mu, nu, rho, sigma$, fundamental color as $i, j, k, l$, and bispinor or adjoint
-color as $a, b, c, d$. The alphabet repeats with subscripts when needed. Repeated indices
-share a label throughout an expression, and existing numeric or manually named labels are
+color as $a, b, c, d$. The alphabet repeats with subscripts when needed. The kind and number
+of a graph index determine its letter, so `hedge(2, 1)` ordinarily has the same label in every
+expression and differs from `edge(2, 1)` and `hedge(2, 2)`. An explicit index that already uses
+the label in the same expression shifts it. Very large numbers and custom index heads enter
+through a hash, so their labels can coincide in separate expressions, as can labels from a
+custom palette with little room. Generated contraction dummies have no identity across
+expressions: each expression gives them the first labels that its other indices leave free.
+Repeated indices share a label throughout an expression, and existing numeric or manually named labels are
 reserved to prevent collisions. Scoped copies keep the same base letters with primes;
 internal dummy identifiers never become alphabet labels.
 
@@ -899,6 +905,11 @@ The `mathml` value is a fragment without a `<math>` root and supplies the head
 for interactive paging, rich display and complete HTML exports.
 A callable retains Symbolica's `print(expression, mode=..., **options)` signature and
 replaces the complete tensor display. Returning `None` selects standard tensor notation.
+A callable whose second parameter is named `ctx` or `context` receives a
+`symbolica.PrintContext` instead of the keyword options. Its `has_role(name)` method
+tells whether the tensor is shown inside `"spenso::trace"`, `"spenso::chain"`,
+`"spenso::dot"`, `"spenso::slash"` or `"spenso::braket"` notation, and `custom_role` is
+the nearest of these names.
 For custom MathML output it must handle `PrintMode.MathML` and return a fragment.
 Typst-only sources apply to Typst projects and vector exports. The callable itself
 is not serialized into portable Atom payloads.

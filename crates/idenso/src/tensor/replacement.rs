@@ -294,7 +294,7 @@ impl<'source> TensorReplacement<'source, '_, '_> {
                 if terms.iter().all(|term| matches!(term, AtomOrView::View(_))) {
                     return Ok(value.into());
                 }
-                Ok(Atom::add_many(terms.iter().map(AtomOrView::as_view)).into())
+                Ok(Atom::sum(terms.iter().map(AtomOrView::as_view)).into())
             }
             AtomView::Mul(product) => {
                 let factors = product
@@ -307,7 +307,7 @@ impl<'source> TensorReplacement<'source, '_, '_> {
                 {
                     return Ok(value.into());
                 }
-                Ok(Atom::mul_many(factors.iter().map(AtomOrView::as_view)).into())
+                Ok(Atom::product(factors.iter().map(AtomOrView::as_view)).into())
             }
             AtomView::Fun(function)
                 if self.rules.iter().any(|application| {

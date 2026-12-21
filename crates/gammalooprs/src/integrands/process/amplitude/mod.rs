@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Instant;
+use symbolica::printer::RenderExt;
 use three_dimensional_reps::RepresentationMode;
 
 use bincode_trait_derive::{Decode, Encode};
@@ -21,7 +22,7 @@ use momtrop::SampleGenerator;
 use rayon::iter::{IntoParallelRefMutIterator, ParallelIterator};
 
 use spenso::algebra::complex::Complex;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::Atom;
 use symbolica::evaluate::OptimizationSettings;
 use symbolica::numerical_integration::{Grid, Sample};
 use three_dimensional_reps::utils::rank_i64;
@@ -308,7 +309,7 @@ impl AmplitudeGraphTerm {
         );
 
         crate::debug_tags!(#generation, #graph, #orientation, #compile, #dump;
-            orientation_parametric_integrand = %source.resolved_integrand()?.printer(LOGPRINTOPTS.clone()),
+            orientation_parametric_integrand = %source.resolved_integrand()?.render().with(&LOGPRINTOPTS),
             "Building evaluator for all orientations \n{}",
             graph.graph.param_builder.table()
         );
@@ -757,6 +758,7 @@ impl AmplitudeGraphTerm {
                     sampling_catalogue: Default::default(),
                     sampling_programs: Default::default(),
                     lmb_basis_ids: TiVec::new(),
+                    os_soft_carrier_edges: Default::default(),
                     graph: graph.graph.clone(), // will be overwritten later,
                     all_bases: TiVec::new(),
                 }, // to be taken from froup master
@@ -2190,6 +2192,10 @@ impl GraphTerm for AmplitudeGraphTerm {
             .expect("Tropical sampler should be set.")
     }
 
+    fn has_tropical_sampler(&self) -> bool {
+        self.tropical_sampler.is_some()
+    }
+
     fn get_mut_param_builder(&mut self) -> &mut ParamBuilder<f64> {
         &mut self.param_builder
     }
@@ -2497,7 +2503,7 @@ impl AmplitudeIntegrand {
             .unwrap_or(ActiveF64Backend::Eager)
     }
 
-    fn for_each_generic_evaluator_mut(
+    pub(super) fn for_each_generic_evaluator_mut(
         &mut self,
         mut f: impl FnMut(&mut crate::integrands::process::GenericEvaluator) -> Result<()>,
     ) -> Result<()> {
@@ -3040,7 +3046,9 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
           )
     )]
     fn warm_up(&mut self, model: &Model) -> Result<()> {
-        self.invalidate_runtime_caches();
+        for term in &mut self.data.graph_terms {
+            term.multi_channeling_setup.invalidate_sampling();
+        }
         validate_process_runtime_settings(
             &self.settings,
             self.data.explicit_orientation_sum_only,
@@ -3427,13 +3435,18 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
             }
         }
 
-        self.event_processing_runtime.set(
-            EventProcessingRuntime::from_settings_with_model_and_process_info(
-                &self.settings,
-                model,
-                &histogram_process_info_for_integrand(self)?,
-            )?,
-        );
+        let runtime = EventProcessingRuntime::from_settings_with_model_and_process_info(
+            &self.settings,
+            model,
+            &histogram_process_info_for_integrand(self)?,
+        )?;
+        if !self
+            .event_processing_runtime
+            .as_ref()
+            .is_some_and(|existing| existing.definition() == runtime.definition())
+        {
+            self.event_processing_runtime.set(runtime);
+        }
 
         self.warm_up_sampling()
     }

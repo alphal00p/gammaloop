@@ -23,6 +23,7 @@ required-features = ["cli"]
 [dependencies]
 ahash = { workspace = true, features = ["serde"] }
 bincode = { workspace = true, features = ["serde"] }
+blake3 = "1.8.3"
 chrono = { workspace = true, features = ["serde"] }
 clap = { workspace = true, features = ["unstable-ext"] }
 clap_complete = { version = "4.5.57", optional = true }

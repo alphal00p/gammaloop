@@ -8,6 +8,8 @@ let configLocation = new URL('documentation-cells-config.json', assets);
 const views = new Map();
 const workers = new Map();
 const outputFrames = new Map();
+const outputPagers = new Map();
+let pagerModule;
 let serial = 0;
 const outputTheme = () => document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 const syncOutputThemes = () => {
@@ -34,24 +36,43 @@ const config = () => configuration ||= fetch(configLocation).then(async response
 async function api(runtime) {
   return loadEditor(runtime || (await config()).runtime);
 }
+const PYTHON_WARM_KEY = 'alphal00p-python-docs-warm';
 async function worker(kind) {
   if (!workers.has(kind)) workers.set(kind, (async () => {
     const value = await config();
-    const instance = new Worker(new URL(`documentation-${kind}-worker.js`, value.compilerRoot), {type: 'module'});
+    const scriptURL = new URL(`documentation-${kind}-worker.js`, value.compilerRoot);
+    let instance;
+    let port;
+    if (kind === 'python' && typeof SharedWorker === 'function') {
+      try {
+        instance = new SharedWorker(scriptURL, {type: 'module', name: 'alphal00p-python-docs'});
+        port = instance.port;
+        port.start();
+      } catch {
+        instance = null;
+        port = null;
+      }
+    }
+    if (!instance) {
+      instance = new Worker(scriptURL, {type: 'module'});
+      port = instance;
+    }
     const pending = new Map();
     const initialized = new Promise((resolve, reject) => {
-      instance.onerror = event => {
-        const error = Error(event.message || `${kind} worker failed`);
+      const fail = event => {
+        const error = Error(event?.message || `${kind} worker failed`);
         reject(error);
         for (const request of pending.values()) request.reject(error);
         pending.clear();
       };
-      instance.onmessage = ({data}) => {
+      instance.onerror = fail;
+      if (port !== instance) port.onmessageerror = fail;
+      port.onmessage = ({data}) => {
         if (data.type === 'measure') {
           import(new URL('graph-measure.js', value.compilerRoot).href)
             .then(module => module.measure(data.request))
-            .then(receipt => instance.postMessage({type: 'measurement', id: data.id, receipt}),
-              error => instance.postMessage({type: 'measurement', id: data.id, error: String(error)}));
+            .then(receipt => port.postMessage({type: 'measurement', id: data.id, receipt}),
+              error => port.postMessage({type: 'measurement', id: data.id, error: String(error)}));
           return;
         }
         if (data.type === 'ready') { resolve(); return; }
@@ -62,13 +83,15 @@ async function worker(kind) {
         data.type === 'error' ? request.reject(Error(data.message)) : request.resolve(data);
       };
     });
-    instance.postMessage({type: 'init', config: value});
+    port.postMessage({type: 'init', config: value});
     await initialized;
-    return data => new Promise((resolve, reject) => {
+    const send = data => new Promise((resolve, reject) => {
       const id = ++serial;
       pending.set(id, {resolve, reject});
-      instance.postMessage({...data, id});
+      port.postMessage({...data, id});
     });
+    send.notify = data => port.postMessage(data);
+    return send;
   })().catch(error => { workers.delete(kind); throw error; }));
   return workers.get(kind);
 }
@@ -217,14 +240,82 @@ async function nativeEditor(event) {
   await intelligence(view, () => notebookContext(editor, cm), message => notice.textContent = message, cm);
   editor.dataset.documentationTypeReady = 'true';
 }
+async function ensurePagerMathFont() {
+  if (document.getElementById('symbolica-notebook-math-font')) return;
+  const value = await config();
+  const fontURL = new URL('fonts/STIXTwoMath-Regular.woff2', value.compilerRoot).href;
+  const style = document.createElement('style');
+  style.id = 'symbolica-notebook-math-font';
+  style.textContent = `@font-face{font-family:"STIX Two Math";src:local("STIX Two Math"),url(${JSON.stringify(fontURL)}) format("woff2");font-display:swap}`;
+  document.head.append(style);
+}
+function loadPagerModule(javascript) {
+  if (javascript && !pagerModule) {
+    pagerModule = (async () => {
+      const url = URL.createObjectURL(new Blob([javascript], {type: 'text/javascript'}));
+      try { return await import(url); }
+      finally { URL.revokeObjectURL(url); }
+    })().catch(error => { pagerModule = null; throw error; });
+  }
+  return pagerModule;
+}
+async function releaseOutputPagers(output) {
+  const handles = outputPagers.get(output);
+  if (!handles) return;
+  outputPagers.delete(output);
+  await Promise.all([...handles].map(handle => handle.close().catch(() => {})));
+}
+async function mountPager(output, payload) {
+  await ensurePagerMathFont();
+  const mod = await loadPagerModule(payload.javascript);
+  if (!mod || typeof mod.mount !== 'function') {
+    throw Error('Expression pager module is unavailable');
+  }
+  const send = await worker('python');
+  const host = document.createElement('div');
+  host.className = 'documentation-pager';
+  host.setAttribute('aria-label', 'Interactive expression');
+  output.append(host);
+  let closed = false;
+  let instance;
+  const handle = {
+    async close() {
+      if (closed) return;
+      closed = true;
+      try { await instance?.close(); }
+      finally { send.notify({type: 'pager-release', viewerId: payload.id}); }
+    },
+  };
+  let handles = outputPagers.get(output);
+  if (!handles) { handles = new Set(); outputPagers.set(output, handles); }
+  handles.add(handle);
+  try {
+    instance = mod.mount({
+      el: host,
+      page: payload.page,
+      send: async message => {
+        const reply = await send({type: 'pager-request', viewerId: payload.id, message});
+        return reply.response;
+      },
+    });
+  } catch (error) {
+    handles.delete(handle);
+    host.remove();
+    send.notify({type: 'pager-release', viewerId: payload.id});
+    throw error;
+  }
+}
 async function renderOutput(output, bundles, append = false) {
   if (!append) {
+    await releaseOutputPagers(output);
     for (const frame of output.querySelectorAll('iframe[data-output-id]')) outputFrames.delete(Number(frame.dataset.outputId));
     output.replaceChildren();
   }
   for (const bundle of bundles) {
     if (!Object.keys(bundle).length) continue;
-    if (bundle['text/html']) {
+    if (bundle['application/x-symbolica-pager']) {
+      await mountPager(output, bundle['application/x-symbolica-pager']);
+    } else if (bundle['text/html']) {
       // Use the display owner's complete document, including its real graph
       // scripts and controls, rather than stripping scripts into inert markup.
       const frame = document.createElement('iframe');
@@ -288,10 +379,12 @@ async function activate(pre, row, cell, all, c) {
   const toggle = document.createElement('button');
   toggle.type = 'button'; toggle.className = 'notebook-source-toggle';
   toggle.setAttribute('aria-expanded', 'false');
-  toggle.textContent = '</>'; toggle.title = 'Edit source'; toggle.setAttribute('aria-label', 'Edit source');
+  toggle.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m6 5-5 5 5 5M14 5l5 5-5 5M12 3l-4 14"/></svg>';
+  toggle.title = 'Edit source'; toggle.setAttribute('aria-label', 'Edit source');
   const run = document.createElement('button');
   run.type = 'button'; run.className = 'notebook-run';
-  run.textContent = '▷'; run.title = cell.language === 'typst' ? 'Compile example' : 'Run example';
+  run.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.5 16 10 6 16.5Z" fill="currentColor"/></svg>';
+  run.title = cell.language === 'typst' ? 'Compile example' : 'Run example';
   run.setAttribute('aria-label', run.title);
   const reset = document.createElement('button');
   reset.type = 'button'; reset.textContent = 'Reset';
@@ -305,6 +398,15 @@ async function activate(pre, row, cell, all, c) {
   const output = document.createElement('div'); output.className = 'documentation-cell-output'; output.setAttribute('aria-live', 'polite');
   container.append(controls, hints, output);
   let view;
+  // Reset is offered only when there is something to undo: edited source or
+  // the output of a completed run. It stays disabled while a run is pending.
+  const original = cell.execution || cell.source;
+  let running = false;
+  let completed = false;
+  const updateReset = () => {
+    reset.disabled = running || (!completed && (view?.state.doc.toString() ?? original) === original);
+  };
+  updateReset();
   async function edit() {
     if (view) {
       row.hidden = !row.hidden;
@@ -317,13 +419,15 @@ async function activate(pre, row, cell, all, c) {
     const cm = await api();
     const mount = document.createElement('div'); mount.className = 'documentation-editor';
     pre.after(mount);
-    view = new cm.EditorView({parent: mount, state: cm.EditorState.create({doc: cell.execution || cell.source, extensions: [
+    view = new cm.EditorView({parent: mount, state: cm.EditorState.create({doc: original, extensions: [
       cm.lineNumbers(), cm.highlightActiveLine(), cm.outsetGutter, cm.history(),
       ...(cell.language === 'python' ? [cm.python()] : [typstLanguage(cm)]),
       cm.syntaxHighlighting(cm.highlightStyle),
       cm.keymap.of([...cm.historyKeymap, ...cm.completionKeymap, {key: 'Mod-Enter', run: () => {run.click(); return true;}}]),
       cm.EditorView.updateListener.of(update => {
-        if (update.docChanged) pre.querySelector('code').textContent = update.state.doc.toString();
+        if (!update.docChanged) return;
+        pre.querySelector('code').textContent = update.state.doc.toString();
+        updateReset();
       }),
     ]})});
     views.set(cell.id, view);
@@ -336,6 +440,15 @@ async function activate(pre, row, cell, all, c) {
       message => hints.textContent = message).catch(error => hints.textContent = `Type hints unavailable: ${error.message}`);
     view.focus();
   }
+  pre.style.cursor = 'text';
+  pre.title = 'Click to edit code';
+  pre.addEventListener('click', async () => {
+    if (view || toggle.disabled || window.getSelection()?.toString()) return;
+    toggle.disabled = true;
+    try { await edit(); }
+    catch (error) { status.textContent = error.message; }
+    finally { toggle.disabled = false; }
+  });
   toggle.addEventListener('click', async () => {
     toggle.disabled = true;
     try { await edit(); }
@@ -343,16 +456,21 @@ async function activate(pre, row, cell, all, c) {
     finally { toggle.disabled = false; }
   });
   reset.addEventListener('click', () => {
-    if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: cell.execution || cell.source}});
+    completed = false;
+    if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: original}});
     renderOutput(output, []); status.textContent = ''; timing.textContent = '';
     delete container.dataset.cellState;
+    updateReset();
   });
   run.addEventListener('click', async () => {
     run.disabled = true; run.setAttribute('aria-busy', 'true');
-    reset.disabled = true;
+    running = true; updateReset();
     container.dataset.cellState = 'running';
     status.textContent = 'Loading…'; timing.textContent = '';
     try {
+      if (cell.language === 'python') {
+        try { sessionStorage.setItem(PYTHON_WARM_KEY, '1'); } catch {}
+      }
       const send = await worker(cell.language);
       status.textContent = cell.language === 'python' ? 'Running…' : 'Compiling…';
       const request = cell.language === 'python'
@@ -364,23 +482,50 @@ async function activate(pre, row, cell, all, c) {
       status.textContent = result.success ? 'Done' : 'Error';
       if (Number.isFinite(result.milliseconds)) timing.textContent = `${(result.milliseconds / 1000).toFixed(3)} s`;
     } catch (error) { status.textContent = error.message; container.dataset.cellState = 'error'; }
-    finally { run.disabled = false; reset.disabled = false; run.removeAttribute('aria-busy'); }
+    finally {
+      running = false; completed = true; updateReset();
+      run.disabled = false; run.removeAttribute('aria-busy');
+    }
   });
 }
+let globalListenersAttached = false;
 export async function initialize(configurationURL) {
   initializeNotebookSources();
   if (configurationURL) configLocation = new URL(configurationURL);
-  document.addEventListener('focusin', event => nativeEditor(event).catch(console.error));
-  document.addEventListener('documentation-editor-ready', event => nativeEditor(event).catch(console.error));
+  // Prune editors and output frames detached by soft SPA navigation so live
+  // workers remain reusable without leaking references to prior pages.
+  for (const [id, view] of views) {
+    if (!view.dom?.isConnected) views.delete(id);
+  }
+  for (const [id, frame] of outputFrames) {
+    if (!frame.isConnected) outputFrames.delete(id);
+  }
+  for (const output of [...outputPagers.keys()]) {
+    if (!output.isConnected) void releaseOutputPagers(output);
+  }
+  if (!globalListenersAttached) {
+    globalListenersAttached = true;
+    document.addEventListener('focusin', event => nativeEditor(event).catch(console.error));
+    document.addEventListener('documentation-editor-ready', event => nativeEditor(event).catch(console.error));
+  }
   // Notebook integration above needs no standalone example inventory. In
   // particular, a shell download command must not fetch every Python example.
   const examples = [...document.querySelectorAll('.docs-article pre:has(> code[data-lang])')].filter(pre =>
     !pre.matches('.api-signature, .api-member-signature') &&
     pre.closest('.reference-copy-row') &&
-    !pre.closest('.reference-copy-row').classList.contains('code-frame') &&
+    !pre.closest('.documentation-cell') &&
+    !pre.closest('.reference-copy-row').nextElementSibling?.classList.contains('documentation-cell-reason') &&
     ['python', 'py', 'typst', 'typ'].includes(pre.querySelector('code').dataset.lang));
   if (!examples.length) return;
   const c = await config();
+  // If this tab already started the shared Python worker on a prior page,
+  // reconnect on load so the browser retains the warm worker across navigations.
+  try {
+    if (typeof SharedWorker === 'function' && sessionStorage.getItem(PYTHON_WARM_KEY) === '1' &&
+        examples.some(pre => ['python', 'py'].includes(pre.querySelector('code').dataset.lang))) {
+      void worker('python').catch(() => {});
+    }
+  } catch {}
   for (const pre of examples) {
     const raw = pre.querySelector('code');
     const row = pre.closest('.reference-copy-row');

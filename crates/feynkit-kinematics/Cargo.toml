@@ -9,9 +9,12 @@ keywords = ["feynman", "hep", "kinematics", "physics"]
 categories = ["science"]
 
 [dependencies]
+bincode = { workspace = true }
+bincode-trait-derive = { workspace = true }
 linnet = { workspace = true }
 numerica = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
+schemars = { workspace = true }
 thiserror = { workspace = true }
 symbolica = { workspace = true }
 symbolica-notation = { workspace = true }

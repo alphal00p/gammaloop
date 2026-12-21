@@ -15,6 +15,7 @@ use symbolica::id::{Pattern, Replacement};
 use symbolica::parser::ParseSettings;
 use symbolica::printer::CanonicalOrderingSettings;
 use symbolica::{function, symbol, try_symbol};
+use symbolica_notation::MathMlSubset;
 
 use crate::{
     ComplexValue, EntityKind, EvaluatedValues, EvaluationRequest, ModelError, ModelEvaluator,
@@ -25,8 +26,10 @@ mod builtins;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
+mod tex_label;
 
 pub use parameter_print::ParameterMathMl;
+use tex_label::TexLabel;
 
 const fn default_true() -> bool {
     true
@@ -379,6 +382,25 @@ impl Particle {
             .unwrap_or_else(|| format!("{:?}", self.name))
     }
 
+    /// MathML label derived from the particle's LaTeX name, such as `e^-` or `\bar{\tilde{g}}`.
+    ///
+    /// Returns `None` for a missing name or one beyond the notation of ordinary UFO
+    /// models, so that a renderer can show the escaped particle name instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let model = Model::standard_model();
+    /// let electron = model.particle("e-").expect("the model has electrons");
+    /// let label = electron.mathml_label().expect("a supported LaTeX name");
+    /// assert_eq!(label, "<mrow><msup><mi>e</mi><mo>−</mo></msup></mrow>");
+    /// ```
+    #[must_use]
+    pub fn mathml_label(&self) -> Option<String> {
+        TexLabel::parse(&self.texname).map(|label| label.mathml.to_mathml())
+    }
+
     /// Signed physical charge Q e, inferred from the model's photon vertices.
     pub fn electric_charge(&self, model: &Model) -> Result<Atom, ModelError> {
         if self.charge.is_zero() {
@@ -390,11 +412,33 @@ impl Particle {
 
     /// Symbolic UFO mass parameter, without substituting its numerical value.
     pub fn symbolic_mass(&self, model: &Model) -> Atom {
-        if self.is_massless(model) {
+        Self::symbolic_parameter(model, self.mass)
+    }
+
+    /// Symbolic UFO width parameter, without substituting its numerical value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let model = Model::standard_model();
+    /// let width = |name| model.particle(name).map(|particle| particle.symbolic_width(&model));
+    /// assert_eq!(width("Z").expect("a Z boson").to_string(), "WZ");
+    /// assert!(width("a").expect("a photon").is_zero());
+    /// ```
+    pub fn symbolic_width(&self, model: &Model) -> Atom {
+        Self::symbolic_parameter(model, self.width)
+    }
+
+    /// The parameter's symbol, with the zero parameter represented as zero.
+    fn symbolic_parameter(model: &Model, id: ParameterId) -> Atom {
+        let parameter = model
+            .parameter_by_id(id)
+            .expect("particles refer to parameters of their own model");
+        if parameter.is_zero() {
             Atom::num(0)
         } else {
-            let mass = model.parameter_by_id(self.mass).unwrap();
-            Atom::var(symbol!(&format!("UFO::{}", mass.name)))
+            Atom::var(symbol!(&format!("UFO::{}", parameter.name)))
         }
     }
 
@@ -415,10 +459,7 @@ impl Particle {
 
     /// Whether the model declares this particle's mass to be zero.
     pub fn is_massless(&self, model: &Model) -> bool {
-        let mass = model.parameter_by_id(self.mass).unwrap();
-        mass.name == "ZERO"
-            || (mass.nature == ParameterNature::Internal
-                && mass.expression.as_ref().is_some_and(Atom::is_zero))
+        model.parameter_by_id(self.mass).unwrap().is_zero()
     }
 
     /// How the shared physics renderer draws this particle's line.
@@ -617,7 +658,7 @@ impl LorentzStructure {
                 rest.push(coefficient * &cofactor * function!(momentum, &index, leg));
             }
         }
-        Atom::add_many(rest)
+        Atom::sum(rest)
     }
 
     /// Split `c R P(μ,i)` into its combination key, zero-based leg and
@@ -690,6 +731,68 @@ pub struct Parameter {
     pub parameter_type: ParameterType,
     pub value: Option<ComplexValue>,
     pub expression: Option<Atom>,
+}
+
+impl Parameter {
+    /// Typst label of the symbol: the model's `typstname`, or one derived from its LaTeX name.
+    ///
+    /// Returns `None` if the model supplies neither, or only a LaTeX name that is beyond the
+    /// notation of ordinary UFO models or repeats the parameter's name. A derived label whose
+    /// parts are joined by operators is parenthesized, so that it reads as one symbol.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let model = Model::standard_model();
+    /// let mut mass = model.parameter("Me").expect("the model has an electron mass").clone();
+    /// mass.texname = Some("m_1".to_owned());
+    /// mass.typstname = None;
+    /// mass.mathmlname = None;
+    /// assert_eq!(mass.typst_label().as_deref(), Some("m_(1)"));
+    /// let mathml = mass.mathml_label().expect("a supported LaTeX name").to_mathml();
+    /// assert_eq!(mathml, "<mrow><msub><mi>m</mi><mn>1</mn></msub></mrow>");
+    /// ```
+    #[must_use]
+    pub fn typst_label(&self) -> Option<String> {
+        if let Some(label) = &self.typstname
+            && !label.trim().is_empty()
+        {
+            return Some(label.clone());
+        }
+        let label = TexLabel::for_parameter(&self.name, self.texname.as_deref())?;
+        Some(if label.mathml.is_compound() {
+            format!("({})", label.typst)
+        } else {
+            label.typst
+        })
+    }
+
+    /// MathML label of the symbol: the model's `mathmlname`, or one derived from its LaTeX name.
+    ///
+    /// Returns `None` in the same cases as [`Self::typst_label`], which also has an example.
+    #[must_use]
+    pub fn mathml_label(&self) -> Option<MathMlSubset> {
+        match &self.mathmlname {
+            Some(label) => Some(label.presentation().clone()),
+            None => TexLabel::for_parameter(&self.name, self.texname.as_deref())
+                .map(|label| label.mathml),
+        }
+    }
+
+    /// Whether the model defines this parameter to be exactly zero: the UFO
+    /// `ZERO` convention, or an internal parameter whose expression is `0`.
+    /// External parameters stay adjustable even when their value is zero.
+    pub fn is_zero(&self) -> bool {
+        self.name == "ZERO"
+            || (self.nature == ParameterNature::Internal
+                && self.expression.as_ref().is_some_and(Atom::is_zero))
+    }
+
+    /// Whether an evaluator computes this parameter's value from its expression.
+    fn is_dependent(&self) -> bool {
+        self.nature == ParameterNature::Internal && self.expression.is_some() && !self.is_zero()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -874,6 +977,9 @@ impl Model {
                     || !helper.get_aliases().is_empty()
                     || !matches!(helper.get_data(), UserData::None)
                     || !helper.is_exportable()
+                    // Static displays are process-local customisations that
+                    // `is_exportable` deliberately ignores.
+                    || helper.get_display().is_some()
                 {
                     return Ok(expression);
                 }
@@ -919,17 +1025,22 @@ impl Model {
             .collect::<Result<Vec<_>, ModelError>>()?;
         // Structural zeros come only from exact internal expressions. External
         // parameters remain adjustable even when their current value is zero.
-        let mut zero_parameters = BTreeSet::from(["ZERO".to_owned()]);
+        let zero_replacement = |name: &str| {
+            Replacement::new(
+                Pattern::Literal(Atom::var(symbol!(&format!("UFO::{name}")))),
+                Atom::Zero,
+            )
+        };
+        let mut zero_parameters = parameters
+            .iter()
+            .filter(|parameter| parameter.is_zero())
+            .map(|parameter| parameter.name.clone())
+            .collect::<BTreeSet<_>>();
         loop {
             let previous_len = zero_parameters.len();
             let replacements = zero_parameters
                 .iter()
-                .map(|name| {
-                    Replacement::new(
-                        Atom::var(symbol!(&format!("UFO::{name}"))).to_pattern(),
-                        Atom::Zero,
-                    )
-                })
+                .map(|name| zero_replacement(name))
                 .collect::<Vec<_>>();
             zero_parameters.extend(
                 parameters
@@ -949,14 +1060,17 @@ impl Model {
         // A declared ZERO supplies the canonical mass/medium identity below.
         // Keep other parameter expressions intact, including width aliases.
         // Without that identity, retain the exact zero proof on the parameter.
-        if !indexes.parameters.contains_key("ZERO") {
-            for parameter in &mut parameters {
-                if parameter.nature == ParameterNature::Internal
-                    && parameter.expression.is_some()
-                    && zero_parameters.contains(&parameter.name)
-                {
-                    parameter.expression = Some(Atom::Zero);
-                }
+        let has_zero = indexes.parameters.contains_key("ZERO");
+        for parameter in &mut parameters {
+            if !has_zero
+                && parameter.nature == ParameterNature::Internal
+                && parameter.expression.is_some()
+                && zero_parameters.contains(&parameter.name)
+            {
+                parameter.expression = Some(Atom::Zero);
+            }
+            if parameter.is_zero() {
+                parameter.value = Some(ComplexValue::new(0.0, 0.0));
             }
         }
         let zero_mass_replacements = definition
@@ -966,12 +1080,7 @@ impl Model {
             .filter(|mass| zero_parameters.contains(*mass))
             .collect::<BTreeSet<_>>()
             .into_iter()
-            .map(|name| {
-                Replacement::new(
-                    Atom::var(symbol!(&format!("UFO::{name}"))).to_pattern(),
-                    Atom::Zero,
-                )
-            })
+            .map(|name| zero_replacement(name))
             .collect::<Vec<_>>();
         let particles = definition
             .particles
@@ -1600,6 +1709,106 @@ impl Model {
         Self::new(definition)
     }
 
+    /// Return an independently validated model in which the given parameters
+    /// are exactly zero.
+    ///
+    /// Each parameter becomes an internal parameter defined as `0`, so it leaves
+    /// the parameter card and takes part in the structural-zero analysis: masses
+    /// fold into `ZERO` and drop out of propagators. Stored values of internal
+    /// parameters and couplings that depend on a zeroed parameter are cleared;
+    /// use [`Self::recompute_with`] to evaluate them again. The original model is
+    /// left unchanged.
+    pub fn with_zero_parameters(
+        &self,
+        parameters: impl IntoIterator<Item = ParameterId>,
+    ) -> Result<Self, ModelError> {
+        let mut to_zero = Vec::new();
+        for id in parameters {
+            if !self.parameter_by_id(id)?.is_zero() {
+                to_zero.push(id);
+            }
+        }
+        if to_zero.is_empty() {
+            return Ok(self.clone());
+        }
+
+        let ufo_symbol = |name: &str| symbol!(&format!("UFO::{name}"));
+        let mut definition = self.definition();
+        let mut affected = BTreeSet::new();
+        for id in to_zero {
+            let parameter = &mut definition.parameters[id.index()];
+            parameter.nature = ParameterNature::Internal;
+            parameter.expression = Some("0".to_owned());
+            affected.insert(ufo_symbol(&parameter.name));
+        }
+
+        // Dependencies may be declared in any order, so close over them first.
+        let expressions = self
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.is_dependent())
+            .filter_map(|parameter| {
+                parameter
+                    .expression
+                    .as_ref()
+                    .map(|expression| (ufo_symbol(&parameter.name), expression))
+            })
+            .chain(
+                self.couplings
+                    .iter()
+                    .map(|coupling| (ufo_symbol(&coupling.name), &coupling.expression)),
+            )
+            .collect::<Vec<_>>();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (symbol, expression) in &expressions {
+                if !affected.contains(symbol)
+                    && expression
+                        .get_all_symbols(false)
+                        .iter()
+                        .any(|used| affected.contains(used))
+                {
+                    changed |= affected.insert(*symbol);
+                }
+            }
+        }
+        for defined in &mut definition.parameters {
+            if affected.contains(&ufo_symbol(&defined.name)) {
+                defined.value = None;
+            }
+        }
+        for defined in &mut definition.couplings {
+            if affected.contains(&ufo_symbol(&defined.name)) {
+                defined.value = None;
+            }
+        }
+        Self::new(definition)
+    }
+
+    /// Return an independently validated model in which the given particles are
+    /// massless.
+    ///
+    /// This zeroes each particle's mass parameter with
+    /// [`Self::with_zero_parameters`], so the antiparticle and every other
+    /// particle sharing that parameter, such as a Goldstone boson sharing its
+    /// gauge boson's mass, become massless too. Independent widths and Yukawa
+    /// couplings keep their values, while parameters and couplings whose
+    /// expressions depend on a zeroed mass have their stored values cleared.
+    /// Models with covariant massive cut multiplets (such as the Standard Model
+    /// `Z` and `W` bosons) reject zeroing their masses during validation.
+    /// Particles that are already massless leave the model unchanged.
+    pub fn with_massless_particles(
+        &self,
+        particles: impl IntoIterator<Item = ParticleId>,
+    ) -> Result<Self, ModelError> {
+        let masses = particles
+            .into_iter()
+            .map(|id| Ok(self.particle_by_id(id)?.mass))
+            .collect::<Result<Vec<_>, ModelError>>()?;
+        self.with_zero_parameters(masses)
+    }
+
     pub fn orders(&self) -> &[Order] {
         &self.orders
     }
@@ -2076,6 +2285,12 @@ impl Model {
                         self.indexes.parameters.get(name).copied().ok_or_else(|| {
                             ModelError::UnknownCardParameter { name: name.clone() }
                         })?;
+                    if self.parameters[index.index()].is_zero() {
+                        if value.re != 0.0 || value.im != 0.0 {
+                            return Err(ModelError::ExactZeroCardParameter { name: name.clone() });
+                        }
+                        return Ok((index, ComplexValue::new(0.0, 0.0)));
+                    }
                     Ok((index, *value))
                 })
                 .collect::<Result<Vec<_>, ModelError>>()?;
@@ -2085,7 +2300,7 @@ impl Model {
         }
         self.fingerprint.take();
         for parameter in &mut self.parameters {
-            if parameter.nature == ParameterNature::Internal && parameter.expression.is_some() {
+            if parameter.is_dependent() {
                 parameter.value = None;
             }
         }
@@ -2122,10 +2337,7 @@ impl Model {
 
         self.fingerprint.take();
         for parameter in &mut self.parameters {
-            if parameter.nature == ParameterNature::Internal
-                && parameter.expression.is_some()
-                && !overrides.contains(&parameter.name)
-            {
+            if parameter.is_dependent() && !overrides.contains(&parameter.name) {
                 parameter.value = evaluated.internal_parameters.get(&parameter.name).copied();
             }
         }
@@ -2149,10 +2361,11 @@ impl Model {
         let overrides = card
             .keys()
             .filter(|name| {
-                updated.indexes.parameters.get(*name).is_some_and(|index| {
-                    let parameter = &updated.parameters[index.index()];
-                    parameter.nature == ParameterNature::Internal && parameter.expression.is_some()
-                })
+                updated
+                    .indexes
+                    .parameters
+                    .get(*name)
+                    .is_some_and(|index| updated.parameters[index.index()].is_dependent())
             })
             .cloned()
             .collect();
@@ -2166,20 +2379,13 @@ impl Model {
         let known_parameters = self
             .parameters
             .iter()
-            .filter(|parameter| {
-                parameter.nature == ParameterNature::External
-                    || parameter.expression.is_none()
-                    || overrides.contains(&parameter.name)
-            })
+            .filter(|parameter| !parameter.is_dependent() || overrides.contains(&parameter.name))
             .filter_map(|parameter| parameter.value.map(|value| (parameter.name.clone(), value)))
             .collect();
         let internal_parameters = self
             .parameters
             .iter()
-            .filter(|parameter| {
-                parameter.nature == ParameterNature::Internal
-                    && !overrides.contains(&parameter.name)
-            })
+            .filter(|parameter| parameter.is_dependent() && !overrides.contains(&parameter.name))
             .filter_map(|parameter| {
                 parameter
                     .expression
@@ -2231,11 +2437,11 @@ impl Model {
     where
         E: std::error::Error + 'static,
     {
-        for parameter in self.parameters.iter().filter(|parameter| {
-            parameter.nature == ParameterNature::Internal
-                && parameter.expression.is_some()
-                && !overrides.contains(&parameter.name)
-        }) {
+        for parameter in self
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.is_dependent() && !overrides.contains(&parameter.name))
+        {
             if !evaluated.internal_parameters.contains_key(&parameter.name) {
                 return Err(RecomputeError::MissingValue {
                     kind: EntityKind::Parameter,
@@ -2251,10 +2457,7 @@ impl Model {
                 });
             };
             let parameter = &self.parameters[index.index()];
-            if parameter.nature != ParameterNature::Internal
-                || parameter.expression.is_none()
-                || overrides.contains(name)
-            {
+            if !parameter.is_dependent() || overrides.contains(name) {
                 return Err(RecomputeError::UnexpectedValue {
                     kind: EntityKind::Parameter,
                     name: name.clone(),
@@ -3417,6 +3620,299 @@ mod tests {
             restricted.particle_id("s").unwrap(),
             model.particle_id("s").unwrap()
         );
+    }
+
+    #[test]
+    fn massless_particles_fold_their_mass_into_zero_in_a_new_model() {
+        let model = Model::standard_model();
+        let top = model.particle_id("t").unwrap();
+        let massless = model.with_massless_particles([top]).unwrap();
+
+        assert!(!model.particle_is_massless(top));
+        let zero = massless.parameter_id("ZERO").unwrap();
+        for name in ["t", "t~"] {
+            let particle = massless.particle(name).unwrap();
+            assert_eq!(particle.mass, zero);
+            assert!(particle.symbolic_mass(&massless).is_zero());
+        }
+        assert_eq!(
+            massless.propagator("t_propFeynman").unwrap().denominator,
+            parse_expression(
+                EntityKind::Propagator,
+                "t_propFeynman",
+                "denominator",
+                "P(idx(1,1))^2"
+            )
+            .unwrap()
+        );
+        let card = massless.default_parameter_card().unwrap();
+        assert!(!card.contains_key("MT"));
+        assert!(card.contains_key("WT") && card.contains_key("ymt"));
+        assert_eq!(
+            massless.parameter("MW").unwrap().value,
+            model.parameter("MW").unwrap().value
+        );
+        assert!(massless.couplings().iter().all(|c| c.value.is_some()));
+
+        let photon = model.particle_id("a").unwrap();
+        assert_ne!(
+            massless.structure_fingerprint(),
+            model.structure_fingerprint()
+        );
+        assert_eq!(
+            massless
+                .with_massless_particles([massless.particle_id("t").unwrap()])
+                .unwrap()
+                .fingerprint(),
+            massless.fingerprint()
+        );
+        assert_eq!(
+            model
+                .with_massless_particles([photon])
+                .unwrap()
+                .fingerprint(),
+            model.fingerprint()
+        );
+        assert_eq!(
+            model.with_zero_parameters([zero]).unwrap().fingerprint(),
+            model.fingerprint()
+        );
+        assert!(
+            model
+                .with_massless_particles([ParticleId::from_index(model.particles().len())])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn zeroed_parameters_clear_only_dependent_values() {
+        let model = Model::standard_model();
+        let massless = model
+            .with_massless_particles([model.particle_id("H").unwrap()])
+            .unwrap();
+
+        assert!(massless.particle("H").unwrap().is_massless(&massless));
+        let mh = massless.parameter("MH").unwrap();
+        assert_eq!(mh.nature, ParameterNature::Internal);
+        assert_eq!(mh.value, Some(ComplexValue::new(0.0, 0.0)));
+        // lam = MH^2 / (2 vev^2), and muH depends on lam.
+        for name in ["lam", "muH"] {
+            assert_eq!(massless.parameter(name).unwrap().value, None);
+        }
+        for name in ["MW", "CKM1x1"] {
+            assert_eq!(
+                massless.parameter(name).unwrap().value,
+                model.parameter(name).unwrap().value
+            );
+        }
+        assert_eq!(massless.coupling("GC_31").unwrap().value, None);
+        assert_eq!(
+            massless.coupling("GC_1").unwrap().value,
+            model.coupling("GC_1").unwrap().value
+        );
+
+        // Covariant cut multiplets require a massive vector, so validation
+        // rejects a massless Z rather than silently dropping the multiplet.
+        assert!(
+            model
+                .with_massless_particles([model.particle_id("Z").unwrap()])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn evaluators_receive_exact_zeros_as_known_values() {
+        let model = Model::standard_model();
+        let mut massless = model
+            .with_massless_particles([model.particle_id("H").unwrap()])
+            .unwrap();
+        let zero = ComplexValue::new(0.0, 0.0);
+        massless
+            .recompute_with(&mut |request: EvaluationRequest| {
+                for name in ["MH", "ZERO"] {
+                    assert_eq!(request.known_parameters[name], zero);
+                    assert!(request.internal_parameters.iter().all(|p| p.name != name));
+                }
+                let values = |expressions: &[ModelExpression]| {
+                    expressions
+                        .iter()
+                        .map(|expression| (expression.name.clone(), zero))
+                        .collect()
+                };
+                Ok::<_, std::convert::Infallible>(EvaluatedValues {
+                    internal_parameters: values(&request.internal_parameters),
+                    couplings: values(&request.couplings),
+                })
+            })
+            .unwrap();
+
+        assert_eq!(massless.parameter("MH").unwrap().value, Some(zero));
+        assert_eq!(massless.parameter("lam").unwrap().value, Some(zero));
+    }
+
+    #[test]
+    fn parameter_cards_reject_nonzero_values_for_exact_zeros() {
+        let model = Model::standard_model();
+        let top = model.particle_id("t").unwrap();
+        let mut massless = model.with_massless_particles([top]).unwrap();
+        let original_card = model.default_parameter_card().unwrap();
+        let before = massless.to_json().unwrap();
+
+        assert!(matches!(
+            massless.apply_parameter_card(&original_card),
+            Err(ModelError::ExactZeroCardParameter { ref name }) if name == "MT"
+        ));
+        assert_eq!(massless.to_json().unwrap(), before);
+
+        let mut called = false;
+        let mut evaluator = |_request: EvaluationRequest| {
+            called = true;
+            Ok::<_, std::convert::Infallible>(EvaluatedValues::default())
+        };
+        assert!(matches!(
+            massless.apply_parameter_card_with(&original_card, &mut evaluator),
+            Err(RecomputeError::Model(ModelError::ExactZeroCardParameter {
+                ref name
+            })) if name == "MT"
+        ));
+        assert!(!called);
+        assert_eq!(massless.to_json().unwrap(), before);
+
+        assert!(matches!(
+            massless.scalar_bindings(Some(&original_card), &BTreeMap::new()),
+            Err(ModelError::ExactZeroCardParameter { ref name }) if name == "MT"
+        ));
+
+        let nonzero_zero =
+            ParameterCard::from_iter([("ZERO".to_owned(), ComplexValue::new(1.0, 0.0))]);
+        assert!(matches!(
+            massless.apply_parameter_card(&nonzero_zero),
+            Err(ModelError::ExactZeroCardParameter { ref name }) if name == "ZERO"
+        ));
+
+        let exact_zero_card = ParameterCard::from_iter([
+            ("MT".to_owned(), ComplexValue::new(-0.0, 0.0)),
+            ("ZERO".to_owned(), ComplexValue::new(0.0, -0.0)),
+        ]);
+        massless.apply_parameter_card(&exact_zero_card).unwrap();
+        assert_eq!(
+            massless.parameter("MT").unwrap().value,
+            Some(ComplexValue::new(0.0, 0.0))
+        );
+        assert_eq!(
+            massless.parameter("ZERO").unwrap().value,
+            Some(ComplexValue::new(0.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn zeroing_underscore_suffixed_mass_does_not_corrupt_other_propagators() {
+        let mut definition = Model::from_json(&model_json("GC1"))
+            .unwrap()
+            .into_definition();
+        definition.parameters[1].name = "mass_".to_owned();
+        definition.parameters[2].expression = Some("2*mass_".to_owned());
+        let mut other_mass = definition.parameters[1].clone();
+        other_mass.name = "other_mass".to_owned();
+        other_mass.lhacode = Some(vec![2]);
+        other_mass.value = Some(ComplexValue::new(5.0, 0.0));
+        definition.parameters.push(other_mass);
+
+        definition.particles[0].mass = "mass_".to_owned();
+        let mut r = definition.particles[0].clone();
+        r.pdg_code = 2;
+        r.name = "r".to_owned();
+        r.antiname = "r".to_owned();
+        r.mass = "other_mass".to_owned();
+        r.goldstone = false;
+        r.propagator = Some("r_prop".to_owned());
+        let mut s2 = r.clone();
+        s2.pdg_code = 3;
+        s2.name = "s2".to_owned();
+        s2.antiname = "s2".to_owned();
+        s2.mass = "mass_".to_owned();
+        s2.propagator = None;
+        definition.particles.extend([r, s2]);
+
+        definition.propagators[0].denominator = "P^2-mass_^2".to_owned();
+        definition.propagators.push(PropagatorDefinition {
+            name: "r_prop".to_owned(),
+            particle: "r".to_owned(),
+            numerator: "1".to_owned(),
+            denominator: "P^2-other_mass^2".to_owned(),
+        });
+
+        let model = Model::new(definition).unwrap();
+        let massless = model
+            .with_massless_particles([model.particle_id("s").unwrap()])
+            .unwrap();
+
+        assert!(massless.particle("s").unwrap().is_massless(&massless));
+        assert!(massless.particle("s2").unwrap().is_massless(&massless));
+        assert!(!massless.particle("r").unwrap().is_massless(&massless));
+        assert_eq!(
+            massless.propagator("s_prop").unwrap().denominator,
+            Atom::var(symbol!("UFO::P")).pow(2)
+        );
+        assert_eq!(
+            massless.propagator("r_prop").unwrap().denominator,
+            model.propagator("r_prop").unwrap().denominator
+        );
+    }
+
+    #[test]
+    fn discovered_exact_zeros_without_zero_parameter_keep_zero_value_and_clear_chained_couplings() {
+        let mut definition = Model::from_json(&model_json("GC1"))
+            .unwrap()
+            .into_definition();
+        let mut width = definition.parameters[1].clone();
+        width.name = "w".to_owned();
+        width.lhablock = Some("DECAY".to_owned());
+        width.value = Some(ComplexValue::new(0.5, 0.0));
+        definition.parameters[0] = width;
+        definition.particles[0].width = "w".to_owned();
+
+        let mut derived = definition.particles[0].clone();
+        derived.pdg_code = 2;
+        derived.name = "d".to_owned();
+        derived.antiname = "d".to_owned();
+        derived.mass = "double_mass".to_owned();
+        derived.goldstone = false;
+        derived.propagator = None;
+        definition.particles.push(derived);
+
+        let mut chained = definition.couplings[0].clone();
+        chained.name = "GC2".to_owned();
+        chained.expression = "2*GC1".to_owned();
+        chained.value = Some(ComplexValue::new(4.0, 0.0));
+        definition.couplings.push(chained);
+
+        let model = Model::new(definition).unwrap();
+
+        // Direct internal-mass specialization leaves the external mass intact.
+        let massless_d = model
+            .with_massless_particles([model.particle_id("d").unwrap()])
+            .unwrap();
+        assert!(massless_d.particle("d").unwrap().is_massless(&massless_d));
+        assert!(!massless_d.particle("s").unwrap().is_massless(&massless_d));
+        assert_eq!(
+            massless_d.parameter("double_mass").unwrap().value,
+            Some(ComplexValue::new(0.0, 0.0))
+        );
+        assert_eq!(massless_d.coupling("GC1").unwrap().value, None);
+        assert_eq!(massless_d.coupling("GC2").unwrap().value, None);
+
+        // Transitive exact-zero discovery normalizes double_mass to Some(0.0).
+        let massless_s = model
+            .with_massless_particles([model.particle_id("s").unwrap()])
+            .unwrap();
+        assert!(massless_s.particle("s").unwrap().is_massless(&massless_s));
+        assert!(massless_s.particle("d").unwrap().is_massless(&massless_s));
+        let double_mass = massless_s.parameter("double_mass").unwrap();
+        assert!(double_mass.is_zero());
+        assert_eq!(double_mass.value, Some(ComplexValue::new(0.0, 0.0)));
+        assert_eq!(massless_s.coupling("GC1").unwrap().value, None);
+        assert_eq!(massless_s.coupling("GC2").unwrap().value, None);
     }
 
     #[test]

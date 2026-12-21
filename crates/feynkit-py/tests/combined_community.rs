@@ -81,6 +81,51 @@ fn squared_amplitude_tensor_pager() {
 }
 
 #[test]
+fn momentum_and_energy_notation_in_installed_host() {
+    Python::initialize();
+    Python::attach(|py| -> PyResult<()> {
+        let symbolica = install_package(py, "symbolica")?;
+        let core = PyModule::new(py, "symbolica.core")?;
+        python::create_symbolica_module(&core)?;
+        py.import("sys")?
+            .getattr("modules")?
+            .set_item("symbolica.core", &core)?;
+        symbolica.add("core", &core)?;
+        for name in ["E", "S"] {
+            symbolica.add(name, core.getattr(name)?)?;
+        }
+        let community = install_package(py, "symbolica.community")?;
+        symbolica.add("community", &community)?;
+        register_native::<GraphModule>(&core)?;
+        register_native::<FeynkitModule>(&core)?;
+        register_native::<SpensoModule>(&core)?;
+        import_wrapper(py, &community, "symbolica.community.graph", GRAPH_WRAPPER)?;
+        import_wrapper(
+            py,
+            &community,
+            "symbolica.community.hepkit",
+            FEYNKIT_WRAPPER,
+        )?;
+        import_wrapper(py, &community, "symbolica.community.tensor", SPENSO_WRAPPER)?;
+        let code = CString::new(include_str!("installed_energy_notation.py")).unwrap();
+        let locals = PyDict::new(py);
+        py.run(&code, Some(&locals), Some(&locals))?;
+        let output = tempfile::tempdir()?;
+        let directory = py
+            .import("pathlib")?
+            .getattr("Path")?
+            .call1((output.path(),))?;
+        locals
+            .get_item("main")?
+            .expect("the script defines main")
+            .call1((directory,))
+            .inspect_err(|error| error.print(py))?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn shared_numeric_external_states_in_installed_host() {
     Python::initialize();
     Python::attach(|py| -> PyResult<()> {
@@ -589,6 +634,7 @@ else:
 # subscripts; ordinary function calls retain parentheses. Both preserve namespace
 # options, and neither display changes the stored Symbolica expression.
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 ordinary_numerator = scalar_graphs[0].numerator_expression().to_expression()
 ordinary_before = bytes(ordinary_numerator.__getstate__())
@@ -664,7 +710,7 @@ for label in ("e₇", "v₇"):
     assert label in indexed.format_tensor(settings=raw_indices)
 for label in ("e", "v"):
     assert f"{label}_{{7}}" in indexed.to_latex(settings=raw_indices)
-    assert f"attach({label},b:(7))" in indexed.to_typst(settings=raw_indices)
+    assert f"{label}_(7)" in indexed.to_typst(settings=raw_indices)
 for vertex in indexed_diagram.vertices:
     assert isinstance(vertex.numerator_expression(), spenso.TensorExpression)
 for edge in indexed_diagram.edges:
@@ -700,8 +746,8 @@ assert "<div data-spenso-math>" in html
 assert "Momentum" not in html
 # Native MathML uses logical mi text; the math font supplies the italic glyph.
 indexed_math = ET.fromstring(re.search(r"<math\b[^>]*>.*?</math>", html, re.DOTALL).group())
-# Canonical provenance aliases: edge 7 -> mu, half-edges 7/8 -> nu/rho, vertex 7 -> sigma.
-expected_ports = {1: "ν", 2: "ρ", 3: "μ", 4: "σ"}
+# Labels follow from the provenance: half-edges 7 and 8, edge 7 and vertex 7.
+expected_ports = {1: ["μ", "176"], 2: ["μ", "226"], 3: ["ν", "177"], 4: ["ρ", "178"]}
 for math_root, math_html in ((indexed_math, html), (fraction_math, fraction_html)):
     q_labels = [
         node for node in math_root.findall(".//{*}mmultiscripts")
@@ -714,11 +760,11 @@ for math_root, math_html in ((indexed_math, html), (fraction_math, fraction_html
         momentum_id = int("".join(label[1].itertext()))
         assert label[2].tag.rsplit("}", 1)[-1] == "none", math_html
         assert label[-2].tag.rsplit("}", 1)[-1] == "none", math_html
-        ports = [token.text for script in list(label)[3:] for token in script.iter()
+        ports = [unicodedata.normalize("NFKC", token.text) for script in list(label)[3:] for token in script.iter()
                  if token.tag.rsplit("}", 1)[-1] == "mi"]
-        assert ports == [expected_ports[momentum_id]], math_html
+        assert ports == expected_ports[momentum_id], math_html
         assert momentum_id not in q_ports, math_html
-        q_ports[momentum_id] = ports[0]
+        q_ports[momentum_id] = ports
     assert q_ports == expected_ports, math_html
 # Validate the portable source project without invoking the optional compiler.
 project = indexed.to_typst_project()

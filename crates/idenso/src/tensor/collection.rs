@@ -1095,7 +1095,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             }
             history.validate()?;
             let mut value = SymbolicTensor::from_validated_parts(
-                Atom::add_many(&operands),
+                Atom::sum(&operands),
                 interface,
                 Arc::new(history),
             );
@@ -1818,7 +1818,7 @@ impl SymbolicTensor<PartialStructure> {
                         ));
                     }
                     let body = first.with_identity_result(
-                        Atom::add_many(coefficients.iter().map(|value| &value.expression)),
+                        Atom::sum(coefficients.iter().map(|value| &value.expression)),
                         Self::collection_observations(&coefficients, &first.structure, true),
                     )?;
                     Ok((selected, body))
@@ -1885,7 +1885,7 @@ impl SymbolicTensor<PartialStructure> {
         let selected_interface = terms.first().map(|term| &term.structure);
         let mut facts = selected_interface
             .and_then(|interface| Self::collection_observations(&terms, interface, true));
-        let selected_expression = Atom::add_many(terms.iter().map(|value| &value.expression));
+        let selected_expression = Atom::sum(terms.iter().map(|value| &value.expression));
         let selected_facts = facts.clone();
         let complete = remaining.is_empty();
         let mut output = vec![selected_expression.clone()];
@@ -1938,7 +1938,7 @@ impl SymbolicTensor<PartialStructure> {
                 .then(|| DomainObservations::terminal_polynomial(&self.structure, needs_dots))
         });
         output.extend(spectators.iter().map(|value| value.expression.clone()));
-        let expression = Atom::mul_many(output);
+        let expression = Atom::product(output);
         if facts.is_none()
             && complete
             && let Some(selected_facts) = selected_facts
@@ -2207,7 +2207,7 @@ impl SymbolicTensor<PartialStructure> {
             }),
         );
         let occurrences = ExplicitIndexOccurrences::product(&values.iter().collect::<Vec<_>>())?;
-        let expression = Atom::mul_many(values.iter().map(|value| &value.expression));
+        let expression = Atom::product(values.iter().map(|value| &value.expression));
         if let Some(value) = values.iter().find(|value| {
             value.proofs.is_admitted()
                 && value.expression == expression
@@ -2325,7 +2325,7 @@ mod tests {
         // Every term contracts across a product using the same written dummy.
         // The free slot survives into each collected row.
         let tail = tensor(right, &[dummy.clone(), slot]);
-        let sum = Atom::add_many(
+        let sum = Atom::sum(
             (0..96)
                 .map(|i| tensor(left, &[Atom::num(i), dummy.clone()]) * &tail)
                 .collect::<Vec<_>>(),
@@ -2840,7 +2840,7 @@ mod tests {
         let spectators = SymbolicTensor::infer(leaf * c.dot(2, 3, i)).unwrap();
         let rows = spectators.coefficient_list_with(select).unwrap();
         assert_eq!(rows.len(), 2);
-        let expression = Atom::add_many(
+        let expression = Atom::sum(
             rows.iter()
                 .map(|(selected, coefficient)| selected.multiply(coefficient).unwrap().expression),
         );
@@ -3540,7 +3540,7 @@ mod tests {
                     SymbolicTensor::collection_product(&[selected.clone(), coefficient.clone()])
                 }).collect::<Result<Vec<_>>>()?;
                 let combined = terms[0].with_identity_result(
-                    Atom::add_many(terms.iter().map(|term| &term.expression)), None,
+                    Atom::sum(terms.iter().map(|term| &term.expression)), None,
                 )?;
                 *states = vec![(combined, SymbolicTensor::from_validated_parts(
                     Atom::one(), PartialStructure::from_logical_slots([]), Arc::default()))];
@@ -4077,7 +4077,7 @@ mod tests {
                 }
                 assert_eq!(
                     value.expression,
-                    Atom::mul_many(internals.iter().map(|slot| body(&slot.to_atom())))
+                    Atom::product(internals.iter().map(|slot| body(&slot.to_atom())))
                 );
                 let expected_interface = if internals.len() == 1 {
                     one_copy.structure.clone()
@@ -4273,7 +4273,7 @@ mod tests {
                 }
                 assert_eq!(
                     value.expression,
-                    Atom::mul_many(copies.iter().map(|(a, c)| body(&a.to_atom(), &c.to_atom())))
+                    Atom::product(copies.iter().map(|(a, c)| body(&a.to_atom(), &c.to_atom())))
                 );
                 let expected_interface = if copies.len() == 1 {
                     one_copy.structure.clone()
@@ -4526,7 +4526,7 @@ mod tests {
     fn coefficient_zero_proof_preserves_large_foreign_factors() {
         crate::test_support::test_initialize();
         let t = tensor(spenso::tensor_symbol!("opaque_proof_t"), &[]);
-        let spectator = Atom::mul_many((0..30).map(|index| {
+        let spectator = Atom::product((0..30).map(|index| {
             Atom::var(symbolica::symbol!(&format!("zero_spectator_{index}"))) + Atom::one()
         }));
         let source = SymbolicTensor::infer(&spectator * &t).unwrap();
@@ -4537,7 +4537,7 @@ mod tests {
                 Some(&mut |_, spectators| {
                     assert_eq!(spectators.len(), 30);
                     assert_eq!(
-                        Atom::mul_many(spectators.iter().map(|value| &value.expression)),
+                        Atom::product(spectators.iter().map(|value| &value.expression)),
                         spectator,
                     );
                     observed = true;
@@ -4713,7 +4713,7 @@ mod tests {
             assert_eq!(coefficient.expression, spectator);
             assert_eq!(coefficient.structure.canonical().order(), 1);
         }
-        let rebuilt = Atom::add_many(
+        let rebuilt = Atom::sum(
             rows.iter()
                 .map(|(selected, coefficient)| &selected.expression * &coefficient.expression),
         );
@@ -5609,7 +5609,7 @@ mod tests {
                     .all(|(_, coefficient)| coefficient.expression() == &scalar)
             );
             let recomposed = source
-                .with_checked_expression(Atom::add_many(
+                .with_checked_expression(Atom::sum(
                     rows.iter()
                         .map(|(word, coefficient)| word.expression() * coefficient.expression()),
                 ))

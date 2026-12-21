@@ -5,14 +5,17 @@ pub(crate) use factorized::{FactorizedContraction, ReductionStatus};
 
 use super::{Endpoint, SlotContraction};
 use crate::shorthands::schoonschip::SimplificationCandidates;
+use crate::shorthands::schoonschip::projection::ProjectionProduct;
 #[cfg(test)]
 use crate::tensor::SymbolicTensor;
 use crate::tensor::TensorProofs;
 use crate::tensor::inference::InterfaceInference;
 use ahash::AHashMap;
+use spenso::network::library::symbolic::ETS;
 use spenso::shadowing::TermTape;
 use spenso::structure::{
     abstract_index::AbstractIndex,
+    dimension::DIMENSION_SYMBOLS,
     partial::{PartialStructure, PartialStructureExt},
     representation::{LibraryRep, RepName},
     slot::{IsAbstractSlot, Slot, SlotMatch, SlotMatcher},
@@ -56,6 +59,11 @@ enum Terminal<'a> {
     Tensor(usize, usize),
 }
 
+impl Node<'_> {
+    /// The parent of an index that no longer occurs in the product.
+    const SUMMED: usize = usize::MAX;
+}
+
 struct Node<'a> {
     parent: usize,
     degree: u8,
@@ -63,6 +71,21 @@ struct Node<'a> {
     slot: AtomView<'a>,
     terminals: Vec<Terminal<'a>>,
     metrics: usize,
+}
+
+/// A self-dual space of ports. Its dimension identifies it: two slices of equal
+/// size are different spaces, whose traces nevertheless agree.
+#[derive(Clone, Copy)]
+struct Space<'a> {
+    representation: LibraryRep,
+    dimension: AtomView<'a>,
+    size: AtomView<'a>,
+}
+
+impl Space<'_> {
+    fn to_compact(self) -> Atom {
+        self.representation.to_symbolic([self.dimension])
+    }
 }
 
 // Only a key for the existing tensor plan: exact non-internal arguments and
@@ -120,7 +143,7 @@ struct ComponentSum<'a, 'b> {
     vectors: Vec<FunView<'a>>,
     vector_sources: AHashMap<AtomView<'a>, usize>,
     vector_positions: AHashMap<(Symbol, Vec<AtomView<'a>>), usize>,
-    spaces: Vec<(LibraryRep, AtomView<'a>)>,
+    spaces: Vec<Space<'a>>,
     // Resolved syntax survives term resets; incidence counts and node IDs do not.
     endpoints: AHashMap<AtomView<'a>, (usize, AtomView<'a>)>,
     compact_spaces: AHashMap<AtomView<'a>, usize>,
@@ -295,7 +318,7 @@ impl SlotContraction {
         if spectators.is_empty() {
             Some(result)
         } else {
-            Some(Atom::mul_many(
+            Some(Atom::product(
                 spectators
                     .into_iter()
                     .map(|value| value.to_owned())
@@ -426,8 +449,7 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
                 .add_arg(*second)
                 .finish(),
             Variable::Dot(space, [first, second]) => {
-                let (representation, dimension) = self.spaces[*space];
-                let compact = representation.to_symbolic([dimension]);
+                let compact = self.spaces[*space].to_compact();
                 let first = self.emit_vector(*first, compact.as_view());
                 let second = self.emit_vector(*second, compact.as_view());
                 FunctionBuilder::new(self.contractor.metric)
@@ -455,7 +477,12 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
                     .map(|argument| self.emit_argument(*argument))
                     .collect::<Vec<_>>();
                 let expression = FunctionBuilder::new(*head).add_args(&supplied).finish();
-                if !expression.is_zero() {
+                if *head == self.contractor.proj {
+                    // Its intrinsic identities can leave a metric, a restricted
+                    // vector or a scalar, which keep the surviving free ports.
+                    self.contractor
+                        .retain_pairing_ports(expression.as_view(), &mut matcher);
+                } else if !expression.is_zero() {
                     let supplied = supplied.iter().map(Atom::as_view).collect::<Vec<_>>();
                     let (target, ports) = TensorProofs::raw_ports_after_argument_permutation(
                         &supplied,
@@ -844,6 +871,17 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         }
     }
 
+    /// The number of coordinates of a dimension whose parts are all atomic.
+    fn atomic_size(dimension: AtomView<'a>) -> Option<AtomView<'a>> {
+        if let AtomView::Fun(slice) = dimension
+            && slice.get_symbol() == DIMENSION_SYMBOLS.slice
+        {
+            return (slice.get_nargs() == 3 && slice.iter().all(Self::atomic))
+                .then(|| slice.get(2));
+        }
+        Self::atomic(dimension).then_some(dimension)
+    }
+
     fn space(
         &mut self,
         value: AtomView<'a>,
@@ -856,17 +894,22 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         if !representation.is_self_dual()
             || !representation.is_base()
             || representation == LibraryRep::Dummy
-            || !Self::atomic(dimension)
             || function.get_symbol() != representation.symbol()
             || !self.plain(function.get_symbol())
         {
             return None;
         }
-        let key = (representation, dimension);
-        if let Some(position) = self.spaces.iter().position(|&space| space == key) {
+        let size = Self::atomic_size(dimension)?;
+        if let Some(position) = self.spaces.iter().position(|space| {
+            space.representation == representation && space.dimension == dimension
+        }) {
             return Some(position);
         }
-        self.spaces.push(key);
+        self.spaces.push(Space {
+            representation,
+            dimension,
+            size,
+        });
         Some(self.spaces.len() - 1)
     }
 
@@ -1179,6 +1222,151 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         Some(())
     }
 
+    /// The argument of a projection at the other end from `position`, and the
+    /// dimension of its space.
+    fn projection_end(
+        &mut self,
+        tensor: usize,
+        position: usize,
+    ) -> Option<(Argument<'a>, AtomView<'a>)> {
+        let argument = self.tensors[tensor].1[1 - position];
+        let dimension = match argument {
+            Argument::Original(value) => self.slots.port_representation(value)?.1,
+            Argument::Vector(space, _) => self.spaces[space].dimension,
+        };
+        Some((argument, dimension))
+    }
+
+    fn is_projection(&self, tensor: usize) -> bool {
+        matches!(&self.tensors[tensor], (TensorSource::Function(head), arguments)
+            if *head == self.contractor.proj && arguments.len() == 2)
+    }
+
+    /// Sum the indices joining a projection to another projection or to a
+    /// vector, under the same rules as the ordered contractor. Call this after
+    /// metric paths are merged and before ports are assigned.
+    fn contract_projections(&mut self) {
+        if !self.contractor.metrics {
+            return;
+        }
+        let mut node = 0;
+        while node < self.nodes.len() {
+            if self.nodes[node].parent == node
+                && let &[first, second] = self.nodes[node].terminals.as_slice()
+                && (self.join_projection(node, first, second)
+                    || self.join_projection(node, second, first))
+            {
+                self.contracted = true;
+                self.nodes[node].parent = Node::SUMMED;
+                // A joined projection can have a new partner at either end.
+                node = 0;
+            } else {
+                node += 1;
+            }
+        }
+    }
+
+    /// Absorb the projection at `first` into its partner at `second`.
+    fn join_projection(&mut self, node: usize, first: Terminal<'a>, second: Terminal<'a>) -> bool {
+        let Terminal::Tensor(projection, position) = first else {
+            return false;
+        };
+        if !self.is_projection(projection) {
+            return false;
+        }
+        let Some((outer, dimension)) = self.projection_end(projection, position) else {
+            return false;
+        };
+        let space = self.nodes[node].space;
+        let middle = self.spaces[space].dimension;
+        // The terminal that takes over the remaining end of the projection.
+        let end = match second {
+            Terminal::Free(_) => return false,
+            Terminal::Tensor(tensor, _) if tensor == projection => return false,
+            Terminal::Tensor(tensor, port) if self.is_projection(tensor) => {
+                let Some((_, other)) = self.projection_end(tensor, port) else {
+                    return false;
+                };
+                match ProjectionProduct::new(dimension, middle, other) {
+                    Some(ProjectionProduct::Zero) => {
+                        self.coefficient = Rational::zero();
+                        return true;
+                    }
+                    Some(ProjectionProduct::Outer) => {}
+                    None => return false,
+                }
+                self.tensors[tensor].1[port] = outer;
+                Terminal::Tensor(tensor, port)
+            }
+            Terminal::Tensor(tensor, port) => {
+                let (TensorSource::Function(head), arguments) = &self.tensors[tensor] else {
+                    return false;
+                };
+                let head = *head;
+                if !head.has_tag(&self.contractor.tags.rank1)
+                    || head == ETS.delta
+                    || port + 1 != arguments.len()
+                {
+                    return false;
+                }
+                let vector = arguments[..port]
+                    .iter()
+                    .fold(FunctionBuilder::new(head), |vector, &argument| {
+                        vector.add_arg(self.emit_argument(argument))
+                    })
+                    .add_arg(self.spaces[space].to_compact())
+                    .finish();
+                if !self.restricts(outer, &vector) {
+                    return false;
+                }
+                self.tensors[tensor].1[port] = outer;
+                Terminal::Tensor(tensor, port)
+            }
+            Terminal::Vector(head) => {
+                let compact = self.spaces[space].to_compact();
+                let vector = self.emit_vector(head, compact.as_view());
+                if !self.restricts(outer, &vector) {
+                    return false;
+                }
+                Terminal::Vector(head)
+            }
+        };
+        for terminal in self
+            .nodes
+            .iter_mut()
+            .filter(|node| node.parent != Node::SUMMED)
+            .flat_map(|node| &mut node.terminals)
+        {
+            if matches!(*terminal, Terminal::Tensor(tensor, port)
+                if tensor == projection && port == 1 - position)
+            {
+                *terminal = end;
+            }
+            if let Terminal::Tensor(tensor, _) = terminal
+                && *tensor > projection
+            {
+                *tensor -= 1;
+            }
+        }
+        self.tensors.remove(projection);
+        true
+    }
+
+    /// Whether `Π(outer, vector)` is the same vector on the explicit slot `outer`.
+    fn restricts(&mut self, outer: Argument<'a>, vector: &Atom) -> bool {
+        let Argument::Original(slot) = outer else {
+            return false;
+        };
+        if !matches!(self.slots.classify(slot), SlotMatch::Explicit(_)) {
+            return false;
+        }
+        let AtomView::Fun(source) = vector.as_view() else {
+            return false;
+        };
+        matches!(ETS.proj_literal(slot, vector).as_view(), AtomView::Fun(result)
+            if result.get_symbol() == source.get_symbol())
+    }
+
     fn reduce_components(&mut self) -> Option<()> {
         for node in &mut self.nodes {
             // Degree-one indices survive as the exact original external slots.
@@ -1198,6 +1386,7 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
                 }
             }
         }
+        self.contract_projections();
         for node in 0..self.nodes.len() {
             if self.nodes[node].parent != node {
                 continue;
@@ -1208,7 +1397,7 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
             match self.nodes[node].terminals.as_slice() {
                 [] => {
                     self.contracted = true;
-                    self.factor(self.spaces[space].1, 1)?;
+                    self.factor(self.spaces[space].size, 1)?;
                 }
                 &[Terminal::Vector(first), Terminal::Vector(second)] => {
                     self.contracted = true;
@@ -1352,8 +1541,7 @@ mod tests {
             INFERENCE_VISITS.with(|count| count.set(0));
             let result = source.contract(Default::default()).unwrap();
             assert_eq!(result.rank(), 1);
-            let expected =
-                Atom::add_many(heads.iter().map(|&head| function!(head, &compact, &free)));
+            let expected = Atom::sum(heads.iter().map(|&head| function!(head, &compact, &free)));
             assert_eq!(result.expression, expected);
             for head in heads {
                 let leaf = function!(head, &compact, &free);
@@ -2522,7 +2710,7 @@ mod tests {
                         for i in 0..extra {
                             factors.push(input(&format!("g(mink(4,j{i}),mink(4,k{i}))")));
                         }
-                        let product = Atom::mul_many(factors);
+                        let product = Atom::product(factors);
                         // The flat and ordered reducers may retain different
                         // original dummy representatives. Compare their exact
                         // alpha key, including all free ports and metadata.
@@ -2895,7 +3083,7 @@ mod tests {
         state.monomials.push(state.factors.clone());
         assert_eq!(state.emit_polynomial().unwrap(), source.schoonschip());
 
-        let source = Atom::add_many((0..64).flat_map(|label| {
+        let source = Atom::sum((0..64).flat_map(|label| {
             [
                 input(&format!(
                     "g(mink(4,a),mink(4,b))*t({label},mink(4,a))*u(mink(4,b))"
@@ -2933,7 +3121,7 @@ mod tests {
         let AtomView::Add(terms) = source.as_view() else {
             panic!("two metadata alternatives")
         };
-        let after_contraction = Atom::add_many(
+        let after_contraction = Atom::sum(
             terms
                 .iter()
                 .map(|term| SlotContraction::new().run(term, false, true))

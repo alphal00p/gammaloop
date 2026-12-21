@@ -99,7 +99,7 @@ When scalar precontraction is enabled, an entirely scalar sum reuses the
 already normalized input atom. A mixed scalar/tensor sum first parses and
 admits every child, retaining its original pure-scalar summands. If their
 leading numeric coefficients are exact complex rationals, the parser constructs
-that scalar coefficient once with `Atom::add_many`. Only Symbolica's `Natural`
+that scalar coefficient once with `Atom::sum`. Only Symbolica's `Natural`
 and `Large` coefficient representations are admitted; a variable, function or
 power has an implicit unit coefficient. Function bodies, powers, inverse
 denominators and scalar alias handles remain intact.

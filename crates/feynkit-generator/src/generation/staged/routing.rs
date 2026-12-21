@@ -9,7 +9,7 @@ use crate::generation::staged;
 use crate::generation::{DiagramPair, GenerationError, GenerationReport};
 use crate::grouping;
 use crate::grouping::DiagramLabels;
-use crate::{GenerationControl, Grouping, Naming, NumeratorOptions, Run, Selection, Stage};
+use crate::{Grouping, Naming, NumeratorOptions, Run, Selection, Stage};
 #[cfg(test)]
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,18 +55,16 @@ impl DiagramSet {
                 self.context.search.request.kind,
                 &input.input,
             )?;
-            let mut completed = completed.lock().expect("routing progress lock");
-            *completed += 1;
-            run.report_progress(Stage::Routing, *completed, Some(self.len()));
+            if run.has_progress() {
+                let mut completed = completed.lock().expect("routing progress lock");
+                *completed += 1;
+                run.report_progress(Stage::Routing, *completed, Some(self.len()));
+            }
             Ok(Some((diagram, index)))
         };
-        let (diagrams, sources) = run
-            .in_pool(|| run.map_ordered(self.diagrams.iter().enumerate().collect(), route))?
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .unzip();
+        let (diagrams, sources) = retained(
+            run.in_pool(|| run.map_ordered(self.diagrams.iter().enumerate().collect(), route))?,
+        )?;
         let mut report = self.report.clone();
         report.completed &= !run.cancellation_requested();
         let mut result = RoutedSet {
@@ -98,20 +96,8 @@ impl DiagramSet {
     ) -> Result<BuiltDiagramSet, GenerationError> {
         // The composed operation has one terminal notification; route's intermediate Done
         // must not finish the caller's progress display or trigger terminal cancellation.
-        let routing_run = match &run.progress {
-            Some(callback) => {
-                let callback = Arc::clone(callback);
-                run.clone().progress(move |progress| {
-                    if progress.stage == Stage::Done {
-                        GenerationControl::Continue
-                    } else {
-                        callback(progress)
-                    }
-                })
-            }
-            None => run.clone(),
-        };
-        self.route(options, &routing_run)?.numerators(run)
+        self.route(options, &run.intermediate_stage())?
+            .numerators(run)
     }
 }
 
@@ -152,6 +138,21 @@ impl RoutedSet {
     pub fn report(&self) -> &GenerationReport {
         &self.report
     }
+    /// Originating compact discovery set backing these routed geometries.
+    ///
+    /// A routed set always retains it. [`Self::numerators`] hands it on to the built
+    /// set, whose grouping releases it (see [`BuiltDiagramSet::prepared`]); keep this
+    /// `Arc` before grouping when later stages need to look back at the preparations.
+    pub fn prepared(&self) -> &Arc<DiagramSet> {
+        &self.prepared
+    }
+    /// Indices into [`Self::prepared`] for each retained routed diagram in order.
+    ///
+    /// Always one index per routed diagram; unlike [`BuiltDiagramSet::sources`], no
+    /// later stage clears them on this set.
+    pub fn sources(&self) -> &[usize] {
+        &self.sources
+    }
 
     fn done(mut self, run: &Run) -> Self {
         self.report.retained_count = self.len().into();
@@ -170,12 +171,41 @@ impl RoutedSet {
     /// # Errors
     /// Returns errors from local Feynman rules, supplied or generated projectors, tensor
     /// interfaces, deferred prefactor transport, color filtering, or group validation.
-    pub fn numerators(self, run: &Run) -> Result<BuiltDiagramSet, GenerationError> {
-        let count = self.len();
+    pub fn numerators(mut self, run: &Run) -> Result<BuiltDiagramSet, GenerationError> {
+        let items = mem::take(&mut self.diagrams)
+            .into_iter()
+            .zip(self.sources.iter().copied())
+            .collect();
+        self.construct(items, |routed| routed, run)
+    }
+
+    /// [`Self::numerators`] without consuming this set: each retained geometry is copied only
+    /// when its own numerators are constructed, so the set itself is never cloned whole.
+    ///
+    /// # Errors
+    /// As [`Self::numerators`].
+    pub fn numerators_ref(&self, run: &Run) -> Result<BuiltDiagramSet, GenerationError> {
+        let items = self
+            .diagrams
+            .iter()
+            .zip(self.sources.iter().copied())
+            .collect();
+        self.construct(items, SignedRoutedDiagram::clone, run)
+    }
+
+    /// Construct the numerators of the geometries `items`, each with its prepared source,
+    /// with this set's options and provenance.
+    fn construct<T: Send>(
+        &self,
+        items: Vec<(T, usize)>,
+        geometry: impl Fn(T) -> SignedRoutedDiagram + Sync,
+        run: &Run,
+    ) -> Result<BuiltDiagramSet, GenerationError> {
+        let count = items.len();
         let options = &self.options;
         run.report_progress(Stage::Numerators, 0usize, Some(count));
         let completed = Mutex::new(0usize);
-        let build = |(routed, index)| -> Result<_, GenerationError> {
+        let build = |(item, index)| -> Result<_, GenerationError> {
             if run.cancellation_requested() {
                 return Ok(None);
             }
@@ -183,29 +213,23 @@ impl RoutedSet {
                 .prepared
                 .context
                 .generator
-                .routed_numerators(routed, options)?;
+                .routed_numerators(geometry(item), options)?;
             #[cfg(test)]
             cp_merge_diagnostic::record(
                 || json!({"stage": "built_source", "prepared_source": index, "diagram": cp_merge_diagnostic::operator(&diagram)}),
             );
-            let mut completed = completed.lock().expect("numerator progress lock");
-            *completed += 1;
-            run.report_progress(Stage::Numerators, *completed, Some(count));
+            if run.has_progress() {
+                let mut completed = completed.lock().expect("numerator progress lock");
+                *completed += 1;
+                run.report_progress(Stage::Numerators, *completed, Some(count));
+            }
             Ok(Some((diagram, index)))
         };
         // A cancelled numerator stage keeps completed diagrams in their routed order.
         // An already-cancelled Run (including cancellation in build's routing phase)
         // starts no numerator work and therefore produces an empty, incomplete built set.
-        let (diagrams, sources): (Vec<_>, Vec<_>) = run
-            .in_pool(|| {
-                run.map_ordered(self.diagrams.into_iter().zip(self.sources).collect(), build)
-            })?
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .unzip();
-        let mut report = self.report;
+        let (diagrams, sources) = retained(run.in_pool(|| run.map_ordered(items, build))?)?;
+        let mut report = self.report.clone();
         report.completed &= !run.cancellation_requested();
         let classes = sources
             .iter()
@@ -224,7 +248,7 @@ impl RoutedSet {
             relation: self.prepared.classes.clone(),
             options: options.clone(),
             sources,
-            explicit_bases: self.explicit_bases,
+            explicit_bases: self.explicit_bases.clone(),
             classes,
         };
         if options.filter_zero_color {
@@ -262,6 +286,22 @@ impl RoutedSet {
         result.report.retained_count = result.len().into();
         Ok(result.done(run))
     }
+}
+
+/// The retained outputs of an ordered stage map with their sources, in item order. The first
+/// failure in item order is returned, as a serial loop would.
+fn retained<T>(
+    results: Vec<Result<Option<(T, usize)>, GenerationError>>,
+) -> Result<(Vec<T>, Vec<usize>), GenerationError> {
+    let mut outputs = Vec::with_capacity(results.len());
+    let mut sources = Vec::with_capacity(results.len());
+    for result in results {
+        if let Some((output, source)) = result? {
+            outputs.push(output);
+            sources.push(source);
+        }
+    }
+    Ok((outputs, sources))
 }
 
 impl RoutedSet {

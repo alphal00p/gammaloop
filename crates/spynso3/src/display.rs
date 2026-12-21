@@ -9,7 +9,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
-use symbolica_notation::{DisplayText, IndexDisplay, Notation, TextOverrides};
+use symbolica_notation::{IndexDisplay, Notation};
 
 use linnet_render_py::data_assets::STIX_TWO_MATH_LICENSE;
 use linnet_render_py::typst_export;
@@ -24,7 +24,6 @@ use spenso::algebra::complex::RealOrComplexRef;
 use spenso::iterators::IteratableTensor;
 use spenso::network::tags;
 use spenso::network::tags::SPENSO_TAG;
-use spenso::portable_payload;
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
 use spenso::structure::TensorDataLayout;
 use spenso::structure::partial::PartialStructureExt;
@@ -35,17 +34,15 @@ use spenso::tensors::data::{DataTensor, GetTensorData};
 use spenso::tensors::parametric::{AtomViewOrConcrete, ParamOrConcrete};
 use spenso_macros::track_usage;
 use symbolica::api::python::{FormattedOutputBackend, PythonExpression, PythonFormattedOutput};
-use symbolica::atom::{
-    Atom, AtomCore, AtomView, FunctionBuilder, NamespacedSymbol, Symbol, SymbolBuilder,
-};
-use symbolica::domains::SelfRing;
-use symbolica::printer::{AnsiHtmlFormatter, PrintOptions, PrintState};
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::printer::{AnsiHtmlFormatter, ColorMode, PrintRole, RenderExt, RenderOptions};
 use symbolica_typst_plugin::payload;
 use symbolica_typst_plugin::payload::AttachmentSet;
 use tabled::builder::Builder;
 use tabled::settings::{Alignment, Style};
 
 use crate::Spensor;
+use crate::display::notation::TensorNotation;
 use idenso::tensor::{SymbolicTensor, composition};
 use idenso::{CookMode, CookSettings};
 use spenso::structure::abstract_index::{AbstractIndex, DUMMY_INDEX_TAG};
@@ -69,6 +66,7 @@ mod labels;
 pub(crate) mod library;
 pub(crate) mod metadata;
 pub(crate) mod network;
+mod notation;
 pub(crate) mod paging;
 
 /// Immutable presentation options for tensor notation and component displays.
@@ -304,8 +302,10 @@ impl DisplaySettings {
     /// index_gap : str, default "0.08em"
     ///     Spacing between rendered indices, as a finite length using
     ///     pt, mm, cm, in, em, or %.
+    ///     Tensor notation in HTML uses Symbolica's own spacing.
     /// factor_gap : str, default "0.12em"
     ///     Spacing between rendered factors, using the same length units as index_gap.
+    ///     Tensor notation in HTML uses Symbolica's own spacing.
     /// index_style : str, default "alphabet"
     ///     "alphabet" assigns representation-specific letters to generated indices;
     ///     "graph" shows graph identities; "raw" retains the original labels.
@@ -577,35 +577,47 @@ enum DisplayIndex {
     Ellipsis,
 }
 
-fn display_options(mode: TensorDisplayMode, show_dimensions: bool) -> PrintOptions {
+fn display_options(mode: TensorDisplayMode, show_dimensions: bool) -> RenderOptions {
     let mut presentation = match mode {
         TensorDisplayMode::Plain => SpensoPrintSettings::compact(),
         TensorDisplayMode::Latex | TensorDisplayMode::Typst => SpensoPrintSettings::typst(),
     };
     presentation.with_dim = show_dimensions;
+    presentation_options(mode, presentation)
+}
 
-    let mut options = match mode {
+/// Symbolica's default text without the colors and raised digits of a terminal.
+pub(crate) fn colorless_text(atom: &Atom) -> String {
+    let options = RenderOptions::new().color_mode(ColorMode::Never);
+    atom.render().with(&options).to_string()
+}
+
+fn presentation_options(
+    mode: TensorDisplayMode,
+    presentation: SpensoPrintSettings,
+) -> RenderOptions {
+    match mode {
         TensorDisplayMode::Plain => presentation.nice_symbolica(),
-        TensorDisplayMode::Latex => PrintOptions {
-            custom_print_mode: presentation.into(),
-            ..PrintOptions::latex()
-        },
-        TensorDisplayMode::Typst => PrintOptions {
-            custom_print_mode: presentation.into(),
-            ..PrintOptions::typst()
-        },
-    };
-    options.color_builtin_symbols = false;
-    options.color_top_level_sum = false;
-    options.terms_on_new_line = false;
-    options.max_line_length = None;
-    options
+        TensorDisplayMode::Latex => {
+            RenderOptions::latex().custom_print_mode(presentation.print_mode())
+        }
+        TensorDisplayMode::Typst => {
+            RenderOptions::typst().custom_print_mode(presentation.print_mode())
+        }
+    }
+    // The other color settings do not affect brackets, and text returned to
+    // Python must not depend on the terminal of the process.
+    .color_mode(ColorMode::Never)
+    .color_builtin_symbols(false)
+    .color_top_level_sum(false)
+    .terms_on_new_line(false)
+    .max_line_length(None)
 }
 
 fn display_options_with_settings(
     mode: TensorDisplayMode,
     settings: &DisplaySettings,
-) -> PrintOptions {
+) -> RenderOptions {
     let mut presentation = match mode {
         TensorDisplayMode::Plain => SpensoPrintSettings::compact(),
         TensorDisplayMode::Latex | TensorDisplayMode::Typst => SpensoPrintSettings::typst(),
@@ -616,32 +628,17 @@ fn display_options_with_settings(
     presentation.symbol_scripts = settings.symbol_scripts;
     presentation.array_components = settings.component_style == "array";
     presentation.explicit_invariants = settings.invariant_style == "explicit";
-
-    let mut options = match mode {
-        TensorDisplayMode::Plain => presentation.nice_symbolica(),
-        TensorDisplayMode::Latex => PrintOptions {
-            custom_print_mode: presentation.into(),
-            ..PrintOptions::latex()
-        },
-        TensorDisplayMode::Typst => PrintOptions {
-            custom_print_mode: presentation.into(),
-            ..PrintOptions::typst()
-        },
-    };
-    options.color_builtin_symbols = false;
-    options.color_top_level_sum = false;
-    options.terms_on_new_line = false;
-    options.max_line_length = None;
-    options
+    presentation_options(mode, presentation)
 }
 
-/// Aliases belong to one display, never to the algebraic index namespace.
-/// Rich renderers receive these as notation records over the original Atom tree.
+/// The number of interleaved sequences of palette positions for generated indices.
+const ALPHABET_LANES: u64 = 5;
+
+/// Aliases belong to one display, never to the algebraic index namespace. Printers and
+/// rich renderers apply them while they read the original Atom tree.
 #[derive(Default)]
 struct IndexAliases {
     entries: HashMap<(Symbol, Atom), (Option<usize>, IndexDisplay)>,
-    // Display labels which new aliases must leave available to their owners.
-    reserved_labels: HashMap<Symbol, HashSet<String>>,
     // Source spellings belong only to presentation. Encoded indices remain
     // the identity keys of both ordinary aliases and portable render records.
     source_indices: HashMap<(Symbol, Atom), Atom>,
@@ -679,37 +676,32 @@ impl IndexAliases {
         Some((metadata.index_palette, Some(label)))
     }
 
-    fn reserved_for_descriptor(
-        descriptor: &SymbolicTensor<PartialStructure>,
-        style: &str,
-    ) -> HashMap<Symbol, HashSet<String>> {
-        let mut labels = HashMap::new();
-        if style == "raw" {
-            return labels;
+    /// The allocation order of a generated index.
+    ///
+    /// Contraction dummies `d_counter` and their collision spellings `d_counter_k`
+    /// follow both numbers, so that d_9 < d_9_1 < d_10. For every other index,
+    /// shorter names come first, so that h(9) precedes h(10).
+    fn source_order(source: AtomView<'_>) -> (u8, usize, usize, String) {
+        let name = source.to_canonical_string();
+        let numbers = source
+            .get_symbol()
+            .filter(|symbol| symbol.has_tag(DUMMY_INDEX_TAG))
+            .and_then(|symbol| {
+                let suffix = symbol.get_stripped_name().strip_prefix("d_")?;
+                let (counter, collision) = suffix.split_once('_').unwrap_or((suffix, "0"));
+                Some((counter.parse().ok()?, collision.parse().ok()?))
+            });
+        match numbers {
+            Some((counter, collision)) => (0, counter, collision, name),
+            None => (1, name.len(), 0, name),
         }
-        let mut seen = HashSet::new();
-        Self::reserve_labels(
-            descriptor.expression().as_view(),
-            style,
-            &mut seen,
-            &mut labels,
-        );
-        for slot in descriptor.structure().logical_slots() {
-            Self::reserve_labels(
-                composition::port_atom(slot).as_view(),
-                style,
-                &mut seen,
-                &mut labels,
-            );
-        }
-        labels
     }
 
-    fn reserve_labels(
+    /// Visit each distinct index slot once. Scalar metadata has no indices.
+    fn collect_slots(
         atom: AtomView<'_>,
-        style: &str,
         seen: &mut HashSet<(Symbol, Atom)>,
-        labels: &mut HashMap<Symbol, HashSet<String>>,
+        slots: &mut Vec<(Symbol, Atom)>,
     ) {
         if let AtomView::Fun(function) = atom {
             let representation = function.get_symbol();
@@ -717,72 +709,53 @@ impl IndexAliases {
                 return;
             }
             if representation.has_tag(&SPENSO_TAG.representation) && function.get_nargs() == 2 {
-                let index = function
-                    .iter()
-                    .nth(1)
-                    .expect("the representation has two arguments");
-                if !seen.insert((representation, index.to_owned())) {
-                    return;
-                }
-                let source = CookSettings::indices()
-                    .with_mode(CookMode::ReversibleEncoding)
-                    .uncook(index);
-                let (_, base) = Self::scope_parts(source.as_view());
-                for source in [source.as_view(), base] {
-                    if let Some((_, Some(label))) = Self::index_label(representation, source, style)
-                    {
-                        labels
-                            .entry(representation)
-                            .or_default()
-                            .insert(Self::label_key(&label));
-                    }
+                let key = (representation, function.get(1).to_owned());
+                if seen.insert(key.clone()) {
+                    slots.push(key);
                 }
                 return;
             }
         }
         for child in atom.children() {
-            Self::reserve_labels(child, style, seen, labels);
+            Self::collect_slots(child, seen, slots);
         }
     }
 
+    /// Labels for a tensor and its free ports, which a zero tensor only declares.
     fn for_descriptor(descriptor: &SymbolicTensor<PartialStructure>, style: &str) -> Self {
-        let mut bundle = FunctionBuilder::new(spenso::structure::abstract_index::AIND_SYMBOLS.aind)
-            .add_arg(descriptor.expression());
+        let (mut seen, mut slots) = (HashSet::new(), Vec::new());
+        Self::collect_slots(descriptor.expression().as_view(), &mut seen, &mut slots);
         for slot in descriptor.structure().logical_slots() {
-            bundle = bundle.add_arg(composition::port_atom(slot));
+            let port = composition::port_atom(slot);
+            Self::collect_slots(port.as_view(), &mut seen, &mut slots);
         }
-        Self::for_atom(&bundle.finish(), style)
+        Self::for_slots(slots, style)
     }
 
     fn for_atom(atom: &Atom, style: &str) -> Self {
-        Self::for_atom_with_aliases(atom, style, &Self::default())
+        let mut slots = Vec::new();
+        Self::collect_slots(atom.as_view(), &mut HashSet::new(), &mut slots);
+        Self::for_slots(slots, style)
     }
 
-    fn for_atom_with_aliases(atom: &Atom, style: &str, established: &Self) -> Self {
-        let mut slots = Vec::new();
-        let mut source_indices = HashMap::new();
+    /// Whether every index keeps its own label.
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.source_indices.is_empty()
+    }
+
+    fn for_slots(native: Vec<(Symbol, Atom)>, style: &str) -> Self {
         let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
-        let _ = atom.replace_map(|value, _, output| {
-            let AtomView::Fun(function) = value else {
-                return;
-            };
-            if function.get_symbol().is_scalar() {
-                **output = value.to_owned();
-            } else if function.get_symbol().has_tag(&SPENSO_TAG.representation)
-                && function.get_nargs() == 2
-            {
-                let representation = function.get_symbol();
-                let index = function.iter().nth(1).unwrap().to_owned();
-                // Decode only this terminal index payload, never the tensor or
-                // scalar metadata surrounding it. Keep the native key distinct.
-                let source = cooking.uncook(index.as_view());
-                if source != index {
-                    source_indices.insert((representation, index.clone()), source.clone());
-                }
-                slots.push((representation, index, source));
-                **output = value.to_owned();
+        let mut source_indices = HashMap::new();
+        let mut slots = Vec::with_capacity(native.len());
+        for (representation, index) in native {
+            // Decode only this terminal index payload, never the tensor or
+            // scalar metadata surrounding it. Keep the native key distinct.
+            let source = cooking.uncook(index.as_view());
+            if source != index {
+                source_indices.insert((representation, index.clone()), source.clone());
             }
-        });
+            slots.push((representation, index, source));
+        }
         if style == "raw" {
             return Self {
                 source_indices,
@@ -826,7 +799,7 @@ impl IndexAliases {
                 pending.insert(
                     (
                         representation.get_name().to_owned(),
-                        source.to_canonical_string(),
+                        Self::source_order(source.as_view()),
                         index.to_canonical_string(),
                     ),
                     (representation, index, source, palette),
@@ -835,22 +808,23 @@ impl IndexAliases {
         }
         let mut aliases = Self {
             source_indices,
-            reserved_labels: occupied.clone(),
             ..Self::default()
         };
+        // Preferred letters are all taken before any displaced index moves, so
+        // an explicit label only ever changes the indices that it collides with.
+        let mut displaced = Vec::new();
+        // The numbers of contraction dummies come from a global counter. They fill the
+        // labels that all other indices leave free instead of exposing that counter.
+        let mut dummies = Vec::new();
         for (_, (representation, index, source, palette)) in pending {
-            if let Some(existing) = established.entries.get(&(representation, index.clone())) {
-                aliases
-                    .entries
-                    .insert((representation, index), existing.clone());
-                continue;
-            }
             let IndexPalette::Cyclic { start, .. } = &palette else {
                 unreachable!()
             };
-            let mut position = *start;
-            let display = if style == "graph" {
-                let (head, arguments) = Self::compound(source.as_view()).unwrap();
+            let Some((head, arguments)) = Self::compound(source.as_view()) else {
+                dummies.push((representation, index, palette, None));
+                continue;
+            };
+            let (position, display) = if style == "graph" {
                 let name = match head.get_name() {
                     "gammalooprs::hedge" => "h",
                     "gammalooprs::edge" => "e",
@@ -875,45 +849,52 @@ impl IndexAliases {
                 let Ok(suffix) = IndexDisplay::text(suffix) else {
                     continue;
                 };
-                Some(base.with_bottom(suffix))
+                (*start, base.with_bottom(suffix))
             } else {
+                let position = Self::alphabet_position(source.as_view(), head, &arguments, *start);
+                let Some(display) = palette.resolve(position) else {
+                    continue;
+                };
                 let used = occupied.entry(representation).or_default();
-                loop {
-                    let Some(display) = palette.resolve(position) else {
-                        break None;
-                    };
-                    let label = Self::label_key(&display);
-                    if !established
-                        .reserved_labels
-                        .get(&representation)
-                        .is_some_and(|reserved| reserved.contains(&label))
-                        && used.insert(label)
-                    {
-                        break Some(display);
-                    }
-                    let Some(next) = position
-                        .checked_add(1)
-                        .filter(|next| *next <= i64::MAX as usize)
-                    else {
-                        break None;
-                    };
-                    position = next;
+                if !used.insert(Self::label_key(&display)) {
+                    displaced.push((representation, index, palette, Some(position)));
+                    continue;
                 }
+                (position, display)
             };
-            // Exhaustion is possible for a custom palette starting at i64::MAX.
-            let Some(display) = display else { continue };
             aliases
                 .entries
                 .insert((representation, index), (Some(position), display));
         }
-        let mut scoped_displays = Vec::new();
-        for (representation, index, scopes, base) in scoped {
-            if let Some(existing) = established.entries.get(&(representation, index.clone())) {
+        let mut dummy_positions = HashMap::new();
+        for (representation, index, palette, preferred) in displaced.into_iter().chain(dummies) {
+            let IndexPalette::Cyclic { start, .. } = &palette else {
+                unreachable!()
+            };
+            let used = occupied.entry(representation).or_default();
+            // Every position before the previous dummy is taken already.
+            let first = preferred
+                .or_else(|| dummy_positions.get(&representation).copied())
+                .unwrap_or(*start);
+            // Exhaustion is possible for a custom palette that starts near the last position.
+            let free = (first..=Self::last_position())
+                .chain(*start..first)
+                .find_map(|position| {
+                    let display = palette.resolve(position)?;
+                    used.insert(Self::label_key(&display))
+                        .then_some((position, display))
+                });
+            if let Some((position, display)) = free {
+                if preferred.is_none() {
+                    dummy_positions.insert(representation, position);
+                }
                 aliases
                     .entries
-                    .insert((representation, index), existing.clone());
-                continue;
+                    .insert((representation, index), (Some(position), display));
             }
+        }
+        let mut scoped_displays = Vec::new();
+        for (representation, index, scopes, base) in scoped {
             let Some(metadata) = RepresentationMetadata::from_symbol(representation) else {
                 continue;
             };
@@ -965,10 +946,6 @@ impl IndexAliases {
                 if decorated.iter().all(|(rep, _, display)| {
                     let label = Self::label_key(display);
                     !occupied.get(rep).is_some_and(|used| used.contains(&label))
-                        && !established
-                            .reserved_labels
-                            .get(rep)
-                            .is_some_and(|used| used.contains(&label))
                 }) {
                     break decorated;
                 }
@@ -983,6 +960,92 @@ impl IndexAliases {
             }
         }
         aliases
+    }
+
+    /// The largest palette position that the target represents and can subscript.
+    fn last_position() -> usize {
+        usize::try_from(i64::MAX).unwrap_or(usize::MAX)
+    }
+
+    /// The palette position that a graph index takes in every display.
+    fn alphabet_position(
+        source: AtomView<'_>,
+        head: Symbol,
+        arguments: &[usize],
+        start: usize,
+    ) -> usize {
+        let (lane, rank) = Self::alphabet_lane(head, arguments);
+        let position = Self::lane_position(
+            lane,
+            rank,
+            Self::stable_hash(&source.to_canonical_string()),
+            start as u64,
+            Self::last_position() as u64,
+        );
+        usize::try_from(position).expect("lane positions do not exceed the last usize position")
+    }
+
+    /// The position of a rank in its lane, between `start` and `last` inclusive.
+    ///
+    /// Positions interleave five lanes: half-edges, edges, vertices, a free lane and
+    /// everything else. Five is coprime to the length of the built-in palettes, so
+    /// consecutive owners cycle through different letters. The lower half of each lane
+    /// holds exact ranks. Larger ranks are hashed into the upper half of the same lane.
+    fn lane_position(lane: u64, rank: Option<u64>, hash: u64, start: u64, last: u64) -> u64 {
+        // A lower bound than 64-bit targets need keeps hashed subscripts shorter.
+        const MAX_EXACT_RANKS: u64 = 1 << 48;
+        let positions = last - start + 1;
+        let exact_ranks = MAX_EXACT_RANKS.min(positions / ALPHABET_LANES / 2);
+        if exact_ranks == 0 {
+            // Only a custom palette that starts just below `last` has no room for lanes.
+            return start + lane % positions;
+        }
+        let rank = rank
+            .filter(|rank| *rank < exact_ranks)
+            .unwrap_or_else(|| exact_ranks + hash % exact_ranks);
+        start + rank * ALPHABET_LANES + lane
+    }
+
+    /// The lane of a graph index and its rank there, unless the rank overflows.
+    ///
+    /// Graph heads have injective ranks. The names of other heads enter through a
+    /// 16-bit hash, which keeps subscripts short.
+    fn alphabet_lane(head: Symbol, arguments: &[usize]) -> (u64, Option<u64>) {
+        const NAME_HASHES: u64 = 1 << 16;
+        let kind = match head.get_name() {
+            "gammalooprs::hedge" => 0,
+            "gammalooprs::edge" => 1,
+            "gammalooprs::vertex" => 2,
+            _ => 3,
+        };
+        let owner = arguments[0] as u64;
+        let local = arguments.get(1).map(|local| *local as u64);
+        if kind < 3 && owner >= 1 && local == Some(1) {
+            return (kind, Some(owner - 1));
+        }
+        let rank = || {
+            // Cantor pairing, where zero stands for an absent local label.
+            let local = local.map_or(Some(0), |local| local.checked_add(1))?;
+            let sum = owner.checked_add(local)?;
+            let mut pair = sum
+                .checked_mul(sum.checked_add(1)?)
+                .map(|product| product / 2)?
+                .checked_add(local)?;
+            if kind == 3 {
+                pair = pair
+                    .checked_mul(NAME_HASHES)?
+                    .checked_add(Self::stable_hash(head.get_name()) % NAME_HASHES)?;
+            }
+            pair.checked_mul(ALPHABET_LANES)?.checked_add(kind)
+        };
+        (4, rank())
+    }
+
+    /// FNV-1a, whose values do not depend on the process or the toolchain.
+    fn stable_hash(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+        })
     }
 
     fn scope_parts(mut index: AtomView<'_>) -> (Vec<String>, AtomView<'_>) {
@@ -1069,99 +1132,6 @@ impl IndexAliases {
         key
     }
 
-    fn presentation_atom(&self, atom: &Atom, style: &str) -> Atom {
-        if self.entries.is_empty() && self.source_indices.is_empty() {
-            return atom.clone();
-        }
-        atom.replace_map(|value, _, output| {
-            let AtomView::Fun(function) = value else {
-                return;
-            };
-            if function.get_symbol().is_scalar() {
-                **output = value.to_owned();
-                return;
-            }
-            if !function.get_symbol().has_tag(&SPENSO_TAG.representation)
-                || function.get_nargs() != 2
-            {
-                return;
-            }
-            let mut arguments = function.iter();
-            let dimension = arguments.next().unwrap();
-            let index = arguments.next().unwrap();
-            let key = (function.get_symbol(), index.to_owned());
-            let replacement = if let Some((position, display)) = self.entries.get(&key) {
-                if style == "graph" || position.is_none() {
-                    let Ok(symbol) =
-                        portable_payload::register_math_display_symbol(display, "spenso::display")
-                    else {
-                        return;
-                    };
-                    Atom::var(symbol)
-                } else {
-                    Atom::num(position.unwrap() as i64)
-                }
-            } else if let Some(source) = self.source_indices.get(&key) {
-                // A presentation symbol keeps native identities distinct even
-                // when two encoding policies carry the same source spelling.
-                // Rendering the source directly as a slot could contract them
-                // while rebuilding this temporary presentation expression.
-                let identity = index
-                    .to_canonical_string()
-                    .bytes()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>();
-                let name =
-                    NamespacedSymbol::parse(&format!("spenso::display_source_index_{identity}"));
-                let symbol = Symbol::get_symbol(name.clone()).unwrap_or_else(|| {
-                    let symbol = SymbolBuilder::new(name)
-                        .with_tags([SPENSO_TAG.tensor.clone(), SPENSO_TAG.index.clone()])
-                        .build()
-                        .expect("presentation names encode the complete native index");
-                    Notation {
-                        text: TextOverrides {
-                            plain: Some(
-                                DisplayText::new(format_atom_with_mode(
-                                    source,
-                                    TensorDisplayMode::Plain,
-                                    false,
-                                ))
-                                .expect("source index display is bounded text"),
-                            ),
-                            latex: Some(
-                                DisplayText::new(format_atom_with_mode(
-                                    source,
-                                    TensorDisplayMode::Latex,
-                                    false,
-                                ))
-                                .expect("source index display is bounded text"),
-                            ),
-                            typst: Some(
-                                DisplayText::new(format_atom_with_mode(
-                                    source,
-                                    TensorDisplayMode::Typst,
-                                    false,
-                                ))
-                                .expect("source index display is bounded text"),
-                            ),
-                        },
-                        ..Notation::default()
-                    }
-                    .register(symbol)
-                    .expect("presentation indices have one notation");
-                    symbol
-                });
-                Atom::var(symbol)
-            } else {
-                return;
-            };
-            **output = FunctionBuilder::new(function.get_symbol())
-                .add_arg(dimension)
-                .add_arg(replacement)
-                .finish();
-        })
-    }
-
     fn typst_source(&self, style: &str) -> String {
         let record = |representation: Symbol, index: &Atom, label: String| {
             let (head, arguments) = match index.as_view() {
@@ -1229,23 +1199,21 @@ fn format_atom_with_mode(atom: &Atom, mode: TensorDisplayMode, show_dimensions: 
     format_atom_with_options(atom, &display_options(mode, show_dimensions), "alphabet")
 }
 
-fn format_atom_with_options(atom: &Atom, options: &PrintOptions, index_style: &str) -> String {
+fn format_atom_with_options(atom: &Atom, options: &RenderOptions, index_style: &str) -> String {
     let aliases = IndexAliases::for_atom(atom, index_style);
-    let presentation = aliases.presentation_atom(atom, index_style);
-    let presentation = if options.mode.is_latex() || options.mode.is_typst() {
-        labels::presentation_atom(&presentation)
-    } else {
-        presentation
-    };
-    tags::prepare_tensor_print(&presentation).format_string(options, PrintState::new())
+    TensorNotation::new(atom.as_view(), &aliases).format(options)
 }
 
-fn format_structured_with_mode(
+fn format_structured_with_options(
     value: &SymbolicTensor<PartialStructure>,
-    mode: TensorDisplayMode,
-    show_dimensions: bool,
+    options: &RenderOptions,
+    index_style: &str,
 ) -> String {
-    format_atom_with_mode(&value.presentation_atom(), mode, show_dimensions)
+    let aliases = IndexAliases::for_descriptor(value, index_style);
+    let ports = value.presentation_port_plan();
+    TensorNotation::new(value.expression().as_view(), &aliases)
+        .with_ports(&ports)
+        .format(options)
 }
 
 fn format_structured_with_settings(
@@ -1253,7 +1221,11 @@ fn format_structured_with_settings(
     mode: TensorDisplayMode,
     settings: &DisplaySettings,
 ) -> String {
-    format_atom_with_settings(&value.presentation_atom(), mode, settings)
+    format_structured_with_options(
+        value,
+        &display_options_with_settings(mode, settings),
+        &settings.index_style,
+    )
 }
 
 pub(crate) fn structured_to_typst_with_settings(
@@ -1290,17 +1262,19 @@ pub(crate) fn format_structured(
     value: &SymbolicTensor<PartialStructure>,
     show_dimensions: bool,
 ) -> String {
-    format_structured_with_mode(value, TensorDisplayMode::Plain, show_dimensions)
+    format_structured_with_options(
+        value,
+        &display_options(TensorDisplayMode::Plain, show_dimensions),
+        "alphabet",
+    )
 }
 
-pub(crate) fn atom_to_latex(
-    atom: &Atom,
-    settings: &DisplaySettings,
-    max_line_length: Option<usize>,
-) -> String {
-    let mut options = display_options_with_settings(TensorDisplayMode::Latex, settings);
-    options.max_line_length = max_line_length;
-    let body = format_atom_with_options(atom, &options, &settings.index_style);
+fn latex_options(settings: &DisplaySettings, max_line_length: Option<usize>) -> RenderOptions {
+    display_options_with_settings(TensorDisplayMode::Latex, settings)
+        .max_line_length(max_line_length)
+}
+
+fn latex_document(body: &str) -> String {
     if body.contains("\\\\\n") {
         format!("$$\\begin{{gathered}}\n{body}\n\\end{{gathered}}$$")
     } else {
@@ -1308,12 +1282,30 @@ pub(crate) fn atom_to_latex(
     }
 }
 
+pub(crate) fn atom_to_latex(
+    atom: &Atom,
+    settings: &DisplaySettings,
+    max_line_length: Option<usize>,
+) -> String {
+    let options = latex_options(settings, max_line_length);
+    latex_document(&format_atom_with_options(
+        atom,
+        &options,
+        &settings.index_style,
+    ))
+}
+
 pub(crate) fn structured_to_latex(
     value: &SymbolicTensor<PartialStructure>,
     settings: &DisplaySettings,
     max_line_length: Option<usize>,
 ) -> String {
-    atom_to_latex(&value.presentation_atom(), settings, max_line_length)
+    let options = latex_options(settings, max_line_length);
+    latex_document(&format_structured_with_options(
+        value,
+        &options,
+        &settings.index_style,
+    ))
 }
 
 fn format_atom_backend(
@@ -1330,10 +1322,7 @@ fn format_atom_backend(
             settings,
         )),
         FormattedOutputBackend::Html => atom_to_html(py, atom, settings, notation_source),
-        FormattedOutputBackend::Latex => {
-            let body = format_atom_with_settings(atom, TensorDisplayMode::Latex, settings);
-            Ok(format!("$${body}$$"))
-        }
+        FormattedOutputBackend::Latex => Ok(atom_to_latex(atom, settings, None)),
     }
 }
 
@@ -1344,16 +1333,11 @@ pub(crate) fn format_structured_backend(
     notation_source: Option<&str>,
     backend: FormattedOutputBackend,
 ) -> PyResult<String> {
-    if matches!(backend, FormattedOutputBackend::Html) {
-        return structured_to_html(py, value, settings, notation_source);
+    match backend {
+        FormattedOutputBackend::Text => Ok(format_structured_settings(value, settings)),
+        FormattedOutputBackend::Html => structured_to_html(py, value, settings, notation_source),
+        FormattedOutputBackend::Latex => Ok(structured_to_latex(value, settings, None)),
     }
-    format_atom_backend(
-        py,
-        &value.presentation_atom(),
-        settings,
-        notation_source,
-        backend,
-    )
 }
 
 // Each backend is rendered on demand and cached by Symbolica's shared output
@@ -1490,16 +1474,14 @@ fn typst_custom_print_source(settings: &DisplaySettings, atom: &Atom) -> PyResul
         if !seen.insert(value.clone()) {
             return true;
         }
-        let mut state = PrintState::new();
-        let normal = tags::tensor_custom_print(view, &options, &state);
+        let normal = tags::tensor_custom_print(view, &options, PrintRole::Root);
         if matches!(view, AtomView::Var(_)) {
             if let Some(source) = normal {
                 heads.insert(symbol.get_name().to_owned(), source);
             }
             return true;
         }
-        state.in_exp_base = true;
-        let power = tags::tensor_custom_print(view, &options, &state);
+        let power = tags::tensor_custom_print(view, &options, PrintRole::PowerBase);
         if normal.is_some() || power.is_some() {
             match payload::encode_atom_from_set(&value, &attachments) {
                 Ok(payload) => {
@@ -1705,7 +1687,7 @@ pub fn atom_to_html(
 ) -> PyResult<String> {
     reject_html_notation(notation_source)?;
     let aliases = IndexAliases::for_atom(atom, &settings.index_style);
-    paging::html(py, atom, settings, aliases)
+    paging::html(py, &TensorNotation::new(atom.as_view(), &aliases), settings)
 }
 
 pub(crate) fn reject_html_notation(notation_source: Option<&str>) -> PyResult<()> {
@@ -1813,7 +1795,9 @@ pub fn structured_to_html(
 ) -> PyResult<String> {
     reject_html_notation(notation_source)?;
     let aliases = IndexAliases::for_descriptor(value, &settings.index_style);
-    paging::html(py, &value.presentation_atom(), settings, aliases)
+    let ports = value.presentation_port_plan();
+    let notation = TensorNotation::new(value.expression().as_view(), &aliases).with_ports(&ports);
+    paging::html(py, &notation, settings)
 }
 
 pub(crate) fn structured_to_svg(
@@ -1873,19 +1857,14 @@ fn format_tensor_interface(
     settings: &DisplaySettings,
 ) -> String {
     let aliases = IndexAliases::for_descriptor(&tensor.descriptor, &settings.index_style);
+    let options = display_options_with_settings(mode, settings);
     tensor
         .descriptor
         .structure()
         .logical_slots()
         .into_iter()
         .map(composition::port_atom)
-        .map(|port| aliases.presentation_atom(&port, &settings.index_style))
-        .map(|port| {
-            port.format_string(
-                &display_options_with_settings(mode, settings),
-                PrintState::new(),
-            )
-        })
+        .map(|port| TensorNotation::new(port.as_view(), &aliases).format(&options))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -2429,14 +2408,11 @@ fn format_tensor_interface_rows(
     let mut top = Vec::new();
     let mut bottom = Vec::new();
     let aliases = IndexAliases::for_descriptor(&tensor.descriptor, &settings.index_style);
+    let options = display_options_with_settings(TensorDisplayMode::Typst, settings);
     for slot in tensor.descriptor.structure().logical_slots() {
         let row = IndexAliases::port_row(slot);
         let port = composition::port_atom(slot);
-        let port = aliases.presentation_atom(&port, &settings.index_style);
-        let source = port.format_string(
-            &display_options_with_settings(TensorDisplayMode::Typst, settings),
-            PrintState::new(),
-        );
+        let source = TensorNotation::new(port.as_view(), &aliases).format(&options);
         match row {
             IndexRow::Top => top.push(source),
             IndexRow::Bottom => bottom.push(source),
@@ -3184,6 +3160,7 @@ mod tests {
     use spenso::algebra::complex::RealOrComplex;
     use spenso::network::parsing::ShadowedStructure;
     use spenso::network::tags::SPENSO_TAG;
+    use spenso::portable_payload;
     use spenso::structure::OrderedStructure;
     use spenso::structure::abstract_index::AbstractIndex;
     use spenso::structure::concrete_index::FlatIndex;
@@ -3194,7 +3171,9 @@ mod tests {
     use spenso::tensors::data::{DenseTensor, SparseTensor};
     use spenso::tensors::parametric::ConcreteOrParam;
     use spenso::vector_symbol;
-    use symbolica::atom::AtomCore;
+    use std::slice;
+    use symbolica::atom::{FunctionBuilder, NamespacedSymbol, SymbolBuilder};
+    use symbolica::printer::RenderExt;
     use symbolica::{function, symbol};
 
     static DISPLAY_TEST_VECTOR: std::sync::LazyLock<Symbol> =
@@ -3340,8 +3319,8 @@ mod tests {
 
     #[test]
     fn compound_index_aliases_share_contractions_without_changing_exact_atoms() {
-        let first = graph_index("display_index_tests::hedge", &[0, 1]);
-        let second = graph_index("display_index_tests::hedge", &[1, 1]);
+        let first = graph_index("gammalooprs::hedge", &[1, 1]);
+        let second = graph_index("gammalooprs::hedge", &[2, 1]);
         let tensor = indexed_test_tensor([first.clone(), second.clone()]);
         let atom = tensor.clone()
             * indexed_test_tensor([first.clone()])
@@ -3350,24 +3329,25 @@ mod tests {
         let exact_tree = render_atom_tree(&atom).unwrap();
         let aliases = IndexAliases::for_atom(&atom, "alphabet");
         assert_eq!(aliases.entries.len(), 2);
-        let presentation = aliases.presentation_atom(&atom, "alphabet");
-        let expected = indexed_test_tensor([Atom::num(1), Atom::num(2)])
+        let numbered = indexed_test_tensor([Atom::num(1), Atom::num(6)])
             * indexed_test_tensor([Atom::num(1)])
-            * indexed_test_tensor([Atom::num(2)]);
-        assert_eq!(presentation, expected);
+            * indexed_test_tensor([Atom::num(6)]);
         for mode in [
             TensorDisplayMode::Plain,
             TensorDisplayMode::Latex,
             TensorDisplayMode::Typst,
         ] {
-            assert!(!format_atom_with_mode(&atom, mode, false).contains("hedge"));
+            assert_eq!(
+                format_atom_with_mode(&atom, mode, false),
+                format_atom_with_mode(&numbered, mode, false)
+            );
         }
         let source = typst_main_source(&DisplaySettings::default(), &atom).unwrap();
         assert!(source.contains("index-aliases:"));
-        assert!(source.contains("display_index_tests::hedge"));
+        assert!(source.contains("gammalooprs::hedge"));
         assert_eq!(atom.to_canonical_string(), original);
         assert_eq!(render_atom_tree(&atom).unwrap(), exact_tree);
-        assert_ne!(render_atom_tree(&presentation).unwrap(), exact_tree);
+        assert_ne!(render_atom_tree(&numbered).unwrap(), exact_tree);
     }
 
     #[test]
@@ -3393,9 +3373,9 @@ mod tests {
             base.clone().with_top(IndexDisplay::text("′").unwrap())
         );
         assert!(!aliases.entries.contains_key(&(rep, manual.clone())));
-        let presentation = aliases.presentation_atom(&tensor, "alphabet");
-        assert!(presentation.contains_symbol(symbol!("display_index_tests::d_918273")));
-        assert!(!presentation.contains_symbol(symbol!("spenso::d_918273")));
+        // Only the user's index keeps the name that the generated dummy also has.
+        let displayed = format_atom_with_mode(&tensor, TensorDisplayMode::Plain, false);
+        assert_eq!(displayed.matches("d_918273").count(), 1, "{displayed}");
         assert!(
             aliases
                 .typst_source("alphabet")
@@ -3446,43 +3426,6 @@ mod tests {
     }
 
     #[test]
-    fn incremental_scoped_aliases_use_established_base_labels() {
-        let rep = ExtendibleReps::MINKOWSKI.symbol();
-        let mut established = IndexAliases::default();
-        let mut labels = HashSet::new();
-        for position in [0, 1, 2, 0, 2, 1] {
-            let index = graph_index("display_index_tests::hedge", &[position, 1]);
-            let scoped = Atom::from(
-                AbstractIndex::try_from(index.as_view())
-                    .unwrap()
-                    .scoped(symbol!("display_index_tests::bra")),
-            );
-            let atom = indexed_test_tensor([index.clone(), scoped.clone()]);
-            let aliases = IndexAliases::for_atom_with_aliases(&atom, "alphabet", &established);
-            let base = &aliases.entries[&(rep, index.clone())].1;
-            assert_eq!(
-                aliases.entries[&(rep, scoped.clone())].1,
-                base.clone().with_top(IndexDisplay::text("′").unwrap())
-            );
-            for (key, alias) in aliases.entries {
-                if let Some(previous) = established.entries.get(&key) {
-                    assert_eq!(previous, &alias);
-                } else {
-                    let label = IndexAliases::label_key(&alias.1);
-                    assert!(labels.insert(label.clone()));
-                    established
-                        .reserved_labels
-                        .entry(rep)
-                        .or_default()
-                        .insert(label);
-                    established.entries.insert(key, alias);
-                }
-            }
-        }
-        assert_eq!(labels.len(), 6);
-    }
-
-    #[test]
     fn scoped_index_aliases_remain_distinct_beyond_the_text_limit() {
         let base = AbstractIndex::from(0);
         let indices = (0..1025)
@@ -3529,7 +3472,7 @@ mod tests {
             Atom::var(manual),
             Atom::num(5),
         ];
-        indices.extend((0..5).map(|i| graph_index("display_index_tests::hedge", &[i, 1])));
+        indices.extend((1..=5).map(|i| graph_index("gammalooprs::hedge", &[i, 1])));
         let atom = indexed_test_tensor(indices);
         let aliases = IndexAliases::for_atom(&atom, "alphabet");
         let mut positions = aliases
@@ -3538,12 +3481,206 @@ mod tests {
             .filter_map(|(position, _)| *position)
             .collect::<Vec<_>>();
         positions.sort();
-        assert_eq!(positions, [4, 6, 7, 8, 9]);
+        // Only the first half-edge is displaced, past the taken ν and ρ.
+        assert_eq!(positions, [4, 6, 11, 16, 21]);
         let raw = DisplaySettings {
             index_style: "raw".to_owned(),
             ..DisplaySettings::default()
         };
         assert!(format_atom_with_settings(&atom, TensorDisplayMode::Typst, &raw).contains("hedge"));
+    }
+
+    fn alphabet_label(index: &Atom) -> String {
+        let tensor = indexed_test_tensor([index.clone()]);
+        format_atom_with_mode(&tensor, TensorDisplayMode::Plain, false)
+    }
+
+    #[test]
+    fn alphabet_labels_never_overlap_across_separate_displays() {
+        let mut indices = vec![];
+        for head in ["hedge", "edge", "vertex"] {
+            let head = format!("gammalooprs::{head}");
+            for owner in 0..8 {
+                indices.push(graph_index(&head, &[owner]));
+                indices.extend((0..4).map(|local| graph_index(&head, &[owner, local])));
+            }
+        }
+        indices.push(graph_index("display_index_tests::s", &[2, 1]));
+        indices.push(graph_index("display_index_tests::t", &[2, 1]));
+        let labels = indices.iter().map(alphabet_label).collect::<HashSet<_>>();
+        assert_eq!(labels.len(), indices.len(), "{labels:?}");
+
+        let hedge = |owner| graph_index("gammalooprs::hedge", &[owner, 1]);
+        for (index, position) in [
+            (hedge(1), 1),
+            (hedge(2), 6),
+            (hedge(3), 11),
+            (hedge(4), 16),
+            (graph_index("gammalooprs::edge", &[3, 1]), 12),
+            (graph_index("gammalooprs::vertex", &[2, 1]), 8),
+        ] {
+            assert_eq!(alphabet_label(&index), alphabet_label(&Atom::num(position)));
+        }
+    }
+
+    #[test]
+    fn alphabet_labels_do_not_depend_on_the_other_indices() {
+        let rep = ExtendibleReps::MINKOWSKI.symbol();
+        let hedge = |owner| graph_index("gammalooprs::hedge", &[owner, 1]);
+        let position = |indices: &[Atom], index: &Atom| {
+            let tensor = indexed_test_tensor(indices.iter().cloned());
+            IndexAliases::for_atom(&tensor, "alphabet").entries[&(rep, index.clone())].0
+        };
+        let (second, fourth) = (hedge(2), hedge(4));
+        let edge = graph_index("gammalooprs::edge", &[2, 1]);
+        assert_eq!(position(slice::from_ref(&second), &second), Some(6));
+        assert_eq!(position(&[fourth, second.clone()], &second), Some(6));
+
+        // The explicit index has the letter of the half-edge, which passes the edge
+        // at position 7 and takes the next free one.
+        let indices = [Atom::num(6), second.clone(), edge.clone()];
+        assert_eq!(position(&indices[..2], &second), Some(7));
+        assert_eq!(position(&indices, &second), Some(8));
+        assert_eq!(position(&indices, &edge), Some(7));
+    }
+
+    #[test]
+    fn contraction_dummies_fill_the_labels_that_other_indices_leave_free() {
+        let rep = ExtendibleReps::MINKOWSKI.symbol();
+        let dummy = |number| Atom::from(AbstractIndex::Dummy(number));
+        let generated = Atom::var(symbol!(
+            "display_index_tests::generated_1",
+            tags = [DUMMY_INDEX_TAG]
+        ));
+        for single in [dummy(7), dummy(918_273), generated] {
+            assert_eq!(alphabet_label(&single), alphabet_label(&Atom::num(1)));
+        }
+
+        // Number 1 displaces hedge(1, 1) past the edge and the vertex to position 4.
+        // The dummies follow in numeric order and skip hedge(2, 1) at 6.
+        let hedge = |owner| graph_index("gammalooprs::hedge", &[owner, 1]);
+        let indices = [
+            (dummy(10), 7),
+            (dummy(9), 5),
+            (dummy(100), 8),
+            (Atom::num(1), 0),
+            (hedge(1), 4),
+            (hedge(2), 6),
+            (graph_index("gammalooprs::edge", &[1, 1]), 2),
+            (graph_index("gammalooprs::vertex", &[1, 1]), 3),
+        ];
+        let tensor = indexed_test_tensor(indices.iter().map(|(index, _)| index.clone()));
+        let aliases = IndexAliases::for_atom(&tensor, "alphabet");
+        for (index, position) in &indices {
+            let entry = aliases.entries.get(&(rep, index.clone()));
+            let expected = (*position != 0).then_some(*position);
+            assert_eq!(entry.and_then(|(position, _)| *position), expected);
+        }
+    }
+
+    #[test]
+    fn collision_spellings_of_dummies_keep_their_numeric_order() {
+        let rep = ExtendibleReps::MINKOWSKI.symbol();
+        let dummy = |number| Atom::from(AbstractIndex::Dummy(number));
+        // A written symbol without the tag moves the generated dummy to d_7999_1.
+        let written = symbol!("spenso::d_7999");
+        assert!(!written.has_tag(DUMMY_INDEX_TAG));
+        let collided = dummy(7999);
+        assert_eq!(
+            collided.get_symbol().unwrap().get_stripped_name(),
+            "d_7999_1"
+        );
+        let ordered = [
+            dummy(9),
+            Atom::var(symbol!("spenso::d_9_1", tags = [DUMMY_INDEX_TAG])),
+            dummy(10),
+            collided,
+            dummy(8000),
+        ];
+        let tensor = indexed_test_tensor(ordered.iter().rev().cloned());
+        let aliases = IndexAliases::for_atom(&tensor, "alphabet");
+        let positions = ordered.map(|index| aliases.entries[&(rep, index)].0);
+        assert_eq!(positions, [1, 2, 3, 4, 5].map(Some));
+    }
+
+    #[test]
+    fn lane_positions_stay_in_their_lane_for_every_usize_width() {
+        for last in [u64::from(u32::MAX), i64::MAX.unsigned_abs()] {
+            for start in [0, 1, 1000] {
+                let exact_ranks = (1 << 48).min((last - start + 1) / ALPHABET_LANES / 2);
+                let hashed = start + exact_ranks * ALPHABET_LANES;
+                for lane in 0..ALPHABET_LANES {
+                    let position =
+                        |rank, hash| IndexAliases::lane_position(lane, rank, hash, start, last);
+                    assert_eq!(position(Some(0), 7), start + lane);
+                    assert_eq!(
+                        position(Some(exact_ranks - 1), 7),
+                        hashed - ALPHABET_LANES + lane
+                    );
+                    for rank in [Some(exact_ranks), Some(u64::MAX), None] {
+                        for hash in [0, 1, exact_ranks - 1, exact_ranks, u64::MAX] {
+                            let position = position(rank, hash);
+                            assert!((hashed..=last).contains(&position), "{position}");
+                            assert_eq!((position - start) % ALPHABET_LANES, lane);
+                        }
+                    }
+                }
+            }
+            for start in last - 9..=last {
+                for lane in 0..ALPHABET_LANES {
+                    let position = IndexAliases::lane_position(lane, None, u64::MAX, start, last);
+                    assert!((start..=last).contains(&position), "{position}");
+                }
+            }
+        }
+
+        // Truncated to 32 bits, the position of edge(858993460, 1) is that of hedge(1, 1).
+        let edge = graph_index("gammalooprs::edge", &[1]);
+        let head = edge.as_fun_view().unwrap().get_symbol();
+        let (lane, rank) = IndexAliases::alphabet_lane(head, &[858_993_460, 1]);
+        let position = |last| IndexAliases::lane_position(lane, rank, 0, 1, last);
+        assert_eq!(position(i64::MAX.unsigned_abs()), (1 << 32) + 1);
+        // On 32 bits it takes the first hashed position of the edge lane instead.
+        assert_eq!(
+            position(u64::from(u32::MAX)),
+            429_496_729 * ALPHABET_LANES + 2
+        );
+    }
+
+    #[test]
+    fn alphabet_labels_accept_extreme_identifiers_and_palettes() {
+        let huge = Atom::num(usize::MAX);
+        let mut indices = vec![];
+        for head in ["hedge", "edge", "vertex", "custom"] {
+            let head = graph_index(&format!("gammalooprs::{head}"), &[1])
+                .as_fun_view()
+                .unwrap()
+                .get_symbol();
+            indices.push(function!(head, huge.clone()));
+            indices.push(function!(head, huge.clone(), 1));
+            indices.push(function!(head, 1, huge.clone()));
+            indices.push(function!(head, huge.clone(), huge.clone()));
+        }
+        let labels = indices.iter().map(alphabet_label).collect::<HashSet<_>>();
+        assert_eq!(labels.len(), indices.len(), "{labels:?}");
+        indices.push(Atom::from(AbstractIndex::Dummy(usize::MAX)));
+
+        // The last three positions of this palette serve three of the indices.
+        let rep = LibraryRep::new_dual_with_index_palette(
+            "display_index_tests::exhausted",
+            IndexPalette::cyclic(
+                i64::MAX as usize - 2,
+                ["zeta", "eta"].map(|name| IndexDisplay::symbol(name).unwrap()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let tensor = indices.iter().fold(
+            FunctionBuilder::new(spenso::tensor_symbol!("display_index_tests::Exhausted")),
+            |tensor, index| tensor.add_arg(rep.to_symbolic([Atom::num(4), index.clone()])),
+        );
+        let aliases = IndexAliases::for_atom(&tensor.finish(), "alphabet");
+        assert_eq!(aliases.entries.len(), 3);
     }
 
     #[test]
@@ -3561,11 +3698,14 @@ mod tests {
             .fold(Atom::Zero, |left, right| left + right);
         let aliases = IndexAliases::for_atom(&atom, "alphabet");
         assert_eq!(aliases.entries.len(), 5);
-        let presentation = aliases.presentation_atom(&atom, "alphabet");
-        let AtomView::Add(sum) = presentation.as_view() else {
-            panic!("distinct terms combined while formatting")
-        };
-        assert_eq!(sum.get_nargs(), 5);
+        let labels = aliases
+            .entries
+            .values()
+            .map(|(_, display)| IndexAliases::label_key(display))
+            .collect::<HashSet<_>>();
+        assert_eq!(labels.len(), 5);
+        let displayed = format_atom_with_mode(&atom, TensorDisplayMode::Plain, false);
+        assert_eq!(displayed.matches('T').count(), 5, "{displayed}");
     }
 
     #[test]
@@ -3622,7 +3762,7 @@ mod tests {
         let edge = {
             let symbol = symbol!(
                 "display_native_indices::edge",
-                print = spenso::network::tags::tensor_print,
+                print = tags::tensor_print,
                 tags = [SPENSO_TAG.index.clone()]
             );
             Notation {
@@ -3636,7 +3776,7 @@ mod tests {
         let vertex = {
             let symbol = symbol!(
                 "display_native_indices::vertex",
-                print = spenso::network::tags::tensor_print,
+                print = tags::tensor_print,
                 tags = [SPENSO_TAG.index.clone()]
             );
             Notation {
@@ -3695,23 +3835,6 @@ mod tests {
             index_style: "raw".to_owned(),
             ..DisplaySettings::default()
         };
-        let presentation =
-            IndexAliases::for_atom(&encoded, "raw").presentation_atom(&encoded, "raw");
-        let presentation_symbols = presentation
-            .get_all_symbols(true)
-            .into_iter()
-            .filter(|symbol| {
-                symbol
-                    .get_name()
-                    .starts_with("spenso::display_source_index_")
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(presentation_symbols.len(), 2);
-        assert!(
-            presentation_symbols
-                .iter()
-                .all(|symbol| symbol.get_print_function().is_none())
-        );
         for label in ["e₇.₀", "v₇.₀"] {
             assert!(format_structured_settings(&value, &settings).contains(label));
         }
@@ -3719,14 +3842,12 @@ mod tests {
             assert!(
                 structured_to_latex(&value, &settings, None).contains(&format!("{label}_{{7.0}}"))
             );
+            let typst = structured_to_typst_with_settings(&value, &settings);
+            assert!(typst.contains(&format!(r#"{label}_(7 "." 0)"#)), "{typst}");
+            let records = IndexAliases::for_atom(&encoded, "raw").typst_source("raw");
             assert!(
-                structured_to_typst_with_settings(&value, &settings)
-                    .contains(&format!("attach({label},b:(7.0))"))
-            );
-            assert!(
-                IndexAliases::for_atom(&encoded, "raw")
-                    .typst_source("raw")
-                    .contains(&format!("$attach({label},b:(7.0))$"))
+                records.contains(&format!(r#"{label}_(7 "." 0)"#)),
+                "{records}"
             );
         }
 
@@ -3750,7 +3871,6 @@ mod tests {
         let scalar = function!(symbol!("display_native_indices::opaque"; Scalar), encoded);
         let aliases = IndexAliases::for_atom(&scalar, "raw");
         assert!(aliases.source_indices.is_empty());
-        assert_eq!(aliases.presentation_atom(&scalar, "raw"), scalar);
         assert!(value.same_value(&before));
 
         let edge_index = function!(edge, 7, 0);
@@ -3771,11 +3891,11 @@ mod tests {
         );
         let aliases = IndexAliases::for_atom(&metric, "raw");
         assert_eq!(aliases.source_indices.len(), 2);
-        let presentation = aliases.presentation_atom(&metric, "raw");
+        let displayed = format_atom_with_settings(&metric, TensorDisplayMode::Plain, &settings);
         assert_eq!(
-            presentation.as_fun_view().unwrap().get_symbol(),
-            spenso::network::library::symbolic::ETS.metric,
-            "equal source spellings must not contract distinct native indices during presentation"
+            displayed.matches("e₇.₀").count(),
+            2,
+            "equal source spellings must not contract distinct native indices: {displayed}"
         );
     }
 
@@ -3786,7 +3906,7 @@ mod tests {
             IndexPalette::cyclic(1, [IndexDisplay::symbol("zeta").unwrap()]).unwrap(),
         )
         .unwrap();
-        let index = graph_index("display_index_tests::hedge", &[0, 1]);
+        let index = graph_index("gammalooprs::hedge", &[1, 1]);
         let slot = rep.to_symbolic([Atom::num(4), index.clone()]);
         let dual = rep.dual().to_symbolic([Atom::num(4), index.clone()]);
         let hidden = indexed_test_tensor([graph_index("display_index_tests::hedge", &[9, 1])]);
@@ -3802,14 +3922,8 @@ mod tests {
             aliases.entries.values().next().unwrap().1,
             IndexDisplay::symbol("zeta").unwrap()
         );
-        let presentation = aliases.presentation_atom(&tensor, "alphabet");
-        assert!(
-            presentation
-                .to_canonical_string()
-                .contains(&scalar.to_canonical_string())
-        );
         let formatted = format_atom_with_mode(&tensor, TensorDisplayMode::Typst, false);
-        assert!(formatted.matches("zeta").count() >= 2);
+        assert!(formatted.matches("ζ").count() >= 2, "{formatted}");
     }
 
     #[test]
@@ -3829,7 +3943,7 @@ mod tests {
     #[test]
     fn typst_automatically_uses_spenso_printers() {
         let atom = vector();
-        let automatic = atom.printer(PrintOptions::typst()).to_string();
+        let automatic = atom.render().typst().to_string();
 
         assert!(!automatic.contains("spenso::"));
         assert!(symbol!("display_test_vector").has_tag(&SPENSO_TAG.rank1));
@@ -3851,7 +3965,7 @@ mod tests {
         for (mode, expected) in [
             (TensorDisplayMode::Plain, "A^(0,12)"),
             (TensorDisplayMode::Latex, "A^{0,12}"),
-            (TensorDisplayMode::Typst, "attach(A,t:0 comma 12)"),
+            (TensorDisplayMode::Typst, r"A^(0\,12)"),
         ] {
             assert_eq!(
                 format_atom_with_settings(&component, mode, &settings),
@@ -3871,8 +3985,8 @@ mod tests {
             };
             for (mode, expected) in [
                 (TensorDisplayMode::Plain, "A(x,7)^(0,12)"),
-                (TensorDisplayMode::Latex, r"A\!\left(x,7\right)^{0,12}"),
-                (TensorDisplayMode::Typst, "attach(A(x,7),t:0 comma 12)"),
+                (TensorDisplayMode::Latex, "A(x,7)^{0,12}"),
+                (TensorDisplayMode::Typst, r"A(x\,7)^(0\,12)"),
             ] {
                 assert_eq!(
                     format_atom_with_settings(&parameterized, mode, &settings),
@@ -3886,16 +4000,8 @@ mod tests {
         };
         for (mode, bare, labeled) in [
             (TensorDisplayMode::Plain, "A[0,12]", "A(x,7)[0,12]"),
-            (
-                TensorDisplayMode::Latex,
-                r"A\!\left[0,12\right]",
-                r"A\!\left(x,7\right)\!\left[0,12\right]",
-            ),
-            (
-                TensorDisplayMode::Typst,
-                "A lr([0 comma 12])",
-                "A(x,7) lr([0 comma 12])",
-            ),
+            (TensorDisplayMode::Latex, "A[0,12]", "A(x,7)[0,12]"),
+            (TensorDisplayMode::Typst, r"A[0\,12]", r"A(x\,7)[0\,12]"),
         ] {
             assert_eq!(format_atom_with_settings(&component, mode, &array), bare);
             assert_eq!(
@@ -3906,7 +4012,7 @@ mod tests {
         let squared = parameterized.clone().pow(2);
         assert_eq!(
             format_atom_with_settings(&squared, TensorDisplayMode::Typst, &array),
-            "A(x,7) lr([0 comma 12])^2",
+            r"A(x\,7)[0\,12]^2",
         );
         let scalar = function!(
             head,
@@ -4282,7 +4388,7 @@ mod tests {
                 "{html}"
             );
             assert_eq!(html.contains(">V<"), show_dimensions, "{html}");
-            assert_eq!(html.contains("<mo>*</mo>"), show_dimensions, "{html}");
+            assert_eq!(html.contains("<mi>*</mi>"), show_dimensions, "{html}");
             assert!(!html.contains("open") && !html.contains("102"), "{html}");
         }
     }

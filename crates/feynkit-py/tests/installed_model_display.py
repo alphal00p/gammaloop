@@ -61,6 +61,9 @@ for members in (
 
 assert "charge=" in repr(model.particle("e-"))
 assert "mass=" in repr(model.particle("e-"))
+z_boson = model.particle("Z")._repr_html_()
+assert "<mi>Γ</mi>" in z_boson and ">WZ<" not in z_boson
+assert "ZERO" not in model.particle("a")._repr_html_()
 assert "expression=" in repr(model.couplings[0])
 assert "structure=" in repr(model.lorentz_structures[0])
 assert "numerator=" in repr(model.propagators[0])
@@ -78,6 +81,19 @@ assert list(root.iter("{http://www.w3.org/2000/svg}path"))
 assert root.find('.//*[@class="linnet-math-label"]') is not None
 assert ".linnet-math-label{color:var(--feynkit-ink)}" in svg
 assert "prefers-color-scheme:dark" in svg
+# Notebook HTML pairs the schematic with a MathML reaction and record table;
+# the SVG export stays a standalone drawing.
+card = process_snapshot.to_html()
+for needle in (
+    '<section class="feynkit-process" data-channels="single">',
+    '<math display="inline">',
+    ">Model</th>",
+    "<code>11, -11 → 22, 22</code>",
+    ">2 → 2</td>",
+):
+    assert needle in card, needle
+assert card.index("<math") > card.index("<svg")
+assert "feynkit-process" not in svg and "<math" not in svg.split("<defs", 1)[0][:200]
 # Restrictions belong to the staged Request; the Process schematic owns the external states.
 allowed = json.loads(repr(request)[len("Request(") : -1])["restrictions"][
     "vertex_allow"
@@ -94,47 +110,97 @@ assert (
     == root.tag
 )
 
-# A large process blob must leave four visible legs, with incoming legs left of
+
+def carrier_paths(svg_root):
+    return [
+        path
+        for path in svg_root.iter("{http://www.w3.org/2000/svg}path")
+        if path.get("fill") == "none"
+        and path.get("stroke-linecap") == "round"
+        and not path.get("d", "").rstrip().lower().endswith("z")
+    ]
+
+
+def carrier_points(path):
+    numbers = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", path.attrib["d"])]
+    return list(zip(numbers[::2], numbers[1::2]))
+
+
+def visible_leg_chains(svg_root):
+    """Group consecutive carrier path segments (e.g. split Bezier legs) into distinct legs."""
+    chains = []
+    for path in carrier_paths(svg_root):
+        pts = carrier_points(path)
+        if not pts:
+            continue
+        start, end = pts[0], pts[-1]
+        if max(abs(x - start[0]) + abs(y - start[1]) for x, y in pts) <= 1e-6:
+            continue
+        merged = False
+        for chain in chains:
+            if (
+                abs(chain[-1][0] - start[0]) < 1e-2
+                and abs(chain[-1][1] - start[1]) < 1e-2
+            ):
+                chain.extend(pts[1:])
+                merged = True
+                break
+            if abs(chain[0][0] - end[0]) < 1e-2 and abs(chain[0][1] - end[1]) < 1e-2:
+                chain[:0] = pts[:-1]
+                merged = True
+                break
+        if not merged:
+            chains.append(list(pts))
+    return chains
+
+
+def carrier_x(path):
+    # Carriers are absolute paths; older renderers translated them instead.
+    if "transform" in path.attrib:
+        return float(re.search(r"translate\(([-\d.]+)", path.attrib["transform"])[1])
+    pts = carrier_points(path)
+    return sum(x for x, _ in pts) / len(pts)
+
+
+# A compact process blob must leave four visible legs, with incoming legs left of
 # outgoing ones, without inheriting the much wider amplitude centroid target.
 width, height = map(float, root.attrib["viewBox"].split()[2:])
 assert width / height < 1.5
-carriers = [
-    path
-    for path in root.iter("{http://www.w3.org/2000/svg}path")
-    if path.get("fill") == "none"
-    and path.get("stroke-linecap") == "round"
-    and not path.get("d", "").rstrip().lower().endswith("z")
-]
+carriers = carrier_paths(root)
 assert len(carriers) == 4
-edge_x = [
-    float(re.search(r"translate\(([-\d.]+)", p.attrib["transform"])[1])
-    for p in carriers
-]
+edge_x = [carrier_x(p) for p in carriers]
 assert max(edge_x[:2]) < min(edge_x[2:])
 
-# Radius changes retain visible external legs, and explicit layout settings win.
+# Enlarged blob radii widen the drawing while retaining four distinct visible legs.
 for config in (
     render.RenderSettings(drawing=render.DrawOptions(node_radius=5)),
     render.RenderSettings(drawing=render.DrawOptions(node_radius=6)),
-    render.RenderSettings(layouts=render.LayoutSettings(impred_spacing=20)),
 ):
     larger = ET.fromstring(
         external_metrics_snapshot(process.render(config=config)).to_svg()
     )
     assert float(larger.attrib["viewBox"].split()[2]) > width
-    assert (
-        sum(
-            path.get("fill") == "none"
-            and path.get("stroke-linecap") == "round"
-            and not path.get("d", "").rstrip().lower().endswith("z")
-            and any(
-                abs(float(n)) > 1e-6
-                for n in re.findall(r"-?\d+(?:\.\d+)?", path.attrib["d"])
+    assert len(visible_leg_chains(larger)) == 4
+    edge_ids = {
+        el.get("data-linnet-id")
+        for el in larger.iter()
+        if el.get("data-linnet-kind") == "edge"
+    }
+    assert len(edge_ids) == 4
+
+# Process legs are pinned around the blob, so spacing overrides preserve valid
+# pinned geometry without collapsing legs.
+spaced = ET.fromstring(
+    external_metrics_snapshot(
+        process.render(
+            config=render.RenderSettings(
+                layouts=render.LayoutSettings(impred_spacing=20)
             )
-            for path in larger.iter("{http://www.w3.org/2000/svg}path")
         )
-        == 4
-    )
+    ).to_svg()
+)
+assert abs(float(spaced.attrib["viewBox"].split()[2]) - width) < 1e-3
+assert len(visible_leg_chains(spaced)) == 4
 
 # A single flow has no preferred side: its external legs spread around the blob.
 for incoming, outgoing in ((["a"] * 4, []), ([], ["a"] * 4)):
@@ -153,6 +219,17 @@ for other in (
         ET.fromstring(external_metrics_snapshot(other.render()).to_svg()).tag
         == root.tag
     )
+
+# Multi-channel measured HTML embeds every schematic channel with no unresolved
+# placeholder and pairs it with the reaction MathML, PDG signature and channels.
+inclusive_vacuum = process.with_final_state_alternatives([["a", "a"], []])
+inclusive_html = external_metrics_snapshot(inclusive_vacuum.render()).to_html()
+assert "<!--linnet-svg-" not in inclusive_html
+assert inclusive_html.count("data-linnet-interactive") >= 2
+assert 'data-channels="multiple"' in inclusive_html
+assert "<code>11, -11 \u2192 22, 22 | \u2205</code>" in inclusive_html
+assert "2 \u2192 2 | 0 (2 final-state alternatives)" in inclusive_html
+assert '<math display="inline">' in inclusive_html
 
 # The same asset preparation must preserve existing diagram rendering.
 diagram = request.generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))[

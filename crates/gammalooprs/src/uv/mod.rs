@@ -592,7 +592,7 @@ impl Integrands {
         Self {
             atoms: terms
                 .into_iter()
-                .map(|(key, terms)| (key, Atom::add_many(terms)))
+                .map(|(key, terms)| (key, Atom::sum(terms)))
                 .collect(),
             numerators: Vec::new(),
             scalars: Vec::new(),
@@ -652,6 +652,7 @@ pub(crate) fn is_not_paired(pair: &HedgePair) -> bool {
 pub mod hedge_poset;
 mod marker;
 mod orchestrator;
+pub(crate) use orchestrator::on_shell_soft_carrier_edges;
 #[cfg(test)]
 pub(crate) mod overlap_control;
 #[cfg(test)]

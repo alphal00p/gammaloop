@@ -239,7 +239,7 @@ impl OnShellProjectionPoint {
                 return;
             }
             if momentum.get_symbol() == GS.emr_vec && momentum.get_nargs() == 2 {
-                let spatial = Atom::add_many((1..4).map(|component| {
+                let spatial = Atom::sum((1..4).map(|component| {
                     &self.velocity[component]
                         * function!(GS.delta_vec, GS.cind(component), momentum.get(1))
                 }));
@@ -2024,7 +2024,7 @@ impl Graph {
         let lorentz = spenso::mink!(GS.dim, Atom::from(Aind::new_dummy()));
         // Contract the contravariant spatial basis in Minkowski signature;
         // this gives v0*gamma0 - sum_i vi*gamma^i without commuting spinors.
-        let spatial_velocity = Atom::add_many((1..4).map(|component| {
+        let spatial_velocity = Atom::sum((1..4).map(|component| {
             &velocity[component] * function!(GS.delta_vec, GS.cind(component), &lorentz)
         }));
         // Gamma tensors store (row, column, Lorentz). The outgoing source
@@ -2654,10 +2654,11 @@ fn compatible_lmb<S: ForestNodeLike>(
     // parent coordinates in the reduced co-graph.  A parent acting on H must
     // instead preserve the expansion coordinates recorded by that completed
     // soft atom and therefore continues through the canonical path below.
-    if matches!(
+    if (matches!(
         current.renormalization_scheme(),
         ApproximationType::MUV | ApproximationType::PolePart
-    ) && !integrand.0.has_soft_ancestry
+    ) || (current.renormalization_scheme() == ApproximationType::IR && current.dod() == 0))
+        && !integrand.0.has_soft_ancestry
         && !integrand.0.has_on_shell_ancestry
     {
         let is_ordinary_compatible = |candidate: &LoopMomentumBasis| {
@@ -2988,7 +2989,11 @@ fn t_raw<S: ForestNodeLike>(
         "Checking the retained interface after a local Taylor operation"
     );
 
-    Ok(rescaled.with_algebra_result(evaluated)?)
+    // `series_preserving_factors` can synthesize new factored `Add` regions
+    // inside products (for example an `O(t^0)` sum `(MT*... - ...*p_OS)`
+    // multiplying a boosted OS projector); check the result so those internal
+    // contraction regions receive admitted tensor interfaces.
+    Ok(rescaled.with_checked_expression(evaluated)?)
 }
 
 fn tilde_t_raw<S: ForestNodeLike>(
@@ -3031,7 +3036,7 @@ fn tilde_taylor(
         file.output = %evaluated.to_plain_string(),
         "Checking the retained interface after a local Taylor operation"
     );
-    Ok(rescaled.with_algebra_result(evaluated)?)
+    Ok(rescaled.with_checked_expression(evaluated)?)
 }
 
 #[cfg(test)]
@@ -3304,7 +3309,8 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     None => co_graph.insert(grow_factor(ctx, current, given)?).clone(),
                 };
                 let grown = finalize(sector.atom.clone().multiply(co_graph)?)?;
-                let soft_route = matches!(scheme, ApproximationType::IR | ApproximationType::OS)
+                let soft_route = (scheme == ApproximationType::IR && current.dod() > 0)
+                    || scheme == ApproximationType::OS
                     || sector.has_soft_ancestry
                     || sector.has_on_shell_ancestry;
                 let mut retained_loop_edges = sector
@@ -3833,7 +3839,7 @@ mod tests {
                     );
                     for left in 0..2 {
                         for right in 0..2 {
-                            let product = Atom::add_many((0..4).map(|inner| {
+                            let product = Atom::sum((0..4).map(|inner| {
                                 &matrices[left][row][inner] * &matrices[right][inner][column]
                             }));
                             assert_eq!(
@@ -4550,7 +4556,7 @@ mod tests {
                         if pair == original_pair {
                             continue;
                         }
-                        let regrouped = Atom::add_many(
+                        let regrouped = Atom::sum(
                             terms
                                 .iter()
                                 .enumerate()
@@ -7012,10 +7018,10 @@ mod tests {
             edge [particle=H num=1]
             node [num=1]
             ext [style=invis]
-            ext -> a:0 [id=0 sink="{ufo_order:0}"]
-            a:1 -> ext [id=1 source="{ufo_order:1}"]
-            a -> a [id=2 lmb_id=0 mass=2 source="{ufo_order:2}" sink="{ufo_order:3}"]
-            a -> a [id=3 lmb_id=1 mass=3 source="{ufo_order:4}" sink="{ufo_order:5}"]
+            ext -> a:0 [id=0]
+            a:1 -> ext [id=1]
+            a -> a [id=2 lmb_id=0 mass=2]
+            a -> a [id=3 lmb_id=1 mass=3]
         })?;
         let given = root_node(&graph);
         let settings = UVgenerationSettings {
@@ -7363,8 +7369,7 @@ mod tests {
                     .min_by(|(left, _), (right, _)| left.cmp(right))
                     .expect("a sum has a term");
                 if !weight.is_one() {
-                    **output =
-                        &weight * Atom::add_many(sum.iter().map(|term| term / weight.as_view()));
+                    **output = &weight * Atom::sum(sum.iter().map(|term| term / weight.as_view()));
                 }
             });
         let normalized = cooking.uncook(normalized.as_view());
@@ -10640,12 +10645,12 @@ mod tests {
                 edge [particle="scalar_1" num=1]
                 node [num=1]
 
-                v2 -> v3 [id=0 is_cut=0]
-                v0 -> v1 [id=1 lmb_id=0 num="Q(1,spenso::mink(4,1))"]
-                v0 -> v1 [id=2]
-                v3 -> v0 [id=3 lmb_id=1 num="Q(3,spenso::mink(4,1))"]
-                v1 -> v2 [id=4]
-                v2 -> v3 [id=5]
+                v2:11 -> v3:0 [id=0 is_cut=0]
+                v0:1 -> v1:2 [id=1 lmb_id=0 num="Q(1,spenso::mink(4,1))"]
+                v0:3 -> v1:4 [id=2]
+                v3:5 -> v0:6 [id=3 lmb_id=1 num="Q(3,spenso::mink(4,1))"]
+                v1:7 -> v2:8 [id=4]
+                v2:9 -> v3:10 [id=5]
             },
             "scalars"
         )?;
@@ -12037,10 +12042,10 @@ mod tests {
             projector=1
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [particle=H id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            a -> b [particle=H id=1 source="{ufo_order:1}" sink="{ufo_order:1}"]
-            b -> c [particle=H id=2 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            c -> a [particle=H id=3 source="{ufo_order:1}" sink="{ufo_order:2}"]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
+            b -> c [particle=H id=2 lmb_id=1]
+            c -> a [particle=H id=3]
         })?;
         let [a, b, c, d, u, v]: [Atom; 6] =
             array::from_fn(|i| coad!(8, Atom::from(Aind::Normal(90 + i))));

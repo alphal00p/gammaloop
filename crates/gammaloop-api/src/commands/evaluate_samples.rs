@@ -1,24 +1,31 @@
 use color_eyre::Result;
 use eyre::eyre;
-use gammalooprs::integrands::process::EvaluationTarget;
-use gammalooprs::{
-    integrands::{
-        evaluation::{
-            BatchSampleEvaluationResult, PreciseBatchSampleEvaluationResult,
-            PreciseSampleEvaluationResult, PreciseSingleSampleEvaluationResult,
-            SampleEvaluationResult, SingleSampleEvaluationResult,
-        },
-        process::{MomentumSpaceEvaluationInput, ProcessIntegrand},
-    },
-    model::Model,
-    momentum::ThreeMomentum,
-    utils::F,
+use gammalooprs::integrands::evaluation::{
+    BatchSampleEvaluationResult, EvaluationResult, PreciseBatchSampleEvaluationResult,
+    PreciseSampleEvaluationResult, PreciseSingleSampleEvaluationResult, SampleEvaluationResult,
+    SingleSampleEvaluationResult, StatisticsCounter,
 };
+use gammalooprs::integrands::process::{
+    MomentumSpaceEvaluationInput, ProcessIntegrand, ResolvedDiscreteSelection,
+};
+use gammalooprs::integrands::HasIntegrand;
+use gammalooprs::model::Model;
+use gammalooprs::momentum::ThreeMomentum;
+use gammalooprs::observables::ObservableBatchDelta;
+use gammalooprs::utils::F;
 use ndarray::{ArrayView1, ArrayView2};
 use spenso::algebra::complex::Complex;
 use symbolica::numerical_integration::Sample;
 
 use crate::state::{ProcessRef, State};
+
+/// Evaluation records accompanied by independently mergeable observable statistics.
+/// See [`EvaluateSamples::run_with_observables`] for the sample and weighting contract.
+#[derive(Debug, Clone)]
+pub struct ObservableBatchEvaluationResult {
+    pub evaluation: BatchSampleEvaluationResult,
+    pub observables: ObservableBatchDelta,
+}
 
 /// Evaluate one or more integrand inputs through the ordinary `f64` result boundary.
 ///
@@ -35,6 +42,13 @@ use crate::state::{ProcessRef, State};
 /// A momentum-space row whose length is not a multiple of three is rejected before
 /// evaluation. The selected integrand, graph, or graph group determines the required
 /// number of loop momenta and rejects the wrong number of complete triplets.
+/// Momentum-space components must be finite; NaN and infinity are rejected before
+/// point-dependent preparation or evaluation.
+/// Integration-space rows containing NaN, infinity, or invalid discrete selections are errors.
+/// Otherwise, any finite coordinate outside the open interval `(0, 1)` returns zero with
+/// an explicit zero absolute contribution and empty event groups, skipping mapping
+/// and numerical evaluation. Batch order and sample weights are preserved; explicit
+/// accumulation still counts these samples.
 ///
 /// [`Self::use_arb_prec`] forces arbitrary-precision internal evaluation, using the
 /// configured Arb stability level when one exists and a default Arb level otherwise.
@@ -99,6 +113,90 @@ pub struct EvaluateSamples<'a> {
 }
 
 impl<'a> EvaluateSamples<'a> {
+    /// Return only sparse observable statistics, without constructing a batch of
+    /// evaluation records or a dense observable bundle. Each sample's transient
+    /// events are consumed and dropped before evaluating the next sample.
+    ///
+    /// All rows, including domain-zero and zero-weight rows, count as attempts.
+    /// Integration weights are included. Integrand-owned moments are unchanged.
+    /// `minimal_output` has no effect. Event buffers are never returned.
+    /// Use one row to evaluate a single sample.
+    ///
+    /// ```ignore
+    /// let delta = request.run_observables(&mut state)?;
+    /// receiver.merge_delta(&delta)?;
+    /// ```
+    ///
+    /// # Errors
+    /// Rejects `return_generated_events = Some(true)` and propagates input,
+    /// evaluation, definition and observable accumulation errors.
+    pub fn run_observables(&self, state: &mut State) -> Result<ObservableBatchDelta> {
+        if self.return_generated_events == Some(true) {
+            return Err(eyre!(
+                "Delta-only evaluation cannot return generated events."
+            ));
+        }
+        let process = self.process_id.map(ProcessRef::Id);
+        let (process_id, name) =
+            state.find_integrand_ref(process.as_ref(), self.integrand_name.as_ref())?;
+        with_warmed_integrand(
+            state,
+            process_id,
+            &name,
+            self.return_generated_events,
+            |integrand, model| {
+                let mut worker = integrand.new_observable_accumulator()?;
+                self.for_each_warmed(integrand, model, |sample| {
+                    Ok(
+                        worker
+                            .accumulate_sample(&sample.event_groups, &sample.integrator_weight)?,
+                    )
+                })?;
+                Ok(worker.take_delta())
+            },
+        )
+    }
+
+    /// Evaluate into a sparse observable batch without changing integrand-owned
+    /// statistics. All rows, including domain-zero results, count as attempts.
+    /// Returned event buffers are cleared unless explicitly requested with
+    /// `return_generated_events = Some(true)`; quantity evaluation has already
+    /// consumed them. Weights include each row's complete outer integration weight.
+    ///
+    /// Use `ObservableBundleRequest::instantiate` and `merge_delta` to combine
+    /// independently evaluated batches. The ordinary [`Self::run`] stays unchanged.
+    ///
+    /// # Errors
+    /// Propagates input, evaluation, definition and observable accumulation errors.
+    pub fn run_with_observables(
+        &self,
+        state: &mut State,
+    ) -> Result<ObservableBatchEvaluationResult> {
+        let process = self.process_id.map(ProcessRef::Id);
+        let (process_id, name) =
+            state.find_integrand_ref(process.as_ref(), self.integrand_name.as_ref())?;
+        with_warmed_integrand(
+            state,
+            process_id,
+            &name,
+            self.return_generated_events,
+            |integrand, model| {
+                let mut worker = integrand.new_observable_accumulator()?;
+                let evaluation = self.run_warmed_processing(integrand, model, |sample| {
+                    worker.accumulate_sample(&sample.event_groups, &sample.integrator_weight)?;
+                    if self.return_generated_events != Some(true) {
+                        sample.event_groups.clear();
+                    }
+                    Ok(())
+                })?;
+                Ok(ObservableBatchEvaluationResult {
+                    evaluation,
+                    observables: worker.take_delta(),
+                })
+            },
+        )
+    }
+
     pub fn run(&self, state: &mut State) -> Result<BatchSampleEvaluationResult> {
         let process_ref = self.process_id.map(ProcessRef::Id);
         let (process_id, integrand_name) =
@@ -119,6 +217,46 @@ impl<'a> EvaluateSamples<'a> {
         integrand: &mut ProcessIntegrand,
         model: &Model,
     ) -> Result<BatchSampleEvaluationResult> {
+        self.run_warmed_processing(integrand, model, |_| Ok(()))
+    }
+
+    fn run_warmed_processing(
+        &self,
+        integrand: &mut ProcessIntegrand,
+        model: &Model,
+        mut process: impl FnMut(&mut EvaluationResult) -> Result<()>,
+    ) -> Result<BatchSampleEvaluationResult> {
+        let mut samples = Vec::with_capacity(self.points.nrows());
+        self.for_each_warmed(integrand, model, |mut sample| {
+            process(&mut sample)?;
+            samples.push(sample);
+            Ok(())
+        })?;
+        let numerical_stability = if self.minimal_output {
+            None
+        } else {
+            Some(
+                StatisticsCounter::from_evaluation_results(&samples)?
+                    .numerical_stability_snapshot(),
+            )
+        };
+        Ok(BatchSampleEvaluationResult {
+            samples: samples
+                .into_iter()
+                .map(|evaluation| SampleEvaluationResult {
+                    evaluation: evaluation.into_output(self.minimal_output),
+                })
+                .collect(),
+            numerical_stability,
+        })
+    }
+
+    fn for_each_warmed(
+        &self,
+        integrand: &mut ProcessIntegrand,
+        model: &Model,
+        mut consume: impl FnMut(EvaluationResult) -> Result<()>,
+    ) -> Result<()> {
         let batch_len = self.points.nrows();
         let integrator_weights =
             normalize_integrator_weights(self.integrator_weights.as_ref(), batch_len)?;
@@ -145,7 +283,7 @@ impl<'a> EvaluateSamples<'a> {
             }
         }
 
-        let raw_batch = if self.momentum_space {
+        if self.momentum_space {
             let inputs = build_momentum_inputs(
                 integrand,
                 &self.points,
@@ -154,7 +292,13 @@ impl<'a> EvaluateSamples<'a> {
                 &graph_names,
                 &orientations,
             )?;
-            integrand.evaluate_momentum_configurations_raw(model, &inputs, self.use_arb_prec)?
+            for input in &inputs {
+                consume(integrand.evaluate_momentum_configuration(
+                    model,
+                    input,
+                    self.use_arb_prec,
+                )?)?;
+            }
         } else {
             let samples = build_havana_samples(
                 integrand,
@@ -162,29 +306,18 @@ impl<'a> EvaluateSamples<'a> {
                 &integrator_weights,
                 self.discrete_dims.as_ref(),
             )?;
-            integrand.evaluate_samples_raw(
-                EvaluationTarget::Physical(model),
-                &samples,
-                1,
-                self.use_arb_prec,
-                false,
-                Complex::new_zero(),
-            )?
-        };
-
-        let numerical_stability =
-            (!self.minimal_output).then(|| raw_batch.statistics.numerical_stability_snapshot());
-
-        Ok(BatchSampleEvaluationResult {
-            samples: raw_batch
-                .samples
-                .into_iter()
-                .map(|evaluation| SampleEvaluationResult {
-                    evaluation: evaluation.into_output(self.minimal_output),
-                })
-                .collect(),
-            numerical_stability,
-        })
+            for sample in &samples {
+                consume(integrand.evaluate_sample(
+                    sample,
+                    model,
+                    sample.get_weight(),
+                    1,
+                    self.use_arb_prec,
+                    Complex::new_zero(),
+                )?)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -400,11 +533,11 @@ fn with_return_generated_events_override<R>(
 ) -> Result<R> {
     let previous_generate_events = integrand.get_settings().general.generate_events;
     if let Some(return_generated_events) = return_generated_events {
-        integrand.get_mut_settings().general.generate_events = return_generated_events;
+        integrand.set_generate_events(return_generated_events);
     }
     let result = run(integrand);
     if integrand.get_settings().general.generate_events != previous_generate_events {
-        integrand.get_mut_settings().general.generate_events = previous_generate_events;
+        integrand.set_generate_events(previous_generate_events);
     }
     result
 }
@@ -622,8 +755,12 @@ pub(crate) fn build_momentum_input(
                 });
             }
 
-            let (group_from_dims, orientation_from_dims, channel_id) = if discrete_dim.is_empty() {
-                (None, None, None)
+            let ResolvedDiscreteSelection {
+                group_id: group_from_dims,
+                orientation_id: orientation_from_dims,
+                channel_id,
+            } = if discrete_dim.is_empty() {
+                ResolvedDiscreteSelection::default()
             } else {
                 integrand.resolve_discrete_selection(discrete_dim)?
             };

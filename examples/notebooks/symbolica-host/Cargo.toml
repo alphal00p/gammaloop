@@ -15,7 +15,7 @@ symbolica-data = { path = "../../../crates/symbolica-data", features = ["python"
 linnet-py = { path = "../../../crates/linnet-py", default-features = false }
 feynkit-py = { path = "../../../crates/feynkit-py", default-features = false, features = ["ufo", "linnet-python"] }
 spynso3 = { path = "../../../crates/spynso3", default-features = false }
-symbolica = { version = "=3.0.1", default-features = false, features = ["python_export"] }
+symbolica = { version = "=3.0.2", default-features = false, features = ["python_export"] }
 pyo3 = { version = "0.28", features = ["abi3-py310", "extension-module"] }
 
 [features]
@@ -32,6 +32,43 @@ symbolica-typst-plugin = { git = "https://github.com/symbolica-dev/symbolica-typ
 
 [profile.dev]
 debug = 0
+
+# Optimize binding/export glue for compact WASM code size while keeping peak
+# optimization on the hot graph, diagram, tensor, and symbolic compute crates.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = "symbols"
+
+[profile.release.package.ahash]
+opt-level = 3
+
+[profile.release.package.feynkit-generator]
+opt-level = 3
+
+[profile.release.package.feynkit-graph]
+opt-level = 3
+
+[profile.release.package.feynkit-model]
+opt-level = 3
+
+[profile.release.package.feynkit-tensor]
+opt-level = 3
+
+[profile.release.package.idenso]
+opt-level = 3
+
+[profile.release.package.linnet]
+opt-level = 3
+
+[profile.release.package.numerica]
+opt-level = 2
+
+[profile.release.package.spenso]
+opt-level = 3
+
+[profile.release.package.symbolica]
+opt-level = 2
 
 # Match the workspace documentation profile for hermetic installed-wheel checks.
 [profile.docs]

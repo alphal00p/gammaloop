@@ -59,14 +59,13 @@ pub fn embed_dir(
     writeln!(output, "]);\n")
 }
 
-pub fn embed_typst_packages(
-    output: &mut impl Write,
-    crates_dir: &Path,
-    additional_files: &[&str],
-) -> io::Result<()> {
-    for (name, package) in [
-        ("LINNEST_PACKAGE_ASSETS", "linnest"),
-        ("KURVST_PACKAGE_ASSETS", "kurvst"),
+/// Embeds the Linnest and Kurvst Typst packages: their sources, manifests and plugins. Linnest
+/// also ships the `ec-layout` plugin with its licence.
+pub fn embed_typst_packages(output: &mut impl Write, crates_dir: &Path) -> io::Result<()> {
+    let linnest_plugins: &[&str] = &["ec-layout.wasm", "LICENSE.ec-layout"];
+    for (name, package, plugins) in [
+        ("LINNEST_PACKAGE_ASSETS", "linnest", linnest_plugins),
+        ("KURVST_PACKAGE_ASSETS", "kurvst", &[]),
     ] {
         let wasm = format!("{package}.wasm");
         embed_dir(
@@ -78,7 +77,7 @@ pub fn embed_typst_packages(
                     && path.extension().is_some_and(|extension| extension == "typ"))
                     || path == Path::new("typst.toml")
                     || path == Path::new(&wasm)
-                    || additional_files.iter().any(|file| path == Path::new(file))
+                    || plugins.iter().any(|file| path == Path::new(file))
             },
         )?;
     }

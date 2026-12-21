@@ -12,8 +12,7 @@ Medium modes generate fixed-order amplitudes only; cross sections are rejected. 
 graphs, which give the pressure, are the only amplitudes validated against literature values,
 in both CFF and LTD. Higher-point amplitudes are supported but remain experimental.
 
-Medium modes support CFF, LTD, and mixed CFF/LTD generation. CFF supports direct 3D
-or projected 4D UV subtraction. LTD requires
+CFF supports direct 3D or projected 4D UV subtraction. LTD requires
 `global.generation.uv.local_uv_cts_from_expanded_4d_integrands = true` and complete
 residue summation. For CFF-only generation with projected 4D UV, also set
 `global.generation.explicit_orientation_sum_only = true`.
@@ -171,9 +170,8 @@ phase_quenched_difference = true
 enable_thresholds = false
 ```
 
-The setting acts on amplitude `generate`, in CFF and LTD. The diagnostic `3drep build` ignores
-it in both representations and reports the ordinary medium expression; inspect the generated
-integrand instead.
+The setting acts on amplitude `generate`. The diagnostic `3drep build` ignores it and reports
+the ordinary medium expression; inspect the generated integrand instead.
 
 Generation checks the graph's particle content:
 

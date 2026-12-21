@@ -6,6 +6,7 @@ use crate::{
         CanonicalLayout, HasName, HasStructure, TensorShell, TensorStructure, ToSymbolic,
         abstract_index::AIND_SYMBOLS,
         concrete_index::{DualConciousExpandedIndex, FlatIndex},
+        dimension::DIMENSION_SYMBOLS,
         slot::{IsAbstractSlot, ParseableAind},
     },
     symbolica_init::in_symbolica_initializer,
@@ -35,22 +36,27 @@ pub use collect::{
     COLLECT, Collectable, TensorCollectExt, TensorCollectFilter, TermLeaf, TermTape,
 };
 pub use projectors::{
-    ANTISYM, CYCLIC, FactorProjector, ProjectorExpander, SYM, antisym, cyclic, sym,
+    ANTISYM, CYCLIC, FactorProjector, ORDERED, ProjectorExpander, SYM, antisym, cyclic,
+    is_factor_container, ordered, sym,
 };
 pub(crate) use projectors::{expand_chain_like_projector, projector_factor};
-pub use trace::{trace, trace_factor_views, trace_parts, trace_sym};
+pub use trace::{
+    is_ordered_trace, trace, trace_factor_views, trace_ordered, trace_parts, trace_sym,
+};
 
 initialize!(|| {
     in_symbolica_initializer(|| {
         let _ = INBUILTS.force_in_initializer().conj;
         let _ = *ANTISYM.force_in_initializer();
         let _ = *CYCLIC.force_in_initializer();
+        let _ = *ORDERED.force_in_initializer();
         let _ = *SYM.force_in_initializer();
         let _ = *COLLECT.force_in_initializer();
         let _ = ETS.force_in_initializer().delta;
         let _ = ETS.force_in_initializer().metric;
         let _ = SPENSO_TAG.force_in_initializer().bracket;
         let _ = AIND_SYMBOLS.force_in_initializer().scope;
+        let _ = DIMENSION_SYMBOLS.force_in_initializer().slice;
         #[cfg(test)]
         crate::network::parsing::scalar_batch_tests::initialize_occupied_result_head();
     });
@@ -86,12 +92,13 @@ where
                 .expect("a nonempty shadow must have a coefficient head");
             // Every component has the same head and arguments before the
             // coordinate suffix. Pack those bytes once per tensor.
-            let mut prefix = FunctionBuilder::new(name.ref_into_symbol());
+            let head = name.ref_into_symbol();
+            let mut prefix = FunctionBuilder::new(head);
             if let Some(args) = structure.args() {
                 prefix = prefix.add_args(args.ref_into_args());
             }
             for flat in 0..size {
-                let index = structure.co_expanded_index(flat.into())?;
+                let index = structure.component_label(Some(head), flat.into())?;
                 let logical: DualConciousExpandedIndex = layout.canonical_to_logical(&index).into();
                 data.push(prefix.clone().add_arg(Atom::from(logical)).finish());
             }

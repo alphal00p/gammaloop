@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use feynkit_amplitude::{Amplitude, AmplitudeLeg, AmplitudeOptions, SquaredAmplitude};
 use feynkit_graph::ExternalState;
+use pyo3::exceptions::PyIndexError;
 use pyo3::prelude::{
     Bound, Py, PyAny, PyAnyMethods, PyDictMethods, PyModuleMethods, PyRef, PyResult, Python,
     pyclass, pymethods,
@@ -21,8 +22,12 @@ use symbolica::atom::Atom;
 
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+#[cfg(not(feature = "python-stubs"))]
+use pyo3_stub_gen_derive::remove_gen_stub;
 
 use crate::error;
+use crate::explorer;
+use crate::explorer::{MimeFilter, Source};
 use crate::graph::PyFeynmanDiagram;
 use crate::model::PyParticle;
 
@@ -189,6 +194,7 @@ pub struct PyAmplitude {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[spenso_macros::track_usage(crate::record_usage)]
 #[pymethods]
 impl PyAmplitude {
@@ -282,7 +288,7 @@ impl PyAmplitude {
         self.inner
             .diagrams()
             .iter()
-            .map(|d| (**d).clone().into())
+            .map(|d| PyFeynmanDiagram::from(Arc::clone(d)))
             .collect()
     }
     /// Physical external states in increasing external-label order.
@@ -314,10 +320,50 @@ impl PyAmplitude {
     #[getter]
     fn terms(&self, py: Python<'_>) -> PyResult<Vec<Py<TensorExpression>>> {
         self.inner
-            .terms()
+            .try_terms()
+            .map_err(error::amplitude)?
             .iter()
             .map(|t| TensorExpression::from_structured(py, t.clone()))
             .collect()
+    }
+    /// The weighted operator of one diagram, constructing no other term.
+    ///
+    /// Negative indices count from the end, as for ``terms``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Amplitude`` class example:
+    ///
+    /// >>> first = amplitude.term(0)
+    /// >>> last = amplitude.term(-1)
+    ///
+    /// Parameters
+    /// ----------
+    /// index : int
+    ///     Position in ``diagrams``; negative values count from the end.
+    ///
+    /// Raises
+    /// ------
+    /// IndexError
+    ///     If ``index`` is outside ``diagrams``.
+    fn term(&self, py: Python<'_>, index: isize) -> PyResult<Py<TensorExpression>> {
+        let count = self.inner.diagrams().len();
+        let position = if index < 0 {
+            count.checked_sub(index.unsigned_abs())
+        } else {
+            Some(index.unsigned_abs()).filter(|&position| position < count)
+        };
+        let term = position
+            .map(|position| self.inner.term(position))
+            .transpose()
+            .map_err(error::amplitude)?
+            .flatten()
+            .ok_or_else(|| {
+                PyIndexError::new_err(format!(
+                    "term index {index} is out of range for {count} diagrams"
+                ))
+            })?;
+        TensorExpression::from_structured(py, term.clone())
     }
     /// Whether this amplitude is the physical adjoint of its source diagrams.
     ///
@@ -417,16 +463,29 @@ impl PyAmplitude {
         max_diagrams: Option<usize>,
         term_settings: Option<&DisplaySettings>,
     ) -> PyResult<PyDiagramView> {
-        let limit = max_diagrams.unwrap_or(self.inner.diagrams().len());
+        let total = self.inner.diagrams().len();
+        let limit = max_diagrams.unwrap_or(total);
         let defaults = DisplaySettings::default();
         let settings = term_settings.unwrap_or(&defaults);
-        let terms = self
-            .inner
-            .terms()
-            .iter()
-            .take(limit)
-            .map(|term| tensor_display::structured_to_html(py, term, settings, None))
-            .collect::<PyResult<Vec<_>>>()?;
+        // An explicit full rendering populates the contiguous term slice directly to
+        // avoid retaining duplicate individual slots. A bounded preview materializes
+        // only its displayed entries, even when they happen to be all of them.
+        let terms = if max_diagrams.is_none() {
+            self.inner
+                .try_terms()
+                .map_err(error::amplitude)?
+                .iter()
+                .map(|term| tensor_display::structured_to_html(py, term, settings, None))
+                .collect::<PyResult<Vec<_>>>()?
+        } else {
+            (0..limit.min(total))
+                .map_while(|index| self.inner.term(index).transpose())
+                .map(|term| {
+                    let term = term.map_err(error::amplitude)?;
+                    tensor_display::structured_to_html(py, term, settings, None)
+                })
+                .collect::<PyResult<Vec<_>>>()?
+        };
         display::collection_view(
             py,
             if self.inner.is_conjugated() {
@@ -471,8 +530,50 @@ impl PyAmplitude {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> PyResult<Py<PyAny>> {
-        let view = self.render(py, None, None, Some(PREVIEW_LIMIT), None)?;
-        view._repr_mimebundle_(py, include, exclude)
+        let filter = MimeFilter { include, exclude };
+        // Text alone needs no drawing, explorer index or term.
+        if filter.plain_only() {
+            return filter.plain_bundle(py);
+        }
+        explorer::preview_mimebundle(
+            py,
+            Source::Amplitude(self.inner.clone()),
+            self.inner.diagrams()[0].model_arc(),
+            || self.render(py, None, None, Some(PREVIEW_LIMIT), None),
+            filter,
+        )
+    }
+
+    /// Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+    ///
+    /// In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
+    /// installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Amplitude`` class example:
+    ///
+    /// >>> explorer = amplitude.widget(selected=0)  # Requires marimo or anywidget.
+    ///
+    /// Parameters
+    /// ----------
+    /// selected : int or None, optional
+    ///     Initial diagram index (supports negative Python indices); None opens the default view.
+    #[pyo3(signature = (*, selected=None))]
+    #[gen_stub(override_return_type(type_repr = "_DiagramExplorer[FeynmanDiagram]"))]
+    fn widget(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "typing.Optional[builtins.int]"))] selected: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<Py<PyAny>> {
+        explorer::interactive_widget(
+            py,
+            Source::Amplitude(self.inner.clone()),
+            self.inner.diagrams()[0].model_arc(),
+            selected,
+        )
     }
 
     /// Return Marimo MIME data with static output and an optional live widget.
@@ -485,8 +586,13 @@ impl PyAmplitude {
     /// >>> view  # static output is immediate; an optional widget refines label sizes
     /// >>> snapshot = view.measured(browser="chromium")
     fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py, None, None, Some(PREVIEW_LIMIT), None)?;
-        view._mime_(py)
+        let source = Source::Amplitude(self.inner.clone());
+        match explorer::live_mime(py, source, self.inner.diagrams()[0].model_arc())? {
+            Some(live) => Ok(live),
+            None => self
+                .render(py, None, None, Some(PREVIEW_LIMIT), None)?
+                ._mime_(py),
+        }
     }
 }
 

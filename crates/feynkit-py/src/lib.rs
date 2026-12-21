@@ -5,6 +5,7 @@ mod cff;
 mod display;
 mod energy;
 mod error;
+mod explorer;
 mod generation;
 mod graph;
 #[cfg(feature = "linnet-python")]
@@ -13,9 +14,11 @@ mod integrals;
 mod kinematics;
 mod ltd;
 mod model;
+mod observables;
 mod progress;
 mod render_settings;
 mod sector_decomposition;
+mod staged_scenes;
 mod tensor;
 #[cfg(feature = "ufo")]
 mod ufo;
@@ -90,18 +93,45 @@ impl FeynkitModule {
 }
 
 #[cfg(feature = "python-stubs")]
+const DIAGRAM_EXPLORER_PROTOCOL: &str = "\
+_SelectedDiagram = typing.TypeVar(\"_SelectedDiagram\", covariant=True)
+
+class _DiagramExplorer(typing.Protocol[_SelectedDiagram]):
+    @property
+    def value(self) -> typing.Optional[_SelectedDiagram]: ...
+    @property
+    def selected(self) -> typing.Optional[_SelectedDiagram]: ...
+    @property
+    def selected_index(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def selected_group(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def selected_name(self) -> typing.Optional[builtins.str]: ...
+    def close(self) -> None: ...
+";
+
+#[cfg(feature = "python-stubs")]
 impl FeynkitModule {
     /// Render overloads in the form recognized by notebook language servers.
     pub fn stub_source(module: &pyo3_stub_gen::generate::Module) -> String {
         // Jedi only collects adjacent overloads with the bare decorator name;
         // `@typing.overload` silently exposes just the last CFF/LTD signature.
         let source = module.to_string();
-        source
+        let source = source
             .replace(
                 "import typing\n",
                 "import typing\nfrom typing import overload\n",
             )
-            .replace("@typing.overload\n", "@overload\n")
+            .replace("@typing.overload\n", "@overload\n");
+        if source.contains("_DiagramExplorer[") && !source.contains("class _DiagramExplorer(") {
+            source.replacen(
+                "\n@typing.final\nclass ",
+                &format!("\n{DIAGRAM_EXPLORER_PROTOCOL}\n@typing.final\nclass "),
+                1,
+            )
+        } else {
+            source
+        }
     }
 }
 
@@ -234,6 +264,7 @@ pub fn initialize_feynkit(module: &Bound<'_, PyModule>) -> PyResult<()> {
     graph::register(module)?;
     generation::register(module)?;
     kinematics::register(module)?;
+    observables::register(module)?;
     cff::register(module)?;
     module.add_class::<PyLtdRepresentation>()?;
     module.add_class::<PyLtdResidue>()?;
@@ -274,7 +305,7 @@ pub fn stub_info() -> StubResult<StubInfo> {
                 "FeynKit did not contribute a symbolica.community.hepkit stub module",
             )
         })?;
-    // Render empty tensor selector defaults as Python tuples.
+    // Render non-literal Rust default expressions as clean Python stub literals.
     for class in module.class.values_mut() {
         for method in class.methods.values_mut().flatten() {
             if class.name == "TensorReducer" && method.name == "__new__" {
@@ -282,6 +313,13 @@ pub fn stub_info() -> StubResult<StubInfo> {
                     if matches!(parameter.name, "integrated" | "external") {
                         parameter.default =
                             pyo3_stub_gen::generate::ParameterDefault::Expr("()".to_owned());
+                    }
+                }
+            } else if class.name == "Run" && method.name == "__new__" {
+                for parameter in &mut method.parameters.keyword_only {
+                    if parameter.name == "progress" {
+                        parameter.default =
+                            pyo3_stub_gen::generate::ParameterDefault::Expr("'auto'".to_owned());
                     }
                 }
             }

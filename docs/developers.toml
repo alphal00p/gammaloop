@@ -14,6 +14,17 @@ summary = "How the current runtime, physics layers, parsers, and symbolic engine
 
 [[section.note]]
 id = "gammaloop-architecture"
+# Reviewed 2026-12-08: PR #412's changed observable, metadata, evaluation and state
+# scopes implement the centered-statistics, typed-boundary, lease and v5 resume
+# contracts in architecture-current.typ. Unrelated physics scopes are unchanged.
+# Reviewed 2026-12-09: review-round-3 scopes (CosTheta beam and closed upper edges replacing
+# AFB, published-edge lookup, stricter moment validation, the compile lease, protocol 5,
+# metadata schema 5, workspace 8 and layout 3) are recorded in architecture-current.typ.
+# Reviewed 2026-12-11: located InconsistentMoments errors, the FloatEnvironment probe and the
+# gradual-underflow assumption of moment validation are recorded in architecture-current.typ.
+# Reviewed 2026-12-16: the histogram-relative validation floor, subnormal underflow allowances,
+# up-front rescale rejection and RebuildRequired removal residuals are recorded in
+# architecture-current.typ.
 title = "GammaLoop architecture"
 summary = "Application shell, domain core, state lifecycle, integration and event pipelines, persistence, concurrency, and tests."
 source = "docs/architecture/architecture-current.typ"
@@ -37,7 +48,7 @@ symbol = "gammaloop_api::state::State::load"
 # Reviewed 2026-11-23: full states persist the source inventory and the selected
 # cuts. Regenerate states from versions 20, 21 and 22. The exact-version check
 # still runs before model parsing, symbolic import and process decoding.
-anchor = "load_state_manifest(&save_path)?"
+anchor = "fn load_selected_at_revision("
 # Reviewed 2026-09-16: state version 2 persists the canonical FeynKit model;
 # the architecture records the regeneration requirement for version-1 states.
 # Reviewed 2026-09-23: Canonical FeynKit model/graph ownership, version 8 persistence, and shared generalized CFF generation are documented in the current architecture.
@@ -96,11 +107,53 @@ anchor = "load_state_manifest(&save_path)?"
 # state manifest version to 27 (combining version-26 tensor archive v3 with staged
 # generation requests and checked graph numerator data); architecture-current
 # documents rejecting states through version 26.
-# Reviewed 2026-12-08 (pending owner confirmation): merging main (#389) into the
-# thermal LTD branch bumps state version 27 to 28, which persists the representation
+# Reviewed 2026-12-06: shared read leases and save publication cover payloads plus caller settings; expected-revision loads reject changed snapshots.
+# Reviewed 2026-12-07: rebased publication leases retain main's version-26 tensor archives and transactional model-parameter display loading.
+# Reviewed 2026-12-09: artifact compilation takes the exclusive lease before checking for a published manifest; State::load, version-27 persistence and load order are unchanged.
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration changes only test printing to render().with(RenderOptions); state persistence and load order are unchanged.
+# Reviewed 2026-12-18: bumped state manifest version to 28 for `os_soft_carrier_edges` in `LmbMultiChannelingSetup`; architecture-current documents rejecting states through version 27.
+# Reviewed 2026-12-21: merging main (#450) into the
+# thermal LTD branch bumps state version 28 to 29, which persists the representation
 # owning each Fermi evaluator; architecture-current.typ records the changed layout and
 # required regeneration. Standalone formats stay unchanged.
-digest = "PENDING"
+digest = "42a952de36120837e43ef24d9769618c30ffec77"
+
+[[section.note.scope]]
+path = "crates/gammaloop-api/src/state_metadata/storage.rs"
+symbol = "gammaloop_api::state_metadata::StateMetadataReader"
+anchor = "pub struct StateMetadataReader {"
+# Reviewed 2026-12-09: StateWriteGuard::begin_if_published holds the lease through compilation and invalidates only a published state; reader leases and verification are unchanged.
+digest = "a9da1edf9d806a1ccb0b2ac6f70757388a0bfdfa"
+
+[[section.note.scope]]
+path = "crates/gammaloop-api/src/state_metadata/describe.rs"
+symbol = "gammaloop_api::state_metadata::StateMetadataReader::describe_integrand"
+anchor = "pub fn describe_integrand("
+digest = "db570ca1be2413d83069af6996b3ea80f6ae380e"
+
+[[section.note.scope]]
+path = "crates/gammaloop-api/src/state_metadata/export.rs"
+symbol = "gammaloop_api::state_metadata::StateMetadata::capture"
+anchor = "pub(crate) fn capture("
+digest = "6b1ed687171a134040a619db871701f072e73e14"
+
+[[section.note.scope]]
+path = "crates/gammaloop-api/src/state_metadata/schema.rs"
+symbol = "gammaloop_api::state_metadata::StateMetadata"
+anchor = "pub struct StateMetadata {"
+digest = "69807855700d853f5485f4233c9d172d861cf8fe"
+
+[[section.note.scope]]
+path = "crates/gammaloop-api/src/python/state_metadata.rs"
+symbol = "gammaloop_api::python::state_metadata::PyStateMetadataReader"
+anchor = "pub(super) struct PyStateMetadataReader {"
+digest = "b77ffbf882ef89358b2fc96e17797e276d24869a"
+
+[[section.note.scope]]
+path = "crates/gammalooprs/src/integrands/process/sampling/metadata.rs"
+symbol = "gammalooprs::integrands::process::sampling::SamplingCatalogueInputs"
+anchor = "pub struct SamplingCatalogueInputs {"
+digest = "74a7558a6ee9a375430990829767a2c550f4c121"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -117,7 +170,9 @@ anchor = "fn default_workspace_path(&self"
 # Reviewed 2026-10-15: The dashboard note covers retained main behavior: streamed panic
 # recovery shuts down the renderer; non-streamed runs preserve unwinding.
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
-digest = "c375c32548425b75746749a8a848a06c9502b532"
+# Reviewed 2026-12-07: observable presence checks no longer construct snapshots; read-only workspace placement and restoration formats are unchanged.
+# Reviewed 2026-12-09: --show-summary-only loads the observable checkpoints of the one integration state it read; workspace placement is unchanged.
+digest = "87effa45809c2ca4a16539730499fa846e47388a"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrands/evaluation.rs"
@@ -138,7 +193,9 @@ anchor = "pub struct EvaluationResult {"
 # normalization and event-accounting contracts remain unchanged.
 # Reviewed 2026-10-29: architecture-current.typ documents reusable sample
 # contributions, separate outer weights, and explicit observable accumulation.
-digest = "08e1c5149ca610d090f127503edb6419804c9ccc"
+# Reviewed 2026-12-07: direct diagnostic merges and borrowed median/count summaries preserve serialized fields and rendered values.
+# Reviewed 2026-12-09: only a documentation literal gains include_upper_edge; the evaluation result boundary is unchanged.
+digest = "ac8f0a51c8459fb80f4dd1748ea95234a2c370c9"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrands/process/mod.rs"
@@ -175,7 +232,12 @@ anchor = "pub fn warm_up(&mut self, model"
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
 # No-impact attestation 2026-11-30 (rebase over PR #388; pending owner confirmation):
 # removed duplicate post-rebase import; ProcessIntegrand runtime and warm-up contracts are unchanged.
-digest = "e7b7104f86c2e54854604676a27bf5e874aa4a06"
+# Reviewed 2026-12-05: Input guards and standalone-runtime delegation are documented; the sample boundary is preserved.
+# Reviewed 2026-12-06: metadata shares catalogue inputs, labels and dimension rules; backend-path inspection never activates evaluators.
+# Reviewed 2026-12-08: read-only warm-up validation preserves compatible observable runtime statistics.
+# Reviewed 2026-12-09: fresh integrations reset observable draws and draining pending draws returns the typed ObservableError; warm-up validation is unchanged.
+# Reviewed 2026-12-18: `LmbMultiChannelingSetup` adds `os_soft_carrier_edges` and wires it into `SamplingChannelCompileContext::zero_mass_ose_edges` at channel compile time; warm-up validation and runtime evaluation boundaries are unchanged.
+digest = "355821805d4866d09f1cee004289e664911f5c5b"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -192,11 +254,12 @@ anchor = "pub struct GenericEvent<T: FloatLike> {"
 # unchanged.
 # Reviewed 2026-10-29: sample event weights exclude the outer sampler weight;
 # the architecture note distinguishes them from weighted native event exports.
-digest = "fa6a160139593f22c9c9117d7fea471fa5a5766a"
+# Reviewed 2026-12-05: Diagnostics and serialized fields are unchanged; transient clustering now belongs to standalone processing calls.
+digest = "8f00f2ec308dc2e08765d56e2a1562ce12d62538"
 
 [[section.note.scope]]
-path = "crates/gammalooprs/src/observables/mod.rs"
-symbol = "gammalooprs::observables::EventProcessingRuntime"
+path = "crates/feynkit-observables/src/runtime.rs"
+symbol = "feynkit_observables::EventProcessingRuntime"
 anchor = "pub struct EventProcessingRuntime {"
 # No event-ownership impact 2026-09-16: canonical model access and finite,
 # nonnegative jet-threshold validation preserve grouping and accumulation.
@@ -205,7 +268,196 @@ anchor = "pub struct EventProcessingRuntime {"
 # and per-sample accumulation. Retained main observable and cut metadata behavior
 # stays in the runtime owner.
 # Reviewed 2026-11-17: Architecture records sparse sample-level reduction, explicit outer weights and independent-population estimates; raw snapshots remain checkpoints.
-digest = "64446686b7543074f57d6dfca02f571b61907738"
+# Reviewed 2026-12-05: The standalone boundary, per-call clustering, and unchanged group-local mitigation are documented.
+# Reviewed 2026-12-07: typed draws, borrowed recovery and independent campaign algebra are documented in section 3.4.
+digest = "d765702a5471c117a6b27c09490d78b66c0655e5"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/binning.rs"
+symbol = "feynkit_observables::binning::HistogramGeometry"
+anchor = "pub(crate) struct HistogramGeometry(HistogramDomain);"
+# Reviewed 2026-12-09: continuous lookup agrees with the published edges, and the optional closed upper edge assigns x_max to the last bin; both are documented.
+# Reviewed 2026-12-16: discrete domains without fields are matched as empty struct variants; layout resolution is unchanged.
+digest = "503cb21555519b94d50e8fce4a46c85ef4c7c903"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/definition.rs"
+symbol = "feynkit_observables::ObservableBundleDefinition"
+anchor = "pub struct ObservableBundleDefinition {"
+# Reviewed 2026-12-09: protocol 5 adds include_upper_edge to histogram identity and removes the AFB forward-backward definition.
+digest = "fa271028e0afe5b09d64a7d0439e0c406db90493"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/classification.rs"
+symbol = "feynkit_observables::EventClassifier"
+anchor = "pub struct EventClassifier<'event, Scalar: ObservableScalar> {"
+# Reviewed 2026-12-08: weight-independent classification shares the compiled histogram program and caches clustering per event.
+digest = "727000aaff47d5304f81ec75a8b5aa08b77b9dca"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/independent/legacy.rs"
+symbol = "feynkit_observables::IndependentEstimateAccumulator::import_legacy_json"
+anchor = "pub fn import_legacy_json("
+# Reviewed 2026-12-08: explicit analysis-only legacy import preserves means, not unrecorded covariance or raw-resume state.
+# Reviewed 2026-12-09: imported layouts keep an open upper edge, and one-draw norms allow subnormal roundoff; the import stays analysis-only.
+digest = "7276e87fdcb87ddeb39a7dfeff9d4f2b1fef64d5"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/sparse.rs"
+symbol = "feynkit_observables::ObservableBatchDelta"
+anchor = "pub struct ObservableBatchDelta {"
+# Reviewed 2026-12-09: ingress rejects zero-entry bins with content and checks complete covariance totals; banded validation stops at the band edge.
+# Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
+# Reviewed 2026-12-16: delta validation applies the histogram-relative floor and the subnormal product and spread allowances; transported fields and layout are unchanged.
+digest = "01a748eecc8eb43760c04fd1603e267688648c9a"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/pending.rs"
+symbol = "feynkit_observables::pending::PendingMoments"
+anchor = "pub(crate) enum PendingMoments<Key, Value> {"
+digest = "7ad22700605016d116a25f83d82aee7df151de53"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/processing.rs"
+symbol = "feynkit_observables::processing::HistogramObservable"
+anchor = "pub(crate) struct HistogramObservable {"
+# Reviewed 2026-12-08: group-local cluster averaging and its estimator provenance are documented alongside the legacy rule.
+# Reviewed 2026-12-09: bin coordinates use the shared continuous lookup without the AFB endpoint case; cluster averaging is unchanged.
+digest = "8573f2c97327d64b9850afb51283c199b12b67be"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/quantities.rs"
+symbol = "feynkit_observables::QuantityEvaluator"
+anchor = "pub struct QuantityEvaluator {"
+# Reviewed 2026-12-09: CosTheta optionally selects its beam by PDG and replaces AFB; NaN ordering keys sort after valid entries.
+digest = "115ef87c7064d8586a16520025861a9494897755"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/rebinning_descriptor.rs"
+symbol = "feynkit_observables::RebinningDescriptor"
+anchor = "pub struct RebinningDescriptor {"
+digest = "e4799bfde9c5ccf881c20cf5431b0827656c7bcc"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/transport.rs"
+symbol = "feynkit_observables::ObservableBatchDelta::to_bytes"
+anchor = "impl ObservableBatchDelta {"
+digest = "5c58e392d72c23a83933485ca425fcff61ef9ae5"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/independent/accumulator.rs"
+symbol = "feynkit_observables::IndependentEstimateAccumulator"
+anchor = "pub struct IndependentEstimateAccumulator {"
+# Reviewed 2026-12-09: estimate layouts carry include_upper_edge; the independent aggregation algebra is unchanged.
+digest = "b9a26f8db85cc37f74713efb9195ce4680d9a4fd"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/independent/layout.rs"
+symbol = "feynkit_observables::IndependentEstimateLayout"
+anchor = "pub struct IndependentEstimateLayout {"
+# Reviewed 2026-12-09: layout version 3 compares include_upper_edge as part of bin identity.
+digest = "ac0a9d22bd01474024e29355d5d39d2a43459653"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/independent/numbers.rs"
+symbol = "feynkit_observables::independent::numbers::Sum"
+anchor = "pub(super) struct Sum {"
+digest = "450ad3146bd88b935b5b9a3b83d52a7601ab3090"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/raw_updates.rs"
+symbol = "feynkit_observables::PreparedRawMerge"
+anchor = "pub struct PreparedRawMerge<'merge> {"
+# Reviewed 2026-12-09: removal reports RebuildRequired near cancellation, complete covariance totals are validated, and zero-entry bins with content are rejected.
+# Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
+# Reviewed 2026-12-16: raw merges validate at the histogram-relative floor; removal checks residuals at their own floor, reports failures as RebuildRequired and restores emptied joint rows exactly; prepare-then-commit atomicity is unchanged.
+digest = "9f9f59fee884427848cea8fe2789149355909026"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/views.rs"
+symbol = "feynkit_observables::ObservableStatisticsSnapshot"
+anchor = "pub struct ObservableStatisticsSnapshot {"
+# Reviewed 2026-12-09: serialized snapshots carry include_upper_edge after x_max; borrowed publication is unchanged.
+digest = "6097c7c468c3b6facbc16da25b4bbdb7f8357c8d"
+
+[[section.note.scope]]
+path = "crates/feynkit-py/src/observables.rs"
+symbol = "feynkit_py::observables"
+anchor = "pub struct PyObservableSnapshot {"
+# Reviewed 2026-12-06: executable Python reference examples declare their worker and histogram prerequisites.
+digest = "cd234756b563f2780874c94cf4d54da1d46a0e9b"
+
+[[section.note.scope]]
+path = "crates/gammaloop-api/src/commands/observables.rs"
+symbol = "gammaloop_api::commands::observables::ObservableBundleRequest"
+anchor = "pub struct ObservableBundleRequest {"
+digest = "96b59a6f73d7284deb8323b5b84166c6e0c7788d"
+
+[[section.note.scope]]
+path = "crates/gammalooprs/src/observables/mod.rs"
+symbol = "gammalooprs::observables::EventProcessingRuntime"
+anchor = "pub struct EventProcessingRuntime {"
+digest = "489030b5f1b96a0cbd46911f50d08603abf066c6"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/events.rs"
+symbol = "feynkit_observables::Event"
+anchor = "pub struct Event<Scalar> {"
+# Reviewed 2026-12-09: EventMetadata derives Copy and Hash; event ownership and grouping are unchanged.
+digest = "cfda58bba419ec727e4eca3f0ab63382de18a565"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/settings.rs"
+symbol = "feynkit_observables::ObservableSettings"
+anchor = "pub struct ObservableSettings {"
+# Reviewed 2026-12-09: the afb quantity is removed; scalar CosTheta accepts beam_pdg and continuous histograms accept include_upper_edge.
+# Reviewed 2026-12-16: discrete bin domains reject unknown fields; field-less domains are empty struct variants because Serde ignores unknown fields of internally tagged unit variants. Valid TOML and JSON spellings are unchanged.
+digest = "d34ca9a690b2999de7b7dec10ebfcc748068e431"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/statistics.rs"
+symbol = "feynkit_observables::HistogramAccumulatorState"
+anchor = "pub struct HistogramAccumulatorState {"
+# Reviewed 2026-12-08: explicit drains, preflighted borrowed merges, and shared geometry/projection are documented in the architecture note.
+# Reviewed 2026-12-09: accumulator state and snapshots record include_upper_edge, discrete histograms reject it, and lookup uses the published edges.
+# Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
+# Reviewed 2026-12-16: rescales pad before scaling, re-derive underflowed second moments and reject unsupported joint rows before mutating; serialized fields are unchanged.
+digest = "edf18b29e305513cf9cb643fcc97c91c247ce158"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/correlations.rs"
+symbol = "feynkit_observables::CovarianceMode"
+anchor = "pub enum CovarianceMode {"
+# Reviewed 2026-12-06: binary histogram checkpoints use discriminants without changing tagged JSON or compiled-definition fingerprints.
+# Reviewed 2026-12-08: the raw squared-sum comparison accounts for subnormal rounding per draw.
+# Reviewed 2026-12-09: centered-moment removal bounds subnormal roundoff, and full-covariance totals are validated against the recorded matrix.
+# Reviewed 2026-12-09: CenteredMoment::validate_raw states the subnormal allowance instead of linking the crate-private helper; covariance semantics are unchanged.
+# Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
+# Reviewed 2026-12-16: moment checks gain the histogram-relative floor and subnormal lattice allowances; covariance modes, storage layout and serialized moments are unchanged.
+digest = "2022f0c7b6cdbeda2a8b186ed9427899404c67c2"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/rebinning.rs"
+symbol = "feynkit_observables::HistogramSnapshot"
+anchor = "impl HistogramSnapshot {"
+# Reviewed 2026-12-09: rebinned snapshots keep include_upper_edge; the covariance example derives Var(F - B) from a two-bin CosTheta histogram.
+# Reviewed 2026-12-16: rebinning validates merged moments at the source histogram's floor; derived-snapshot semantics are unchanged.
+digest = "5bfcf590e5add35c49b850df99341580f7ac1df0"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/memory.rs"
+symbol = "feynkit_observables::ObservableMemoryEstimate"
+anchor = "pub struct ObservableMemoryEstimate {"
+# Reviewed 2026-12-16: the single-bin domain is matched as an empty struct variant; estimates are unchanged.
+digest = "40d290fede760fa2b664b95c3ce020d7aaadb484"
+
+[[section.note.scope]]
+path = "crates/feynkit-observables/src/sample.rs"
+symbol = "feynkit_observables::HistogramAccumulatorState"
+anchor = "impl HistogramAccumulatorState {"
+# Reviewed 2026-12-09: sample filling uses the shared continuous lookup and the upper-edge flag.
+# Reviewed 2026-12-16: only tests of subnormal weights under gradual underflow were added.
+digest = "e18f103eb99e576b6c4c24b78930d088b7648318"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/python.rs"
@@ -231,7 +483,21 @@ anchor = "struct GammaLoopAPI {"
 # GammaLoopAPI sessions, command dispatch, threading and the f64 boundary are unchanged.
 # Reviewed 2026-11-17: Architecture records Python evaluation records and independent observable accumulators, with the indexed FeynKit boundary retained.
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
-digest = "b1e56100e6d9e0e3feea2af3dedbc8c021669020"
+# No-impact attestation 2026-12-11: only the `get_dot_files` docstring changed, describing
+# the DOT output levels after the removal of the unused UV switch and the split view.
+# Its DOT error messages keep the cause chain and name a cross section correctly.
+# GammaLoopAPI sessions, command dispatch, threading and the f64 boundary are unchanged.
+# Reviewed 2026-12-05: No public event-schema impact: only the removed, nonserialized clustering cache initializer changes.
+# Reviewed 2026-12-06: the independent StateMetadataReader is registered without constructing GammaLoopAPI.
+# Reviewed 2026-12-09: HistogramAccumulator.continuous accepts include_upper_edge and HistogramSnapshot exposes it; the API boundary is otherwise unchanged.
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renders dotted Python names through RenderOptions::file().hide_namespace; the Python bindings are otherwise unchanged.
+digest = "5382e8e1b095bbf2dde3540b5855f3aa4201300c"
+
+[[section.note.scope]]
+path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"
+symbol = "gammaloop_api::commands::evaluate_samples::EvaluateSamples"
+anchor = "impl<'a> EvaluateSamples<'a> {"
+digest = "b97680d2d0ccf03c8bf53ba477ef0c2430c5cd44"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/lib.rs"
@@ -316,7 +582,17 @@ anchor = "impl Request {"
 # No-impact attestation 2026-11-28 (amplitude left/right symmetrization; pending
 # owner confirmation): test requests spell out the new left_right field of Symmetrize.
 # Stage ownership, order and persistence are unchanged.
-digest = "a62cebcccb8a3fbf2d2851cee01271beda83df32"
+# Reviewed 2026-12-09: Request::build composes generate and DiagramSet::build under one
+# Run with a single terminal Done and still returns BuiltDiagramSet; architecture-current
+# records it, the shared TopologyRules::amputated() preset and the Python shorthands.
+# Reviewed 2026-12-14 (pending owner confirmation): fast amplitude counting,
+# deferred Amplitude::new_deferred wiring in BuiltDiagramSet::into_amplitude,
+# precomputed coupling orders, index-based canonical sort, updated Request::explain
+# criteria, and read-only BuiltDiagramSet::prepared/sources provenance getters;
+# stage ownership, completion, and pairing semantics are unchanged.
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum in a test; staged generation is unchanged.
+# Reviewed 2026-12-18: explicit loop-momentum bases are applied onto the merged group representative after grouping so grouping comparison frames and beam-exchange orbits remain unchanged; conflicting or non-master-only overrides return `GenerationError::InvalidRequest`.
+digest = "e49ad18447bfc05648af74aafab60269bb8bcd35"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -360,7 +636,16 @@ anchor = "pub struct Model {"
 # model ownership and fingerprints are unchanged.
 # Reviewed 2026-12-01: rebased onto main (#266 Model::scalar_symbol) with staged model
 # ownership, serialization, and fingerprints unchanged.
-digest = "6292e284e656715e8b8f9614ae02f6bb155fcf10"
+# Reviewed 2026-12-09: Parameter::is_zero is the single structural-zero test, and
+# with_zero_parameters/with_massless_particles rebuild a new validated model with exact
+# internal zeros. Evaluation requests pass exact zeros as known values. The architecture
+# records both; model ownership, serialization and fingerprints are unchanged.
+# Reviewed 2026-12-14: structural-zero replacements match parameter symbols literally,
+# exact zeros normalize their stored value to 0 during construction, parameter cards
+# reject non-zero assignments to exact zeros, and coupling-to-coupling dependencies are
+# invalidated on zeroing. Model ownership, serialization and fingerprints are unchanged.
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds display-only particle/parameter Typst and MathML labels and symbolic widths, and keeps UFO conjugation helpers with a static display; canonical model ownership is unchanged.
+digest = "8b1b75883650d524bce8fdd375d7ffd6aa62b9d9"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -463,7 +748,30 @@ anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-12-06 (pending owner confirmation): rebased onto main (#366 collision-only
 # private index scoping in fragment_numerator, eagerly_scoped_fragment_numerator, and
 # Derived serde_view_with reconstruction); staged graph ownership and provenance are unchanged.
-digest = "7c812b5cca924d15bce99fbc62f9790be49c8be5"
+# Reviewed 2026-12-11 (pending owner confirmation): the layered DOT refactor stack. FeynKit
+# owns one key registry (DotKeys, DotDiagram::{ANNOTATED_KEYS, COMPACT_KEYS}); DotDialect::of
+# selects annotated DOT only by model_fingerprint, and the compact reader consumes hand-added
+# annotated keys, refusing inconsistent ones by name. Both emitters write through linnet by
+# index: to_dot_graph (annotated, without half_edge_order) and to_compact_dot_graph (minimal
+# keys checked by reading back, cross sections sewn with is_cut). numerator_source is required
+# in JSON and annotated DOT. architecture-current records the layered design and both levels;
+# FeynmanDiagram ownership is unchanged.
+# Reviewed 2026-12-13 (pending owner confirmation): DiagramEdge now owns optional
+# symbolic mass overrides (`mass: Option<Atom>`), serialized in JSON and both DOT
+# dialects so FeynKit owns `DotKeys::MASS` and updates both denominators and model
+# propagator numerators. architecture-current records this ownership.
+# `DiagramEdge::mass_override` reads the model zero `ZERO` as `0`, sewing keeps the
+# incoming leg's mass first, and `ExplicitFactors::stated_edge_interfaces` records
+# stated edge `num_interface`s (including `[]`) for short export. architecture-current
+# records these.
+# Reviewed 2026-12-14 (pending owner confirmation): `DiagramEdge::effective_mass` gains
+# a doctest linking `Particle::symbolic_mass`; ownership is unchanged.
+# Reviewed 2026-12-14 (pending owner confirmation): Arc-backed copy-on-write graph
+# sharing on FeynmanDiagram, static ONE builder defaults, fragment-only revalidation
+# in with_numerator_fragments, and map_data handle-replacement invalidation; staged
+# graph ownership, serialization, routing, and numerator provenance are unchanged.
+# Reviewed 2026-12-18: added `DiagramEdge::is_massless` and wired `prefer_massless_loop_edges` into `with_cut_aware_loop_momentum_basis` so canonical routing prefers massless edges in parallel bubbles and uncut virtual loops; graph ownership and serialization are unchanged.
+digest = "a5650d65f916eb6c293498fc8b225ba296647858"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -498,7 +806,7 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # ownership are unchanged.
 # Reviewed 2026-11-29 (pending owner confirmation): compact import renames a graph written
 # only with one-argument half-edge slots `hedge(h)` to `hedge(h,1)` before FeynKit reads it
-# and refuses a compact graph mixing the spellings; annotated and runtime DOT keep native
+# and refuses a compact graph mixing the spellings; annotated DOT keeps native
 # slots. architecture-current records the rule.
 # Reviewed 2026-12-01: rebased onto main (#266); GammaLoop DOT import resolves
 # public expression names, graph-local params, and edge-local eid/source/sink
@@ -506,7 +814,19 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # Reviewed 2026-12-06 (pending owner confirmation): rebased onto main (#366);
 # from_dot_diagram scopes numerator_prefactor and projector private indices before
 # multiplying the full numerator for index-closure validation.
-digest = "e1cadebe19b8b2226e32266070abb688065e22d4"
+# Reviewed 2026-12-11 (pending owner confirmation): the layered DOT refactor stack. Import
+# reads only GammaLoop's runtime keys beside FeynKit's; the retired `name_autogen` marker
+# warns and leaves the name as written; a `dod` marked `dod_autogen` must equal the
+# generated value. Runtime-DOT detection is removed: compact input, including the short
+# export, always gets the one-argument slot rule. Dialect dispatch is unchanged.
+# Reviewed 2026-12-13 (pending owner confirmation): edge `mass` overrides now live on
+# FeynKit's `DiagramEdge` rather than GammaLoop's `apply_dot_attributes`, and
+# `diagnose_source_momenta` substitutes edge-local `eid` before checking momentum bounds
+# so parse/signature errors on edge numerators are not masked. architecture-current records this.
+# Reviewed 2026-12-15: extracted `Graph::parse_dot_diagrams` from `from_dot_with` so
+# `Graph::unit_numerator_fixtures` shares the same retired-key and `normalize_compact_slots`
+# front-end; the DOT import boundary and architecture are unchanged.
+digest = "ab86fc7bc9cea6dfba00132b1e137daaf2a53a1f"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"
@@ -538,6 +858,10 @@ digest = "eaa82bc2a6f3c7c3cf15cbd141bb1581a8cf4f78"
 
 [[section.note]]
 id = "integration-dashboard"
+# Reviewed 2026-12-08: fallible diagnostics and iteration-addressed v5 checkpoints
+# retain the status renderer's ownership and completed-iteration resume contract.
+# Reviewed 2026-12-09: summary-only reads one committed iteration, fresh runs reset observable
+# draws, and workspace version 8 keeps the completed-iteration resume contract.
 title = "Integration dashboard architecture"
 summary = "Renderer-neutral status flow, Ratatui terminal ownership, suspend/shutdown behavior, keyboard controls, and verification boundaries."
 source = "docs/architecture/ratatui-integration-dashboard.typ"
@@ -566,7 +890,9 @@ anchor = "fn dashboard_event_loop(receiver"
 # Reviewed 2026-10-15: The dashboard note covers retained main behavior: streamed panic
 # recovery shuts down the renderer; non-streamed runs preserve unwinding.
 # Post-stack source reconciliation. The dashboard event and rendering boundaries retain their existing ownership.
-digest = "c375c32548425b75746749a8a848a06c9502b532"
+# Reviewed 2026-12-07: resume presence checks are allocation-free; terminal ownership and summary semantics are unchanged.
+# Reviewed 2026-12-09: summary-only output reads numerics and observables from one committed iteration; terminal ownership and status flow are unchanged.
+digest = "87effa45809c2ca4a16539730499fa846e47388a"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrate/render_ratatui.rs"
@@ -592,7 +918,11 @@ anchor = "mod render_ratatui;"
 # worker and renderer contracts remain unchanged.
 # Reviewed 2026-11-17: Main explicit sample accumulation and representation status are retained; renderer, terminal lifecycle and completed-iteration checkpoint ownership stay with their documented owners.
 # Post-stack source reconciliation. The dashboard event and rendering boundaries retain their existing ownership.
-digest = "7cc51cd629ebf33f718a8334f92ad8a6eeee4a31"
+# Reviewed 2026-12-05: No dashboard impact: standalone histogram output errors are converted at the application boundary.
+# Reviewed 2026-12-06: workspace version 4 rejects earlier binary diagnostic-histogram layouts before resume.
+# Reviewed 2026-12-07: workers move into the coordinator before finalization; borrowed publication and direct diagnostics retain checkpoint format, authority ordering, and renderer behavior.
+# Reviewed 2026-12-09: fresh integrations reset observable draws and the workspace manifest moves to version 8; status flow and terminal ownership are unchanged.
+digest = "9634cdc19aab01bf3ae3615cc830155d2d244485"
 
 [[section.note]]
 id = "uv-renormalization"
@@ -669,12 +999,16 @@ anchor = "impl Graph {"
 # No-impact attestation 2026-12-06 (pending owner confirmation): rebased onto main (#366);
 # only import formatting and test fixtures changed relative to main; UV orchestrator runtime
 # behavior is unchanged.
+# Reviewed 2026-12-18: added `on_shell_soft_carrier_edges` and shared `is_massive_on_shell_component` alongside `validate_local_counterterm_schemes` for OS-aware sampling channel selection; UV forest assembly and subtraction ownership are unchanged.
 # Reviewed 2026-12-05. Equilibrium media allow projected local-4D UV in either
 # representation; shared validation still rejects LTD with direct 3D UV. The UV
 # note records vacuum UV children and medium-dependent cographs.
-# No-impact attestation 2026-12-08 (pending owner confirmation): merging main (#389)
+# No-impact attestation 2026-12-08: merging main (#389)
 # brings only its fixture and import changes; medium UV ownership is unchanged.
-digest = "PENDING"
+# No-impact attestation 2026-12-21: merging main (#450)
+# keeps its OS soft-carrier helpers; the branch still only swaps the medium UV check for
+# the explicit-orientation-sum check.
+digest = "dfe0403388cf69bd27d4dbf817afdb73d0023294"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -788,7 +1122,8 @@ end_anchor = "    fn series_preserving_factors(\n        &self,\n        variabl
 # Guard-scan review: without guards, numerator families or tensor-bearing inverses, the occurrence-local predicate is identically false. Skipping its traversal preserves every factor and all 18 replay expressions.
 # Reviewed 2026-10-18: UV owners retain IndexedStructure and strictly admit explicit public ports; the UV note preserves logical axes, ranked zeros, formal dimensions and existing Taylor/Vakint boundaries without changing forest or routing algorithms.
 # Reviewed 2026-11-30: Protected scalar collection collapses bounded exact rational and complex-rational polynomial zeros across nested sums without entering opaque function or power wrappers or altering surviving groupings.
-digest = "859c27bd0b22e669cb74b6b98299b6c681fd0ff6"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; UV numerator algebra is unchanged.
+digest = "28ba34723322154f50c994b2ba3f29188ef81897"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/overlap_numerators.rs"
@@ -819,7 +1154,8 @@ end_anchor = "\n#[cfg(test)]"
 # exact zero proofs on bounded scalar factors at fixed tensor coordinates.
 # The captured IR-parent regression checks both a zero with an oversized
 # spectator and perturbed nonzero controls. This module is test-only.
-digest = "ec19cc6dd3544f1a8c7d8464eb9cfb5fbbb56ff6"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; overlap numerator algebra is unchanged.
+digest = "ac5bfddae5b8dc395127fd74974664954355d50d"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/local_3d/integrated_localizer.rs"
@@ -881,7 +1217,8 @@ anchor = "pub enum ShorthandParsing {"
 # are unchanged. Registry validation must use the builder for this workspace.
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
 # Reviewed 2026-12-04: Sibling summands in try_from_add reuse internal contracted shorthand dummy indices while advancing past exposed open positional ports and tracking parser_dummies separately from fresh_index().
-digest = "aa4b1b23e730feb96444a6177ab0fd63df88371e"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; the parsing flow names the new constructor and is otherwise unchanged.
+digest = "a15e92eecd1b1843b8bdab1c43790021cef2f021"
 
 [[section.note]]
 id = "schoonschip-network"
@@ -945,7 +1282,11 @@ anchor = "pub fn extract_templates<P: AsRef<Path>>"
 # Reviewed 2026-10-15: Embedding now uses include_dir while retaining canonical
 # generated asset paths and shared drawing callbacks. This migration record remains
 # historical below its implemented preface.
-digest = "3dca6f84cadbe237f3beaa7ab05e11cea309cd41"
+# No-impact attestation 2026-12-11: only the extraction test changed; it now also checks
+# the ec-layout plugin and its licence, which the shared Typst package embedding ships.
+# extract_templates and its destination contract are unchanged; the drawing architecture
+# note lists the extracted plugins.
+digest = "4b3928aafb700cd5938ddaafc7429eb5ea18eac4"
 
 [[section.note]]
 id = "gammaloop-drawing-architecture"
@@ -953,7 +1294,7 @@ title = "GammaLoop drawing architecture"
 summary = "The current GammaLoop/Linnest/Kurvst drawing pipeline, DOT data ownership and style callbacks, with the superseded evaluated-field proposal kept behind an explicit historical boundary."
 source = "docs/architecture/gammaloop-drawing-architecture.typ"
 kind = "Drawing architecture and syntax reference"
-status = "Partially current · reviewed 2026-08-18"
+status = "Partially current"
 lifecycle = "current"
 owner = "unassigned"
 reviewed_at = "2026-08-18"
@@ -976,7 +1317,7 @@ title = "Spenso Symbolica syntax and rewrite idioms"
 summary = "Implemented Spenso surface forms, tag-aware builders and patterns, and the Idenso pass boundaries used for static and dynamic algebraic rewrites."
 source = "docs/architecture/spenso-symbolica-syntax-and-rewrites.typ"
 kind = "Symbolic algebra implementation reference"
-status = "Implemented reference · reviewed 2026-10-05"
+status = "Implemented reference"
 lifecycle = "current"
 owner = "unassigned"
 reviewed_at = "2026-10-06"
@@ -1013,7 +1354,15 @@ anchor = "pub trait IndexTooling {"
 # This replaces lazy admission, without changing the adjoint's algebra.
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer and documented the removal of Graphica/Symbolica canonize_tensors delegation; IndexTooling API is unchanged.
-digest = "4c34ffd3f290601a860f7cf2b361d858bccd2012"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: IndexTooling::spenso_print returns a String instead of an AtomPrinter; syntax, rewrites and ownership are unchanged.
+# Reviewed 2026-11-30: BMHV embedding and Larin axial-current and pseudoscalar
+# heads register after the existing Dirac symbols and use the established slots.
+# Reviewed 2026-12-16: the BMHV embedding heads are retired in favour of Spenso's
+# slice projection Π; the Larin heads still register after the Dirac symbols.
+# Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
+# (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
+# operations and syntax ownership are unchanged.
+digest = "a6bb57f5dc9c2c73a24d39bbdb2bbec83c4dd272"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1021,7 +1370,7 @@ title = "Spenso implementation architecture"
 summary = "Tensor structures and payloads, direct contraction, network graph/store execution, Symbolica parsing, serialization and ownership boundaries, invariants, and tests."
 source = "docs/architecture/spenso-architecture.typ"
 kind = "System architecture"
-status = "Implemented · reviewed 2026-10-01"
+status = "Implemented"
 lifecycle = "current"
 owner = "unassigned"
 reviewed_at = "2026-10-06"
@@ -1053,7 +1402,9 @@ anchor = "pub trait TensorStructure {"
 # existing logical-interface contract. Symbolic unresolved slots and finite component
 # execution remain distinct.
 # Reviewed 2026-10-18: The Spenso note documents IndexedStructure, strict partial-interface conversion and exact layout-preserving metadata transport; the partial positional interface and canonical-storage trait remain distinct.
-digest = "a8ab883ffeb40e79c09db5edc3e5c6f8b4b21f99"
+# Reviewed 2026-12-16: symbolic components on concrete-offset slices are labelled
+# by root coordinates (component_label); the note describes slices and Π.
+digest = "5363d92a8f744b2c0b761d4e3d8e0383319f0f7b"
 
 [[section.note.scope]]
 path = "crates/spenso/src/tensors/data.rs"
@@ -1074,7 +1425,9 @@ symbol = "spenso::contraction::Contract blanket implementation"
 anchor = "impl<T, U, O> Contract<T> for U"
 # No architecture impact: the 2026-08-21 APIDOC-105 review documented the
 # implemented structural matching, result-storage, and error boundaries.
-digest = "1a6c276ef07e2ee5b1270f4b0302ba6540295894"
+# Reviewed 2026-12-16: contraction checks matched slots for zero-length spaces and
+# unresolved slice signatures (NoComponents), as the note describes.
+digest = "6cd7423bc0a8f48ae288c53ef25353a022b9c137"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/mod.rs"
@@ -1098,7 +1451,10 @@ anchor = "pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {"
 # Post-stack source reconciliation. The current note describes the typed interfaces and retained index spellings.
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265) and gated
 # symbolica-only rayon import; network execution and tensor-storage ownership are unchanged.
-digest = "b099a2a7f1a4946c5b88289e3f31ea6e219bd6a4"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; network execution is unchanged.
+# Reviewed 2026-12-16: network traces of library and stored leaves use the checked
+# internal contraction described in the note.
+digest = "7c23500a0fec7f7db70784ffc2ae49b4e8ec5f79"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/parsing/mod.rs"
@@ -1123,7 +1479,8 @@ anchor = "pub struct ParseSettings {"
 # are unchanged. Registry validation must use the builder for this workspace.
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
 # Reviewed 2026-12-04: Sibling summands in try_from_add reuse internal contracted shorthand dummy indices while advancing past exposed open positional ports and tracking parser_dummies separately from fresh_index().
-digest = "aa4b1b23e730feb96444a6177ab0fd63df88371e"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; the parsing flow names the new constructor and is otherwise unchanged.
+digest = "a15e92eecd1b1843b8bdab1c43790021cef2f021"
 
 [[section.note.scope]]
 path = "crates/spenso/src/symbolic_parallelism.rs"
@@ -1140,7 +1497,7 @@ title = "Idenso implementation architecture"
 summary = "Representation and symbol initialization, symbolic tensor/network boundaries, rewrite families, Schoonschip execution, feature and serialization limits, index ownership, invariants, and tests."
 source = "docs/architecture/idenso-architecture.typ"
 kind = "System architecture"
-status = "Implemented · reviewed 2026-10-05"
+status = "Implemented"
 lifecycle = "current"
 owner = "unassigned"
 reviewed_at = "2026-10-06"
@@ -1187,7 +1544,15 @@ anchor = "pub trait IndexTooling {"
 # This replaces lazy admission, without changing the adjoint's algebra.
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer; IndexTooling public API and ownership are unchanged.
-digest = "4c34ffd3f290601a860f7cf2b361d858bccd2012"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: IndexTooling::spenso_print returns a String instead of an AtomPrinter; syntax, rewrites and ownership are unchanged.
+# Reviewed 2026-11-30: register the Larin matrix heads for the axial current and
+# pseudoscalar after the existing Dirac symbols.
+# Reviewed 2026-12-16: the BMHV embedding heads are retired; BMHV embeds through
+# Spenso's slice projection Π, as the Idenso note describes.
+# Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
+# (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
+# operations and ownership are unchanged.
+digest = "a6bb57f5dc9c2c73a24d39bbdb2bbec83c4dd272"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1261,7 +1626,8 @@ anchor = "pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractInd
 # resolve_private_collisions_between), and expanded compacts surviving temporary
 # dummies in factor-skeleton order; both are documented in the Idenso note.
 # No architecture impact 2026-12-04: widened `mod canonicalize` to `pub(crate)` so color simplification reuses the in-crate Linnet tensor canonicalizer; SymbolicTensor public API and ownership are unchanged.
-digest = "e79029d53de93d9f31b0978cb48e753e55833fa8"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; the notebook presentation section now describes structured printing.
+digest = "17162ddd84d673a79165d52df806e31ddf21247c"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/indexed.rs"
@@ -1311,7 +1677,15 @@ end_anchor = "    /// Scope explicit indices"
 # ReductionCache and populated via zero-allocation base-count walks or
 # rank-preserving external-only seeding, folding has_unprotected_indices into
 # claim_private_indices; inference and scoping semantics are unchanged.
-digest = "8c6a6f8c4c56a437986e4bd15e4666438f77210e"
+# Reviewed 2026-12-16: dimension mapping reads slice dimensions and results natively, and
+# the projection Π is a pairing head whose ports are subspaces of one space; documented
+# in the Idenso note.
+# Reviewed 2026-12-18: `spenso::ordered` is recognized via `shadowing::is_factor_container`
+# alongside `spenso::cyclic`; dimension mapping semantics are unchanged.
+# Reviewed 2026-12-18: dimension-remapping rebuilds preserve `larin_pseudoscalar`'s leading
+# scalar dimension prefix and re-validate both Larin markers when four-dimensional bispinors
+# change; dimension mapping semantics are unchanged.
+digest = "5c5a612f89dae10d9b84dc3ffd9c4930938e3ef0"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"
@@ -1348,7 +1722,10 @@ anchor = "pub struct ContractSettings<'a> {"
 # It checks opaque tensor-free admission while retaining declared-interface and
 # tensor-present rejection. Contractor production code is unchanged; the Idenso
 # note documents the scalar admission policy and strict declared boundary.
-digest = "b52c3931f46b525fce899f22bd2617cfd14086c5"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; contraction is unchanged.
+# Reviewed 2026-12-16: the projection Π is a pairing head like the metric, including
+# terminal pairs of external ports, as the Idenso note describes.
+digest = "6d8619f920e8e6bf6a1b1ce1a87ef5388023bae3"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification.rs"
@@ -1385,7 +1762,18 @@ anchor = "pub struct AlgebraSettings {"
 # Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved frontier
 # and domain observations into tensor work state); planner policies and scheduling are unchanged.
-digest = "f6a397c2312f78ff18d2f532bbe72c673271f529"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::mul_many to Atom::product; simplification is unchanged.
+# Reviewed 2026-11-30: the shared planner schedules BMHV rewrites ahead of
+# generic Dirac reduction and counts them against the requested pass budget.
+# At the budget boundary, a no-op BMHV step can certify completion.
+# A complete epsilon round that rewrites no row preserves the planner input.
+# Larin reduction of a closed, bracketed power base uses the same planner and
+# spends at most one change from a bounded outer pass.
+# Reviewed 2026-12-16: AlgebraSettings carries EpsilonConvention and threads it
+# into Dirac, BMHV, and epsilon passes under one shared ReductionPolicy.
+# Reviewed 2026-12-16: a metric or projection Π is a prerequisite, not an identity
+# seed, as the Idenso note describes.
+digest = "370796674d8acf886f943108a254f070a21c181a"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1405,7 +1793,13 @@ anchor = "pub(crate) struct DomainObservations {"
 # Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 regional
 # interface observation tracking); observation sharing and validation boundaries are unchanged.
-digest = "4621ae1d7dc0aecdbaa3235ec6e8208451125314"
+# Reviewed 2026-11-30: observations include both Larin insertion heads among
+# the candidates for Dirac reduction.
+# Reviewed 2026-12-16: kernel observation counts Π as a pairing head and treats
+# slots of non-plain dimensions as opaque, as the Idenso note describes.
+# Reviewed 2026-12-18: observation recognizes trace/chain factor containers via
+# `shadowing::is_factor_container`; observation sharing and validation are unchanged.
+digest = "1ac2e07cc5fed329b9fee35ae3ee0e415b4accac"
 
 
 [[section.note.scope]]
@@ -1420,7 +1814,29 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # Reviewed 2026-10-17: shared named fixes preserve formal dimensions in temporal
 # sandwiches and uniformly reversed adjacent pairs; mixed-orientation guards remain.
 # Reviewed 2026-10-23: Dirac now imports the tensor-level collector; trace identities and their scoped behavior are unchanged.
-digest = "95ebfc105ffb0f9e506105642a6e1629b0e28ae8"
+# Reviewed 2026-11-30: simplify_trace_node normalizes uniformly transposed traces
+# before both opt-in GammaScheme::Bmhv dispatch (leaving declined full-gamma words
+# opaque) and the temporal-slash check; documented in idenso-architecture.typ.
+# Larin dispatch lowers chiral insertions in the oriented word before the
+# ordinary trace kernel evaluates the resulting gamma products. KKS preserves
+# cyclic words whose nonzero odd readings need an explicit reading point.
+# Reviewed 2026-12-16: simplify_trace_node threads EpsilonConvention into Larin
+# lowering and trace_kernel::evaluate.
+# Reviewed 2026-12-16: four-dimensional trace rules accept one physical four-space, mink(4)
+# or a slice starting at the time coordinate such as mink(slice(d, 0, 4)), and the temporal
+# basis vector shares it; documented in the Idenso note.
+# Reviewed 2026-12-18: simplify_trace_node dispatches non-cyclic ordered traces
+# (`spenso::ordered`) under GammaScheme::Kks directly to KksTrace at reading point 0;
+# documented in idenso-architecture.typ.
+# Reviewed 2026-12-18: simplify_trace_node threads DiracWord through intermediate trace
+# helpers so non-cyclic ordered traces preserve their reading cut, handles 4D Gamma0 in
+# single-gamma5 traces, zeroes short single-gamma5 D-dim NDR words, wraps cyclic
+# chiral pairs before projector expansion, normalizes uniformly transposed Larin traces,
+# and preserves residual ordered wrappers; architectural contracts are unchanged.
+# Reviewed 2026-12-18: bis(4) traces with physical gamma0 now rotate (preserving ordered
+# trace reading cuts) and bubble repeated Lorentz pairs before formal-dimension fallback;
+# uncontracted mixed-dimension traces remain unreduced.
+digest = "156fd1c6f309d4c832d029e24e8c430b40f5c97a"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"
@@ -1465,7 +1881,10 @@ anchor = "    fn simplify_product("
 # Reviewed 2026-12-07: simplify_color_parts marks closed colour invariants (cas, idx, gram)
 # as CollectedOutput basis variables so coefficient collection agrees with expanded-invariant
 # emission and avoids alternating with color_sum_factor; color identities and policies unchanged.
-digest = "db200e4a21f5a65a4369b6ff8cd1c95b29b0c0d7"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; color simplification is unchanged.
+# Reviewed 2026-12-18: color trace container allowlists delegate to
+# `shadowing::is_factor_container`; color identities and policies are unchanged.
+digest = "318ba1213c9b8a6ebf2d48bd3487bdfe36c84eec"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"
@@ -1488,7 +1907,8 @@ anchor = "pub(crate) struct CollectedOutput"
 # emit expanded invariant polynomials (such as color) keep those scalar invariants
 # as main polynomial variables alongside tensors; polynomial arithmetic and refusal
 # gates are unchanged.
-digest = "9f75d1aee0793f3a44c1d8bd70762cfd88a24190"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; collected terms are unchanged.
+digest = "707d6c736274e8dd0406f854df5386f9e3519303"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection.rs"
@@ -1505,7 +1925,8 @@ end_anchor = "    fn collection_observations("
 # selected composite factors while carrying raw leaf ports and keeping unopened
 # sums and closed powers private, deferring only when freshening would rebuild
 # a function with a non-intrinsic normalizer.
-digest = "a14954e67bb3b0f4dc90ed50e350bfe50c121c82"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; collection is unchanged.
+digest = "f4f1225775bb4da105cf9f059bb58ed6832da463"
 
 [[section.note]]
 id = "idenso-form-color-dirac-source-map"
@@ -1513,7 +1934,7 @@ title = "Idenso FORM color and Dirac source map"
 summary = "FORM sources, Symbolica and Spenso target patterns, implementation mappings, historical validation commands, and unresolved provenance retained behind the concise public convention contract."
 source = "docs/architecture/idenso-form-color-dirac-source-map.typ"
 kind = "Implementation source map"
-status = "Mixed shipped evidence and target specification · reviewed 2026-08-21"
+status = "Mixed shipped evidence and target specification"
 lifecycle = "proposal"
 owner = "unassigned"
 reviewed_at = "2026-08-21"
@@ -1528,7 +1949,7 @@ title = "Linnet implementation architecture"
 summary = "Half-edge storage, subgraph views, mutation and DOT flows, feature and serialization boundaries, invariants, and verification."
 source = "docs/architecture/linnet-architecture.typ"
 kind = "System architecture"
-status = "Implemented · reviewed 2026-08-18"
+status = "Implemented"
 lifecycle = "current"
 owner = "unassigned"
 reviewed_at = "2026-10-16"
@@ -1579,7 +2000,8 @@ anchor = "pub trait SubGraphLike: SubSetLike<Hedge> + Inclusion<HedgePair> {"
 # lookup; existing labels and the printer body are unchanged. Errors propagate
 # after releasing the lock.
 # Post-stack source reconciliation. The current note follows NodeForest, remaps, and the recursive DOT parser.
-digest = "929ee2f716f95ba3a0bf7a9afdb8f8bf2a458765"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: subset display symbols return an atom-precedence PrintFragment with RenderOptions; the restored printer and subset semantics are unchanged.
+digest = "e55566a708584edc1f59834c3ebdc89d25852ce3"
 
 [[section.note.scope]]
 # Documentation-impact attestation 2026-08-21: malformed DOT endpoint,
@@ -1604,7 +2026,11 @@ anchor = "pub struct DotGraph<N: Topology = NodeForest> {"
 # note documents checked permutation admission; DOT ordering and wire formats
 # are unchanged.
 # Post-stack source reconciliation. The current note follows NodeForest, remaps, and the recursive DOT parser.
-digest = "3b4dd54b8ed6aa66d4fe14cedc5838e5c924458a"
+# Reviewed 2026-12-11 (pending owner confirmation): the DOT writers keep node identity,
+# writing `id=` on every named node so a parse restores node indices instead of ordering
+# named nodes by name; live nodes with pending identifications are written at their rank.
+# linnet-architecture records the index-preserving round trip.
+digest = "3c93bf60a70a3b738b8189f6856dbaa47bcdcd7f"
 
 [[section.note]]
 id = "vakint-architecture"
@@ -1612,7 +2038,7 @@ title = "Vakint implementation architecture"
 summary = "Topology construction, canonicalization and tensor-reduction flow, backend selection, external-process ownership, persistence boundaries, invariants, and tests."
 source = "docs/architecture/vakint-architecture.typ"
 kind = "System architecture"
-status = "Implemented · reviewed 2026-09-16"
+status = "Implemented"
 lifecycle = "current"
 owner = "unassigned"
 reviewed_at = "2026-09-16"
@@ -1657,7 +2083,8 @@ anchor = "pub struct Vakint {"
 # vector ports restores the existing compact and external-vector conversion
 # contract. Scalar-private metadata stays opaque; factorization, tensor backend
 # selection and scalar evaluation policy are unchanged.
-digest = "eb7630417f5d0f3cff9f5aa025edba918d85f351"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration replaces AtomPrinter/PrintOptions with render().with(RenderOptions::file_no_namespace()) and Atom::add_many with Atom::sum; output and evaluation are unchanged.
+digest = "223ccee5a0f3fbfa3a7fb8f702a898ed318f9214"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
@@ -1757,7 +2184,8 @@ path = "crates/feynkit-cff/src/surface.rs"
 symbol = "feynkit_cff::SurfaceCache"
 anchor = "pub struct SurfaceCache {"
 # Post-stack source reconciliation. The CFF surface pool and runtime selection retain their documented owners.
-digest = "f439b20bf8594d583a00539e30b03c213403cbcd"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration builds η(i) and H(i) atoms from the crate's surface symbols instead of parsing text; surface cache ownership is unchanged.
+digest = "656e6b2de3ed311141ba4fbf0b7e3ee064bc3d1d"
 
 [[section]]
 id = "proposals"
@@ -2200,7 +2628,10 @@ end_anchor = "docsFontPath ="
 # environment. The native notebook tests and publication exporter retain their
 # existing package sets.
 # Notebook package selection and runtime staging read the same committed lock.
-digest = "9672264b2b801ef12d28246e4de47896be57074d"
+# Reviewed 2026-12-18: trimmed unused jedi, docutils, widgetsnbextension, and
+# jupyterlab-widgets wheels from notebookRuntimeClosure; Crane/Rust cache
+# boundaries and native/browser wheel pins are unchanged.
+digest = "39cb808f6a5eee6cebef9b27e814c80d28aff1de"
 
 [[section.note.scope]]
 # Documentation-impact attestation 2026-08-26: the CI repair completes the
@@ -2308,7 +2739,10 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # The SM conventions audit retains its linked sewing test source.
 # Reviewed 2026-12-02 (pending owner confirmation): stage gauge_sewing_tests.rs
 # alongside sewing_tests.rs so the SM conventions audit link resolves in Nix docs builds.
-digest = "0d9cd7050e664b5c89be629a42c1435b15b14170"
+# No-impact attestation 2026-12-19 (pending owner confirmation): stage graph_showcase.py
+# and symbolica/community/__init__.pyi alongside existing Linnet notebook and stub inputs;
+# producer ownership and cache boundaries are unchanged.
+digest = "921e6bc8e5a4aa01d9ec772ed05982b1d5d114db"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -2426,7 +2860,18 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 adds
 # Idenso's GL16 metric simplification and chain precheck expression test fixtures);
 # production and runtime source ownership are unchanged.
-digest = "f3c5ce33f34400594f80faa5769c769dc7cad7de"
+# No-impact attestation 2026-12-09 (pending owner confirmation): feynkit-py embeds
+# crates/feynkit-py/tests/staged_shorthand_contract.py with include_str! alongside
+# request_decorator_contract.py; production and runtime source-tier ownership are unchanged.
+# No-impact attestation 2026-12-14 (pending owner confirmation): feynkit-py embeds
+# crates/feynkit-py/src/explorer.{py,js,css} and crates/linnest/src/svg/interactive.js
+# alongside collection.{css,js}; production and runtime source-tier ownership are unchanged.
+# Reviewed 2026-12-08: the observable protocol fixture is an owner-specific compile-time test input.
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds the installed_energy_notation.py FeynKit Python test to the source allowlist; cache reuse is unchanged.
+# No-impact attestation 2026-12-19 (pending owner confirmation): add graph_showcase.py
+# to alphal00p-docs-builder's notebook source allowlist alongside layout_stream.py and
+# rendering_api.py; production and runtime source-tier ownership are unchanged.
+digest = "4a5647f0e5048007469d65213bd57b2f2386a4b4"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2634,7 +3079,7 @@ title = "Manual content debt register"
 summary = "A maintained inventory of audience, scientific-explanation, workflow, terminology, result-interpretation, and product-handoff gaps in the authored manuals."
 source = "docs/architecture/manual-content-debt-register.typ"
 kind = "Documentation debt register"
-status = "Open · reviewed 2026-08-21"
+status = "Open"
 lifecycle = "proposal"
 owner = "unassigned"
 reviewed_at = "2026-08-21"
@@ -2649,7 +3094,7 @@ title = "API documentation debt register"
 summary = "A maintained inventory of inaccurate, incomplete, provisional, and example-deficient Rust and Python reference surfaces, with stable IDs and completion conditions."
 source = "docs/architecture/api-documentation-debt-register.typ"
 kind = "Documentation debt register"
-status = "Open · reviewed 2026-08-21"
+status = "Open"
 lifecycle = "proposal"
 owner = "unassigned"
 reviewed_at = "2026-08-21"

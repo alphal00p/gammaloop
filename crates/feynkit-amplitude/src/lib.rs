@@ -16,10 +16,10 @@ use feynkit_graph::expressions;
 use feynkit_graph::{DiagramError, ExternalState, FeynmanDiagram, symbols};
 use feynkit_kinematics::symbols as kinematics_symbols;
 use feynkit_model::{Model, ModelError, ParameterType, ParticleId};
-use idenso::dirac::GammaSimplifySettings;
+use idenso::dirac::{GammaOutput, GammaSimplifySettings};
 use idenso::representations::Bispinor;
-use idenso::tensor::SymbolicTensor;
 use idenso::tensor::inference::TensorInferenceError;
+use idenso::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
 use idenso::{CookMode, CookSettings};
 use linnet::half_edge::involution::HedgePair;
 use spenso::network::library::symbolic::ETS;
@@ -29,8 +29,10 @@ use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibrarySlot, Minkowski};
 use spenso::structure::slot::{DualSlotTo, IsAbstractSlot, ParseableAind};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::sync::{Arc, Mutex, OnceLock};
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use symbolica::id::{Pattern, Replacement};
 use symbolica::{function, symbol};
@@ -190,6 +192,11 @@ impl SquaredPairing {
 pub struct AmplitudeLeg {
     pub index: usize,
     pub particle: ParticleId,
+    /// The [`DiagramEdge::effective_mass`](feynkit_graph::DiagramEdge::effective_mass) of
+    /// the leg's edge, which its spin sum uses: its mass override, otherwise the
+    /// particle's model mass, with a massless particle's mass written as `0`. Implicit and
+    /// explicitly stated equal masses therefore describe the same external state.
+    pub mass: Atom,
     pub state: ExternalState,
     pub slots: Vec<LibrarySlot<AbstractIndex>>,
     pub tensor_index: AbstractIndex,
@@ -214,18 +221,94 @@ impl AmplitudeLeg {
     }
 }
 
+/// Weighted operators, either constructed with the amplitude or on demand.
+#[derive(Clone, Debug)]
+enum AmplitudeTerms {
+    Eager(Arc<[SymbolicTensor<PartialStructure>]>),
+    Deferred(Arc<LazyTerms>),
+}
+
+/// On-demand operators shared by every clone of a deferred amplitude.
+struct LazyTerms {
+    /// The amplitude these terms are the adjoint of. Without one, terms come from
+    /// the source diagrams. Retaining the parent applies each adjunction exactly as
+    /// the eager amplitude does, including to an already conjugated amplitude.
+    adjoint_of: Option<Amplitude>,
+    /// Individually requested terms.
+    slots: Vec<OnceLock<SymbolicTensor<PartialStructure>>>,
+    /// The complete contiguous collection, once requested.
+    all: OnceLock<Vec<SymbolicTensor<PartialStructure>>>,
+    /// Coordinates first-time publication between individual slots and the bulk
+    /// slice so concurrent readers always observe identical collision histories.
+    publish: Mutex<()>,
+}
+
+impl LazyTerms {
+    fn new(len: usize, adjoint_of: Option<Amplitude>) -> Self {
+        Self {
+            adjoint_of,
+            slots: (0..len).map(|_| OnceLock::new()).collect(),
+            all: OnceLock::new(),
+            publish: Mutex::new(()),
+        }
+    }
+
+    fn cached(&self, index: usize) -> Option<&SymbolicTensor<PartialStructure>> {
+        match self.all.get() {
+            Some(all) => all.get(index),
+            None => self.slots.get(index)?.get(),
+        }
+    }
+
+    fn materialized_count(&self) -> usize {
+        match self.all.get() {
+            Some(all) => all.len(),
+            None => self
+                .slots
+                .iter()
+                .filter(|slot| slot.get().is_some())
+                .count(),
+        }
+    }
+}
+
+/// Report progress only: formatting must not construct or print the terms.
+impl Debug for LazyTerms {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("LazyTerms")
+            .field("len", &self.slots.len())
+            .field("materialized", &self.materialized_count())
+            .finish_non_exhaustive()
+    }
+}
+
 /// A coherent sum of weighted, amputated diagram operators.
 ///
 /// Source diagrams and individual terms remain available. Overall factors are
 /// applied exactly once; the diagnostic automorphism order is not another weight.
-#[derive(Clone, Debug)]
+///
+/// [`Self::new`] constructs every term immediately. [`Self::new_deferred`] constructs
+/// terms when they are read; clones share the terms constructed so far.
+#[derive(Clone)]
 pub struct Amplitude {
-    diagrams: Vec<Arc<FeynmanDiagram>>,
-    terms: Vec<SymbolicTensor<PartialStructure>>,
+    diagrams: Arc<[Arc<FeynmanDiagram>]>,
+    terms: AmplitudeTerms,
     legs: Vec<AmplitudeLeg>,
     options: AmplitudeOptions,
     conjugated: bool,
-    pairing: Option<SquaredPairing>,
+    pairing: Option<Arc<SquaredPairing>>,
+}
+
+impl Debug for Amplitude {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("Amplitude")
+            .field("diagrams", &self.diagrams.len())
+            .field("terms", &self.terms)
+            .field("legs", &self.legs.len())
+            .field("conjugated", &self.conjugated)
+            .field("has_pairing", &self.pairing.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Amplitude {
@@ -243,20 +326,13 @@ impl Amplitude {
         diagrams: impl IntoIterator<Item = Arc<FeynmanDiagram>>,
         options: AmplitudeOptions,
     ) -> Result<Self, AmplitudeError> {
-        let diagrams: Vec<_> = diagrams.into_iter().collect();
+        let diagrams: Arc<[_]> = diagrams.into_iter().collect();
         let first = diagrams.first().ok_or(AmplitudeError::Empty)?;
-        let fingerprint = first.model().fingerprint();
         let mut terms = Vec::with_capacity(diagrams.len());
         let mut legs = Vec::new();
-        for diagram in &diagrams {
+        for diagram in diagrams.iter() {
             diagram.validate()?;
-            if !Arc::ptr_eq(&first.model_arc(), &diagram.model_arc())
-                && diagram.model().fingerprint() != fingerprint
-            {
-                return Err(AmplitudeError::DifferentModel(
-                    diagram.name().unwrap_or("<unnamed>").to_owned(),
-                ));
-            }
+            Self::check_model(diagram, first)?;
             let (term, external) = Self::diagram_term(diagram, &options)?;
             if terms.is_empty() {
                 legs = external;
@@ -269,7 +345,7 @@ impl Amplitude {
         }
         Ok(Self {
             diagrams,
-            terms,
+            terms: AmplitudeTerms::Eager(terms.into()),
             legs,
             options,
             conjugated: false,
@@ -277,30 +353,281 @@ impl Amplitude {
         })
     }
 
+    /// Construct an amplitude whose diagram operators are built when they are read.
+    ///
+    /// The terms equal those of [`Self::new`]. Construction checks every diagram's
+    /// model, cuts, and external states, and builds the first term to establish the
+    /// physical legs. The remaining operators are built by [`Self::term`],
+    /// [`Self::try_terms`], and the methods that read the complete amplitude.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an empty collection, a first diagram without a valid operator, and any
+    /// diagram which is sewn, selection-only, from another model, or has other external
+    /// states. Failures specific to the operator of a later diagram, such as incompatible
+    /// tensor ports, are reported when that term is read.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use feynkit_amplitude::{Amplitude, AmplitudeOptions};
+    /// use feynkit_graph::FeynmanDiagram;
+    /// use feynkit_model::Model;
+    /// use std::error::Error;
+    /// use std::sync::Arc;
+    ///
+    /// # fn main() -> Result<(), Box<dyn Error>> {
+    /// let diagram = Arc::new(FeynmanDiagram::from_dot(
+    ///     Arc::new(Model::phi3()),
+    ///     r#"digraph {
+    ///         ext [style=invis];
+    ///         ext -> a [particle="phi"];
+    ///         a -> ext [particle="phi"];
+    ///         a -> ext [particle="phi"];
+    ///     }"#,
+    /// )?);
+    /// let diagrams = [Arc::clone(&diagram), diagram];
+    /// let deferred = Amplitude::new_deferred(diagrams.clone(), AmplitudeOptions::default())?;
+    /// let eager = Amplitude::new(diagrams, AmplitudeOptions::default())?;
+    /// // Reading one term does not construct the others.
+    /// assert_eq!(deferred.term(1)?, eager.term(1)?);
+    /// assert_eq!(deferred.term(2)?, None);
+    /// assert_eq!(deferred.try_terms()?, eager.terms());
+    /// # Ok(()) }
+    /// ```
+    pub fn new_deferred(
+        diagrams: impl IntoIterator<Item = Arc<FeynmanDiagram>>,
+        options: AmplitudeOptions,
+    ) -> Result<Self, AmplitudeError> {
+        let diagrams: Arc<[_]> = diagrams.into_iter().collect();
+        let first = diagrams.first().ok_or(AmplitudeError::Empty)?;
+        let externals = Self::external_states(first)?;
+        for diagram in diagrams.iter() {
+            Self::check_model(diagram, first)?;
+            if Self::external_states(diagram)? != externals {
+                return Err(AmplitudeError::DifferentExternals(
+                    diagram.name().unwrap_or("<unnamed>").to_owned(),
+                ));
+            }
+        }
+        first.validate()?;
+        let (term, legs) = Self::diagram_term(first, &options)?;
+        let mut terms = LazyTerms::new(diagrams.len(), None);
+        terms.slots[0] = OnceLock::from(term);
+        Ok(Self {
+            diagrams,
+            terms: AmplitudeTerms::Deferred(Arc::new(terms)),
+            legs,
+            options,
+            conjugated: false,
+            pairing: None,
+        })
+    }
+
+    fn check_model(diagram: &FeynmanDiagram, first: &FeynmanDiagram) -> Result<(), AmplitudeError> {
+        if !Arc::ptr_eq(&first.model_arc(), &diagram.model_arc())
+            && diagram.model().fingerprint() != first.model().fingerprint()
+        {
+            return Err(AmplitudeError::DifferentModel(
+                diagram.name().unwrap_or("<unnamed>").to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_unsewn(diagram: &FeynmanDiagram) -> Result<(), AmplitudeError> {
+        if diagram.is_selection_only() {
+            return Err(AmplitudeError::SelectionOnlyDiagram(
+                diagram.name().unwrap_or("<unnamed>").to_owned(),
+            ));
+        }
+        if !diagram.cuts().is_empty() {
+            return Err(AmplitudeError::SewnDiagram(
+                diagram.name().unwrap_or("<unnamed>").to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Graph-level external states of an unsewn diagram in leg order, without their
+    /// tensor ports.
+    fn external_states(
+        diagram: &FeynmanDiagram,
+    ) -> Result<Vec<(usize, ParticleId, ExternalState)>, AmplitudeError> {
+        Self::check_unsewn(diagram)?;
+        let mut states = Vec::new();
+        for (pair, _, edge) in diagram.underlying().iter_edges() {
+            let Some(external) = &edge.data.external else {
+                continue;
+            };
+            if !matches!(pair, HedgePair::Unpaired { .. }) {
+                return Err(AmplitudeError::SewnDiagram(
+                    diagram.name().unwrap_or("<unnamed>").to_owned(),
+                ));
+            }
+            states.push((external.index, edge.data.particle, external.state));
+        }
+        states.sort_unstable_by_key(|(index, _, _)| *index);
+        Ok(states)
+    }
+
     /// Attach a resolved collection policy. Raw-list constructors remain unrestricted.
     /// Terms and their classes must have the same order after selection or grouping.
     pub fn with_pairing(mut self, pairing: SquaredPairing) -> Result<Self, AmplitudeError> {
-        if pairing.term_classes.len() != self.terms.len() {
+        if pairing.term_classes.len() != self.diagrams.len() {
             return Err(AmplitudeError::InvalidPairing(format!(
                 "{} term classes for {} amplitude terms",
                 pairing.term_classes.len(),
-                self.terms.len()
+                self.diagrams.len()
             )));
         }
-        self.pairing = Some(pairing);
+        self.pairing = Some(Arc::new(pairing));
         Ok(self)
     }
 
     pub fn pairing(&self) -> Option<&SquaredPairing> {
-        self.pairing.as_ref()
+        self.pairing.as_deref()
     }
 
+    /// Source diagrams, one for every term. Reading them does not construct terms.
     pub fn diagrams(&self) -> &[Arc<FeynmanDiagram>] {
         &self.diagrams
     }
+
+    /// Weighted operators of all diagrams. Prefer [`Self::try_terms`] for an amplitude
+    /// from [`Self::new_deferred`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if a deferred term cannot be constructed.
     pub fn terms(&self) -> &[SymbolicTensor<PartialStructure>] {
-        &self.terms
+        self.try_terms()
+            .expect("deferred amplitude terms failed to materialize")
     }
+
+    /// Weighted operators of all diagrams, constructing the deferred ones.
+    ///
+    /// See [`Self::new_deferred`] for an example.
+    ///
+    /// # Errors
+    ///
+    /// Reports the first deferred term which cannot be constructed, or whose external
+    /// ports differ from those of the first diagram. Eager amplitudes always succeed.
+    pub fn try_terms(&self) -> Result<&[SymbolicTensor<PartialStructure>], AmplitudeError> {
+        let lazy = match &self.terms {
+            AmplitudeTerms::Eager(terms) => return Ok(terms),
+            AmplitudeTerms::Deferred(lazy) => lazy,
+        };
+        if let Some(all) = lazy.all.get() {
+            return Ok(all);
+        }
+        let mut all = (0..self.diagrams.len())
+            .map(|index| Ok(self.term_or_construct(index, lazy)?.into_owned()))
+            .collect::<Result<Vec<_>, AmplitudeError>>()?;
+        let _guard = lazy
+            .publish
+            .lock()
+            .expect("amplitude term publication lock");
+        if let Some(published) = lazy.all.get() {
+            return Ok(published);
+        }
+        // Adopt any individual slot published concurrently while building so
+        // `term(i)` and `try_terms()[i]` always share identical collision history.
+        for (slot, entry) in lazy.slots.iter().zip(&mut all) {
+            if let Some(existing) = slot.get() {
+                *entry = existing.clone();
+            }
+        }
+        Ok(lazy.all.get_or_init(|| all))
+    }
+
+    /// Weighted operator of one diagram, or `None` outside [`Self::diagrams`].
+    ///
+    /// A deferred amplitude constructs and retains only this term. See
+    /// [`Self::new_deferred`] for an example.
+    ///
+    /// # Errors
+    ///
+    /// Reports a deferred term which cannot be constructed, or whose external ports
+    /// differ from those of the first diagram. Eager amplitudes always succeed.
+    pub fn term(
+        &self,
+        index: usize,
+    ) -> Result<Option<&SymbolicTensor<PartialStructure>>, AmplitudeError> {
+        let lazy = match &self.terms {
+            AmplitudeTerms::Eager(terms) => return Ok(terms.get(index)),
+            AmplitudeTerms::Deferred(lazy) => lazy,
+        };
+        let Some(slot) = lazy.slots.get(index) else {
+            return Ok(None);
+        };
+        if let Some(term) = lazy.cached(index) {
+            return Ok(Some(term));
+        }
+        let built = match self.term_or_construct(index, lazy)? {
+            Cow::Borrowed(term) => return Ok(Some(term)),
+            Cow::Owned(term) => term,
+        };
+        let _guard = lazy
+            .publish
+            .lock()
+            .expect("amplitude term publication lock");
+        if let Some(term) = lazy.cached(index) {
+            return Ok(Some(term));
+        }
+        Ok(Some(slot.get_or_init(|| built)))
+    }
+
+    /// Weighted operator of one diagram without retaining it, or `None` outside
+    /// [`Self::diagrams`].
+    ///
+    /// A term already retained, eagerly or by [`Self::term`] and [`Self::try_terms`],
+    /// is borrowed. Any other is constructed for this call only, so browsing many
+    /// diagrams of a deferred amplitude does not accumulate their operators.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::term`].
+    pub fn compute_term(
+        &self,
+        index: usize,
+    ) -> Result<Option<Cow<'_, SymbolicTensor<PartialStructure>>>, AmplitudeError> {
+        match &self.terms {
+            AmplitudeTerms::Eager(terms) => Ok(terms.get(index).map(Cow::Borrowed)),
+            AmplitudeTerms::Deferred(lazy) if index < lazy.slots.len() => {
+                self.term_or_construct(index, lazy).map(Some)
+            }
+            AmplitudeTerms::Deferred(_) => Ok(None),
+        }
+    }
+
+    /// Read a deferred term, without retaining a newly constructed one.
+    fn term_or_construct<'a>(
+        &'a self,
+        index: usize,
+        lazy: &'a LazyTerms,
+    ) -> Result<Cow<'a, SymbolicTensor<PartialStructure>>, AmplitudeError> {
+        if let Some(term) = lazy.cached(index) {
+            return Ok(Cow::Borrowed(term));
+        }
+        if let Some(source) = &lazy.adjoint_of {
+            let term = match &source.terms {
+                AmplitudeTerms::Eager(terms) => Cow::Borrowed(&terms[index]),
+                AmplitudeTerms::Deferred(lazy) => source.term_or_construct(index, lazy)?,
+            };
+            return Ok(Cow::Owned(self.adjoint_term(&term)?));
+        }
+        let diagram = &self.diagrams[index];
+        diagram.validate()?;
+        let (term, external) = Self::diagram_term(diagram, &self.options)?;
+        if self.legs != external {
+            return Err(AmplitudeError::DifferentExternals(
+                diagram.name().unwrap_or("<unnamed>").to_owned(),
+            ));
+        }
+        Ok(Cow::Owned(term))
+    }
+
     pub fn legs(&self) -> &[AmplitudeLeg] {
         &self.legs
     }
@@ -316,7 +643,10 @@ impl Amplitude {
 
     /// The coherent retained amplitude. A transferred pairing constrains only its square.
     pub fn expression(&self) -> Result<SymbolicTensor<PartialStructure>, AmplitudeError> {
-        let (first, rest) = self.terms.split_first().ok_or(AmplitudeError::Empty)?;
+        let (first, rest) = self
+            .try_terms()?
+            .split_first()
+            .ok_or(AmplitudeError::Empty)?;
         rest.iter()
             .try_fold(first.clone(), |sum, term| Ok(sum.try_add(term)?))
     }
@@ -334,49 +664,61 @@ impl Amplitude {
     /// Dirac adjunction preserves physical leg identities, including across
     /// diagrams with different open-fermion-chain pairings. Color conjugation
     /// and reversal of complex scalar coefficients are delegated to Idenso.
+    ///
+    /// The adjoint of a deferred amplitude is itself deferred: it constructs no terms, and
+    /// reading its terms reports any failure.
     pub fn conjugate(&self) -> Result<Self, AmplitudeError> {
         let mut result = self.clone();
         for leg in &mut result.legs {
             leg.slots = leg.slots.iter().map(|slot| slot.dual()).collect();
             leg.slots.sort();
         }
-        let interface = result.structure();
+        result.conjugated = !self.conjugated;
+        result.terms = match &self.terms {
+            AmplitudeTerms::Eager(terms) => AmplitudeTerms::Eager(
+                terms
+                    .iter()
+                    .map(|term| result.adjoint_term(term))
+                    .collect::<Result<_, _>>()?,
+            ),
+            AmplitudeTerms::Deferred(_) => AmplitudeTerms::Deferred(Arc::new(LazyTerms::new(
+                self.diagrams.len(),
+                Some(self.clone()),
+            ))),
+        };
+        Ok(result)
+    }
+
+    /// Adjoint of one `source` term, with the ports of this conjugated amplitude.
+    fn adjoint_term(
+        &self,
+        source: &SymbolicTensor<PartialStructure>,
+    ) -> Result<SymbolicTensor<PartialStructure>, AmplitudeError> {
         let settings = GammaSimplifySettings {
             gamma0: true,
             evaluate_traces: false,
             ..GammaSimplifySettings::default()
         };
-        result.terms = self
-            .terms
-            .iter()
-            .map(|term| {
-                let adjoint = term.dirac_adjoint(true)?;
-                let adjoint = self.apply_reality(&adjoint)?;
-                // Physical leg labels and their declared order belong to the
-                // amplitude. The shared scheduler owns gamma/metric cleanup.
-                adjoint
-                    .with_produced_parts(adjoint.expression().clone(), interface.clone(), |slot| {
-                        slot
-                    })
-                    .and_then(|value| {
-                        value.simplify_algebra(&idenso::tensor::AlgebraSettings {
-                            gamma: Some(settings),
-                            epsilon: settings.output == idenso::dirac::GammaOutput::Reduced,
-                            ..Default::default()
-                        })
-                    })
-                    .and_then(|value| {
-                        value.contract(idenso::tensor::ContractSettings {
-                            collect_chains: false,
-                            collect_traces: false,
-                            ..Default::default()
-                        })
-                    })
-                    .map_err(|error| AmplitudeError::Tensor(error.to_string()))
+        let adjoint = self.apply_reality(&source.dirac_adjoint(true)?)?;
+        // Physical leg labels and their declared order belong to the
+        // amplitude. The shared scheduler owns gamma/metric cleanup.
+        adjoint
+            .with_produced_parts(adjoint.expression().clone(), self.structure(), |slot| slot)
+            .and_then(|value| {
+                value.simplify_algebra(&AlgebraSettings {
+                    gamma: Some(settings),
+                    epsilon: settings.output == GammaOutput::Reduced,
+                    ..Default::default()
+                })
             })
-            .collect::<Result<_, AmplitudeError>>()?;
-        result.conjugated = !self.conjugated;
-        Ok(result)
+            .and_then(|value| {
+                value.contract(ContractSettings {
+                    collect_chains: false,
+                    collect_traces: false,
+                    ..Default::default()
+                })
+            })
+            .map_err(|error| AmplitudeError::Tensor(error.to_string()))
     }
 
     pub fn squared(&self) -> Result<SquaredAmplitude, AmplitudeError> {
@@ -418,9 +760,9 @@ impl Amplitude {
         let expression = if let Some(pairing) = &amplitude.pairing {
             // Terms already include their overall factors. Sum each class before multiplying,
             // and retain both ordered cross terms rather than assuming a real interference.
-            let ket = pairing.class_sums(&amplitude.terms)?;
+            let ket = pairing.class_sums(amplitude.try_terms()?)?;
             let bra = pairing
-                .class_sums(&adjoint.terms)?
+                .class_sums(adjoint.try_terms()?)?
                 .into_iter()
                 .map(|(class, expression)| Ok((class, bra(expression)?)))
                 .collect::<Result<BTreeMap<_, _>, AmplitudeError>>()?;
@@ -523,28 +865,32 @@ impl Amplitude {
         })
     }
 
+    /// The aggregate numerator times its global prefactor.
+    fn weighted_numerator(
+        diagram: &FeynmanDiagram,
+    ) -> Result<Cow<'_, SymbolicTensor<PartialStructure>>, AmplitudeError> {
+        let numerator = diagram.numerator()?;
+        let prefactor = diagram.numerator_prefactor();
+        // A unit which normalized from contracted indices still owns their history,
+        // so only the literal unit leaves the numerator unchanged.
+        if prefactor.is_scalar()
+            && prefactor.expression() == &Atom::one()
+            && prefactor.same_collision_history(&SymbolicTensor::infer(Atom::one())?)?
+        {
+            return Ok(Cow::Borrowed(numerator));
+        }
+        // The prefactor is written independently of the numerator fragments.
+        let prefactor = prefactor.claim_private_indices(symbols::numerator_prefactor_scope())?;
+        Ok(Cow::Owned(numerator.multiply(&prefactor)?))
+    }
+
     fn diagram_term(
         diagram: &FeynmanDiagram,
         options: &AmplitudeOptions,
     ) -> Result<(SymbolicTensor<PartialStructure>, Vec<AmplitudeLeg>), AmplitudeError> {
-        if diagram.is_selection_only() {
-            return Err(AmplitudeError::SelectionOnlyDiagram(
-                diagram.name().unwrap_or("<unnamed>").to_owned(),
-            ));
-        }
-        if !diagram.cuts().is_empty() {
-            return Err(AmplitudeError::SewnDiagram(
-                diagram.name().unwrap_or("<unnamed>").to_owned(),
-            ));
-        }
-        // The prefactor is written independently of the numerator fragments.
-        let prefactor = diagram
-            .numerator_prefactor()
-            .claim_private_indices(symbols::numerator_prefactor_scope())?;
-        let numerator = diagram
-            .numerator()?
-            .multiply(&prefactor)?
-            .with_lorentz_dimension(options.dimension)?;
+        Self::check_unsewn(diagram)?;
+        let numerator =
+            Self::weighted_numerator(diagram)?.with_lorentz_dimension(options.dimension)?;
         let ports = numerator
             .structure()
             .logical_slots()
@@ -577,6 +923,7 @@ impl Amplitude {
             let mut leg = AmplitudeLeg {
                 index: external.index,
                 particle: edge.data.particle,
+                mass: edge.data.effective_mass(diagram.model())?,
                 state: external.state,
                 slots: Vec::new(),
                 tensor_index: AbstractIndex::try_from(old_index.as_view())
@@ -727,12 +1074,13 @@ impl SquaredAmplitude {
             let particle = self.amplitude.model().particle_by_id(leg.particle)?;
             if particle.spin == 3
                 && particle.color.unsigned_abs() != 1
-                && particle.is_massless(self.amplitude.model())
+                && leg.mass.is_zero()
                 && !references.contains_key(&index)
             {
                 result.covariant_colored.insert(index);
             }
             let sum = SpinSum::new(particle, self.amplitude.model())?
+                .with_mass(leg.mass.clone())?
                 .with_dimension(&self.amplitude.dimension().to_symbolic())?
                 .averaged(average_initial && leg.state == ExternalState::Incoming);
             let [ket, bra] = [
@@ -1008,5 +1356,488 @@ mod pairing_tests {
         assert!(constrained.expression().expression().contains(parse!(
             "gammalooprs::K(feynkit_amplitude::bra(0),spenso::mink(4))"
         )));
+    }
+}
+
+#[cfg(test)]
+mod deferred_tests {
+    use super::*;
+    use feynkit_graph::{
+        DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, DiagramVertex,
+        ExternalLeg,
+    };
+    use spenso::structure::representation::RepName;
+    use std::ptr;
+    use std::thread;
+    use symbolica::parse;
+
+    impl Amplitude {
+        fn materialized_count(&self) -> usize {
+            match &self.terms {
+                AmplitudeTerms::Eager(terms) => terms.len(),
+                AmplitudeTerms::Deferred(lazy) => lazy.materialized_count(),
+            }
+        }
+    }
+
+    fn standard_model() -> Arc<Model> {
+        Arc::new(
+            Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap(),
+        )
+    }
+
+    /// Quark-gluon vertex between the given half-edges.
+    fn quark_vertex(outgoing: usize, incoming: usize, gluon: usize) -> String {
+        format!(
+            "UFO::GC_11*spenso::gamma(spenso::bis(4,hedge({outgoing},1)),spenso::bis(4,hedge({incoming},1)),spenso::mink(4,hedge({gluon},1)))\
+             *spenso::t(spenso::coad(8,hedge({gluon},1)),spenso::cof(3,hedge({outgoing},1)),spenso::dind(spenso::cof(3,hedge({incoming},1))))"
+        )
+    }
+
+    /// Massless quark propagator numerator along fermion flow.
+    fn quark_line(edge: usize, source: usize, target: usize) -> String {
+        format!(
+            "spenso::gamma(spenso::bis(4,hedge({target},1)),spenso::bis(4,hedge({source},1)),spenso::mink(4,edge({edge},1)))*Q({edge},spenso::mink(4,edge({edge},1)))\
+             *spenso::g(spenso::cof(3,hedge({target},1)),spenso::dind(spenso::cof(3,hedge({source},1))))"
+        )
+    }
+
+    /// `b g -> b g` with open spin and color ports: both tree channels and a
+    /// one-loop self energy, weighted by distinct complex factors.
+    fn compton(model: &Arc<Model>) -> Vec<Arc<FeynmanDiagram>> {
+        let direct = format!(
+            r#"a [num="{}"]; c [num="{}"];
+            ext -> a:0 [id=0, particle="b"];
+            ext -> a:1 [id=1, particle="g"];
+            c:2 -> ext [id=2, particle="b"];
+            c:3 -> ext [id=3, particle="g"];
+            a:4 -> c:5 [id=4, particle="b", num="{}"];"#,
+            quark_vertex(4, 0, 1),
+            quark_vertex(2, 5, 3),
+            quark_line(4, 4, 5),
+        );
+        let crossed = format!(
+            r#"a [num="{}"]; c [num="{}"];
+            ext -> a:0 [id=0, particle="b"];
+            ext -> c:1 [id=1, particle="g"];
+            c:2 -> ext [id=2, particle="b"];
+            a:3 -> ext [id=3, particle="g"];
+            a:4 -> c:5 [id=4, particle="b", num="{}"];"#,
+            quark_vertex(4, 0, 3),
+            quark_vertex(2, 5, 1),
+            quark_line(4, 4, 5),
+        );
+        let self_energy = format!(
+            r#"a [num="{}"]; d [num="{}"]; e [num="{}"]; c [num="{}"];
+            ext -> a:0 [id=0, particle="b"];
+            ext -> a:1 [id=1, particle="g"];
+            c:2 -> ext [id=2, particle="b"];
+            c:3 -> ext [id=3, particle="g"];
+            a:4 -> d:5 [id=4, particle="b", num="{}"];
+            d:6 -> e:7 [id=5, particle="b", num="{}"];
+            d:8 -> e:9 [id=6, particle="g", lmb_id=0, num="-spenso::g(spenso::mink(4,hedge(8,1)),spenso::mink(4,hedge(9,1)))*spenso::g(spenso::coad(8,hedge(8,1)),spenso::coad(8,hedge(9,1)))"];
+            e:10 -> c:11 [id=7, particle="b", num="{}"];"#,
+            quark_vertex(4, 0, 1),
+            quark_vertex(6, 5, 8),
+            quark_vertex(10, 7, 9),
+            quark_vertex(2, 11, 3),
+            quark_line(4, 4, 5),
+            quark_line(5, 6, 7),
+            quark_line(7, 10, 11),
+        );
+        [
+            (direct, "2"),
+            (crossed, "3*1𝑖*deferred_test::w"),
+            (self_energy, "-5"),
+        ]
+        .into_iter()
+        .map(|(edges, factor)| {
+            Arc::new(
+                FeynmanDiagram::from_dot(
+                    Arc::clone(model),
+                    &format!("digraph {{ ext [style=invis]; {edges} }}"),
+                )
+                .unwrap()
+                .with_overall_factor(parse!(factor)),
+            )
+        })
+        .collect()
+    }
+
+    /// The deferred and eager amplitudes of the same three diagrams, in a
+    /// nondefault dimension and with an additional reality assumption.
+    fn pair() -> (Amplitude, Amplitude) {
+        let diagrams = compton(&standard_model());
+        let options = AmplitudeOptions {
+            dimension: symbol!("deferred_test::D").into(),
+            real: vec![parse!("deferred_test::w")],
+        };
+        (
+            Amplitude::new_deferred(diagrams.clone(), options.clone()).unwrap(),
+            Amplitude::new(diagrams, options).unwrap(),
+        )
+    }
+
+    fn phi(edges: &str) -> Arc<FeynmanDiagram> {
+        Arc::new(
+            FeynmanDiagram::from_dot(
+                Arc::new(Model::phi3()),
+                &format!("digraph {{ edge [particle=\"phi\"]; ext [style=invis]; {edges} }}"),
+            )
+            .unwrap(),
+        )
+    }
+
+    /// The sewn scalar bubble with its physical cut.
+    fn sewn() -> Arc<FeynmanDiagram> {
+        let diagram = phi("ext -> a [is_cut=0]; b -> ext [is_cut=0]; a -> b [lmb_id=0]; b -> a;");
+        assert!(!diagram.cuts().is_empty());
+        diagram
+    }
+
+    /// The sewn scalar bubble selected by a spectator cut only.
+    fn selection_only() -> Arc<FeynmanDiagram> {
+        let model = Arc::new(Model::phi3());
+        let rule = model.vertex_rule_id(&model.vertex_rules()[0].name).unwrap();
+        let particle = model.particle_id("phi").unwrap();
+        let mut builder = FeynmanDiagram::builder(model, "selection-only");
+        let a = builder.add_vertex(DiagramVertex::interaction("left", rule));
+        let b = builder.add_vertex(DiagramVertex::interaction("right", rule));
+        let mut initial = DiagramEdge::new(particle, false);
+        initial.external = Some(ExternalLeg {
+            name: "p".into(),
+            index: 0,
+            state: ExternalState::Incoming,
+            connection: 0,
+        });
+        builder.add_edge(a, b, initial).unwrap();
+        let cut = [(); 2].map(|()| DiagramHalfEdge {
+            edge: builder
+                .add_edge(a, b, DiagramEdge::new(particle, false))
+                .unwrap(),
+            endpoint: DiagramEndpoint::Target,
+        });
+        let diagram = builder
+            .spectator_cuts(vec![DiagramSpectatorCut {
+                cut: cut.to_vec(),
+                left_spectators: vec![0],
+                right_spectators: vec![],
+            }])
+            .build()
+            .unwrap();
+        diagram.validate().unwrap();
+        assert!(diagram.is_selection_only());
+        Arc::new(diagram)
+    }
+
+    fn assert_same_terms(deferred: &Amplitude, eager: &Amplitude) {
+        assert_eq!(deferred.legs(), eager.legs());
+        assert_eq!(deferred.structure(), eager.structure());
+        assert_eq!(deferred.is_conjugated(), eager.is_conjugated());
+        assert_eq!(deferred.try_terms().unwrap(), eager.terms());
+        assert_eq!(deferred.expression().unwrap(), eager.expression().unwrap());
+    }
+
+    #[test]
+    fn deferred_terms_are_built_individually_and_match_the_eager_amplitude() {
+        fn assert_shareable<T: Send + Sync>(_: &T) {}
+
+        let (deferred, eager) = pair();
+        assert_shareable(&deferred);
+        assert_eq!(deferred.materialized_count(), 1);
+        assert_eq!(eager.materialized_count(), 3);
+        assert_eq!(deferred.legs(), eager.legs());
+        assert!(deferred.legs().iter().all(|leg| !leg.slots.is_empty()));
+
+        assert_eq!(deferred.term(2).unwrap(), Some(&eager.terms()[2]));
+        assert_eq!(deferred.materialized_count(), 2);
+        // A repeated read and a clone reuse the retained term.
+        let shared = deferred.clone();
+        assert!(ptr::eq(
+            deferred.term(2).unwrap().unwrap(),
+            shared.term(2).unwrap().unwrap()
+        ));
+        assert_eq!(deferred.term(3).unwrap(), None);
+        assert_eq!(eager.term(3).unwrap(), None);
+        // Formatting reports progress without constructing terms.
+        assert!(format!("{deferred:?}").contains("materialized: 2"));
+        assert_eq!(deferred.materialized_count(), 2);
+
+        assert_same_terms(&deferred, &eager);
+        assert_eq!(shared.materialized_count(), 3);
+        // Adjoints mint private indices on every evaluation, so only terms built from
+        // diagrams can also be compared by collision history.
+        for (index, expected) in eager.terms().iter().enumerate() {
+            let term = deferred.term(index).unwrap().unwrap();
+            assert_eq!(term, expected);
+            assert!(term.same_collision_history(expected).unwrap());
+        }
+        assert_eq!(
+            pair().0.squared().unwrap().expression(),
+            eager.squared().unwrap().expression()
+        );
+    }
+
+    #[test]
+    fn computed_terms_are_not_retained() {
+        let (deferred, eager) = pair();
+        assert_eq!(
+            deferred.compute_term(2).unwrap().as_deref(),
+            Some(&eager.terms()[2])
+        );
+        assert_eq!(deferred.materialized_count(), 1);
+        assert!(deferred.compute_term(3).unwrap().is_none());
+        assert!(eager.compute_term(3).unwrap().is_none());
+        // A retained term is borrowed rather than rebuilt.
+        let retained = deferred.term(2).unwrap().unwrap();
+        assert!(matches!(
+            deferred.compute_term(2).unwrap(),
+            Some(Cow::Borrowed(term)) if ptr::eq(term, retained)
+        ));
+        let adjoint = deferred.conjugate().unwrap();
+        assert_eq!(
+            adjoint.compute_term(1).unwrap().as_deref(),
+            Some(&eager.conjugate().unwrap().terms()[1])
+        );
+        assert_eq!(adjoint.materialized_count(), 0);
+        assert_eq!(deferred.materialized_count(), 2);
+    }
+
+    #[test]
+    fn deferred_adjoints_stay_lazy_and_match_every_eager_adjunction() {
+        let (deferred, eager) = pair();
+        let adjoint = deferred.conjugate().unwrap();
+        let expected = eager.conjugate().unwrap();
+        assert!(adjoint.is_conjugated());
+        assert_eq!(adjoint.materialized_count(), 0);
+        assert_eq!(deferred.materialized_count(), 1);
+        assert_ne!(adjoint.legs(), deferred.legs());
+        assert_eq!(adjoint.legs(), expected.legs());
+
+        assert_eq!(adjoint.term(1).unwrap(), Some(&expected.terms()[1]));
+        assert_eq!(adjoint.materialized_count(), 1);
+        assert_eq!(deferred.materialized_count(), 1);
+        assert_eq!(adjoint.term(3).unwrap(), None);
+
+        // The double adjoint repeats both algebraic steps instead of assuming
+        // that their spelling returns to the source term.
+        let double = adjoint.conjugate().unwrap();
+        assert!(!double.is_conjugated());
+        assert_eq!(double.materialized_count(), 0);
+        assert_same_terms(&double, &expected.conjugate().unwrap());
+
+        assert_same_terms(&adjoint, &expected);
+        let fresh = pair().0.conjugate().unwrap();
+        let square = fresh.squared().unwrap();
+        let expected = expected.squared().unwrap();
+        assert_eq!(square.expression(), expected.expression());
+        assert_eq!(fresh.materialized_count(), 0);
+    }
+
+    #[test]
+    fn deferred_pairings_count_diagrams_without_building_terms() {
+        let (deferred, eager) = pair();
+        assert!(matches!(
+            deferred
+                .clone()
+                .with_pairing(SquaredPairing::new(1, [0], [(0, 0)]).unwrap()),
+            Err(AmplitudeError::InvalidPairing(_))
+        ));
+        let pairing = SquaredPairing::new(2, [0, 0, 1], [(0, 1), (1, 0)]).unwrap();
+        let deferred = deferred.with_pairing(pairing.clone()).unwrap();
+        let eager = eager.with_pairing(pairing.clone()).unwrap();
+        assert_eq!(deferred.materialized_count(), 1);
+        assert_eq!(deferred.pairing(), Some(&pairing));
+        assert_eq!(deferred.conjugate().unwrap().pairing(), Some(&pairing));
+        assert_eq!(
+            deferred.squared().unwrap().expression(),
+            eager.squared().unwrap().expression()
+        );
+    }
+
+    #[test]
+    fn deferred_construction_rejects_incompatible_diagrams() {
+        let new = |diagrams: Vec<_>| Amplitude::new_deferred(diagrams, Default::default());
+        let vertex = phi("ext -> a; a -> ext; a -> ext;");
+        assert!(matches!(new(vec![]), Err(AmplitudeError::Empty)));
+        // Equal models from separate allocations are compatible.
+        assert!(new(vec![vertex.clone(), phi("ext -> a; a -> ext; a -> ext;")]).is_ok());
+
+        let higgs = FeynmanDiagram::from_dot(
+            standard_model(),
+            r#"digraph { edge [particle="H"]; ext [style=invis];
+                ext -> a; a -> ext; a -> ext; }"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            new(vec![vertex.clone(), Arc::new(higgs)]),
+            Err(AmplitudeError::DifferentModel(_))
+        ));
+        for diagrams in [vec![sewn()], vec![vertex.clone(), sewn()]] {
+            assert!(matches!(new(diagrams), Err(AmplitudeError::SewnDiagram(_))));
+        }
+        for diagrams in [
+            vec![selection_only()],
+            vec![vertex.clone(), selection_only()],
+        ] {
+            assert!(matches!(
+                new(diagrams),
+                Err(AmplitudeError::SelectionOnlyDiagram(_))
+            ));
+        }
+        // Another leg count, and the same count with other states.
+        for edges in [
+            "ext -> a; a -> b; a -> b; b -> ext;",
+            "ext -> a; ext -> a; a -> ext;",
+        ] {
+            assert!(matches!(
+                new(vec![vertex.clone(), phi(edges)]),
+                Err(AmplitudeError::DifferentExternals(_))
+            ));
+        }
+        // The same states of other particles.
+        let model = standard_model();
+        let [photon, gluon] = ["a", "g"].map(|boson| {
+            let dot = format!(
+                r#"digraph {{ ext [style=invis];
+                    ext -> a [particle="b"]; a -> ext [particle="b"];
+                    a -> ext [particle="{boson}"]; }}"#
+            );
+            Arc::new(FeynmanDiagram::from_dot(Arc::clone(&model), &dot).unwrap())
+        });
+        assert!(matches!(
+            new(vec![photon, gluon]),
+            Err(AmplitudeError::DifferentExternals(_))
+        ));
+    }
+
+    #[test]
+    fn incompatible_tensor_ports_are_reported_when_the_term_is_read() {
+        // The external states agree, but the internal edges shift the half-edge
+        // labels which identify the ports.
+        let diagrams = vec![
+            phi("ext -> a [id=0]; a -> ext [id=1]; a -> ext [id=2];"),
+            phi("a -> b [id=0]; b -> c [id=1]; c -> a [id=2];
+                 ext -> a [id=3]; b -> ext [id=4]; c -> ext [id=5];"),
+        ];
+        assert!(matches!(
+            Amplitude::new(diagrams.clone(), Default::default()),
+            Err(AmplitudeError::DifferentExternals(_))
+        ));
+        let deferred = Amplitude::new_deferred(diagrams, Default::default()).unwrap();
+        assert!(deferred.term(0).unwrap().is_some());
+        let adjoint = deferred.conjugate().unwrap();
+        for amplitude in [&deferred, &adjoint] {
+            for error in [
+                amplitude.term(1).map(drop),
+                amplitude.try_terms().map(drop),
+                amplitude.expression().map(drop),
+                amplitude.squared().map(drop),
+            ] {
+                assert!(matches!(error, Err(AmplitudeError::DifferentExternals(_))));
+            }
+        }
+        // A failed read retains nothing and can be repeated.
+        assert_eq!(deferred.materialized_count(), 1);
+        assert!(matches!(
+            deferred.term(1),
+            Err(AmplitudeError::DifferentExternals(_))
+        ));
+    }
+
+    #[test]
+    fn unit_prefactors_leave_the_numerator_unchanged() {
+        for diagram in compton(&standard_model()) {
+            let numerator = diagram.numerator().unwrap();
+            let product = numerator
+                .multiply(
+                    &diagram
+                        .numerator_prefactor()
+                        .claim_private_indices(symbols::numerator_prefactor_scope())
+                        .unwrap(),
+                )
+                .unwrap();
+            let weighted = Amplitude::weighted_numerator(&diagram).unwrap();
+            assert!(matches!(weighted, Cow::Borrowed(_)));
+            assert_eq!(weighted.expression(), product.expression());
+            assert!(weighted.same_collision_history(&product).unwrap());
+            // The physical interface is imposed on the final term.
+            let options = AmplitudeOptions::default();
+            let mut ports =
+                [weighted.as_ref(), &product].map(|tensor| tensor.structure().logical_slots());
+            ports.iter_mut().for_each(|ports| ports.sort());
+            assert_eq!(ports[0], ports[1]);
+
+            let scaled = (*diagram)
+                .clone()
+                .with_numerator_prefactor(SymbolicTensor::infer(Atom::num(7)).unwrap());
+            assert!(matches!(
+                Amplitude::weighted_numerator(&scaled).unwrap(),
+                Cow::Owned(_)
+            ));
+            let (unit, _) = Amplitude::diagram_term(&diagram, &options).unwrap();
+            let (scaled, _) = Amplitude::diagram_term(&scaled, &options).unwrap();
+            assert!(
+                (scaled.expression() - unit.expression() * Atom::num(7))
+                    .expand()
+                    .is_zero()
+            );
+
+            // A scalar-1 prefactor carrying hidden contracted-index history must
+            // take the owned multiplication path instead of being skipped.
+            let port =
+                Minkowski {}
+                    .new_rep(4)
+                    .to_symbolic([function!(symbols::edge_index(), 0, 1)]);
+            let carrier = SymbolicTensor::infer(
+                function!(kinematics_symbols::momentum(), 0, &port)
+                    * function!(kinematics_symbols::momentum(), 0, &port),
+            )
+            .unwrap();
+            let hidden_unit = carrier.with_checked_expression(Atom::one()).unwrap();
+            let with_hidden = (*diagram)
+                .clone()
+                .with_numerator_prefactor(hidden_unit.clone());
+            let weighted_hidden = Amplitude::weighted_numerator(&with_hidden).unwrap();
+            assert!(matches!(weighted_hidden, Cow::Owned(_)));
+            let explicit_hidden = numerator
+                .multiply(
+                    &hidden_unit
+                        .claim_private_indices(symbols::numerator_prefactor_scope())
+                        .unwrap(),
+                )
+                .unwrap();
+            assert!(
+                weighted_hidden
+                    .same_collision_history(&explicit_hidden)
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_individual_and_bulk_conjugate_reads_share_collision_history() {
+        let model = standard_model();
+        let diagrams = compton(&model);
+        for _ in 0..8 {
+            let deferred = Amplitude::new_deferred(diagrams.clone(), AmplitudeOptions::default())
+                .unwrap()
+                .conjugate()
+                .unwrap();
+            let (single, bulk) = thread::scope(|scope| {
+                let left = scope.spawn(|| deferred.term(1).unwrap().unwrap().clone());
+                let right = scope.spawn(|| deferred.try_terms().unwrap()[1].clone());
+                (left.join().unwrap(), right.join().unwrap())
+            });
+            assert!(single.same_collision_history(&bulk).unwrap());
+            assert!(
+                deferred
+                    .term(1)
+                    .unwrap()
+                    .unwrap()
+                    .same_collision_history(&bulk)
+                    .unwrap()
+            );
+        }
     }
 }

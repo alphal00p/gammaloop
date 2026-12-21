@@ -19,6 +19,21 @@ from symbolica.community.graph import Bridges as Bridges, Classes as Classes, Di
 from symbolica.community.tensor import DisplaySettings, Slot, TensorExpression, TensorName
 from symbolica.core import Expression
 
+_SelectedDiagram = typing.TypeVar("_SelectedDiagram", covariant=True)
+
+class _DiagramExplorer(typing.Protocol[_SelectedDiagram]):
+    @property
+    def value(self) -> typing.Optional[_SelectedDiagram]: ...
+    @property
+    def selected(self) -> typing.Optional[_SelectedDiagram]: ...
+    @property
+    def selected_index(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def selected_group(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def selected_name(self) -> typing.Optional[builtins.str]: ...
+    def close(self) -> None: ...
+
 @typing.final
 class Amplitude:
     r"""
@@ -93,7 +108,7 @@ class Amplitude:
         >>> assert not amplitude.is_conjugated
         >>> assert amplitude.conjugate().is_conjugated
         """
-    def __new__(cls, diagrams: typing.Sequence[FeynmanDiagram], *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> Amplitude:
+    def __new__(cls, diagrams: typing.Sequence[FeynmanDiagram], *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> Amplitude:
         r"""
         Sum weighted diagram operators with matching graph external indices.
 
@@ -113,7 +128,7 @@ class Amplitude:
             Additional scalar expressions assumed real under conjugation.
         """
     @staticmethod
-    def from_diagram(diagram: FeynmanDiagram, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> Amplitude:
+    def from_diagram(diagram: FeynmanDiagram, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> Amplitude:
         r"""
         Construct an amplitude from one complete diagram.
 
@@ -131,6 +146,29 @@ class Amplitude:
             Lorentz dimension, default four.
         real : list[Expression] or None, optional
             Additional scalar reality assumptions.
+        """
+    def term(self, index: builtins.int) -> TensorExpression:
+        r"""
+        The weighted operator of one diagram, constructing no other term.
+
+        Negative indices count from the end, as for ``terms``.
+
+        Examples
+        --------
+        Using the setup in the ``Amplitude`` class example:
+
+        >>> first = amplitude.term(0)
+        >>> last = amplitude.term(-1)
+
+        Parameters
+        ----------
+        index : int
+            Position in ``diagrams``; negative values count from the end.
+
+        Raises
+        ------
+        IndexError
+            If ``index`` is outside ``diagrams``.
         """
     def expression(self) -> TensorExpression:
         r"""
@@ -217,6 +255,24 @@ class Amplitude:
             MIME types requested by the frontend; None allows all available types.
         exclude : list[str] or None, optional
             MIME types omitted from the frontend response.
+        """
+    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[FeynmanDiagram]:
+        r"""
+        Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+
+        In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
+        installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+
+        Examples
+        --------
+        Using the setup in the ``Amplitude`` class example:
+
+        >>> explorer = amplitude.widget(selected=0)  # Requires marimo or anywidget.
+
+        Parameters
+        ----------
+        selected : int or None, optional
+            Initial diagram index (supports negative Python indices); None opens the default view.
         """
     def _mime_(self) -> typing.Any:
         r"""
@@ -366,7 +422,7 @@ class AmplitudeOptions:
         >>> mass = S("mass")
         >>> assert hep.AmplitudeOptions(real=[mass]).real == [mass]
         """
-    def __new__(cls, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> AmplitudeOptions:
+    def __new__(cls, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> AmplitudeOptions:
         r"""
         Set amplitude dimension and symbols treated as real.
 
@@ -497,7 +553,7 @@ class BuiltDiagramIterator:
 
         >>> assert iter(iterator) is iterator
         """
-    def __next__(self) -> typing.Optional[FeynmanDiagram]:
+    def __next__(self) -> FeynmanDiagram:
         r"""
         Return the next retained item, or raise StopIteration at exhaustion.
 
@@ -650,6 +706,11 @@ class BuiltDiagramSet:
         r"""
         Construct an amplitude while preserving resolved allowed interference pairs.
 
+        Completion, model consistency, external-state compatibility, and the first
+        diagram's operator are checked immediately; remaining diagrams' symbolic
+        terms are constructed lazily when indexed, rendered, or summed via
+        ``terms``, ``expression``, or ``squared``.
+
         Examples
         --------
         Using the setup in this class example:
@@ -709,6 +770,35 @@ class BuiltDiagramSet:
             MIME types to include; None permits every supported representation.
         exclude : sequence[str] or None, optional
             MIME types to omit from the returned bundle.
+        """
+    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[FeynmanDiagram]:
+        r"""
+        Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+
+        In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
+        installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> explorer = built.widget(selected=0)  # Requires marimo or anywidget.
+
+        Parameters
+        ----------
+        selected : int or None, optional
+            Initial diagram index (supports negative Python indices); None opens the default view.
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Return Marimo MIME data with static output and an optional live diagram gallery widget.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> mime_type, _ = built._mime_()
+        >>> assert mime_type
         """
 
 @typing.final
@@ -1208,7 +1298,7 @@ class CffRepresentation:
         group : CffSurfaceGroup
             A raised-surface group belonging to this result.
         """
-    def residue(self, group: CffSurfaceGroup, *, variable: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], root: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], surface: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], coefficient: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], replacements: typing.Optional[typing.Sequence[tuple[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]]]] = None) -> TensorExpression:
+    def residue(self, group: CffSurfaceGroup, *, variable: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], root: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], surface: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], coefficient: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], replacements: typing.Optional[typing.Sequence[tuple[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]]]] = None) -> TensorExpression:
         r"""
         Evaluate all pole-order contributions to a residue in an explicit variable.
         ``surface`` must be the group's energy surface expressed in that variable;
@@ -1594,6 +1684,27 @@ class Counts:
 
         >>> assert sum(c.diagrams for c in counts.per_loop.values()) == counts.diagrams
         """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Return a compact summary of these discovery totals.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "Counts(" in repr(counts)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render these exact discovery counts and per-loop totals as an HTML summary card.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> html = counts._repr_html_()
+        >>> assert "Diagram counts" in html
+        """
 
 @typing.final
 class Coupling:
@@ -1884,7 +1995,7 @@ class CutAmplitude:
         --------
         >>> assert 1 not in hep.CutAmplitude(loops=hep.Range.exact(0)).loops
         """
-    def __new__(cls, *, orders: typing.Optional[Orders] = None, loops: typing.Optional[Range] = None) -> CutAmplitude:
+    def __new__(cls, *, orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> CutAmplitude:
         r"""
         Constrain each amplitude separated by a physical cut.
 
@@ -1892,13 +2003,17 @@ class CutAmplitude:
         --------
         >>> side = hep.CutAmplitude(orders=hep.Orders().max("QED", 2), loops=hep.Range.exact(0))
         >>> assert not side.orders.is_empty()
+        >>> short = hep.CutAmplitude(orders={"QED": (0, 2)}, loops=0)
+        >>> assert repr(short) == repr(side)
 
         Parameters
         ----------
-        orders : Orders | None
-            Coupling-order constraints for each cut amplitude.
-        loops : Range | None
-            Loop interval for each cut amplitude; None is unrestricted.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
+            Coupling-order constraints for each cut amplitude; a mapping gives plain orders,
+            exactly as Orders(plain=...).
+        loops : Range | int | tuple[int, int | None] | None
+            Loop interval for each cut amplitude; an int is exact, a pair matches Range.between
+            (Range.at_least for a None maximum), and None is unrestricted.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -1979,7 +2094,7 @@ class CutPropagator:
     >>> cut = hep.CutPropagator(q0, energy, power=2)
     >>> residue = cut.apply(q0**2, q0)
     """
-    def __new__(cls, energy: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], on_shell_energy: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, power: builtins.int = 1, orientation: builtins.int = 1, prescription: builtins.int = 1, normalization: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None) -> CutPropagator:
+    def __new__(cls, energy: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], on_shell_energy: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, power: builtins.int = 1, orientation: builtins.int = 1, prescription: builtins.int = 1, normalization: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None) -> CutPropagator:
         r"""
         Construct a reciprocal-propagator cut with explicit orientation and i0 sign.
 
@@ -2021,7 +2136,7 @@ class CutPropagator:
         covariant : bool
             Emit a mass-shell CutDelta; otherwise show the energy-space Delta.
         """
-    def apply(self, coefficient: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], variable: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]) -> Expression:
+    def apply(self, coefficient: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], variable: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]) -> Expression:
         r"""
         Apply the complete derivative action and then set the energy on shell.
         Route the integrand to this independent energy variable before applying.
@@ -2096,23 +2211,25 @@ class Cuts:
         --------
         >>> assert hep.Cuts(symmetrize_left_right=True).symmetrize_left_right
         """
-    def __new__(cls, *, amplitude: typing.Optional[CutAmplitude] = None, blobs: typing.Optional[Range] = None, spectators: typing.Optional[Range] = None, sewn_tadpoles: builtins.bool = False, symmetrize_left_right: builtins.bool = False) -> Cuts:
+    def __new__(cls, *, amplitude: typing.Optional[CutAmplitude] = None, blobs: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, spectators: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, sewn_tadpoles: builtins.bool = False, symmetrize_left_right: builtins.bool = False) -> Cuts:
         r"""
         Configure physical cut discovery.
 
         Examples
         --------
-        >>> cuts = hep.Cuts(spectators=hep.Range.exact(0), symmetrize_left_right=True)
+        >>> cuts = hep.Cuts(blobs=1, spectators=hep.Range.exact(0), symmetrize_left_right=True)
         >>> assert 1 not in cuts.spectators and cuts.symmetrize_left_right
+        >>> assert 2 not in cuts.blobs and 5 in hep.Cuts(blobs=(1, None)).blobs
 
         Parameters
         ----------
         amplitude : CutAmplitude | None
             Constraints on each amplitude separated by the cut.
-        blobs : Range | None
-            Allowed number of cut blobs; None is unrestricted.
-        spectators : Range | None
-            Allowed spectator count; None is unrestricted.
+        blobs : Range | int | tuple[int, int | None] | None
+            Allowed number of cut blobs; an int is exact, a pair matches Range.between
+            (Range.at_least for a None maximum), and None is unrestricted.
+        spectators : Range | int | tuple[int, int | None] | None
+            Allowed spectator count, with the same shorthands; None is unrestricted.
         sewn_tadpoles : bool
             Veto graphs in which sewing each incoming leg to its outgoing partner
             creates a tadpole; False keeps them.
@@ -2228,7 +2345,7 @@ class DiagramCut:
 
         >>> cut_momenta = cut.momentum_signatures
         """
-    def propagators(self, *, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, prescription: builtins.int = 1, normalization: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None) -> builtins.list[CutPropagator]:
+    def propagators(self, *, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, prescription: builtins.int = 1, normalization: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None) -> builtins.list[CutPropagator]:
         r"""
         Construct the oriented cut-propagator distributions, separately from
         the remaining numerator, uncut propagators, and global factors.
@@ -2519,7 +2636,7 @@ class DiagramEdge:
         >>> source_text = edge.numerator
         >>> factor = edge.numerator_expression()
         """
-    def denominator_expression(self, *, power: builtins.int = 1, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
+    def denominator_expression(self, *, power: builtins.int = 1, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
         r"""
         Return this edge's tagged q² - m² denominator as a scalar TensorExpression.
 
@@ -2559,7 +2676,7 @@ class DiagramEdge:
         >>> energy = edge.energy_expression()
         >>> quadratic = energy ** 2
         """
-    def momentum_expression(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
+    def momentum_expression(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
         r"""
         Return the oriented edge momentum as a rank-one Minkowski TensorExpression.
 
@@ -2779,7 +2896,7 @@ class DiagramIterator:
 
         >>> assert iter(iterator) is iterator
         """
-    def __next__(self) -> typing.Optional[PreparedDiagram]:
+    def __next__(self) -> PreparedDiagram:
         r"""
         Return the next retained item, or raise StopIteration at exhaustion.
 
@@ -2862,7 +2979,7 @@ class DiagramSet:
 
         >>> assert sum(1 for item in discovered) == len(discovered)
         """
-    def route(self, options: typing.Optional[NumeratorOptions] = None, *, run: typing.Optional[Run] = None) -> RoutedSet:
+    def route(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None) -> RoutedSet:
         r"""
         Finalize signed geometry without evaluating local rules or projectors.
 
@@ -2872,15 +2989,33 @@ class DiagramSet:
 
         >>> routed = discovered.route(hep.NumeratorOptions(naming=hep.Naming.named()))
         >>> assert len(routed) == len(discovered)
+        >>> assert len(discovered.route(naming="D")) == len(discovered)
 
         Parameters
         ----------
         options : NumeratorOptions | None
             Naming and momentum bases are applied now; numerator settings are retained.
+            Mutually exclusive with any non-None keyword field below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor, retained for construction.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector, retained for construction.
+        naming : Naming | str | None
+            Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
             Scheduling, cancellation and progress for routing.
+
+        Raises
+        ------
+        TypeError
+            If options is combined with any non-None inline NumeratorOptions field (including
+            filter_zero_color=False).
         """
-    def build(self, options: typing.Optional[NumeratorOptions] = None, *, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
+    def build(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
         r"""
         Construct Feynman diagrams and numerators from these compact discoveries.
 
@@ -2890,17 +3025,103 @@ class DiagramSet:
 
         >>> built = discovered.build(hep.NumeratorOptions(naming=hep.Naming.named("sample")))
         >>> assert len(built) == len(discovered)
+        >>> short = discovered.build(naming="sample")
+        >>> assert [d.name for d in short] == [d.name for d in built]
 
         Parameters
         ----------
         options : NumeratorOptions | None
             Numerator, naming, zero-color filtering, and loop-momentum-basis settings.
+            Mutually exclusive with any non-None keyword field below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        naming : Naming | str | None
+            Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
             Execution settings, cancellation, and progress callback for this build.
+
+        Raises
+        ------
+        TypeError
+            If options is combined with any non-None inline NumeratorOptions field (including
+            filter_zero_color=False).
+        """
+    def render(self, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, max_diagrams: typing.Optional[builtins.int] = 6) -> DiagramView:
+        r"""
+        Render a notebook gallery of the first prepared diagrams without constructing numerators.
+
+        Examples
+        --------
+        Using the DiagramSet class example:
+
+        >>> html = discovered.render(max_diagrams=2).to_html()
+        >>> assert "<svg" in html
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Shared layout and drawing overrides.
+        style : DiagramStyle or None, optional
+            Particle, edge and node index presentation; momenta are assigned by routing.
+        max_diagrams : int or None, optional
+            Maximum number of preview diagrams; None includes the full collection.
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Display a static summary and, with anywidget, a live browser of every diagram.
+
+        Examples
+        --------
+        Using the DiagramSet class example:
+
+        >>> bundle = discovered._repr_mimebundle_(include=["text/plain", "text/html"])
+        >>> assert "DiagramSet" in bundle["text/html"]
+
+        Parameters
+        ----------
+        include : sequence[str] or None, optional
+            MIME types to include; None permits every supported representation.
+        exclude : sequence[str] or None, optional
+            MIME types to omit from the returned bundle.
+        """
+    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[PreparedDiagram]:
+        r"""
+        Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+
+        In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
+        installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+
+        Examples
+        --------
+        Using the DiagramSet class example:
+
+        >>> widget = discovered.widget(selected=0)  # Requires marimo or anywidget.
+
+        Parameters
+        ----------
+        selected : int or None, optional
+            Initial diagram index (supports negative Python indices); None opens the default view.
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Return Marimo MIME data for the live browser, or the static summary without anywidget.
+
+        Examples
+        --------
+        Using the DiagramSet class example:
+
+        >>> mime_type, data = discovered._mime_()
+        >>> assert mime_type and data
         """
     def _repr_html_(self) -> builtins.str:
         r"""
-        Render discovery counts and completion without constructing diagrams or numerators.
+        Render topologies with their dressing counts and sample diagrams without constructing numerators.
 
         Examples
         --------
@@ -4165,7 +4386,7 @@ class FeynmanDiagram:
         evaluate : bool
             Evaluate known graph-factor annotations while preserving other symbols.
         """
-    def denominator_expression(self, *, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
+    def denominator_expression(self, *, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, in_lmb: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> TensorExpression:
         r"""
         Return the product of internal propagator denominators as a scalar TensorExpression.
 
@@ -4277,7 +4498,7 @@ class FeynmanDiagram:
             Basis from this diagram instance. Supplying it enables routing and
             takes precedence over ``in_lmb``, including for a selected region.
         """
-    def uv_expansion(self, uv_mass: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, dimension: builtins.int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None) -> TensorExpression:
+    def uv_expansion(self, uv_mass: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, dimension: builtins.int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None) -> TensorExpression:
         r"""
         Expand the local integrand through its UV degree of divergence.
 
@@ -4317,7 +4538,7 @@ class FeynmanDiagram:
             Zero omits the denominator; negative powers put it in the numerator.
             Entries outside the selected internal edges are ignored.
         """
-    def uv_counterterm(self, uv_mass: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, dimension: builtins.int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None) -> TensorExpression:
+    def uv_counterterm(self, uv_mass: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, dimension: builtins.int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None) -> TensorExpression:
         r"""
         Return the additive local UV counterterm, the negative of ``uv_expansion``.
 
@@ -4370,7 +4591,7 @@ class FeynmanDiagram:
         >>> projected_numerator = projector * diagram.numerator_expression()
         >>> projected_numerator
         """
-    def tensor_reduce(self, dimension: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, expression: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, projector: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None) -> TensorExpression:
+    def tensor_reduce(self, dimension: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, expression: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, projector: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None) -> TensorExpression:
         r"""
         Reduce the numerator and projector using the diagram's internal edge momenta.
 
@@ -5463,7 +5684,7 @@ class GenerationReport:
         """
     def _repr_html_(self) -> builtins.str:
         r"""
-        Render the report counters as a notebook table.
+        Render the report counters as a notebook card.
 
         Examples
         --------
@@ -7007,7 +7228,7 @@ class Kinematics:
             Expression with compact scalar products.
         """
     @overload
-    def apply(self, expression: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]) -> Expression:
+    def apply(self, expression: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]) -> Expression:
         r"""
         Substitute scalar products without mutating global assumptions.
 
@@ -7210,6 +7431,26 @@ class LoopCounts:
         >>> weight = loop_counts.physical_weight
         >>> assert weight.denominator > 0
         """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Return a compact summary of these single-loop totals.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "LoopCounts(" in repr(loop_counts)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render these single-loop counts as an HTML summary card.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "Loop counts" in loop_counts._repr_html_()
+        """
 
 @typing.final
 class LoopMomentumBasis:
@@ -7371,7 +7612,7 @@ class LoopMomentumBasis:
             None retains indexed ``P`` calls. Naming also applies to already routed vectors.
         """
     @overload
-    def route_expression(self, expression: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal], *, loop_momenta: typing.Optional[typing.Sequence[TensorName]] = None, external_momenta: typing.Optional[typing.Sequence[TensorName]] = None) -> Expression:
+    def route_expression(self, expression: Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal], *, loop_momenta: typing.Optional[typing.Sequence[TensorName]] = None, external_momenta: typing.Optional[typing.Sequence[TensorName]] = None) -> Expression:
         r"""
         Express edge momenta in this basis while retaining tensor index arguments.
 
@@ -8349,6 +8590,31 @@ class Model:
         outgoing : sequence[Particle | ParticleSelector | str | int]
             Outgoing states, validated against this model.
         """
+    def with_massless(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> Model:
+        r"""
+        Return a copy in which the given particles are massless.
+
+        Each particle's mass parameter becomes exactly zero, so its antiparticle
+        and every particle sharing that parameter, such as a Goldstone boson
+        sharing its gauge boson's mass, become massless too. Independent widths
+        and Yukawa couplings keep their values; values that depend on a zeroed
+        mass are cleared and ``recompute_with`` evaluates them again. Models
+        with covariant massive cut multiplets (such as the Standard Model ``Z``
+        and ``W`` bosons) reject zeroing their masses.
+
+        Examples
+        --------
+        >>> from symbolica.community import hepkit as hep
+        >>> model = hep.Model.standard_model()
+        >>> massless = model.with_massless(["t", 5])
+        >>> assert massless.particle("t~").is_massless
+        >>> assert not model.particle("t").is_massless
+
+        Parameters
+        ----------
+        particles : sequence[Particle | ParticleSelector | str | int]
+            Particles, names or PDG codes whose masses are set to zero.
+        """
     def particle(self, name: builtins.str) -> Particle:
         r"""
         Look up a particle by name.
@@ -9087,7 +9353,7 @@ class NumeratorOptions:
         --------
         >>> assert hep.NumeratorOptions(filter_zero_color=True).filter_zero_color
         """
-    def __new__(cls, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None) -> NumeratorOptions:
+    def __new__(cls, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None) -> NumeratorOptions:
         r"""
         Set numerator, naming, color filtering, and loop-momentum-basis demands.
 
@@ -9097,6 +9363,7 @@ class NumeratorOptions:
         >>> factor = S("factor")
         >>> options = hep.NumeratorOptions(prefactor=factor)
         >>> assert options.prefactor == factor
+        >>> assert repr(hep.NumeratorOptions(naming="D").naming) == repr(hep.Naming.named("D"))
 
         Parameters
         ----------
@@ -9104,8 +9371,9 @@ class NumeratorOptions:
             Global numerator prefactor; None uses one.
         projector : Expression | None
             Optional numerator projector.
-        naming : Naming | None
-            Explicit graph naming policy; None requests no names.
+        naming : Naming | str | None
+            Explicit graph naming policy; a string is the prefix of Naming.named(prefix), and
+            None requests no names.
         filter_zero_color : bool
             Remove diagrams whose constructed color numerator vanishes.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
@@ -9118,6 +9386,747 @@ class NumeratorOptions:
         Examples
         --------
         >>> assert "NumeratorOptions" in repr(hep.NumeratorOptions())
+        """
+
+@typing.final
+class ObservableAccumulator:
+    r"""
+    Correlated histogram accumulator independent of GammaLoop.
+
+    Settings JSON contains named quantities, selectors, and observables. Apply
+    passes_selectors when collecting events, then pass all retained groups from
+    one independent draw together to accumulate_sample.
+
+    Examples
+    --------
+    >>> import json
+    >>> from symbolica.community import hepkit as hep
+    >>> settings = json.dumps({"quantities": {"pt": {"type": "particle", "pdgs": [1], "quantity": "PT"}}, "observables": {"pt": {"quantity": "pt", "kind": "continuous", "x_min": 0, "x_max": 10, "n_bins": 2}}})
+    >>> accumulator = hep.ObservableAccumulator(settings)
+    >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+    >>> accumulator.accumulate_sample([[event]])
+    >>> snapshot = accumulator.snapshot()
+    """
+    def combine_same_draw(self, parts: typing.Sequence[ObservableSample]) -> ObservableSample:
+        r"""
+        Combine disjoint parts of one draw, not independent samples. Each part must
+        contain complete mitigation groups. Weights and mitigation have already been applied.
+
+        Examples
+        --------
+        >>> parts = [accumulator.prepare_sample([]), accumulator.prepare_sample([])]
+        >>> combined = accumulator.combine_same_draw(parts)
+        >>> accumulator.accumulate_contribution(combined)
+
+        Parameters
+        ----------
+        parts : list[ObservableSample]
+            Disjoint contributions from the same draw, each containing complete mitigation groups.
+        """
+    def accumulate_contribution(self, sample: ObservableSample) -> None:
+        r"""
+        Accumulate one assembled draw without recalculating quantities or weights.
+        See combine_same_draw for an example.
+
+        Examples
+        --------
+        >>> worker = hep.ObservableAccumulator('{}')
+        >>> worker.accumulate_contribution(worker.prepare_sample([]))
+
+        Parameters
+        ----------
+        sample : ObservableSample
+            Complete, already weighted contribution to count as one independent draw.
+        """
+    def definition_json(self) -> builtins.str:
+        r"""
+        Export definitions without any accumulated statistics.
+
+        Examples
+        --------
+        >>> source = accumulator.definition_json()
+        """
+    @staticmethod
+    def from_definition_json(source: builtins.str) -> ObservableAccumulator:
+        r"""
+        Construct a sparse worker from a resolved standalone or GammaLoop definition.
+
+        Examples
+        --------
+        >>> worker = hep.ObservableAccumulator.from_definition_json(accumulator.definition_json())
+
+        Parameters
+        ----------
+        source : str
+            Exported bundle definition, not a snapshot.
+        """
+    def take_delta(self) -> ObservableBatchDelta:
+        r"""
+        Transfer only new sparse statistics and reset the pending worker batch.
+
+        Examples
+        --------
+        >>> delta = accumulator.take_delta()
+        """
+    def merge_delta(self, delta: ObservableBatchDelta) -> None:
+        r"""
+        Reduce a compatible sparse batch, for example in a tree of workers.
+
+        Examples
+        --------
+        >>> definition = accumulator.definition_json()
+        >>> worker = hep.ObservableAccumulator.from_definition_json(definition)
+        >>> worker.accumulate_sample([[event]])
+        >>> accumulator.merge_delta(worker.take_delta())
+
+        Parameters
+        ----------
+        delta : ObservableBatchDelta
+            Independent batch to add exactly once.
+        """
+    def prepare_sample(self, event_groups: typing.Sequence[typing.Sequence[ObservableEvent]], coefficient: builtins.float = 1.0) -> ObservableSample:
+        r"""
+        Finalize one retained draw without accumulating its moments.
+
+        Examples
+        --------
+        >>> contribution = accumulator.prepare_sample([[event]])
+
+        Parameters
+        ----------
+        event_groups : list[list[ObservableEvent]]
+            All retained correlated groups from one independent draw.
+        coefficient : float, optional
+            Complete finite outer sampling weight.
+        """
+    @staticmethod
+    def estimate_memory(definition_json: builtins.str, resolved_discrete_bins: typing.Optional[builtins.int] = None) -> builtins.str:
+        r"""
+        Explicitly estimate one definition's statistical storage, without allocation.
+        The JSON report excludes event-dependent buffers and allocator overhead.
+
+        Examples
+        --------
+        >>> import json
+        >>> from symbolica.community import hepkit as hep
+        >>> report = hep.ObservableAccumulator.estimate_memory('{"quantity":"x","n_bins":100,"covariance":{"type":"full"}}')
+        >>> assert json.loads(report)["bin_count"] == 100
+
+        Parameters
+        ----------
+        definition_json : str
+            One observable definition, not an entire processing configuration.
+        resolved_discrete_bins : int, optional
+            Bin count for a process-dependent discrete domain.
+        """
+    def __new__(cls, settings_json: builtins.str, default_clustered_pdgs: typing.Optional[typing.Sequence[builtins.int]] = None) -> ObservableAccumulator:
+        r"""
+        Compile settings, supplying explicit jet defaults when no model is present.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> accumulator = hep.ObservableAccumulator(settings)
+
+        Parameters
+        ----------
+        settings_json : str
+            Named quantities, selectors, and observables in the Rust settings schema.
+        default_clustered_pdgs : list[int], optional
+            Application-resolved defaults for jet definitions with no explicit PDGs.
+        """
+    def passes_selectors(self, event: ObservableEvent) -> builtins.bool:
+        r"""
+        Test active global selectors without adding a statistical sample.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> assert accumulator.passes_selectors(event)
+
+        Parameters
+        ----------
+        event : ObservableEvent
+            Candidate event to select before collecting a sample's retained groups.
+        """
+    def accumulate_sample(self, event_groups: typing.Sequence[typing.Sequence[ObservableEvent]], coefficient: builtins.float = 1.0) -> None:
+        r"""
+        Accumulate one complete independent draw; a zero coefficient still counts.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> accumulator.accumulate_sample([[event]], coefficient=2.0)
+
+        Parameters
+        ----------
+        event_groups : list[list[ObservableEvent]]
+            All retained groups from one draw, with mitigation confined to each group.
+        coefficient : float
+            Finite complete outer sampling weight; it is not already in event weights.
+        """
+    def snapshot(self) -> ObservableSnapshot:
+        r"""
+        Return complete raw statistics.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> snapshot = accumulator.snapshot()
+
+        Raises
+        ------
+        ObservableError
+            If pending and committed moments cannot be combined. The worker is unchanged.
+        """
+    def restore_snapshot(self, snapshot: ObservableSnapshot) -> None:
+        r"""
+        Resume compatible raw statistics without accumulating an extra sample.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> accumulator.restore_snapshot(snapshot)
+
+        Parameters
+        ----------
+        snapshot : ObservableSnapshot
+            Complete raw statistics to replace the current accumulator state.
+        """
+    def merge_snapshot(self, snapshot: ObservableSnapshot) -> None:
+        r"""
+        Merge the complete statistics of another independent sample batch.
+
+        Examples
+        --------
+        Using the ``ObservableAccumulator`` class example:
+
+        >>> accumulator.merge_snapshot(snapshot)
+
+        Parameters
+        ----------
+        snapshot : ObservableSnapshot
+            Compatible raw statistics to add to the current state.
+        """
+
+@typing.final
+class ObservableBatchDelta:
+    r"""
+    A compact batch of sufficient statistics, independently mergeable once.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> worker = hep.ObservableAccumulator('{}')
+    >>> worker.accumulate_sample([])
+    >>> delta = worker.take_delta()
+    """
+    @property
+    def sample_count(self) -> builtins.int:
+        r"""
+        Attempt count including empty draws. See the class example.
+
+        Examples
+        --------
+        >>> assert delta.sample_count == 1
+        """
+    def to_bytes(self) -> bytes:
+        r"""
+        Encode the compact, versioned format shared with GammaLoop.
+
+        Examples
+        --------
+        >>> payload = delta.to_bytes()
+        """
+    @staticmethod
+    def from_bytes(source: bytes) -> ObservableBatchDelta:
+        r"""
+        Restore exactly one binary delta; malformed or unsupported payloads raise ObservableError.
+
+        Examples
+        --------
+        >>> restored = hep.ObservableBatchDelta.from_bytes(delta.to_bytes())
+
+        Parameters
+        ----------
+        source : bytes
+            One payload encoded by to_bytes in either FeynKit or GammaLoop.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize only touched moments and the definition identity.
+
+        Examples
+        --------
+        >>> source = delta.to_json()
+        """
+    @staticmethod
+    def from_json(source: builtins.str) -> ObservableBatchDelta:
+        r"""
+        Restore a payload; compatibility and structure are checked when merging.
+
+        Examples
+        --------
+        >>> restored = hep.ObservableBatchDelta.from_json(delta.to_json())
+
+        Parameters
+        ----------
+        source : str
+            Serialized sparse batch, including its version and definition identity.
+        """
+
+@typing.final
+class ObservableBundle:
+    r"""
+    Persistent receiver instantiated separately from sparse evaluation workers.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> worker = hep.ObservableAccumulator('{}')
+    >>> bundle = hep.ObservableBundle(worker.definition_json())
+    """
+    def __new__(cls, definition_json: builtins.str) -> ObservableBundle:
+        r"""
+        Instantiate an exported definition, including application-resolved domains.
+
+        Examples
+        --------
+        >>> bundle = hep.ObservableBundle(worker.definition_json())
+
+        Parameters
+        ----------
+        definition_json : str
+            A definition exported by a worker or GammaLoop's observable_bundle_definition.
+        """
+    def merge_delta(self, delta: ObservableBatchDelta) -> None:
+        r"""
+        Merge one independent sparse batch; the caller prevents duplicate delivery.
+
+        Examples
+        --------
+        >>> bundle.merge_delta(worker.take_delta())
+
+        Parameters
+        ----------
+        delta : ObservableBatchDelta
+            Compatible worker statistics, to be added exactly once.
+        """
+    def accumulate_sample(self, sample: ObservableSample) -> None:
+        r"""
+        Accumulate a complete prepared sample without evaluating quantities again.
+
+        Examples
+        --------
+        >>> bundle.accumulate_sample(worker.prepare_sample([]))
+
+        Parameters
+        ----------
+        sample : ObservableSample
+            One complete independent draw after weighting and group-local mitigation.
+        """
+    def snapshot(self) -> ObservableSnapshot:
+        r"""
+        Inspect complete statistics, including covariance and transformation provenance.
+
+        Examples
+        --------
+        >>> snapshot = bundle.snapshot()
+        """
+
+@typing.final
+class ObservableEntry:
+    r"""
+    One continuous or discrete quantity entry with its weight modifier.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+    >>> quantity = hep.ObservableQuantity('{"type":"particle","pdgs":[1],"quantity":"PT"}')
+    >>> entry = quantity.evaluate(event)[0]
+    """
+    @property
+    def value(self) -> typing.Optional[builtins.float]:
+        r"""
+        Continuous coordinate, or None for discrete entries.
+
+        Examples
+        --------
+        Using the ``ObservableEntry`` class example:
+
+        >>> assert entry.value == 5.0
+        """
+    @property
+    def bin_id(self) -> typing.Optional[builtins.int]:
+        r"""
+        Exact integer coordinate, or None for continuous entries.
+
+        Examples
+        --------
+        Using the ``ObservableEntry`` class example:
+
+        >>> assert entry.bin_id is None
+        """
+    @property
+    def weight_modifier(self) -> tuple[builtins.float, builtins.float]:
+        r"""
+        Multiplicative entry weight as (real, imaginary).
+
+        Examples
+        --------
+        Using the ``ObservableEntry`` class example:
+
+        >>> assert entry.weight_modifier == (1.0, 0.0)
+        """
+
+class ObservableError(FeynkitError):
+    r"""
+    Invalid observable definitions, sample coefficients, or incompatible histogram snapshots.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> try:
+    ...     hep.ObservableAccumulator("invalid JSON")
+    ... except hep.ObservableError as error:
+    ...     message = str(error)
+    """
+    ...
+
+@typing.final
+class ObservableEvent:
+    r"""
+    Producer-neutral double-precision event; momenta are HEPkit FourMomentum objects.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+    """
+    @property
+    def weight(self) -> tuple[builtins.float, builtins.float]:
+        r"""
+        Return the event weight without an outer sampling coefficient.
+
+        Examples
+        --------
+        Using the ``ObservableEvent`` class example:
+
+        >>> assert event.weight == (1.0, 0.0)
+        """
+    def __new__(cls, incoming: typing.Sequence[FourMomentum], outgoing: typing.Sequence[FourMomentum], incoming_pdgs: typing.Sequence[builtins.int], outgoing_pdgs: typing.Sequence[builtins.int], weight: tuple[builtins.float, builtins.float] = (1.0, 0.0), metadata_json: typing.Optional[builtins.str] = None) -> ObservableEvent:
+        r"""
+        Construct an event with a complex weight expressed as (real, imaginary).
+
+        Metadata JSON optionally supplies graph_id, graph_group_id, orientation_id,
+        and sampling_channel_id. No generator state or precomputed jets are required.
+        Mismatched momentum and PDG-code lengths raise ObservableError.
+
+        Examples
+        --------
+        >>> from symbolica.community import hepkit as hep
+        >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+
+        Parameters
+        ----------
+        incoming : list[FourMomentum]
+            Incoming momenta in beam order.
+        outgoing : list[FourMomentum]
+            Outgoing momenta in particle order.
+        incoming_pdgs : list[int]
+            PDG codes corresponding to incoming momenta.
+        outgoing_pdgs : list[int]
+            PDG codes corresponding to outgoing momenta.
+        weight : tuple[float, float]
+            Complex event contribution before the sampling coefficient.
+        metadata_json : str, optional
+            Optional categorical coordinates as a JSON object.
+        """
+
+@typing.final
+class ObservableQuantity:
+    r"""
+    Compile and evaluate a quantity without histogramming.
+
+    Examples
+    --------
+    >>> import json
+    >>> from symbolica.community import hepkit as hep
+    >>> quantity = hep.ObservableQuantity(json.dumps({"type": "particle", "pdgs": [1], "quantity": "PT"}))
+    >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+    """
+    def __new__(cls, definition_json: builtins.str, default_clustered_pdgs: typing.Optional[typing.Sequence[builtins.int]] = None) -> ObservableQuantity:
+        r"""
+        Use the same quantity-definition schema as the Rust settings API.
+
+        Examples
+        --------
+        Using the ``ObservableQuantity`` class example:
+
+        >>> quantity = hep.ObservableQuantity('{"type":"integral"}')
+
+        Parameters
+        ----------
+        definition_json : str
+            One serialized quantity definition.
+        default_clustered_pdgs : list[int], optional
+            Allowed constituent PDGs when a jet definition omits its own list.
+        """
+    def evaluate(self, event: ObservableEvent) -> builtins.list[ObservableEntry]:
+        r"""
+        Evaluate entries; clustering belongs to this definition, never another processor.
+
+        Examples
+        --------
+        Using the ``ObservableQuantity`` class example:
+
+        >>> entries = quantity.evaluate(event)
+
+        Parameters
+        ----------
+        event : ObservableEvent
+            Event to analyze without accumulating statistics.
+        """
+
+@typing.final
+class ObservableSample:
+    r"""
+    Prepared sparse contributions before second-moment reduction. Accumulation
+    counts one draw; combine_same_draw assembles complete-group parts first.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> worker = hep.ObservableAccumulator('{}')
+    >>> contribution = worker.prepare_sample([])
+    """
+    def to_bytes(self) -> bytes:
+        r"""
+        Encode a contribution for same-draw assembly before moment reduction.
+
+        Examples
+        --------
+        >>> payload = contribution.to_bytes()
+        """
+    @staticmethod
+    def from_bytes(source: bytes) -> ObservableSample:
+        r"""
+        Restore one versioned contribution; its structure is checked on use.
+
+        Examples
+        --------
+        >>> restored = hep.ObservableSample.from_bytes(contribution.to_bytes())
+
+        Parameters
+        ----------
+        source : bytes
+            One payload encoded by to_bytes in either FeynKit or GammaLoop.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize one sample without losing its statistical boundary.
+
+        Examples
+        --------
+        >>> source = contribution.to_json()
+        """
+    @staticmethod
+    def from_json(source: builtins.str) -> ObservableSample:
+        r"""
+        Restore sample data for validation and accumulation by a compatible receiver.
+
+        Examples
+        --------
+        >>> restored = hep.ObservableSample.from_json(contribution.to_json())
+
+        Parameters
+        ----------
+        source : str
+            One serialized complete sample contribution.
+        """
+
+@typing.final
+class ObservableSnapshot:
+    r"""
+    Raw mergeable histogram statistics, including sample and misbinning counters.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> snapshot = hep.ObservableAccumulator('{}').snapshot()
+    """
+    def rebinning_descriptor(self, name: builtins.str) -> RebinningDescriptor:
+        r"""
+        Describe supported merges on the current grid, independently of sample values.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> options = snapshot.rebinning_descriptor("pt")
+        >>> factors = options.uniform_factors()
+
+        Parameters
+        ----------
+        name : str
+            Histogram whose current recorded coverage should be described.
+        """
+    def rebin_at(self, name: builtins.str, boundaries: typing.Sequence[builtins.int]) -> ObservableSnapshot:
+        r"""
+        Merge at current bin-boundary indices after checking the descriptor.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> coarse = snapshot.rebin_at("pt", [0, 2])
+
+        Parameters
+        ----------
+        name : str
+            Histogram to coarsen.
+        boundaries : list[int]
+            Increasing current boundary indices, starting at zero and ending at the bin count.
+        """
+    def rebin(self, name: builtins.str, factor: builtins.int) -> ObservableSnapshot:
+        r"""
+        Return a fresh bundle with one named histogram rebinned. Required cross
+        moments must have been recorded. Derived histograms cannot be resumed.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> coarse = snapshot.rebin("pt", 2)
+
+        Parameters
+        ----------
+        name : str
+            Histogram to coarsen, leaving other histograms unchanged.
+        factor : int
+            Positive divisor of the current bin count.
+        """
+    def rebin_to_edges(self, name: builtins.str, edges: typing.Sequence[builtins.float]) -> ObservableSnapshot:
+        r"""
+        Coarsen one histogram at existing coordinate edges, allowing unequal widths.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> coarse = snapshot.rebin_to_edges("pt", [0.0, 10.0])
+
+        Parameters
+        ----------
+        name : str
+            Histogram to coarsen.
+        edges : list[float]
+            Increasing existing edges covering the full original range.
+        """
+    def covariance(self, name: builtins.str, left: builtins.int, right: builtins.int) -> builtins.float:
+        r"""
+        Covariance of estimated bin means; unavailable statistics raise ObservableError.
+        Diagonal entries are variances. Indices B and B+1 denote the two flow bins.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> accumulator.accumulate_sample([])
+        >>> variance = accumulator.snapshot().covariance("pt", 1, 1)
+
+        Parameters
+        ----------
+        name : str
+            Histogram name.
+        left : int
+            First bin index in snapshot display order.
+        right : int
+            Second bin index in snapshot display order.
+        """
+    def statistical_status_json(self, name: builtins.str) -> builtins.str:
+        r"""
+        Return uncertainty availability, recording policy and estimator provenance as JSON.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> status = json.loads(snapshot.statistical_status_json("pt"))
+        >>> assert status["estimator"]["type"] == "unmodified"
+
+        Parameters
+        ----------
+        name : str
+            Histogram name.
+        """
+    def integral(self, name: builtins.str, start: builtins.int = 0, end: typing.Optional[builtins.int] = None) -> tuple[typing.Optional[builtins.float], typing.Optional[builtins.float]]:
+        r"""
+        Return the in-range integral as (mean, standard error). Insufficient samples
+        produce None; missing covariance raises ObservableError.
+
+        Examples
+        --------
+        Using the setup in the ``ObservableAccumulator`` class example:
+
+        >>> mean, error = snapshot.integral("pt")
+        >>> assert mean == 1.0
+
+        Parameters
+        ----------
+        name : str
+            Histogram name.
+        start : int, optional
+            First included bin in display order.
+        end : int, optional
+            Exclusive end, defaulting to the bin count.
+        """
+    @staticmethod
+    def from_json(source: builtins.str) -> ObservableSnapshot:
+        r"""
+        Restore a raw JSON snapshot without a process or an integrator.
+
+        Examples
+        --------
+        Using the ``ObservableSnapshot`` class example:
+
+        >>> restored = hep.ObservableSnapshot.from_json(snapshot.to_json())
+
+        Parameters
+        ----------
+        source : str
+            Complete raw snapshot JSON, including sample counts and bin moments.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize complete raw statistics for later merging or resumption.
+
+        Examples
+        --------
+        Using the ``ObservableSnapshot`` class example:
+
+        >>> source = snapshot.to_json()
+        """
+    def merge(self, other: ObservableSnapshot) -> ObservableSnapshot:
+        r"""
+        Merge independent sample batches without modifying either source.
+
+        Examples
+        --------
+        Using the ``ObservableSnapshot`` class example:
+
+        >>> merged = snapshot.merge(snapshot)
+
+        Parameters
+        ----------
+        other : ObservableSnapshot
+            Compatible raw statistics from another independent batch.
         """
 
 @typing.final
@@ -9207,22 +10216,25 @@ class Orders:
     >>> orders = hep.Orders().min("QED", 3).max("QED", 2)
     >>> assert orders.is_empty()
     """
-    def __new__(cls, *, plain: typing.Optional[typing.Mapping[builtins.str, Range]] = None, squared: typing.Optional[typing.Mapping[builtins.str, Range]] = None, perturbative: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None) -> Orders:
+    def __new__(cls, *, plain: typing.Optional[typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, squared: typing.Optional[typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, perturbative: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None) -> Orders:
         r"""
         Construct coupling-order bounds for discovery and resolved interference.
 
         Examples
         --------
-        >>> orders = hep.Orders(plain={"QED": hep.Range.exact(2)})
+        >>> orders = hep.Orders(plain={"QED": hep.Range.exact(2), "QCD": (0, 2)})
         >>> assert not orders.is_empty()
+        >>> assert repr(hep.Orders(plain={"QED": 2})) == repr(hep.Orders().exact("QED", 2))
 
         Parameters
         ----------
-        plain : dict[str, Range] | None
-            Bounds on coupling powers of each amplitude or generated diagram.
-        squared : dict[str, Range] | None
-            Bounds on summed coupling powers of interfering amplitude pairs.
-        perturbative : dict[str, int] | None
+        plain : Mapping[str, Range | int | tuple[int, int | None]] | None
+            Bounds on coupling powers of each amplitude or generated diagram. An int is an
+            exact power and a pair matches Range.between, or Range.at_least for a None maximum.
+        squared : Mapping[str, Range | int | tuple[int, int | None]] | None
+            Bounds on summed coupling powers of interfering amplitude pairs, with the same
+            shorthands as plain.
+        perturbative : Mapping[str, int] | None
             Perturbative expansion powers for cross-section cut-content resolution.
         """
     def max(self, name: builtins.str, maximum: builtins.int) -> Orders:
@@ -10052,7 +11064,7 @@ class Particle:
         ValueError
             If the particle's UFO color representation is unsupported.
         """
-    def spin_sum(self, momentum: Expression, left: Expression, right: Expression, *, average: builtins.bool = False, reference: typing.Optional[Expression] = None, covariant: builtins.bool = False, spin_vector: typing.Optional[Expression] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None) -> Expression:
+    def spin_sum(self, momentum: Expression, left: Expression, right: Expression, *, average: builtins.bool = False, reference: typing.Optional[Expression] = None, covariant: builtins.bool = False, spin_vector: typing.Optional[Expression] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None) -> Expression:
         r"""
         Construct this particle's external-state spin or polarization sum.
 
@@ -10117,7 +11129,7 @@ class Particle:
             slots, or is not an unindexed name. Also raised for an invalid
             dimension or a concrete dimension with no physical vector states.
         """
-    def sum_spins(self, expression: Expression, momentum: Expression, *, edge: builtins.int, average: builtins.bool = False, reference: typing.Optional[Expression] = None, covariant: builtins.bool = False, spin_vector: typing.Optional[Expression] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None) -> Expression:
+    def sum_spins(self, expression: Expression, momentum: Expression, *, edge: builtins.int, average: builtins.bool = False, reference: typing.Optional[Expression] = None, covariant: builtins.bool = False, spin_vector: typing.Optional[Expression] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None) -> Expression:
         r"""
         Sum paired generated external wavefunctions for one edge.
 
@@ -10495,6 +11507,62 @@ class PreparedDiagram:
 
         >>> assert "loops=0" in repr(diagram)
         """
+    def render(self, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None) -> DiagramView:
+        r"""
+        Draw this field assignment with its physical particle lines without constructing numerators.
+
+        Examples
+        --------
+        Using the PreparedDiagram class example:
+
+        >>> svg = diagram.render().to_svg()
+        >>> assert svg.startswith("<svg")
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Shared layout and drawing overrides.
+        style : DiagramStyle or None, optional
+            Particle, edge and node index presentation; momenta are assigned by routing.
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Display the native drawing and its summary in the requested MIME types.
+
+        Examples
+        --------
+        Using the PreparedDiagram class example:
+
+        >>> bundle = diagram._repr_mimebundle_(include=["text/html"])
+        >>> assert "<svg" in bundle["text/html"]
+
+        Parameters
+        ----------
+        include : sequence[str] or None, optional
+            MIME types to include; None permits every supported representation.
+        exclude : sequence[str] or None, optional
+            MIME types to omit from the returned bundle.
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Return Marimo MIME data for the native drawing.
+
+        Examples
+        --------
+        Using the PreparedDiagram class example in a Marimo notebook:
+
+        >>> mime_type, data = diagram._mime_()
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this compact prepared diagram metadata as an HTML card without constructing numerators.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "PreparedDiagram" in diagram._repr_html_()
+        """
 
 @typing.final
 class PreparedEdge:
@@ -10666,8 +11734,11 @@ class Process:
         """
     def render(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None) -> DiagramView:
         r"""
-        Create a displayable blob with the process's physical incoming and outgoing particles.
-        Alternative final states are displayed as separate schematics.
+        Create a displayable process card pairing the schematic blob with its MathML reaction
+        and model/PDG/channel metadata. Alternative final states are displayed side by side.
+
+        Notebook HTML renders the split schematic and record card, while ``.to_svg()`` exports
+        the standalone SVG drawing.
 
         Examples
         --------
@@ -10734,7 +11805,7 @@ class Process:
         alternatives : sequence[sequence[Particle | ParticleSelector | str | int]]
             Allowed outgoing particle lists.
         """
-    def amplitude(self, *, loops: Loops, orders: typing.Optional[Orders] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[typing.Any] = None, prune_dressings: typing.Optional[typing.Any] = None, select: typing.Optional[typing.Any] = None) -> Request:
+    def amplitude(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[typing.Any] = None, prune_dressings: typing.Optional[typing.Any] = None, select: typing.Optional[typing.Any] = None) -> Request:
         r"""
         Create an amplitude (including vacuum) discovery request with explicit total loops.
 
@@ -10744,13 +11815,17 @@ class Process:
 
         >>> request = process.amplitude(loops=hep.Loops.total(0))
         >>> compact = request.generate()
+        >>> short = process.amplitude(loops=0, orders={"QED": 2})
+        >>> assert repr(short.loops) == repr(hep.Loops.total(0))
 
         Parameters
         ----------
-        loops : Loops
-            Required finite total loop range for amplitudes or forward loop range for cross sections.
-        orders : Orders or None, optional
-            Plain, squared, and applicable perturbative order constraints.
+        loops : Loops | int | tuple[int, int]
+            Required finite total loop range. An int or (minimum, maximum) pair means
+            Loops.total(...); an explicit Loops must be total.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Plain and squared order constraints; a mapping gives plain orders, exactly as
+            Orders(plain=...).
         restrict : Restrict or None, optional
             Model-validated particle and vertex restrictions.
         topology : TopologyRules or None, optional
@@ -10764,7 +11839,7 @@ class Process:
         select : callable or None, optional
             Arbitrary bool predicate receiving a complete graph.GenerationDiagramView.
         """
-    def cross_section(self, *, loops: Loops, orders: typing.Optional[Orders] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[typing.Any] = None, prune_dressings: typing.Optional[typing.Any] = None, select: typing.Optional[typing.Any] = None) -> Request:
+    def cross_section(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[typing.Any] = None, prune_dressings: typing.Optional[typing.Any] = None, select: typing.Optional[typing.Any] = None) -> Request:
         r"""
         Create a cross-section discovery request with explicit forward loops.
 
@@ -10775,13 +11850,17 @@ class Process:
         >>> forward = process.cross_section(loops=hep.Loops.forward(1),
         ...     cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)))
         >>> compact = forward.generate()
+        >>> short = process.cross_section(loops=1, cuts=hep.Cuts(blobs=1, spectators=0))
+        >>> assert repr(short.loops) == repr(hep.Loops.forward(1))
 
         Parameters
         ----------
-        loops : Loops
-            Required finite total loop range for amplitudes or forward loop range for cross sections.
-        orders : Orders or None, optional
-            Plain, squared, and applicable perturbative order constraints.
+        loops : Loops | int | tuple[int, int]
+            Required finite forward-graph loop range. An int or (minimum, maximum) pair means
+            Loops.forward(...); an explicit Loops must be forward.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Plain, squared, and perturbative order constraints; a mapping gives plain orders,
+            exactly as Orders(plain=...).
         restrict : Restrict or None, optional
             Model-validated particle and vertex restrictions.
         topology : TopologyRules or None, optional
@@ -11101,6 +12180,114 @@ class Range:
         """
 
 @typing.final
+class RebinningDescriptor:
+    r"""
+    Compact supported-merge rules. Obtain this from snapshot.rebinning_descriptor(name).
+    Coverage does not certify numerical accuracy or sufficient independent samples.
+
+    Examples
+    --------
+    Using the setup in the ``ObservableAccumulator`` class example:
+
+    >>> options = snapshot.rebinning_descriptor("pt")
+    >>> assert options.allows([0, options.bin_count])
+    """
+    @property
+    def bin_count(self) -> builtins.int:
+        r"""
+        Number of current in-range bins. See the class example.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.bin_count == 2
+        """
+    @property
+    def supported(self) -> builtins.bool:
+        r"""
+        Whether this histogram kind supports contiguous rebinning.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.supported
+        """
+    @property
+    def contiguous_end_limits(self) -> builtins.list[builtins.int]:
+        r"""
+        For each start, every exclusive end up to this limit is supported.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> limits = options.contiguous_end_limits
+        """
+    @property
+    def aggregate_ranges(self) -> builtins.list[tuple[builtins.int, builtins.int]]:
+        r"""
+        Additional supported (start, exclusive end) ranges, sorted and unique.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> ranges = options.aggregate_ranges
+        """
+    def uniform_factors(self) -> builtins.list[builtins.int]:
+        r"""
+        Supported equal-size merge factors, in ascending order.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.uniform_factors() == [1, 2]
+        """
+    def allows(self, boundaries: typing.Sequence[builtins.int]) -> builtins.bool:
+        r"""
+        Test a full partition without constructing statistics or raising for unsupported merges.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.allows([0, 2])
+
+        Parameters
+        ----------
+        boundaries : list[int]
+            Increasing boundary indices covering the complete current grid.
+        """
+    def rejection_reason(self, boundaries: typing.Sequence[builtins.int]) -> typing.Optional[builtins.str]:
+        r"""
+        Explain an unsupported partition; None means structurally supported.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert options.rejection_reason([0, 2]) is None
+
+        Parameters
+        ----------
+        boundaries : list[int]
+            Increasing boundary indices covering the complete current grid.
+        """
+    def to_json(self) -> builtins.str:
+        r"""
+        Serialize the canonical index-based descriptor, not histogram moments.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> source = options.to_json()
+        """
+
+@typing.final
 class Request:
     r"""
     Immutable physics discovery criteria with replaceable scoped Python predicates.
@@ -11348,6 +12535,49 @@ class Request:
         run : Run or None, optional
             Execution controls; None uses Run defaults.
         """
+    def build(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
+        r"""
+        Discover diagrams and construct their numerators, as ``generate().build(...)``
+        under one Run.
+
+        Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings
+        apply to discovery exactly as in :meth:`generate`. When this call returns normally
+        (including an incomplete result after cancellation), progress receives one terminal
+        ``Stage.Done`` after numerator construction; errors raise before emitting ``Stage.Done``.
+        The result is a BuiltDiagramSet, not an amplitude: call ``into_amplitude()`` to check
+        completion and keep squared-order pairs.
+
+        Examples
+        --------
+        Using the setup in the ``Request`` class example:
+
+        >>> built = request.build(naming="D", run=hep.Run(threads=1))
+        >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
+        >>> amplitude = built.into_amplitude()
+
+        Parameters
+        ----------
+        options : NumeratorOptions | None
+            Complete numerator options; mutually exclusive with any non-None keyword field below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        naming : Naming | str | None
+            Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress for discovery and construction.
+
+        Raises
+        ------
+        TypeError
+            If options is combined with any non-None inline NumeratorOptions field (including
+            filter_zero_color=False).
+        """
     def count(self, *, run: typing.Optional[Run] = None) -> Counts:
         r"""
         Count physical assignments and exact weights without constructing diagrams.
@@ -11374,6 +12604,17 @@ class Request:
 
         >>> report = request.explain()
         >>> criteria = report.criteria
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this request's physics criteria and active hooks as an HTML summary card.
+
+        Examples
+        --------
+        Using the setup in the ``Request`` class example:
+
+        >>> html = request._repr_html_()
+        >>> assert "Generation request" in html
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -11694,6 +12935,93 @@ class RoutedSet:
         run : Run | None
             Scheduling, cancellation and progress for numerator construction.
         """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Describe the routed diagram count and completion state.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert "RoutedSet(" in repr(routed)
+        """
+    def render(self, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, max_diagrams: typing.Optional[builtins.int] = 6) -> DiagramView:
+        r"""
+        Render a notebook gallery of the first signed geometries without constructing numerators.
+
+        Examples
+        --------
+        Using the RoutedSet class example:
+
+        >>> html = routed.render(max_diagrams=2).to_html()
+        >>> assert "<svg" in html
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Shared layout and drawing overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation; momenta are shown by default.
+        max_diagrams : int or None, optional
+            Maximum number of preview diagrams; None includes the full collection.
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Display a static summary and, with anywidget, a live browser of every diagram.
+
+        Examples
+        --------
+        Using the RoutedSet class example:
+
+        >>> bundle = routed._repr_mimebundle_(include=["text/plain", "text/html"])
+        >>> assert "RoutedSet" in bundle["text/html"]
+
+        Parameters
+        ----------
+        include : sequence[str] or None, optional
+            MIME types to include; None permits every supported representation.
+        exclude : sequence[str] or None, optional
+            MIME types to omit from the returned bundle.
+        """
+    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[SignedRoutedDiagram]:
+        r"""
+        Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+
+        In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
+        installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+
+        Examples
+        --------
+        Using the RoutedSet class example:
+
+        >>> explorer = routed.widget(selected=0)  # Requires marimo or anywidget.
+
+        Parameters
+        ----------
+        selected : int or None, optional
+            Initial diagram index (supports negative Python indices); None opens the default view.
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Return Marimo MIME data for the live browser, or the static summary without anywidget.
+
+        Examples
+        --------
+        Using the RoutedSet class example:
+
+        >>> mime_type, data = routed._mime_()
+        >>> assert mime_type and data
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render topologies with their dressing counts and signed sample diagrams without constructing numerators.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert "RoutedSet" in routed._repr_html_()
+        """
 
 @typing.final
 class Run:
@@ -11730,7 +13058,7 @@ class Run:
         >>> run.cancellation.cancel()
         >>> assert run.cancellation.is_cancelled
         """
-    def __new__(cls, *, threads: typing.Optional[builtins.int] = None, classes: typing.Optional[Classes] = None, parallel: builtins.bool = True, check_heredity: builtins.bool = False, cancellation: typing.Optional[CancellationToken] = None, progress: typing.Optional[typing.Any] = None, thread_safe: builtins.bool = False) -> Run:
+    def __new__(cls, *, threads: typing.Optional[builtins.int] = None, classes: typing.Optional[Classes] = None, parallel: builtins.bool = True, check_heredity: builtins.bool = False, cancellation: typing.Optional[CancellationToken] = None, progress: typing.Literal['auto'] | collections.abc.Callable[[GenerationProgress], bool | None] | None = 'auto', thread_safe: builtins.bool = False) -> Run:
         r"""
         Construct execution controls.
 
@@ -11753,8 +13081,10 @@ class Run:
         cancellation : CancellationToken or None, optional
             Shared cancellation flag; None creates an execution control token.
         progress : callable, str or None, optional
-            Calling-thread observer of each stage's latest snapshot, at most every 150 ms;
-            "auto" for notebook display, or None.
+            Defaults to "auto": show a live Marimo progress bar (for stages with a known
+            total) or spinner (for unknown totals) when running in a Marimo notebook.
+            Pass None to disable progress display, or a calling-thread observer receiving
+            each stage's latest snapshot (at most every 150 ms).
         thread_safe : bool, optional
             Opt into one reused predicate worker; Graph snapshots require False.
         """
@@ -11896,6 +13226,72 @@ class SignedRoutedDiagram:
 
         >>> first.validate()
         """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Describe the finalized routed diagram name, sign, and symmetry weight.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert "SignedRoutedDiagram(" in repr(first)
+        """
+    def render(self, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None) -> DiagramView:
+        r"""
+        Draw this signed geometry with its momentum routing without constructing numerators.
+
+        Examples
+        --------
+        Using the SignedRoutedDiagram class example:
+
+        >>> svg = first.render().to_svg()
+        >>> assert svg.startswith("<svg")
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Shared layout and drawing overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation; momenta are shown by default.
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Display the native drawing and its summary in the requested MIME types.
+
+        Examples
+        --------
+        Using the SignedRoutedDiagram class example:
+
+        >>> bundle = first._repr_mimebundle_(include=["text/html"])
+        >>> assert "<svg" in bundle["text/html"]
+
+        Parameters
+        ----------
+        include : sequence[str] or None, optional
+            MIME types to include; None permits every supported representation.
+        exclude : sequence[str] or None, optional
+            MIME types to omit from the returned bundle.
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Return Marimo MIME data for the native drawing.
+
+        Examples
+        --------
+        Using the SignedRoutedDiagram class example in a Marimo notebook:
+
+        >>> mime_type, data = first._mime_()
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this finalized signed geometry as an HTML summary card without constructing numerators.
+
+        Examples
+        --------
+        Using the class example:
+
+        >>> assert "SignedRoutedDiagram" in first._repr_html_()
+        """
 
 @typing.final
 class Skeleton:
@@ -11970,6 +13366,62 @@ class Skeleton:
 
         >>> assert "loops=0" in repr(skeleton)
         """
+    def render(self, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None) -> DiagramView:
+        r"""
+        Draw the untyped wireframe of this skeleton without constructing numerators.
+
+        Examples
+        --------
+        Using the Skeleton class example:
+
+        >>> svg = skeleton.render().to_svg()
+        >>> assert svg.startswith("<svg")
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Shared layout and drawing overrides.
+        style : DiagramStyle or None, optional
+            Edge and node index labels; a skeleton has neither particle lines nor momenta.
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Display the native drawing and its summary in the requested MIME types.
+
+        Examples
+        --------
+        Using the Skeleton class example:
+
+        >>> bundle = skeleton._repr_mimebundle_(include=["text/html"])
+        >>> assert "<svg" in bundle["text/html"]
+
+        Parameters
+        ----------
+        include : sequence[str] or None, optional
+            MIME types to include; None permits every supported representation.
+        exclude : sequence[str] or None, optional
+            MIME types to omit from the returned bundle.
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Return Marimo MIME data for the native drawing.
+
+        Examples
+        --------
+        Using the Skeleton class example in a Marimo notebook:
+
+        >>> mime_type, data = skeleton._mime_()
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this skeleton summary as an HTML card.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "Skeleton" in skeleton._repr_html_()
+        """
 
 @typing.final
 class SkeletonIterator:
@@ -11996,7 +13448,7 @@ class SkeletonIterator:
 
         >>> assert iter(iterator) is iterator
         """
-    def __next__(self) -> typing.Optional[Skeleton]:
+    def __next__(self) -> Skeleton:
         r"""
         Return the next retained item, or raise StopIteration at exhaustion.
 
@@ -12116,7 +13568,7 @@ class SquaredAmplitude:
         >>> assert set(summed.color_summed) == {leg.index for leg in amplitude.legs}
         """
     @staticmethod
-    def from_diagram(diagram: FeynmanDiagram, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> SquaredAmplitude:
+    def from_diagram(diagram: FeynmanDiagram, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> SquaredAmplitude:
         r"""
         Construct the coherent square of a single unsewn diagram.
 
@@ -13422,7 +14874,8 @@ class ThreeMomentum:
 @typing.final
 class TopologyRules:
     r"""
-    Topology constraints with shared native defaults and no process-dependent presets.
+    Topology constraints with shared native defaults. The defaults are unrestricted; the only
+    preset, amputated(), is the same opt-in as Rust's TopologyRules::amputated().
 
     Examples
     --------
@@ -13513,14 +14966,15 @@ class TopologyRules:
         --------
         >>> assert 1 not in hep.TopologyRules(factorized_loops=hep.Range.exact(0)).factorized_loops
         """
-    def __new__(cls, *, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto] = None, tadpoles: typing.Optional[Veto] = None, snails: typing.Optional[Veto] = None, fermion_loops: typing.Optional[Range] = None, factorized_loops: typing.Optional[Range] = None) -> TopologyRules:
+    def __new__(cls, *, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto] = None, tadpoles: typing.Optional[Veto] = None, snails: typing.Optional[Veto] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
         r"""
         Set independent topology constraints for discovery.
 
         Examples
         --------
-        >>> rules = hep.TopologyRules(max_vertices=4, fermion_loops=hep.Range.exact(0))
+        >>> rules = hep.TopologyRules(max_vertices=4, fermion_loops=0, factorized_loops=(0, 1))
         >>> assert rules.max_vertices == 4 and 1 not in rules.fermion_loops
+        >>> assert 1 in rules.factorized_loops and 2 not in rules.factorized_loops
 
         Parameters
         ----------
@@ -13538,10 +14992,52 @@ class TopologyRules:
             Mass-qualified tadpole veto; None disables it.
         snails : Veto | None
             Mass-qualified snail veto; None disables it.
-        fermion_loops : Range | None
-            Allowed number of closed fermion loops; None is unrestricted.
-        factorized_loops : Range | None
-            Allowed number of factorized loops; None is unrestricted.
+        fermion_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of closed fermion loops; an int is exact, a pair matches
+            Range.between (Range.at_least for a None maximum), and None is unrestricted.
+        factorized_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of factorized loops, with the same shorthands; None is unrestricted.
+        """
+    @staticmethod
+    def amputated(*, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto] = None, tadpoles: typing.Optional[Veto] = None, snails: typing.Optional[Veto] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
+        r"""
+        Amputated-amplitude preset shared with Rust's TopologyRules::amputated(): enable the
+        self_energies, tadpoles and snails vetoes for both massive and massless insertions
+        (Veto.all()). All other fields retain their TopologyRules() defaults.
+
+        The keywords match the constructor. Omitted or None self_energies, tadpoles and snails
+        keep the preset's Veto.all(); an explicit Veto, such as Veto() or Veto.massless(),
+        replaces it.
+
+        Examples
+        --------
+        >>> rules = hep.TopologyRules.amputated(snails=hep.Veto.massless())
+        >>> assert rules.self_energies.enabled() and rules.tadpoles.enabled()
+        >>> assert repr(rules.snails) == repr(hep.Veto.massless())
+        >>> assert not hep.TopologyRules.amputated(tadpoles=hep.Veto()).tadpoles.enabled()
+
+        Parameters
+        ----------
+        bridges : Bridges | None
+            Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.
+        self_loops : bool
+            Allow graph edges joining a vertex to itself.
+        zero_flow_edges : bool
+            Allow edges carrying identically zero momentum.
+        max_vertices : int | None
+            Optional upper bound on the number of internal vertices.
+        self_energies : Veto | None
+            Mass-qualified self-energy veto; None keeps Veto.all().
+        tadpoles : Veto | None
+            Mass-qualified tadpole veto; None keeps Veto.all().
+        snails : Veto | None
+            Mass-qualified snail veto; None keeps Veto.all().
+        fermion_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of closed fermion loops, with the constructor's shorthands; None is
+            unrestricted.
+        factorized_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of factorized loops, with the constructor's shorthands; None is
+            unrestricted.
         """
     def __repr__(self) -> builtins.str:
         r"""
