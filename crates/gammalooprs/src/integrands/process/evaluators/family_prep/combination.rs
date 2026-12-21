@@ -1,6 +1,6 @@
 //! Combination of shared tensor family products into closed joint families.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use color_eyre::Result;
@@ -191,13 +191,13 @@ pub(crate) fn combine_numerator_families(
             if !dangling(core).is_some_and(|slots| slots.is_empty()) {
                 return None;
             }
-            // Avoid eagerly fusing distinct non-trivial families whose open
-            // interfaces have bounded concrete size: keeping them separate
-            // lets each family contract once in Spenso, share components
-            // across independent argument rows, and avoid Cartesian call blowups.
-            // Also allow at most one oversized tensor network (e.g. a disjoint
-            // wood cograph `resnum`) to stay separate so it can be raw-inlined
-            // into the outer Spenso contraction alongside bounded UV families.
+            // Keep exactly one oversized tensor network (e.g. a disjoint wood
+            // cograph `resnum`) separate from distinct non-trivial bounded
+            // families, so it can be raw-inlined into the outer Spenso
+            // contraction alongside them instead of being expanded into joint
+            // bodies. Products of bounded families alone are fused: leaving
+            // them separate moves every contraction of their open components
+            // into the outer atoms, which grows by the number of products.
             let distinct_families = calls
                 .windows(2)
                 .any(|pair| pair[0].family != pair[1].family);
@@ -230,7 +230,7 @@ pub(crate) fn combine_numerator_families(
                 }
             }
             let interfaces_allow_separate =
-                !oversized_non_inlinable && bounded_count > 0 && oversized_inlinable_count <= 1;
+                !oversized_non_inlinable && bounded_count > 0 && oversized_inlinable_count == 1;
             if distinct_families && has_nontrivial_body && interfaces_allow_separate {
                 return None;
             }
@@ -349,18 +349,42 @@ pub(crate) fn combine_numerator_families(
         });
         all_bounded && has_nontrivial && dangling(part).is_some_and(|slots| !slots.is_empty())
     };
+    // Expanding a product of several bounded open family sums multiplies their
+    // terms into a Cartesian set of joint calls. Keeping such factored sums
+    // opaque contracts each family once instead. A single sum in a product
+    // expands linearly, so it is collected into closed joint bodies, which
+    // avoids contracting its open components in the outer network.
+    let collect_factored_open_sums = |root: AtomView<'_>| {
+        let mut sums = HashSet::new();
+        root.visitor(&mut |part| {
+            if let AtomView::Mul(product) = part {
+                let open_sums = product
+                    .iter()
+                    .filter(|&factor| is_bounded_nontrivial_open_sum(factor))
+                    .map(|factor| factor.to_owned())
+                    .collect::<Vec<_>>();
+                if open_sums.len() > 1 {
+                    sums.extend(open_sums);
+                }
+            }
+            true
+        });
+        sums
+    };
     let mut prepare_scope = |root: AtomView<'_>| {
         // Collect only the explicit sum over family calls. Complete tensor
-        // numerator sums and bounded non-trivial open-index family sums stay
-        // opaque (preserving factored disjoint-wood products), as do
+        // numerator sums and factored bounded non-trivial open-index family
+        // sums stay opaque (preserving factored disjoint-wood products), as do
         // independent scalar sums and all function/power scopes.
+        let factored_open_sums = collect_factored_open_sums(root);
         let collected = root.collect_with_map(|part| match part {
             AtomView::Fun(_) | AtomView::Pow(_) => true,
             AtomView::Add(_) => {
                 !has_family(part)
                     || (part != root
                         && (dangling(part).is_none_or(|slots| slots.is_empty())
-                            || is_bounded_nontrivial_open_sum(part)))
+                            || (!factored_open_sums.is_empty()
+                                && factored_open_sums.contains(&part.to_owned()))))
             }
             _ => false,
         });

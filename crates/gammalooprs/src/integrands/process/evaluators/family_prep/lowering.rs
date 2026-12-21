@@ -34,7 +34,7 @@ use super::family_cache::{
 use super::monomial_basis::{
     self, CachedMonomialDecomp, CachedMonomialEntry, CachedMonomialSlice, FormalArgDomain,
     MONOMIAL_BASIS_MAX_COMPONENT_BYTES, MONOMIAL_BASIS_MAX_SCALAR_BYTES,
-    MONOMIAL_BASIS_MIN_UNIQUE_CALLS,
+    MONOMIAL_BASIS_MIN_CALL_REDUCTION, MONOMIAL_BASIS_MIN_UNIQUE_CALLS,
 };
 use super::{CacheFormals, FamilyPrepContext, FamilySymbols, MAX_OPEN_FAMILY_INTERFACE_COMPONENTS};
 
@@ -786,7 +786,8 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
                     unique_calls.clamp(2, 16)
                 };
                 if num_monomials > 0
-                    && num_monomials < unique_calls
+                    && num_monomials.saturating_mul(MONOMIAL_BASIS_MIN_CALL_REDUCTION)
+                        <= unique_calls
                     && decomp.total_coeff_bytes
                         <= decomp.raw_unique_bytes.saturating_mul(max_footprint_mult)
                 {

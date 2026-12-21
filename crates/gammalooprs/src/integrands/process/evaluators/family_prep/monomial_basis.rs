@@ -13,6 +13,13 @@ use super::lowering::ComponentFamilyId;
 /// Minimum distinct call-site argument tuples before attempting exact
 /// monomial-basis decomposition of a polynomial numerator family.
 pub(super) const MONOMIAL_BASIS_MIN_UNIQUE_CALLS: usize = 3;
+/// Minimum factor by which a monomial-basis decomposition must reduce the
+/// distinct body evaluations of a family. Slices expand each body over the
+/// monomials of its formals and so forfeit its compact factorization, while
+/// every call occurrence evaluates the inlined monomial sum. Fewer distinct
+/// evaluations alone, such as 13 slices for 18 calls, cost more in Spenso,
+/// evaluator construction and memory than they save.
+pub(super) const MONOMIAL_BASIS_MIN_CALL_REDUCTION: usize = 2;
 /// Maximum single collected component body size in bytes considered for
 /// exact monomial-basis decomposition of an open-index tensor family.
 pub(crate) const MONOMIAL_BASIS_MAX_COMPONENT_BYTES: usize = 64 * 1024;

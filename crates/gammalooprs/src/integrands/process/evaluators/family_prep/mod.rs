@@ -286,12 +286,19 @@ impl EvaluatorStack {
             .iter()
             .map(|atom| cooking.try_cook(atom.as_atom_view()))
             .collect::<Result<Vec<_>, _>>()?;
-        let atoms = color_factoring::factor_color_from_numerator_families(
-            atoms,
-            &mut catalog,
-            param_builder,
-            symbols,
-        )?;
+        // Algebraic preprocessing simplifies color symbolically across each
+        // complete atom, so pulling color out of families first only repeats
+        // that work at every call occurrence.
+        let atoms = if settings.do_algebra {
+            atoms
+        } else {
+            color_factoring::factor_color_from_numerator_families(
+                atoms,
+                &mut catalog,
+                param_builder,
+                symbols,
+            )?
+        };
         let atoms = family_splitting::factor_disconnected_tensor_families(
             atoms,
             &mut catalog,

@@ -5165,7 +5165,7 @@ mod tests {
     }
 
     #[test]
-    fn open_index_nontrivial_families_stay_unfused_and_deduplicate_components_and_bodies() {
+    fn open_index_family_products_fuse_unless_factored_and_deduplicate_components_and_bodies() {
         test_initialise().unwrap();
         let family = symbol!("evaluator_test::open_unfused_family");
         let x = Atom::var(symbol!("evaluator_test::open_unfused_x"));
@@ -5202,45 +5202,71 @@ mod tests {
             )
         })
         .collect::<Vec<_>>();
-        let root = (function!(family, 0, 1) + function!(family, 0, 2)) * function!(family, 1, 3)
-            + function!(family, 0, 1) * function!(family, 2, 5);
+        // pad(1) = 80 and pad'(1) = 3240; each product of two bodies
+        // contracts its coad(8) and mink(4) metrics to 32.
+        let cases = [
+            // A single open sum expands into products that fuse into closed
+            // joint bodies:
+            // 32 * ((3 + 2x)(3 + pad) + (1 + x)(5 + pad)).
+            (
+                (function!(family, 0, 1) + function!(family, 0, 2)) * function!(family, 1, 3)
+                    + function!(family, 0, 1) * function!(family, 2, 5),
+                true,
+                [18_720.0, 733_792.0],
+            ),
+            // A product of open sums stays factored and unfused:
+            // 32 * (3 + x + pad)(8 + 2 pad).
+            (
+                (function!(family, 0, 1) + function!(family, 1, 2))
+                    * (function!(family, 1, 3) + function!(family, 2, 5)),
+                false,
+                [451_584.0, 34_841_856.0],
+            ),
+        ];
         let mut builder = ParamBuilder::new_empty();
         builder.pairs.additional_params = [x].into_iter().collect();
         builder.pairs.update_ranges();
         let settings = EvaluatorSettings::default();
-        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
-            &[root],
-            &builder,
-            &definitions,
-            &settings,
-            symbol!("evaluator_test::open_unfused_scalar"),
-            InliningPolicy::Always,
-        )
-        .unwrap();
-        // Distinct non-trivial open families stay unfused (no 2-arg joint body),
-        // diagonal coad(8) and spatial mink(4) copies deduplicate to 2 entries per
-        // unique family, and alpha-equivalent family 2 reuses family 1's entries.
-        assert!(prepared.reps.iter().all(|entry| entry.args.len() <= 1));
-        assert_eq!(prepared.reps.len(), 4);
-        let mut evaluator = GenericEvaluator::new_from_builder(
-            atoms,
-            &prepared,
-            Some(crate::utils::hyperdual_utils::simple_n_deriv_shape(1)),
-            settings.optimization_settings(),
-            &settings,
-        )
-        .unwrap();
-        let actual = <f64 as GenericEvaluatorFloat>::get_evaluator(&mut evaluator)(&[
-            Complex::new_re(F(1.0)),
-            Complex::new_re(F(1.0)),
-        ]);
-        let [DualOrNot::Dual(actual)] = actual.as_slice() else {
-            panic!("expected dual result")
-        };
-        assert_eq!(
-            actual.values,
-            vec![Complex::new_re(F(18_720.0)), Complex::new_re(F(733_792.0)),]
-        );
+        for (root, fused, expected) in cases {
+            let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+                &[root],
+                &builder,
+                &definitions,
+                &settings,
+                symbol!("evaluator_test::open_unfused_scalar"),
+                InliningPolicy::Always,
+            )
+            .unwrap();
+            if fused {
+                assert!(prepared.reps.iter().any(|entry| entry.args.len() == 2));
+            } else {
+                // Distinct non-trivial open families stay unfused (no 2-arg
+                // joint body), diagonal coad(8) and spatial mink(4) copies
+                // deduplicate to 2 entries per unique family, and
+                // alpha-equivalent family 2 reuses family 1's entries.
+                assert!(prepared.reps.iter().all(|entry| entry.args.len() <= 1));
+                assert_eq!(prepared.reps.len(), 4);
+            }
+            let mut evaluator = GenericEvaluator::new_from_builder(
+                atoms,
+                &prepared,
+                Some(crate::utils::hyperdual_utils::simple_n_deriv_shape(1)),
+                settings.optimization_settings(),
+                &settings,
+            )
+            .unwrap();
+            let actual = <f64 as GenericEvaluatorFloat>::get_evaluator(&mut evaluator)(&[
+                Complex::new_re(F(1.0)),
+                Complex::new_re(F(1.0)),
+            ]);
+            let [DualOrNot::Dual(actual)] = actual.as_slice() else {
+                panic!("expected dual result")
+            };
+            assert_eq!(
+                actual.values,
+                expected.map(|value| Complex::new_re(F(value))).to_vec()
+            );
+        }
     }
 
     #[test]
@@ -5265,11 +5291,14 @@ mod tests {
 
         // Family 0: polynomial in (sc, su, st) with higher powers su^2 and st^3.
         // On calls where sc=1, su in {-1,1}, st in {-1,0,1}:
-        //   sc * (x + su^2 * x^2 + su * st^3 * (x + 2) + st^2 * 3)
-        // reduces to only 3 monomials: {1, st^2, su*st}.
+        //   sc * (pad + x + su^2 * x^2 + su * st^3 * (x + 2) + st^2 * 3)
+        // reduces to only 3 monomials: {1, st^2, su*st}. The formal-free `pad`
+        // makes the family non-trivial, so a product of its open sum with
+        // another one stays factored.
         let poly_body = &lorentz
             * &sc
-            * (&x
+            * (&pad
+                + &x
                 + su.pow(2) * x.pow(2)
                 + &su * st.pow(3) * (&x + Atom::num(2))
                 + st.pow(2) * Atom::num(3));
@@ -5279,7 +5308,8 @@ mod tests {
         // (su=2 -> su^2=4 != 1) to verify domain-tagged alpha deduplication.
         let poly_body_general = &lorentz
             * &sc_gen
-            * (&x
+            * (&pad
+                + &x
                 + su_gen.pow(2) * x.pow(2)
                 + &su_gen * st_gen.pow(3) * (&x + Atom::num(2))
                 + st_gen.pow(2) * Atom::num(3));
@@ -5344,7 +5374,7 @@ mod tests {
         );
         // General-domain call on family 2 with su=2, st=2:
         let term2 = function!(family, 2, 1, 2, 2);
-        let root = (sum0 + term2) * function!(family, 1, 3);
+        let root = (sum0 + term2) * (function!(family, 1, 3) + function!(family, 1, 4));
 
         let mut builder = ParamBuilder::new_empty();
         builder.pairs.additional_params = [x.clone(), w.clone()].into_iter().collect();
@@ -5361,7 +5391,7 @@ mod tests {
         .unwrap();
 
         // Family 0 (6 calls -> 3 reduced monomials) must have been decomposed
-        // into zero-argument slices (args.is_empty()), while family 1 (1 call)
+        // into zero-argument slices (args.is_empty()), while family 1 (2 calls)
         // and family 2 (1 call on non-unit domain) keep their exact semantics.
         let fam0_entries = prepared
             .reps
@@ -5385,18 +5415,18 @@ mod tests {
 
         // Evaluate at x = 1.0, w = 2.0:
         // metric(mu, nu) * metric(mu, nu) = 4 in 4D Minkowski.
-        // pad(x=1) = 80, resnum(r=3, x=1) = 83.
+        // pad(x=1) = 80, resnum(r=3, x=1) + resnum(r=4, x=1) = 83 + 84.
         let xv = 1.0f64;
         let wv = 2.0f64;
         let eval_poly = |a: f64, b: f64, c: f64| {
-            a * (xv + b * b * xv * xv + b * c * c * c * (xv + 2.0) + c * c * 3.0)
+            a * (80.0 + xv + b * b * xv * xv + b * c * c * c * (xv + 2.0) + c * c * 3.0)
         };
         let mut expected_scalar = 0.0f64;
         for &(a, b, c, k) in &sign_tuples {
             expected_scalar += (wv + k as f64) * eval_poly(a as f64, b as f64, c as f64);
         }
         expected_scalar += eval_poly(1.0, 2.0, 2.0);
-        let expected = 4.0 * 83.0 * expected_scalar;
+        let expected = 4.0 * (83.0 + 84.0) * expected_scalar;
 
         let actual = scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(
             &mut evaluator,
@@ -5630,8 +5660,10 @@ mod tests {
         let nu = parse_lit!(spenso::mink(4, 2));
         let lorentz = function!(ETS.metric, &mu, &nu);
         let pad = (1..=80).fold(Atom::Zero, |acc, k| acc + x.pow(k));
+        // The formal-free `pad` makes both families non-trivial, so a product
+        // of their open sum with another one stays factored.
         let polynomial = |su: &Atom, st: &Atom| -> Atom {
-            &x + su.pow(2) * x.pow(2) + su * st.pow(3) * (&x + Atom::num(2)) + st.pow(2) * 3
+            &pad + &x + su.pow(2) * x.pow(2) + su * st.pow(3) * (&x + Atom::num(2)) + st.pow(2) * 3
         };
         // An integrand and its counterterm: equal bodies up to coupling powers,
         // the names of their private indices and the order of their formals,
@@ -5715,7 +5747,7 @@ mod tests {
                 (w_ref + Atom::num(k as i64)) * call
             })
         }));
-        let root = calls * function!(family, 2, 3);
+        let root = calls * (function!(family, 2, 3) + function!(family, 2, 4));
         let mut builder = ParamBuilder::new_empty();
         builder.pairs.additional_params = [x, g, w].into_iter().collect();
         builder.pairs.update_ranges();
@@ -5751,15 +5783,15 @@ mod tests {
         .unwrap();
         let (xv, gv, wv) = (1.0f64, 0.5f64, 2.0f64);
         let polynomial_value = |su: f64, st: f64| {
-            xv + su * su * xv * xv + su * st * st * st * (xv + 2.0) + st * st * 3.0
+            80.0 + xv + su * su * xv * xv + su * st * st * st * (xv + 2.0) + st * st * 3.0
         };
         let calls_value = sign_tuples
             .iter()
             .enumerate()
             .map(|(k, &(su, st))| (wv + k as f64) * polynomial_value(su as f64, st as f64))
             .sum::<f64>();
-        // metric(mu, nu) metric(mu, nu) = 4 and r + pad = 83 at x = 1.
-        let expected = 4.0 * 83.0 * (gv.powi(6) - gv.powi(4)) * calls_value;
+        // metric(mu, nu) metric(mu, nu) = 4 and r + pad = 83, 84 at x = 1.
+        let expected = 4.0 * (83.0 + 84.0) * (gv.powi(6) - gv.powi(4)) * calls_value;
         let actual = scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(
             &mut evaluator,
         )(
