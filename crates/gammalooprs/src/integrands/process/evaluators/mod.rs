@@ -5443,16 +5443,84 @@ mod tests {
     }
 
     #[test]
+    fn monomial_basis_decomposition_requires_enough_shared_work() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::monomial_work_family");
+        let x = Atom::var(symbol!("evaluator_test::monomial_work_x"));
+        let s = Atom::var(symbol!("evaluator_test::monomial_work_s"));
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x.clone()].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        // Both bodies have two monomials for four calls. Only the large one
+        // saves more evaluation work than the extra weighted terms cost.
+        for (terms, sliced) in [(1i64, false), (200, true)] {
+            let coefficient = Atom::sum((1..=terms).map(|k| x.pow(k)).collect::<Vec<_>>());
+            let definition = Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 0, &s),
+                    rhs: &s * &coefficient + 1,
+                    tags: vec![Atom::num(0)],
+                    args: vec![Indeterminate::try_from(s.clone()).unwrap()],
+                })
+                .unwrap(),
+            );
+            let root = Atom::sum(
+                (2i64..6)
+                    .map(|k| (&x + k) * function!(family, 0, k))
+                    .collect::<Vec<_>>(),
+            );
+            let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+                &[root],
+                &builder,
+                &[definition],
+                &settings,
+                symbol!("evaluator_test::monomial_work_scalar"),
+                InliningPolicy::Always,
+            )
+            .unwrap();
+            assert_eq!(prepared.reps.len(), if sliced { 2 } else { 1 });
+            assert!(
+                prepared
+                    .reps
+                    .iter()
+                    .all(|entry| entry.args.is_empty() == sliced)
+            );
+            let mut evaluator = GenericEvaluator::new_from_builder(
+                atoms,
+                &prepared,
+                None,
+                settings.optimization_settings(),
+                &settings,
+            )
+            .unwrap();
+            // sum_k (1 + k)(k terms + 1) at x = 1 for k = 2..=5.
+            let expected = (2i64..6).map(|k| (1 + k) * (k * terms + 1)).sum::<i64>();
+            assert_eq!(
+                scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(
+                    &mut evaluator
+                )(&[Complex::new_re(F(1.0))])),
+                Complex::new_re(F(expected as f64))
+            );
+        }
+    }
+
+    #[test]
     fn canonical_shadow_reuse_respects_combined_monomial_expansion_bound() {
         test_initialise().unwrap();
         let family = symbol!("evaluator_test::canonical_expansion_bound_family");
         let x = Atom::var(symbol!("evaluator_test::canonical_expansion_bound_x"));
         let s0 = Atom::var(symbol!("evaluator_test::canonical_expansion_bound_s0"));
         let s1 = Atom::var(symbol!("evaluator_test::canonical_expansion_bound_s1"));
+        // Heavy coefficients make slicing profitable, so only the expansion
+        // bound decides.
+        let pad = Atom::sum((1i64..=16).map(|k| x.pow(k)).collect::<Vec<_>>());
         let make_poly = |formal: &Atom, terms: usize| {
             Atom::sum(
                 (0..terms)
-                    .map(|k| (&x + Atom::num(k as i64 + 1)) * formal.pow(Atom::num(k as i64)))
+                    .map(|k| (&pad + Atom::num(k as i64 + 1)) * formal.pow(Atom::num(k as i64)))
                     .collect::<Vec<_>>(),
             )
         };
@@ -9254,8 +9322,9 @@ mod tests {
         ) -> (Vec<Atom>, Vec<Arc<NumeratorDefinition>>) {
             let mut catalog = FamilyCatalog::new(std::slice::from_ref(&self.definition)).unwrap();
             let atoms = factor_disconnected_tensor_families(
-                vec![root.clone()],
+                slice::from_ref(root),
                 &mut catalog,
+                &HashSet::from([0]),
                 &self.builder(),
                 rule,
                 &FamilySymbols {
@@ -9264,7 +9333,8 @@ mod tests {
                     ..FamilySymbols::fresh()
                 },
             )
-            .unwrap();
+            .unwrap()
+            .into_owned();
             (atoms, catalog.definitions().to_vec())
         }
     }
@@ -10007,8 +10077,9 @@ mod tests {
 
         let mut catalog = FamilyCatalog::new(&defs).unwrap();
         factor_disconnected_tensor_families(
-            vec![root.clone()],
+            slice::from_ref(&root),
             &mut catalog,
+            &(0..defs.len()).collect(),
             &builder,
             NumeratorFamilySplit::InterfaceSize,
             &FamilySymbols {

@@ -1,6 +1,7 @@
 //! Factoring of open color basis tensors out of numerator families.
 
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use color_eyre::Result;
@@ -59,15 +60,17 @@ fn color_collect_filter() -> TensorCollectFilter<3> {
     ])
 }
 
-/// Pull open color basis tensors out of numerator family definitions so each
-/// family retains only its Lorentz/spinor/scalar ports, then simplify pure
+/// Pull open color basis tensors out of the `candidates` so each of these
+/// families retains only its Lorentz/spinor/scalar ports, then simplify pure
 /// color tensor products symbolically across the outer atoms before Spenso.
-pub(super) fn factor_color_from_numerator_families(
-    atoms: Vec<Atom>,
+/// Returns the borrowed `atoms` when no family is factored.
+pub(super) fn factor_color_from_numerator_families<'a>(
+    atoms: &'a [Atom],
     catalog: &mut FamilyCatalog,
+    candidates: &HashSet<usize>,
     param_builder: &ParamBuilder,
     symbols: &FamilySymbols,
-) -> Result<Vec<Atom>> {
+) -> Result<Cow<'a, [Atom]>> {
     let filter = color_collect_filter();
     let supplied_families = catalog.definitions().len();
     // Original families absent from this map stay unchanged.
@@ -75,6 +78,9 @@ pub(super) fn factor_color_from_numerator_families(
     let mut factored_families = 0usize;
 
     for family_index in 0..supplied_families {
+        if !candidates.contains(&family_index) {
+            continue;
+        }
         let definition = Arc::clone(&catalog.definitions()[family_index]);
         let slots = definition.rhs.structure().logical_slots();
         if !slots.iter().any(|slot| is_color_rep(slot.rep_name())) {
@@ -169,12 +175,12 @@ pub(super) fn factor_color_from_numerator_families(
     }
 
     if replacements.is_empty() {
-        return Ok(atoms);
+        return Ok(Cow::Borrowed(atoms));
     }
 
     let mut private_indices = PrivateIndexAllocator::new(&symbols.color_private_prefix);
     let rewritten_atoms = atoms
-        .into_iter()
+        .iter()
         .map(|atom| {
             atom.replace_map(|view, _, out| {
                 let AtomView::Fun(call) = view else {
@@ -227,7 +233,7 @@ pub(super) fn factor_color_from_numerator_families(
         "Factored color tensors out of open numerator families"
     );
 
-    Ok(simplified_atoms)
+    Ok(Cow::Owned(simplified_atoms))
 }
 
 /// Factor common pure-color tensors out of additive sums and simplify

@@ -1,8 +1,9 @@
 //! Preparation of shared numerator families for one evaluator stack.
 //!
-//! The phases run in this order: catalog validation, cooking, color factoring,
-//! family splitting, combination, reference survey, family lowering, outer
-//! lowering and reachability pruning of the generated functions.
+//! The phases run in this order: catalog validation, cooking, combination,
+//! reference survey, family lowering, outer lowering and reachability pruning of
+//! the generated functions. Families whose open interface survives combination
+//! are first color factored and split, then combined again.
 
 mod catalog;
 mod color_factoring;
@@ -12,6 +13,7 @@ mod family_splitting;
 mod lowering;
 mod monomial_basis;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -33,6 +35,7 @@ use crate::debug_tags;
 use crate::integrands::process::ParamBuilder;
 use crate::integrands::process::param_builder::NumeratorDefinition;
 use crate::processes::EvaluatorSettings;
+use crate::processes::NumeratorFamilySplit;
 
 use super::compact_factors;
 use super::{EvaluatorStack, NETWORK_SCALAR_ALIAS_SCOPE};
@@ -42,8 +45,9 @@ use catalog::FamilyKey;
 
 #[cfg(test)]
 pub(super) use catalog::{FamilyShadowInfo, shared_factor_families};
+pub(super) use combination::CombinedFamilies;
 #[cfg(test)]
-pub(super) use combination::{CombinedFamilies, combine_numerator_families};
+pub(super) use combination::combine_numerator_families;
 #[cfg(test)]
 pub(super) use family_cache::COMPONENT_COLLECTION_TEST_STATE;
 pub(crate) use family_cache::PreparedNumeratorFamilyCache;
@@ -231,6 +235,79 @@ fn is_structural_function(view: AtomView<'_>) -> bool {
             if [*SYM, *ANTISYM, *CYCLIC].contains(&fun.get_symbol()))
 }
 
+/// Combine the family products of `atoms`, factoring color out of and splitting
+/// only the families whose open interface survives combination.
+///
+/// Both rewrites shrink the open interfaces that are contracted in the outer
+/// network. A family that combination closes in a joint body has none there:
+/// rewriting it first only multiplies the calls and joint bodies to prepare, and
+/// can leave its parts open in the outer network. A combination of the supplied
+/// families therefore selects the families to rewrite, and is kept when nothing
+/// is rewritten. Formal-support splitting is requested to keep classes of closed
+/// families apart, so it applies to every family before combination.
+fn combine_after_rewriting_open_families(
+    atoms: &[Atom],
+    catalog: &mut FamilyCatalog,
+    ctx: &FamilyPrepContext<'_>,
+) -> Result<CombinedFamilies> {
+    let FamilyPrepContext {
+        param_builder,
+        settings,
+        symbols,
+        ..
+    } = ctx;
+    let started = Instant::now();
+    let supplied_families = catalog.definitions().len();
+    let (supplied, mut candidates) = match settings.numerator_family_split {
+        NumeratorFamilySplit::InterfaceSize => {
+            let combined =
+                combination::combine_numerator_families(atoms, catalog, param_builder, symbols)?;
+            let open_families = catalog.called_open_families(&combined.atoms);
+            (Some(combined), open_families)
+        }
+        NumeratorFamilySplit::FormalSupport => (None, (0..supplied_families).collect()),
+    };
+    let candidate_families = candidates.len();
+    // Algebraic preprocessing simplifies color inside `preprocess_tensor` for
+    // lowered family bodies and across raw-inlined outer atoms, so factoring
+    // color out of families first duplicates that work.
+    let factored = if settings.do_algebra {
+        Cow::Borrowed(atoms)
+    } else {
+        color_factoring::factor_color_from_numerator_families(
+            atoms,
+            catalog,
+            &candidates,
+            param_builder,
+            symbols,
+        )?
+    };
+    candidates.extend(supplied_families..catalog.definitions().len());
+    let split = family_splitting::factor_disconnected_tensor_families(
+        &factored,
+        catalog,
+        &candidates,
+        param_builder,
+        settings.numerator_family_split,
+        symbols,
+    )?;
+    let unchanged = matches!((&factored, &split), (Cow::Borrowed(_), Cow::Borrowed(_)));
+    let combined = match supplied {
+        Some(combined) if unchanged => combined,
+        _ => combination::combine_numerator_families(&split, catalog, param_builder, symbols)?,
+    };
+    debug_tags!(#generation, #profile, #summary;
+        stage = "evaluator_stack_numerator_families_combined",
+        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+        supplied_families,
+        candidate_families,
+        total_families = catalog.definitions().len(),
+        combined_families = combined.joints.len(),
+        "Combined closed numerator tensor families"
+    );
+    Ok(combined)
+}
+
 impl EvaluatorStack {
     /// Contract each shared numerator body once, then expose only its scalar
     /// components to the evaluator. Formal branch coefficients remain arguments
@@ -286,36 +363,7 @@ impl EvaluatorStack {
             .iter()
             .map(|atom| cooking.try_cook(atom.as_atom_view()))
             .collect::<Result<Vec<_>, _>>()?;
-        // Algebraic preprocessing simplifies color inside `preprocess_tensor`
-        // for lowered family bodies and across raw-inlined outer atoms, so
-        // factoring color out of families first duplicates that work.
-        let atoms = if settings.do_algebra {
-            atoms
-        } else {
-            color_factoring::factor_color_from_numerator_families(
-                atoms,
-                &mut catalog,
-                param_builder,
-                symbols,
-            )?
-        };
-        let atoms = family_splitting::factor_disconnected_tensor_families(
-            atoms,
-            &mut catalog,
-            param_builder,
-            settings.numerator_family_split,
-            symbols,
-        )?;
-        let combination_started = Instant::now();
-        let combined =
-            combination::combine_numerator_families(&atoms, &catalog, param_builder, symbols)?;
-        debug_tags!(#generation, #profile, #summary;
-            stage = "evaluator_stack_numerator_families_combined",
-            elapsed_ms = combination_started.elapsed().as_secs_f64() * 1000.0,
-            supplied_families = catalog.definitions().len(),
-            combined_families = combined.joints.len(),
-            "Combined closed numerator tensor families"
-        );
+        let combined = combine_after_rewriting_open_families(&atoms, &mut catalog, &ctx)?;
         let atoms = combined.atoms;
         for entry in combined.joints {
             let key = FamilyKey {
@@ -356,7 +404,90 @@ impl EvaluatorStack {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
+    use spenso::network::library::symbolic::ETS;
+
+    use crate::initialisation::test_initialise;
+    use crate::integrands::process::param_builder::FnMapEntry;
+
     use super::*;
+
+    /// Family `tag` with body `delta(a, b) g(mu, nu) (s + padding)`, whose open
+    /// interface has 1024 components.
+    fn open_family(head: Symbol, tag: usize, padding: &Atom) -> Arc<NumeratorDefinition> {
+        let formal = Atom::var(symbol!("family_prep_test::s"));
+        let color = function!(
+            ETS.metric,
+            parse_lit!(spenso::coad(8, 1)),
+            parse_lit!(spenso::coad(8, 2))
+        );
+        let lorentz = function!(
+            ETS.metric,
+            parse_lit!(spenso::mink(4, 1)),
+            parse_lit!(spenso::mink(4, 2))
+        );
+        Arc::new(
+            NumeratorDefinition::try_from(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: function!(head, tag, &formal),
+                rhs: color * lorentz * (&formal + padding),
+                tags: vec![Atom::num(tag)],
+                args: vec![Indeterminate::try_from(formal).unwrap()],
+            })
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn only_families_left_open_by_combination_are_factored_and_split() {
+        test_initialise().unwrap();
+        let head = symbol!("family_prep_test::open_family");
+        let x = Atom::var(symbol!("family_prep_test::x"));
+        let padding = Atom::sum((1i64..=80).map(|power| x.pow(power)).collect::<Vec<_>>());
+        assert!(padding.as_view().get_byte_size() >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES);
+        let definitions = [
+            open_family(head, 0, &padding),
+            open_family(head, 1, &(&padding + 1)),
+        ];
+        let sum = |tag: usize| function!(head, tag, 1) + function!(head, tag, 2);
+        // One product closes in a joint body; a product of open sums stays factored.
+        let closed = function!(head, 0, 1) * function!(head, 1, 2);
+        let open = sum(0) * sum(1);
+        let builder = ParamBuilder::new_empty();
+        for do_algebra in [false, true] {
+            let settings = EvaluatorSettings {
+                do_algebra,
+                ..EvaluatorSettings::default()
+            };
+            let ctx = FamilyPrepContext::new(
+                &builder,
+                &settings,
+                symbol!("family_prep_test::alias"),
+                InliningPolicy::Always,
+            );
+            let combine = |root: &Atom| {
+                let mut catalog = FamilyCatalog::new(&definitions).unwrap();
+                let combined = combine_after_rewriting_open_families(
+                    slice::from_ref(root),
+                    &mut catalog,
+                    &ctx,
+                )
+                .unwrap();
+                (combined, catalog.definitions().len())
+            };
+
+            let (combined, families) = combine(&closed);
+            assert_eq!(families, definitions.len());
+            assert_eq!(combined.joints.len(), 1);
+            assert!(!combined.atoms[0].contains_symbol(head));
+
+            let (combined, families) = combine(&open);
+            assert!(families > definitions.len());
+            assert!(!combined.atoms[0].contains_symbol(head));
+        }
+    }
 
     #[test]
     fn cache_formal_pools_share_interned_symbols() {

@@ -34,7 +34,7 @@ use super::family_cache::{
 use super::monomial_basis::{
     self, CachedMonomialDecomp, CachedMonomialEntry, CachedMonomialSlice, FormalArgDomain,
     MONOMIAL_BASIS_MAX_COMPONENT_BYTES, MONOMIAL_BASIS_MAX_SCALAR_BYTES,
-    MONOMIAL_BASIS_MIN_UNIQUE_CALLS,
+    MONOMIAL_BASIS_MIN_UNIQUE_CALLS, ShadowCalls,
 };
 use super::{CacheFormals, FamilyPrepContext, FamilySymbols, MAX_OPEN_FAMILY_INTERFACE_COMPONENTS};
 
@@ -221,6 +221,29 @@ impl FamilySignature<'_> {
             && catalog::open_interface_component_count(rhs)
                 .is_none_or(|count| count > MAX_OPEN_FAMILY_INTERFACE_COMPONENTS)
             && rhs.expression().validate_chain_like_nesting().is_ok()
+    }
+}
+
+/// Monomial-basis limits of the families that share one canonical shadow.
+#[derive(Clone, Copy)]
+struct ShadowGroup {
+    /// Largest accepted basis, bounding both each member and the combined
+    /// weighted elements of the group.
+    max_monomials: usize,
+    calls: ShadowCalls,
+}
+
+impl ShadowGroup {
+    fn new(members: &[ShadowCalls]) -> Self {
+        Self {
+            max_monomials: monomial_basis::group_max_monomials(
+                members.iter().map(|calls| calls.unique),
+            ),
+            calls: ShadowCalls {
+                unique: members.iter().map(|calls| calls.unique).sum(),
+                sites: members.iter().map(|calls| calls.sites).sum(),
+            },
+        }
     }
 }
 
@@ -443,10 +466,8 @@ struct FamilyLowerer<'a, 'c> {
     /// Families whose joint-component lowering keeps their mutual
     /// cancellations exact.
     shared_factor_families: HashSet<usize>,
-    /// Shared monomial-basis budget per canonical shadow group, bounding both
-    /// each member and the combined weighted elements across all families
-    /// reusing the same canonical shadow.
-    canonical_group_max_monomials: HashMap<CanonicalFamilyKey, usize>,
+    /// Families reusing each canonical shadow.
+    canonical_groups: HashMap<CanonicalFamilyKey, ShadowGroup>,
     alias_symbol: Symbol,
 }
 
@@ -462,7 +483,7 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
             survey,
             cache_formals,
             shared_factor_families: HashSet::new(),
-            canonical_group_max_monomials: HashMap::new(),
+            canonical_groups: HashMap::new(),
             alias_symbol: family_cache::cache_alias_symbol(),
         }
     }
@@ -526,6 +547,19 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
             captured_arguments,
             unique_calls: call_args.map_or(0, HashSet::len),
             inlining,
+        }
+    }
+
+    /// Calls of one family alone.
+    fn shadow_calls(&self, signature: &FamilySignature<'_>) -> ShadowCalls {
+        ShadowCalls {
+            unique: signature.unique_calls,
+            sites: self
+                .survey
+                .call_sites
+                .get(&signature.index)
+                .copied()
+                .unwrap_or(0),
         }
     }
 
@@ -653,14 +687,14 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
             &mut uncached_body
         };
 
-        let max_monomials = canonical_key
+        let group = canonical_key
             .as_ref()
-            .and_then(|key| self.canonical_group_max_monomials.get(key).copied())
-            .unwrap_or_else(|| monomial_basis::max_monomials(signature.unique_calls));
+            .and_then(|key| self.canonical_groups.get(key).copied())
+            .unwrap_or_else(|| ShadowGroup::new(&[self.shadow_calls(&signature)]));
         let shadow = match cached_body {
             CachedFamilyBody::ScalarConst(value) => value.clone(),
             CachedFamilyBody::Tensor(body) => {
-                self.lower_tensor_body(&signature, body, max_monomials, output)
+                self.lower_tensor_body(&signature, body, group, output)
             }
         };
         if let Some(key) = canonical_key {
@@ -677,16 +711,14 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
         &self,
         signature: &FamilySignature<'_>,
         body: &mut TensorFamilyBody,
-        max_monomials: usize,
+        group: ShadowGroup,
         output: &mut LoweringOutput,
     ) -> Atom {
         let rebinder = BodyRebinder::new(self, signature, &body.aliases);
         output.emit_aliases(signature, &body.aliases, &rebinder);
         // Try monomial-basis decomposition directly on raw entries BEFORE
         // spending time running `collect_compact_factors()` on undecomposed bodies.
-        if let Some(shadow) =
-            self.lower_monomial_basis(signature, body, max_monomials, &rebinder, output)
-        {
+        if let Some(shadow) = self.lower_monomial_basis(signature, body, group, &rebinder, output) {
             return shadow;
         }
         self.lower_standard_components(signature, body, &rebinder, output)
@@ -726,10 +758,14 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
         &self,
         signature: &FamilySignature<'_>,
         body: &mut TensorFamilyBody,
-        max_monomials: usize,
+        group: ShadowGroup,
         rebinder: &BodyRebinder<'_>,
         output: &mut LoweringOutput,
     ) -> Option<Atom> {
+        let ShadowGroup {
+            max_monomials,
+            calls,
+        } = group;
         let family_index = signature.index;
         let formal_count = signature.formal_args.len();
         let unique_calls = signature.unique_calls;
@@ -809,6 +845,7 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
                     && num_monomials <= max_monomials
                     && decomp.total_coeff_bytes
                         <= decomp.raw_unique_bytes.saturating_mul(max_footprint_mult)
+                    && decomp.reduces_work(calls, entries)
                 {
                     let shadow = output.emit_monomial_slices(
                         signature,
@@ -822,7 +859,9 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
                         stage = "evaluator_family_monomial_basis_decomposed",
                         family_index,
                         unique_calls,
+                        call_sites = calls.sites,
                         monomials = num_monomials,
+                        entries,
                         raw_unique_bytes = decomp.raw_unique_bytes,
                         total_coeff_bytes = decomp.total_coeff_bytes,
                         open_interface,
@@ -832,10 +871,11 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
                 } else {
                     debug_tags!(#generation, #profile, #compile, #summary;
                         stage = "evaluator_family_monomial_basis_skipped",
-                        reason = "footprint_or_count",
+                        reason = "unprofitable",
                         family_index,
                         formal_count,
                         unique_calls,
+                        call_sites = calls.sites,
                         monomials = num_monomials,
                         entries,
                         max_raw_bytes,
@@ -1043,7 +1083,7 @@ pub(super) fn lower_families(
         .iter()
         .map(|signature| lowerer.canonical_key(signature))
         .collect::<Vec<_>>();
-    let mut group_calls = HashMap::<CanonicalFamilyKey, Vec<usize>>::new();
+    let mut group_calls = HashMap::<CanonicalFamilyKey, Vec<ShadowCalls>>::new();
     let mut shadow_index = HashMap::<usize, usize>::with_capacity(signatures.len());
     for (position, (signature, key)) in signatures.iter().zip(&canonical_keys).enumerate() {
         shadow_index.insert(signature.index, position);
@@ -1053,12 +1093,12 @@ pub(super) fn lower_families(
             group_calls
                 .entry(key.clone())
                 .or_default()
-                .push(signature.unique_calls);
+                .push(lowerer.shadow_calls(signature));
         }
     }
-    lowerer.canonical_group_max_monomials = group_calls
+    lowerer.canonical_groups = group_calls
         .into_iter()
-        .map(|(key, calls)| (key, monomial_basis::group_max_monomials(calls)))
+        .map(|(key, members)| (key, ShadowGroup::new(&members)))
         .collect();
     lowerer.shared_factor_families = catalog::shared_factor_families(
         definitions,

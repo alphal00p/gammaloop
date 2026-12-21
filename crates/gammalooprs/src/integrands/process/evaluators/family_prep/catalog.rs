@@ -47,6 +47,8 @@ pub(super) struct CallSurvey {
     pub(super) referenced: HashSet<usize>,
     /// Distinct argument tuples of every family with formal arguments.
     pub(super) unique_call_args: HashMap<usize, HashSet<Vec<Atom>>>,
+    /// Number of call sites of every referenced family.
+    pub(super) call_sites: HashMap<usize, usize>,
 }
 
 impl FamilyCatalog {
@@ -218,6 +220,23 @@ impl FamilyCatalog {
         !captured && !parameterized_slot
     }
 
+    /// Families with an open tensor interface that `atoms` call directly.
+    pub(super) fn called_open_families(&self, atoms: &[Atom]) -> HashSet<usize> {
+        let mut called = HashSet::new();
+        for atom in atoms {
+            atom.as_view().visitor(&mut |view| {
+                if let AtomView::Fun(call) = view
+                    && let Some(family) = self.lookup(call)
+                    && !self.definitions[family].rhs.is_scalar()
+                {
+                    called.insert(family);
+                }
+                true
+            });
+        }
+        called
+    }
+
     /// Survey the family calls of the outer atoms.
     ///
     /// Every call with a registered head must name a known family with its
@@ -248,6 +267,7 @@ impl FamilyCatalog {
                     return false;
                 }
                 survey.referenced.insert(index);
+                *survey.call_sites.entry(index).or_default() += 1;
                 if !self.definitions[index].args.is_empty() {
                     survey
                         .unique_call_args

@@ -1,5 +1,6 @@
 //! Splitting of large or formal-separable product families into sub-families.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem;
@@ -848,19 +849,22 @@ impl SplitFamily {
 /// depend on (see [`FormalSupportFactors::split`]). Its classes are named
 /// with `symbols.formal_support`, so their components can be inlined jointly.
 /// Other split parts are named with `symbols.split_factored`.
-pub(crate) fn factor_disconnected_tensor_families(
-    atoms: Vec<Atom>,
+///
+/// Only `candidates` are split. Returns the borrowed `atoms` when no family is.
+pub(crate) fn factor_disconnected_tensor_families<'a>(
+    atoms: &'a [Atom],
     catalog: &mut FamilyCatalog,
+    candidates: &HashSet<usize>,
     param_builder: &ParamBuilder,
     split_rule: NumeratorFamilySplit,
     symbols: &FamilySymbols,
-) -> Result<Vec<Atom>> {
+) -> Result<Cow<'a, [Atom]>> {
     let split_symbol = symbols.split_factored;
     let formal_support_symbol = symbols.formal_support;
     let formal_support = split_rule == NumeratorFamilySplit::FormalSupport;
     let supplied_families = catalog.definitions().len();
     let mut survey = FamilyCallSurvey::new(catalog, formal_support);
-    for atom in &atoms {
+    for atom in atoms {
         survey.visit(atom.as_view());
     }
     let FamilyCallSurvey {
@@ -921,7 +925,7 @@ pub(crate) fn factor_disconnected_tensor_families(
     let mut split_families = 0usize;
 
     for (family_index, definition) in definitions.iter().enumerate() {
-        if !referenced.contains(&family_index) {
+        if !referenced.contains(&family_index) || !candidates.contains(&family_index) {
             continue;
         }
         let Some(orig_dim) = open_interface_component_count(&definition.rhs) else {
@@ -1153,11 +1157,11 @@ pub(crate) fn factor_disconnected_tensor_families(
     }
 
     if replacements.is_empty() {
-        return Ok(atoms);
+        return Ok(Cow::Borrowed(atoms));
     }
 
     let rewritten_atoms = atoms
-        .into_iter()
+        .iter()
         .map(|atom| {
             atom.replace_map(|view, _, out| {
                 let AtomView::Fun(call) = view else {
@@ -1182,5 +1186,5 @@ pub(crate) fn factor_disconnected_tensor_families(
         "Split disconnected or Lorentz-bridged open numerator families"
     );
 
-    Ok(rewritten_atoms)
+    Ok(Cow::Owned(rewritten_atoms))
 }

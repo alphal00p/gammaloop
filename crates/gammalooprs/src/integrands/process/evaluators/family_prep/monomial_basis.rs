@@ -29,6 +29,19 @@ const MONOMIAL_BASIS_MIN_CALL_REDUCTION: usize = 2;
 /// with a larger basis keeps its body.
 const MONOMIAL_BASIS_MAX_EXPANDED_TERMS: usize = 1 << 14;
 
+/// Estimated size of one weighted slice call in the outer root: a reference to
+/// a zero-argument component and to its weight.
+const WEIGHTED_SLICE_CALL_BYTES: usize = 32;
+
+/// Calls served by one lowered shadow, over every family that rebinds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ShadowCalls {
+    /// Distinct argument tuples, each evaluating the undecomposed body once.
+    pub(super) unique: usize,
+    /// Call sites, each expanding into one weighted term per monomial slice.
+    pub(super) sites: usize,
+}
+
 /// Largest monomial basis accepted for `unique_calls` distinct calls: at least
 /// a [`MONOMIAL_BASIS_MIN_CALL_REDUCTION`]-fold reduction in distinct body
 /// evaluations, and at most [`MONOMIAL_BASIS_MAX_EXPANDED_TERMS`] weighted
@@ -119,6 +132,29 @@ pub(super) struct CachedMonomialDecomp {
     pub(super) raw_unique_bytes: usize,
     pub(super) total_coeff_bytes: usize,
     pub(super) slices: Vec<CachedMonomialSlice>,
+}
+
+impl CachedMonomialDecomp {
+    /// Whether evaluating the slices once instead of the body at every distinct
+    /// call saves more than the slices add to the outer root.
+    ///
+    /// Every call site grows from one shadow to a weighted term per slice, and
+    /// the outer contraction visits all `populated_components` of each term.
+    /// Weights rarely combine across call sites of a CFF root, so a body with
+    /// little work to share, such as a color-free vertex, is cheaper to
+    /// evaluate at every distinct call.
+    pub(super) fn reduces_work(&self, calls: ShadowCalls, populated_components: usize) -> bool {
+        let saved = calls
+            .unique
+            .saturating_mul(self.raw_unique_bytes)
+            .saturating_sub(self.total_coeff_bytes);
+        let added = calls
+            .sites
+            .saturating_mul(self.slices.len().saturating_sub(1))
+            .saturating_mul(populated_components)
+            .saturating_mul(WEIGHTED_SLICE_CALL_BYTES);
+        saved > added
+    }
 }
 
 #[derive(Clone)]
@@ -976,6 +1012,54 @@ mod tests {
         assert_eq!(collected, expected);
         assert_eq!(collected.expand(), root.expand());
         assert_ne!(collected, root);
+    }
+
+    #[test]
+    fn slices_must_save_more_than_their_call_sites_expand() {
+        let mut cache_formals = CacheFormals::default();
+        cache_formals.reserve(1);
+        let sign = Atom::var(cache_formals.var(0));
+        let x = Atom::var(symbol!("monomial_basis_test::work_x"));
+        let decompose = |body: Atom, components: i64| {
+            let entries = (0..components)
+                .map(|index| (Atom::num(index), body.clone()))
+                .collect::<Vec<_>>();
+            match compute_cached_monomial_decomp(
+                &entries,
+                1,
+                &[FormalArgDomain::General],
+                2,
+                4096,
+                &cache_formals,
+            ) {
+                CachedMonomialEntry::Ready(decomp) => decomp,
+                _ => panic!("a linear body decomposes over two monomials"),
+            }
+        };
+        let calls = ShadowCalls {
+            unique: 4,
+            sites: 36,
+        };
+
+        // A color-free vertex: evaluating its few operations four times is
+        // cheaper than one more weighted term in each of 36 open contractions.
+        let vertex = decompose(&sign * &x + 1, 36);
+        assert_eq!(vertex.slices.len(), 2);
+        assert!(!vertex.reduces_work(calls, 36));
+
+        // A large body pays for the same expansion.
+        let large = Atom::sum((1i64..=2000).map(|k| x.pow(k)).collect::<Vec<_>>());
+        let large = decompose(&sign * &large + 1, 36);
+        assert_eq!(large.slices.len(), 2);
+        assert!(large.reduces_work(calls, 36));
+        // Enough call sites outweigh even that body.
+        assert!(!large.reduces_work(
+            ShadowCalls {
+                unique: 4,
+                sites: 1 << 14,
+            },
+            36
+        ));
     }
 
     #[test]

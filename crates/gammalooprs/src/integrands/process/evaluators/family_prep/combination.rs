@@ -322,10 +322,8 @@ pub(crate) fn combine_numerator_families(
             None => core.to_owned(),
         }
     };
-    let is_bounded_nontrivial_open_sum = |part: AtomView<'_>| -> bool {
-        if !matches!(part, AtomView::Add(_)) {
-            return false;
-        }
+    let has_open_slots = |part: AtomView<'_>| dangling(part).is_some_and(|slots| !slots.is_empty());
+    let is_bounded_nontrivial_sum = |part: AtomView<'_>| -> bool {
         let mut has_nontrivial = false;
         let mut all_bounded = true;
         part.visitor(&mut |view| {
@@ -358,7 +356,7 @@ pub(crate) fn combine_numerator_families(
             }
             !matches!(view, AtomView::Fun(_) | AtomView::Pow(_)) || is_structural_function(view)
         });
-        all_bounded && has_nontrivial && dangling(part).is_some_and(|slots| !slots.is_empty())
+        all_bounded && has_nontrivial
     };
     // Expanding a product of several bounded open family sums multiplies their
     // terms into a Cartesian set of joint calls. Keeping such factored sums
@@ -372,13 +370,22 @@ pub(crate) fn combine_numerator_families(
                 return false;
             }
             if let AtomView::Mul(product) = part {
-                let open_sums = product
+                // Most products of a CFF root have at most one family sum. Each
+                // check walks the whole sum and inferring its open slots also
+                // shadows its calls, so order them by cost and stop early.
+                let mut open_sums = product
                     .iter()
-                    .filter(|&factor| is_bounded_nontrivial_open_sum(factor))
-                    .map(|factor| factor.to_owned())
+                    .filter(|&factor| matches!(factor, AtomView::Add(_)) && has_family(factor))
                     .collect::<Vec<_>>();
+                let checks: [&dyn Fn(AtomView<'_>) -> bool; 2] =
+                    [&is_bounded_nontrivial_sum, &has_open_slots];
+                for check in checks {
+                    if open_sums.len() > 1 {
+                        open_sums.retain(|&factor| check(factor));
+                    }
+                }
                 if open_sums.len() > 1 {
-                    sums.extend(open_sums);
+                    sums.extend(open_sums.into_iter().map(|factor| factor.to_owned()));
                 }
             }
             true
