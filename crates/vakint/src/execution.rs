@@ -185,7 +185,7 @@ impl Cancellation {
 
     /// Run `operation` with every resource checkpoint observing this flag.
     /// Budgets installed inside it (e.g. the engine's
-    /// [`ResourceLimits`](crate::ResourceLimits)) keep their meaning.
+    /// [`ResourceLimits`]) keep their meaning.
     pub fn run<R>(&self, operation: impl FnOnce() -> R) -> R {
         let request = Arc::clone(&self.0);
         let budget = ResourceBudget::with_memory_monitor(

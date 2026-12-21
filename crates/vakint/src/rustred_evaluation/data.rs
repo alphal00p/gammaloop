@@ -706,8 +706,8 @@ impl Vakint {
     }
 
     /// Cryptographic/structural identity of this engine's admitted vacuum data
-    /// and RustRed reduction policy. Validates admission first via
-    /// [`Self::rustred_data`], so an engine with forbidden vacuum data fails
+    /// and RustRed reduction policy. Validates admission first via the active
+    /// RustRed data loader, so an engine with forbidden vacuum data fails
     /// immediately before any outer process-wide scalar memo lookup.
     pub fn scalar_memo_identity(&self, settings: &VakintSettings) -> Result<String, VakintError> {
         let data = self.rustred_data()?;

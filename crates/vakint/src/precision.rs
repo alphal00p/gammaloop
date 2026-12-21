@@ -153,7 +153,7 @@ impl NumericalCoefficient {
     ///
     /// An imaginary component that is a [negligible
     /// zero](Self::imaginary_negligible_zero) is exported as an exact zero;
-    /// [`evaluate_coefficient`] records a warning with its midpoint,
+    /// tracked numerical evaluation records a warning with its midpoint,
     /// uncertainty and term scale. Any other imaginary component without a
     /// reliable digit, consistent with zero or not, fails the export. The real
     /// component is never treated this way.
@@ -193,13 +193,13 @@ impl NumericalCoefficient {
     /// zero](Self::imaginary_consistent_with_zero) and its absolute
     /// uncertainty `r` satisfies `r * 10^requested <= S`, where `S` is the
     /// largest imaginary contribution of a term of the evaluated expression
-    /// (see [`imaginary_term_scale`]).
+    /// (see `imaginary_term_scale`).
     ///
     /// The true imaginary part is then at most `2 r`, below the requested
     /// relative precision of every term that contributes to it, so an exact
-    /// zero is correct to the requested precision. Only coefficients
-    /// evaluated by [`evaluate_coefficient`] carry the scale; any other
-    /// coefficient is never in this class.
+    /// zero is correct to the requested precision. Only coefficients produced
+    /// by tracked numerical evaluation carry the scale; any other coefficient
+    /// is never in this class.
     pub fn imaginary_negligible_zero(&self) -> bool {
         self.imaginary_consistent_with_zero()
             && self.imaginary_term_scale.as_ref().is_some_and(|scale| {
@@ -775,8 +775,9 @@ pub(crate) fn evaluate_coefficient(
     )
 }
 
-/// [`evaluate_coefficient`] with the arithmetic carried at `working` decimal
-/// digits (plus the usual guard) instead of the requested precision.
+/// Evaluate a single Laurent coefficient with the arithmetic carried at
+/// `working` decimal digits (plus the usual guard) instead of the requested
+/// precision.
 ///
 /// Warnings and the export limit still refer to the request. Callers lower
 /// `working` only when finite sources cap the result below the request anyway.
