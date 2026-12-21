@@ -216,9 +216,10 @@
         then selectedSeed.CARGO_BUILD_INCREMENTAL or workspace.ciArgs.CARGO_BUILD_INCREMENTAL
         else commonArgs.CARGO_BUILD_INCREMENTAL;
     };
+  # Every GammaLoop executable loads Vakint's packaged assets through `symbolica-data`.
+  wrapGammaloopCli = !isHost && (package == null || package == "gammaloop-api");
   wrapUfoCli =
-    !isHost
-    && (package == null || package == "gammaloop-api")
+    wrapGammaloopCli
     && (
       builtins.elem "--all-features" cargoArgs
       || lib.any
@@ -335,17 +336,24 @@ in
           # Install binaries/shared libraries normally, and retain a standard Crane
           # archive as the useful output even for packages containing only an rlib.
           doInstallCargoArtifacts = true;
-          nativeBuildInputs = commonArgs.nativeBuildInputs ++ lib.optional wrapUfoCli pkgs.makeWrapper;
+          nativeBuildInputs = commonArgs.nativeBuildInputs ++ lib.optional wrapGammaloopCli pkgs.makeWrapper;
+          # Keep the only public executable relocatable: the dispatcher copies
+          # it into target/PROFILE, so the wrapper's target must be absolute.
           postFixup =
             ''test -s "$out/target.tar.zst"''
-            + lib.optionalString wrapUfoCli ''
+            + lib.optionalString wrapGammaloopCli ''
 
               if [ -x "$out/bin/gammaloop" ]; then
                 ${
-                if python == pkgs.python313
+                if !wrapUfoCli
                 then ''
-                  # Keep the only public executable relocatable: the dispatcher
-                  # copies it into target/PROFILE, so its target must be absolute.
+                  mkdir -p "$out/libexec"
+                  mv "$out/bin/gammaloop" "$out/libexec/gammaloop"
+                  makeWrapper "$out/libexec/gammaloop" "$out/bin/gammaloop" \
+                    --set-default SYMBOLICA_DATA_DIRECTORY ${workspace.symbolicaRenderData}
+                ''
+                else if python == pkgs.python313
+                then ''
                   mkdir -p "$out/libexec"
                   mv "$out/bin/gammaloop" "$out/libexec/gammaloop"
                   # Pin stdlib discovery to the linked interpreter, ignoring an

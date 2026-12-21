@@ -51,7 +51,9 @@ development_cached_output() (
 
 # Stage the workspace's declared Symbolica render assets into a content-hashed
 # cache directory so native Cargo and cargo-dyndrv test/run sessions work outside
-# `nix develop` without invalidating compiler requests.
+# `nix develop` without invalidating compiler requests. A consumer without a
+# manifest (older revisions) contributes nothing; a declared asset that is
+# missing, escapes its package or disagrees with another consumer's copy fails.
 development_ensure_render_data() {
     local workspace_root=${1:-} python_bin=${2:-}
     [[ -z ${SYMBOLICA_DATA_DIRECTORY:-} ]] || return 0
@@ -59,26 +61,36 @@ development_ensure_render_data() {
     [[ -n $python_bin && -x $python_bin ]] || return 0
     local cache_home staged
     cache_home=$(development_cache_home)
-    staged=$("$python_bin" - "$workspace_root" "$cache_home" <<'PY'
+    if ! staged=$("$python_bin" - "$workspace_root" "$cache_home" <<'PY'
 import hashlib, json, os, shutil, sys, tempfile
 from pathlib import Path
 
 root = Path(sys.argv[1])
 cache_home = Path(sys.argv[2])
+
+
+def digest(path):
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            hasher.update(chunk)
+    return hasher.digest()
+
+
 hasher = hashlib.sha256()
-entries = []
-license_data = None
+# Asset name -> (source path, content digest, declaring consumer).
+entries = {}
+license_file = None
 for consumer_name in ("linnet-render-py", "vakint"):
     consumer = root / "crates" / consumer_name
     manifest = consumer / "data.json"
     if not manifest.is_file():
         continue
     manifest_bytes = manifest.read_bytes()
-    assets = json.loads(manifest_bytes)["assets"]
     hasher.update(consumer_name.encode("utf-8"))
     hasher.update(b"\0")
     hasher.update(manifest_bytes)
-    for asset in assets:
+    for asset in json.loads(manifest_bytes)["assets"]:
         if asset.get("package") is not None:
             continue
         name, rel = Path(asset["name"]), Path(asset["path"])
@@ -86,19 +98,25 @@ for consumer_name in ("linnet-render-py", "vakint"):
             raise SystemExit(f"invalid render asset path in {manifest}: {asset!r}")
         source = consumer / rel
         if not source.is_file():
-            raise SystemExit(0)
-        data = source.read_bytes()
+            raise SystemExit(f"render asset {name} declared in {manifest} is missing: {source}")
+        content = digest(source)
+        previous = entries.get(name)
+        if previous is not None:
+            if previous[1] != content:
+                raise SystemExit(
+                    f"render consumers {previous[2]} and {consumer_name} disagree on asset {name}"
+                )
+            continue
         hasher.update(str(name).encode("utf-8"))
         hasher.update(b"\0")
-        hasher.update(data)
-        hasher.update(b"\0")
-        entries.append((name, data))
+        hasher.update(content)
+        entries[name] = (source, content, consumer_name)
     if consumer_name == "linnet-render-py":
-        license_file = consumer / "fonts" / "STIX-Two-OFL.txt"
-        if license_file.is_file():
-            license_data = license_file.read_bytes()
+        candidate = consumer / "fonts" / "STIX-Two-OFL.txt"
+        if candidate.is_file():
+            license_file = candidate
             hasher.update(b"STIX-Two-OFL.txt\0")
-            hasher.update(license_data)
+            hasher.update(digest(candidate))
 
 parent = cache_home / "gammaloop-render-data"
 dest = parent / hasher.hexdigest()[:32]
@@ -110,12 +128,12 @@ if ready.is_file():
 parent.mkdir(parents=True, exist_ok=True)
 tmp = Path(tempfile.mkdtemp(prefix=".tmp-", dir=parent))
 try:
-    for name, data in entries:
+    for name, (source, _, _) in entries.items():
         target = tmp / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-    if license_data is not None:
-        (tmp / "STIX-Two-OFL.txt").write_bytes(license_data)
+        shutil.copyfile(source, target)
+    if license_file is not None:
+        shutil.copyfile(license_file, tmp / "STIX-Two-OFL.txt")
     (tmp / ".ready").write_text("ok\n", encoding="utf-8")
     try:
         os.rename(tmp, dest)
@@ -128,7 +146,10 @@ except Exception:
     raise
 print(dest)
 PY
-    ) || return 0
+    ); then
+        echo "error: could not stage the Symbolica render assets for $workspace_root" >&2
+        return 1
+    fi
     if [[ -n $staged && -d $staged ]]; then
         export SYMBOLICA_DATA_DIRECTORY="$staged"
     fi

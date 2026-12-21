@@ -24,6 +24,7 @@
     }
     {
       name = "core";
+      runtimeRenderData = true;
       runtimeUfoLoader = hasUfoWheel;
       # Shared Python stub generation also enables ufo-import. Preserve the
       # wheel guard for actual imports while retaining loader-version validation.
@@ -53,11 +54,13 @@
     }
     {
       name = "integration";
+      runtimeRenderData = true;
       packages = ["gammaloop-integration-tests"];
       filter = "package(gammaloop-integration-tests) & not binary(test_python_api)";
     }
     {
       name = "python-api";
+      runtimeRenderData = true;
       packages = ["gammaloop-integration-tests"];
       runtimePythonModule = true;
       filter = "package(gammaloop-integration-tests) & binary(test_python_api)";
@@ -101,6 +104,7 @@
     }
     {
       name = "vakint";
+      runtimeRenderData = true;
       packages = ["vakint"];
     }
   ];
@@ -243,6 +247,26 @@
     (builtins.filter (name: name != "integration") (map (group: group.name) groups))
     ++ map (index: "integration-${toString index}") integrationPartitions;
   nextestArchiveAttr = target: "checks.${system}.gammaloop-nextest-binaries-${target}";
+  # Runtime closures a group's runner needs besides its archive; integration
+  # partitions share the integration group's.
+  nextestCheckDependenciesFor = group:
+    [(nextestArchiveAttr group.name)]
+    ++ (
+      if group.runtimePythonModule or false
+      then ["packages.${system}.gammaloop-python-module"]
+      else []
+    )
+    ++ (
+      if group.runtimeUfoLoader or false
+      then ["packages.${system}.gammaloop-ufo-python-runtime"]
+      else []
+    )
+    ++ (
+      if group.runtimeRenderData or false
+      then ["packages.${system}.gammaloop-render-data"]
+      else []
+    );
+  integrationGroup = builtins.head (builtins.filter (group: group.name == "integration") groups);
   useStaticCargoDyndrv = system == "x86_64-linux";
   dyndrvSharedUnitsAttr = "packages.${system}.dyndrv-ci-shared-units";
   dyndrvNextestGroupNames =
@@ -271,28 +295,12 @@
       groups))
     (builtins.listToAttrs (map (group: {
         name = "packages.${system}.nix-ci-check-gammaloop-nextest-${group.name}";
-        value =
-          [(nextestArchiveAttr group.name)]
-          ++ (
-            if group.runtimePythonModule or false
-            then ["packages.${system}.gammaloop-python-module"]
-            else []
-          )
-          ++ (
-            if group.runtimeUfoLoader or false
-            then ["packages.${system}.gammaloop-ufo-python-runtime"]
-            else []
-          )
-          ++ (
-            if group.runtimeRenderData or false
-            then ["packages.${system}.gammaloop-render-data"]
-            else []
-          );
+        value = nextestCheckDependenciesFor group;
       })
       groups))
     (builtins.listToAttrs (map (index: {
         name = "packages.${system}.nix-ci-check-gammaloop-nextest-integration-${toString index}";
-        value = [(nextestArchiveAttr "integration")];
+        value = nextestCheckDependenciesFor integrationGroup;
       })
       integrationPartitions))
     {

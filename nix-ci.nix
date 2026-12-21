@@ -78,6 +78,7 @@
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-core" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-core"
+      "packages.x86_64-linux.gammaloop-render-data"
       "packages.x86_64-linux.gammaloop-ufo-python-runtime"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-docs" = [
@@ -90,15 +91,19 @@
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-1" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+      "packages.x86_64-linux.gammaloop-render-data"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-2" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+      "packages.x86_64-linux.gammaloop-render-data"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-3" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+      "packages.x86_64-linux.gammaloop-render-data"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-4" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+      "packages.x86_64-linux.gammaloop-render-data"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-linnet" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-linnet"
@@ -107,6 +112,7 @@
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-python-api" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-python-api"
       "packages.x86_64-linux.gammaloop-python-module"
+      "packages.x86_64-linux.gammaloop-render-data"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-spenso" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-spenso"
@@ -114,6 +120,7 @@
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-vakint" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-vakint"
+      "packages.x86_64-linux.gammaloop-render-data"
     ];
     "packages.x86_64-linux.notebook-host-wheel" = [
       "packages.x86_64-linux.dyndrv-ci-shared-units"

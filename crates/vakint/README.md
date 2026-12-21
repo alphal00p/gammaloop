@@ -57,7 +57,9 @@ matching can use an empty evaluation order. Contributor policy is in
 
 ## Testing
 
-`cargo nextest run -p vakint` runs the Vakint tests. The comparisons with the FORM-based backends
-need FORM on `PATH`. Tests that need the four-loop external data are ignored by default; they read
-the local vakint-external-data checkout named by `VAKINT_TEST_EXTERNAL_DATA`. pySecDec comparisons
-run only with `RUN_PYSECDEC_TESTS=1`. Each `#[ignore]` reason says what the test needs.
+From the repository root, `just test vakint` runs the Vakint tests; it loads `SYMBOLICA_LICENSE`
+and stages the packaged assets in `SYMBOLICA_DATA_DIRECTORY`, which a bare
+`cargo nextest run -p vakint` needs in its environment. The comparisons with the FORM-based
+backends need FORM on `PATH`. Tests that need the four-loop external data are ignored by default;
+they read the local vakint-external-data checkout named by `VAKINT_TEST_EXTERNAL_DATA`. pySecDec
+comparisons run only with `RUN_PYSECDEC_TESTS=1`. Each `#[ignore]` reason says what the test needs.

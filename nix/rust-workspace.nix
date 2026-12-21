@@ -1623,6 +1623,15 @@
   ];
   gammaloop-cli =
     if useStaticCargoDyndrv then dyndrvCiCli else craneGammaloopCli;
+  # Integrated UV evaluation loads Vakint's packaged assets through
+  # `symbolica-data`. Keep the ELF beside `bin/` so its `lib/` search path holds,
+  # and let an explicitly exported data directory take precedence.
+  wrapGammaloopCliRenderData = ''
+    mkdir -p "$out/libexec"
+    mv "$out/bin/gammaloop" "$out/libexec/gammaloop"
+    makeWrapper "$out/libexec/gammaloop" "$out/bin/gammaloop" \
+      --set-default SYMBOLICA_DATA_DIRECTORY ${symbolicaRenderData}
+  '';
   craneGammaloopCli = pkgs.runCommand "gammaloop-api-${apiMeta.version}" {
     # Compressed artifacts hide native binary references until extraction.
     # Declare both the stdenv and forced GCC linker runtimes so Nix retains them.
@@ -1631,6 +1640,7 @@
     disallowedRequisites = gammaloopCliBuildReferences;
     NIX_NO_SELF_RPATH = 1;
     nativeBuildInputs = [
+      pkgs.makeWrapper
       pkgs.removeReferencesTo
       pkgs.coreutils
       pkgs.findutils
@@ -1667,6 +1677,7 @@
     ''}
     remove-references-to ${lib.escapeShellArgs (lib.concatMap
       (path: ["-t" (toString path)]) gammaloopCliBuildReferences)} "$out/bin/gammaloop" "$installed_library"
+    ${wrapGammaloopCliRenderData}
   '';
   gammaloop-python-lib = craneLib.buildPackage (ciArgs
     // {
@@ -2435,13 +2446,14 @@
   };
   dyndrvCiCli = pkgs.runCommand "dyndrv-ci-gammaloop" {
     meta.mainProgram = "gammaloop";
-    nativeBuildInputs = [pkgs.patchelf];
+    nativeBuildInputs = [pkgs.patchelf pkgs.makeWrapper];
     disallowedReferences = [cargoVendorDir];
     disallowedRequisites = [cargoVendorDir];
   } ''
     install -D -m 0755 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop "executable"} "$out/bin/gammaloop"
     install -D -m 0644 ${dyndrvCiArtifactFor dyndrvCiUnits.gammaloop "dynamic-library"} "$out/lib/libgammaloop_api.so"
     patchelf --shrink-rpath "$out/bin/gammaloop" "$out/lib/libgammaloop_api.so"
+    ${wrapGammaloopCliRenderData}
   '';
   dyndrvCiPythonModule = pkgs.runCommand "dyndrv-ci-gammaloop-python-module" {
     disallowedReferences = [cargoVendorDir];
