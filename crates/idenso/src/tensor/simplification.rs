@@ -290,6 +290,8 @@ struct DomainPlan {
     changes: usize,
     deferred: u8,
     settled: HashMap<u8, SettledRegions>,
+    /// BMHV summands that a tensor pass leaves unchanged, across this reduction.
+    bmhv_settled: SettledSummands,
     status: ReductionStatus,
 }
 
@@ -303,6 +305,7 @@ impl DomainPlan {
             changes: 0,
             deferred: 0,
             settled: HashMap::new(),
+            bmhv_settled: SettledSummands::default(),
             status: ReductionStatus::Complete,
         }
     }
@@ -556,7 +559,6 @@ impl SymbolicTensor<PartialStructure> {
             .record()
             .map_or_else(Vec::new, |record| record.completed.clone());
         let mut plan = DomainPlan::new(source.into_owned(), enabled);
-        let mut bmhv_settled = SettledSummands::default();
         while plan.pending != 0 {
             let candidates = plan.local_candidates();
             plan.pending &= candidates;
@@ -587,7 +589,8 @@ impl SymbolicTensor<PartialStructure> {
                 && eligible & BMHV != 0
                 && eligible & !(BMHV | DOTS) == 0
                 && let (Some(spaces), ReductionRequest::Algebra(settings)) = (bmhv, request)
-                && spaces.tensor_step(&plan.value, settings, None, &mut bmhv_settled)? == plan.value
+                && spaces.tensor_step(&plan.value, settings, None, &mut plan.bmhv_settled)?
+                    == plan.value
             {
                 plan.pending &= !BMHV;
                 eligible &= !BMHV;
@@ -671,7 +674,7 @@ impl SymbolicTensor<PartialStructure> {
                                 &before,
                                 settings,
                                 bmhv_memo.as_ref(),
-                                &mut bmhv_settled,
+                                &mut plan.bmhv_settled,
                             )?,
                             ReductionStatus::Complete,
                         )

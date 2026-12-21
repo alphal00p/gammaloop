@@ -6,10 +6,11 @@
 mod embedding;
 
 use self::embedding::MomentumEmbedding;
-use crate::tensor::composition;
 use ahash::AHashSet;
+use std::borrow::Borrow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use spenso::{
     network::{library::symbolic::ETS, parsing::ParseState, tags::SPENSO_TAG},
@@ -21,17 +22,17 @@ use spenso::{
         slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher},
     },
 };
-use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
+use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol};
 use thiserror::Error;
 
-use crate::{
-    epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass},
-    tensor::{AlgebraSettings, ContractSettings, SymbolicTensor, inference::TensorInferenceError},
-};
+use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass};
+use crate::tensor::composition;
+use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
+use crate::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
 
 use super::{AGS, GammaOutput, GammaScheme, WordMemo};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct TensorRules {
     reduce_gammas: bool,
     evaluate_traces: bool,
@@ -39,28 +40,211 @@ struct TensorRules {
     epsilon_norm: Option<EpsilonConvention>,
 }
 
+/// How a tensor pass evaluates separate Dirac words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum WordMemoMode {
+    /// Without a [`WordMemo`]: separate words are left alone.
+    None,
+    /// Closed traces and open chains.
+    Full,
+    /// Closed traces only; see [`WordMemo::closed_only`].
+    ClosedOnly,
+}
+
+impl WordMemoMode {
+    fn of(memo: Option<&WordMemo<'_>>) -> Self {
+        match memo {
+            None => Self::None,
+            Some(memo) if memo.is_closed_only() => Self::ClosedOnly,
+            Some(_) => Self::Full,
+        }
+    }
+}
+
+/// Everything besides a summand itself that decides whether
+/// [`BmhvSpaces::tensor_rule_pass`] leaves it unchanged without consulting
+/// [`SplitLabels`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SettledContext {
+    spaces: BmhvSpaces,
+    rules: TensorRules,
+    word_memo: WordMemoMode,
+}
+
+/// A settled summand, looked up by its serialized bytes so that a summand
+/// view is found without an owned copy.
+#[derive(Clone, Debug)]
+struct SettledTerm(Atom);
+
+impl SettledTerm {
+    fn bytes(&self) -> &[u8] {
+        self.0.as_view().get_data()
+    }
+}
+
+impl Borrow<[u8]> for SettledTerm {
+    fn borrow(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+impl Hash for SettledTerm {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.bytes().hash(state);
+    }
+}
+
+impl PartialEq for SettledTerm {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes() == other.bytes()
+    }
+}
+
+impl Eq for SettledTerm {}
+
 /// Top-level summands already confirmed to be fixed points of
-/// [`BmhvSpaces::tensor_rule_pass`] for a single reduction's fixed
-/// `BmhvSpaces`, `TensorRules`, and logical interface, without consulting or
-/// advancing [`SplitLabels`].
-#[derive(Default)]
+/// [`BmhvSpaces::tensor_rule_pass`] without consulting or advancing
+/// [`SplitLabels`]. Every pass first declares its [`SettledContext`]; a
+/// different context discards the entries proven under the previous one.
+///
+/// A pass over a tensor whose normalization is not intrinsic must neither add
+/// nor reuse entries: a symbol's normalization callback can keep a summand
+/// unchanged in one pass and rewrite it in the next. Nor may it go summand by
+/// summand, which would change the order of the callbacks; see
+/// [`Self::covers`].
+#[derive(Debug)]
 pub(crate) struct SettledSummands {
-    terms: AHashSet<Atom>,
+    context: Option<SettledContext>,
+    terms: AHashSet<SettledTerm>,
+    bytes: usize,
+    max_bytes: usize,
+}
+
+impl Default for SettledSummands {
+    fn default() -> Self {
+        Self::with_byte_limit(Self::MAX_CACHED_BYTES)
+    }
 }
 
 impl SettledSummands {
-    fn contains(&self, term: &Atom) -> bool {
-        self.terms.contains(term)
+    /// This bounds only memoization. A summand beyond it is evaluated again in
+    /// every pass; omitting an entry never changes a result.
+    const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
+
+    fn with_byte_limit(max_bytes: usize) -> Self {
+        Self {
+            context: None,
+            terms: AHashSet::default(),
+            bytes: 0,
+            max_bytes,
+        }
+    }
+
+    /// Discard the entries proven under a context other than `context`.
+    fn prepare(&mut self, context: SettledContext) {
+        if self.context.is_some_and(|previous| previous != context) {
+            self.terms.clear();
+            self.bytes = 0;
+        }
+        self.context = Some(context);
+    }
+
+    fn contains(&self, term: AtomView<'_>) -> bool {
+        self.terms.contains(term.get_data())
+    }
+
+    /// Whether every function head of `term` has
+    /// [intrinsic normalization](InterfaceInference::intrinsic_normalization_head).
+    /// The check of a whole tensor trusts index payloads, but a pass also
+    /// rebuilds a power within the index of a slot that is hidden in scalar
+    /// metadata.
+    ///
+    /// Only function heads count, as in
+    /// [`InterfaceInference::normalization_is_intrinsic`]. This is deliberately
+    /// narrower than [`InterfaceInference::invokes_user_normalizer`]: Symbolica
+    /// never runs a normalization hook on an [`AtomView::Var`], while refusing
+    /// variables with evaluation info would disable the cache for every sum
+    /// that contains a built-in constant such as `pi` or `e`.
+    fn admits(term: AtomView<'_>) -> bool {
+        let mut intrinsic = true;
+        term.visitor(&mut |node| {
+            if let AtomView::Fun(function) = node {
+                intrinsic &=
+                    InterfaceInference::intrinsic_normalization_head(function.get_symbol());
+            }
+            intrinsic
+        });
+        intrinsic
+    }
+
+    /// Whether every summand of `expression` is settled or [admitted](Self::admits),
+    /// so that a pass may evaluate the summands one at a time. A settled
+    /// summand was admitted when it was inserted and is not walked again.
+    fn covers(&self, expression: AtomView<'_>) -> bool {
+        let covered = |term: AtomView<'_>| self.contains(term) || Self::admits(term);
+        match expression {
+            AtomView::Add(sum) => sum.iter().all(covered),
+            term => covered(term),
+        }
     }
 
     fn insert(&mut self, term: Atom) {
-        self.terms.insert(term);
+        let bytes = term.as_view().get_byte_size();
+        if self.bytes.saturating_add(bytes) <= self.max_bytes
+            && self.terms.insert(SettledTerm(term))
+        {
+            self.bytes += bytes;
+        }
     }
 }
 
 enum TermOutcome {
-    Unchanged(Atom),
+    Unchanged,
     Rewritten(Atom),
+}
+
+/// The reserved dummies and free full slots of one tensor, computed only once
+/// a summand needs split labels.
+struct LabelSetup<'t> {
+    tensor: &'t SymbolicTensor<PartialStructure>,
+    dummies: OnceCell<ParseState<AbstractIndex>>,
+    free: OnceCell<Vec<Atom>>,
+    touches: Cell<usize>,
+}
+
+impl<'t> LabelSetup<'t> {
+    fn new(tensor: &'t SymbolicTensor<PartialStructure>) -> Self {
+        Self {
+            tensor,
+            dummies: OnceCell::new(),
+            free: OnceCell::new(),
+            touches: Cell::new(0),
+        }
+    }
+
+    /// Touch-counted labels of the tensor's scope. `rewritten` is the current
+    /// expression when earlier passes changed the tensor's own; its indices are
+    /// reserved as well.
+    fn labels(&self, spaces: &BmhvSpaces, rewritten: Option<AtomView<'_>>) -> SplitLabels<'_> {
+        let dummies = self.dummies.get_or_init(|| {
+            let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([self.tensor]);
+            if let Some(rewritten) = rewritten {
+                dummies.reserve_indices(rewritten);
+            }
+            dummies
+        });
+        let free = self
+            .free
+            .get_or_init(|| spaces.free_full_slots(self.tensor));
+        SplitLabels::with_touch_counter(dummies, free, &self.touches)
+    }
+
+    /// Reserve the indices of `next`, once the dummies are in use.
+    fn reserve(&self, next: AtomView<'_>) {
+        if let Some(dummies) = self.dummies.get() {
+            dummies.reserve_indices(next);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -87,8 +271,9 @@ pub(crate) struct SplitLabels<'a> {
     /// The free full slots of the scope; empty in a nested scope.
     free: &'a [Atom],
     shared: RefCell<HashMap<SharedLabelKey, AbstractIndex>>,
-    /// Counts every fresh-label or shared-label lookup across this scope and
-    /// nested scopes created via [`Self::scoped`].
+    /// Counts every read of the free slots, shared labels or dummies, across
+    /// this scope and nested scopes created via [`Self::scoped`]. Every
+    /// `pub(crate)` method that reads them records a touch first.
     touches: Option<&'a Cell<usize>>,
 }
 
@@ -132,7 +317,7 @@ impl<'a> SplitLabels<'a> {
 
     fn record_touch(&self) {
         if let Some(touches) = self.touches {
-            touches.set(touches.get() + 1);
+            touches.set(touches.get().saturating_add(1));
         }
     }
 
@@ -158,7 +343,6 @@ impl<'a> SplitLabels<'a> {
     /// The label of the `space` subspace that joins the explicit `slots`: shared
     /// when they are one free slot or two different free slots, private otherwise.
     pub(crate) fn joining(&self, space: LorentzSpace, slots: &[AtomView<'_>]) -> Atom {
-        self.record_touch();
         let Some(key) = self.shared_key(space, slots) else {
             return self.fresh();
         };
@@ -171,6 +355,7 @@ impl<'a> SplitLabels<'a> {
 
     /// Whether this scope carries any free full slots for shared split labels.
     pub(crate) fn has_free(&self) -> bool {
+        self.record_touch();
         !self.free.is_empty()
     }
 
@@ -179,6 +364,7 @@ impl<'a> SplitLabels<'a> {
         space: LorentzSpace,
         slots: &[AtomView<'_>],
     ) -> Option<SharedLabelKey> {
+        self.record_touch();
         let position =
             |slot: AtomView<'_>| self.free.iter().position(|free| free.as_view() == slot);
         match *slots {
@@ -760,27 +946,14 @@ impl BmhvSpaces {
             epsilon_project: settings.epsilon,
             epsilon_norm: settings.epsilon.then_some(settings.epsilon_convention),
         };
-        let dummies = OnceCell::new();
-        let free = OnceCell::new();
-        let label_touches = Cell::new(0);
+        let setup = LabelSetup::new(tensor);
         let labels = OnceCell::new();
-        let get_labels = || {
-            labels.get_or_init(|| {
-                SplitLabels::with_touch_counter(
-                    dummies.get_or_init(|| {
-                        SymbolicTensor::<PartialStructure>::reserved_dummies([tensor])
-                    }),
-                    free.get_or_init(|| self.free_full_slots(tensor)),
-                    &label_touches,
-                )
-            })
-        };
         let next = self.tensor_rule_pass_cached(
             tensor.expression.as_view(),
-            get_labels,
+            || labels.get_or_init(|| setup.labels(self, None)),
             rules,
             memo,
-            settled,
+            tensor.normalization_is_intrinsic().then_some(settled),
         );
         tensor.with_identity_result(next, None)
     }
@@ -812,25 +985,32 @@ impl BmhvSpaces {
         tensor: &SymbolicTensor<PartialStructure>,
         rules: TensorRules,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
-        let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
-        let free = self.free_full_slots(tensor);
-        let label_touches = Cell::new(0);
-        let labels = SplitLabels::with_touch_counter(&dummies, &free, &label_touches);
-        let mut settled = SettledSummands::default();
+        let setup = LabelSetup::new(tensor);
+        // One set of labels for every round, so that the splits of a free full
+        // index in different rounds still share their label.
+        let labels = OnceCell::new();
+        // The rules emit only heads with intrinsic normalization, so the input
+        // decides for every round.
+        let mut settled = tensor
+            .normalization_is_intrinsic()
+            .then(SettledSummands::default);
         let mut expression = tensor.expression.clone();
+        let mut rewritten = false;
         loop {
+            let current = expression.as_view();
             let next = self.tensor_rule_pass_cached(
-                expression.as_view(),
-                || &labels,
+                current,
+                || labels.get_or_init(|| setup.labels(self, rewritten.then_some(current))),
                 rules,
                 None,
-                &mut settled,
+                settled.as_mut(),
             );
             if next == expression {
                 break;
             }
-            dummies.reserve_indices(next.as_view());
+            setup.reserve(next.as_view());
             expression = next;
+            rewritten = true;
         }
         tensor.with_identity_result(expression, None)
     }
@@ -838,46 +1018,66 @@ impl BmhvSpaces {
     /// Apply [`Self::tensor_rule_pass`] term-by-term on a top-level sum,
     /// skipping summands already proven to be fixed points without consulting
     /// or advancing [`SplitLabels`].
+    ///
+    /// Without `settled`, or with a summand that it does not
+    /// [cover](SettledSummands::covers), this is one pass over the whole
+    /// expression and settles nothing. That pass normalizes the summands only
+    /// after visiting all of them, so evaluating them one at a time would run
+    /// stateful normalization callbacks in another order.
     fn tensor_rule_pass_cached<'a>(
         &self,
         expression: AtomView<'_>,
         mut labels: impl FnMut() -> &'a SplitLabels<'a>,
         rules: TensorRules,
         memo: Option<&WordMemo<'_>>,
-        settled: &mut SettledSummands,
+        settled: Option<&mut SettledSummands>,
     ) -> Atom {
+        let Some(settled) = settled else {
+            return self.tensor_rule_pass(expression, labels(), rules, memo);
+        };
+        settled.prepare(SettledContext {
+            spaces: *self,
+            rules,
+            word_memo: WordMemoMode::of(memo),
+        });
+        if !settled.covers(expression) {
+            return self.tensor_rule_pass(expression, labels(), rules, memo);
+        }
         let AtomView::Add(sum) = expression else {
             return match self.rewrite_top_level_term(expression, &mut labels, rules, memo, settled)
             {
-                TermOutcome::Unchanged(atom) | TermOutcome::Rewritten(atom) => atom,
+                TermOutcome::Unchanged => expression.to_owned(),
+                TermOutcome::Rewritten(rewritten) => rewritten,
             };
         };
-        let mut terms: Option<Vec<Atom>> = None;
+        // Summands that this pass leaves alone stay borrowed from `expression`.
+        let mut terms: Option<Vec<AtomOrView<'_>>> = None;
         for (index, term) in sum.iter().enumerate() {
             match self.rewrite_top_level_term(term, &mut labels, rules, memo, settled) {
                 TermOutcome::Rewritten(rewritten) => {
                     let out = terms.get_or_insert_with(|| {
                         let mut prefix = Vec::with_capacity(sum.get_nargs());
-                        prefix.extend(sum.iter().take(index).map(|term| term.to_owned()));
+                        prefix.extend(sum.iter().take(index).map(AtomOrView::View));
                         prefix
                     });
-                    out.push(rewritten);
+                    out.push(AtomOrView::Atom(rewritten));
                 }
-                TermOutcome::Unchanged(owned) => {
+                TermOutcome::Unchanged => {
                     if let Some(out) = terms.as_mut() {
-                        out.push(owned);
+                        out.push(AtomOrView::View(term));
                     }
                 }
             }
         }
         match terms {
-            Some(terms) => Atom::sum(&terms),
+            Some(terms) => Atom::sum(terms),
             None => expression.to_owned(),
         }
     }
 
     /// Rewrite one top-level term, skipping terms already proven to be fixed
-    /// points of [`Self::tensor_rule_pass`] without touching `labels`.
+    /// points of [`Self::tensor_rule_pass`] without touching `labels`. The
+    /// caller has checked that `settled` [covers](SettledSummands::covers) `term`.
     fn rewrite_top_level_term<'a>(
         &self,
         term: AtomView<'_>,
@@ -886,25 +1086,23 @@ impl BmhvSpaces {
         memo: Option<&WordMemo<'_>>,
         settled: &mut SettledSummands,
     ) -> TermOutcome {
-        let owned = term.to_owned();
-        if settled.contains(&owned) {
+        if settled.contains(term) {
             #[cfg(test)]
             BMHV_SUMMAND_CACHE_HITS.with(|count| count.set(count.get() + 1));
-            return TermOutcome::Unchanged(owned);
+            return TermOutcome::Unchanged;
         }
         #[cfg(test)]
         BMHV_SUMMAND_EVALUATIONS.with(|count| count.set(count.get() + 1));
         let labels = labels();
         let before = labels.touch_count();
         let rewritten = self.tensor_rule_pass(term, labels, rules, memo);
-        if rewritten == owned {
-            if before.is_some() && labels.touch_count() == before {
-                settled.insert(owned);
-            }
-            TermOutcome::Unchanged(rewritten)
-        } else {
-            TermOutcome::Rewritten(rewritten)
+        if rewritten.as_view() != term {
+            return TermOutcome::Rewritten(rewritten);
         }
+        if before.is_some() && labels.touch_count() == before {
+            settled.insert(rewritten);
+        }
+        TermOutcome::Unchanged
     }
 
     /// One pass of the tensor-level rules over every product of `expression`.

@@ -1798,7 +1798,10 @@ anchor = "pub struct AlgebraSettings {"
 # No-impact attestation 2026-12-19: the planner threads a per-reduction BMHV
 # SettledSummands cache across tensor_step calls to skip re-evaluating proven
 # fixed-point summands; AlgebraSettings, scheduling, and budget semantics are unchanged.
-digest = "87ba3f4b9cf3572403ff57d30644cbaabf16aa13"
+# No-impact attestation 2026-12-21: DomainPlan owns the bounded BMHV SettledSummands
+# cache, which discards its entries when the BMHV spaces, rules or word-memo use change;
+# AlgebraSettings, scheduling, budgets, and ReductionPolicy are unchanged.
+digest = "023f0dea23f3f58ec2b6a745be37b83b2cb219fe"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
