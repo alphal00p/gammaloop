@@ -334,7 +334,11 @@ impl Master {
         // `ε^depth`; the poles of the closed form lower the orders this leaves
         // exact, so the depth grows until they reach `through`.
         let loops = i64::try_from(self.loop_count).map_err(failure)?;
-        let mut depth = through.max(0) + loops + 2;
+        let mut depth = through
+            .max(0)
+            .checked_add(loops)
+            .and_then(|depth| depth.checked_add(2))
+            .ok_or_else(|| failure("Gamma closed form order out of range"))?;
         let series = loop {
             let series = ExactLaurent::of(basis.as_view(), depth)?;
             if series.order.is_none_or(|order| order > through) {
@@ -389,6 +393,9 @@ fn log_gamma_coefficients(depth: usize) -> Vec<Atom> {
     }
     coefficients
 }
+
+/// The largest power [`ExactLaurent::pow`] expands.
+const MAX_CLOSED_FORM_POWER: u64 = 1024;
 
 /// A Laurent series in `ep` with exact coefficients: `coefficients[i]`
 /// multiplies `ep^(valuation + i)`, and every order below `order` is known
@@ -516,14 +523,32 @@ impl ExactLaurent {
         Ok(Self::new(valuation, coefficients, Some(order)))
     }
 
+    /// `self^exponent` by binary exponentiation, for `|exponent|` at most
+    /// [`MAX_CLOSED_FORM_POWER`].
     fn pow(&self, exponent: i64, depth: i64) -> Result<Self, VakintError> {
-        let base = if exponent < 0 {
+        if exponent.unsigned_abs() > MAX_CLOSED_FORM_POWER {
+            return Err(failure(format!(
+                "Gamma closed form power {exponent} exceeds {MAX_CLOSED_FORM_POWER}"
+            ))
+            .into());
+        }
+        let mut base = if exponent < 0 {
             self.inverse(depth)?
         } else {
             Self::new(self.valuation, self.coefficients.clone(), self.order)
         };
-        Ok((0..exponent.unsigned_abs())
-            .fold(Self::constant(Atom::num(1)), |power, _| power.mul(&base)))
+        let mut power = Self::constant(Atom::num(1));
+        let mut remaining = exponent.unsigned_abs();
+        while remaining > 0 {
+            if remaining & 1 == 1 {
+                power = power.mul(&base);
+            }
+            remaining >>= 1;
+            if remaining > 0 {
+                base = base.mul(&base);
+            }
+        }
+        Ok(power)
     }
 
     /// `Gam(a,b) = R_a(z)·exp(γ_E z)Γ(1+z)` with `z = b·ε`, where
@@ -2648,6 +2673,10 @@ mod gamma_tests;
 #[cfg(test)]
 #[path = "masters_proxy_tests.rs"]
 pub(crate) mod proxy_tests;
+
+#[cfg(test)]
+#[path = "masters_grouping_tests.rs"]
+mod grouping_tests;
 
 #[cfg(test)]
 mod tests {

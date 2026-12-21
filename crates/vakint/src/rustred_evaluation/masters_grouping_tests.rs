@@ -21,8 +21,36 @@ fn check_grouping(input: Atom) -> bool {
         ExactDenominatorGroups::raw_variables(expanded.as_view(), grouped.complex).unwrap(),
         "original raw variable order changed: {expanded}"
     );
-    assert_eq!(grouped.combine().unwrap(), reference, "{expanded}");
+    let combined = grouped.combine().unwrap();
+    assert!(
+        combined == reference || with_numerator_sign_moved(&combined) == reference,
+        "{expanded}: {combined} != {reference}"
+    );
     true
+}
+
+/// Symbolica's factorized form fixes the denominator factors but not how an
+/// overall sign is split between the rational prefactor and the numerator
+/// polynomial: that depends on the order in which terms were added. Move the
+/// sign into the single numerator sum, leaving every other factor unchanged.
+fn with_numerator_sign_moved(atom: &Atom) -> Atom {
+    let AtomView::Mul(product) = atom.as_view() else {
+        return atom.clone();
+    };
+    if product
+        .iter()
+        .filter(|factor| matches!(factor, AtomView::Add(_)))
+        .count()
+        != 1
+    {
+        return atom.clone();
+    }
+    product
+        .iter()
+        .fold(Atom::num(-1), |moved, factor| match factor {
+            AtomView::Add(_) => moved * (Atom::num(-1) * factor.to_owned()).expand(),
+            _ => moved * factor.to_owned(),
+        })
 }
 
 #[test]
@@ -150,7 +178,7 @@ fn denominator_groups_are_used_by_large_master_combinations() {
         .unwrap()
     }));
     assert!(expression.expand().as_view().nterms() >= 16);
-    assert!(super::together_over_shared_remainder(&expression.expand()).is_err());
+    assert!(super::together_over_shared_remainder(&expression.expand()).is_none());
     assert_eq!(
         super::together_over_denominator_groups(&expression.expand()).unwrap(),
         proxy_tests::reference_combine_exact(expression.clone())
