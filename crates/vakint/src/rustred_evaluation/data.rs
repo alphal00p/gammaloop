@@ -977,22 +977,8 @@ mod tests {
         /// native payloads and is not validated as a release.
         pub(crate) fn with_five_loop_manifest_pack(&self, root: &Path) -> Self {
             let root = root.canonicalize().unwrap();
-            let recorded = fs::read(root.join("5L/ibps/application.json")).unwrap();
-            let manifest = serde_json::from_value(json!({
-                "schema": LOOP_SCHEMA,
-                "version": self.version,
-                "loop_count": 5,
-                "normalization": "FMFTandMATAD",
-                "dimension": "4-2*epsilon",
-                "families": [],
-                "masters": [],
-                "coverage": "coverage.json",
-                "files": {"ibps/application.json": {
-                    "sha256": format!("{:x}", Sha256::digest(&recorded)),
-                    "bytes": recorded.len(),
-                }},
-            }))
-            .unwrap();
+            let manifest = loop_manifest(&root, &self.version, 5, &["ibps/application.json"]);
+            let manifest = serde_json::from_value(manifest).unwrap();
             let mut data = self.clone();
             data.loops.insert(
                 5,
@@ -1004,15 +990,92 @@ mod tests {
             );
             data
         }
+
+        /// These data with the loop packs of a 1L-5L release written to
+        /// `root`, whose manifests, checksums and coverage validate. Its 4L
+        /// and 5L packs have no native payloads, and `5L/ibps` holds only
+        /// `application.json`.
+        #[cfg(unix)]
+        pub(crate) fn with_synthetic_five_loop_release(&self, root: &Path) -> Self {
+            write_vendored_files(root);
+            let release_path = root.join("manifest.json");
+            let mut release: ReleaseManifest =
+                serde_json::from_slice(&fs::read(&release_path).unwrap()).unwrap();
+            for (loop_count, files) in [
+                (4, &["coverage.json"][..]),
+                (5, &["coverage.json", "ibps/application.json"][..]),
+            ] {
+                let pack = root.join(format!("{loop_count}L"));
+                fs::create_dir_all(pack.join("ibps")).unwrap();
+                let coverage = json!({
+                    "schema": "vakint.external-data.coverage.v1",
+                    "loop_count": loop_count,
+                });
+                fs::write(pack.join("coverage.json"), coverage.to_string()).unwrap();
+                fs::write(pack.join("ibps/application.json"), "{}").unwrap();
+                let manifest = loop_manifest(root, &release.version, loop_count, files).to_string();
+                fs::write(pack.join("manifest.json"), &manifest).unwrap();
+                release.loop_packs.push(LoopPack {
+                    loop_count,
+                    manifest: format!("{loop_count}L/manifest.json"),
+                    manifest_sha256: format!("{:x}", Sha256::digest(&manifest)),
+                    archive: String::new(),
+                    archive_sha256: None,
+                    archive_bytes: None,
+                });
+            }
+            fs::write(&release_path, serde_json::to_vec(&release).unwrap()).unwrap();
+            let source = Source::Directory(root.canonicalize().unwrap());
+            let mut data = self.clone();
+            data.loops = Self::load_loops(&source, &release, 5).unwrap();
+            data.version = release.version;
+            data
+        }
+    }
+
+    /// The manifest of a pack at `root` without families or masters that
+    /// records the current content of `files`.
+    fn loop_manifest(
+        root: &Path,
+        version: &str,
+        loop_count: usize,
+        files: &[&str],
+    ) -> serde_json::Value {
+        let files: BTreeMap<_, _> = files
+            .iter()
+            .map(|&file| {
+                let recorded = fs::read(root.join(format!("{loop_count}L/{file}"))).unwrap();
+                let digest = FileDigest {
+                    sha256: format!("{:x}", Sha256::digest(&recorded)),
+                    bytes: recorded.len() as u64,
+                };
+                (file, digest)
+            })
+            .collect();
+        json!({
+            "schema": LOOP_SCHEMA,
+            "version": version,
+            "loop_count": loop_count,
+            "normalization": "FMFTandMATAD",
+            "dimension": "4-2*epsilon",
+            "families": [],
+            "masters": [],
+            "coverage": "coverage.json",
+            "files": files,
+        })
+    }
+
+    fn write_vendored_files(root: &Path) {
+        for (relative, bytes) in vendored_files().unwrap() {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
     }
 
     fn vendored_directory() -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();
-        for (relative, bytes) in vendored_files().unwrap() {
-            let path = directory.path().join(relative);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, bytes).unwrap();
-        }
+        write_vendored_files(directory.path());
         directory
     }
 

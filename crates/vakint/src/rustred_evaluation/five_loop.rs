@@ -940,21 +940,28 @@ impl Vakint {
         settings: &mut VakintSettings,
         path: impl AsRef<Path>,
     ) -> Result<Self, VakintError> {
-        let mut configured = settings.clone();
-        let path = path.as_ref();
-        configured.rustred_artifact_path = Some(canonical_application_path(path)?);
         // A package and its `application.json` select the same release.
-        let path = RustRedData::application_directory(path);
-        configured.with_resource_budget(|| {
+        let path = path.as_ref();
+        let directory = RustRedData::application_directory(path);
+        let configured = settings.with_resource_budget(|| {
             let data = self.rustred_data()?;
-            let root =
-                RustRedData::release_root(path)?.or_else(|| data.directory_root_for_ibps(5, path));
-            if let Some(root) = root
-                && !data.matches_directory(&root, 5)?
-            {
+            // Authenticate the active pack's exact `5L/ibps` path before
+            // canonicalizing or discovering another release through a symlink.
+            let root = match data.directory_root_for_ibps(5, directory) {
+                Some(root) => Some(root),
+                None => RustRedData::release_root(directory)?,
+            };
+            let replacement = match root {
+                Some(root) if !data.matches_directory(&root, 5)? => Some(root),
+                _ => None,
+            };
+            let mut configured = settings.clone();
+            configured.rustred_artifact_path = Some(canonical_application_path(path)?);
+            if let Some(root) = replacement {
                 self.load_external_data_on(root, 5, &configured)?;
             }
-            self.saved_application(&configured).map(drop)
+            self.saved_application(&configured)?;
+            Ok(configured)
         })?;
         *settings = configured;
         Ok(self)
@@ -2446,6 +2453,48 @@ mod tests {
         fs::remove_dir_all(&ibps).unwrap();
         unix_fs::symlink(outside.path(), &ibps).unwrap();
         refused();
+    }
+
+    /// Loading the active release's own application after `5L/ibps` was
+    /// replaced by a symlink into another valid release fails the active
+    /// pack's authentication; it never activates the symlink's target.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_official_application_never_selects_its_targets_release() {
+        let vendored = RustRedData::vendored().unwrap();
+        let release = tempfile::tempdir().unwrap();
+        let active = Arc::new(vendored.with_synthetic_five_loop_release(release.path()));
+        assert!(active.matches_directory(release.path(), 5).unwrap());
+
+        // The target is a valid release with a bare application at its root.
+        let other = tempfile::tempdir().unwrap();
+        let target = vendored.with_synthetic_five_loop_release(other.path());
+        assert!(target.matches_directory(other.path(), 5).unwrap());
+        fs::write(other.path().join("application.json"), "{}").unwrap();
+
+        let ibps = release.path().join("5L/ibps");
+        fs::remove_dir_all(&ibps).unwrap();
+        unix_fs::symlink(other.path(), &ibps).unwrap();
+        // Release discovery alone would follow the link.
+        assert_eq!(
+            RustRedData::release_root(&ibps).unwrap().as_deref(),
+            Some(ibps.as_path())
+        );
+
+        let mut vakint = Vakint::new().unwrap();
+        vakint.rustred_data = Some(active);
+        let link = release.path().canonicalize().unwrap().join("5L/ibps");
+        let expected = format!("symlink in package path {}", link.display());
+        for path in [ibps.clone(), ibps.join("application.json")] {
+            let mut settings = VakintSettings::default();
+            let error = vakint
+                .clone()
+                .with_rustred_application(&mut settings, &path)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(&expected), "{}: {error}", path.display());
+            assert_eq!(settings.rustred_artifact_path, None);
+        }
     }
 
     /// The memo identity reads the package file whatever is loaded, but a
