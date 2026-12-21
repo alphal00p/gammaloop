@@ -18,7 +18,7 @@ use crate::{
     utils::vakint_macros::vk_symbol,
 };
 
-use super::{attach_origins, evaluate_coefficient, legacy};
+use super::{attach_origins, evaluate_named_coefficient, legacy, restore_caller_keys};
 
 fn failure(message: impl Into<String>) -> VakintError {
     VakintError::NumericalPrecision(message.into())
@@ -262,6 +262,20 @@ pub(crate) fn materialize(
     parameters: &HashMap<Atom, Complex<Float>>,
     catalog: Option<&MasterCatalog>,
 ) -> Result<Atom, VakintError> {
+    materialize_named(expression, settings, parameters, &HashMap::new(), catalog)
+}
+
+/// [`materialize`] of a protected request expression: a private identity of a
+/// bound subtree that a retained symbolic factor contains is restored to the
+/// caller's key, as a bound symbol there stays itself, and warnings name the
+/// caller's key (`caller_keys`, see [`super::ProtectedExpression`]).
+pub(crate) fn materialize_named(
+    expression: AtomView,
+    settings: &VakintSettings,
+    parameters: &HashMap<Atom, Complex<Float>>,
+    caller_keys: &HashMap<Atom, Atom>,
+    catalog: Option<&MasterCatalog>,
+) -> Result<Atom, VakintError> {
     for identity in parameters.keys() {
         crate::inspection::validate_parameter(identity.as_view(), catalog)?;
     }
@@ -337,7 +351,10 @@ pub(crate) fn materialize(
             }
         };
         replacements.push(Replacement::new(spectator.clone(), temporary.clone()));
-        restore.push(Replacement::new(temporary.clone(), spectator));
+        restore.push(Replacement::new(
+            temporary.clone(),
+            restore_caller_keys(spectator.as_view(), caller_keys),
+        ));
         variables.push(temporary);
     }
     let grouped = expression.replace_multiple(&replacements);
@@ -364,11 +381,13 @@ pub(crate) fn materialize(
             {
                 return Ok(Evaluated::Exact(prepared.expression));
             }
-            let (value, warnings) = evaluate_coefficient(
+            let (value, warnings) = evaluate_named_coefficient(
                 prepared.expression.as_view(),
                 &prepared.sources,
                 parameters,
+                caller_keys,
                 settings,
+                settings.run_time_decimal_precision,
             )?;
             Ok(Evaluated::Numerical {
                 value,

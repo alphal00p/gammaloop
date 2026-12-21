@@ -1154,6 +1154,217 @@ fn numerical_evaluators_protect_bound_subtrees_and_closed_powers() {
     }
 }
 
+/// The external momenta `p(1) = (2,0,0,0)` and `p(2) = (1,0,0,0)`.
+fn external_momenta(
+    settings: &VakintSettings,
+) -> std::collections::HashMap<usize, Momentum, ahash::RandomState> {
+    let component = |value: &str| settings.real_to_prec(value);
+    (1..=2)
+        .map(|index| {
+            (
+                index,
+                Momentum::Real((
+                    component(if index == 1 { "2" } else { "1" }),
+                    component("0"),
+                    component("0"),
+                    component("0"),
+                )),
+            )
+        })
+        .collect()
+}
+
+/// The single nonzero coefficient of every route is `expected` at order 0.
+fn assert_order_zero(routes: [Coefficients; 3], expected: f64, what: &str) {
+    for (route, result) in ["partial", "full", "without error"].into_iter().zip(routes) {
+        let what = format!("{route}: {what}");
+        let result = result.unwrap_or_else(|error| panic!("{what}: {error}"));
+        let nonzero = result
+            .into_iter()
+            .filter(|(_, value)| !value.is_zero())
+            .collect::<Vec<_>>();
+        assert_eq!(nonzero.len(), 1, "{what}: {nonzero:?}");
+        assert_eq!(nonzero[0].0, 0, "{what}: {nonzero:?}");
+        assert_close(nonzero[0].1.re.to_f64(), expected, 1e-25, &what);
+        assert_close(nonzero[0].1.im.to_f64(), 0.0, 1e-25, &what);
+    }
+}
+
+/// A bound subtree keeps its binding when it contains a finite literal: with
+/// `p(1) = (2,0,0,0)`, `(dot(p(1),p(1))+1.25`30)^2` is 49 with
+/// `dot(p(1),p(1))+1.25`30` bound to 7, as with the exact `5/4`, and 27.5625
+/// unbound, in the three numerical evaluators.
+#[test]
+fn bound_subtrees_with_finite_literals_keep_their_binding() {
+    Vakint::initialize_vakint_symbols();
+    let settings = VakintSettings {
+        form_exe_path: "/nonexistent/vakint-numerical-binding-form".into(),
+        ..VakintSettings::default()
+    };
+    let externals = external_momenta(&settings);
+    for key in ["dot(p(1),p(1))+1.25`30", "dot(p(1),p(1))+5/4"] {
+        let input = vk_parse!(&format!("({key})^2")).unwrap();
+        for (binding, expected) in [(Some("7"), 49.0), (None, 27.5625)] {
+            let mut bound = Parameters::<Float>::default();
+            if let Some(value) = binding {
+                bound.insert(key.into(), settings.real_to_prec(value));
+            }
+            assert_order_zero(
+                evaluators(&settings, &input, &bound, &externals),
+                expected,
+                &format!("{input} with {key} bound to {binding:?}"),
+            );
+        }
+    }
+}
+
+/// A configured regulator named like the first private identity of a bound
+/// subtree stays the Laurent variable: `dot(p(1),p(1))` bound to 7 is 7 at
+/// order 0 under the regulator `vakint_bound_inputs::b0`, as under the
+/// ordinary one.
+#[test]
+fn bound_subtrees_avoid_the_regulator_name() {
+    Vakint::initialize_vakint_symbols();
+    let ordinary = VakintSettings {
+        form_exe_path: "/nonexistent/vakint-numerical-binding-form".into(),
+        ..VakintSettings::default()
+    };
+    let clash = VakintSettings {
+        epsilon_symbol: "vakint_bound_inputs::b0".into(),
+        ..ordinary.clone()
+    };
+    let input = vk_parse!("dot(p(1),p(1))").unwrap();
+    let mut bound = Parameters::<Float>::default();
+    bound.insert("dot(p(1),p(1))".into(), ordinary.real_to_prec("7"));
+    for settings in [&ordinary, &clash] {
+        assert_order_zero(
+            evaluators(settings, &input, &bound, &external_momenta(settings)),
+            7.0,
+            &format!("{input} with regulator {}", settings.epsilon_symbol),
+        );
+    }
+}
+
+/// A bound subtree inside a symbolic factor that partial evaluation retains
+/// returns as the caller's key, as a bound symbol there stays itself: no
+/// private identity escapes, and a full evaluation of the partial result
+/// with `x = 2` and the same bindings equals the direct one, for 7 and 11.
+#[test]
+fn partial_evaluation_returns_bound_subtrees_by_their_key() {
+    Vakint::initialize_vakint_symbols();
+    let settings = VakintSettings {
+        form_exe_path: "/nonexistent/vakint-numerical-binding-form".into(),
+        ..VakintSettings::default()
+    };
+    let input = vk_parse!("log(user_space::x+dot(p(1),p(1)))").unwrap();
+    let symbol_input = vk_parse!("log(user_space::x+user_space::y)").unwrap();
+    for value in [7, 11] {
+        let value = settings.real_to_prec(&value.to_string());
+        let partial = |input: &Atom, key: &str| {
+            let mut bound = Parameters::<Float>::default();
+            bound.insert(key.into(), value.clone());
+            Vakint::partial_numerical_evaluation(
+                &settings,
+                input.as_view(),
+                &bound,
+                &Default::default(),
+                None,
+            )
+            .unwrap()
+        };
+        let retained = partial(&input, "dot(p(1),p(1))");
+        assert!(
+            !retained
+                .to_canonical_string()
+                .contains("vakint_bound_inputs"),
+            "{retained}"
+        );
+        let symbol_retained = partial(&symbol_input, "user_space::y");
+        assert_eq!(
+            retained,
+            symbol_retained
+                .replace(vk_parse!("user_space::y").unwrap().to_pattern())
+                .with(vk_parse!("dot(p(1),p(1))").unwrap().to_pattern()),
+            "the key of a bound subtree is retained like a bound symbol"
+        );
+        let mut bound = Parameters::<Float>::default();
+        bound.insert("user_space::x".into(), settings.real_to_prec("2"));
+        bound.insert("dot(p(1),p(1))".into(), value.clone());
+        let full = |input: &Atom| {
+            Vakint::full_numerical_evaluation_without_error(
+                &settings,
+                input.as_view(),
+                &bound,
+                &Default::default(),
+                None,
+            )
+            .unwrap()
+            .get_epsilon_coefficients()
+        };
+        let direct = full(&input);
+        let after_partial = full(&retained);
+        assert_eq!(direct.len(), 1, "{direct:?}");
+        assert_eq!(after_partial.len(), 1, "{after_partial:?}");
+        assert_eq!(direct[0].0, 0);
+        assert_eq!(after_partial[0].0, 0);
+        let expected = (2.0 + value.to_f64()).ln();
+        for (what, coefficient) in [("direct", &direct[0].1), ("partial", &after_partial[0].1)] {
+            assert_close(coefficient.re.to_f64(), expected, 1e-25, what);
+            assert_close(coefficient.im.to_f64(), 0.0, 1e-25, what);
+        }
+    }
+}
+
+/// A precision warning on a low-precision bound subtree names the caller's
+/// key, not its private identity, in the two full evaluators.
+#[test]
+fn precision_warnings_name_bound_subtrees_by_their_key() {
+    Vakint::initialize_vakint_symbols();
+    let settings = VakintSettings {
+        form_exe_path: "/nonexistent/vakint-numerical-binding-form".into(),
+        run_time_decimal_precision: 40,
+        ..VakintSettings::default()
+    };
+    let key = vk_parse!("dot(p(1),p(1))").unwrap();
+    let input = vk_parse!("dot(p(1),p(1))*user_space::z").unwrap();
+    let mut bound = Parameters::<Float>::default();
+    bound.insert("dot(p(1),p(1))".into(), Float::with_val(53, 7));
+    bound.insert("user_space::z".into(), settings.real_to_prec("3"));
+    let full = Vakint::full_numerical_evaluation(
+        &settings,
+        input.as_view(),
+        &bound,
+        &Default::default(),
+        None,
+    )
+    .unwrap()
+    .0;
+    let without_error = Vakint::full_numerical_evaluation_without_error(
+        &settings,
+        input.as_view(),
+        &bound,
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    for (route, result) in [("full", full), ("without error", without_error)] {
+        let warnings = result.warnings();
+        assert!(
+            warnings.iter().any(|warning| warning
+                .sources
+                .iter()
+                .any(|source| source.identity == key.to_canonical_string())),
+            "{route}: no warning names {key}: {warnings:?}"
+        );
+        for warning in warnings {
+            assert!(
+                !format!("{warning:?}").contains("vakint_bound_inputs"),
+                "{route}: {warning:?}"
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Temporary symbols restored over a result
 // ---------------------------------------------------------------------------

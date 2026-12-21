@@ -6384,10 +6384,11 @@ Evaluated (n_loops=1, mu_r=1) :
             params_complex,
             externals,
         )?;
-        self.require_bare_master_coefficients(&expression)?;
-        precision::evaluate_with_errors(
+        self.require_bare_master_coefficients(&expression.expression)?;
+        precision::evaluate_named_with_errors(
             expression.as_view(),
             &parameters,
+            &expression.caller_keys,
             settings,
             Some(&data.masters),
         )
@@ -6508,7 +6509,15 @@ Evaluated (n_loops=1, mu_r=1) :
             params_complex,
             externals,
         )?;
-        precision::materialize(expression.as_view(), settings, &parameters, None)
+        // A bound subtree inside a retained symbolic factor returns as the
+        // caller's key, never as its private identity.
+        precision::materialize_named(
+            expression.as_view(),
+            settings,
+            &parameters,
+            &expression.caller_keys,
+            None,
+        )
     }
 
     pub fn full_numerical_evaluation(
@@ -6525,7 +6534,13 @@ Evaluated (n_loops=1, mu_r=1) :
             params_complex,
             externals,
         )?;
-        precision::evaluate_with_errors(expression.as_view(), &parameters, settings, None)
+        precision::evaluate_named_with_errors(
+            expression.as_view(),
+            &parameters,
+            &expression.caller_keys,
+            settings,
+            None,
+        )
     }
 
     pub fn full_numerical_evaluation_without_error(
@@ -6542,10 +6557,11 @@ Evaluated (n_loops=1, mu_r=1) :
             params_complex,
             externals,
         )?;
-        precision::evaluate_series(
+        precision::evaluate_named_series(
             expression.as_view(),
             vk_symbol!(&settings.epsilon_symbol),
             &parameters,
+            &expression.caller_keys,
             settings,
             None,
         )
