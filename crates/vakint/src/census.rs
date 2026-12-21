@@ -39,6 +39,8 @@ pub fn record(stage: &str, fields: serde_json::Value) {
             format!("{:?}", std::thread::current().id()).into(),
         );
     }
+    // The lock guards no data, only the order of the appends: a poisoned
+    // lock (a panic while appending) still serializes them.
     let _guard = LOCK.lock();
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -66,16 +68,27 @@ pub struct MasterOrders {
 
 impl MasterOrders {
     fn note(&self, last: i64, depth: i64) {
-        if let Ok(mut maxima) = self.maxima.lock() {
-            *maxima = Some(match *maxima {
-                Some((l, d)) => (l.max(last), d.max(depth)),
-                None => (last, depth),
-            });
+        match self.maxima.lock() {
+            Ok(mut maxima) => {
+                *maxima = Some(match *maxima {
+                    Some((l, d)) => (l.max(last), d.max(depth)),
+                    None => (last, depth),
+                });
+            }
+            Err(_) => log::warn!("vakint census: master-order collector poisoned, order not noted"),
         }
     }
 
+    /// The recorded maxima; `None` (with a warning) for a poisoned collector,
+    /// whose pair may be incomplete.
     fn get(&self) -> Option<(i64, i64)> {
-        self.maxima.lock().ok().and_then(|maxima| *maxima)
+        match self.maxima.lock() {
+            Ok(maxima) => *maxima,
+            Err(_) => {
+                log::warn!("vakint census: master-order collector poisoned, orders dropped");
+                None
+            }
+        }
     }
 }
 

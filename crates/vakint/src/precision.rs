@@ -1726,18 +1726,19 @@ pub(crate) fn evaluate_named_with_errors(
 /// every evaluation that touches it, and each result also carries it as a
 /// typed warning; logging it again each time floods notebook consoles.
 pub(crate) fn log_once(warning: &impl std::fmt::Display) {
-    use std::sync::{LazyLock, Mutex, PoisonError};
+    use std::sync::{LazyLock, Mutex};
     /// Distinct texts remembered; beyond it every warning is logged again.
     const REMEMBERED: usize = 4096;
     static LOGGED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
     let text = warning.to_string();
-    let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
-    if logged.contains(&text) {
-        return;
+    // A poisoned memo is not read: the warning is then logged every time.
+    if let Ok(mut logged) = LOGGED.lock() {
+        if logged.contains(&text) {
+            return;
+        }
+        if logged.len() < REMEMBERED {
+            logged.insert(text.clone());
+        }
     }
-    if logged.len() < REMEMBERED {
-        logged.insert(text.clone());
-    }
-    drop(logged);
     log::warn!("{text}");
 }

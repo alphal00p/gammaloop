@@ -357,21 +357,24 @@ fn probe_command_output(program: &str, args: &[&str]) -> Option<String> {
         .chain(args.iter().copied())
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let mut probes = PROBES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    probes
-        .entry(command)
-        .or_insert_with(|| {
-            Command::new(program)
-                .args(args)
-                .stderr(Stdio::null())
-                .output()
-                .ok()
-                .filter(|output| output.status.success())
-                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        })
-        .clone()
+    // The command runs without the lock held; a poisoned memo is bypassed
+    // (never read), so every probe still runs its command.
+    if let Ok(probes) = PROBES.lock()
+        && let Some(known) = probes.get(&command)
+    {
+        return known.clone();
+    }
+    let output = Command::new(program)
+        .args(args)
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    match PROBES.lock() {
+        Ok(mut probes) => probes.entry(command).or_insert(output).clone(),
+        Err(_) => output,
+    }
 }
 
 /// Version captured by `pattern` in a probe output, checked against `minimal`.
@@ -3256,22 +3259,19 @@ impl NormalizationCheck {
         static CHECKED: LazyLock<Mutex<HashMap<NormalizationKey, NormalizationCheck>>> =
             LazyLock::new(Default::default);
         let key = NormalizationKey::of(settings);
-        let known = CHECKED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&key)
-            .cloned();
-        if let Some(check) = known {
-            return Ok(check);
+        // A poisoned memo is bypassed (never read or extended): every call
+        // then evaluates its key.
+        if let Ok(checked) = CHECKED.lock()
+            && let Some(check) = checked.get(&key)
+        {
+            return Ok(check.clone());
         }
         // evaluated outside the lock: a concurrent first call of the same key
         // evaluates it as well, to the same check
         let check = Self::evaluate(&key, settings)?;
-        CHECKED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(key)
-            .or_insert_with(|| check.clone());
+        if let Ok(mut checked) = CHECKED.lock() {
+            checked.entry(key).or_insert_with(|| check.clone());
+        }
         Ok(check)
     }
 

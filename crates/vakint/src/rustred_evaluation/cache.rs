@@ -49,7 +49,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     str::FromStr,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard},
     time::Instant,
 };
 
@@ -418,6 +418,7 @@ struct Configuration {
     max_resident_bytes: Option<usize>,
 }
 
+#[derive(Clone)]
 struct Attached {
     loop_count: usize,
     label: String,
@@ -485,6 +486,12 @@ impl Attached {
 /// The Ordered step caches of one engine, shared by its clones. Caches are
 /// keyed by program, rule tables and binding stamp, so one program has one
 /// cache.
+///
+/// The `attached` and `shipped` maps are locked only to read or update them;
+/// saves, verifications, installs and opens run outside those locks. Opening
+/// (and installing) is serialized by `opening`, so two requests never copy
+/// into, or open, the same directory at once. A poisoned lock fails the
+/// operation with [`RustRedEvaluationError::CacheLockPoisoned`].
 #[derive(Default)]
 pub(crate) struct OrderedCacheRegistry {
     attached: Mutex<BTreeMap<ProgramKey, Attached>>,
@@ -493,14 +500,25 @@ pub(crate) struct OrderedCacheRegistry {
     /// loop manifest and data directory. Only verdicts about the data are
     /// kept; a verification stopped by a request's resource limits is not.
     shipped: Mutex<BTreeMap<ShippedKey, ShippedOrderedCache>>,
+    /// Held while a cache is saved for replacement, installed and opened.
+    opening: Mutex<()>,
 }
 
 impl fmt::Debug for OrderedCacheRegistry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OrderedCacheRegistry")
-            .field("attached", &self.lock().len())
-            .finish()
+        let mut debug = f.debug_struct("OrderedCacheRegistry");
+        match self.lock() {
+            Ok(attached) => debug.field("attached", &attached.len()),
+            Err(error) => debug.field("attached", &error),
+        };
+        debug.finish()
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, RustRedEvaluationError> {
+    mutex
+        .lock()
+        .map_err(|_| RustRedEvaluationError::CacheLockPoisoned)
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {
@@ -522,8 +540,10 @@ fn invalid_setting(detail: String) -> VakintError {
 mod tests;
 
 impl OrderedCacheRegistry {
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<ProgramKey, Attached>> {
-        self.attached.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(
+        &self,
+    ) -> Result<MutexGuard<'_, BTreeMap<ProgramKey, Attached>>, RustRedEvaluationError> {
+        lock(&self.attached)
     }
 
     /// The verified shipped cache of `program` in `data`, resolved once per
@@ -544,13 +564,13 @@ impl OrderedCacheRegistry {
             pack.manifest_sha256().to_owned(),
             pack.path(shipped_cache::PACK_DIRECTORY).ok().flatten(),
         );
-        let mut shipped = self.shipped.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(known) = shipped.get(&key) {
+        if let Some(known) = lock(&self.shipped)?.get(&key) {
             return Ok(known.clone());
         }
+        // Verified without the lock; a concurrent first use may verify too,
+        // and the first verdict stored is the one every caller keeps.
         let resolved = ShippedOrderedCache::resolve(data, program)?;
-        shipped.insert(key, resolved.clone());
-        Ok(resolved)
+        Ok(lock(&self.shipped)?.entry(key).or_insert(resolved).clone())
     }
 
     /// The program's cache under `settings`, opened (or reopened after a
@@ -599,19 +619,34 @@ impl OrderedCacheRegistry {
             populate: settings.mode == OrderedCacheMode::ReadWrite,
             max_resident_bytes: settings.max_resident_bytes,
         };
-        let mut attached = self.lock();
-        if let Some(current) = attached.get_mut(&key) {
-            if current.configuration == configuration {
-                current.autosave = settings.autosave;
-                current.data_version.clone_from(&program.data_version);
-                return Ok(Some(Arc::clone(&current.cache)));
-            }
-            // An automatic save: a failure is reported, not raised.
-            if current.autosave != OrderedCacheAutosave::Never
-                && let Err(error) = current.save()
-            {
-                self.autosave_failed(error);
-            }
+        let reuse = || -> Result<Option<Arc<OrderedStepCache>>, RustRedEvaluationError> {
+            let mut attached = self.lock()?;
+            Ok(attached
+                .get_mut(&key)
+                .filter(|current| current.configuration == configuration)
+                .map(|current| {
+                    current.autosave = settings.autosave;
+                    current.data_version.clone_from(&program.data_version);
+                    Arc::clone(&current.cache)
+                }))
+        };
+        if let Some(cache) = reuse()? {
+            return Ok(Some(cache));
+        }
+        let _opening = lock(&self.opening)?;
+        // Another request may have opened this configuration meanwhile.
+        if let Some(cache) = reuse()? {
+            return Ok(Some(cache));
+        }
+        // The replaced cache is saved before its successor opens: both may
+        // use the same directory. An automatic save: a failure is reported,
+        // not raised.
+        let replaced = self.lock()?.get(&key).cloned();
+        if let Some(current) = replaced
+            && current.autosave != OrderedCacheAutosave::Never
+            && let Err(error) = current.save()
+        {
+            self.autosave_failed(error);
         }
         let options = OrderedStepCacheOptions {
             populate: configuration.populate,
@@ -662,7 +697,7 @@ impl OrderedCacheRegistry {
             }
             (None, None) => OrderedStepCache::in_memory(program.binding.clone(), options),
         };
-        attached.insert(
+        self.lock()?.insert(
             key,
             Attached {
                 loop_count: program.loop_count,
@@ -679,10 +714,19 @@ impl OrderedCacheRegistry {
         Ok(Some(cache))
     }
 
+    /// The statistics of every attached cache. A poisoned registry lists no
+    /// program and reports the poisoning as `last_autosave_error`.
     pub(crate) fn statistics(&self) -> OrderedCacheStatistics {
-        let attached = self.lock();
-        let mut programs: Vec<_> = attached.values().map(Attached::statistics).collect();
-        drop(attached);
+        let attached: Vec<Attached> = match self.lock() {
+            Ok(attached) => attached.values().cloned().collect(),
+            Err(error) => {
+                return OrderedCacheStatistics {
+                    last_autosave_error: Some(error.to_string()),
+                    ..Default::default()
+                };
+            }
+        };
+        let mut programs: Vec<_> = attached.iter().map(Attached::statistics).collect();
         programs.sort_by(|left, right| {
             (
                 left.loop_count,
@@ -698,11 +742,10 @@ impl OrderedCacheRegistry {
                 ))
         });
         let mut statistics = OrderedCacheStatistics {
-            last_autosave_error: self
-                .last_autosave_error
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
+            last_autosave_error: match lock(&self.last_autosave_error) {
+                Ok(last) => last.clone(),
+                Err(error) => Some(error.to_string()),
+            },
             ..Default::default()
         };
         for program in &programs {
@@ -723,12 +766,15 @@ impl OrderedCacheRegistry {
         &self,
         policy: Option<OrderedCacheAutosave>,
     ) -> Result<OrderedCacheSaveReport, RustRedEvaluationError> {
-        let attached = self.lock();
+        // Saved outside the lock; each `Attached` shares its cache's handle.
+        let attached: Vec<Attached> = self
+            .lock()?
+            .values()
+            .filter(|program| policy.is_none_or(|policy| program.autosave == policy))
+            .cloned()
+            .collect();
         let mut report = OrderedCacheSaveReport::default();
-        for program in attached.values() {
-            if policy.is_some_and(|policy| program.autosave != policy) {
-                continue;
-            }
+        for program in &attached {
             if let Some(saved) = program.save()? {
                 report.shards_written += saved.native.shards_written;
                 report.records_written += saved.native.records_written;
@@ -749,18 +795,26 @@ impl OrderedCacheRegistry {
 
     fn autosave_failed(&self, error: RustRedEvaluationError) {
         log::warn!("Vakint could not save its Ordered step cache: {error}");
-        *self
-            .last_autosave_error
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(error.to_string());
+        match lock(&self.last_autosave_error) {
+            Ok(mut last) => *last = Some(error.to_string()),
+            Err(poisoned) => log::warn!("Vakint could not record the autosave error: {poisoned}"),
+        }
     }
 
+    /// Drop every attached cache and shipped verdict. A poisoned map is
+    /// discarded whole (never read) and its poisoning cleared.
     fn clear(&self) {
-        self.lock().clear();
-        self.shipped
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        fn discard<T: Default>(mutex: &Mutex<T>) {
+            match mutex.lock() {
+                Ok(mut value) => *value = T::default(),
+                Err(poisoned) => {
+                    *poisoned.into_inner() = T::default();
+                    mutex.clear_poison();
+                }
+            }
+        }
+        discard(&self.attached);
+        discard(&self.shipped);
     }
 
     /// Detach the caches of every program not in `programs` (superseded by a
@@ -778,7 +832,13 @@ impl OrderedCacheRegistry {
     ) {
         let keep: BTreeSet<ProgramKey> = programs.iter().map(OrderedCacheProgram::key).collect();
         let detached: Vec<Attached> = {
-            let mut attached = self.lock();
+            let mut attached = match self.lock() {
+                Ok(attached) => attached,
+                Err(error) => {
+                    self.autosave_failed(error);
+                    return;
+                }
+            };
             let superseded: Vec<ProgramKey> = attached
                 .keys()
                 .filter(|key| {
@@ -806,10 +866,14 @@ impl OrderedCacheRegistry {
 
 impl Drop for OrderedCacheRegistry {
     fn drop(&mut self) {
-        let attached = self
-            .attached
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
+        // A poisoned registry may hold half-updated state: it is not saved.
+        let Ok(attached) = self.attached.get_mut() else {
+            log::warn!(
+                "Vakint did not save its Ordered step cache on drop: the cache registry lock is \
+                 poisoned"
+            );
+            return;
+        };
         for program in attached.values() {
             if program.autosave == OrderedCacheAutosave::Never {
                 continue;
