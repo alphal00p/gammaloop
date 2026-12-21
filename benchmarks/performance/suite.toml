@@ -40,6 +40,25 @@ points = [
   [0.11, 0.21, 0.31, 0.41, 0.51, 0.61, 0.71, 0.81, 0.91],
 ]
 
+# Integrated UV tensor reduction, on the shared scalar card. The real parts are of order
+# 1e-4, so the relative tolerance governs them; the absolute one only covers rounding
+# noise (below 1e-15) in the vanishing imaginary parts.
+[vacuum-tensor]
+card = "scalar.toml"
+bench_duration_seconds = 2.0
+correctness_tolerance = { absolute = 1e-14, relative = 1e-9 }
+
+[vacuum-tensor.corpus]
+process_id = 0
+integrand = "numerator"
+continuous_dimension = 9
+discrete_dim = []
+inputs = ["assets/models/json/scalars/scalars.json", "assets/models/json/scalars/restrict_default.json"]
+points = [
+  [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+  [0.13, 0.23, 0.33, 0.43, 0.53, 0.63, 0.73, 0.83, 0.93],
+]
+
 [evaluator-aliases]
 card = "scalar-gl16-evaluators.toml"
 bench_duration_seconds = 0.75
@@ -192,3 +211,13 @@ graph_name = "paper_figure_b1_double_triangle_soft_ir"
 [representation_comparisons.gl04-q1-squared-ltd-vs-cff-4d]
 case = "gl04-q1-squared-projected-4d"
 comparison = "ltd_vs_cff"
+
+# One candidate executable, two tensor-reduction backends. FastVacuum is opt-in and
+# older baselines cannot parse its name, so a revision comparison would never run it.
+[tensor_reduction_comparisons.gl04-q5-q8-squared-feynkit-vs-fastvacuum-4d]
+comparison = "feynkit_vs_fastvacuum"
+family = "vacuum-tensor"
+route = "projected-4d"
+process = "scalar_gl04"
+graph_name = "GL04"
+graph = "scalar-3l-gl04-q5-q8-squared.dot"
