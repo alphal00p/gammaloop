@@ -133,6 +133,74 @@ class ProducerTests(unittest.TestCase):
             {"stage": "evaluator_stack_new_done", "orientation_count": 6},
         ]
 
+    IDENSO_CASE = "bmhv-settled-summands"
+
+    IDENSO_SLOTS = ("PRIVATE-SLOT-mu", "PRIVATE-SLOT-nu")
+
+    def synthetic_idenso_producer(
+        self, name, commit, digest="canonical", seconds=0.05, slots=IDENSO_SLOTS
+    ):
+        """An executable with the report contract of idenso_sample.rs."""
+        iterations = self.suite["idenso"]["iterations"]
+        encoded = b"".join(
+            len(slot).to_bytes(8, "big") + slot.encode() for slot in slots
+        )
+        slots_digest = producer.hashlib.sha256(encoded).hexdigest()
+        operations = []
+        for operation in ("simplify", "projection"):
+            sha256 = producer.hashlib.sha256(f"{operation}:{digest}".encode())
+            words = [int(sha256.hexdigest()[i : i + 8], 16) for i in range(0, 64, 8)]
+            operations.append(
+                {
+                    "name": operation,
+                    "seconds_per_sample": seconds,
+                    "admit_seconds_per_sample": 0.01,
+                    "sample_seconds": [seconds] * iterations,
+                    "warmup_agrees": True,
+                    "canonical_sha256_words": words,
+                    "canonical_terms": 324,
+                    "slot_count": len(slots),
+                    "canonical_sha256": sha256.hexdigest(),
+                    "canonical_slots_sha256_words": [
+                        int(slots_digest[i : i + 8], 16) for i in range(0, 64, 8)
+                    ],
+                    "canonical_slots": list(slots),
+                }
+            )
+        report = {
+            "commit": commit,
+            "case": self.IDENSO_CASE,
+            "warmup_iterations": 1,
+            "timed_iterations": iterations,
+            "operations": operations,
+        }
+        path = self.directory / name
+        path.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "from pathlib import Path\n"
+            f"assert sys.argv[1] == {self.IDENSO_CASE!r}\n"
+            f"assert sys.argv[2] == {str(iterations)!r}\n"
+            f"Path(sys.argv[3]).write_text({json.dumps(report)!r})\n"
+        )
+        path.chmod(0o755)
+        return path, report
+
+    def run_idenso_case(self, name, baseline, candidate, build=None):
+        args = Namespace(
+            baseline_commit="a" * 40,
+            candidate_commit="b" * 40,
+            baseline_binary=None,
+            candidate_binary=None,
+            baseline_idenso_producer=baseline,
+            candidate_idenso_producer=candidate,
+            input_root=self.repository,
+            work_dir=self.directory / f"{name}-private",
+            output_dir=self.directory / f"{name}-public",
+            build=build or {},
+        )
+        return producer.run_case(args, self.suite, self.IDENSO_CASE), args.output_dir
+
     def read_result(self, value):
         path = self.directory / "bench.json"
         path.write_text(json.dumps(value))
@@ -610,6 +678,7 @@ class ProducerTests(unittest.TestCase):
                 "gl1-thermal",
                 "gamma-star-ddbar-top-bubble",
                 "paper-massless-soft-cff4d-arb",
+                "bmhv-settled-summands",
                 "gl04-q1-squared-ltd-vs-cff-4d",
             },
         )
@@ -765,7 +834,7 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(len(fixture.corpus["points"]), 2)
 
     @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
-    def test_all_seventeen_cases_run_through_real_hyperfine_and_seal(self):
+    def test_all_revision_cases_run_through_real_hyperfine_and_seal(self):
         from gammabench.snapshot import load, verify
 
         self.hyperfine_read.stop()
@@ -824,6 +893,8 @@ else:
 """
         )
         binary.chmod(0o755)
+        baseline_producer, _ = self.synthetic_idenso_producer("baseline", "a" * 40)
+        candidate_producer, _ = self.synthetic_idenso_producer("candidate", "b" * 40)
         arguments = [
             "run_performance.py",
             "--input-root",
@@ -832,6 +903,10 @@ else:
             str(binary),
             "--candidate-binary",
             str(binary),
+            "--baseline-idenso-producer",
+            str(baseline_producer),
+            "--candidate-idenso-producer",
+            str(candidate_producer),
             "--baseline-commit",
             "a" * 40,
             "--candidate-commit",
@@ -846,7 +921,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 17)
+        self.assertEqual(len(main_cases), 18)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -857,9 +932,11 @@ else:
             verify(snapshot)
             records = load(snapshot)["records"]
             self.assertEqual(len(records), 10)
-            self.assertEqual(
-                len(list((snapshot / "records").glob("*-generation.json"))), 10
-            )
+            generations = list((snapshot / "records").glob("*-generation.json"))
+            if main_cases[case][0]["family"] == "idenso":
+                self.assertEqual(generations, [])
+                continue
+            self.assertEqual(len(generations), 10)
             for record in records:
                 hyperfine_peak = producer.read_hyperfine_peak_ram_bytes(
                     snapshot / record["raw"]["generation"]
@@ -884,7 +961,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 18)
+        self.assertEqual(len(names), 19)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -1809,7 +1886,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 18), ("slow", 1), ("all", 19)):
+        for lane, count in (("fast", 19), ("slow", 1), ("all", 20)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
@@ -1840,7 +1917,281 @@ disable_threshold_subtraction = false
             self.assertEqual(
                 "paper-massless-soft-cff4d-arb" in selected, lane != "fast"
             )
+            self.assertEqual(self.IDENSO_CASE in selected, lane != "slow")
             self.assertTrue(set(selected) <= cases.keys())
+
+    def test_idenso_suite_declares_a_fast_exact_gate_on_both_producers(self):
+        from gammabench.gate import validate_policy
+
+        baseline, _ = self.synthetic_idenso_producer("baseline", "a" * 40)
+        candidate, _ = self.synthetic_idenso_producer("candidate", "b" * 40)
+        context = {"system": "x86_64-linux"}
+        build = {
+            side: {"package": "/nix/store/cli", "store": {}, "context": context}
+            for side in ("baseline", "candidate")
+        }
+        with patch("gammabench.gate.run", return_value=0) as run:
+            self.assertEqual(
+                self.run_idenso_case("policy", baseline, candidate, build)[0], 0
+            )
+        definition = json.loads(run.call_args.args[0].read_text())
+        policy = json.loads(run.call_args.kwargs["policy_path"].read_text())
+        self.assertEqual(validate_policy(policy, definition), policy)
+        self.assertNotIn("budget_class", policy)
+        self.assertEqual((policy["pairs"], policy["budget_seconds"]), (5, 120))
+        self.assertEqual(
+            policy["correctness_tolerance"], {"absolute": 0, "relative": 0}
+        )
+        self.assertEqual(
+            policy["thresholds"],
+            {
+                "simplify_seconds_per_sample": [0.15, 1e-3],
+                "projection_seconds_per_sample": [0.15, 1e-3],
+            },
+        )
+        self.assertEqual(policy["output_groups"], [policy["reference_group"]])
+        self.assertEqual(
+            definition["build"],
+            {side: {"context": context} for side in ("baseline", "candidate")},
+        )
+        for side, path in (("baseline", baseline), ("candidate", candidate)):
+            self.assertEqual(definition["tools"][side]["path"], str(path))
+        for task in definition["tasks"]:
+            self.assertNotIn("process_measurements", task)
+            self.assertEqual(task["tool_ids"], [task["variant"], "python"])
+            self.assertEqual(
+                set(task["inputs"].values()),
+                {
+                    "fixture.json",
+                    "inputs/benchmarks/performance/idenso_sample.rs",
+                    "inputs/benchmarks/performance/idenso_sample.nix",
+                },
+            )
+
+    def test_idenso_gate_compares_every_canonical_component_exactly(self):
+        from gammabench.gate import numeric_tree
+        from gammabench.snapshot import load, verify
+
+        baseline, report = self.synthetic_idenso_producer("baseline", "a" * 40)
+        same, _ = self.synthetic_idenso_producer("same", "b" * 40)
+        status, output = self.run_idenso_case("same", baseline, same)
+        self.assertEqual(status, 0)
+        verify(output / "discovery")
+        records = load(output / "discovery")["records"]
+        self.assertEqual(len(records), 10)
+        expected = [
+            component
+            for operation in report["operations"]
+            for component in (
+                *operation["canonical_sha256_words"],
+                operation["canonical_terms"],
+                operation["slot_count"],
+                *operation["canonical_slots_sha256_words"],
+            )
+        ]
+        for record in records:
+            result = record["result"]
+            self.assertEqual(result["outputs"], {"canonical": expected})
+            for key in ("metrics", "outputs", "metadata"):
+                self.assertTrue(numeric_tree(result[key]))
+        public = "".join(p.read_text() for p in output.rglob("*.json"))
+        self.assertNotIn("PRIVATE-SLOT", public)
+        for operation in report["operations"]:
+            self.assertNotIn(operation["canonical_sha256"], public)
+
+        changed, _ = self.synthetic_idenso_producer("changed", "b" * 40, "changed")
+        status, output = self.run_idenso_case("changed", baseline, changed)
+        self.assertEqual(status, 1)
+        gate = json.loads((output / "gate.json").read_text())
+        self.assertEqual(gate["report"]["invalid_input"], 0)
+        # All sixteen digest words differ in each of the five candidate samples.
+        self.assertEqual(gate["report"]["correctness_mismatches"], 80)
+
+    def test_idenso_gate_rejects_a_reordered_tensor_interface(self):
+        baseline, report = self.synthetic_idenso_producer("baseline", "a" * 40)
+        reordered, changed = self.synthetic_idenso_producer(
+            "reordered", "b" * 40, slots=self.IDENSO_SLOTS[::-1]
+        )
+        # Only the slot order distinguishes the two reports.
+        restored = copy.deepcopy(changed) | {"commit": report["commit"]}
+        for operation, original in zip(restored["operations"], report["operations"]):
+            self.assertEqual(
+                operation["canonical_slots"], original["canonical_slots"][::-1]
+            )
+            for key in ("canonical_slots", "canonical_slots_sha256_words"):
+                operation[key] = original[key]
+        self.assertEqual(restored, report)
+
+        status, output = self.run_idenso_case("reordered", baseline, reordered)
+        self.assertEqual(status, 1)
+        gate = json.loads((output / "gate.json").read_text())
+        self.assertEqual(gate["report"]["invalid_input"], 0)
+        # All sixteen slot digest words differ in each of the five candidate samples.
+        self.assertEqual(gate["report"]["correctness_mismatches"], 80)
+
+    def test_idenso_gate_confirms_a_slower_operation(self):
+        baseline, _ = self.synthetic_idenso_producer("baseline", "a" * 40)
+        slower, _ = self.synthetic_idenso_producer("slower", "b" * 40, seconds=0.07)
+        status, output = self.run_idenso_case("slower", baseline, slower)
+        self.assertEqual(status, 1)
+        report = json.loads((output / "gate.json").read_text())["report"]
+        self.assertEqual(report["correctness_mismatches"], 0)
+        self.assertEqual(
+            {metric["status"] for metric in report["metrics"].values()}, {1}
+        )
+
+    def test_idenso_case_needs_both_producers_but_no_cli(self):
+        baseline, _ = self.synthetic_idenso_producer("baseline", "a" * 40)
+        candidate, _ = self.synthetic_idenso_producer("candidate", "b" * 40)
+        with self.assertRaisesRegex(ValueError, "both source-bound producers"):
+            self.run_idenso_case("one-sided", baseline, None)
+
+        def run(name, *extra):
+            arguments = [
+                "run_performance.py",
+                "--input-root",
+                str(self.repository),
+                "--baseline-commit",
+                "a" * 40,
+                "--candidate-commit",
+                "b" * 40,
+                "--work-dir",
+                str(self.directory / name / "private"),
+                "--output-dir",
+                str(self.directory / name / "public"),
+                *extra,
+            ]
+            with patch.object(sys, "argv", arguments):
+                return producer.main()
+
+        case = ["--case", self.IDENSO_CASE]
+        both = [
+            "--baseline-idenso-producer",
+            str(baseline),
+            "--candidate-idenso-producer",
+            str(candidate),
+        ]
+        self.assertEqual(run("complete", *case, *both), 0)
+        self.assertEqual(run("missing", *case, *both[:2]), 2)
+        failure = self.directory / "missing/public" / self.IDENSO_CASE / "failure.json"
+        self.assertEqual(json.loads(failure.read_text())["status"], 2)
+        self.assertEqual(run("absent", *case, *both[:3], "/absent"), 2)
+        self.assertEqual(run("no-cli", *both), 2)
+        self.assertFalse((self.directory / "no-cli/public").exists())
+
+    def test_idenso_report_contract_rejects_changed_or_malformed_evidence(self):
+        fixture = producer.Fixture.from_suite(
+            self.suite, self.IDENSO_CASE, self.repository
+        )
+        self.assertEqual(fixture.operations, ["simplify", "projection"])
+        _, report = self.synthetic_idenso_producer("baseline", "a" * 40)
+        path = self.directory / "report.json"
+
+        def read(value):
+            path.write_text(json.dumps(value))
+            return fixture.result(path, "a" * 40)
+
+        self.assertEqual(
+            read(report)[0],
+            {
+                "simplify_seconds_per_sample": 0.05,
+                "projection_seconds_per_sample": 0.05,
+            },
+        )
+        for key, wrong in (
+            ("commit", "b" * 40),
+            ("case", "other"),
+            ("warmup_iterations", 0),
+            ("warmup_iterations", 2),
+            ("warmup_iterations", True),
+            ("timed_iterations", 0),
+            ("timed_iterations", 4),
+            ("timed_iterations", True),
+            ("timed_iterations", 5.0),
+            ("operations", report["operations"][:1]),
+            ("operations", report["operations"][::-1]),
+        ):
+            with self.subTest(key=key, wrong=wrong), self.assertRaises(ValueError):
+                read(report | {key: wrong})
+        for count in (1, 4, 6):
+            # A self-consistent report must still run the declared iterations.
+            changed = copy.deepcopy(report) | {"timed_iterations": count}
+            for operation in changed["operations"]:
+                operation["sample_seconds"] = [0.05] * count
+            with (
+                self.subTest(iterations=count),
+                self.assertRaisesRegex(ValueError, "iterations"),
+            ):
+                read(changed)
+        single = producer.IdensoFixture(
+            fixture.corpus, fixture.config | {"iterations": 1}, self.repository
+        )
+        changed = copy.deepcopy(report) | {"timed_iterations": 1}
+        for operation in changed["operations"]:
+            operation["sample_seconds"] = [0.05]
+        path.write_text(json.dumps(changed))
+        single.result(path, "a" * 40)
+        path.write_text(json.dumps(changed | {"timed_iterations": True}))
+        with self.assertRaisesRegex(ValueError, "iterations"):
+            single.result(path, "a" * 40)
+
+        words = report["operations"][0]["canonical_sha256_words"]
+        slots = report["operations"][0]["canonical_slots"]
+        slots_words = report["operations"][0]["canonical_slots_sha256_words"]
+        for key, wrong in (
+            ("seconds_per_sample", 0),
+            ("seconds_per_sample", 0.06),
+            ("warmup_agrees", False),
+            ("canonical_sha256_words", words[:7]),
+            ("canonical_sha256_words", [2**32, *words[1:]]),
+            ("canonical_sha256_words", words[::-1]),
+            ("canonical_terms", 0),
+            ("slot_count", 3),
+            ("canonical_slots", slots[::-1]),
+            ("canonical_slots", [slots[0], 1]),
+            ("canonical_slots", [slots[0], None]),
+            ("canonical_slots", [slots[0], [slots[1]]]),
+            ("canonical_slots", "mu"),
+            ("canonical_slots", dict.fromkeys(slots, 0)),
+            ("canonical_slots_sha256_words", slots_words[:7]),
+            ("canonical_slots_sha256_words", slots_words[::-1]),
+            ("canonical_slots_sha256_words", [float(word) for word in slots_words]),
+            ("canonical_slots_sha256_words", None),
+        ):
+            with self.subTest(key=key, wrong=wrong), self.assertRaises(ValueError):
+                changed = copy.deepcopy(report)
+                changed["operations"][0][key] = wrong
+                read(changed)
+
+        for change in (
+            {"correctness_tolerance": {"absolute": 0, "relative": 1e-9}},
+            {"fixture_timeout_seconds": 241},
+            {"required_metrics": []},
+            {"required_metrics": ["generation_seconds"]},
+            {"pairs": 3},
+            {"iterations": 0},
+            {"iterations": True},
+            {"iterations": 5.0},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                producer.IdensoFixture(
+                    fixture.corpus, fixture.config | change, self.repository
+                )
+
+    def test_idenso_workloads_can_time_other_operations(self):
+        suite = copy.deepcopy(self.suite)
+        suite["workloads"]["closed-traces"] = {
+            "family": "idenso",
+            "case": "closed-traces",
+            "required_metrics": ["evaluate_closed_traces_seconds_per_sample"],
+            "iterations": 7,
+        }
+        fixture = producer.Fixture.from_suite(suite, "closed-traces", self.repository)
+        self.assertEqual(fixture.operations, ["evaluate_closed_traces"])
+        self.assertEqual(fixture.iterations, 7)
+        original = producer.Fixture.from_suite(suite, self.IDENSO_CASE, self.repository)
+        self.assertEqual(original.operations, ["simplify", "projection"])
+        self.assertEqual(original.iterations, self.suite["idenso"]["iterations"])
 
     def test_multigraph_scalar_fixture_hashes_all_inputs_and_combines_dot(self):
         for route in ("orientation-3d", "explicit-3d", "projected-4d"):

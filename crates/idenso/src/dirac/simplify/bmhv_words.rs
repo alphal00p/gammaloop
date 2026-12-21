@@ -381,6 +381,11 @@ impl<'s> WordMemo<'s> {
         self
     }
 
+    /// Whether open chains are left untouched; see [`Self::closed_only`].
+    pub(crate) fn is_closed_only(&self) -> bool {
+        self.closed_only
+    }
+
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.words.borrow().len()

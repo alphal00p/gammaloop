@@ -617,9 +617,10 @@ The single manifest in `benchmarks/performance/suite.toml` defines seventeen
 CFF revision comparisons: the physical workload, twelve scalar route cases
 (three single-graph probes and one combined three-graph scalar corpus across
 all three routes), two evaluator-layout cases, one thermal case and
-one tensor-reduction case. An eighteenth fast comparison runs LTD and CFF on the same candidate; the slow
-Arb comparison requires explicit selection. Scalar route cases share their
-point corpus and settings. The runner renders `scalar.toml` with each
+one tensor-reduction case. An eighteenth fast comparison runs LTD and CFF on
+the same candidate, and a nineteenth times `idenso` operations that no CLI card
+reaches; the slow Arb comparison requires explicit selection. Scalar route cases
+share their point corpus and settings. The runner renders `scalar.toml` with each
 workload's graph (or combined multi-graph corpus DOT) and route settings; the
 other cases use fixed cards. The exact rendered card and declared inputs,
 including DOT graphs and shared model and restriction files, are hashed before
@@ -638,6 +639,7 @@ revisions receive those same bytes.
   [Two-loop gluon self-energy GL1], [Weighted local-UV guards and runtime arithmetic], [All four evaluator methods],
   [Thermal gluon self-energy GL1], [QCD numerators with thermal weights and nested local UV forests], [SingleParametric and SummedFunctionMap],
   [Two-loop γ\* → d d̄ top bubble], [Dirac, colour and Lorentz reduction in nested local and integrated UV terms], [SingleParametric],
+  [BMHV sums of settled summands], [Repeated tensor passes in `simplify_algebra` and `physical_projection`], [Native `idenso` producer],
 )
 
 The scalar routes are orientation-local 3D with the summed evaluator,
@@ -726,9 +728,10 @@ separate local topology-generation comparison. It enumerates the complete
 ungrouped gg → hhh process with the same explicit projector. Compare fresh CLI
 processes in five alternating baseline/candidate pairs, and verify the exported
 particle/vertex topology multiset with fixed external labels and overall factors
-outside the timed process. This diagnostic is separate from the eighteen-case
-CI gate (seventeen revision comparisons plus the LTD/CFF comparison) and does
-not certify symbolic numerator equivalence by topology alone.
+outside the timed process. This diagnostic is separate from the nineteen-case
+CI gate (seventeen CFF revision comparisons plus the LTD/CFF and `idenso`
+comparisons) and does not certify symbolic numerator equivalence by topology
+alone.
 Numeric metadata retains the native per-graph total and the Spenso, Symbolica
 and compilation durations from `generation_summary.json`. The native total
 excludes CLI initialization, import and state saving. Evaluator-layout and
@@ -789,6 +792,47 @@ Each topology/route comparison, including any confirmation run, has a
 four-minute budget. The collection can take longer than four minutes.
 Building the two CLI binaries is outside that budget. Exceeding it yields
 an inconclusive failure rather than a claimed performance regression.
+
+The `idenso` family covers operations that the CLI does not expose, such as the
+BMHV scheme. `idenso_sample.nix` compiles the one source `idenso_sample.rs` as
+an example of each revision's normal `idenso` crate, using only its public API
+and existing dependencies. The producer takes a case name from its table. For
+each operation it runs one untimed warmup, then times the reduction of a freshly
+admitted tensor in every iteration. The manifest declares the `iterations`; the
+runner passes that count to the producer and rejects a report with any other
+warmup or iteration count. Admission is recorded separately, and
+canonicalization stays outside the clock. Every iteration must reproduce the
+warmup's canonical expression, string, slots and term count. The gate compares
+the SHA-256 of the canonical string as eight 32-bit words, the term and slot
+counts, and the SHA-256 of the ordered slots as eight more words, without any
+tolerance. A reordered tensor interface therefore fails even when the expression
+is unchanged. Hex digests and slot names stay in the private report. The Nix
+build runs only the producer's license-free tests; it also installs
+`idenso_sample_tests`, whose licensed workload tests the invoking user runs
+before measuring. Each operation's mean may not increase by more than 15% and
+one millisecond, under the same pairing, noise and confirmation rules.
+
+To add a case, extend `Case::ALL` and add a workload with `family = "idenso"`. A
+case that times other operations declares its own `required_metrics`, named
+`<operation>_seconds_per_sample`, and may override `iterations`. The operations
+must exist in the baseline's public API. To run one case locally, without a CLI
+build:
+
+```sh
+for side in baseline candidate; do
+  # $baseline and $candidate are complete commits of the repository in $PWD.
+  nix build --impure --file benchmarks/performance/idenso_sample.nix \
+    --argstr revisionRoot "$PWD" --argstr revision "${!side}" \
+    --out-link "/tmp/idenso-$side"
+  "/tmp/idenso-$side/bin/idenso_sample_tests" --test-threads 1
+done
+python3 .github/scripts/run_performance.py \
+  --case bmhv-settled-summands --input-root "$PWD" \
+  --baseline-commit "$baseline" --candidate-commit "$candidate" \
+  --baseline-idenso-producer /tmp/idenso-baseline/bin/idenso_sample \
+  --candidate-idenso-producer /tmp/idenso-candidate/bin/idenso_sample \
+  --work-dir /fresh/private/idenso --output-dir /fresh/public/idenso
+```
 
 The explicit `paper-massless-soft-cff4d-arb` case uses the existing paper B.1
 massless soft-counterterm graph and its complete CFF/from4D sum. It retains
@@ -875,7 +919,7 @@ Both producers receive identical source and fixture bytes. The manifest hashes
 the physical certificate, graph, model, prescriptions and producer source;
 measurement metadata also records the actual executable hashes. Run with the
 usual licensed environment and memory watchdog. `--lane all` includes this
-slow case together with the eighteen fast comparisons.
+slow case together with the nineteen fast comparisons.
 
 The comparator exits zero for a clean comparison, one for a confirmed
 regression or changed result, and two for invalid, incomplete or inconclusive
@@ -897,19 +941,20 @@ The gates use the same unit-test source boundaries as Nix, recorded in
 `nix/own-test-sources.toml`.
 Merge-group commits apply the same relevance test using the queue's head/base
 SHAs. PR and merge-group CLI comparisons can record an explicit skip artifact
-when both the CLI store outputs and benchmark inputs match. The separate
-`Performance main` workflow records fresh CLI and notebook measurements against
-the previous main SHA for every main push. Its publisher requires sealed
-benchmark evidence. PR and merge-group notebook comparisons skip when the
+when the CLI store outputs, the `crate-idenso` store outputs and the benchmark
+inputs all match. The separate `Performance main` workflow records fresh CLI and
+notebook measurements against the previous main SHA for every main push. Its
+publisher requires sealed benchmark evidence. PR and merge-group notebook comparisons skip when the
 runtime derivations and notebook inputs match. Ordinary feature-branch pushes
 do not trigger this workflow. Manual benchmark dispatch remains available.
 
 A relevant new commit while `final-review` remains set must rerun the gate.
 Returning to development means removing that label; PR-number concurrency
 cancels superseded work. Compiled CLI packages are reused from Nix caches. When a comparison runs,
-the benchmark measures fresh states. All eighteen fast cases run sequentially on
+the benchmark measures fresh states. All nineteen fast cases run sequentially on
 one worker in a single runner invocation and pinned runtime shell, to avoid timing
-interference and reuse the two CLI packages built once before measurement.
+interference and reuse the two CLI packages and two `idenso` producers built once
+before measurement.
 The runner gives each case separate work and output subdirectories. Every case
 must pass; a failing case does not prevent the remaining cases from recording
 their own reports. The performance manifest and cards are excluded from the
@@ -923,9 +968,12 @@ only numeric evidence and revision/workload metadata.
 
 Each case retains discovery and any confirmation as separate immutable snapshots.
 The five-pair confirmation begins in the opposite order and shares the original
-240-second case budget. Numeric evidence includes the complete source commits,
-Nix package identities, fixture hashes, output vectors, native metrics and
-Hyperfine exports. Private states and logs are never part of the upload.
+case budget: 240 seconds for the fast CLI cases and 120 seconds for the native
+`idenso` case. Numeric evidence includes the complete source commits, fixture
+hashes, output vectors and native metrics. CLI cases also retain their Nix
+package identities and Hyperfine exports. The `idenso` case has neither: its
+producers report native JSON, from which only the validated numbers are kept.
+Private states and logs are never part of the upload.
 
 `Publish performance results` runs from the default branch after the measurement
 workflow completes. It verifies the source run, PR identity and artifact before

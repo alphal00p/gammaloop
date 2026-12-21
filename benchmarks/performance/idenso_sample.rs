@@ -1,0 +1,655 @@
+//! Shared performance producer for `idenso` operations outside the GammaLoop CLI.
+//!
+//! `idenso_sample CASE ITERATIONS OUTPUT_JSON` is compiled unchanged against each
+//! measured revision, so it uses only public APIs and dependencies that `idenso`
+//! already has. A new benchmark adds a [`Case`] to [`Case::ALL`] and a workload of the
+//! `idenso` family to `suite.toml`, which also declares the timed iterations; the
+//! timing, canonical witness and JSON stay shared. No alternate reduction or
+//! reference algebra belongs here.
+
+use std::array;
+use std::env;
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::fs;
+use std::hint;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use eyre::{ContextCompat, Result, WrapErr, bail, ensure};
+use idenso::dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings};
+use idenso::epsilon;
+use idenso::representations;
+use idenso::tensor::{AlgebraSettings, ReductionStatus, SymbolicTensor};
+use idenso::{bis, gamma};
+use spenso::network::library::symbolic::ETS;
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
+use spenso::structure::representation::{Minkowski, Representation};
+use spenso::structure::slot::IsAbstractSlot;
+use spenso::trace;
+use symbolica::prelude::*;
+
+type Tensor = SymbolicTensor<PartialStructure>;
+type Reduction = dyn Fn(&Tensor) -> Result<Tensor>;
+
+/// One independently timed reduction of a case.
+struct Operation {
+    /// The gate reads the metric `<name>_seconds_per_sample`.
+    name: &'static str,
+    input: Atom,
+    reduce: Box<Reduction>,
+}
+
+/// One entry of the benchmark table.
+struct Case {
+    name: &'static str,
+    operations: fn() -> Result<Vec<Operation>>,
+}
+
+impl Case {
+    const ALL: &[Self] = &[Self {
+        name: "bmhv-settled-summands",
+        operations: SettledSummands::operations,
+    }];
+
+    fn named(name: &str) -> Result<&'static Self> {
+        Self::ALL
+            .iter()
+            .find(|case| case.name == name)
+            .with_context(|| format!("unknown idenso case {name}"))
+    }
+
+    fn measure(&self, iterations: NonZeroUsize) -> Result<Vec<Measurement>> {
+        representations::initialize();
+        (self.operations)()?
+            .iter()
+            .map(|operation| operation.measure(iterations))
+            .collect()
+    }
+}
+
+/// Large BMHV sums in which most summands are fixed points of every tensor pass.
+///
+/// A few active products contain several independent contractions of full
+/// indices with subspace embeddings. Each pass resolves one per product, so
+/// every settled summand is visited again in each pass. All summands share the
+/// two free full indices `mu` and `nu`.
+struct SettledSummands {
+    spaces: BmhvSpaces,
+}
+
+impl SettledSummands {
+    const SIMPLIFY_SETTLED: usize = 200;
+    const PROJECTION_SETTLED: usize = 320;
+    /// Independent embedding contractions of the longest active product.
+    const ACTIVE_CONTRACTIONS: usize = 12;
+    const VECTORS: usize = 6;
+    /// Weights are distinct monomials, so at most `2^COUPLINGS` summands.
+    const COUPLINGS: usize = 9;
+
+    fn operations() -> Result<Vec<Operation>> {
+        let case = Self {
+            spaces: BmhvSpaces::new(symbol!("idenso_sample::d"), symbol!("idenso_sample::dh"))?,
+        };
+        let spaces = case.spaces;
+        let settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces))),
+            epsilon: true,
+            ..Default::default()
+        };
+        Ok(vec![
+            Operation {
+                name: "simplify",
+                input: case.simplify_input(),
+                reduce: Box::new(move |tensor| {
+                    let reduced = tensor.simplify_algebra(&settings)?;
+                    ensure!(
+                        reduced.reduction_status() == ReductionStatus::Complete,
+                        "BMHV simplification did not reach a fixed point"
+                    );
+                    Ok(reduced)
+                }),
+            },
+            Operation {
+                name: "projection",
+                input: case.projection_input(),
+                reduce: Box::new(move |tensor| Ok(spaces.physical_projection(tensor)?)),
+            },
+        ])
+    }
+
+    fn weight(family: &str, index: usize) -> Atom {
+        Atom::var(symbol!(&format!("idenso_sample::{family}{index}")))
+    }
+
+    fn slot(space: Representation<Minkowski>, index: &str) -> Atom {
+        space.to_symbolic([Atom::var(symbol!(&format!("idenso_sample::{index}")))])
+    }
+
+    fn metric(space: Representation<Minkowski>, left: &str, right: &str) -> Atom {
+        ETS.metric_literal(Self::slot(space, left), Self::slot(space, right))
+    }
+
+    /// The compact vector `p{n}` in `space`, on a slot if `index` is given.
+    fn vector(space: Representation<Minkowski>, n: usize, index: Option<&str>) -> Atom {
+        let port = index.map_or_else(|| space.to_symbolic([]), |index| Self::slot(space, index));
+        let name = format!("idenso_sample::p{}", n % Self::VECTORS);
+        FunctionBuilder::new(SPENSO_TAG.rank_one_tensor_symbol(&name))
+            .add_arg(port)
+            .finish()
+    }
+
+    fn product(space: Representation<Minkowski>, left: usize, right: usize) -> Atom {
+        ETS.metric_literal(
+            Self::vector(space, left, None),
+            Self::vector(space, right, None),
+        )
+    }
+
+    fn embedding(&self, space: Representation<Minkowski>, full: &str, sub: &str) -> Atom {
+        ETS.proj_literal(
+            Self::slot(self.spaces.full_rep(), full),
+            Self::slot(space, sub),
+        )
+    }
+
+    fn free_metric(&self) -> Atom {
+        Self::metric(self.spaces.full_rep(), "mu", "nu")
+    }
+
+    /// Distinct weighted products of invariants with the free full metric or two
+    /// full vectors. Every `hatted_every`-th summand also has hatted invariants.
+    fn settled(&self, count: usize, hatted_every: usize) -> impl Iterator<Item = Atom> {
+        let (full, bar, hat) = (
+            self.spaces.full_rep(),
+            self.spaces.bar_rep(),
+            self.spaces.hat_rep(),
+        );
+        let metric = self.free_metric();
+        (0..count).map(move |i| {
+            let barred = Self::product(bar, i, i / Self::VECTORS)
+                * Self::product(bar, i + 1, i + 2)
+                * Self::product(bar, i + 3, i + 5);
+            let invariants = if i % hatted_every == 0 {
+                barred * Self::product(hat, i, i + 1) * Self::product(hat, i + 2, i + 4)
+            } else {
+                barred
+            };
+            let tensor = if i % 3 == 0 {
+                metric.clone()
+            } else {
+                Self::vector(full, i, Some("mu"))
+                    * Self::vector(full, i / Self::VECTORS, Some("nu"))
+            };
+            let weight = (0..Self::COUPLINGS)
+                .filter(|bit| i >> bit & 1 == 1)
+                .fold(Atom::num(2 * i as i64 + 1), |weight, bit| {
+                    weight * Self::weight("c", bit)
+                });
+            weight * invariants * tensor
+        })
+    }
+
+    /// `count` independent closed cycles `Pi(a, x) Pi(a, y) g(x, y)`, one of
+    /// which each pass starts to contract.
+    fn cycles(&self, family: &str, count: usize, hatted: bool) -> Atom {
+        (0..count).fold(self.free_metric(), |product, i| {
+            let space = if hatted && i % 2 == 1 {
+                self.spaces.hat_rep()
+            } else {
+                self.spaces.bar_rep()
+            };
+            let [full, left, right] = ["a", "x", "y"].map(|label| format!("{family}_{label}{i}"));
+            product
+                * self.embedding(space, &full, &left)
+                * self.embedding(space, &full, &right)
+                * Self::metric(space, &left, &right)
+        })
+    }
+
+    /// The Levi-Civita tensor on both free indices and two full vectors.
+    fn full_epsilon(&self) -> Atom {
+        let full = self.spaces.full_rep();
+        epsilon::epsilon([
+            Self::slot(full, "mu"),
+            Self::slot(full, "nu"),
+            Self::vector(full, 0, None),
+            Self::vector(full, 1, None),
+        ])
+    }
+
+    /// Vectors of the subspaces `left` and `right` embedded on the free indices.
+    fn embedded_vectors(
+        &self,
+        family: &str,
+        left: Representation<Minkowski>,
+        right: Representation<Minkowski>,
+    ) -> Atom {
+        let [x, y] = ["x", "y"].map(|label| format!("{family}_{label}"));
+        self.embedding(left, "mu", &x)
+            * Self::vector(left, 2, Some(&x))
+            * self.embedding(right, "nu", &y)
+            * Self::vector(right, 3, Some(&y))
+    }
+
+    fn simplify_input(&self) -> Atom {
+        let full = self.spaces.full_rep();
+        let trace = trace!(bis!(4); [
+            gamma!(Self::slot(full, "mu")),
+            gamma!(Self::slot(full, "nu")),
+        ]);
+        let active = [
+            self.cycles("long", Self::ACTIVE_CONTRACTIONS, true),
+            self.cycles("short", Self::ACTIVE_CONTRACTIONS / 2, true),
+            trace,
+            self.full_epsilon(),
+            self.embedded_vectors("mixed", self.spaces.bar_rep(), self.spaces.hat_rep()),
+        ];
+        Self::sum(self.settled(Self::SIMPLIFY_SETTLED, 2), active)
+    }
+
+    /// The projection refuses open hatted dummies and drops hatted external
+    /// vectors, so one summand in eight checks that rule and the others survive.
+    fn projection_input(&self) -> Atom {
+        let active = [
+            self.cycles("long", Self::ACTIVE_CONTRACTIONS, false),
+            self.cycles("short", Self::ACTIVE_CONTRACTIONS / 2, false),
+            self.full_epsilon(),
+            self.embedded_vectors("barred", self.spaces.bar_rep(), self.spaces.bar_rep()),
+        ];
+        Self::sum(self.settled(Self::PROJECTION_SETTLED, 8), active)
+    }
+
+    fn sum(settled: impl Iterator<Item = Atom>, active: impl IntoIterator<Item = Atom>) -> Atom {
+        let active = active
+            .into_iter()
+            .enumerate()
+            .map(|(i, term)| Self::weight("w", i) * term);
+        Atom::sum(settled.chain(active).collect::<Vec<_>>())
+    }
+}
+
+/// The timings and canonical witness of one operation.
+struct Measurement {
+    operation: &'static str,
+    admit: Vec<Duration>,
+    reduce: Vec<Duration>,
+    witness: Witness,
+}
+
+impl Operation {
+    /// Reduce a freshly admitted tensor in every iteration, so completion
+    /// records and reduction caches of an earlier result cannot shorten it. One
+    /// untimed warmup supplies the witness that every iteration must reproduce.
+    fn measure(&self, iterations: NonZeroUsize) -> Result<Measurement> {
+        let iterations = iterations.get();
+        let expected = Witness::of(&(self.reduce)(&Tensor::infer(self.input.clone())?)?)?;
+        let mut measurement = Measurement {
+            operation: self.name,
+            admit: Vec::with_capacity(iterations),
+            reduce: Vec::with_capacity(iterations),
+            witness: expected,
+        };
+        for _ in 0..iterations {
+            let input = self.input.clone();
+            let started = Instant::now();
+            let tensor = Tensor::infer(input)?;
+            measurement.admit.push(started.elapsed());
+            let started = Instant::now();
+            let reduced = hint::black_box((self.reduce)(hint::black_box(&tensor))?);
+            measurement.reduce.push(started.elapsed());
+            ensure!(
+                Witness::of(&reduced)? == measurement.witness,
+                "a timed {} result differs from its warmup",
+                self.name
+            );
+        }
+        Ok(measurement)
+    }
+}
+
+/// The exact canonical result of a reduction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Witness {
+    expression: Atom,
+    canonical: String,
+    digest: Digest,
+    /// The ordered tensor interface, which the expression does not determine.
+    slots: Vec<String>,
+    slots_digest: Digest,
+    terms: usize,
+}
+
+impl Witness {
+    fn of(tensor: &Tensor) -> Result<Self> {
+        let tensor = tensor.canonize()?;
+        let expression = tensor.expression().clone();
+        let terms = match expression.as_view() {
+            AtomView::Add(sum) => sum.get_nargs(),
+            _ if expression.is_zero() => 0,
+            _ => 1,
+        };
+        let slots = tensor
+            .structure()
+            .logical_slots()
+            .into_iter()
+            .map(|slot| match slot.aind {
+                PartialIndex::Explicit(index) => slot
+                    .rep()
+                    .slot::<AbstractIndex, _>(index)
+                    .to_atom()
+                    .to_canonical_string(),
+                PartialIndex::Open(_) => slot.to_string(),
+            })
+            .collect::<Vec<_>>();
+        let canonical = expression.to_canonical_string();
+        Ok(Self {
+            digest: Digest::sha256(canonical.as_bytes()),
+            expression,
+            canonical,
+            slots_digest: Digest::ordered(&slots),
+            slots,
+            terms,
+        })
+    }
+}
+
+/// A SHA-256 digest (FIPS 180-4), kept as the eight words that a numeric gate
+/// can compare. Implemented here because `idenso` has no SHA-2 dependency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Digest([u32; 8]);
+
+impl Digest {
+    const INITIAL: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    const ROUNDS: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    fn sha256(message: &[u8]) -> Self {
+        let mut padded = message.to_vec();
+        padded.push(0x80);
+        padded.resize(padded.len().next_multiple_of(64), 0);
+        if padded.len() - message.len() < 9 {
+            padded.resize(padded.len() + 64, 0);
+        }
+        let length = padded.len() - 8;
+        padded[length..].copy_from_slice(&(message.len() as u64 * 8).to_be_bytes());
+        Self(
+            padded
+                .as_chunks()
+                .0
+                .iter()
+                .fold(Self::INITIAL, Self::compress),
+        )
+    }
+
+    /// The digest of a sequence of strings, each preceded by its byte length as a
+    /// big-endian `u64`, so order and boundaries both matter.
+    fn ordered(strings: &[String]) -> Self {
+        let message = strings
+            .iter()
+            .flat_map(|string| {
+                (string.len() as u64)
+                    .to_be_bytes()
+                    .into_iter()
+                    .chain(string.bytes())
+            })
+            .collect::<Vec<_>>();
+        Self::sha256(&message)
+    }
+
+    fn compress(state: [u32; 8], block: &[u8; 64]) -> [u32; 8] {
+        let mut schedule = [0_u32; 64];
+        for (word, bytes) in schedule.iter_mut().zip(block.as_chunks().0) {
+            *word = u32::from_be_bytes(*bytes);
+        }
+        for i in 16..64 {
+            let (a, b) = (schedule[i - 15], schedule[i - 2]);
+            schedule[i] = schedule[i - 16]
+                .wrapping_add(a.rotate_right(7) ^ a.rotate_right(18) ^ a >> 3)
+                .wrapping_add(schedule[i - 7])
+                .wrapping_add(b.rotate_right(17) ^ b.rotate_right(19) ^ b >> 10);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+        for (constant, word) in Self::ROUNDS.iter().zip(schedule) {
+            let first = h
+                .wrapping_add(e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25))
+                .wrapping_add(e & f ^ !e & g)
+                .wrapping_add(*constant)
+                .wrapping_add(word);
+            let second = (a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22))
+                .wrapping_add(a & b ^ a & c ^ b & c);
+            (h, g, f, e) = (g, f, e, d.wrapping_add(first));
+            (d, c, b, a) = (c, b, a, first.wrapping_add(second));
+        }
+        let mixed = [a, b, c, d, e, f, g, h];
+        array::from_fn(|i| state[i].wrapping_add(mixed[i]))
+    }
+}
+
+impl Display for Digest {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        self.0
+            .iter()
+            .try_for_each(|word| write!(formatter, "{word:08x}"))
+    }
+}
+
+/// The few JSON forms of the report; `idenso` has no serializer dependency.
+struct Json;
+
+impl Json {
+    fn string(value: &str) -> String {
+        let mut quoted = String::from("\"");
+        for character in value.chars() {
+            match character {
+                '"' | '\\' => quoted.extend(['\\', character]),
+                control if control < ' ' => {
+                    quoted.push_str(&format!("\\u{:04x}", u32::from(control)));
+                }
+                other => quoted.push(other),
+            }
+        }
+        quoted.push('"');
+        quoted
+    }
+
+    fn array(values: impl IntoIterator<Item = impl Display>) -> String {
+        let values = values
+            .into_iter()
+            .map(|value| value.to_string())
+            .collect::<Vec<_>>();
+        format!("[{}]", values.join(", "))
+    }
+
+    fn object(fields: impl IntoIterator<Item = (&'static str, String)>) -> String {
+        let fields = fields
+            .into_iter()
+            .map(|(name, value)| format!("{}: {value}", Self::string(name)))
+            .collect::<Vec<_>>();
+        format!("{{{}}}", fields.join(", "))
+    }
+}
+
+impl Measurement {
+    fn mean(samples: &[Duration]) -> f64 {
+        samples.iter().sum::<Duration>().as_secs_f64() / samples.len() as f64
+    }
+
+    fn json(&self) -> String {
+        let Witness {
+            digest,
+            slots,
+            slots_digest,
+            terms,
+            ..
+        } = &self.witness;
+        Json::object([
+            ("name", Json::string(self.operation)),
+            ("seconds_per_sample", Self::mean(&self.reduce).to_string()),
+            (
+                "admit_seconds_per_sample",
+                Self::mean(&self.admit).to_string(),
+            ),
+            (
+                "sample_seconds",
+                Json::array(self.reduce.iter().map(Duration::as_secs_f64)),
+            ),
+            // `Operation::measure` fails instead of reporting a disagreement.
+            ("warmup_agrees", true.to_string()),
+            ("canonical_sha256_words", Json::array(digest.0)),
+            ("canonical_terms", terms.to_string()),
+            ("slot_count", slots.len().to_string()),
+            ("canonical_sha256", Json::string(&digest.to_string())),
+            ("canonical_slots_sha256_words", Json::array(slots_digest.0)),
+            (
+                "canonical_slots",
+                Json::array(slots.iter().map(|slot| Json::string(slot))),
+            ),
+        ])
+    }
+}
+
+fn main() -> Result<()> {
+    let arguments = env::args().skip(1).collect::<Vec<_>>();
+    let [name, iterations, output] = arguments.as_slice() else {
+        bail!("usage: idenso_sample CASE ITERATIONS OUTPUT_JSON");
+    };
+    let iterations: NonZeroUsize = iterations
+        .parse()
+        .wrap_err("ITERATIONS must be a positive integer")?;
+    let output = PathBuf::from(output);
+    ensure!(!output.exists(), "refusing to overwrite a measurement");
+    let case = Case::named(name)?;
+    // The Nix build pins the revision; a local Cargo build can supply it later.
+    let commit = option_env!("PERFORMANCE_REVISION")
+        .map(str::to_owned)
+        .or_else(|| env::var("PERFORMANCE_REVISION").ok())
+        .context("PERFORMANCE_REVISION does not identify the measured source")?;
+    let measurements = case.measure(iterations)?;
+    let report = Json::object([
+        ("commit", Json::string(&commit)),
+        ("case", Json::string(case.name)),
+        ("warmup_iterations", 1.to_string()),
+        ("timed_iterations", iterations.to_string()),
+        (
+            "operations",
+            Json::array(measurements.iter().map(Measurement::json)),
+        ),
+    ]);
+    fs::write(output, report + "\n")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digest_matches_the_nist_vectors_and_padding_boundaries() {
+        for (message, expected) in [
+            (
+                String::new(),
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+            (
+                "abc".to_owned(),
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ),
+            (
+                "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".to_owned(),
+                "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            ),
+            (
+                "a".repeat(1_000_000),
+                "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+            ),
+        ] {
+            assert_eq!(Digest::sha256(message.as_bytes()).to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn ordered_digest_depends_on_order_and_boundaries() {
+        let digest = |strings: &[&str]| {
+            Digest::ordered(
+                &strings
+                    .iter()
+                    .copied()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        // Computed independently from the documented length-prefixed encoding.
+        assert_eq!(
+            digest(&["mu", "nu"]).to_string(),
+            "dcf38ab8bf4677ed07e0dfd9248553f6be49235b86345c29311d31588c041e01",
+        );
+        for other in [&["nu", "mu"][..], &["mun", "u"], &["munu"], &["mu"]] {
+            assert_ne!(digest(other), digest(&["mu", "nu"]));
+        }
+    }
+
+    // The Nix build has no license and skips `licensed_` tests; it installs this
+    // test binary for the invoking user to run them.
+    #[test]
+    fn licensed_settled_summands_have_deterministic_canonical_results() {
+        let case = Case::named("bmhv-settled-summands").unwrap();
+        representations::initialize();
+        let operations = (case.operations)().unwrap();
+        assert_eq!(
+            operations
+                .iter()
+                .map(|operation| operation.name)
+                .collect::<Vec<_>>(),
+            ["simplify", "projection"]
+        );
+        for (operation, (inputs, survivors)) in operations.iter().zip([
+            (
+                SettledSummands::SIMPLIFY_SETTLED + 5,
+                SettledSummands::SIMPLIFY_SETTLED,
+            ),
+            // The hatted invariants of one summand in eight project to zero.
+            (
+                SettledSummands::PROJECTION_SETTLED + 4,
+                SettledSummands::PROJECTION_SETTLED * 7 / 8,
+            ),
+        ]) {
+            let AtomView::Add(sum) = operation.input.as_view() else {
+                panic!("the input must be a top-level sum");
+            };
+            assert_eq!(sum.get_nargs(), inputs, "summands must be distinct");
+            let first = operation.measure(NonZeroUsize::MIN).unwrap().witness;
+            assert_eq!(operation.measure(NonZeroUsize::MIN).unwrap().witness, first);
+            assert_eq!(first.slots.len(), 2, "both free indices must survive");
+            let expanded = first.expression.expand();
+            let AtomView::Add(sum) = expanded.as_view() else {
+                panic!("the settled summands must survive");
+            };
+            assert!(sum.get_nargs() > survivors, "a settled summand is lost");
+            assert!(!first.canonical.contains("long_"), "a cycle is left");
+            // An embedding on a free full index can only leave with the projection.
+            assert_eq!(
+                first.expression.contains_symbol(ETS.proj),
+                operation.name == "simplify"
+            );
+            assert_eq!(first.digest, Digest::sha256(first.canonical.as_bytes()));
+            assert_eq!(first.slots_digest, Digest::ordered(&first.slots));
+        }
+        assert!(Case::named("absent").is_err());
+    }
+}

@@ -12,7 +12,8 @@ use crate::color::ColorSimplifySettings;
 #[cfg(test)]
 use crate::dirac::word_memo_test_switch;
 use crate::dirac::{
-    BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings, WordMemo, evaluate_closed_traces,
+    BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings, SettledSummands, WordMemo,
+    evaluate_closed_traces,
 };
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
@@ -289,6 +290,8 @@ struct DomainPlan {
     changes: usize,
     deferred: u8,
     settled: HashMap<u8, SettledRegions>,
+    /// BMHV summands that a tensor pass leaves unchanged, across this reduction.
+    bmhv_settled: SettledSummands,
     status: ReductionStatus,
 }
 
@@ -302,6 +305,7 @@ impl DomainPlan {
             changes: 0,
             deferred: 0,
             settled: HashMap::new(),
+            bmhv_settled: SettledSummands::default(),
             status: ReductionStatus::Complete,
         }
     }
@@ -585,7 +589,8 @@ impl SymbolicTensor<PartialStructure> {
                 && eligible & BMHV != 0
                 && eligible & !(BMHV | DOTS) == 0
                 && let (Some(spaces), ReductionRequest::Algebra(settings)) = (bmhv, request)
-                && spaces.tensor_step(&plan.value, settings, None)? == plan.value
+                && spaces.tensor_step(&plan.value, settings, None, &mut plan.bmhv_settled)?
+                    == plan.value
             {
                 plan.pending &= !BMHV;
                 eligible &= !BMHV;
@@ -665,7 +670,12 @@ impl SymbolicTensor<PartialStructure> {
                     if operation == BMHV {
                         let spaces = bmhv.expect("only the BMHV scheme enables this domain");
                         (
-                            spaces.tensor_step(&before, settings, bmhv_memo.as_ref())?,
+                            spaces.tensor_step(
+                                &before,
+                                settings,
+                                bmhv_memo.as_ref(),
+                                &mut plan.bmhv_settled,
+                            )?,
                             ReductionStatus::Complete,
                         )
                     } else if operation == LARIN_POWER {
