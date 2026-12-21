@@ -27,8 +27,15 @@ MODE_METRICS = {
     "evaluator_build_seconds": (0.20, 0.1),
     "warm_runtime_seconds_per_sample": (0.15, 1e-6),
 }
+# Each metric times one whole CLI process against the generated state.
+STATE_PROCESSES = {
+    "state_save_seconds": "state_save",
+    "state_load_seconds": "state_load",
+}
 THRESHOLDS = {
     "generation_seconds": (0.20, 0.5),
+    "state_save_seconds": (0.15, 0.1),
+    "state_load_seconds": (0.20, 0.1),
     "generation_peak_ram_bytes": (0.20, 64 * 1024**2),
     "evaluator_seconds_per_sample": (0.15, 1e-6),
     **{
@@ -338,6 +345,7 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
                 "generation_seconds",
                 "generation_peak_ram_bytes",
                 "evaluator_seconds_per_sample",
+                *STATE_PROCESSES,
                 *MODE_METRICS,
             }
         ):
@@ -347,6 +355,15 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
             for metric in metrics
             for method in (self.methods if metric in MODE_METRICS else [None])
         ]
+        self.state_processes = not STATE_PROCESSES.keys().isdisjoint(metrics)
+        saves = self.config.get("state_saves_per_process")
+        if self.state_processes:
+            if not STATE_PROCESSES.keys() <= set(metrics):
+                raise ValueError("State save and load metrics must be gated together")
+            if type(saves) is not int or saves <= 0:
+                raise ValueError("State metrics require a positive save count")
+        elif saves is not None:
+            raise ValueError("A state save count requires the state metrics")
         if len(self.methods) > 1 and (
             card["default_runtime_settings"]["sampling"]["orientations"] != "summed"
         ):
@@ -620,6 +637,7 @@ class IdensoFixture(Fixture):
         self.config = config
         self.precise = False
         self.idenso = True
+        self.state_processes = False
         self.representation = None
         self.certified_imaginary_zero = None
         self.hashes = self.fingerprints()
@@ -1079,6 +1097,80 @@ def read_hyperfine_peak_ram_bytes(path):
     return peak_ram
 
 
+def timed_cli(command, export, repository, log_path, deadline, *, logfile_filter="off"):
+    """Run one CLI process under Hyperfine and return its wall time in seconds."""
+    from gammabench import hyperfine
+
+    run_cli(
+        hyperfine.invocation(hyperfine.resolve(), command, export),
+        repository,
+        log_path,
+        deadline,
+        logfile_filter=logfile_filter,
+    )
+    measured = hyperfine.read_measurement(export, command)
+    if measured["returncode"]:
+        raise ValueError(f"Timed CLI failed; private log: {log_path}")
+    return measured["process_wall_ns"] / 1e9
+
+
+def state_process_argv(process, binary, directory):
+    """Build the target shared by the runner and gammabench's evidence check."""
+    return [
+        binary,
+        "--read-only-state",
+        "-n",
+        "-s",
+        f"{directory}/state",
+        f"{directory}/{process}.toml",
+    ]
+
+
+def saved_state_bytes(state):
+    """Require a published state: the CLI silently starts blank without a manifest."""
+    archive = state / "symbolica_state.bin"
+    if not (state / "state_manifest.toml").is_file() or not archive.is_file():
+        raise ValueError("State process requires a completely saved state")
+    size = archive.stat().st_size
+    if not size:
+        raise ValueError("Saved state has an empty Symbolica archive")
+    return size
+
+
+def measure_state_processes(binary, repository, directory, fixture, deadline):
+    """Time the save and load processes; return the last saved copy to evaluate."""
+    state = directory / "state"
+    copies = [
+        directory / f"resaved-state-{index}"
+        for index in range(fixture.config["state_saves_per_process"])
+    ]
+    commands = {
+        "state_save": [f"save state -p {shlex.quote(str(copy))}" for copy in copies],
+        "state_load": [],
+    }
+    metrics = {}
+    metadata = {"symbolica_state_bytes": saved_state_bytes(state)}
+    for metric, process in STATE_PROCESSES.items():
+        (directory / f"{process}.toml").write_text(
+            "commands = "
+            + json.dumps(
+                [*commands[process], "quit --no-save-state"], ensure_ascii=False
+            )
+            + "\n"
+        )
+        metrics[metric] = timed_cli(
+            state_process_argv(process, str(binary), directory),
+            directory / f"{process}-hyperfine.json",
+            repository,
+            directory / f"{process}.log",
+            deadline,
+        )
+    metadata["resaved_symbolica_state_bytes"] = [
+        saved_state_bytes(copy) for copy in copies
+    ]
+    return copies[-1], metrics, metadata
+
+
 def generate(binary, repository, directory, fixture, deadline):
     directory.mkdir(parents=True, exist_ok=False)
     state = directory / "state"
@@ -1086,9 +1178,6 @@ def generate(binary, repository, directory, fixture, deadline):
         (directory / "corpus-graphs.dot").write_text(fixture.combined_dot)
     generation_card = directory / "generation.toml"
     generation_card.write_text(fixture.card)
-    from gammabench import hyperfine
-
-    binding = hyperfine.resolve()
     generation_command = [
         str(binary),
         "--clean-state",
@@ -1097,8 +1186,9 @@ def generate(binary, repository, directory, fixture, deadline):
         str(generation_card),
     ]
     export = directory / "generation-hyperfine.json"
-    run_cli(
-        hyperfine.invocation(binding, generation_command, export),
+    generation_seconds = timed_cli(
+        generation_command,
+        export,
         repository,
         directory / "generation.log",
         deadline,
@@ -1108,10 +1198,6 @@ def generate(binary, repository, directory, fixture, deadline):
             else "off"
         ),
     )
-    measured = hyperfine.read_measurement(export, generation_command)
-    if measured["returncode"]:
-        raise ValueError("Generation CLI failed")
-    generation_seconds = measured["process_wall_ns"] / 1e9
     peak_ram = read_hyperfine_peak_ram_bytes(export)
     if fixture.certified_imaginary_zero is not None:
         # Check implicit native defaults after the generation timer. The frozen
@@ -1375,6 +1461,15 @@ def measure(binary, repository, directory, fixture, deadline, prepared=None):
     state, _generation_seconds, generation_metadata = generate(
         binary, repository, directory, fixture, deadline
     )
+    metrics = generation_metadata.pop("metrics")
+    if fixture.state_processes:
+        # Evaluate a resaved copy, so the correctness check covers a complete
+        # load, save and reload of the generated state.
+        state, state_metrics, state_metadata = measure_state_processes(
+            binary, repository, directory, fixture, deadline
+        )
+        metrics |= state_metrics
+        generation_metadata |= state_metadata
     benchmark_card = fixture.benchmark_card(directory)
     run_cli(
         [str(binary), "--read-only-state", "-n", "-s", str(state), str(benchmark_card)],
@@ -1382,7 +1477,6 @@ def measure(binary, repository, directory, fixture, deadline, prepared=None):
         directory / "benchmark.log",
         deadline,
     )
-    metrics = generation_metadata.pop("metrics")
     outputs, sample_counts, per_point = {}, {}, {}
     representation_evidence = []
     for method in fixture.methods:
@@ -1564,6 +1658,10 @@ def run_case(args, suite, name):
             if fixture.idenso
             else "Hyperfine 2.0.0 complete generation CLI process including import and state save"
             if metric == "generation_seconds"
+            else "Hyperfine 2.0.0 complete CLI process loading the generated state once and saving it to each requested new folder"
+            if metric == "state_save_seconds"
+            else "Hyperfine 2.0.0 complete CLI process loading the generated state and exiting without a save"
+            if metric == "state_load_seconds"
             else "Native whole-generation peak RAM"
             if metric.endswith("bytes")
             else "Native evaluator construction stages summed over stacks"
@@ -1627,7 +1725,18 @@ def run_case(args, suite, name):
                             "{workdir}/trial/state",
                             "{workdir}/trial/generation.toml",
                         ],
-                    }
+                    },
+                    **{
+                        process: {
+                            "path": f"trial/{process}-hyperfine.json",
+                            "metric": metric,
+                            "argv": state_process_argv(
+                                process, "{tool:" + side + "}", "{workdir}/trial"
+                            ),
+                        }
+                        for metric, process in STATE_PROCESSES.items()
+                        if fixture.state_processes
+                    },
                 },
                 "environment": {
                     "RAYON_NUM_THREADS": "1",
@@ -1882,7 +1991,7 @@ def main():
         "--lane",
         choices=("fast", "slow", "all"),
         default="fast",
-        help="Default: eighteen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
+        help="Default: nineteen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
     )
     parser.add_argument(
         "--work-dir",

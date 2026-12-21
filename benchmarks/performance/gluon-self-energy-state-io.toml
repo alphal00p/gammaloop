@@ -1,0 +1,71 @@
+# Two-loop gluon self-energy GL1, generated only to exercise saved-state I/O.
+# Without UV terms and with one evaluator, generation takes well under a second
+# and leaves the case budget to the save and load processes timed by the runner.
+# The builtin SM lets each revision save and reload its own model format.
+commands = [
+  "import model sm-default",
+  "remove processes",
+  "import graphs benchmarks/performance/gluon-self-energy-gl1.dot --process-spec 'g > g [{2}] | g u' -p double_triangle -i 2L",
+  "generate existing -p double_triangle -i 2L",
+  "quit",
+]
+
+[default_runtime_settings.sampling]
+graphs = "monte_carlo"
+orientations = "summed"
+lmb_multichanneling = true
+lmb_channels = "monte_carlo"
+coordinate_system = "spherical"
+mapping = "linear"
+b = 1.0
+
+[default_runtime_settings.subtraction]
+disable_threshold_subtraction = true
+
+[cli_settings.global.generation.uv]
+subtract_uv = false
+softct = false
+generate_integrated = false
+
+[cli_settings.global.n_cores]
+feyngen = 1
+generate = 1
+
+[cli_settings.global.generation.tropical_subgraph_table]
+disable_tropical_generation = true
+
+[cli_settings.global.generation.evaluator]
+iterative_orientation_optimization = false
+store_atom = false
+compile = false
+summed = false
+summed_function_map = false
+do_algebra = true
+do_fn_map_replacements = false
+
+[cli_settings.global.generation.threshold_subtraction]
+enable_thresholds = false
+check_esurface_at_generation = false
+
+[default_runtime_settings.general]
+evaluator_method = "SingleParametric"
+enable_cache = false
+m_uv = 1000.0
+mu_r = 1000.0
+renormalization_localization_scale = 1000.0
+
+[default_runtime_settings.kinematics]
+e_cm = 64.0
+
+[default_runtime_settings.kinematics.externals]
+type = "constant"
+
+[default_runtime_settings.kinematics.externals.data]
+momenta = [[64.0, 0.0, 0.0, 64.0], "dependent"]
+helicities = [1, 1]
+
+[default_runtime_settings.stability]
+rotation_axis = []
+
+[cli_settings.global.generation.orientation_pattern]
+pat = "(0,0,+,x_,y_,z_,w_)"
