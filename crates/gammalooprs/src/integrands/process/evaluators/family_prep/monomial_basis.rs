@@ -19,7 +19,48 @@ pub(super) const MONOMIAL_BASIS_MIN_UNIQUE_CALLS: usize = 3;
 /// every call occurrence evaluates the inlined monomial sum. Fewer distinct
 /// evaluations alone, such as 13 slices for 18 calls, cost more in Spenso,
 /// evaluator construction and memory than they save.
-pub(super) const MONOMIAL_BASIS_MIN_CALL_REDUCTION: usize = 2;
+const MONOMIAL_BASIS_MIN_CALL_REDUCTION: usize = 2;
+/// Maximum number of weighted basis elements, distinct calls times monomials,
+/// that the calls of a monomial-basis family may expand into. Each call is
+/// lowered into every basis element weighted by a product of its arguments, and
+/// the weights of different calls combine only where their other factors agree,
+/// which is rare in a CFF root. Without this bound the lowered root, and the
+/// evaluator built from it, grow quadratically with `unique_calls`; a family
+/// with a larger basis keeps its body.
+const MONOMIAL_BASIS_MAX_EXPANDED_TERMS: usize = 1 << 14;
+
+/// Largest monomial basis accepted for `unique_calls` distinct calls: at least
+/// a [`MONOMIAL_BASIS_MIN_CALL_REDUCTION`]-fold reduction in distinct body
+/// evaluations, and at most [`MONOMIAL_BASIS_MAX_EXPANDED_TERMS`] weighted
+/// elements across all distinct calls.
+pub(super) fn max_monomials(unique_calls: usize) -> usize {
+    (unique_calls / MONOMIAL_BASIS_MIN_CALL_REDUCTION)
+        .min(MONOMIAL_BASIS_MAX_EXPANDED_TERMS / unique_calls.max(1))
+}
+
+/// Largest monomial basis accepted for a group of alpha-equivalent families
+/// sharing one canonical shadow: satisfies every member's individual
+/// [`max_monomials`] bound and caps the group's combined weighted elements at
+/// [`MONOMIAL_BASIS_MAX_EXPANDED_TERMS`].
+pub(super) fn group_max_monomials(call_counts: impl IntoIterator<Item = usize>) -> usize {
+    let mut min_budget = usize::MAX;
+    let mut total_calls = 0usize;
+    for calls in call_counts {
+        min_budget = min_budget.min(max_monomials(calls));
+        total_calls = total_calls.saturating_add(calls);
+    }
+    MONOMIAL_BASIS_MAX_EXPANDED_TERMS
+        .checked_div(total_calls)
+        .map_or(0, |limit| min_budget.min(limit))
+}
+
+/// Maximum intermediate monomials permitted inside [`DomainMonomialCollector`]
+/// before algebraic cancellation can reduce a sub-expression. Preserves up to
+/// `360` intermediate terms at `180` calls (`max_monomials == 90`) while
+/// keeping a `256`-term floor for smaller budgets.
+fn intermediate_term_limit(max_monomials: usize) -> usize {
+    max_monomials.saturating_mul(4).max(256)
+}
 /// Maximum single collected component body size in bytes considered for
 /// exact monomial-basis decomposition of an open-index tensor family.
 pub(crate) const MONOMIAL_BASIS_MAX_COMPONENT_BYTES: usize = 64 * 1024;
@@ -83,17 +124,24 @@ pub(super) struct CachedMonomialDecomp {
 #[derive(Clone)]
 pub(super) enum CachedMonomialEntry {
     NotPolynomial,
+    /// Final basis exceeded the accepted budget with this exact slice count.
     TooManyMonomials(usize),
+    /// Intermediate polynomial collection exceeded this collector term limit
+    /// before cancellation could reduce it.
+    TooManyIntermediateTerms(usize),
     Ready(CachedMonomialDecomp),
 }
 
 impl CachedMonomialEntry {
-    /// Whether this outcome still holds for `unique_calls` distinct calls. A
-    /// monomial count that exceeded a smaller call count may fit a larger one.
-    pub(super) fn covers(&self, unique_calls: usize) -> bool {
+    /// Whether this outcome still holds for a `max_monomials` basis budget. A
+    /// monomial count that exceeded a smaller budget may fit a larger one.
+    pub(super) fn covers(&self, max_monomials: usize) -> bool {
         match self {
             Self::NotPolynomial | Self::Ready(_) => true,
-            Self::TooManyMonomials(monomials) => unique_calls <= *monomials,
+            Self::TooManyMonomials(monomials) => max_monomials < *monomials,
+            Self::TooManyIntermediateTerms(terms) => {
+                intermediate_term_limit(max_monomials) < *terms
+            }
         }
     }
 }
@@ -379,21 +427,25 @@ fn settle_decompositions(
         }
     }
     if let Some(terms) = max_overflow {
-        return Err(CachedMonomialEntry::TooManyMonomials(terms));
+        return Err(CachedMonomialEntry::TooManyIntermediateTerms(terms));
     }
     Ok(decomposed.into_iter().flatten().collect())
 }
 
-/// Decompose raw component bodies over monomials of their active formals.
+/// Decompose raw component bodies over monomials of their active formals,
+/// stopping when the basis would exceed `max_monomials`.
 /// `cache_formals` must cover `formal_count` positions.
 pub(super) fn compute_cached_monomial_decomp(
     raw_entries: &[(Atom, Atom)],
     formal_count: usize,
     arg_domains: &[FormalArgDomain],
-    unique_calls: usize,
+    max_monomials: usize,
     compact_budget: usize,
     cache_formals: &CacheFormals,
 ) -> CachedMonomialEntry {
+    if max_monomials == 0 {
+        return CachedMonomialEntry::TooManyMonomials(1);
+    }
     let formal_vars = (0..formal_count)
         .map(|pos| Atom::var(cache_formals.var(pos)))
         .collect::<Vec<_>>();
@@ -418,7 +470,7 @@ pub(super) fn compute_cached_monomial_decomp(
     let collector = DomainMonomialCollector {
         active_positions: &active_positions,
         active_domains: &active_domains,
-        max_terms: unique_calls.saturating_mul(2).max(256),
+        max_terms: intermediate_term_limit(max_monomials),
     };
 
     let exps_to_monomial = |exps: &[u32]| -> Atom {
@@ -493,7 +545,7 @@ pub(super) fn compute_cached_monomial_decomp(
     if monomial_map.is_empty() {
         return CachedMonomialEntry::NotPolynomial;
     }
-    if monomial_map.len() >= unique_calls {
+    if monomial_map.len() > max_monomials {
         return CachedMonomialEntry::TooManyMonomials(monomial_map.len());
     }
 
@@ -924,5 +976,121 @@ mod tests {
         assert_eq!(collected, expected);
         assert_eq!(collected.expand(), root.expand());
         assert_ne!(collected, root);
+    }
+
+    #[test]
+    fn max_monomials_bounds_expanded_terms_and_requires_call_reduction() {
+        for (unique_calls, expected) in [
+            (3, 1),
+            (6, 3),
+            (64, 32),
+            (180, 90),
+            (256, 64),
+            (1024, 16),
+            (16384, 1),
+            (16385, 0),
+        ] {
+            assert_eq!(max_monomials(unique_calls), expected);
+        }
+        for unique_calls in MONOMIAL_BASIS_MIN_UNIQUE_CALLS..=(1 << 15) {
+            let limit = max_monomials(unique_calls);
+            assert!(limit * MONOMIAL_BASIS_MIN_CALL_REDUCTION <= unique_calls);
+            assert!(unique_calls * limit <= MONOMIAL_BASIS_MAX_EXPANDED_TERMS);
+        }
+        assert!(CachedMonomialEntry::TooManyMonomials(17).covers(16));
+        assert!(!CachedMonomialEntry::TooManyMonomials(17).covers(17));
+
+        // 1024 calls allow at most 16 monomials (16 * 1024 = 16384); 17 monomials
+        // exceed the expanded-term bound and must be rejected before factoring.
+        let mut cache_formals = CacheFormals::default();
+        cache_formals.reserve(1);
+        let formal = Atom::var(cache_formals.var(0));
+        let x = Atom::var(symbol!("monomial_basis_test::bound_x"));
+        let poly = |terms: usize| {
+            Atom::sum(
+                (0..terms)
+                    .map(|k| (&x + Atom::num(k as i64 + 1)) * formal.pow(Atom::num(k as i64)))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let limit = max_monomials(1024);
+        assert_eq!(limit, 16);
+        let ready = compute_cached_monomial_decomp(
+            &[(Atom::num(0), poly(16))],
+            1,
+            &[FormalArgDomain::General],
+            limit,
+            4096,
+            &cache_formals,
+        );
+        assert!(matches!(
+            ready,
+            CachedMonomialEntry::Ready(ref decomp) if decomp.slices.len() == 16
+        ));
+        let rejected = compute_cached_monomial_decomp(
+            &[(Atom::num(0), poly(17))],
+            1,
+            &[FormalArgDomain::General],
+            limit,
+            4096,
+            &cache_formals,
+        );
+        assert!(matches!(
+            rejected,
+            CachedMonomialEntry::TooManyMonomials(17)
+        ));
+        assert_eq!(group_max_monomials([64, 1024]), 15);
+        assert_eq!(group_max_monomials([64, 64]), 32);
+    }
+
+    #[test]
+    fn intermediate_overflow_is_cached_separately_and_recomputed_for_larger_budget() {
+        // S_16(s) * S_16(t) - S_15(s) * S_16(t) reaches 17 * 17 = 289
+        // intermediate monomials before cancellation leaves 17 final terms
+        // (`s^16 * t^k` for k = 0..=16).
+        let mut cache_formals = CacheFormals::default();
+        cache_formals.reserve(2);
+        let s = Atom::var(cache_formals.var(0));
+        let t = Atom::var(cache_formals.var(1));
+        let geometric = |var: &Atom, degree: usize| {
+            Atom::sum(
+                (0..=degree)
+                    .map(|k| var.pow(Atom::num(k as i64)))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let body = geometric(&s, 16) * geometric(&t, 16) - geometric(&s, 15) * geometric(&t, 16);
+        let domains = [FormalArgDomain::General, FormalArgDomain::General];
+
+        // At 64 calls (`max_monomials = 32`), the intermediate limit is 256 < 289.
+        let small = compute_cached_monomial_decomp(
+            &[(Atom::num(0), body.clone())],
+            2,
+            &domains,
+            max_monomials(64),
+            4096,
+            &cache_formals,
+        );
+        assert!(matches!(
+            small,
+            CachedMonomialEntry::TooManyIntermediateTerms(257)
+        ));
+        assert!(small.covers(max_monomials(128)));
+        // At 180 calls (`max_monomials = 90`), the intermediate limit is 360 >= 289,
+        // so the cached intermediate overflow must not block recomputation.
+        assert!(!small.covers(max_monomials(180)));
+
+        let large = compute_cached_monomial_decomp(
+            &[(Atom::num(0), body)],
+            2,
+            &domains,
+            max_monomials(180),
+            4096,
+            &cache_formals,
+        );
+        assert!(matches!(
+            large,
+            CachedMonomialEntry::Ready(ref decomp) if decomp.slices.len() == 17
+        ));
     }
 }

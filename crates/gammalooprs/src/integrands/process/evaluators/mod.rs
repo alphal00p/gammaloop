@@ -2917,6 +2917,8 @@ mod tests {
         settings::global::CompilationOptimizationLevel,
     };
 
+    use std::slice;
+
     use spenso::shadowing;
 
     use super::*;
@@ -5438,6 +5440,95 @@ mod tests {
             actual
         );
         assert!(actual.im.0.abs() <= 1e-12);
+    }
+
+    #[test]
+    fn canonical_shadow_reuse_respects_combined_monomial_expansion_bound() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::canonical_expansion_bound_family");
+        let x = Atom::var(symbol!("evaluator_test::canonical_expansion_bound_x"));
+        let s0 = Atom::var(symbol!("evaluator_test::canonical_expansion_bound_s0"));
+        let s1 = Atom::var(symbol!("evaluator_test::canonical_expansion_bound_s1"));
+        let make_poly = |formal: &Atom, terms: usize| {
+            Atom::sum(
+                (0..terms)
+                    .map(|k| (&x + Atom::num(k as i64 + 1)) * formal.pow(Atom::num(k as i64)))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let make_definitions = |terms: usize| {
+            [(&s0, 0usize), (&s1, 1usize)]
+                .into_iter()
+                .map(|(formal, index)| {
+                    Arc::new(
+                        NumeratorDefinition::try_from(FnMapEntry {
+                            inlining: InliningPolicy::Always,
+                            is_alias: false,
+                            lhs: function!(family, index, formal.clone()),
+                            rhs: make_poly(formal, terms),
+                            tags: vec![Atom::num(index as i64)],
+                            args: vec![Indeterminate::try_from(formal.clone()).unwrap()],
+                        })
+                        .unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // Family 0 has 64 calls (individual budget 32) and alpha-equivalent
+        // Family 1 has 1024 calls (individual budget 16); combined budget is
+        // `floor(16384 / 1088) = 15`.
+        let calls0 = Atom::sum((2i64..66).map(|k| function!(family, 0, k)));
+        let calls1 = Atom::sum((2i64..1026).map(|k| function!(family, 1, k)));
+        let root = calls0 + calls1;
+
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x.clone()].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+
+        // 17 monomials fit Family 0 alone (17 <= 32) but exceed both Family 1
+        // and the combined group bound (1088 * 17 = 18496 > 16384). Canonical
+        // shadow reuse must keep the unsplit 1-arg body for both families.
+        let definitions_17 = make_definitions(17);
+        let (_, prepared_17) = EvaluatorStack::preprocess_numerator_families(
+            slice::from_ref(&root),
+            &builder,
+            &definitions_17,
+            &settings,
+            symbol!("evaluator_test::canonical_expansion_bound_scalar_17"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+        let non_alias_17 = prepared_17
+            .reps
+            .iter()
+            .filter(|entry| !entry.is_alias)
+            .collect::<Vec<_>>();
+        assert!(!non_alias_17.is_empty());
+        assert!(
+            non_alias_17.iter().all(|entry| entry.args.len() == 1),
+            "17-monomial family must not bypass expansion bound via canonical shadow reuse"
+        );
+
+        // 15 monomials fit the combined group bound (1088 * 15 = 16320 <= 16384),
+        // so both alpha-equivalent families share one 15-slice decomposition.
+        let definitions_15 = make_definitions(15);
+        let (_, prepared_15) = EvaluatorStack::preprocess_numerator_families(
+            slice::from_ref(&root),
+            &builder,
+            &definitions_15,
+            &settings,
+            symbol!("evaluator_test::canonical_expansion_bound_scalar_15"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+        let non_alias_15 = prepared_15
+            .reps
+            .iter()
+            .filter(|entry| !entry.is_alias)
+            .collect::<Vec<_>>();
+        assert_eq!(non_alias_15.len(), 15);
+        assert!(non_alias_15.iter().all(|entry| entry.args.is_empty()));
     }
 
     #[test]

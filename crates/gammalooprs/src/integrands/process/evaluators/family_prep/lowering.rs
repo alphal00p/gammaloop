@@ -34,7 +34,7 @@ use super::family_cache::{
 use super::monomial_basis::{
     self, CachedMonomialDecomp, CachedMonomialEntry, CachedMonomialSlice, FormalArgDomain,
     MONOMIAL_BASIS_MAX_COMPONENT_BYTES, MONOMIAL_BASIS_MAX_SCALAR_BYTES,
-    MONOMIAL_BASIS_MIN_CALL_REDUCTION, MONOMIAL_BASIS_MIN_UNIQUE_CALLS,
+    MONOMIAL_BASIS_MIN_UNIQUE_CALLS,
 };
 use super::{CacheFormals, FamilyPrepContext, FamilySymbols, MAX_OPEN_FAMILY_INTERFACE_COMPONENTS};
 
@@ -443,6 +443,10 @@ struct FamilyLowerer<'a, 'c> {
     /// Families whose joint-component lowering keeps their mutual
     /// cancellations exact.
     shared_factor_families: HashSet<usize>,
+    /// Shared monomial-basis budget per canonical shadow group, bounding both
+    /// each member and the combined weighted elements across all families
+    /// reusing the same canonical shadow.
+    canonical_group_max_monomials: HashMap<CanonicalFamilyKey, usize>,
     alias_symbol: Symbol,
 }
 
@@ -458,6 +462,7 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
             survey,
             cache_formals,
             shared_factor_families: HashSet::new(),
+            canonical_group_max_monomials: HashMap::new(),
             alias_symbol: family_cache::cache_alias_symbol(),
         }
     }
@@ -593,6 +598,7 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
     fn lower_family(
         &self,
         signature: FamilySignature<'_>,
+        canonical_key: Option<CanonicalFamilyKey>,
         family_cache: &mut PreparedNumeratorFamilyCache,
         output: &mut LoweringOutput,
     ) -> Result<()> {
@@ -605,7 +611,6 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
             output.lowered.raw_inline.insert(family_index, raw);
             return Ok(());
         }
-        let canonical_key = self.canonical_key(&signature);
         if let Some(key) = &canonical_key
             && let Some(canonical_shadow) = output.canonical_families.get(key)
         {
@@ -648,9 +653,15 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
             &mut uncached_body
         };
 
+        let max_monomials = canonical_key
+            .as_ref()
+            .and_then(|key| self.canonical_group_max_monomials.get(key).copied())
+            .unwrap_or_else(|| monomial_basis::max_monomials(signature.unique_calls));
         let shadow = match cached_body {
             CachedFamilyBody::ScalarConst(value) => value.clone(),
-            CachedFamilyBody::Tensor(body) => self.lower_tensor_body(&signature, body, output),
+            CachedFamilyBody::Tensor(body) => {
+                self.lower_tensor_body(&signature, body, max_monomials, output)
+            }
         };
         if let Some(key) = canonical_key {
             let canonical_shadow = signature.formals.normalize(&shadow, cache_vars);
@@ -666,13 +677,16 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
         &self,
         signature: &FamilySignature<'_>,
         body: &mut TensorFamilyBody,
+        max_monomials: usize,
         output: &mut LoweringOutput,
     ) -> Atom {
         let rebinder = BodyRebinder::new(self, signature, &body.aliases);
         output.emit_aliases(signature, &body.aliases, &rebinder);
         // Try monomial-basis decomposition directly on raw entries BEFORE
         // spending time running `collect_compact_factors()` on undecomposed bodies.
-        if let Some(shadow) = self.lower_monomial_basis(signature, body, &rebinder, output) {
+        if let Some(shadow) =
+            self.lower_monomial_basis(signature, body, max_monomials, &rebinder, output)
+        {
             return shadow;
         }
         self.lower_standard_components(signature, body, &rebinder, output)
@@ -684,17 +698,18 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
         &self,
         signature: &FamilySignature<'_>,
         raw_entries: &[(Atom, Atom)],
+        max_monomials: usize,
         decomps: &'m mut HashMap<Vec<FormalArgDomain>, CachedMonomialEntry>,
     ) -> &'m CachedMonomialEntry {
         let stale = decomps
             .get(&signature.arg_domains)
-            .is_none_or(|entry| !entry.covers(signature.unique_calls));
+            .is_none_or(|entry| !entry.covers(max_monomials));
         if stale {
             let outcome = monomial_basis::compute_cached_monomial_decomp(
                 raw_entries,
                 signature.formal_args.len(),
                 &signature.arg_domains,
-                signature.unique_calls,
+                max_monomials,
                 self.ctx.compact_budget,
                 &self.cache_formals,
             );
@@ -711,6 +726,7 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
         &self,
         signature: &FamilySignature<'_>,
         body: &mut TensorFamilyBody,
+        max_monomials: usize,
         rebinder: &BodyRebinder<'_>,
         output: &mut LoweringOutput,
     ) -> Option<Atom> {
@@ -730,6 +746,7 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
             && signature.captured_arguments.is_empty()
             && formal_count > 0
             && unique_calls >= MONOMIAL_BASIS_MIN_UNIQUE_CALLS
+            && max_monomials > 0
             && !shares_factor
             && entries > 0;
         if !eligible {
@@ -738,6 +755,8 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
                     stage = "evaluator_family_monomial_basis_skipped",
                     reason = if unique_calls < MONOMIAL_BASIS_MIN_UNIQUE_CALLS {
                         "too_few_calls"
+                    } else if max_monomials == 0 {
+                        "expanded_term_budget_exceeded"
                     } else if shares_factor {
                         "shared_factor_family"
                     } else {
@@ -776,6 +795,7 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
         match self.cached_monomial_decomposition(
             signature,
             &body.raw_entries,
+            max_monomials,
             &mut body.monomial_decomps,
         ) {
             CachedMonomialEntry::Ready(decomp) => {
@@ -786,8 +806,7 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
                     unique_calls.clamp(2, 16)
                 };
                 if num_monomials > 0
-                    && num_monomials.saturating_mul(MONOMIAL_BASIS_MIN_CALL_REDUCTION)
-                        <= unique_calls
+                    && num_monomials <= max_monomials
                     && decomp.total_coeff_bytes
                         <= decomp.raw_unique_bytes.saturating_mul(max_footprint_mult)
                 {
@@ -836,6 +855,21 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
                     formal_count,
                     unique_calls,
                     monomials = *num_monomials,
+                    entries,
+                    max_raw_bytes,
+                    open_interface,
+                    "Skipped monomial-basis decomposition"
+                );
+                None
+            }
+            CachedMonomialEntry::TooManyIntermediateTerms(terms) => {
+                debug_tags!(#generation, #profile, #compile, #summary;
+                    stage = "evaluator_family_monomial_basis_skipped",
+                    reason = "too_many_intermediate_terms",
+                    family_index,
+                    formal_count,
+                    unique_calls,
+                    monomials = *terms,
                     entries,
                     max_raw_bytes,
                     open_interface,
@@ -1005,24 +1039,36 @@ pub(super) fn lower_families(
         .filter(|(family_index, _)| survey.referenced.contains(family_index))
         .map(|(family_index, definition)| lowerer.signature(family_index, definition))
         .collect::<Vec<_>>();
-    let shadow_keys = signatures
+    let canonical_keys = signatures
         .iter()
-        .map(|signature| {
-            (
-                signature.index,
-                (lowerer.canonical_key(signature), signature.inlining),
-            )
-        })
-        .collect::<HashMap<_, _>>();
+        .map(|signature| lowerer.canonical_key(signature))
+        .collect::<Vec<_>>();
+    let mut group_calls = HashMap::<CanonicalFamilyKey, Vec<usize>>::new();
+    let mut shadow_index = HashMap::<usize, usize>::with_capacity(signatures.len());
+    for (position, (signature, key)) in signatures.iter().zip(&canonical_keys).enumerate() {
+        shadow_index.insert(signature.index, position);
+        if !signature.inlines_raw()
+            && let Some(key) = key
+        {
+            group_calls
+                .entry(key.clone())
+                .or_default()
+                .push(signature.unique_calls);
+        }
+    }
+    lowerer.canonical_group_max_monomials = group_calls
+        .into_iter()
+        .map(|(key, calls)| (key, monomial_basis::group_max_monomials(calls)))
+        .collect();
     lowerer.shared_factor_families = catalog::shared_factor_families(
         definitions,
         &survey.referenced,
         &lowerer.cache_formals,
         |family_index| {
-            let (canonical_key, inlining) = &shadow_keys[&family_index];
+            let position = shadow_index[&family_index];
             FamilyShadowInfo {
-                canonical_key: canonical_key.clone(),
-                inlining: *inlining,
+                canonical_key: canonical_keys[position].as_ref(),
+                inlining: signatures[position].inlining,
                 unique_call_args: survey.unique_call_args.get(&family_index),
             }
         },
@@ -1030,8 +1076,8 @@ pub(super) fn lower_families(
     let cache_hits_before = family_cache.hits();
     let cache_misses_before = family_cache.misses();
     let mut output = LoweringOutput::new();
-    for signature in signatures {
-        lowerer.lower_family(signature, family_cache, &mut output)?;
+    for (signature, canonical_key) in signatures.into_iter().zip(canonical_keys) {
+        lowerer.lower_family(signature, canonical_key, family_cache, &mut output)?;
     }
     let LoweringOutput { lowered, stats, .. } = output;
     stats.record_for_tests();
