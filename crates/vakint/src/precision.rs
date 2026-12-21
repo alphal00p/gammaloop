@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Div;
 
 mod materialize;
-pub(crate) use materialize::{materialize, snapshot_reference};
+pub(crate) use materialize::{materialize, materialize_named, snapshot_reference};
 pub(crate) mod legacy;
 
 #[cfg(test)]
@@ -758,6 +758,8 @@ fn declared_value(value: Complex<Float>, bits: u32) -> TrackedComplex {
     tracked
 }
 
+/// [`evaluate_coefficient_with_working_precision`] at the requested precision.
+#[cfg(test)]
 pub(crate) fn evaluate_coefficient(
     expression: AtomView,
     sources: &BTreeMap<Atom, FiniteSource>,
@@ -782,6 +784,27 @@ pub(crate) fn evaluate_coefficient_with_working_precision(
     expression: AtomView,
     sources: &BTreeMap<Atom, FiniteSource>,
     parameters: &HashMap<Atom, Complex<Float>>,
+    settings: &VakintSettings,
+    working: u32,
+) -> Result<(NumericalCoefficient, Vec<PrecisionWarning>), VakintError> {
+    evaluate_named_coefficient(
+        expression,
+        sources,
+        parameters,
+        &HashMap::new(),
+        settings,
+        working,
+    )
+}
+
+/// [`evaluate_coefficient_with_working_precision`] whose warnings name each
+/// private identity of a bound subtree by the caller's key (`caller_keys`,
+/// see [`ProtectedExpression`]).
+fn evaluate_named_coefficient(
+    expression: AtomView,
+    sources: &BTreeMap<Atom, FiniteSource>,
+    parameters: &HashMap<Atom, Complex<Float>>,
+    caller_keys: &HashMap<Atom, Atom>,
     settings: &VakintSettings,
     working: u32,
 ) -> Result<(NumericalCoefficient, Vec<PrecisionWarning>), VakintError> {
@@ -903,8 +926,9 @@ pub(crate) fn evaluate_coefficient_with_working_precision(
                     / 1_000_000_000_000_000_000) as u32
             })
             .min();
+        let name = caller_keys.get(symbol).unwrap_or(symbol);
         let identity = PrecisionSource {
-            identity: symbol.to_canonical_string(),
+            identity: name.to_canonical_string(),
             master_id: None,
             epsilon_power: None,
             available_decimal_precision: available,
@@ -921,7 +945,7 @@ pub(crate) fn evaluate_coefficient_with_working_precision(
                 achieved_decimal_precision: None,
                 sources: vec![identity],
                 data_version: "runtime inputs".into(),
-                message: format!("parameter {symbol} is limited by its stored Float precision"),
+                message: format!("parameter {name} is limited by its stored Float precision"),
             });
         }
         inputs.insert(symbol.clone(), declared_value(value.clone(), bits));
@@ -1012,7 +1036,8 @@ pub(crate) fn evaluate_coefficient_with_working_precision(
     if achieved.is_some_and(|digits| digits < requested) {
         if used_sources.is_empty() {
             used_sources.push(PrecisionSource {
-                identity: normalized.to_canonical_string(),
+                identity: restore_caller_keys(normalized.as_view(), caller_keys)
+                    .to_canonical_string(),
                 master_id: None,
                 epsilon_power: None,
                 available_decimal_precision: None,
@@ -1088,6 +1113,26 @@ pub(crate) fn evaluate_series(
     settings: &VakintSettings,
     catalog: Option<&crate::rustred_evaluation::masters::MasterCatalog>,
 ) -> Result<NumericalEvaluationResult, VakintError> {
+    evaluate_named_series(
+        expression,
+        epsilon,
+        parameters,
+        &HashMap::new(),
+        settings,
+        catalog,
+    )
+}
+
+/// [`evaluate_series`] whose warnings name each private identity of a bound
+/// subtree by the caller's key (`caller_keys`, see [`ProtectedExpression`]).
+pub(crate) fn evaluate_named_series(
+    expression: AtomView,
+    epsilon: Symbol,
+    parameters: &HashMap<Atom, Complex<Float>>,
+    caller_keys: &HashMap<Atom, Atom>,
+    settings: &VakintSettings,
+    catalog: Option<&crate::rustred_evaluation::masters::MasterCatalog>,
+) -> Result<NumericalEvaluationResult, VakintError> {
     Vakint::initialize_vakint_symbols();
     for identity in parameters.keys() {
         crate::inspection::validate_parameter(identity.as_view(), catalog)?;
@@ -1155,8 +1200,14 @@ pub(crate) fn evaluate_series(
         } else {
             (coefficient, BTreeMap::new(), Vec::new())
         };
-        let (value, mut warnings) =
-            evaluate_coefficient(coefficient.as_view(), &sources, parameters, settings)?;
+        let (value, mut warnings) = evaluate_named_coefficient(
+            coefficient.as_view(),
+            &sources,
+            parameters,
+            caller_keys,
+            settings,
+            settings.run_time_decimal_precision,
+        )?;
         for warning in &mut warnings {
             attach_origins(
                 std::slice::from_mut(warning),
@@ -1228,6 +1279,36 @@ pub(crate) fn attach_origins(
     }
 }
 
+/// The expression of a numerical evaluation request after
+/// [`evaluation_inputs`], with the caller's key of every private identity
+/// that replaced a bound subtree in it.
+pub(crate) struct ProtectedExpression {
+    pub(crate) expression: Atom,
+    /// Private identity (`vakint_bound_inputs::bN`) to the caller's key.
+    pub(crate) caller_keys: HashMap<Atom, Atom>,
+}
+
+impl ProtectedExpression {
+    pub(crate) fn as_view(&self) -> AtomView<'_> {
+        self.expression.as_view()
+    }
+}
+
+/// `expression` with every private identity of a bound subtree replaced by
+/// the caller's key (`caller_keys`, see [`ProtectedExpression`]).
+pub(crate) fn restore_caller_keys(expression: AtomView, caller_keys: &HashMap<Atom, Atom>) -> Atom {
+    if caller_keys.is_empty() {
+        return expression.to_owned();
+    }
+    expression.replace_map(|part, _, out| {
+        if matches!(part, AtomView::Var(_))
+            && let Some(key) = caller_keys.get(&part.to_owned())
+        {
+            **out = key.clone();
+        }
+    })
+}
+
 /// Build symbolic momentum contractions so their products and cancellations are
 /// performed by the tracked evaluator, rather than rounded before it starts.
 pub(crate) fn evaluation_inputs(
@@ -1236,18 +1317,9 @@ pub(crate) fn evaluation_inputs(
     real: &HashMap<String, Float, ahash::RandomState>,
     complex: &HashMap<String, Complex<Float>, ahash::RandomState>,
     externals: Option<&HashMap<usize, crate::Momentum, ahash::RandomState>>,
-) -> Result<(Atom, HashMap<Atom, Complex<Float>>), VakintError> {
+) -> Result<(ProtectedExpression, HashMap<Atom, Complex<Float>>), VakintError> {
     Vakint::initialize_vakint_symbols();
     checked_laurent_degree(expression, epsilon)?;
-    // Dot conversion expands its input. Retain independent finite estimates
-    // before that expansion, just as at the final numerical boundary. Input
-    // staging traverses the complete expression and does not split epsilon orders.
-    let expression = legacy::stage_table(
-        Atom::var(vk_symbol!("evaluation_input")).as_view(),
-        expression,
-        vk_symbol!("ep"),
-        "Input",
-    )?;
     let mut parameters = HashMap::new();
     for (name, value) in real {
         let symbol = vk_parse!(name).map_err(|error| {
@@ -1266,10 +1338,23 @@ pub(crate) fn evaluation_inputs(
     }
     // Expansion, dot notation and metric contraction would rewrite a bound
     // subtree (an expression-valued key such as `dot(p(1),p(1))+1`, or an
-    // indexed square such as `p(1,mu)^2`) before its binding applies. Replace
-    // every maximal bound subtree by a fresh scalar identity that carries the
-    // same tracked value; the original keys stay in the map.
-    let expression = protect_bound_subtrees(expression.as_view(), &mut parameters)?;
+    // indexed square such as `p(1,mu)^2`) before its binding applies, and
+    // input staging would replace a finite literal inside it (as in
+    // `dot(p(1),p(1))+1.25`) by a source that its key no longer matches.
+    // Replace every maximal bound subtree of the caller's expression by a
+    // fresh scalar identity that carries the same tracked value; the original
+    // keys stay in the map, and `caller_keys` names them.
+    let (expression, caller_keys) = protect_bound_subtrees(expression, epsilon, &mut parameters)?;
+    // Dot conversion expands its input. Retain independent finite estimates
+    // of the remaining literals before that expansion, just as at the final
+    // numerical boundary. Input staging traverses the complete expression and
+    // does not split epsilon orders.
+    let expression = legacy::stage_table(
+        Atom::var(vk_symbol!("evaluation_input")).as_view(),
+        expression.as_view(),
+        vk_symbol!("ep"),
+        "Input",
+    )?;
     // Dot notation pairs equal indices and rewrites even powers of an indexed
     // vector: validate the index structure, outside the bound subtrees, first.
     index_multiplicities(expression.as_view(), &parameters)?;
@@ -1423,28 +1508,39 @@ pub(crate) fn evaluation_inputs(
             }
         });
     }
-    Ok((expression, parameters))
+    Ok((
+        ProtectedExpression {
+            expression,
+            caller_keys,
+        },
+        parameters,
+    ))
 }
 
 /// `expression` with every maximal subtree that `parameters` binds replaced
 /// by a fresh scalar symbol of the private namespace
-/// `vakint_bound_inputs`, which `parameters` then binds to the same value.
-/// Symbols already present in the expression or the map are never reused.
+/// `vakint_bound_inputs`, which `parameters` then binds to the same value,
+/// and the caller's key of each such symbol. Symbols already present in the
+/// expression or the map, and the regulator `epsilon`, are never reused.
 fn protect_bound_subtrees(
     expression: AtomView,
+    epsilon: Symbol,
     parameters: &mut HashMap<Atom, Complex<Float>>,
-) -> Result<Atom, VakintError> {
+) -> Result<(Atom, HashMap<Atom, Atom>), VakintError> {
     let compound = parameters
         .keys()
         .any(|key| !matches!(key.as_view(), AtomView::Var(_)));
     if !compound {
         // A bound symbol is already a scalar identity.
-        return Ok(expression.to_owned());
+        return Ok((expression.to_owned(), HashMap::new()));
     }
     let mut occupied = expression.get_all_symbols(true);
     for key in parameters.keys() {
         occupied.extend(key.get_all_symbols(true));
     }
+    // The configured regulator may be absent from both and still be read
+    // from the result as the Laurent variable.
+    occupied.insert(epsilon);
     let mut fresh = HashMap::<Atom, Atom>::new();
     let mut next = 0_usize;
     let protected = expression.replace_map(|part, _, out| {
@@ -1466,15 +1562,17 @@ fn protect_bound_subtrees(
         });
         **out = symbol.clone();
     });
+    let mut caller_keys = HashMap::new();
     for (key, symbol) in fresh {
         let value = parameters[&key].clone();
-        if parameters.insert(symbol, value).is_some() {
+        if parameters.insert(symbol.clone(), value).is_some() {
             return Err(VakintError::EvaluationError(
                 "a protected input identity collides with a parameter".into(),
             ));
         }
+        caller_keys.insert(symbol, key);
     }
-    Ok(protected)
+    Ok((protected, caller_keys))
 }
 
 /// The Lorentz indices of `view` and how often each occurs, as
@@ -1572,29 +1670,52 @@ pub(crate) fn external_component(momentum: usize, component: usize) -> Atom {
     )))
 }
 
+/// [`evaluate_named_with_errors`] of an expression without private bound
+/// identities.
+#[cfg(test)]
 pub(crate) fn evaluate_with_errors(
     expression: AtomView,
     parameters: &HashMap<Atom, Complex<Float>>,
     settings: &VakintSettings,
     catalog: Option<&crate::rustred_evaluation::masters::MasterCatalog>,
 ) -> Result<(NumericalEvaluationResult, Option<NumericalEvaluationResult>), VakintError> {
+    evaluate_named_with_errors(expression, parameters, &HashMap::new(), settings, catalog)
+}
+
+/// The central series of `expression` and, when it carries an error flag,
+/// the series of its error; warnings name each private identity of a bound
+/// subtree by the caller's key (`caller_keys`, see [`ProtectedExpression`]).
+pub(crate) fn evaluate_named_with_errors(
+    expression: AtomView,
+    parameters: &HashMap<Atom, Complex<Float>>,
+    caller_keys: &HashMap<Atom, Atom>,
+    settings: &VakintSettings,
+    catalog: Option<&crate::rustred_evaluation::masters::MasterCatalog>,
+) -> Result<(NumericalEvaluationResult, Option<NumericalEvaluationResult>), VakintError> {
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
+    let series = |expression: AtomView| {
+        evaluate_named_series(
+            expression,
+            epsilon,
+            parameters,
+            caller_keys,
+            settings,
+            catalog,
+        )
+    };
     if expression
         .pattern_match(&crate::symbols::S.error_flag.to_pattern(), None, None)
         .next()
         .is_none()
     {
-        return Ok((
-            evaluate_series(expression, epsilon, parameters, settings, catalog)?,
-            None,
-        ));
+        return Ok((series(expression)?, None));
     }
     let (error, central) = crate::utils::split_linear_atom(
         expression,
         Atom::var(crate::symbols::S.error_flag_symbol).as_view(),
     );
-    let mut central = evaluate_series(central.as_view(), epsilon, parameters, settings, catalog)?;
-    let mut error = evaluate_series(error.as_view(), epsilon, parameters, settings, catalog)?;
+    let mut central = series(central.as_view())?;
+    let mut error = series(error.as_view())?;
     central.align_orders(&error);
     error.align_orders(&central);
     Ok((central, Some(error)))
