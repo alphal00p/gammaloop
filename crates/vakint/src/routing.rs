@@ -16,6 +16,10 @@ use symbolica::domains::rational::Rational;
 
 use crate::VakintError;
 
+/// The most basis lines whose orientations [`solve_routing`] searches: the
+/// search tries every one of the `2^lines` sign choices.
+const MAX_SIGN_SEARCH_LINES: u32 = 16;
+
 fn invalid(detail: impl std::fmt::Display) -> VakintError {
     VakintError::InvalidMomentumExpression(format!("loop momentum routing: {detail}"))
 }
@@ -218,11 +222,21 @@ fn solve_routing(
     };
     // Sign mask 0 keeps the written orientations of the basis lines.
     let masks = if search_signs {
-        1usize << basis.len()
+        u32::try_from(basis.len())
+            .ok()
+            .filter(|lines| *lines <= MAX_SIGN_SEARCH_LINES)
+            .and_then(|lines| 1usize.checked_shl(lines))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{} basis lines exceed the orientation search limit of {MAX_SIGN_SEARCH_LINES}",
+                    basis.len()
+                ))
+            })?
     } else {
         1
     };
     for signs in 0..masks {
+        crate::execution::checkpoint()?;
         let matrix = basis.iter().map(|&row| inputs[row].clone()).collect();
         let rhs = basis
             .iter()

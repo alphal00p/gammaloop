@@ -342,7 +342,16 @@ impl VakintExpression {
         let mut scalar = substitute(numerator) * constant_factor;
         for (denominator, power) in denominators.iter().zip(powers) {
             if power < &Integer::from(0) {
-                scalar *= denominator.pow(Atom::num(-power.clone()));
+                let exponent = -power.clone();
+                // As for zero-flow powers: Integer::pow would panic beyond u32.
+                if exponent > u32::MAX {
+                    return Err(invalid(&format!(
+                        "numerator power {exponent} exceeds the native scalar exponent \
+                         representation limit {}",
+                        u32::MAX
+                    )));
+                }
+                scalar *= denominator.pow(Atom::num(exponent));
             }
         }
         let free = free

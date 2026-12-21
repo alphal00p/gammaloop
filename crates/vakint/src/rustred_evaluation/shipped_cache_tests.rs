@@ -604,3 +604,53 @@ fn rustred_manifests_parse_their_stamp_and_shards() {
     assert_eq!(manifest.shards, [("shards/a.rrstep".to_owned(), 5, 17)]);
     assert!(parse_manifest("schema s\nstamp abc\n").is_err());
 }
+
+/// A manifest naming a shard outside its shard directory is refused before
+/// anything is created or copied outside the export directory.
+#[test]
+fn export_refuses_shards_outside_the_shard_directory() {
+    let work = tempfile::tempdir().unwrap();
+    let engine = Vakint::new().unwrap();
+    let program = engine
+        .ordered_cache_programs()
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let root = work.path().join("root");
+    let directory = root.join(program_directory_name(&program));
+    fs::create_dir_all(directory.join("shards")).unwrap();
+    fs::write(directory.join("shards/a.rrstep"), b"shard").unwrap();
+    for (index, (shard, refusal)) in [
+        (
+            "shards/../../../../../escape/a.rrstep",
+            "invalid package-relative path",
+        ),
+        ("elsewhere/a.rrstep", "outside shards/"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(
+            directory.join(RUSTRED_MANIFEST),
+            format!(
+                "schema s\nsemantics t\nadapter closed-artifact\nfamily f\nvariables 1 d\n\
+                 unresolved none\nstamp {}\nshard integral 3 0000000000000000 {shard} 5 17 \
+                 00\nend\n",
+                hex(&program.binding.stamp())
+            ),
+        )
+        .unwrap();
+        let error = engine
+            .export_ordered_caches(
+                &root,
+                &work.path().join(format!("export-{index}")),
+                serde_json::Value::Null,
+                Vec::new(),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains(refusal), "{shard}: {error}");
+        assert!(!work.path().join("escape").exists());
+        assert!(!work.path().join(format!("export-{index}")).exists());
+    }
+}

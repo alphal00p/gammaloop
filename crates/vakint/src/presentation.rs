@@ -4,6 +4,7 @@ use std::fmt;
 
 use colored::Colorize;
 use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::domains::float::{Float, RealLike, Scalar};
 
 use crate::{
     AvailablePrecision, CoefficientPrecision, ComponentPrecision, DataProvenance,
@@ -232,12 +233,14 @@ impl fmt::Display for AvailablePrecision {
 
 /// An error radius to three significant digits: its size is what a reader
 /// needs (the exact binary radius stays available as `absolute_error`).
-fn error_radius(radius: &symbolica::domains::float::Float) -> Content {
-    use symbolica::domains::float::RealLike;
+/// The zero test precedes the `f64` conversion, so a nonzero radius below
+/// `f64`'s range is never shown as `0`.
+fn error_radius(radius: &Float) -> Content {
+    if radius.is_zero() {
+        return "0".into();
+    }
     let value = radius.to_f64();
-    if value == 0.0 {
-        "0".into()
-    } else if value.is_finite() && value.abs() >= f64::MIN_POSITIVE {
+    if value.is_finite() && value.abs() >= f64::MIN_POSITIVE {
         format!("{value:.2e}").into()
     } else {
         Content::Expression(Atom::num(radius.clone()))
@@ -607,6 +610,17 @@ display_record!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiny_nonzero_radii_are_not_rounded_to_zero() {
+        assert_eq!(error_radius(&Float::new(64)).plain(), "0");
+        let tiny = Float::parse("1e-401", Some(64)).unwrap();
+        let Content::Expression(shown) = error_radius(&tiny) else {
+            panic!("a radius below f64 must keep its value");
+        };
+        assert_eq!(shown, Atom::num(tiny));
+        assert_eq!(error_radius(&Float::with_val(64, 0.5)).plain(), "5.00e-1");
+    }
 
     #[test]
     fn long_values_are_bounded_without_losing_alternate_detail() {

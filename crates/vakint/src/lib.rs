@@ -573,11 +573,18 @@ pub enum VakintError {
     Unknown,
 }
 
+/// The binary precision of an `f64` input requested at `decimal_prec` digits:
+/// at most an `f64`'s 53 bits and at least one bit (a zero precision would be
+/// an invalid float precision).
+fn f64_input_binary_precision(decimal_prec: u32) -> u32 {
+    (((decimal_prec as f64) * LOG2_10).floor() as u32).clamp(1, 53)
+}
+
 pub fn params_from_f64(
     params: &HashMap<String, f64, ahash::RandomState>,
     decimal_prec: u32,
 ) -> HashMap<String, Float, ahash::RandomState> {
-    let binary_prec: u32 = (((decimal_prec as f64) * LOG2_10).floor() as u32).min(53);
+    let binary_prec = f64_input_binary_precision(decimal_prec);
     params
         .iter()
         .map(|(k, v)| (k.clone(), Float::with_val(binary_prec, v)))
@@ -588,7 +595,7 @@ pub fn params_from_complex_f64(
     params: &HashMap<String, Complex<f64>, ahash::RandomState>,
     decimal_prec: u32,
 ) -> HashMap<String, Complex<Float>, ahash::RandomState> {
-    let binary_prec: u32 = (((decimal_prec as f64) * LOG2_10).floor() as u32).min(53);
+    let binary_prec = f64_input_binary_precision(decimal_prec);
     params
         .iter()
         .map(|(k, v)| {
@@ -607,7 +614,7 @@ pub fn externals_from_f64(
     externals: &HashMap<usize, (f64, f64, f64, f64), ahash::RandomState>,
     decimal_prec: u32,
 ) -> HashMap<usize, Momentum, ahash::RandomState> {
-    let binary_prec: u32 = (((decimal_prec as f64) * LOG2_10).floor() as u32).min(53);
+    let binary_prec = f64_input_binary_precision(decimal_prec);
     externals
         .iter()
         .map(|(&k, v)| {
@@ -633,7 +640,7 @@ pub fn externals_from_complex_f64(
     >,
     decimal_prec: u32,
 ) -> HashMap<usize, Momentum, ahash::RandomState> {
-    let binary_prec: u32 = (((decimal_prec as f64) * LOG2_10).floor() as u32).min(53);
+    let binary_prec = f64_input_binary_precision(decimal_prec);
     externals
         .iter()
         .map(|(&k, v)| {
@@ -8801,6 +8808,19 @@ mod tests {
     use tracing_subscriber::util::SubscriberInitExt;
 
     use super::*;
+
+    /// A zero decimal precision converts `f64` inputs at one bit instead of
+    /// panicking on an invalid zero float precision.
+    #[test]
+    fn f64_inputs_at_zero_precision_use_one_bit() {
+        assert_eq!(f64_input_binary_precision(0), 1);
+        assert_eq!(f64_input_binary_precision(3), 9);
+        assert_eq!(f64_input_binary_precision(u32::MAX), 53);
+        let parameters = params_from_f64(&HashMap::from_iter([("m".into(), 3.0)]), 0);
+        assert_eq!(parameters["m"].prec(), 1);
+        let momenta = externals_from_f64(&HashMap::from_iter([(1, (1.0, 2.0, 3.0, 4.0))]), 0);
+        assert!(matches!(&momenta[&1], Momentum::Real((e, ..)) if e.prec() == 1));
+    }
 
     /// The one-pass topology grouping of `split_integrals` gives exactly the
     /// list of `coefficient_list` (keys, order, canonical sums, a cancelling

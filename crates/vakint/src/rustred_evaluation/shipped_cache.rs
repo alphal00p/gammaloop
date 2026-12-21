@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     RustRedEvaluationError,
     cache::{OrderedCacheProgram, hex, ordered_cache_failure, program_directory_name},
-    data::{LoopData, RustRedData},
+    data::{self, LoopData, RustRedData},
 };
 use crate::{Vakint, VakintError};
 
@@ -651,11 +651,18 @@ impl Vakint {
             let target = output
                 .join(format!("{}L", program.loop_count))
                 .join(&directory);
-            let mut files: Vec<String> = manifest
-                .shards
-                .iter()
-                .map(|(file, _, _)| file.clone())
-                .collect();
+            // A manifest names only relative files under its shard directory:
+            // nothing outside the cache directory is read or written.
+            let mut files: Vec<String> = Vec::with_capacity(manifest.shards.len() + 2);
+            for (file, _, _) in &manifest.shards {
+                data::relative_path(file)?;
+                if !file.starts_with(&format!("{SHARD_DIRECTORY}/")) {
+                    return Err(failure(format!(
+                        "{name}: shard {file:?} is outside {SHARD_DIRECTORY}/"
+                    )));
+                }
+                files.push(file.clone());
+            }
             let tail_bytes = match fs::metadata(source.join(TAIL_FILE)) {
                 Ok(metadata) => {
                     files.push(TAIL_FILE.to_owned());
