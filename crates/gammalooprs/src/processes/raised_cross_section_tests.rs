@@ -8,8 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::GammaLoopContextContainer;
-use crate::cff::CutCFFIndex;
+use crate::cff::{CutCFFIndex, Esurface};
 use crate::graph::Graph;
 use crate::graph::autogen::Autogen;
 use crate::graph::feynman_graph::FeynmanGraph;
@@ -19,17 +18,26 @@ use crate::graph::threshold_counterterms::{
 };
 use crate::initialisation::test_initialise;
 use crate::integrands::evaluation::EvaluationResult;
-use crate::integrands::process::ProcessIntegrand;
+use crate::integrands::process::cross_section::CrossSectionGraphTerm;
+use crate::integrands::process::sampling::maps::SamplingEvaluationError;
+use crate::integrands::process::{ProcessIntegrand, ProcessIntegrandImpl};
 use crate::model::Model;
+use crate::momentum::ThreeMomentum;
+use crate::momentum::sample::LoopMomenta;
 use crate::observables::ThresholdCountertermComponentOccurrence;
 use crate::processes::threshold_counterterms::{
     ThresholdCountertermComponentKind, ThresholdCountertermMetadataRegistry,
     ThresholdCountertermSide, ThresholdCountertermVariantId,
 };
-use crate::processes::{CrossSection, CutGroupId, ProcessDefinition};
+use crate::processes::{CrossSection, CutGroupId, CutId, ProcessDefinition};
 use crate::settings::global::GenerationSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
-use crate::utils::F;
+use crate::subtraction::lu_counterterm::CanonicalPrecision;
+use crate::utils::newton_solver::{
+    NewtonIterationResult, RadialRootDiagnostics, RadialRootIdentity, SafeguardedNewtonError,
+};
+use crate::utils::{ArbPrec, F, FloatLike, SamplingFloat};
+use crate::{DependentMomentaConstructor, GammaLoopContextContainer};
 use linnet::half_edge::involution::EdgeIndex;
 use spenso::algebra::complex::Complex;
 use symbolica::numerical_integration::Sample;
@@ -40,6 +48,20 @@ const TRIPLE_DOTTED_BUBBLE: &str =
 const SCALARS_2P_3P_MODEL: &str =
     include_str!("../../../../assets/models/json/scalars/scalars_2p_3p.json");
 const RAISED_VARIANT_NAME: &str = "raised_order_two";
+const FIVE_MASSLESS_LINES: &str = r#"digraph five_massless_lines {
+    final_state="scalar_0,scalar_0,scalar_0,scalar_0,scalar_0";
+    projector=1;
+    node [num=1];
+    edge [particle="scalar_0", num=1];
+    ext [style=invis];
+    ext -> left [id=5 is_cut=0 particle="scalar_1"];
+    right -> ext [id=6 is_cut=0 particle="scalar_1"];
+    left -> right [id=0 lmb_id=0];
+    left -> right [id=1 lmb_id=1];
+    left -> right [id=2 lmb_id=2];
+    left -> right [id=3 lmb_id=3];
+    left -> right [id=4];
+}"#;
 
 struct TemporaryDirectory(PathBuf);
 
@@ -3343,5 +3365,145 @@ fn hosted_joint_kite_preserves_original_equations_and_physical_sum() {
         .unwrap()
         .join()
         .unwrap()
+        .unwrap();
+}
+
+/// Solve one physical cut with the production root solver at an exact binary64 point.
+fn solve_cut<T: FloatLike>(
+    term: &CrossSectionGraphTerm,
+    surface: &Esurface,
+    model: &Model,
+    settings: &RuntimeSettings,
+    momenta: &[ThreeMomentum<F<f64>>],
+) -> Result<NewtonIterationResult<T>, SafeguardedNewtonError<T>> {
+    let loop_momenta = momenta
+        .iter()
+        .map(|p| p.map_ref(&|x| F(T::from_f64_exact_binary(x.0))))
+        .collect::<LoopMomenta<_>>();
+    let externals = settings
+        .kinematics
+        .externals
+        .get_dependent_externals::<T>(DependentMomentaConstructor::CrossSection)
+        .unwrap();
+    surface
+        .solve_lu_cut(
+            &loop_momenta,
+            &externals,
+            &term.graph.get_real_mass_vector(model),
+            &term.graph.loop_momentum_basis,
+            &F::from_f64(settings.kinematics.e_cm),
+            &mut RadialRootDiagnostics::default(),
+            &RadialRootIdentity::new("five massless lines".into()),
+        )
+        .map(|(_, solution)| solution)
+}
+
+/// Four collinear loop momenta `(1, delta, -1, -delta)` route exactly zero through the fifth
+/// massless line of a five-particle cut. At canonical precision its derivative is `0/0` at every
+/// radius, so the cut has no acceptable root. At 256 bits `1 + delta` rounds to `1`, which leaves
+/// a spurious magnitude `delta` on that line and a finite root.
+#[test]
+fn guarded_geometry_rejects_a_massless_cancellation_below_its_precision() {
+    std::thread::Builder::new()
+        .name("guarded-massless-cancellation".to_string())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            test_initialise().unwrap();
+            let model = Model::from_json(SCALARS_2P_3P_MODEL).unwrap();
+            let mut graphs = Graph::from_dot(FIVE_MASSLESS_LINES, &model).unwrap();
+            assert_eq!(graphs.len(), 1);
+            let mut generation = generation_settings();
+            generation.evaluator.compile = false;
+            let mut runtime = runtime_settings();
+            runtime.kinematics.e_cm = 2.0;
+            runtime.kinematics.externals =
+                toml::from_str("type = \"constant\"\n[data]\nmomenta = [[2.0, 0.0, 0.0, 0.0]]\nhelicities = [\"summed_averaged\"]").unwrap();
+            let mut cross_section =
+                preprocess_graph(graphs.remove(0), &model, &generation, &runtime);
+            let definition =
+                ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model)
+                    .unwrap();
+            cross_section
+                .build_integrand(
+                    &model,
+                    &definition,
+                    &GlobalSettings {
+                        generation,
+                        ..Default::default()
+                    },
+                    (&runtime).into(),
+                    &generation_pool(),
+                )
+                .unwrap();
+            let Some(ProcessIntegrand::CrossSection(integrand)) = cross_section.integrand.as_mut()
+            else {
+                unreachable!("the fixture is a cross section")
+            };
+            integrand.warm_up(&model).unwrap();
+            let settings = integrand.settings.clone();
+            let term = &mut integrand.data.graph_terms[0];
+            assert_eq!(term.cut_esurface.len(), 1);
+            let surface = term.cut_esurface[CutId(0)].clone();
+            assert_eq!(surface.energies.len(), 5);
+            let collinear = |momenta: [f64; 4]| {
+                momenta.map(|px| ThreeMomentum::new(F(px), F(0.0), F(0.0)))
+            };
+
+            let delta = 2.0_f64.powi(-300);
+            let cancelling = collinear([1.0, delta, -1.0, -delta]);
+            // The root solver alone accepts the spurious 256-bit root and rejects the cut at
+            // canonical precision.
+            let spurious = solve_cut::<SamplingFloat>(term, &surface, &model, &settings, &cancelling)
+                .expect("the folded velocity hides the vanishing energy");
+            let one = spurious.solution.one();
+            assert!((&spurious.solution - &one).abs() < one.from_i64(2).powi(-200));
+            assert!(spurious.derivative_at_solution > one);
+            assert!(matches!(
+                solve_cut::<ArbPrec>(term, &surface, &model, &settings, &cancelling),
+                Err(SafeguardedNewtonError::InvalidDerivative { .. })
+            ));
+            let is_uncertified_root = |error: &eyre::Report| {
+                matches!(
+                    error.downcast_ref::<SamplingEvaluationError>(),
+                    Some(SamplingEvaluationError::UncertifiedRoot { .. })
+                )
+            };
+            let shadow = term
+                .shadow_canonical_geometry(&cancelling, &model, &settings)
+                .unwrap();
+            assert_eq!(shadow.guarded, None);
+            assert!(is_uncertified_root(&shadow.full.unwrap_err()));
+            // A guarded request therefore reports the canonical failure.
+            assert!(is_uncertified_root(
+                &term
+                    .precision_of_guarded_request(&cancelling, &model, &settings)
+                    .unwrap_err()
+            ));
+
+            // Both precisions resolve these cuts. A line below the certified softness still leaves
+            // the decision to the full pass.
+            for (softest, precision) in [
+                (0.25, CanonicalPrecision::Guarded),
+                (2.0_f64.powi(-40), CanonicalPrecision::Guarded),
+                (2.0_f64.powi(-70), CanonicalPrecision::Full),
+            ] {
+                let momenta = collinear([1.0, softest, -1.0, 0.5]);
+                let shadow = term
+                    .shadow_canonical_geometry(&momenta, &model, &settings)
+                    .unwrap();
+                let full = shadow.full.unwrap();
+                match precision {
+                    CanonicalPrecision::Guarded => assert_eq!(shadow.guarded, Some(full)),
+                    CanonicalPrecision::Full => assert_eq!(shadow.guarded, None),
+                }
+                assert_eq!(
+                    term.precision_of_guarded_request(&momenta, &model, &settings)
+                        .unwrap(),
+                    precision
+                );
+            }
+        })
+        .unwrap()
+        .join()
         .unwrap();
 }

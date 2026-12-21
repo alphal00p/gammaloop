@@ -692,14 +692,14 @@ pub(crate) fn safeguarded_newton_iteration_and_derivative<T: FloatLike>(
         });
     }
 
-    let (mut upper_value, _) = f_x_and_df_x(&upper_bound);
+    let (mut upper_value, mut upper_derivative) = f_x_and_df_x(&upper_bound);
     let mut bracket_expansions = 0;
     while is_finite(&upper_value)
         && upper_value <= zero
         && bracket_expansions < max_bracket_expansions
     {
         upper_bound *= &two;
-        (upper_value, _) = f_x_and_df_x(&upper_bound);
+        (upper_value, upper_derivative) = f_x_and_df_x(&upper_bound);
         bracket_expansions += 1;
     }
 
@@ -711,8 +711,9 @@ pub(crate) fn safeguarded_newton_iteration_and_derivative<T: FloatLike>(
         });
     }
 
+    // The accepted bracket endpoint is the first iterate, so its evaluation is reused.
     let mut solution = upper_bound.clone();
-    let (mut value, mut derivative) = f_x_and_df_x(&solution);
+    let (mut value, mut derivative) = (upper_value, upper_derivative);
     for iteration in 0..=max_iterations {
         let current_result = NewtonIterationResult {
             solution: solution.clone(),
@@ -853,7 +854,7 @@ pub(crate) struct NewtonIterationResultDual<T: FloatLike> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
     use crate::{
@@ -942,6 +943,30 @@ mod tests {
             result.error_of_function.epsilon() * result.error_of_function.from_i64(8);
         assert!(result.error_of_function.abs() <= residual_tolerance);
         assert!(result.derivative_at_solution > result.derivative_at_solution.zero());
+    }
+
+    #[test]
+    fn safeguarded_newton_evaluates_the_accepted_bracket_once() {
+        let radii = RefCell::new(Vec::new());
+        let result = safeguarded_newton_iteration_and_derivative(
+            &F(0.0),
+            &F(0.5),
+            |x| {
+                radii.borrow_mut().push(*x);
+                (x * x - F(2.0), F(2.0) * x)
+            },
+            &F(8.0),
+            40,
+            64,
+            &F(1.0),
+        )
+        .unwrap();
+
+        let radii = radii.into_inner();
+        // The origin and the initial guess are followed by two expansions to the first iterate.
+        assert_eq!(radii[..4], [F(0.0), F(0.5), F(1.0), F(2.0)]);
+        assert_eq!(radii.len(), 4 + result.num_iterations_used);
+        assert!(radii.windows(2).all(|pair| pair[0] != pair[1]));
     }
 
     #[test]

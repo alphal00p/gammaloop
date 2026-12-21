@@ -5,11 +5,9 @@ use crate::integrands::process::{
 };
 use crate::momentum::sample::MomentumSample;
 use crate::momentum::{Rotation, ThreeMomentum};
-use crate::processes::CutGroupId;
-use crate::subtraction::lu_counterterm::LUSharedOverlaps;
+use crate::subtraction::lu_counterterm::{CanonicalOverlaps, CanonicalPrecision};
 use crate::utils::ArbPrec;
 use std::sync::Arc;
-use typed_index_collections::TiVec;
 
 use crate::utils::{self, F, FloatLike, global_parameterize};
 use crate::{
@@ -83,7 +81,7 @@ pub(crate) struct DiscreteGraphSample<T: FloatLike> {
     pub(crate) prepared_lu_hosts: Vec<PreparedLUHost<T>>,
     /// Physical center decisions belong to the original point and accepted cut
     /// set. Native rows retain this unrotated Arb authority across all retries.
-    pub(crate) physical_overlaps: Option<Arc<TiVec<CutGroupId, Option<LUSharedOverlaps<ArbPrec>>>>>,
+    pub(crate) physical_overlaps: Option<Arc<CanonicalOverlaps>>,
     pub(crate) sample: MomentumSample<T>,
     /// Tropical compensation historically multiplies only the integrand, while
     /// map/partition factors also multiply events and reference moments.
@@ -367,10 +365,22 @@ impl<T: FloatLike> GammaLoopSample<T> {
 }
 
 impl GammaLoopSample<ArbPrec> {
+    /// Whether any row's overlap authority comes from the certified lower-precision pass.
+    pub(crate) fn has_guarded_overlaps(&self) -> bool {
+        self.groups
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .filter_map(|row| row.physical_overlaps.as_ref())
+            .any(|overlaps| overlaps.precision() == CanonicalPrecision::Guarded)
+    }
+
+    /// Choose every row's physical centers at the canonical point. A guarded request keeps the
+    /// same decisions and falls back to full precision for each row which it cannot certify.
     pub(crate) fn prepare_physical_overlaps<I: ProcessIntegrandImpl>(
         &mut self,
         integrand: &mut I,
         model: &crate::model::Model,
+        precision: CanonicalPrecision,
         metadata: &mut EvaluationMetaData,
     ) -> Result<()> {
         let settings = integrand.get_settings().clone();
@@ -396,6 +406,7 @@ impl GammaLoopSample<ArbPrec> {
                     .get_graph_mut(row.graph_id)
                     .prepare_physical_overlaps(
                         &row.sample,
+                        precision,
                         super::GraphTermEvaluationContext {
                             representation,
                             model,
