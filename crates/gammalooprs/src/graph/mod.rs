@@ -792,6 +792,17 @@ impl Graph {
         })
     }
 
+    /// Paired edges whose energies are fixed external data in every 3D
+    /// representation: the initial-state cut and the tree bridges. Their
+    /// numerator momenta stay bound to the external kinematics, so residue
+    /// selection neither samples them nor counts them in energy-degree bounds.
+    pub(crate) fn iter_external_energy_edges(&self) -> impl Iterator<Item = EdgeIndex> + '_ {
+        self.underlying
+            .iter_edges_of(&self.initial_state_cut)
+            .chain(self.underlying.iter_edges_of(&self.tree_edges))
+            .map(|(_, edge_id, _)| edge_id)
+    }
+
     pub(crate) fn iter_non_loop_edges(
         &self,
     ) -> impl Iterator<Item = (HedgePair, EdgeIndex, EdgeData<&Edge>)> {
