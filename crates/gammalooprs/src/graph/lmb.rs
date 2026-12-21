@@ -1624,7 +1624,7 @@ pub mod test {
         let _guard = SHRUNKEN_LMB_TEST_LOCK.lock().unwrap();
         SHRUNKEN_LMB_TEST_INIT.call_once(|| test_initialise().unwrap());
         let vacuum: Graph = dot!(digraph union_ring {
-            edge[num=1 mass=1]
+            edge[num=1 mass=1 particle=a dir=none]
             node[num=1]
             a2 -> b1 [id=0 lmb_id=0]
             b2 -> a1 [id=1]
@@ -1636,7 +1636,8 @@ pub mod test {
         })
         .unwrap();
         let scattering: Graph = dot!(digraph union_ring_with_legs {
-            edge[num=1 mass=1]
+            graph [projector="1"]
+            edge[num=1 mass=1 particle=a dir=none]
             node[num=1]
             incoming[style=invis]
             outgoing[style=invis]

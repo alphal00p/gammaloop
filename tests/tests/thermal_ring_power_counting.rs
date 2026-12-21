@@ -175,17 +175,17 @@ struct GeneratedRing {
 }
 
 const GENERATED_RINGS: [GeneratedRing; 2] = [
-    // Diagram loop momenta [k - q, k, p - q].
+    // Diagram loop momenta [p - q, p, k - q].
     GeneratedRing {
         ring: &GHOST_RING,
-        diagram: 30,
-        point: [-0.68, 0.73, 0.02, -0.37, 0.61, 0.29, 0.40, 0.35, 0.16],
+        diagram: 54,
+        point: [0.40, 0.35, 0.16, 0.71, 0.23, 0.43, -0.68, 0.73, 0.02],
     },
-    // Diagram loop momenta [p, p - q, k].
+    // Diagram loop momenta [k, -q, p].
     GeneratedRing {
         ring: &TADPOLE_RING,
-        diagram: 64,
-        point: [0.71, 0.23, 0.43, 0.40, 0.35, 0.16, -0.37, 0.61, 0.29],
+        diagram: 10,
+        point: [-0.37, 0.61, 0.29, -0.31, 0.12, -0.27, 0.71, 0.23, 0.43],
     },
 ];
 
@@ -197,7 +197,7 @@ fn thermal_ring_graphs_match_the_generated_diagrams() -> Result<()> {
         GHOST_RING.fresh_cli("thermal_ring_graphs_match_the_generated_diagrams")?;
     let generated = state_path.join("feyngen");
     // All three-loop vacuum diagrams of d, g and ghG. With one worker their
-    // numbering is deterministic; GL30 and GL64 are the ghost and tadpole rings.
+    // numbering is deterministic; GL54 and GL10 are the ghost and tadpole rings.
     integration_tests::run_commands(
         &mut cli,
         &[
@@ -207,7 +207,6 @@ fn thermal_ring_graphs_match_the_generated_diagrams() -> Result<()> {
             concat!(
                 "generate amp {} > {} | d g ghG [{3}] --only-diagrams ",
                 "--clear-existing-processes --numerator-grouping no_grouping ",
-                "--max-n-bridges -1 --number-of-factorized-loop-subtopologies -1 -1 ",
                 "--filter-zero-flow-edges false --filter-self-loop false ",
                 "--filter-snails false --filter-tadpoles false --filter-selfenergies false ",
                 "-p vac3 -i vac3",
@@ -217,10 +216,22 @@ fn thermal_ring_graphs_match_the_generated_diagrams() -> Result<()> {
     )?;
     for generated_ring in &GENERATED_RINGS {
         let name = generated_ring.ring.name;
-        let diagram = generated.join(format!(
+        let exported = generated.join(format!(
             "processes/amplitudes/vac3/vac3/GL{}.dot",
             generated_ring.diagram
         ));
+        // The export keeps the diagram's group statements; imported alone, it
+        // must open group 0.
+        let diagram = generated.join(format!("GL{}_alone.dot", generated_ring.diagram));
+        let alone = std::fs::read_to_string(&exported)?
+            .lines()
+            .filter(|line| {
+                let statement = line.trim_start();
+                !statement.starts_with("group_id") && !statement.starts_with("is_group_master")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&diagram, alone)?;
         integration_tests::run_commands(
             &mut cli,
             &[

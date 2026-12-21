@@ -2052,7 +2052,7 @@ mod tests {
                 v3 -> v4 [id=5]
                 v1 -> v4 [id=6]
                 v4 -> v5 [id=7]
-                v5 -> v5 [id=8]
+                v5 -> v5 [id=8 lmb_id=2]
             }, "scalars")
         .unwrap();
         let baseline = UVgenerationSettings {

@@ -1866,11 +1866,15 @@ fn physical_numerator(
         without: given,
     }
     .own(&numerator)?;
-    let massless = numerator
-        .expression()
-        .replace(graph[EdgeIndex(2)].mass_atom(&graph.model))
-        .with(Atom::Zero);
-    Ok(numerator.with_produced_expression(massless)?)
+    // Dropping the mass term of a quark line exposes the Lorentz dummy of its
+    // momentum term, which the owned interface hid inside the sum: infer the
+    // interface of the massless body anew.
+    numerator_tensor(
+        &numerator
+            .expression()
+            .replace(graph[EdgeIndex(2)].mass_atom(&graph.model))
+            .with(Atom::Zero),
+    )
 }
 
 /// An explicit numerator with the tensor interface its indices infer.
@@ -5768,7 +5772,11 @@ fn final_ring_atom(graph: &Graph, integrands: FinalIntegrands) -> Result<Atom> {
         .replace(function!(OrientationID::symbol(), W_.a_))
         .with(Atom::one())
         .replace(function!(GS.localizing_integrand, W_.a_))
-        .with(Atom::one());
+        .with(Atom::one())
+        // The integrated counterterms square sums that carry a Lorentz dummy,
+        // such as `(Q3(0,mu) + OSE(0) delta(cind(0),mu))^2`: expand them so
+        // the network sees each contraction.
+        .expand();
     Ok(normalize_local_operation(
         graph,
         &contract_numerators(&numerator_tensor(&atom)?)?,
