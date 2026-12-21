@@ -1037,7 +1037,7 @@ dependencies = [
  "smallvec",
  "spenso",
  "symbolica-utils",
- "thiserror 2.0.18",
+ "thiserror",
 ]
 
 [[package]]
@@ -1321,7 +1321,7 @@ dependencies = [
 [[package]]
 name = "graphica"
 version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#f2ed1385022be3f04bf485adb533a969a8e45fb1"
 dependencies = [
  "ahash 0.8.12",
  "dyn-clone",
@@ -1986,7 +1986,7 @@ dependencies = [
 [[package]]
 name = "numerica"
 version = "3.1.0"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#f2ed1385022be3f04bf485adb533a969a8e45fb1"
 dependencies = [
  "ahash 0.8.12",
  "astro-float",
@@ -3169,7 +3169,7 @@ dependencies = [
 [[package]]
 name = "symbolica"
 version = "3.0.2"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#ea07d9ab5335af9112e8a4662b9f71554f051baa"
+source = "git+https://github.com/symbolica-dev/symbolica?branch=community#f2ed1385022be3f04bf485adb533a969a8e45fb1"
 dependencies = [
  "ahash 0.8.12",
  "append-only-vec",

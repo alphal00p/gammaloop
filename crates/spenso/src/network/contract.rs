@@ -1,9 +1,10 @@
 //! Pair-selection policies for products inside a tensor network.
 //!
-//! These types are execution-time policies, not stored contraction plans. Each
-//! decision inspects the current operands, contracts a selected pair through
-//! [`crate::contraction::Contract`], and replaces those operands with the
-//! result.
+//! These types are execution-time policies. Each decision inspects the current
+//! operands, contracts a selected pair through [`crate::contraction::Contract`],
+//! and replaces those operands with the result. The chosen pairs are logged as
+//! [`ProductPairs`], which [`ProductContraction::replay`] contracts again
+//! without rescoring them (see [`super::ExecutionPlan`]).
 
 use std::env;
 use std::fmt::{Debug, Display};
@@ -26,6 +27,7 @@ use crate::structure::{Canonicalized, HasStructure, StructureContract, TensorStr
 
 use super::graph::NetworkGraph;
 use super::library::{Library, LibraryTensor};
+use super::plan::{OperandId, ProductPairs};
 use super::store::NetworkStoreAccess;
 use super::{
     AtomComponentOptimizable, FastTensorSum, FastTensorSumContract, FastTensorSumContractible, Ref,
@@ -344,8 +346,9 @@ pub struct SmallestDegreeIter<const N: usize, CStrat = (), COpt = ()> {
 /// then combines remaining disjoint factors by exterior product.
 ///
 /// Pair selection scans all current operand pairs and may additionally inspect
-/// tensor storage profiles. It recomputes this score after every contraction;
-/// no reusable plan is retained.
+/// tensor storage profiles. It recomputes this score after every contraction.
+/// [`super::Network::execute_recorded`] retains the chosen pairs in an
+/// [`super::ExecutionPlan`], which replays them without rescoring.
 pub struct MinResultRankWith<
     const SCORE_ORDER: u128,
     const EXACT_JOIN_LIMIT: usize = DEFAULT_EXACT_JOIN_LIMIT,
@@ -406,18 +409,28 @@ pub struct SingleSmallestDegree<const D: bool, CStrat = (), COpt = ()> {
 /// The execution strategy owns graph scheduling. A contraction strategy sees
 /// the current ready operation and mutable value store, and returns the leaf
 /// that replaces that operation. Implementations may support incremental graph
-/// rewriting, but they do not own a persistent plan.
+/// rewriting. They do not own a persistent plan, but report their pair choices
+/// so that an [`super::ExecutionPlan`] can replay them.
 pub trait ContractionStrategy<E, L, K, FK, Aind>: Sized {
     /// Whether this strategy can incrementally rewrite a ready product subgraph in place.
+    ///
+    /// Execution plans are neither recorded nor replayed with such a strategy.
     const SUPPORTS_PARTIAL_GRAPH_REWRITE: bool = false;
 
     /// Contracts one ready network operation into its replacement leaf.
+    ///
+    /// When `replay` is `Some`, products contract those recorded pairs first
+    /// ([`ProductContraction::replay`]). When `record` is `Some`, the dense
+    /// sequence of pairs actually contracted is written to it; otherwise no
+    /// pair log is allocated.
     #[allow(clippy::result_large_err)]
     fn contract(
         executor: &mut E,
         graph: &NetworkGraph<K, FK, Aind>,
         operation: &NetworkOperation<FK>,
         lib: &L,
+        replay: Option<&ProductPairs>,
+        record: Option<&mut ProductPairs>,
     ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
     where
         K: Display,
@@ -437,7 +450,7 @@ pub trait ContractionStrategy<E, L, K, FK, Aind>: Sized {
         FK: Display + Debug,
         Aind: AbsInd,
     {
-        let replacement = Self::contract(executor, graph, operation, lib)?;
+        let replacement = Self::contract(executor, graph, operation, lib, None, None)?;
         graph
             .identify_subgraph_nodes_without_deleting_self_edges(
                 operation.hedges(),
@@ -464,12 +477,18 @@ pub trait ContractionStrategy<E, L, K, FK, Aind>: Sized {
 pub struct ProductOperand<K, Aind> {
     leaf: NetworkLeaf<K, Aind>,
     source: Option<Hedge>,
+    id: OperandId,
 }
 
 impl<K, Aind> ProductOperand<K, Aind> {
     /// Returns the leaf value represented by this operand.
     pub fn leaf(&self) -> &NetworkLeaf<K, Aind> {
         &self.leaf
+    }
+
+    /// Returns the identity by which logged pairs refer to this operand.
+    pub fn id(&self) -> OperandId {
+        self.id
     }
 
     /// Returns the graph node from which this operand came, if retained.
@@ -482,10 +501,14 @@ impl<K, Aind> ProductOperand<K, Aind> {
 /// Transient operands for one ready product operation.
 ///
 /// A contraction strategy constructs this from the current graph, rewrites its
-/// operands as pairs are evaluated, and then returns a replacement leaf. It is
-/// deliberately not a reusable contraction plan.
+/// operands as pairs are evaluated, and then returns a replacement leaf. The
+/// contracted pairs are logged by operand identity, so that a later execution
+/// of the same operation can [replay](Self::replay) them.
 pub struct ProductContraction<K, Aind> {
     operands: Vec<ProductOperand<K, Aind>>,
+    pairs: Option<ProductPairs>,
+    /// The dense identity of the next actually-contracted pair result.
+    next_id: u32,
 }
 
 struct ProductPairReplacement<K, Aind> {
@@ -530,12 +553,16 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             )));
         }
 
+        let next_id = u32::try_from(operation.children().len()).map_err(|_| {
+            TensorNetworkError::Other(eyre!("product has more operands than operand identities"))
+        })?;
         let mut operands = Vec::with_capacity(operation.children().len());
-        for child in operation.children() {
+        for (id, child) in (0..next_id).zip(operation.children()) {
             match &graph.graph[*child] {
                 NetworkNode::Leaf(leaf) => operands.push(ProductOperand {
                     leaf: leaf.clone(),
                     source: graph.graph.iter_crown(*child).next(),
+                    id: OperandId(id),
                 }),
                 NetworkNode::Op(op) => {
                     return Err(TensorNetworkError::Other(eyre!(
@@ -545,12 +572,34 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             }
         }
 
-        Ok(Self { operands })
+        Ok(Self {
+            operands,
+            pairs: None,
+            next_id,
+        })
+    }
+
+    /// Enables pair logging so [`Self::pairs`] collects the dense sequence of
+    /// pairs contracted by this product.
+    pub fn with_pair_logging(mut self, enabled: bool) -> Self {
+        self.pairs = enabled.then(ProductPairs::default);
+        self
     }
 
     /// Returns the product operands in their current rewrite order.
     pub fn operands(&self) -> &[ProductOperand<K, Aind>] {
         &self.operands
+    }
+
+    /// Returns the pairs contracted so far, if pair logging is enabled.
+    pub fn pairs(&self) -> Option<&ProductPairs> {
+        self.pairs.as_ref()
+    }
+
+    fn write_pairs(&mut self, record: Option<&mut ProductPairs>) {
+        if let Some(target) = record {
+            *target = self.pairs.take().unwrap_or_default();
+        }
     }
 
     pub fn local_tensor_index(&self, operand: usize) -> Option<usize> {
@@ -784,12 +833,53 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         )))
     }
 
+    /// Multiplies the scalar operands into one operand.
+    ///
+    /// With a single tensor operand, the scalars scale it. Otherwise they are
+    /// combined into one scalar operand. The result keeps the identity of the
+    /// tensor operand, or the smallest identity of the combined scalars.
+    /// Returns whether the operands changed.
+    ///
+    /// # Errors
+    ///
+    /// Propagates library resolution and scalar multiplication failures.
     #[allow(clippy::result_large_err)]
     pub fn contract_scalars<LT, T, L, Sc, FK, Store>(
         &mut self,
         executor: &mut Store,
         graph: &NetworkGraph<K, FK, Aind>,
         lib: &L,
+    ) -> Result<bool, TensorNetworkError<K, FK>>
+    where
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        K: Clone + Debug + Display,
+        FK: Debug + Display,
+        Aind: AbsInd,
+        LT: LibraryTensor + Clone,
+        T: HasStructure + Clone + ScalarMul<Sc, Output = T>,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+        Sc: for<'a> MulAssign<Sc::Ref<'a>>
+            + Clone
+            + for<'a> MulAssign<T::ScalarRef<'a>>
+            + From<T::Scalar>
+            + Ref,
+        LT::WithIndices:
+            ScalarMul<Sc, Output = T> + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+    {
+        self.absorb_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib, None)
+    }
+
+    /// [`Self::contract_scalars`], pointing the identity of every absorbed
+    /// operand at the identity of the result in `parents` when given.
+    #[allow(clippy::result_large_err)]
+    fn absorb_scalars<LT, T, L, Sc, FK, Store>(
+        &mut self,
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        lib: &L,
+        parents: Option<&mut [OperandId]>,
     ) -> Result<bool, TensorNetworkError<K, FK>>
     where
         Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
@@ -889,12 +979,15 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     return Ok(false);
                 }
                 let index = executor.push_scalar(accumulator).into();
-                self.replace_operands(
+                let id = self.smallest_id(&scalar_positions);
+                self.absorb_operands(
                     &scalar_positions,
                     ProductOperand {
                         leaf: NetworkLeaf::Scalar(index),
                         source: None,
+                        id,
                     },
+                    parents,
                 );
                 Ok(true)
             }
@@ -907,25 +1000,70 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     graph,
                     lib,
                 )?;
+                let id = self.operands[tensor_position].id;
                 let mut positions = scalar_positions;
                 positions.push(tensor_position);
                 positions.sort_unstable();
-                self.replace_operands(&positions, ProductOperand { leaf, source: None });
+                self.absorb_operands(
+                    &positions,
+                    ProductOperand {
+                        leaf,
+                        source: None,
+                        id,
+                    },
+                    parents,
+                );
                 Ok(true)
             }
             _ if scalar_positions.len() > 1 => {
                 let index = executor.push_scalar(accumulator).into();
-                self.replace_operands(
+                let id = self.smallest_id(&scalar_positions);
+                self.absorb_operands(
                     &scalar_positions,
                     ProductOperand {
                         leaf: NetworkLeaf::Scalar(index),
                         source: None,
+                        id,
                     },
+                    parents,
                 );
                 Ok(true)
             }
             _ => Ok(false),
         }
+    }
+
+    /// The smallest identity of the operands at `positions`.
+    fn smallest_id(&self, positions: &[usize]) -> OperandId {
+        positions
+            .iter()
+            .map(|position| self.operands[*position].id)
+            .min()
+            .expect("scalar absorption combines at least one operand")
+    }
+
+    /// Replaces the operands at the sorted `positions` by `replacement`, which
+    /// keeps the identity of one of them, and updates `live_map` (which maps
+    /// recorded identities to current actual identities) when given.
+    fn absorb_operands(
+        &mut self,
+        positions: &[usize],
+        replacement: ProductOperand<K, Aind>,
+        live_map: Option<&mut [OperandId]>,
+    ) {
+        if let Some(live_map) = live_map {
+            for position in positions {
+                let absorbed = self.operands[*position].id;
+                if absorbed != replacement.id {
+                    for mapped in live_map.iter_mut() {
+                        if *mapped == absorbed {
+                            *mapped = replacement.id;
+                        }
+                    }
+                }
+            }
+        }
+        self.replace_operands(positions, replacement);
     }
 
     #[allow(clippy::result_large_err)]
@@ -1095,11 +1233,13 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 graph.finish_deferred_node_identifications();
                 // Every merged source half-edge now belongs to the merged node.
                 let source = self.operands[scalar_positions[0]].source;
+                let id = self.smallest_id(&scalar_positions);
                 self.replace_operands(
                     &scalar_positions,
                     ProductOperand {
                         leaf: NetworkLeaf::Scalar(scalar),
                         source,
+                        id,
                     },
                 );
                 Ok(ProductRewriteProgress::UpdatedProduct)
@@ -1531,9 +1671,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             &left_terms,
             &right_terms,
         )? {
-            let mut positions = [left, right];
-            positions.sort_unstable();
-            self.replace_operands(&positions, ProductOperand { leaf, source: None });
+            self.replace_pair(left, right, leaf);
             return Ok(());
         }
 
@@ -1552,9 +1690,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                         Self::fast_tensor_sum_contract_leaf::<T, Sc, Store, COpt>(executor, result)
                     })
                     .map_err(|error| TensorNetworkError::Other(error.into()))?;
-                let mut positions = [left, right];
-                positions.sort_unstable();
-                self.replace_operands(&positions, ProductOperand { leaf, source: None });
+                self.replace_pair(left, right, leaf);
                 return Ok(());
             }
 
@@ -1568,9 +1704,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                         Self::fast_tensor_sum_contract_leaf::<T, Sc, Store, COpt>(executor, result)
                     })
                     .map_err(|error| TensorNetworkError::Other(error.into()))?;
-                let mut positions = [left, right];
-                positions.sort_unstable();
-                self.replace_operands(&positions, ProductOperand { leaf, source: None });
+                self.replace_pair(left, right, leaf);
                 return Ok(());
             }
         }
@@ -1597,9 +1731,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         }
         let leaf = Self::tensor_sum_leaf(executor, contracted_terms);
 
-        let mut positions = [left, right];
-        positions.sort_unstable();
-        self.replace_operands(&positions, ProductOperand { leaf, source: None });
+        self.replace_pair(left, right, leaf);
         Ok(())
     }
 
@@ -2538,6 +2670,152 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         }
     }
 
+    /// Contracts the pairs that an earlier execution of this product logged
+    /// before any other pair, without rescoring them.
+    ///
+    /// Call this on a product that has not yet contracted a pair. Scalars are
+    /// absorbed before every pair, as the strategies do. A pair whose operands
+    /// were already combined by scalar absorption is skipped. If an operand of
+    /// a pair is no longer a tensor operand, which differing values can cause,
+    /// replay stops: the caller's strategy then contracts what remains, so a
+    /// replay never contracts an invalid pair. The logged pairs of this
+    /// product are those that it actually contracted.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if this product already contracted a pair or a pair
+    /// refers to an operand that cannot exist at its position in `recorded`,
+    /// and propagates the failures of [`Self::contract_pair`].
+    #[allow(clippy::result_large_err)]
+    pub fn replay<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+        &mut self,
+        recorded: &ProductPairs,
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        lib: &L,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        K: Clone + Debug + Display,
+        FK: Debug + Display,
+        Aind: AbsInd,
+        LT: LibraryTensor + Clone,
+        T: HasStructure
+            + From<LT::WithIndices>
+            + Contract<T, CStrat, LCM = T>
+            + AtomComponentOptimizable<COpt>
+            + Clone
+            + Ref
+            + FastTensorSum
+            + FastTensorSumContractible<Sc>
+            + TensorCommonFactor<Sc>
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+        Sc: for<'a> MulAssign<Sc::Ref<'a>>
+            + Clone
+            + for<'a> MulAssign<T::ScalarRef<'a>>
+            + From<T::Scalar>
+            + Ref,
+        T::Structure: Display,
+        LT::WithIndices:
+            ScalarMul<Sc, Output = T> + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+    {
+        if recorded.0.is_empty() {
+            return Ok(());
+        }
+        let operands = self.next_id;
+        if self.pairs.as_ref().is_some_and(|p| !p.0.is_empty()) {
+            return Err(TensorNetworkError::Other(eyre!(
+                "a product replays its pairs before contracting any other pair"
+            )));
+        }
+        let identities = u32::try_from(recorded.0.len())
+            .ok()
+            .and_then(|pairs| operands.checked_add(pairs))
+            .ok_or_else(|| {
+                TensorNetworkError::Other(eyre!("recorded pairs exceed the operand identities"))
+            })?;
+        // Maps each recorded identity (0..operands for children, operands + k for the k-th
+        // recorded pair) to the current dense actual `OperandId` in `self.operands`. Keeping
+        // recorded and actual identities separate ensures that any logged fallback pairs remain
+        // densely numbered and directly replayable.
+        let mut live_map = (0..identities).map(OperandId).collect::<Vec<_>>();
+        for (rec_result, &[rec_left, rec_right]) in (operands..).zip(&recorded.0) {
+            let rec_result = OperandId(rec_result);
+            if rec_left >= rec_result || rec_right >= rec_result {
+                return Err(TensorNetworkError::Other(eyre!(
+                    "recorded pair refers to an operand that does not exist yet"
+                )));
+            }
+            self.absorb_scalars::<LT, T, L, Sc, FK, Store>(
+                executor,
+                graph,
+                lib,
+                Some(&mut live_map),
+            )?;
+            let left = live_map[rec_left.as_index()];
+            let right = live_map[rec_right.as_index()];
+            if left == right {
+                live_map[rec_result.as_index()] = left;
+                continue;
+            }
+            let (Some(left_position), Some(right_position)) =
+                (self.tensor_position(left), self.tensor_position(right))
+            else {
+                break;
+            };
+            let actual_result = OperandId(self.next_id);
+            self.contract_pair::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+                left_position,
+                right_position,
+                executor,
+                graph,
+                lib,
+            )?;
+            for mapped in &mut live_map {
+                if *mapped == left || *mapped == right {
+                    *mapped = actual_result;
+                }
+            }
+            live_map[rec_result.as_index()] = actual_result;
+        }
+        Ok(())
+    }
+
+    /// The position of the tensor operand with identity `id`, if there is one.
+    fn tensor_position(&self, id: OperandId) -> Option<usize> {
+        self.operands
+            .iter()
+            .position(|operand| operand.id == id)
+            .filter(|position| !matches!(self.operands[*position].leaf, NetworkLeaf::Scalar(_)))
+    }
+
+    /// Replaces the operands at `left` and `right` by their contraction `leaf`
+    /// with the next dense pair identity, and logs the pair when logging is
+    /// enabled.
+    fn replace_pair(&mut self, left: usize, right: usize, leaf: NetworkLeaf<K, Aind>) {
+        if let Some(pairs) = &mut self.pairs {
+            pairs
+                .0
+                .push([self.operands[left].id, self.operands[right].id]);
+        }
+        let id = OperandId(self.next_id);
+        self.next_id += 1;
+        let mut positions = [left, right];
+        positions.sort_unstable();
+        self.replace_operands(
+            &positions,
+            ProductOperand {
+                leaf,
+                source: None,
+                id,
+            },
+        );
+    }
+
     fn replace_operands(&mut self, positions: &[usize], replacement: ProductOperand<K, Aind>) {
         let insert_at = positions[0];
         for position in positions.iter().rev() {
@@ -2617,11 +2895,17 @@ where
         graph: &NetworkGraph<K, FK, Aind>,
         operation: &NetworkOperation<FK>,
         lib: &L,
+        _replay: Option<&ProductPairs>,
+        record: Option<&mut ProductPairs>,
     ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
     where
         K: Display,
         FK: Display,
     {
+        // This strategy never contracts a pair, so it has none to replay.
+        if let Some(record) = record {
+            *record = ProductPairs::default();
+        }
         let mut product = ProductContraction::from_operation(graph, operation)?;
         if let Some(leaf) = product.closed_tensor_product::<T, Sc, CStrat, FK, _>(executor)? {
             return Ok(leaf);
@@ -2706,12 +2990,19 @@ where
         graph: &NetworkGraph<K, FK, Aind>,
         operation: &NetworkOperation<FK>,
         lib: &L,
+        replay: Option<&ProductPairs>,
+        record: Option<&mut ProductPairs>,
     ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
     where
         K: Display,
         FK: Display,
     {
-        let mut product = ProductContraction::from_operation(graph, operation)?;
+        let mut product = ProductContraction::from_operation(graph, operation)?
+            .with_pair_logging(record.is_some());
+        if let Some(replay) = replay {
+            product
+                .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
+        }
         product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         while product
             .contract_one_by_degree::<false, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
@@ -2720,6 +3011,7 @@ where
         {
             product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         }
+        product.write_pairs(record);
         product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
     }
 }
@@ -2770,12 +3062,19 @@ where
         graph: &NetworkGraph<K, FK, Aind>,
         operation: &NetworkOperation<FK>,
         lib: &L,
+        replay: Option<&ProductPairs>,
+        record: Option<&mut ProductPairs>,
     ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
     where
         K: Display,
         FK: Display,
     {
-        let mut product = ProductContraction::from_operation(graph, operation)?;
+        let mut product = ProductContraction::from_operation(graph, operation)?
+            .with_pair_logging(record.is_some());
+        if let Some(replay) = replay {
+            product
+                .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
+        }
         product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         for _ in 0..N {
             if !product
@@ -2787,6 +3086,7 @@ where
             }
             product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         }
+        product.write_pairs(record);
         product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
     }
 
@@ -2892,12 +3192,19 @@ where
         graph: &NetworkGraph<K, FK, Aind>,
         operation: &NetworkOperation<FK>,
         lib: &L,
+        replay: Option<&ProductPairs>,
+        record: Option<&mut ProductPairs>,
     ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
     where
         K: Display,
         FK: Display,
     {
-        let mut product = ProductContraction::from_operation(graph, operation)?;
+        let mut product = ProductContraction::from_operation(graph, operation)?
+            .with_pair_logging(record.is_some());
+        if let Some(replay) = replay {
+            product
+                .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
+        }
         product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         while product
             .contract_one_by_result_rank::<
@@ -2931,6 +3238,7 @@ where
         {
             product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         }
+        product.write_pairs(record);
         product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
     }
 }
@@ -2981,16 +3289,24 @@ where
         graph: &NetworkGraph<K, FK, Aind>,
         operation: &NetworkOperation<FK>,
         lib: &L,
+        replay: Option<&ProductPairs>,
+        record: Option<&mut ProductPairs>,
     ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
     where
         K: Display,
         FK: Display,
     {
-        let mut product = ProductContraction::from_operation(graph, operation)?;
+        let mut product = ProductContraction::from_operation(graph, operation)?
+            .with_pair_logging(record.is_some());
+        if let Some(replay) = replay {
+            product
+                .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
+        }
         product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         product.contract_one_by_degree::<D, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
             executor, graph, lib,
         )?;
+        product.write_pairs(record);
         product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
     }
 

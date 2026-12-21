@@ -636,7 +636,8 @@ anchor = "impl Request {"
 # stage ownership, completion, and pairing semantics are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum in a test; staged generation is unchanged.
 # Reviewed 2026-12-18: explicit loop-momentum bases are applied onto the merged group representative after grouping so grouping comparison frames and beam-exchange orbits remain unchanged; conflicting or non-master-only overrides return `GenerationError::InvalidRequest`.
-digest = "e49ad18447bfc05648af74aafab60269bb8bcd35"
+# No-impact attestation 2026-12-20 (pending owner confirmation): `Run::map_ordered` uses `.with_max_len(1)` for per-diagram Rayon job granularity; stage ownership, deterministic output order, and caller-thread execution are unchanged.
+digest = "0207665edbcdbaeb8237791b2f36428bc931690f"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -689,7 +690,8 @@ anchor = "pub struct Model {"
 # reject non-zero assignments to exact zeros, and coupling-to-coupling dependencies are
 # invalidated on zeroing. Model ownership, serialization and fingerprints are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds display-only particle/parameter Typst and MathML labels and symbolic widths, and keeps UFO conjugation helpers with a static display; canonical model ownership is unchanged.
-digest = "8b1b75883650d524bce8fdd375d7ffd6aa62b9d9"
+# No-impact attestation 2026-12-20 (pending owner confirmation): model validation rejects trailing-underscore UFO symbolic names; canonical model ownership, serialization, and fingerprints are unchanged.
+digest = "89f3b18afba1d153494a43561ed64384a8f9f358"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -1293,7 +1295,8 @@ anchor = "pub enum ShorthandParsing {"
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
 # Reviewed 2026-12-04: Sibling summands in try_from_add reuse internal contracted shorthand dummy indices while advancing past exposed open positional ports and tracking parser_dummies separately from fresh_index().
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; the parsing flow names the new constructor and is otherwise unchanged.
-digest = "a15e92eecd1b1843b8bdab1c43790021cef2f021"
+# No-impact attestation 2026-12-20 (pending owner confirmation): uses `SymbolLib::new(...)` instead of a struct literal after scalar-type parameterization of `SymbolLib`; parsing, admission, and layout semantics are unchanged.
+digest = "4339bfc3b97a940c884180690173b7e3d8885098"
 
 [[section.note]]
 id = "schoonschip-network"
@@ -1534,7 +1537,8 @@ anchor = "pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {"
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; network execution is unchanged.
 # Reviewed 2026-12-16: network traces of library and stored leaves use the checked
 # internal contraction described in the note.
-digest = "7c23500a0fec7f7db70784ffc2ae49b4e8ec5f79"
+# No-impact attestation 2026-12-20 (pending owner confirmation): adds verified `ExecutionPlan` recording/replay (`execute_recorded`, `execute_with_plan`, `execute_planned`) and modular-residue scalar support; graph/store separation, tensor ownership, and default execution semantics are unchanged.
+digest = "8e3e2fe5d7358b41d5314044a465a5e0c52d381a"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/parsing/mod.rs"
@@ -1560,7 +1564,8 @@ anchor = "pub struct ParseSettings {"
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
 # Reviewed 2026-12-04: Sibling summands in try_from_add reuse internal contracted shorthand dummy indices while advancing past exposed open positional ports and tracking parser_dummies separately from fresh_index().
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; the parsing flow names the new constructor and is otherwise unchanged.
-digest = "a15e92eecd1b1843b8bdab1c43790021cef2f021"
+# No-impact attestation 2026-12-20 (pending owner confirmation): uses `SymbolLib::new(...)` instead of a struct literal after scalar-type parameterization of `SymbolLib`; parsing, admission, and layout semantics are unchanged.
+digest = "4339bfc3b97a940c884180690173b7e3d8885098"
 
 [[section.note.scope]]
 path = "crates/spenso/src/symbolic_parallelism.rs"

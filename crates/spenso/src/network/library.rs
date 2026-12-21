@@ -1,18 +1,17 @@
 use std::{borrow::Cow, fmt::Display, marker::PhantomData, ops::Neg};
 
-use crate::{
-    algebra::complex::{Complex, RealOrComplex},
-    network::StructureLessDisplay,
-    structure::{
-        Canonicalized, HasStructure, Reindexed, SlotIndex, StructureError, TensorStructure,
-        concrete_index::ConcreteIndex, dimension::Dimension, representation::Representation,
-        slot::IsAbstractSlot,
-    },
-    tensors::{
-        complex::RealOrComplexTensor,
-        data::{DataTensor, DenseTensor, SetTensorData, SparseTensor},
-    },
+use crate::algebra::complex::{Complex, RealOrComplex};
+use crate::algebra::prime_field::Mersenne61;
+use crate::network::StructureLessDisplay;
+use crate::structure::concrete_index::ConcreteIndex;
+use crate::structure::dimension::Dimension;
+use crate::structure::representation::Representation;
+use crate::structure::slot::IsAbstractSlot;
+use crate::structure::{
+    Canonicalized, HasStructure, Reindexed, SlotIndex, StructureError, TensorStructure,
 };
+use crate::tensors::complex::RealOrComplexTensor;
+use crate::tensors::data::{DataTensor, DenseTensor, SetTensorData, SparseTensor};
 
 use eyre::Result;
 
@@ -456,12 +455,27 @@ impl_tensor_library_data!(f32, 0.0, 1.0);
 impl_tensor_library_data!(f64, 0.0, 1.0);
 impl_tensor_library_data!(i32, 0, 1);
 impl_tensor_library_data!(i64, 0, 1);
+impl_tensor_library_data!(Mersenne61, Mersenne61::new(0), Mersenne61::new(1));
 #[cfg(feature = "symbolica")]
 impl_tensor_library_data!(
     symbolica::atom::Atom,
     symbolica::atom::Atom::Zero,
     symbolica::atom::Atom::num(1)
 );
+
+impl<T: TensorLibraryData> TensorLibraryData for Complex<T> {
+    fn zero() -> Self {
+        Complex::new(T::zero(), T::zero())
+    }
+
+    fn minus_one() -> Self {
+        Complex::new(T::minus_one(), T::zero())
+    }
+
+    fn one() -> Self {
+        Complex::new(T::one(), T::zero())
+    }
+}
 
 impl<T: TensorLibraryData> TensorLibraryData for RealOrComplex<T> {
     fn zero() -> Self {

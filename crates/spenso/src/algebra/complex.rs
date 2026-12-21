@@ -18,6 +18,7 @@ use symbolica::domains::{
 };
 
 use crate::algebra::algebraic_traits::{RefOne, RefZero};
+use crate::algebra::prime_field::Mersenne61;
 
 pub trait R {}
 macro_rules! impl_real {
@@ -26,7 +27,9 @@ macro_rules! impl_real {
     };
 }
 
-impl_real!(f32, f64, i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
+impl_real!(
+    f32, f64, i8, i16, i32, i64, i128, u8, u16, u32, u64, u128, Mersenne61
+);
 #[derive(
     Copy,
     Clone,

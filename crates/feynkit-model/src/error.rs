@@ -17,6 +17,16 @@ pub enum EntityKind {
     FormFactor,
 }
 
+impl EntityKind {
+    /// Whether names of this kind are lowered to `UFO::` Symbolica symbols in expressions.
+    pub(crate) fn is_symbolic_name(self) -> bool {
+        matches!(
+            self,
+            Self::Parameter | Self::Coupling | Self::ModelFunction | Self::FormFactor
+        )
+    }
+}
+
 impl std::fmt::Display for EntityKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -42,6 +52,10 @@ pub enum ModelValidationError {
     EmptyModelName,
     #[error("duplicate {kind} name '{name}'")]
     DuplicateName { kind: EntityKind, name: String },
+    #[error(
+        "{kind} name '{name}' must not end with '_' because Symbolica interprets trailing underscores as wildcards"
+    )]
+    TrailingUnderscoreName { kind: EntityKind, name: String },
     #[error("duplicate particle PDG code {pdg}")]
     DuplicatePdg { pdg: i64 },
     #[error("{kind} '{name}' references unknown {target_kind} '{target}' through '{field}'")]

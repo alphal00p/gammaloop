@@ -31,6 +31,20 @@ use thiserror::Error;
 pub type ExplicitKey<Aind> = IndexlessNamedStructure<Symbol, Vec<Atom>, LibraryRep, Aind>;
 pub type LibraryKey<Aind> = Canonicalized<ExplicitKey<Aind>>;
 
+/// Failure while mapping the explicit entries of a [`TensorLibrary`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MapExplicitError<E, Key: Display> {
+    /// The mapping callback returned an error for an entry.
+    #[error(transparent)]
+    Map(E),
+    /// The mapped tensor changed its explicit structure.
+    #[error("mapped tensor structure {actual} does not match explicit library key {expected}")]
+    StructureMismatch {
+        expected: Box<Key>,
+        actual: Box<Key>,
+    },
+}
+
 /// Intrinsic identities of one metric application, independent of surrounding
 /// products or contraction settings. Symbolica calls this after its arguments
 /// have normalized, so traces also compose correctly inside scalar powers.
@@ -425,6 +439,14 @@ enum GenericFactory<T, Aind> {
     Fallible(fn(ExplicitKey<Aind>) -> Result<T, GenericTensorError>),
 }
 
+impl<T, Aind> Clone for GenericFactory<T, Aind> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T, Aind> Copy for GenericFactory<T, Aind> {}
+
 impl<T, Aind> GenericFactory<T, Aind> {
     fn build(&self, key: ExplicitKey<Aind>) -> Result<T, GenericTensorError> {
         match self {
@@ -434,6 +456,7 @@ impl<T, Aind> GenericFactory<T, Aind> {
     }
 }
 
+#[derive(Clone)]
 pub struct TensorLibrary<T: HasStructure<Structure = ExplicitKey<Aind>>, Aind> {
     explicit_dimension: AHashMap<ExplicitKey<Aind>, Canonicalized<T>>,
     generic_dimension: AHashMap<GenericKey, GenericFactory<T, Aind>>,
@@ -1097,6 +1120,80 @@ impl<T: HasStructure<Structure = ExplicitKey<Aind>>, Aind: AbsInd> TensorLibrary
             .extend(other.explicit_dimension.drain());
         self.generic_dimension
             .extend(other.generic_dimension.drain());
+    }
+
+    /// A library of the explicit tensors that `f` makes of those of this library, such as with
+    /// components in another number type. `f` must keep the structure of its tensor, so the
+    /// result has the same explicit keys and layouts.
+    ///
+    /// Factories accepting generic dimensions are functions of `T` and are not mapped: call
+    /// [`Self::update_ids`] on the result to install the identities and metrics in `U`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error of `f`.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use spenso::algebra::complex::Complex;
+    /// use spenso::algebra::prime_field::Mersenne61;
+    /// use spenso::network::library::symbolic::{ExplicitKey, MapExplicitError, TensorLibrary};
+    /// use spenso::structure::abstract_index::AbstractIndex;
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    /// use spenso::tensors::data::{DataTensor, StorageTensor};
+    /// use spenso::tensors::parametric::ParamTensor;
+    /// use symbolica::prelude::*;
+    ///
+    /// type Key = ExplicitKey<AbstractIndex>;
+    /// type ResidueLibrary = TensorLibrary<DataTensor<Complex<Mersenne61>, Key>, AbstractIndex>;
+    ///
+    /// let key = ExplicitKey::from_iter([Minkowski {}.new_rep(2)], symbol!("p"), None);
+    /// let mut symbolic = TensorLibrary::<ParamTensor<Key>, AbstractIndex>::new();
+    /// symbolic
+    ///     .insert_explicit_dense(key.clone(), vec![Atom::num(1), parse!("x")])
+    ///     .unwrap();
+    ///
+    /// let residues = |x: Option<Mersenne61>| -> Result<ResidueLibrary, MapExplicitError<&str, Key>> {
+    ///     symbolic.try_map_explicit(|tensor| {
+    ///         tensor.map_data_ref_result(|entry| {
+    ///             Complex::reduce_atom(entry.as_view(), &|_| x).ok_or("no residue")
+    ///         })
+    ///     })
+    /// };
+    /// assert!(matches!(residues(None), Err(MapExplicitError::Map("no residue"))));
+    /// let mut residues = residues(Some(Mersenne61::new(7))).unwrap();
+    /// let metric = ResidueLibrary::metric_key(Minkowski {}.into());
+    /// assert!(residues.contains_key(key.canonical()) && !residues.contains_key(&metric));
+    /// residues.update_ids();
+    /// assert!(residues.contains_key(&metric));
+    /// ```
+    pub fn try_map_explicit<U, E>(
+        &self,
+        mut f: impl FnMut(&T) -> Result<U, E>,
+    ) -> Result<TensorLibrary<U, Aind>, MapExplicitError<E, ExplicitKey<Aind>>>
+    where
+        U: HasStructure<Structure = ExplicitKey<Aind>>,
+    {
+        let explicit_dimension = self
+            .explicit_dimension
+            .iter()
+            .map(|(key, tensor)| {
+                let mapped = f(tensor.canonical()).map_err(MapExplicitError::Map)?;
+                if mapped.structure() != key {
+                    return Err(MapExplicitError::StructureMismatch {
+                        expected: Box::new(key.clone()),
+                        actual: Box::new(mapped.structure().clone()),
+                    });
+                }
+                let mapped = Canonicalized::from_parts(mapped, tensor.layout().clone());
+                Ok((key.clone(), mapped))
+            })
+            .collect::<Result<_, MapExplicitError<E, ExplicitKey<Aind>>>>()?;
+        Ok(TensorLibrary {
+            explicit_dimension,
+            generic_dimension: AHashMap::new(),
+        })
     }
 }
 

@@ -11,6 +11,7 @@ pub mod complex;
 pub mod fallible_add;
 pub mod fallible_sub;
 pub mod neg;
+pub mod prime_field;
 pub mod ref_zero;
 pub mod scalar_mul;
 pub mod sub;

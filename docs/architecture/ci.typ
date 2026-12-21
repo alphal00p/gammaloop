@@ -613,16 +613,17 @@ a read-only secondary cache. The temporary credential file has mode 0600 and
 is removed on success or failure. Compiler products are cached; measurements
 always run afresh.
 
-The single manifest in `benchmarks/performance/suite.toml` defines seventeen
-CFF revision comparisons: the physical workload, twelve scalar route cases
-(three single-graph probes and one combined three-graph scalar corpus across
-all three routes), two evaluator-layout cases, one thermal case and
-one tensor-reduction case. An eighteenth fast comparison runs LTD and CFF on
-the same candidate, and a nineteenth times `idenso` operations that no CLI card
-reaches; the slow Arb comparison requires explicit selection. Scalar route cases
-share their point corpus and settings. The runner renders `scalar.toml` with each
-workload's graph (or combined multi-graph corpus DOT) and route settings; the
-other cases use fixed cards. The exact rendered card and declared inputs,
+The single manifest in `benchmarks/performance/suite.toml` defines nineteen
+revision comparisons. Seventeen build CFF integrands: the physical workload,
+twelve scalar route cases (three single-graph probes and one combined
+three-graph scalar corpus across all three routes), two evaluator-layout cases,
+one thermal case and one tensor-reduction case. The eighteenth generates and
+groups diagrams only, and the nineteenth times `idenso` operations that no CLI
+card reaches. A twentieth fast comparison runs LTD and CFF on the same
+candidate; the slow Arb comparison requires explicit selection. Scalar route
+cases share their point corpus and settings. The runner renders `scalar.toml`
+with each workload's graph (or combined multi-graph corpus DOT) and route
+settings; the other cases use fixed cards. The exact rendered card and declared inputs,
 including DOT graphs and shared model and restriction files, are hashed before
 measurement. Both
 revisions receive those same bytes.
@@ -639,6 +640,7 @@ revisions receive those same bytes.
   [Two-loop gluon self-energy GL1], [Weighted local-UV guards and runtime arithmetic], [All four evaluator methods],
   [Thermal gluon self-energy GL1], [QCD numerators with thermal weights and nested local UV forests], [SingleParametric and SummedFunctionMap],
   [Two-loop γ\* → d d̄ top bubble], [Dirac, colour and Lorentz reduction in nested local and integrated UV terms], [SingleParametric],
+  [Electroweak diagram grouping], [Exact numerator grouping with symbolic electroweak parameters], [Diagrams only; no evaluator],
   [BMHV sums of settled summands], [Repeated tensor passes in `simplify_algebra` and `physical_projection`], [Native `idenso` producer],
 )
 
@@ -690,7 +692,7 @@ LTD measurement on a baseline that does not support LTD. Its two rendered-card
 hashes differ, while the shared physical settings, corpus, binary and commit
 identities must agree. Both generation and warmed runtime use a 50% relative
 ceiling, retaining the 0.5-second and one-microsecond absolute floors and the
-same paired-noise and independent-confirmation rules. The seventeen CFF revision
+same paired-noise and independent-confirmation rules. The other revision
 comparisons keep their original policies.
 
 Only this frozen GL04 q1² comparison has an imaginary-zero certificate. The
@@ -718,20 +720,56 @@ all orientations summed and stability rotations disabled. Three-loop QCD
 vacuum graphs keep nested forests with vacuum subtraction, but each takes
 minutes and over 1 GB to generate on one worker.
 
+The `ew-diagram-grouping` case generates diagrams and groups them by exact
+numerator comparison, without building integrands. Its first process is
+three-loop $e^+ e^- -> t overline(t)$ through photon and Z exchange with two
+closed quark loops, which takes most of the time. The second is the two-loop
+photon self-energy with photon or Z exchange inside a quark loop of any flavor.
+Model parameters stay symbolic and color is closed, so grouping uses the
+parameter-point prescreen, planned contractions modulo a prime and exact scalar
+ratios in the shared field. In a call-count check on the candidate that
+introduced these paths, the prescreen refuted 66 of 138 tested pairs; the run
+made 130 modular and 174 exact planned contractions and formed 174 exact
+quotients. Graphs with open color bypass the prescreen, so amplitudes with
+external gluons would not cover it.
+
+After the timed process, the runner exports the groups from the saved state
+with `save dot`. The record of each group holds its size, its master diagram
+number (which must appear once with unit ratio), its summed factor,
+the number, nonzero ratio and factor of every member diagram, and the edges of
+the master diagram. Ratios and summed factors are kept as reduced fractions, never
+as floating-point numbers. For each process the correctness vector holds the
+number of groups, the number of members and the SHA-256 digest of the sorted
+records as eight pairs $(1, w + 1)$ of 32-bit words $w$. These integers are exact
+in double precision and both revisions must agree exactly. A changed ratio
+therefore counts even if the summed factor stays the same, as does an exchange
+of members between groups of equal size. The length is fixed, so a different
+grouping counts as a correctness mismatch rather than malformed evidence.
+Members are identified by their number in the generated diagram list. A change
+that renumbers the diagrams or the vertices of a master is thus reported as a
+mismatch and needs a review of the exported groups.
+
+The export must contain exactly the declared `kind/process/integrand`
+directories, with one complete graph per DOT file. Repeated statements, several
+graphs in a file and a diagram that belongs to two groups are rejected, and so
+is a factor or ratio that is not an explicit rational number. The workload is
+small enough for a confirmation run to fit the four-minute budget.
+
 Generation uses Hyperfine 2.0.0 to measure the complete import, generation and state-save CLI process. Its raw export is retained and verified against the numeric metric; this scope supersedes the earlier Python-controller clock.
-Graph enumeration is outside this timing because every workload imports a fixed
-DOT input. GL15 retains the original top-pentagon topology, projector, loop basis
-and numerical corpus independently of generator numbering. Its import and
-integrand construction are still measured on both revisions.
+Except for `ew-diagram-grouping`, graph enumeration is outside this timing
+because every workload imports a fixed DOT input. GL15 retains the original
+top-pentagon topology, projector, loop basis and numerical corpus independently
+of generator numbering. Its import and integrand construction are still measured
+on both revisions.
 The companion `benchmarks/performance/gg-hhh-topology.toml` card supports a
 separate local topology-generation comparison. It enumerates the complete
 ungrouped gg → hhh process with the same explicit projector. Compare fresh CLI
 processes in five alternating baseline/candidate pairs, and verify the exported
 particle/vertex topology multiset with fixed external labels and overall factors
-outside the timed process. This diagnostic is separate from the nineteen-case
-CI gate (seventeen CFF revision comparisons plus the LTD/CFF and `idenso`
-comparisons) and does not certify symbolic numerator equivalence by topology
-alone.
+outside the timed process. This diagnostic is separate from the twenty-case
+CI gate (seventeen CFF revision comparisons plus the grouping, `idenso` and
+LTD/CFF comparisons) and does not certify symbolic numerator equivalence by
+topology alone.
 Numeric metadata retains the native per-graph total and the Spenso, Symbolica
 and compilation durations from `generation_summary.json`. The native total
 excludes CLI initialization, import and state saving. Evaluator-layout and
@@ -919,7 +957,7 @@ Both producers receive identical source and fixture bytes. The manifest hashes
 the physical certificate, graph, model, prescriptions and producer source;
 measurement metadata also records the actual executable hashes. Run with the
 usual licensed environment and memory watchdog. `--lane all` includes this
-slow case together with the nineteen fast comparisons.
+slow case together with the twenty fast comparisons.
 
 The comparator exits zero for a clean comparison, one for a confirmed
 regression or changed result, and two for invalid, incomplete or inconclusive
@@ -951,7 +989,7 @@ do not trigger this workflow. Manual benchmark dispatch remains available.
 A relevant new commit while `final-review` remains set must rerun the gate.
 Returning to development means removing that label; PR-number concurrency
 cancels superseded work. Compiled CLI packages are reused from Nix caches. When a comparison runs,
-the benchmark measures fresh states. All nineteen fast cases run sequentially on
+the benchmark measures fresh states. All twenty fast cases run sequentially on
 one worker in a single runner invocation and pinned runtime shell, to avoid timing
 interference and reuse the two CLI packages and two `idenso` producers built once
 before measurement.

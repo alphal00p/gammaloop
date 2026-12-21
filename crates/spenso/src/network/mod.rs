@@ -25,10 +25,13 @@ use library::{Library, LibraryError};
 
 use crate::algebra::ScalarMul;
 use crate::algebra::algebraic_traits::RefOne;
+use crate::algebra::complex::Complex;
 use crate::contraction::{Contract, Trace};
 #[cfg(feature = "symbolica")]
 use crate::iterators::IteratableTensor;
-use crate::network::library::{DummyKey, FunctionLibrary, FunctionLibraryError, LibraryTensor};
+use crate::network::library::{
+    DummyKey, FunctionLibrary, FunctionLibraryError, LibraryTensor, TensorLibraryData,
+};
 use crate::structure::abstract_index::AbstractIndex;
 #[cfg(feature = "symbolica")]
 use crate::structure::concrete_index::{ConcreteIndex, FlatIndex};
@@ -77,6 +80,7 @@ use tags::{SPENSO_TAG, scalar_store_alias, scalar_store_alias_index};
 
 use std::convert::Infallible;
 use std::fmt::Debug;
+use std::sync::OnceLock;
 
 const LARGE_SUM_PROFILE_THRESHOLD: usize = 32;
 const MIN_LAZY_TENSOR_SUM_TERMS: usize = 2;
@@ -2840,6 +2844,14 @@ pub enum TensorNetworkError<K: Display, FK: Display> {
     /// A `dot` expression did not have exactly two arguments.
     #[error("Invalid dot function: {0}")]
     InvalidDotFunction(String),
+    /// A replayed [`ExecutionPlan`] did not match the structure or connectivity
+    /// of the target network.
+    #[error("execution plan does not match the network")]
+    ExecutionPlanMismatch,
+    /// Recording or replaying an [`ExecutionPlan`] was attempted with a
+    /// contraction strategy that performs partial in-place graph rewrites.
+    #[error("execution plans require a contraction strategy without partial graph rewrites")]
+    UnsupportedPlanStrategy,
     /// An integer power was applied to a non-self-dual tensor.
     #[error("Non self-dual tensor power: {0}")]
     NonSelfDualTensorPower(String),
@@ -2947,6 +2959,16 @@ pub enum ExecutionResult<T> {
     Zero,
     /// Concrete scalar, tensor, or library-key result.
     Val(T),
+}
+
+impl<T: TensorLibraryData + Clone> From<ExecutionResult<Cow<'_, Complex<T>>>> for Complex<T> {
+    fn from(value: ExecutionResult<Cow<'_, Complex<T>>>) -> Self {
+        match value {
+            ExecutionResult::One => TensorLibraryData::one(),
+            ExecutionResult::Zero => TensorLibraryData::zero(),
+            ExecutionResult::Val(value) => value.into_owned(),
+        }
+    }
 }
 
 impl<T: Display> Display for ExecutionResult<T> {
@@ -3440,12 +3462,17 @@ pub use contract::{
     PAIR_SCORE_INTERMEDIATE_COST, PAIR_SCORE_RESULT_RANK_ONLY, PAIR_SCORE_SPARSE_ATOM_AWARE,
     ProductContraction, SingleSmallestDegree, SmallestDegree, SmallestDegreeIter,
 };
+mod plan;
+pub use plan::{ExecutionPlan, OperandId, ProductPairs};
+use plan::{GraphStructure, PlannedOperation};
 /// Schedules ready expression-graph operations during in-place execution.
 ///
 /// This is the graph-level policy. `execute_all` repeatedly discovers
 /// operations whose children are values, delegates each product's pair choice
 /// to `C`, and replaces completed subgraphs. It does not create a durable plan:
-/// scheduling is recomputed from the graph as it is rewritten.
+/// scheduling is recomputed from the graph as it is rewritten. To reuse the
+/// schedule and pair choices of a [`Sequential`] execution, record an
+/// [`ExecutionPlan`] with [`Network::execute_recorded`].
 pub trait ExecutionStrategy<E, FL, L, K, FK, Aind>
 where
     E: ExecuteOp<FL, L, K, FK, Aind>,
@@ -3549,7 +3576,7 @@ where
         return Ok(progressed);
     }
 
-    let replacement = executor.execute::<C>(graph, operation, lib, fnlib)?;
+    let replacement = executor.execute::<C>(graph, operation, lib, fnlib, None, None)?;
     let node = graph
         .identify_subgraph_nodes_without_deleting_self_edges(
             operation.hedges(),
@@ -4472,7 +4499,7 @@ where
                         ))
                     })?;
                 let replacement =
-                    executor.execute::<C>(&extracted_graph, &operation, lib, fnlib)?;
+                    executor.execute::<C>(&extracted_graph, &operation, lib, fnlib, None, None)?;
                 collapse_operation_subgraph::<E, FL, L, K, FK, Aind>(
                     executor,
                     &mut extracted_graph,
@@ -4571,7 +4598,7 @@ where
                         ))
                     })?;
                 let replacement =
-                    executor.execute::<C>(&extracted_graph, &operation, lib, fnlib)?;
+                    executor.execute::<C>(&extracted_graph, &operation, lib, fnlib, None, None)?;
                 collapse_operation_subgraph::<E, FL, L, K, FK, Aind>(
                     executor,
                     &mut extracted_graph,
@@ -4620,7 +4647,7 @@ where
                         ))
                     })?;
                 let replacement =
-                    executor.execute::<C>(&extracted_graph, &operation, lib, fnlib)?;
+                    executor.execute::<C>(&extracted_graph, &operation, lib, fnlib, None, None)?;
                 collapse_operation_subgraph::<E, FL, L, K, FK, Aind>(
                     executor,
                     &mut extracted_graph,
@@ -4670,7 +4697,7 @@ where
                         ))
                     })?;
                 let replacement =
-                    executor.execute::<C>(&extracted_graph, &operation, lib, fnlib)?;
+                    executor.execute::<C>(&extracted_graph, &operation, lib, fnlib, None, None)?;
                 collapse_operation_subgraph::<E, FL, L, K, FK, Aind>(
                     executor,
                     &mut extracted_graph,
@@ -4705,9 +4732,8 @@ where
         K: Display,
         FK: Display,
     {
-        let mut ignored: SuBitGraph = graph.graph.empty_subgraph();
-
         if <C as ContractionStrategy<E, L, K, FK, Aind>>::SUPPORTS_PARTIAL_GRAPH_REWRITE {
+            let mut ignored: SuBitGraph = graph.graph.empty_subgraph();
             loop {
                 if executor.execute_self_loop_traces_ignoring(graph, lib, &mut ignored)? {
                     executor.retain_graph_tensors(graph);
@@ -4748,112 +4774,263 @@ where
             return Ok(());
         }
 
-        let mut batch_index = 0usize;
+        run_sequential_batches::<C, E, FL, L, K, FK, Aind>(
+            executor,
+            graph,
+            lib,
+            fnlib,
+            &mut BatchSchedule::Scan,
+        )
+    }
+}
 
-        loop {
-            if executor.execute_self_loop_traces_ignoring(graph, lib, &mut ignored)? {
-                executor.retain_graph_tensors(graph);
-                continue;
+/// Where [`run_sequential_batches`] takes its ready-operation batches from.
+enum BatchSchedule<'a, FK> {
+    /// Scan the graph for the ready operations of every batch.
+    Scan,
+    /// Scan the graph and record every batch with its product pairs.
+    Record(&'a mut ExecutionPlan<FK>),
+    /// Execute the recorded batches, starting at batch `next`.
+    Replay {
+        plan: &'a ExecutionPlan<FK>,
+        next: usize,
+        /// Whether a graph operation is the recorded one. Comparing function
+        /// keys requires `FK: PartialEq`, which scanning does not.
+        same_op: fn(&NetworkOp<FK>, &NetworkOp<FK>) -> bool,
+    },
+}
+
+/// The error of a replayed plan whose operations do not fit the network.
+fn plan_mismatch<K: Display, FK: Display>() -> TensorNetworkError<K, FK> {
+    TensorNetworkError::ExecutionPlanMismatch
+}
+
+/// Checks that every operation of a replayed `batch` is ready in `graph`: its
+/// operation node holds the recorded operation, its children are leaves, and
+/// they span the recorded half-edges, so no other node is attached to them.
+#[allow(clippy::result_large_err)]
+fn check_replayed_batch<K: Debug + Display, FK: Debug + Display, Aind: AbsInd>(
+    graph: &NetworkGraph<K, FK, Aind>,
+    batch: &[PlannedOperation<FK>],
+    ignored: &SuBitGraph,
+    same_op: fn(&NetworkOp<FK>, &NetworkOp<FK>) -> bool,
+) -> Result<(), TensorNetworkError<K, FK>> {
+    let live =
+        |node: NodeIndex| node.0 < graph.graph.node_bound() && graph.graph.node_store.is_live(node);
+    for planned in batch {
+        let operation = &planned.operation;
+        let ready = live(operation.op_node())
+            && matches!(&graph.graph[operation.op_node()], NetworkNode::Op(op) if same_op(op, operation.op()))
+            && operation
+                .children()
+                .iter()
+                .all(|child| live(*child) && matches!(graph.graph[*child], NetworkNode::Leaf(_)))
+            && graph.operation_hedges_ignoring(operation.op_node(), operation.children(), ignored)
+                == operation.hedges();
+        if !ready {
+            return Err(plan_mismatch());
+        }
+    }
+    Ok(())
+}
+
+/// Executes ready-operation batches of a non-partial contraction strategy until
+/// none remains, taking the batches from `schedule`.
+///
+/// Every batch first traces the self-loops that the previous batch created,
+/// which only depends on the graph structure. A replayed batch is checked
+/// against the graph and its products contract their recorded pairs first.
+#[allow(clippy::result_large_err)]
+fn run_sequential_batches<C, E, FL, L, K, FK, Aind>(
+    executor: &mut E,
+    graph: &mut NetworkGraph<K, FK, Aind>,
+    lib: &L,
+    fnlib: &FL,
+    schedule: &mut BatchSchedule<'_, FK>,
+) -> Result<(), TensorNetworkError<K, FK>>
+where
+    C: ContractionStrategy<E, L, K, FK, Aind>,
+    E: ExecuteOp<FL, L, K, FK, Aind>,
+    K: Clone + Debug + Display,
+    FK: Clone + Debug + Display,
+    Aind: AbsInd,
+{
+    let mut ignored: SuBitGraph = graph.graph.empty_subgraph();
+    let mut batch_index = 0usize;
+
+    loop {
+        if executor.execute_self_loop_traces_ignoring(graph, lib, &mut ignored)? {
+            executor.retain_graph_tensors(graph);
+            continue;
+        }
+
+        profile::bump(Counter::ExecuteIteration, 1);
+        let mut scanned = Vec::new();
+        let planned: &[PlannedOperation<FK>] = match schedule {
+            BatchSchedule::Scan | BatchSchedule::Record(_) => {
+                scanned = plan_ready_operation_batch(graph, &ignored)
+                    .into_iter()
+                    .map(PlannedOperation::scanned)
+                    .collect();
+                scanned.as_slice()
             }
-
-            profile::bump(Counter::ExecuteIteration, 1);
-            let planned = plan_ready_operation_batch(graph, &ignored);
-
-            if planned.is_empty() {
-                break;
+            BatchSchedule::Replay {
+                plan,
+                next,
+                same_op,
+            } => {
+                let plan = *plan;
+                match plan.batches.get(*next) {
+                    Some(batch) => {
+                        *next += 1;
+                        check_replayed_batch(graph, batch, &ignored, *same_op)?;
+                        batch
+                    }
+                    None if plan_ready_operation_batch(graph, &ignored).is_empty() => break,
+                    None => return Err(plan_mismatch()),
+                }
             }
+        };
 
-            profile::bump(Counter::ExecuteFound, planned.len() as u64);
-            let mut replacements = Vec::with_capacity(planned.len());
-            let profile_batch = profile::enabled();
-            let batch_start = if profile_batch {
+        if planned.is_empty() {
+            break;
+        }
+
+        profile::bump(Counter::ExecuteFound, planned.len() as u64);
+        let mut replacements = Vec::with_capacity(planned.len());
+        let is_recording = matches!(schedule, BatchSchedule::Record(_));
+        let mut pair_logs = if is_recording {
+            Vec::with_capacity(planned.len())
+        } else {
+            Vec::new()
+        };
+        let profile_batch = profile::enabled();
+        let batch_start = if profile_batch {
+            Some(std::time::Instant::now())
+        } else {
+            None
+        };
+        for (op_index, planned_op) in planned.iter().enumerate() {
+            let operation = &planned_op.operation;
+            let op_start = if profile_batch {
+                if profile::verbose()
+                    && planned.len() <= 1024
+                    && (op_index < 16 || op_index % 64 == 0)
+                {
+                    eprintln!(
+                        "spenso_profile execute.batch_op_start batch={} op_index={} total={} op={} leaves={} subgraph_hedges={}",
+                        batch_index,
+                        op_index,
+                        planned.len(),
+                        operation.op().display_with(|fun| fun.to_string()),
+                        operation.leaf_count(),
+                        operation.hedges().len(),
+                    );
+                }
                 Some(std::time::Instant::now())
             } else {
                 None
             };
-            for (op_index, planned_op) in planned.iter().enumerate() {
-                let op_start = if profile_batch {
-                    if profile::verbose()
-                        && planned.len() <= 1024
-                        && (op_index < 16 || op_index % 64 == 0)
-                    {
-                        eprintln!(
-                            "spenso_profile execute.batch_op_start batch={} op_index={} total={} op={} leaves={} subgraph_hedges={}",
-                            batch_index,
-                            op_index,
-                            planned.len(),
-                            planned_op.op().display_with(|fun| fun.to_string()),
-                            planned_op.leaf_count(),
-                            planned_op.hedges().len(),
-                        );
-                    }
-                    Some(std::time::Instant::now())
-                } else {
-                    None
-                };
-                replacements.push(executor.execute::<C>(graph, planned_op, lib, fnlib)?);
-                if let Some(op_start) = op_start {
-                    let elapsed = op_start.elapsed();
-                    if profile::verbose() || elapsed.as_millis() >= 100 {
-                        eprintln!(
-                            "spenso_profile execute.slow_op batch={} op_index={} elapsed_ms={:.3} op={} leaves={} subgraph_hedges={}",
-                            batch_index,
-                            op_index,
-                            elapsed.as_secs_f64() * 1000.0,
-                            planned_op.op().display_with(|fun| fun.to_string()),
-                            planned_op.leaf_count(),
-                            planned_op.hedges().len(),
-                        );
-                    }
-                    if profile::verbose() && planned.len() <= 1024 && (op_index + 1) % 64 == 0 {
-                        eprintln!(
-                            "spenso_profile execute.batch_progress batch={} done={} total={} elapsed_ms={:.3}",
-                            batch_index,
-                            op_index + 1,
-                            planned.len(),
-                            batch_start
-                                .map(|start| start.elapsed().as_secs_f64() * 1000.0)
-                                .unwrap_or_default(),
-                        );
-                    }
+            let replacement = match schedule {
+                BatchSchedule::Scan => {
+                    executor.execute::<C>(graph, operation, lib, fnlib, None, None)?
+                }
+                BatchSchedule::Record(_) => {
+                    let mut pairs = ProductPairs::default();
+                    let leaf = executor.execute::<C>(
+                        graph,
+                        operation,
+                        lib,
+                        fnlib,
+                        None,
+                        Some(&mut pairs),
+                    )?;
+                    pair_logs.push(pairs);
+                    leaf
+                }
+                BatchSchedule::Replay { .. } => executor.execute::<C>(
+                    graph,
+                    operation,
+                    lib,
+                    fnlib,
+                    Some(&planned_op.pairs),
+                    None,
+                )?,
+            };
+            replacements.push(replacement);
+            if let Some(op_start) = op_start {
+                let elapsed = op_start.elapsed();
+                if profile::verbose() || elapsed.as_millis() >= 100 {
+                    eprintln!(
+                        "spenso_profile execute.slow_op batch={} op_index={} elapsed_ms={:.3} op={} leaves={} subgraph_hedges={}",
+                        batch_index,
+                        op_index,
+                        elapsed.as_secs_f64() * 1000.0,
+                        operation.op().display_with(|fun| fun.to_string()),
+                        operation.leaf_count(),
+                        operation.hedges().len(),
+                    );
+                }
+                if profile::verbose() && planned.len() <= 1024 && (op_index + 1) % 64 == 0 {
+                    eprintln!(
+                        "spenso_profile execute.batch_progress batch={} done={} total={} elapsed_ms={:.3}",
+                        batch_index,
+                        op_index + 1,
+                        planned.len(),
+                        batch_start
+                            .map(|start| start.elapsed().as_secs_f64() * 1000.0)
+                            .unwrap_or_default(),
+                    );
                 }
             }
-            if profile::verbose()
-                && let Some(batch_start) = batch_start
-            {
-                eprintln!(
-                    "spenso_profile execute.batch_done batch={} ops={} elapsed_ms={:.3}",
-                    batch_index,
-                    planned.len(),
-                    batch_start.elapsed().as_secs_f64() * 1000.0,
-                );
-            }
-
-            for (planned_op, replacement) in planned.into_iter().zip(replacements) {
-                let node = graph
-                    .identify_subgraph_nodes_without_deleting_self_edges(
-                        planned_op.hedges(),
-                        NetworkNode::Leaf(replacement),
-                        &mut ignored,
-                    )
-                    .ok_or_else(|| {
-                        TensorNetworkError::Other(eyre!(
-                            "ready operation subgraph did not contain any nodes"
-                        ))
-                    })?;
-                executor.set_stored_leaf_order(graph, node, Some(&ignored))?;
-            }
-            graph.finish_deferred_node_identifications();
-            executor.retain_graph_tensors(graph);
-            batch_index += 1;
+        }
+        if profile::verbose()
+            && let Some(batch_start) = batch_start
+        {
+            eprintln!(
+                "spenso_profile execute.batch_done batch={} ops={} elapsed_ms={:.3}",
+                batch_index,
+                planned.len(),
+                batch_start.elapsed().as_secs_f64() * 1000.0,
+            );
         }
 
-        if !ignored.is_empty() {
-            graph.delete(&ignored);
+        for (planned_op, replacement) in planned.iter().zip(replacements) {
+            let node = graph
+                .identify_subgraph_nodes_without_deleting_self_edges(
+                    planned_op.operation.hedges(),
+                    NetworkNode::Leaf(replacement),
+                    &mut ignored,
+                )
+                .ok_or_else(|| {
+                    TensorNetworkError::Other(eyre!(
+                        "ready operation subgraph did not contain any nodes"
+                    ))
+                })?;
+            executor.set_stored_leaf_order(graph, node, Some(&ignored))?;
         }
-
-        Ok(())
+        graph.finish_deferred_node_identifications();
+        executor.retain_graph_tensors(graph);
+        if let BatchSchedule::Record(plan) = schedule {
+            plan.batches.push(
+                scanned
+                    .into_iter()
+                    .zip(pair_logs)
+                    .map(|(planned_op, pairs)| PlannedOperation {
+                        pairs,
+                        ..planned_op
+                    })
+                    .collect(),
+            );
+        }
+        batch_index += 1;
     }
+
+    if !ignored.is_empty() {
+        graph.delete(&ignored);
+    }
+
+    Ok(())
 }
 
 struct ParallelExecutionOutput<T, Sc, K, Aind> {
@@ -4944,7 +5121,7 @@ impl Parallel {
 
             profile::bump(Counter::ExecuteFound, planned.len() as u64);
             let replacements = if planned.len() == 1 {
-                vec![executor.execute::<C>(graph, &planned[0], lib, fnlib)?]
+                vec![executor.execute::<C>(graph, &planned[0], lib, fnlib, None, None)?]
             } else {
                 let base_tensors = executor.tensors.len();
                 let base_scalars = executor.scalar.len();
@@ -4956,7 +5133,7 @@ impl Parallel {
                     .map(|planned_op| -> Result<_, Box<TensorNetworkError<K, FK>>> {
                         let mut local = NetworkStoreOverlay::new(base_executor);
                         let replacement = local
-                            .execute::<C>(graph, &planned_op, lib, fnlib)
+                            .execute::<C>(graph, &planned_op, lib, fnlib, None, None)
                             .map_err(Box::new)?;
                         let (tensors, scalars, scalar_aliases) = local.into_additions();
 
@@ -5056,8 +5233,11 @@ pub trait ExecuteOp<FL, L, K, FK, Aind>: Sized + NetworkStoreAccess {
     /// Evaluates one ready operation and returns the leaf that replaces its
     /// subgraph.
     ///
-    /// Product operations delegate pair selection to `C`; function operations
-    /// use `fn_lib`, and library tensor leaves are resolved through `lib`.
+    /// Product operations delegate pair selection to `C`, which replays
+    /// `replay` when given and writes the dense contracted pair log into
+    /// `record` when given (see [`ContractionStrategy::contract`]); other
+    /// operations ignore both. Function operations use `fn_lib`, and library
+    /// tensor leaves are resolved through `lib`.
     #[allow(clippy::result_large_err)]
     fn execute<C: ContractionStrategy<Self, L, K, FK, Aind>>(
         &mut self,
@@ -5065,6 +5245,8 @@ pub trait ExecuteOp<FL, L, K, FK, Aind>: Sized + NetworkStoreAccess {
         operation: &NetworkOperation<FK>,
         lib: &L,
         fn_lib: &FL,
+        replay: Option<&ProductPairs>,
+        record: Option<&mut ProductPairs>,
     ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
     where
         K: Display,
@@ -5100,7 +5282,8 @@ where
     /// `C` chooses and evaluates tensor pairs inside a product. The tensor
     /// library resolves non-local tensor leaves, and the function library
     /// evaluates registered function nodes. Pair selection is recomputed during
-    /// this call and is not stored as a reusable plan.
+    /// this call and is not stored as a reusable plan; [`Self::execute_recorded`]
+    /// stores it.
     ///
     /// On success, this method refreshes [`Self::state`] from the rewritten
     /// graph. The concrete result stays in `self`; extract it with
@@ -5138,6 +5321,194 @@ where
             + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
         Sc: Clone,
     {
+        self.begin_execution::<LT, L, FL>(lib)?;
+        Strat::execute_all::<C>(&mut self.store, &mut self.graph, lib, fn_lib)?;
+        self.complete_execution::<LT, L, FL>()
+    }
+
+    #[allow(clippy::result_large_err)]
+    /// Executes this network like [`Self::execute`] with [`Sequential`]
+    /// scheduling and returns the plan of that execution.
+    ///
+    /// The plan records every batch of ready operations and the tensor pairs
+    /// that `C` contracted inside every product. [`Self::execute_with_plan`]
+    /// replays it on a network with the same graph, such as another clone of
+    /// the template that this network was cloned from, with other tensor and
+    /// scalar values. See [`ExecutionPlan`] for an example.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `C` rewrites products in place
+    /// ([`ContractionStrategy::SUPPORTS_PARTIAL_GRAPH_REWRITE`]), whose
+    /// executions cannot be replayed. Otherwise fails as [`Self::execute`].
+    pub fn execute_recorded<C, LT, L, FL>(
+        &mut self,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<ExecutionPlan<FK>, TensorNetworkError<K, FK>>
+    where
+        C: ContractionStrategy<Store, L, K, FK, Aind>,
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+    {
+        Self::check_replayable::<C, L>()?;
+        self.begin_execution::<LT, L, FL>(lib)?;
+        let mut plan = ExecutionPlan::new(GraphStructure::of(&self.graph));
+        run_sequential_batches::<C, Store, FL, L, K, FK, Aind>(
+            &mut self.store,
+            &mut self.graph,
+            lib,
+            fn_lib,
+            &mut BatchSchedule::Record(&mut plan),
+        )?;
+        self.complete_execution::<LT, L, FL>()?;
+        Ok(plan)
+    }
+
+    #[allow(clippy::result_large_err)]
+    /// Executes this network with the batches and product pairs of `plan`.
+    ///
+    /// `plan` must come from [`Self::execute_recorded`] with the same `C` on a
+    /// network with the same graph structure and slot connectivity.
+    /// Intermediate batches are replayed without rescanning the graph (a final
+    /// readiness check still verifies that no ready operations remain after the
+    /// last recorded batch) and recorded pairs are not rescored; products whose
+    /// values make a recorded pair unavailable contract their remaining
+    /// operands with `C`. The result equals that of [`Self::execute`] with
+    /// [`Sequential`] up to the contraction order. See [`ExecutionPlan`] for an
+    /// example.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TensorNetworkError::UnsupportedPlanStrategy`] if `C` rewrites
+    /// products in place, or [`TensorNetworkError::ExecutionPlanMismatch`] if
+    /// the network's graph structure or slot connectivity differs from the
+    /// recorded plan, a recorded operation is not ready, or ready operations
+    /// remain after the last recorded batch. Otherwise fails as
+    /// [`Self::execute`].
+    pub fn execute_with_plan<C, LT, L, FL>(
+        &mut self,
+        plan: &ExecutionPlan<FK>,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        C: ContractionStrategy<Store, L, K, FK, Aind>,
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug + PartialEq,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+    {
+        Self::check_replayable::<C, L>()?;
+        self.begin_execution::<LT, L, FL>(lib)?;
+        if !plan.structure.matches(&self.graph, PartialEq::eq) {
+            return Err(plan_mismatch());
+        }
+        run_sequential_batches::<C, Store, FL, L, K, FK, Aind>(
+            &mut self.store,
+            &mut self.graph,
+            lib,
+            fn_lib,
+            &mut BatchSchedule::Replay {
+                plan,
+                next: 0,
+                same_op: PartialEq::eq,
+            },
+        )?;
+        self.complete_execution::<LT, L, FL>()
+    }
+
+    // TensorNetworkError is returned by value across Network's execution API.
+    #[allow(clippy::result_large_err)]
+    /// Executes this network with the [`ExecutionPlan`] in `plan`, or records one
+    /// there if it is empty.
+    ///
+    /// Copies of one template share `plan`, so only the first of them searches
+    /// for a contraction order ([`Self::execute_recorded`]) and the later ones
+    /// replay it ([`Self::execute_with_plan`]). Every caller sharing `plan` must
+    /// use the same contraction strategy `C` on clones of the same template; see
+    /// [`ExecutionPlan`] for a full record-and-replay example. Threads never wait
+    /// for each other: those that start before a plan exists each record one, and
+    /// the first is kept.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Self::execute_recorded`] or [`Self::execute_with_plan`].
+    pub fn execute_planned<C, LT, L, FL>(
+        &mut self,
+        plan: &OnceLock<ExecutionPlan<FK>>,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        C: ContractionStrategy<Store, L, K, FK, Aind>,
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug + PartialEq,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+    {
+        if let Some(recorded) = plan.get() {
+            return self.execute_with_plan::<C, LT, L, FL>(recorded, lib, fn_lib);
+        }
+        let recorded = self.execute_recorded::<C, LT, L, FL>(lib, fn_lib)?;
+        // A plan that another thread recorded meanwhile is as good as this one.
+        let _ = plan.set(recorded);
+        Ok(())
+    }
+
+    /// Rejects contraction strategies that rewrite products in place, whose
+    /// executions are not recorded in batches.
+    #[allow(clippy::result_large_err)]
+    fn check_replayable<C, L>() -> Result<(), TensorNetworkError<K, FK>>
+    where
+        C: ContractionStrategy<Store, L, K, FK, Aind>,
+        K: Display,
+        FK: Display,
+    {
+        if C::SUPPORTS_PARTIAL_GRAPH_REWRITE {
+            return Err(TensorNetworkError::UnsupportedPlanStrategy);
+        }
+        Ok(())
+    }
+
+    /// Prepares the graph for execution: rejects bound ports, merges nested
+    /// sums and products, and traces the self-loops present before execution.
+    #[allow(clippy::result_large_err)]
+    fn begin_execution<LT, L, FL>(&mut self, lib: &L) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+    {
         if self.graph.has_bound_ports() {
             return Err(
                 eyre::eyre!("materialize bound tensor ports before component execution").into(),
@@ -5151,7 +5522,27 @@ where
         if self.store.execute_self_loop_traces(&mut self.graph, lib)? {
             self.store.retain_graph_tensors(&mut self.graph);
         }
-        Strat::execute_all::<C>(&mut self.store, &mut self.graph, lib, fn_lib)?;
+        Ok(())
+    }
+
+    /// Materializes a terminal lazy sum, drops unreferenced values, and
+    /// refreshes [`Self::state`] after execution.
+    #[allow(clippy::result_large_err)]
+    fn complete_execution<LT, L, FL>(&mut self) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+    {
         // Automatic deferral is internal to execution. Keep the ordinary
         // terminal result available through result(), including sums below a
         // negation or a product. Explicit lazy execution retains its opt-in API.
@@ -5423,28 +5814,7 @@ where
             fn_lib,
         )?;
         // Match the terminal materialization contract of sequential execution.
-        if !profile::lazy_tensor_sums()
-            && let Ok((NetworkNode::Leaf(leaf), root, _)) = self.graph.result()
-        {
-            let materialized = match leaf {
-                NetworkLeaf::TensorSum(indices) => {
-                    Some(materialize_tensor_sum(&mut self.store, indices, None))
-                }
-                NetworkLeaf::ScaledTensorSum(terms) => {
-                    Some(materialize_scaled_tensors(&mut self.store, terms, None))
-                }
-                _ => None,
-            };
-            if let Some(leaf) = materialized {
-                self.graph.graph[root] = NetworkNode::Leaf(leaf);
-                self.graph.invalidate_logical_layout(root);
-                self.store
-                    .set_stored_leaf_order(&mut self.graph, root, None)?;
-            }
-        }
-        self.store.retain_graph_tensors(&mut self.graph);
-        self.state = self.graph.state();
-        Ok(())
+        self.complete_execution::<LT, L, FL>()
     }
 }
 
@@ -5531,6 +5901,8 @@ where
         operation: &NetworkOperation<FK>,
         lib: &L,
         fn_lib: &FL,
+        replay: Option<&ProductPairs>,
+        record: Option<&mut ProductPairs>,
     ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>> {
         let _execute_span = profile::span(Timer::ExecuteOp);
         let op = operation.op().clone();
@@ -5625,7 +5997,7 @@ where
             }
             NetworkOp::Product => {
                 // println!("Doing Product");
-                C::contract(self, graph, operation, lib)
+                C::contract(self, graph, operation, lib, replay, record)
             }
             NetworkOp::Sum => {
                 let profile_sum = profile::enabled()

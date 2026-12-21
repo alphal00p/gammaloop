@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure paired fresh generation and warmed fixed-point CLI benchmarks."""
+"""Measure paired fresh generation, grouping and warmed fixed-point CLI benchmarks."""
 
 import argparse
 import hashlib
@@ -18,6 +18,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal, Underflow, localcontext
+from fractions import Fraction
 from pathlib import Path
 from string import Template
 from typing import ClassVar
@@ -63,6 +64,19 @@ def check_deadline(deadline):
 
 
 class Fixture:
+    CONTRACT = (
+        "fixed-point-integrand-v1",
+        {
+            "description": "Finite nonzero integrands agree within the declared tolerance across revisions and requested evaluators",
+            "included": [
+                "Fresh generated state",
+                "Declared evaluator implementations",
+                "Fixed-point numerical validation",
+            ],
+            "excluded": ["CLI compilation", "Point caching", "Event processing"],
+        },
+    )
+
     @classmethod
     def paper_real_zero_bound(cls, certificate):
         if certificate != cls.PAPER_REAL_ZERO:
@@ -190,6 +204,10 @@ class Fixture:
     @classmethod
     def from_suite(cls, suite, name, input_root, representation=None):
         workload, route = cls.cases(suite)[name]
+        if workload["family"] == "grouping":
+            if representation is not None:
+                raise ValueError("Diagram grouping has no representation")
+            return GroupingFixture.from_workload(suite, workload, input_root)
         family = suite[workload["family"]]
         if workload["family"] == "idenso":
             return IdensoFixture.from_workload(suite, workload, input_root)
@@ -293,7 +311,18 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
             raise ValueError("Representation overrides require a declared comparison")
         return cls(card, corpus, config, input_root)
 
+    @staticmethod
+    def prepared(card, corpus, config, input_root):
+        """Rebuild the fixture that the prepared suite stored for one sample."""
+        family = GroupingFixture if config["family"] == "grouping" else Fixture
+        return family(card, corpus, config, input_root)
+
     def __init__(self, card, corpus, config, input_root):
+        self.bind(card, corpus, config, input_root)
+        self.validate(tomllib.loads(card))
+
+    def bind(self, card, corpus, config, input_root):
+        """Record the inputs and hash the exact bytes that both revisions receive."""
         self.card = card
         self.input_root = input_root.resolve()
         self.corpus = corpus
@@ -304,13 +333,19 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         self.certified_imaginary_zero = None
         self.shared_card = None
         self.combined_dot = None
-        inputs = self.corpus["inputs"]
         self.hashes = self.fingerprints()
-        card = tomllib.loads(card)
-        if card["default_runtime_settings"]["general"]["enable_cache"] is not False:
-            raise ValueError("The production benchmark must disable point caching")
         if self.config["schema_version"] != 2 or self.config["pairs"] != 5:
             raise ValueError("The performance gate requires schema 2 and five pairs")
+        self.timeout = positive_number(
+            self.config["fixture_timeout_seconds"], "Fixture timeout"
+        )
+        if self.timeout > (7200 if self.precise else 240):
+            raise ValueError("The fixture timeout exceeds its family's budget")
+
+    def validate(self, card):
+        inputs = self.corpus["inputs"]
+        if card["default_runtime_settings"]["general"]["enable_cache"] is not False:
+            raise ValueError("The production benchmark must disable point caching")
         self.methods = self.config["evaluator_methods"]
         self.reference = self.config["reference_method"]
         if (
@@ -319,7 +354,7 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
             or any(not isinstance(method, str) for method in self.methods)
             or len(set(self.methods)) != len(self.methods)
             or not set(self.methods) <= set(EVALUATOR_METHODS)
-            or self.config["reference_method"] not in self.methods
+            or self.reference not in self.methods
         ):
             raise ValueError("Invalid evaluator methods or reference")
         metrics = self.config["required_metrics"]
@@ -351,11 +386,6 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
             card["default_runtime_settings"]["sampling"]["orientations"] != "summed"
         ):
             raise ValueError("Multiple evaluator methods require summed orientations")
-        self.timeout = positive_number(
-            self.config["fixture_timeout_seconds"], "Fixture timeout"
-        )
-        if self.timeout > (7200 if self.precise else 240):
-            raise ValueError("The fixture timeout exceeds its family's budget")
         for label in ("process", "integrand"):
             if not re.fullmatch(r"[A-Za-z0-9_]+", self.corpus[label]):
                 raise ValueError(f"Invalid corpus {label}")
@@ -584,6 +614,224 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         )
 
 
+class GroupingFixture(Fixture):
+    """Diagram generation with numerator grouping, qualified by its exact groups.
+
+    No integrand is built, so there is no evaluator, sample point or runtime
+    metric. The correctness vector carries a digest of the groups in the saved
+    state.
+    """
+
+    CONTRACT = (
+        "exact-diagram-grouping-v1",
+        {
+            "description": "Group members, exact ratios and exact group factors are identical across revisions",
+            "included": [
+                "Diagram enumeration",
+                "Exact numerator grouping",
+                "Fresh saved state",
+            ],
+            "excluded": ["CLI compilation", "DOT export", "Integrand generation"],
+        },
+    )
+    METRICS = ("generation_seconds", "generation_peak_ram_bytes")
+    INTEGRAND = re.compile(r"(?:amplitudes|cross_sections)/[A-Za-z0-9_]+/[A-Za-z0-9_]+")
+    # The complete syntax of an exported graph, one item per line.
+    STATEMENT = re.compile(r'\s*(\w+) = "([^"]*)";')
+    VERTEX = re.compile(r"\s*\w+\s+\[[^\]]*\];")
+    EDGE = re.compile(
+        r"\s*(\w+)(?::\d+)?\s+-> (\w+)(?::\d+)?\s+"
+        r'\[id=\d+ [^\]]*\bparticle="([^"]*)"[^\]]*\];'
+    )
+    RATIONAL = re.compile(r"-?\d+(?:/0*[1-9]\d*)?")
+    # A merged group is the sum of one such term per member: the number of the
+    # source diagram, its ratio to the master and its own factor. An unmerged
+    # graph keeps its own factor without this head.
+    GROUPED = "NumeratorDependentGrouping("
+    MEMBER = re.compile(
+        r"feynkit_generator_factor::\{\}::NumeratorDependentGrouping"
+        r"\((\d+),([^,]+),(.+)\)"
+    )
+
+    @classmethod
+    def from_workload(cls, suite, workload, input_root):
+        family = suite["grouping"]
+        config = {
+            key: suite["settings"][key]
+            for key in ("schema_version", "pairs", "fixture_timeout_seconds")
+        } | {key: value for key, value in family.items() if key != "corpus"}
+        config["family"] = workload["family"]
+        corpus = family["corpus"] | {"integrands": workload["integrands"]}
+        card = cls.source(input_root, "benchmarks/performance/" + config.pop("card"))
+        return cls(card.read_text(), corpus, config, input_root)
+
+    def validate(self, card):
+        self.methods = ["Grouping"]
+        self.reference = "Grouping"
+        self.metrics = self.config["required_metrics"]
+        if self.metrics != list(self.METRICS):
+            raise ValueError("Grouping measures generation time and peak RAM")
+        if self.config["correctness_tolerance"] != {"absolute": 0, "relative": 0}:
+            raise ValueError("Grouping inventories must agree exactly")
+        self.integrands = self.corpus["integrands"]
+        if (
+            not isinstance(self.integrands, list)
+            or not self.integrands
+            or not all(
+                isinstance(path, str) and self.INTEGRAND.fullmatch(path)
+                for path in self.integrands
+            )
+            or len(set(self.integrands)) != len(self.integrands)
+        ):
+            raise ValueError("Invalid grouped integrands")
+        if any(
+            workers != 1
+            for workers in card["cli_settings"]["global"]["n_cores"].values()
+        ):
+            raise ValueError("Grouping must run on one worker")
+
+    @classmethod
+    def rational(cls, text):
+        """The reduced numerator/denominator of an explicit rational number."""
+        if not cls.RATIONAL.fullmatch(text):
+            raise ValueError("Group factors and ratios must be explicit rationals")
+        value = Fraction(text)
+        return f"{value.numerator}/{value.denominator}"
+
+    @classmethod
+    def group(cls, path):
+        """The exact (size, source, factor, members, edges) of one exported group.
+
+        Members are (source diagram, ratio, factor) and edges are (tail, head,
+        particle). A graph is named after its source diagram, which identifies
+        the only member of an unmerged group.
+        """
+        name = re.fullmatch(r"GL(\d+)\.dot", path.name)
+        if not name or not path.is_file():
+            raise ValueError("Only numbered graphs may be exported")
+        header, *body, closing = filter(str.strip, path.read_text().splitlines())
+        if header != f"digraph {path.stem} {{" or closing != "}":
+            raise ValueError("A DOT file must hold only the graph it is named after")
+        statements, edges = {}, []
+        for line in body:
+            if statement := cls.STATEMENT.fullmatch(line):
+                key, value = statement.groups()
+                if key in statements:
+                    raise ValueError(f"Duplicate DOT statement {key}")
+                statements[key] = value
+            elif edge := cls.EDGE.fullmatch(line):
+                edges.append(edge.groups())
+            elif not cls.VERTEX.fullmatch(line):
+                raise ValueError("Unexpected line in an exported graph")
+        if (
+            not {"overall_factor", "overall_factor_evaluated"} <= statements.keys()
+            or statements.get("is_group_master") != "true"
+        ):
+            raise ValueError("Every exported graph must be a master with its factors")
+        source, factor = int(name[1]), statements["overall_factor"]
+        if not factor.strip():
+            raise ValueError("A group master must declare a nonempty factor")
+        members = [(source, "1/1", factor)]
+        if cls.GROUPED in factor:
+            terms = [cls.MEMBER.fullmatch(term) for term in factor.split("+")]
+            if None in terms or factor.count(cls.GROUPED) != len(terms):
+                raise ValueError("A merged factor must be a sum over its members")
+            members = sorted(
+                (int(term[1]), cls.rational(term[2]), term[3]) for term in terms
+            )
+            if any(ratio == "0/1" or not own.strip() for _, ratio, own in members):
+                raise ValueError("Group members must have nonzero ratios and factors")
+            master_ratios = [ratio for member, ratio, _ in members if member == source]
+            if master_ratios != ["1/1"]:
+                raise ValueError("A group master must appear once with unit ratio")
+        evaluated = cls.rational(statements["overall_factor_evaluated"])
+        if evaluated == "0/1":
+            raise ValueError("A cancelled group must not be exported")
+        return len(members), source, evaluated, members, sorted(edges)
+
+    def groups(self, directory):
+        """The sorted exact records of every group exported to a directory."""
+        groups = sorted(self.group(path) for path in directory.iterdir())
+        if not groups:
+            raise ValueError("Grouping must retain diagrams")
+        sources = [member for _, _, _, members, _ in groups for member, _, _ in members]
+        if len(set(sources)) != len(sources):
+            raise ValueError("A diagram must belong to exactly one group")
+        return groups
+
+    @staticmethod
+    def inventory(groups):
+        """Encode the group and member counts and the SHA-256 of all groups.
+
+        Every 32-bit word of the digest is one pair (1, word + 1). All values are
+        exact as doubles, no pair vanishes and the length is fixed, so any other
+        grouping is a correctness mismatch instead of malformed evidence.
+        """
+        digest = hashlib.sha256(
+            json.dumps(groups, separators=(",", ":")).encode()
+        ).digest()
+        words = (int.from_bytes(digest[i : i + 4], "big") for i in range(0, 32, 4))
+        return [
+            len(groups),
+            sum(size for size, *_ in groups),
+            *(value for word in words for value in (1, word + 1)),
+        ]
+
+    def exported(self, root):
+        """The directory of every declared integrand, which must be all there is."""
+        paths = {root / integrand for integrand in self.integrands}
+        parents = {parent for path in paths for parent in path.parents}
+        for path in root.rglob("*"):
+            if path not in paths | parents and path.parent not in paths:
+                raise ValueError("Generation must save only the requested integrands")
+        if not all(path.is_dir() for path in paths):
+            raise ValueError("Generation must save every requested integrand")
+        return sorted(paths)
+
+    def measure(self, binary, repository, directory, deadline):
+        state, generation_seconds, peak_ram = timed_generation(
+            binary, repository, directory, self, deadline
+        )
+        # Export the groups from the saved state, outside the generation timer.
+        dots = directory / "dots"
+        export_card = directory / "export.toml"
+        export_card.write_text(
+            "commands = "
+            + json.dumps([f"save dot {shlex.quote(str(dots))}", "quit --no-save-state"])
+            + "\n"
+        )
+        run_cli(
+            [
+                str(binary),
+                "--read-only-state",
+                "-n",
+                "-s",
+                str(state),
+                str(export_card),
+            ],
+            repository,
+            directory / "export.log",
+            deadline,
+        )
+        root = dots / "processes"
+        inventory, metadata = [], {}
+        for path in self.exported(root):
+            groups = self.groups(path)
+            inventory.extend(self.inventory(groups))
+            metadata[".".join(path.relative_to(root).parts)] = {
+                "groups": len(groups),
+                "members": sum(size for size, *_ in groups),
+            }
+        return (
+            {
+                "generation_seconds": generation_seconds,
+                "generation_peak_ram_bytes": peak_ram,
+            },
+            {"Grouping": inventory},
+            {"generation_peak_ram_bytes": peak_ram, "grouping": metadata},
+        )
+
+
 class IdensoFixture(Fixture):
     """One case of `idenso_sample.rs`, for operations without a CLI card.
 
@@ -593,6 +841,17 @@ class IdensoFixture(Fixture):
     the eight words of the ordered slots' SHA-256.
     """
 
+    CONTRACT = (
+        "exact-canonical-form-v1",
+        {
+            "description": "Canonical results have the same SHA-256, term count and ordered slots across revisions and iterations",
+            "included": [
+                "Public idenso reductions of freshly admitted tensors",
+                "Exact canonical-form validation",
+            ],
+            "excluded": ["Compilation", "Admission", "Canonicalization", "Warmup"],
+        },
+    )
     GROUP = "canonical"
     METRIC_SUFFIX = "_seconds_per_sample"
 
@@ -1079,7 +1338,8 @@ def read_hyperfine_peak_ram_bytes(path):
     return peak_ram
 
 
-def generate(binary, repository, directory, fixture, deadline):
+def timed_generation(binary, repository, directory, fixture, deadline):
+    """Run the card in a fresh state; return the state, wall time and peak RAM."""
     directory.mkdir(parents=True, exist_ok=False)
     state = directory / "state"
     if fixture.combined_dot is not None:
@@ -1111,8 +1371,17 @@ def generate(binary, repository, directory, fixture, deadline):
     measured = hyperfine.read_measurement(export, generation_command)
     if measured["returncode"]:
         raise ValueError("Generation CLI failed")
-    generation_seconds = measured["process_wall_ns"] / 1e9
-    peak_ram = read_hyperfine_peak_ram_bytes(export)
+    return (
+        state,
+        measured["process_wall_ns"] / 1e9,
+        read_hyperfine_peak_ram_bytes(export),
+    )
+
+
+def generate(binary, repository, directory, fixture, deadline):
+    state, generation_seconds, peak_ram = timed_generation(
+        binary, repository, directory, fixture, deadline
+    )
     if fixture.certified_imaginary_zero is not None:
         # Check implicit native defaults after the generation timer. The frozen
         # card/model hashes alone cannot constrain a changed native default.
@@ -1351,6 +1620,8 @@ def precise_result(path, fixture, commit):
 
 
 def measure(binary, repository, directory, fixture, deadline, prepared=None):
+    if isinstance(fixture, GroupingFixture):
+        return fixture.measure(binary, repository, directory, deadline)
     if fixture.precise:
         directory.mkdir(parents=True, exist_ok=False)
         state, producer, commit = prepared
@@ -1530,27 +1801,7 @@ def run_case(args, suite, name):
                 "version": getattr(args, side + "_commit"),
             }
     ci = getattr(args, "ci", {})
-    if fixture.idenso:
-        contract = "exact-canonical-form-v1"
-        contract_definition = {
-            "description": "Canonical results have the same SHA-256, term count and ordered slots across revisions and iterations",
-            "included": [
-                "Public idenso reductions of freshly admitted tensors",
-                "Exact canonical-form validation",
-            ],
-            "excluded": ["Compilation", "Admission", "Canonicalization", "Warmup"],
-        }
-    else:
-        contract = "fixed-point-integrand-v1"
-        contract_definition = {
-            "description": "Finite nonzero integrands agree within the declared tolerance across revisions and requested evaluators",
-            "included": [
-                "Fresh generated state",
-                "Declared evaluator implementations",
-                "Fixed-point numerical validation",
-            ],
-            "excluded": ["CLI compilation", "Point caching", "Event processing"],
-        }
+    contract, contract_definition = fixture.CONTRACT
     metrics = {
         metric: {
             "unit": "bytes"
@@ -1745,7 +1996,7 @@ def sample_main():
     if value["config"].get("comparison") == "ltd_vs_cff":
         representation = "cff" if args.side == "baseline" else "ltd"
         card = Template(card).substitute(representation=representation)
-    fixture = Fixture(
+    fixture = Fixture.prepared(
         card, value["corpus"], value["config"], args.fixture.parent / "inputs"
     )
     if representation:
@@ -1882,7 +2133,7 @@ def main():
         "--lane",
         choices=("fast", "slow", "all"),
         default="fast",
-        help="Default: eighteen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
+        help="Default: nineteen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
     )
     parser.add_argument(
         "--work-dir",
