@@ -2076,7 +2076,7 @@ anchor = "pub struct Vakint {"
 # NumericalEvaluationResult values, and adds master inspection and display forms; the FORM-based backends,
 # pySecDec and native FeynKit tensor reduction remain. The architecture note does not describe the RustRed path
 # yet: owner update required.
-digest = "3f2f60f3fc885b632eeecb714bbda375d32ea8bb"
+digest = "5ae209cf7a86705c0dd4dd9b7144d16b226f1d93"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"

@@ -3938,8 +3938,8 @@ impl VakintTerm {
     /// function of two arguments, the first a number) matches with `vec_`
     /// vakint's `k` or `p`, as `(name, i)`. One walk of the expression
     /// instead of a pattern match at every subexpression (the numerator of a
-    /// five-loop gluon row holds GBs); the same set
-    /// ([`Self::identify_vectors_in_numerator_by_pattern`]).
+    /// high-loop gluon row holds GBs), returning the same set as the pattern
+    /// reference used in tests.
     pub fn identify_vectors_in_numerator(
         numerator: AtomView,
     ) -> Result<Vec<(String, i64)>, VakintError> {

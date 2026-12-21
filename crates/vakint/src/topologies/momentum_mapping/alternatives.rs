@@ -114,7 +114,7 @@ impl MomentumInput {
     /// input onto `target` at the level of the line matroid, offered to
     /// `accept` one at a time until it returns `true` (then `Some(true)`).
     ///
-    /// Unlike [`Self::find_power_preserving_map`], the two incidence graphs
+    /// Unlike `find_power_preserving_map`, the two incidence graphs
     /// need not be isomorphic: a vacuum integral depends on its line momenta
     /// only, so 2-isomorphic graphs (related by Whitney twists at a 2-vertex
     /// cut, e.g. two embeddings of one contracted master) carry the same
