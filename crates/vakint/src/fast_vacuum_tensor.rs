@@ -77,15 +77,17 @@
 //! The core (everything except the Vakint-notation section) uses `rug` and
 //! `std` only.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::iter;
+use std::mem;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use rug::{Integer, Rational};
 use spenso::structure::representation::{BaseRepName, Minkowski};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView},
-    function,
-};
+use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::function;
+use thiserror::Error;
 
 use crate::symbols::S;
 
@@ -115,7 +117,7 @@ impl QPoly {
 
     /// `d − a`.
     pub fn linear(a: i64) -> Self {
-        QPoly(vec![Rational::from(-a), Rational::from(1)])
+        QPoly(vec![-Rational::from(a), Rational::from(1)])
     }
 
     fn trim(&mut self) {
@@ -266,7 +268,7 @@ impl RatFun {
             return RatFun::zero();
         }
         let mut den = Vec::with_capacity(self.den.len());
-        for (a, mut m) in std::mem::take(&mut self.den) {
+        for (a, mut m) in mem::take(&mut self.den) {
             while m > 0 {
                 let (q, rem) = self.num.div_linear(a);
                 if rem != 0 {
@@ -423,9 +425,24 @@ pub fn pairings(n: usize) -> Vec<Vec<u8>> {
     out
 }
 
+/// Whether `partner` is a perfect matching of `0..partner.len()`: a
+/// fixed-point-free involution.
+fn is_perfect_matching(partner: &[u8]) -> bool {
+    partner.iter().enumerate().all(|(u, &v)| {
+        let v = usize::from(v);
+        v != u && partner.get(v).is_some_and(|&w| usize::from(w) == u)
+    })
+}
+
 /// The number of closed index loops of `σ ∪ τ` (`⟨g^σ, g^τ⟩ = d^cycles`).
-pub fn cycles(sigma: &[u8], tau: &[u8]) -> u32 {
+///
+/// `None` unless `σ` and `τ` are perfect matchings of the same set of at
+/// most 64 points (partner arrays as [`pairings`] writes them).
+pub fn cycles(sigma: &[u8], tau: &[u8]) -> Option<u32> {
     let n = sigma.len();
+    if tau.len() != n || n > 64 || !is_perfect_matching(sigma) || !is_perfect_matching(tau) {
+        return None;
+    }
     let mut seen = [false; 64];
     let mut count = 0;
     for start in 0..n {
@@ -444,12 +461,12 @@ pub fn cycles(sigma: &[u8], tau: &[u8]) -> u32 {
             }
         }
     }
-    count
+    Some(count)
 }
 
 /// One orbit: its owner multigraph `((a, b), e_ab)` (`a ≤ b`, `e > 0`, the
 /// loop scalar monomial `Π s_ab^e`), its size and a representative.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Orbit {
     pub edges: Vec<((u8, u8), u32)>,
     pub size: usize,
@@ -543,21 +560,62 @@ fn interpolate(x: &[i64], y: &[Rational]) -> QPoly {
     p
 }
 
-/// Errors of the core. Every error means: use the general reducer instead.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Errors of the core.
+///
+/// [`CoreError::TooLarge`], [`CoreError::TooManyOrbits`] and
+/// [`CoreError::ShiftOverflow`] are domain declines
+/// ([`CoreError::is_decline`]): the instance is valid but outside what the
+/// projector handles, and the caller uses the general reducer. Every other
+/// error is an internal failure that callers propagate.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CoreError {
+    #[error("tensor rank {0} exceeds the fast vacuum projector limit {limit}", limit = MAX_RANK)]
     TooLarge(usize),
-    Singular(i64),
-    ProofFailed,
+    #[error("orbit-Gram system exceeds the fast vacuum projector limit of {limit} orbits")]
+    TooManyOrbits { limit: usize },
+    #[error("loop scalar-product exponent overflows i64")]
     ShiftOverflow,
+    #[error("{0} loop momenta exceed the fast vacuum projector limit {limit}", limit = u8::MAX)]
+    TooManyLoops(usize),
+    #[error("orbit-Gram matrix is singular at the interpolation point d = {0}")]
+    Singular(i64),
+    #[error("orbit-Gram inverse failed its exactness proof")]
+    ProofFailed,
+    #[error("fast vacuum core-table memo lock is poisoned")]
+    LockPoisoned,
+}
+
+impl CoreError {
+    /// Whether the error declines an instance outside the projector's domain
+    /// (the general reducer applies) rather than reporting an internal
+    /// failure.
+    pub fn is_decline(&self) -> bool {
+        matches!(
+            self,
+            Self::TooLarge(_) | Self::TooManyOrbits { .. } | Self::ShiftOverflow
+        )
+    }
 }
 
 /// The largest total rank handled (larger ranks return [`CoreError::TooLarge`]).
 pub const MAX_RANK: usize = 12;
 
+/// The largest orbit-Gram system solved (count vectors with more orbits return
+/// [`CoreError::TooManyOrbits`]).
+///
+/// The solver inverts dense `orbits × orbits` matrices exactly, and the number
+/// of orbits grows from 1 for one loop momentum to 10395 for twelve distinct
+/// ones. Every count vector on at most five loop momenta (at most 128 orbits)
+/// or of rank at most 8 (at most 105) is within the limit.
+pub const MAX_ORBITS: usize = 256;
+
 /// Solves one count vector exactly (see the module documentation).
 #[allow(clippy::needless_range_loop)]
 pub fn solve(counts: &[u32]) -> Result<CoreTable, CoreError> {
+    // Loops are numbered by `u8` in owners and orbit edges.
+    if counts.len() > usize::from(u8::MAX) {
+        return Err(CoreError::TooManyLoops(counts.len()));
+    }
     let n: usize = counts.iter().map(|&m| m as usize).sum();
     if n > MAX_RANK {
         return Err(CoreError::TooLarge(n));
@@ -566,7 +624,7 @@ pub fn solve(counts: &[u32]) -> Result<CoreTable, CoreError> {
     let owner: Vec<u8> = counts
         .iter()
         .enumerate()
-        .flat_map(|(a, &m)| std::iter::repeat_n(a as u8, m as usize))
+        .flat_map(|(a, &m)| iter::repeat_n(a as u8, m as usize))
         .collect();
     if n % 2 == 1 {
         return Ok(CoreTable {
@@ -588,23 +646,30 @@ pub fn solve(counts: &[u32]) -> Result<CoreTable, CoreError> {
     let mut orbit_of = Vec::with_capacity(all.len());
     for (p, partner) in all.iter().enumerate() {
         let key = orbit_key(&owner, partner, loops);
-        let o = *index.entry(key.clone()).or_insert_with(|| {
-            let mut edges = Vec::new();
-            for a in 0..loops {
-                for b in a..loops {
-                    let e = key[a * loops + b];
-                    if e > 0 {
-                        edges.push(((a as u8, b as u8), e));
+        let o = match index.entry(key) {
+            Entry::Occupied(known) => *known.get(),
+            Entry::Vacant(new) => {
+                // Refused before the dense system is allocated.
+                if orbits.len() >= MAX_ORBITS {
+                    return Err(CoreError::TooManyOrbits { limit: MAX_ORBITS });
+                }
+                let mut edges = Vec::new();
+                for a in 0..loops {
+                    for b in a..loops {
+                        let e = new.key()[a * loops + b];
+                        if e > 0 {
+                            edges.push(((a as u8, b as u8), e));
+                        }
                     }
                 }
+                orbits.push(Orbit {
+                    edges,
+                    size: 0,
+                    representative: p,
+                });
+                *new.insert(orbits.len() - 1)
             }
-            orbits.push(Orbit {
-                edges,
-                size: 0,
-                representative: p,
-            });
-            orbits.len() - 1
-        });
+        };
         orbits[o].size += 1;
         orbit_of.push(o as u32);
     }
@@ -614,7 +679,8 @@ pub fn solve(counts: &[u32]) -> Result<CoreTable, CoreError> {
     for (alpha, orbit) in orbits.iter().enumerate() {
         let rep = &all[orbit.representative];
         for (t, tau) in all.iter().enumerate() {
-            cnt[alpha][orbit_of[t] as usize][cycles(rep, tau) as usize] += 1;
+            let c = cycles(rep, tau).expect("pairings() yields perfect matchings of equal size");
+            cnt[alpha][orbit_of[t] as usize][c as usize] += 1;
         }
     }
     let h_at = |d: i64| -> Vec<Vec<Rational>> {
@@ -725,7 +791,11 @@ static CORE: LazyLock<Mutex<HashMap<Vec<u32>, Arc<CoreTable>>>> =
 
 /// The core table of a canonical count vector, from the memo.
 pub fn core(counts: &[u32]) -> Result<Arc<CoreTable>, CoreError> {
-    if let Some(found) = CORE.lock().unwrap().get(counts) {
+    if let Some(found) = CORE
+        .lock()
+        .map_err(|_| CoreError::LockPoisoned)?
+        .get(counts)
+    {
         return Ok(found.clone());
     }
     // solved outside the lock (two threads may solve the same shape once
@@ -733,7 +803,7 @@ pub fn core(counts: &[u32]) -> Result<Arc<CoreTable>, CoreError> {
     let solved = Arc::new(solve(counts)?);
     Ok(CORE
         .lock()
-        .unwrap()
+        .map_err(|_| CoreError::LockPoisoned)?
         .entry(counts.to_vec())
         .or_insert(solved)
         .clone())
@@ -753,7 +823,7 @@ pub enum Index {
 }
 
 /// An object of a table term.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Obj {
     /// `g(x, y)`, `x ≤ y`, both slots or open labels.
     Metric(Index, Index),
@@ -772,7 +842,8 @@ fn pair_object(x: Index, y: Index) -> Obj {
 }
 
 /// A loop tensor: its indices (loop number from 1, index) and its closed
-/// loop scalar products `((i, j), power)`, `i ≤ j`.
+/// loop scalar products `((i, j), power)`. [`project`] reads `(i, j)` and
+/// `(j, i)` as the same product.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct LoopTensor {
     pub factors: Vec<(i64, Index)>,
@@ -790,11 +861,40 @@ pub struct FastTerm {
     pub coefficient: RatFun,
 }
 
+/// Adds `power` to the exponent of `k_i · k_j` under its canonical key
+/// `(min, max)`, refusing `i64` overflow.
+fn add_canonical_shift(
+    shifts: &mut BTreeMap<(i64, i64), i64>,
+    i: i64,
+    j: i64,
+    power: i64,
+) -> Result<(), CoreError> {
+    let entry = shifts.entry((i.min(j), i.max(j))).or_insert(0);
+    *entry = entry.checked_add(power).ok_or(CoreError::ShiftOverflow)?;
+    Ok(())
+}
+
 /// The exact projection of `tensor` (empty: zero). Terms sorted by
 /// (exponents, objects).
 pub fn project(tensor: &LoopTensor) -> Result<Vec<FastTerm>, CoreError> {
     if tensor.factors.len() % 2 == 1 {
         return Ok(Vec::new());
+    }
+    // the shifts with keys `(i, j)`, `i ≤ j` (checked addition)
+    let mut shifts: BTreeMap<(i64, i64), i64> = BTreeMap::new();
+    for (&(i, j), &k) in &tensor.shifts {
+        add_canonical_shift(&mut shifts, i, j, k)?;
+    }
+    if tensor.factors.is_empty() {
+        // rank 0: the monomial itself
+        return Ok(vec![FastTerm {
+            exponents: shifts.into_iter().filter(|(_, k)| *k != 0).collect(),
+            objects: Vec::new(),
+            coefficient: RatFun {
+                num: QPoly::one(),
+                den: Vec::new(),
+            },
+        }]);
     }
     // canonical loops: by count descending, then loop number
     let mut count: BTreeMap<i64, u32> = BTreeMap::new();
@@ -818,13 +918,9 @@ pub fn project(tensor: &LoopTensor) -> Result<Vec<FastTerm>, CoreError> {
     // per orbit α: the exponents of M_α in actual loops, plus the shifts (checked addition)
     let mut monomials: Vec<Vec<((i64, i64), i64)>> = Vec::with_capacity(table.orbits.len());
     for orbit in &table.orbits {
-        let mut e = tensor.shifts.clone();
+        let mut e = shifts.clone();
         for &((a, b), k) in &orbit.edges {
-            let (i, j) = (actual[a as usize], actual[b as usize]);
-            let entry = e.entry((i.min(j), i.max(j))).or_insert(0);
-            *entry = entry
-                .checked_add(i64::from(k))
-                .ok_or(CoreError::ShiftOverflow)?;
+            add_canonical_shift(&mut e, actual[a as usize], actual[b as usize], i64::from(k))?;
         }
         monomials.push(e.into_iter().filter(|(_, k)| *k != 0).collect());
     }
@@ -832,9 +928,10 @@ pub fn project(tensor: &LoopTensor) -> Result<Vec<FastTerm>, CoreError> {
     let mut object_list: Vec<Vec<Obj>> = Vec::new();
     // (orbit β, objects) -> number of pairings of β writing these objects
     let mut multiplicity: HashMap<(usize, usize), u64> = HashMap::new();
-    // without an external vector every pairing writes distinct objects
-    // (slots and open labels are distinct labels): no merge, direct terms
-    if !tensor.factors.is_empty() && positions.iter().all(|x| !matches!(x, Index::Vector(_))) {
+    // with pairwise distinct slots and open labels (no external vector, no
+    // repeated index) every pairing writes distinct objects: no merge
+    let distinct = positions.iter().collect::<BTreeSet<_>>().len() == positions.len();
+    if distinct && positions.iter().all(|x| !matches!(x, Index::Vector(_))) {
         let mut out = Vec::with_capacity(table.pairings.len() * 2);
         for (p, partner) in table.pairings.iter().enumerate() {
             let mut objects: Vec<Obj> = (0..partner.len())
@@ -852,23 +949,6 @@ pub fn project(tensor: &LoopTensor) -> Result<Vec<FastTerm>, CoreError> {
         }
         out.sort_by(|a, b| (&a.exponents, &a.objects).cmp(&(&b.exponents, &b.objects)));
         return Ok(out);
-    }
-    if tensor.factors.is_empty() {
-        // rank 0: the monomial itself
-        let e: Vec<((i64, i64), i64)> = tensor
-            .shifts
-            .iter()
-            .filter(|(_, k)| **k != 0)
-            .map(|(&ij, &k)| (ij, k))
-            .collect();
-        return Ok(vec![FastTerm {
-            exponents: e,
-            objects: Vec::new(),
-            coefficient: RatFun {
-                num: QPoly::one(),
-                den: Vec::new(),
-            },
-        }]);
     }
     for (p, partner) in table.pairings.iter().enumerate() {
         let mut objects: Vec<Obj> = (0..partner.len())
@@ -992,9 +1072,7 @@ fn has_lorentz(view: AtomView<'_>) -> bool {
 }
 
 fn add_shift(tensor: &mut LoopTensor, i: i64, j: i64, power: i64) -> Option<()> {
-    let entry = tensor.shifts.entry((i.min(j), i.max(j))).or_insert(0);
-    *entry = entry.checked_add(power)?;
-    Some(())
+    add_canonical_shift(&mut tensor.shifts, i, j, power).ok()
 }
 
 fn vector_number(vectors: &mut Vec<Atom>, id: &Atom) -> u32 {
@@ -1135,7 +1213,9 @@ pub fn parse_vakint_monomial(monomial: AtomView<'_>) -> Option<VakintMonomial> {
                         tensor.factors.push((*l, Index::Vector(n)));
                     }
                     (End::Vector(v), End::Vector(w)) => {
-                        spectator = spectator * function!(S.p, v, label) * function!(S.p, w, label);
+                        // a closed external contraction, in dot notation
+                        // like every other scalar product of the output
+                        spectator *= function!(S.dot, function!(S.p, v), function!(S.p, w));
                     }
                 }
             }
@@ -1237,20 +1317,35 @@ pub fn render_vakint_terms(terms: &[FastTerm], parsed: &VakintMonomial, dimensio
 /// The exact projection of one vacuum tensor monomial in Vakint's index
 /// notation (see [`parse_vakint_monomial`] for the grammar), written in the
 /// same notation with scalar products in dot notation and coefficients
-/// rational in `dimension`. `None` when the monomial is outside the grammar
-/// or the core declines it (the caller then uses the general reducer).
+/// rational in `dimension`.
+///
+/// `Ok(None)` when the monomial is outside the grammar or the core declines
+/// it ([`CoreError::is_decline`]); the caller then uses the general reducer.
+/// Internal failures of the core are errors, never a silent fallback.
 ///
 /// The monomial must belong to a vacuum integral: no propagator may depend
 /// on an external momentum.
-pub fn reduce_vakint_monomial(monomial: AtomView<'_>, dimension: &Atom) -> Option<Atom> {
-    let parsed = parse_vakint_monomial(monomial)?;
-    let terms = project(&parsed.tensor).ok()?;
-    Some(render_vakint_terms(&terms, &parsed, dimension))
+pub fn reduce_vakint_monomial(
+    monomial: AtomView<'_>,
+    dimension: &Atom,
+) -> Result<Option<Atom>, CoreError> {
+    let Some(parsed) = parse_vakint_monomial(monomial) else {
+        return Ok(None);
+    };
+    match project(&parsed.tensor) {
+        Ok(terms) => Ok(Some(render_vakint_terms(&terms, &parsed, dimension))),
+        Err(error) if error.is_decline() => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::time::Instant;
+
     use super::*;
+    use crate::{TensorReductionMethod, Vakint, VakintSettings, vk_parse};
 
     fn q(n: i64, d: i64) -> Rational {
         Rational::from((n, d))
@@ -1305,6 +1400,15 @@ mod tests {
         assert_eq!(poly(&[0, 0, 1]).at_four_minus_two(), poly(&[16, -16, 4]));
     }
 
+    /// The root is negated as a rational: `-i64::MIN` is not an `i64`.
+    #[test]
+    fn linear_factor_accepts_the_smallest_root() {
+        let root = i64::MIN;
+        let factor = QPoly::linear(root);
+        assert_eq!(factor.0, [-Rational::from(root), Rational::from(1)]);
+        assert_eq!(factor.eval_i(root), 0);
+    }
+
     #[test]
     fn universal_denominators() {
         // r = 2: lcm(d(d+2), d(d−1)) = (d+2) d (d−1)
@@ -1326,9 +1430,63 @@ mod tests {
         }
         let p = pairings(4);
         // ⟨g^σ, g^σ⟩ = d^2
-        assert_eq!(cycles(&p[0], &p[0]), 2);
+        assert_eq!(cycles(&p[0], &p[0]), Some(2));
         // two different pairings of 4 points: one loop
-        assert_eq!(cycles(&p[0], &p[1]), 1);
+        assert_eq!(cycles(&p[0], &p[1]), Some(1));
+    }
+
+    /// Malformed partner arrays are refused: never an out-of-bounds index
+    /// or an endless walk.
+    #[test]
+    fn cycles_refuses_malformed_pairings() {
+        let p = pairings(4);
+        // different sizes
+        assert_eq!(cycles(&p[0], &pairings(2)[0]), None);
+        // out of range, fixed point, not an involution
+        for malformed in [vec![1u8, 0, 3, 9], vec![0, 1, 3, 2], vec![1, 2, 3, 0]] {
+            assert_eq!(cycles(&malformed, &p[0]), None, "{malformed:?}");
+            assert_eq!(cycles(&p[0], &malformed), None, "{malformed:?}");
+        }
+        // more than 64 points
+        let large: Vec<u8> = (0..66u8).map(|u| u ^ 1).collect();
+        assert_eq!(cycles(&large, &large), None);
+    }
+
+    /// Loops are numbered by `u8`: more loops are refused, never truncated.
+    #[test]
+    fn solve_refuses_too_many_loops() {
+        assert_eq!(solve(&[0; 257]).err(), Some(CoreError::TooManyLoops(257)));
+        assert!(!CoreError::TooManyLoops(257).is_decline());
+        assert!(solve(&[0; 255]).is_ok());
+    }
+
+    /// Too many orbits are refused while they are enumerated, before the dense
+    /// system is allocated, and the Vakint boundary declines the monomial.
+    #[test]
+    fn solve_refuses_too_many_orbits() {
+        let refused = CoreError::TooManyOrbits { limit: MAX_ORBITS };
+        assert!(refused.is_decline());
+        // 10395, 945 and 388 orbits
+        for counts in [vec![1; 12], vec![1; 10], vec![2; 6]] {
+            assert_eq!(solve(&counts).err(), Some(refused.clone()), "{counts:?}");
+        }
+        // 105 orbits, the most of any rank-eight count vector
+        assert_eq!(solve(&[1; 8]).unwrap().orbits.len(), 105);
+
+        Vakint::initialize_vakint_symbols();
+        let monomial = Atom::product((1..=12i64).map(|i| function!(S.k, i, i)));
+        assert_eq!(
+            parse_vakint_monomial(monomial.as_view())
+                .unwrap()
+                .tensor
+                .factors
+                .len(),
+            12
+        );
+        assert_eq!(
+            reduce_vakint_monomial(monomial.as_view(), &vakint_dimension()),
+            Ok(None)
+        );
     }
 
     #[test]
@@ -1435,7 +1593,7 @@ mod tests {
                 for (s, sigma) in t.pairings.iter().enumerate() {
                     let beta = t.orbit_of[s] as usize;
                     let mut power = Rational::from(1);
-                    for _ in 0..cycles(sigma, tau) {
+                    for _ in 0..cycles(sigma, tau).unwrap() {
                         power *= &x;
                     }
                     for alpha in 0..size {
@@ -1514,8 +1672,7 @@ mod tests {
         let terms = project(&tensor).unwrap();
         // pairings of 4 points: 3; orbit monomials of counts (2,1,1) on
         // loops (1,3,2) [count desc, then loop]: {k1², k2·k3} and {k1·k2 k1·k3}
-        let pairings: std::collections::BTreeSet<_> =
-            terms.iter().map(|t| t.objects.clone()).collect();
+        let pairings: BTreeSet<_> = terms.iter().map(|t| t.objects.clone()).collect();
         assert_eq!(pairings.len(), 3);
         for t in &terms {
             // every monomial carries the shift k2² once
@@ -1595,6 +1752,69 @@ mod tests {
         }
     }
 
+    /// A repeated slot merges the pairings that write equal objects:
+    /// k^μ k^μ k^ν k^ν -> (k²)² [g^{μμ} g^{νν} + 2 g^{μν} g^{μν}] / (d (d+2)).
+    #[test]
+    fn duplicate_slots_merge() {
+        let tensor = LoopTensor {
+            factors: vec![
+                (1, Index::Slot(0)),
+                (1, Index::Slot(0)),
+                (1, Index::Slot(1)),
+                (1, Index::Slot(1)),
+            ],
+            shifts: BTreeMap::new(),
+        };
+        let terms = project(&tensor).unwrap();
+        let r4 = single_momentum(2);
+        let same = [
+            Obj::Metric(Index::Slot(0), Index::Slot(0)),
+            Obj::Metric(Index::Slot(1), Index::Slot(1)),
+        ];
+        let crossed = [
+            Obj::Metric(Index::Slot(0), Index::Slot(1)),
+            Obj::Metric(Index::Slot(0), Index::Slot(1)),
+        ];
+        assert_eq!(terms.len(), 2);
+        for t in &terms {
+            assert_eq!(t.exponents, vec![((1, 1), 2)]);
+            if t.objects == same {
+                assert_eq!(t.coefficient, r4);
+            } else {
+                assert_eq!(t.objects, crossed);
+                assert_eq!(t.coefficient, r4.add(&r4));
+            }
+        }
+    }
+
+    /// Shift keys `(j, i)` and `(i, j)` name the same loop scalar product,
+    /// at rank zero and above.
+    #[test]
+    fn noncanonical_shifts_merge() {
+        let shifts = BTreeMap::from([((2, 1), 1), ((1, 2), 1)]);
+        let scalar = LoopTensor {
+            factors: Vec::new(),
+            shifts: shifts.clone(),
+        };
+        let terms = project(&scalar).unwrap();
+        assert_eq!(terms.len(), 1);
+        assert_eq!(terms[0].exponents, vec![((1, 2), 2)]);
+        let tensor = LoopTensor {
+            factors: vec![(1, Index::Slot(0)), (1, Index::Slot(1))],
+            shifts,
+        };
+        let terms = project(&tensor).unwrap();
+        assert_eq!(terms.len(), 1);
+        assert_eq!(terms[0].exponents, vec![((1, 1), 1), ((1, 2), 2)]);
+        assert_eq!(terms[0].coefficient, single_momentum(1));
+        // the canonical sum is checked as well
+        let overflow = LoopTensor {
+            factors: Vec::new(),
+            shifts: BTreeMap::from([((2, 1), i64::MAX), ((1, 2), 1)]),
+        };
+        assert_eq!(project(&overflow), Err(CoreError::ShiftOverflow));
+    }
+
     /// The largest supported instance: rank 12 on three loops (4,4,4),
     /// all slots, with a shift; prints the instance time (`--nocapture`).
     #[test]
@@ -1611,10 +1831,9 @@ mod tests {
             shifts: BTreeMap::from([((1, 3), 2)]),
         };
         let _ = core(&[4, 4, 4]).unwrap();
-        let clock = std::time::Instant::now();
+        let clock = Instant::now();
         let terms = project(&tensor).unwrap();
-        let pairings: std::collections::BTreeSet<_> =
-            terms.iter().map(|t| t.objects.clone()).collect();
+        let pairings: BTreeSet<_> = terms.iter().map(|t| t.objects.clone()).collect();
         assert_eq!(pairings.len(), 10395);
         println!(
             "(4,4,4) instance: {} terms, {} pairings, {:.3} s",
@@ -1644,7 +1863,7 @@ mod tests {
         }
         let mut max_orbits = 0;
         for counts in &shapes {
-            let clock = std::time::Instant::now();
+            let clock = Instant::now();
             let t = solve(counts).unwrap();
             max_orbits = max_orbits.max(t.orbits.len());
             println!(
@@ -1665,8 +1884,6 @@ mod tests {
     }
 
     // -- Vakint notation ----------------------------------------------------
-
-    use crate::{TensorReductionMethod, Vakint, VakintSettings, vk_parse};
 
     fn vakint_dimension() -> Atom {
         Atom::num(4) - Atom::num(2) * vk_parse!("ε").unwrap()
@@ -1752,6 +1969,7 @@ mod tests {
             vk_parse!("k(1,1)*k(1,2)*p(1,1)*p(1,2)").unwrap().as_view(),
             &vakint_dimension(),
         )
+        .unwrap()
         .unwrap();
         let expected = vk_parse!("dot(k(1),k(1))*dot(p(1),p(1))/(4-2*ε)").unwrap();
         assert!((reduced - expected).together().cancel().is_zero());
@@ -1760,6 +1978,7 @@ mod tests {
             vk_parse!("k(1,1)*k(1,2)*k(1,3)*p(1,1)").unwrap().as_view(),
             &vakint_dimension(),
         )
+        .unwrap()
         .unwrap();
         assert!(odd.is_zero());
     }
@@ -1889,6 +2108,7 @@ mod tests {
                         vk_parse!(&numerator).unwrap().as_view(),
                         &dimension,
                     )
+                    .unwrap()
                     .unwrap_or_else(|| panic!("{numerator} is inside the grammar"))
                         * &topo;
                     assert_same(
@@ -1927,6 +2147,103 @@ mod tests {
         }
     }
 
+    /// A closed contraction of two external vectors is written as a dot
+    /// product: the raw dot-notation output of `FastVacuum` equals FeynKit's
+    /// without a further notation conversion and keeps no dummy label.
+    #[test]
+    fn external_contractions_stay_in_dot_notation() {
+        let vakint = Vakint::new().unwrap();
+        for input in [
+            "dot(p(1),p(2))*k(1,1)*k(1,2)*p(3,1)*p(4,2)*topo(I1L(muvsq,1))",
+            "p(1,3)*p(2,3)*k(1,1)*k(1,2)*topo(I1L(muvsq,1))",
+            "dot(p(1),p(2))*topo(I1L(muvsq,1))",
+        ] {
+            let input = vk_parse!(input).unwrap();
+            let reference = vakint
+                .tensor_reduce(
+                    &settings(TensorReductionMethod::FeynKit, true),
+                    input.as_view(),
+                )
+                .unwrap();
+            let fast = vakint
+                .tensor_reduce(
+                    &settings(TensorReductionMethod::FastVacuum, true),
+                    input.as_view(),
+                )
+                .unwrap();
+            let difference = (fast.clone() - &reference).together().cancel();
+            assert!(
+                difference.is_zero(),
+                "{input}: fast {fast}, FeynKit {reference}, difference {difference}"
+            );
+            assert!(
+                !fast.contains_symbol(S.dot_dummy_ind),
+                "{input}: dummy label in {fast}"
+            );
+        }
+        let direct = reduce_vakint_monomial(
+            vk_parse!("p(1,3)*p(2,3)").unwrap().as_view(),
+            &vakint_dimension(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(direct, vk_parse!("dot(p(1),p(2))").unwrap());
+    }
+
+    /// The dimension follows the configured ε symbol.
+    #[test]
+    fn custom_epsilon_symbol() {
+        let vakint = Vakint::new().unwrap();
+        let input =
+            vk_parse!("k(1,1)*k(1,2)*p(1,1)*p(1,2)*k(2,3)*k(2,3)*topo(I2L(muvsq,1,1,1))").unwrap();
+        let with_eps = |method| VakintSettings {
+            epsilon_symbol: "eps".into(),
+            ..settings(method, true)
+        };
+        let reference = vakint
+            .tensor_reduce(&with_eps(TensorReductionMethod::FeynKit), input.as_view())
+            .unwrap();
+        let fast = vakint
+            .tensor_reduce(
+                &with_eps(TensorReductionMethod::FastVacuum),
+                input.as_view(),
+            )
+            .unwrap();
+        assert!((fast.clone() - &reference).together().cancel().is_zero());
+        let default_epsilon = vk_parse!("ε").unwrap();
+        assert!(!fast.contains(default_epsilon.as_view()), "{fast}");
+        assert!(fast.contains(vk_parse!("eps").unwrap().as_view()), "{fast}");
+    }
+
+    /// A propagator carrying an external momentum is not a vacuum integral:
+    /// `FastVacuum` never projects it and behaves exactly like FeynKit. (Topology
+    /// matching currently rejects an unknown integral with an external
+    /// propagator momentum before either backend runs; if it is accepted, its
+    /// numerator stays unprojected in dot notation.)
+    #[test]
+    fn non_vacuum_topology_is_not_projected() {
+        let vakint = Vakint::new().unwrap();
+        let topology = "topo(prop(1,edge(0,1),k(1),muvsq,1)*prop(2,edge(1,0),k(1)+p(1),muvsq,1))";
+        let input = vk_parse!(&format!("k(1,1)*k(1,2)*p(1,1)*p(1,2)*{topology}")).unwrap();
+        let reference = vakint.tensor_reduce(
+            &settings(TensorReductionMethod::FeynKit, true),
+            input.as_view(),
+        );
+        let fast = vakint.tensor_reduce(
+            &settings(TensorReductionMethod::FastVacuum, true),
+            input.as_view(),
+        );
+        match (fast, reference) {
+            (Ok(fast), Ok(reference)) => {
+                let unprojected = vk_parse!(&format!("dot(k(1),p(1))^2*{topology}")).unwrap();
+                assert!((fast.clone() - &reference).expand().is_zero(), "{fast}");
+                assert!((fast.clone() - &unprojected).expand().is_zero(), "{fast}");
+            }
+            (Err(fast), Err(reference)) => assert_eq!(fast.to_string(), reference.to_string()),
+            (fast, reference) => panic!("backends disagree: {fast:?} versus {reference:?}"),
+        }
+    }
+
     /// Timing of the projector against FeynKit on rank-10 and rank-12
     /// numerators (informational, run with `--nocapture`).
     #[test]
@@ -1945,10 +2262,12 @@ mod tests {
         ] {
             let numerator = vk_parse!(&contracted(loop_ids, vector_ids)).unwrap();
             let input = &numerator * vk_parse!(topology(3)).unwrap();
-            let clock = std::time::Instant::now();
-            let _ = reduce_vakint_monomial(numerator.as_view(), &dimension).unwrap();
+            let clock = Instant::now();
+            let _ = reduce_vakint_monomial(numerator.as_view(), &dimension)
+                .unwrap()
+                .unwrap();
             let fast = clock.elapsed();
-            let clock = std::time::Instant::now();
+            let clock = Instant::now();
             let _ = vakint
                 .tensor_reduce(
                     &settings(TensorReductionMethod::FeynKit, true),

@@ -1132,6 +1132,14 @@ mod tests {
                 selected.settings.tensor_reduction_method,
                 TensorReductionMethod::AlphaLoop
             );
+
+            kwargs.set_item("tensor_reduction_method", "fastvacuum")?;
+            let fast = class.call((), Some(&kwargs))?;
+            let fast = fast.extract::<PyRef<'_, VakintWrapper>>()?;
+            assert_eq!(
+                fast.settings.tensor_reduction_method,
+                TensorReductionMethod::FastVacuum
+            );
             Ok(())
         })
         .unwrap();

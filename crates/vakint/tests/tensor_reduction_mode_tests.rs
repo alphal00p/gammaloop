@@ -243,6 +243,19 @@ fn fast_vacuum_method_round_trips_through_its_name() {
 }
 
 #[test]
+fn unknown_method_error_names_every_method() {
+    let error = "fastvacum".parse::<TensorReductionMethod>().unwrap_err();
+    assert!(matches!(
+        &error,
+        VakintError::InvalidTensorReductionMethod(name) if name == "fastvacum"
+    ));
+    let message = error.to_string();
+    for method in ["'alphaloop'", "'feynkit'", "'fastvacuum'"] {
+        assert!(message.contains(method), "{message}");
+    }
+}
+
+#[test]
 fn focused_tensor_structures_match_alphaloop() {
     let alphaloop = vakint_with(TensorReductionMethod::AlphaLoop);
     let feynkit = vakint_with(TensorReductionMethod::FeynKit);

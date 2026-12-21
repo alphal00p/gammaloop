@@ -78,6 +78,23 @@ without requiring FORM. Selecting `TensorReductionMethod::AlphaLoop` uses the hi
 projector: it expands compact dot notation, translates vectors and indices, runs the embedded
 reduction program, and maps the result back to Symbolica.
 
+`TensorReductionMethod::FastVacuum` (`"fastvacuum"`) is an opt-in variant of the native
+dispatch for vacuum topologies. The FeynKit collector still selects the tensor monomials;
+`fast_vacuum_tensor::reduce_vakint_monomial` projects each monomial within its grammar
+(loop momenta with free, internal or external-vector contractions, loop and external dot
+powers, loop-independent spectators) and FeynKit reduces every monomial it declines.
+The projector solves the orbit-Gram system of the index-permutation group exactly over
+$QQ(d)$: one unknown per owner multigraph, numerators interpolated over the universal
+denominator and proven identically in $d$. Its core tables are memoised per count vector,
+up to rank `fast_vacuum_tensor::MAX_RANK` (12) and `fast_vacuum_tensor::MAX_ORBITS` (256)
+owner multigraphs. The orbit limit bounds the dense exact inversion; every count vector on
+at most five loop momenta or of rank at most 8 is within it. A rank or orbit count above
+its limit or an exponent overflow declines the monomial; an internal solver failure is the
+`VakintError::FastVacuum` error, never a silent fallback. Non-vacuum topologies and the
+RustRed scalar-admission pass keep the FeynKit reducer, and the default backend stays
+FeynKit. Both native backends hand five-loop RustRed integrals compact scalar products,
+whatever output notation the settings request.
+
 Dot conversion visits every normalized dot power once, reserving existing dummy
 indices and numeric source slots before assigning fresh ones. Each copy of a powered scalar sum receives
 an independent dummy scope. Graph numerator products and scalar spectators stay
@@ -125,7 +142,8 @@ the configured Python executable. `validate_settings` checks only dependencies r
 selected evaluation order, validates the loop-normalization expression, and enforces FORM >=
 4.2.1 and pySecDec >= 1.6.4 when those tools are selected. `evaluate` and `evaluate_integral`
 perform this validation; the narrower `tensor_reduce` stage does not validate scalar-evaluation
-dependencies. Native FeynKit tensor reduction can therefore run without those external tools.
+dependencies. Native FeynKit and FastVacuum tensor reduction can therefore run without those
+external tools.
 
 Backend expression serialization follows the exact atom tree and symbol identities,
 independently of display callbacks. A complex numeric atom is written from its

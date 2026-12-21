@@ -245,6 +245,7 @@ use version_compare::{Cmp, compare_to};
 use symbols::SYMBOL_REGISTRY;
 use symbols::{EXTERNAL_MOMENTUM_SYMBOL, LOOP_MOMENTUM_SYMBOL, METRIC_SYMBOL, S};
 
+use crate::fast_vacuum_tensor::CoreError as FastVacuumError;
 use crate::{
     symbols::DOT_SYMBOL,
     utils::{get_full_name, pysecdec_encode, to_symbol, undress_vakint_symbols},
@@ -541,8 +542,15 @@ pub enum VakintError {
     FeynKitBridgeSyntax(String),
     #[error("unsupported Spenso dot containing an integrated loop momentum: {0}")]
     FeynKitLoopDot(String),
-    #[error("unknown numerator tensor reduction method '{0}'; expected 'alphaloop' or 'feynkit'")]
+    #[error(
+        "unknown numerator tensor reduction method '{0}'; expected 'alphaloop', 'feynkit', or 'fastvacuum'"
+    )]
     InvalidTensorReductionMethod(String),
+    /// An internal failure of the exact vacuum projector of
+    /// [`TensorReductionMethod::FastVacuum`]; monomials outside its domain fall
+    /// back to FeynKit instead.
+    #[error("fast vacuum tensor projection: {0}")]
+    FastVacuum(#[from] FastVacuumError),
     #[error("invalid n_cores = {n_cores}: {reason}")]
     InvalidNCores { n_cores: usize, reason: String },
     #[error("{0}")]
@@ -2840,8 +2848,9 @@ pub enum InputFloatRationalizationPrecision {
 /// `FastVacuum` reduces every vacuum tensor monomial it accepts with the exact
 /// orbit-Gram projector of [`fast_vacuum_tensor`] (coefficients rational in
 /// the dimension, proven identically in `d`, ranks up to
-/// [`fast_vacuum_tensor::MAX_RANK`], any number of loops) and every other
-/// monomial with FeynKit. It does not require FORM either.
+/// [`fast_vacuum_tensor::MAX_RANK`], index distributions with at most
+/// [`fast_vacuum_tensor::MAX_ORBITS`] orbits) and every other monomial with
+/// FeynKit. It does not require FORM either.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TensorReductionMethod {
     AlphaLoop,
@@ -4299,7 +4308,7 @@ impl VakintTerm {
         let compact = (settings.rustred_artifact_path.is_some() || vakint.has_rustred_loop(5))
             && matches!(
                 settings.tensor_reduction_method,
-                TensorReductionMethod::FeynKit
+                TensorReductionMethod::FeynKit | TensorReductionMethod::FastVacuum
             )
             && vakint
                 .topologies
@@ -4554,12 +4563,21 @@ impl VakintTerm {
                         unreachable!("map_collects visits only collector wrappers")
                     };
                     let term = collected.iter().next().expect("collector wrapper payload");
-                    if fast_vacuum
-                        && let Some(value) =
-                            fast_vacuum_tensor::reduce_vakint_monomial(term, reducer.dimension())
-                    {
-                        **out = value;
-                        return;
+                    if fast_vacuum {
+                        // Monomials outside the projector's domain fall back
+                        // to FeynKit; internal projector failures propagate.
+                        match fast_vacuum_tensor::reduce_vakint_monomial(term, reducer.dimension())
+                        {
+                            Ok(Some(value)) => {
+                                **out = value;
+                                return;
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                failure = Some(error.into());
+                                return;
+                            }
+                        }
                     }
                     match Self::tensor_reduce_feynkit_term(
                         term,

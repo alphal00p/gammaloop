@@ -199,11 +199,17 @@ versions with the result; a generic citation to the package does not encode thos
 
 == Tensor-reduction backends
 <tensor-reduction-backends>
-Numerator tensor reduction has two backends. `"feynkit"` is the default:
+Numerator tensor reduction has three backends. `"feynkit"` is the default:
 it uses the native FeynKit projector, supports ranks through 20, and
 does not need FORM for the tensor-reduction step. `"alphaloop"`
 explicitly selects the historical FORM implementation, whose bundled
-projector tables cover ranks through 10:
+projector tables cover ranks through 10. `"fastvacuum"` is an opt-in
+native backend for vacuum integrals: it reduces each tensor monomial of
+rank up to 12 with an exact projector whose coefficients are rational
+in the dimension, and uses FeynKit for every other monomial (including
+those of rank 10 or 12 that spread over so many loop momenta that the
+exact system exceeds its size limit) and for non-vacuum topologies. Its
+results agree exactly with `"feynkit"`, and it does not need FORM either:
 
 // docs-example: compile
 ```python
