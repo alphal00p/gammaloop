@@ -1395,7 +1395,7 @@
 <a href=#1394 id=1394 data-nosnippet>1394</a>            num.state.expr = num
 <a href=#1395 id=1395 data-nosnippet>1395</a>                .state
 <a href=#1396 id=1396 data-nosnippet>1396</a>                .expr
-<a href=#1397 id=1397 data-nosnippet>1397</a>                .multiply(<span class="self">self</span>.graph.global_prefactor.scoped_num()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#1397 id=1397 data-nosnippet>1397</a>                .try_mul(<span class="kw-2">&amp;</span><span class="self">self</span>.graph.global_prefactor.scoped_num()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#1398 id=1398 data-nosnippet>1398</a>        }
 <a href=#1399 id=1399 data-nosnippet>1399</a>
 <a href=#1400 id=1400 data-nosnippet>1400</a>        <span class="kw">let </span>numerator = num.to_d_dim(GS.dim)<span class="question-mark">?</span>;
@@ -1436,7 +1436,7 @@
 <a href=#1435 id=1435 data-nosnippet>1435</a>            config.model,
 <a href=#1436 id=1436 data-nosnippet>1436</a>            |e: <span class="kw-2">&amp;</span><span class="kw">crate</span>::graph::Edge| e.extra_data.vakint_edge_power.unwrap_or(<span class="number">1</span>),
 <a href=#1437 id=1437 data-nosnippet>1437</a>        ))<span class="question-mark">?</span>;
-<a href=#1438 id=1438 data-nosnippet>1438</a>        <span class="kw">let </span><span class="kw-2">mut </span>four_dimensional_integrand = simplified.divide(<span class="kw-2">&amp;</span>denominator.expr)<span class="question-mark">?</span>;
+<a href=#1438 id=1438 data-nosnippet>1438</a>        <span class="kw">let </span><span class="kw-2">mut </span>four_dimensional_integrand = simplified.try_div(<span class="kw-2">&amp;</span>denominator.expr)<span class="question-mark">?</span>;
 <a href=#1439 id=1439 data-nosnippet>1439</a>
 <a href=#1440 id=1440 data-nosnippet>1440</a>        <span class="comment">// println!("Four-dimensional integrand: {}", four_dimensional_integrand);
 <a href=#1441 id=1441 data-nosnippet>1441</a>

@@ -229,7 +229,7 @@
 <a href=#228 id=228 data-nosnippet>228</a>            without: current.subgraph(),
 <a href=#229 id=229 data-nosnippet>229</a>        }
 <a href=#230 id=230 data-nosnippet>230</a>        .own(<span class="kw-2">&amp;</span>resnum)<span class="question-mark">?
-<a href=#231 id=231 data-nosnippet>231</a>        </span>.multiply(global_num)<span class="question-mark">?</span>;
+<a href=#231 id=231 data-nosnippet>231</a>        </span>.try_mul(<span class="kw-2">&amp;</span>global_num)<span class="question-mark">?</span>;
 <a href=#232 id=232 data-nosnippet>232</a>        <span class="macro">debug_tags!</span>(#generation, #profile, #uv, #numerator, #dump;
 <a href=#233 id=233 data-nosnippet>233</a>            stage = <span class="string">"final_cograph_numerator_ready"</span>,
 <a href=#234 id=234 data-nosnippet>234</a>            graph = %graph.name,
@@ -327,7 +327,7 @@
 <a href=#326 id=326 data-nosnippet>326</a>            without: current.subgraph(),
 <a href=#327 id=327 data-nosnippet>327</a>        }
 <a href=#328 id=328 data-nosnippet>328</a>        .own(<span class="kw-2">&amp;</span>resnum)<span class="question-mark">?
-<a href=#329 id=329 data-nosnippet>329</a>        </span>.multiply(global_num)<span class="question-mark">?</span>;
+<a href=#329 id=329 data-nosnippet>329</a>        </span>.try_mul(<span class="kw-2">&amp;</span>global_num)<span class="question-mark">?</span>;
 <a href=#330 id=330 data-nosnippet>330</a>        <span class="kw">let </span>localizer = <span class="self">self</span>.localizer.with_independent_source_sum();
 <a href=#331 id=331 data-nosnippet>331</a>        <span class="macro">debug_tags!</span>(#generation, #profile, #uv, #numerator, #dump;
 <a href=#332 id=332 data-nosnippet>332</a>            stage = <span class="string">"final_cograph_numerator_ready"</span>,
@@ -489,7 +489,7 @@
 <a href=#488 id=488 data-nosnippet>488</a>                <span class="comment">// Plan one product while retaining its two ordinary factors.
 <a href=#489 id=489 data-nosnippet>489</a>                // The chosen occurrence-local route is replayed separately on
 <a href=#490 id=490 data-nosnippet>490</a>                // the body and the small scalar carrier, never on expanded rows.
-<a href=#491 id=491 data-nosnippet>491</a>                </span><span class="kw">let </span>source_numerator = entry.rhs.clone().multiply(resnum.clone())<span class="question-mark">?</span>;
+<a href=#491 id=491 data-nosnippet>491</a>                </span><span class="kw">let </span>source_numerator = entry.rhs.try_mul(<span class="kw-2">&amp;</span>resnum)<span class="question-mark">?</span>;
 <a href=#492 id=492 data-nosnippet>492</a>                <span class="kw">let </span>(<span class="kw-2">mut </span>factors, localized) = localizer
 <a href=#493 id=493 data-nosnippet>493</a>                    .projected_cff_from_soft_momentum_proposals(
 <a href=#494 id=494 data-nosnippet>494</a>                        graph,

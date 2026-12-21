@@ -204,8 +204,8 @@
 <a href=#203 id=203 data-nosnippet>203</a>            .claim_private_indices(feynkit_graph::symbols::projector_scope())<span class="question-mark">?</span>;
 <a href=#204 id=204 data-nosnippet>204</a>        <span class="kw">let </span>full_numerator = diagram
 <a href=#205 id=205 data-nosnippet>205</a>            .numerator()<span class="question-mark">?
-<a href=#206 id=206 data-nosnippet>206</a>            </span>.multiply(<span class="kw-2">&amp;</span>prefactor)<span class="question-mark">?
-<a href=#207 id=207 data-nosnippet>207</a>            </span>.multiply(<span class="kw-2">&amp;</span>projector)<span class="question-mark">?</span>;
+<a href=#206 id=206 data-nosnippet>206</a>            </span>.try_mul(<span class="kw-2">&amp;</span>prefactor)<span class="question-mark">?
+<a href=#207 id=207 data-nosnippet>207</a>            </span>.try_mul(<span class="kw-2">&amp;</span>projector)<span class="question-mark">?</span>;
 <a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">let </span>external_colour_indices = <span class="self">Self</span>::external_colour_indices(<span class="kw-2">&amp;</span>diagram)<span class="question-mark">?</span>;
 <a href=#209 id=209 data-nosnippet>209</a>        <span class="self">Self</span>::require_contracted_indices(<span class="kw-2">&amp;</span>full_numerator, |slot| {
 <a href=#210 id=210 data-nosnippet>210</a>            external_colour_indices.contains(slot)

@@ -66,7 +66,7 @@
 <a href=#65 id=65 data-nosnippet>65</a>            .subtract(<span class="kw-2">&amp;</span>graph.initial_state_cut);
 <a href=#66 id=66 data-nosnippet>66</a>        <span class="kw">let </span>outside_numerator = graph.numerator(<span class="kw-2">&amp;</span>reduced, to_contract)<span class="question-mark">?</span>.state.expr;
 <a href=#67 id=67 data-nosnippet>67</a>        <span class="kw">let </span>global = graph.global_numerator()<span class="question-mark">?</span>;
-<a href=#68 id=68 data-nosnippet>68</a>        <span class="kw">let </span>analysis_numerator = expr.clone().multiply(outside_numerator)<span class="question-mark">?</span>.multiply(global)<span class="question-mark">?</span>;
+<a href=#68 id=68 data-nosnippet>68</a>        <span class="kw">let </span>analysis_numerator = expr.try_mul(<span class="kw-2">&amp;</span>outside_numerator)<span class="question-mark">?</span>.try_mul(<span class="kw-2">&amp;</span>global)<span class="question-mark">?</span>;
 <a href=#69 id=69 data-nosnippet>69</a>
 <a href=#70 id=70 data-nosnippet>70</a>        <span class="kw">let </span>localizing_integrand = GS.localizing_integrand(integrated_node.lmb());
 <a href=#71 id=71 data-nosnippet>71</a>        <span class="comment">// Integration replaces the contracted spinney by an independent

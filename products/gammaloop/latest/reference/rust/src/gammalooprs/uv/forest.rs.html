@@ -397,7 +397,7 @@
 <a href=#396 id=396 data-nosnippet>396</a>            <span class="kw">if </span>retained_prefactor.is_none() {
 <a href=#397 id=397 data-nosnippet>397</a>                <span class="kw">let </span>overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())<span class="question-mark">?</span>;
 <a href=#398 id=398 data-nosnippet>398</a>                retained_prefactor =
-<a href=#399 id=399 data-nosnippet>399</a>                    <span class="prelude-val">Some</span>(graph.global_prefactor.scoped_product()<span class="question-mark">?</span>.multiply(overall)<span class="question-mark">?</span>);
+<a href=#399 id=399 data-nosnippet>399</a>                    <span class="prelude-val">Some</span>(graph.global_prefactor.scoped_product()<span class="question-mark">?</span>.try_mul(<span class="kw-2">&amp;</span>overall)<span class="question-mark">?</span>);
 <a href=#400 id=400 data-nosnippet>400</a>            }
 <a href=#401 id=401 data-nosnippet>401</a>            <span class="kw">let </span>prefactor = retained_prefactor
 <a href=#402 id=402 data-nosnippet>402</a>                .as_ref()
@@ -406,7 +406,7 @@
 <a href=#405 id=405 data-nosnippet>405</a>            <span class="kw">let </span>cooking = CookSettings::indices()
 <a href=#406 id=406 data-nosnippet>406</a>                .with_mode(CookMode::ReversibleEncoding)
 <a href=#407 id=407 data-nosnippet>407</a>                .with_representation_payloads(<span class="bool-val">true</span>, <span class="bool-val">true</span>);
-<a href=#408 id=408 data-nosnippet>408</a>            <span class="kw">let </span>physical = physical.multiply(prefactor)<span class="question-mark">?</span>;
+<a href=#408 id=408 data-nosnippet>408</a>            <span class="kw">let </span>physical = physical.try_mul(<span class="kw-2">&amp;</span>prefactor)<span class="question-mark">?</span>;
 <a href=#409 id=409 data-nosnippet>409</a>            <span class="macro">debug_tags!</span>(#generation, #uv, #inspect, #dump;
 <a href=#410 id=410 data-nosnippet>410</a>                log.expression = physical.expression(),
 <a href=#411 id=411 data-nosnippet>411</a>                dod = n.data.spinney.dod,

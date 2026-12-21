@@ -398,7 +398,7 @@
 <a href=#397 id=397 data-nosnippet>397</a>            <span class="kw">let </span>numerator = numerator
 <a href=#398 id=398 data-nosnippet>398</a>                .state
 <a href=#399 id=399 data-nosnippet>399</a>                .expr
-<a href=#400 id=400 data-nosnippet>400</a>                .multiply(prefactor)
+<a href=#400 id=400 data-nosnippet>400</a>                .try_mul(<span class="kw-2">&amp;</span>prefactor)
 <a href=#401 id=401 data-nosnippet>401</a>                .unwrap()
 <a href=#402 id=402 data-nosnippet>402</a>                .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
 <a href=#403 id=403 data-nosnippet>403</a>                    color: <span class="prelude-val">Some</span>(idenso::color::ColorSimplifySettings::default()),

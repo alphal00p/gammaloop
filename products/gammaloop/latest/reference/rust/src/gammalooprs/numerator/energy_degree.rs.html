@@ -2120,8 +2120,8 @@
 <a href=#2119 id=2119 data-nosnippet>2119</a>            .scoped_product()
 <a href=#2120 id=2120 data-nosnippet>2120</a>            .expect(<span class="string">"validated global prefactor must have compatible tensor ports"</span>);
 <a href=#2121 id=2121 data-nosnippet>2121</a>        <span class="kw">let </span>numerator = numerator
-<a href=#2122 id=2122 data-nosnippet>2122</a>            .multiply(prefactor)
-<a href=#2123 id=2123 data-nosnippet>2123</a>            .and_then(|value| value.multiply(overall_factor))
+<a href=#2122 id=2122 data-nosnippet>2122</a>            .try_mul(<span class="kw-2">&amp;</span>prefactor)
+<a href=#2123 id=2123 data-nosnippet>2123</a>            .and_then(|value| value.try_mul(<span class="kw-2">&amp;</span>overall_factor))
 <a href=#2124 id=2124 data-nosnippet>2124</a>            .expect(<span class="string">"the complete numerator must have compatible tensor ports"</span>);
 <a href=#2125 id=2125 data-nosnippet>2125</a>        <span class="kw">super</span>::AppliedFeynmanRule::from_tensor(numerator)
 <a href=#2126 id=2126 data-nosnippet>2126</a>            .get_single_atom()

@@ -735,7 +735,7 @@
 <a href=#734 id=734 data-nosnippet>734</a>            .numerator(<span class="kw-2">&amp;</span>remaining, contracted)<span class="question-mark">?
 <a href=#735 id=735 data-nosnippet>735</a>            </span>.state
 <a href=#736 id=736 data-nosnippet>736</a>            .expr
-<a href=#737 id=737 data-nosnippet>737</a>            .multiply(<span class="self">self</span>.graph.global_numerator()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#737 id=737 data-nosnippet>737</a>            .try_mul(<span class="kw-2">&amp;</span><span class="self">self</span>.graph.global_numerator()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#738 id=738 data-nosnippet>738</a>        <span class="comment">// Capacity analysis borrows the complete typed product at the existing
 <a href=#739 id=739 data-nosnippet>739</a>        // CFF Atom boundary; stored numerator families remain typed.
 <a href=#740 id=740 data-nosnippet>740</a>        </span><span class="kw">let </span>analysis = coefficient
@@ -745,8 +745,8 @@
 <a href=#744 id=744 data-nosnippet>744</a>                <span class="prelude-val">Ok</span>(entry
 <a href=#745 id=745 data-nosnippet>745</a>                    .rhs
 <a href=#746 id=746 data-nosnippet>746</a>                    .clone()
-<a href=#747 id=747 data-nosnippet>747</a>                    .multiply(cograph_numerator.clone())<span class="question-mark">?
-<a href=#748 id=748 data-nosnippet>748</a>                    </span>.multiply(finite_coefficient.clone())<span class="question-mark">?
+<a href=#747 id=747 data-nosnippet>747</a>                    .try_mul(<span class="kw-2">&amp;</span>cograph_numerator)<span class="question-mark">?
+<a href=#748 id=748 data-nosnippet>748</a>                    </span>.try_mul(finite_coefficient)<span class="question-mark">?
 <a href=#749 id=749 data-nosnippet>749</a>                    </span>.expression()
 <a href=#750 id=750 data-nosnippet>750</a>                    .clone())
 <a href=#751 id=751 data-nosnippet>751</a>            })
@@ -1197,7 +1197,7 @@
 <a href=#1196 id=1196 data-nosnippet>1196</a>                .numerator(<span class="kw-2">&amp;</span>remaining, integrated_node.subgraph())<span class="question-mark">?
 <a href=#1197 id=1197 data-nosnippet>1197</a>                </span>.state
 <a href=#1198 id=1198 data-nosnippet>1198</a>                .expr;
-<a href=#1199 id=1199 data-nosnippet>1199</a>            <span class="kw">let </span>analysis = expr.clone().multiply(outside)<span class="question-mark">?</span>;
+<a href=#1199 id=1199 data-nosnippet>1199</a>            <span class="kw">let </span>analysis = expr.try_mul(<span class="kw-2">&amp;</span>outside)<span class="question-mark">?</span>;
 <a href=#1200 id=1200 data-nosnippet>1200</a>            <span class="kw">let </span>source =
 <a href=#1201 id=1201 data-nosnippet>1201</a>                <span class="self">self</span>.source_in_frame(integrated_node.subgraph(), <span class="kw-2">&amp;</span>[analysis.expression().clone()])<span class="question-mark">?</span>;
 <a href=#1202 id=1202 data-nosnippet>1202</a>            <span class="kw">let </span>active = source.multiply_key_mapped(
@@ -1511,7 +1511,7 @@
 <a href=#1510 id=1510 data-nosnippet>1510</a>                    }
 <a href=#1511 id=1511 data-nosnippet>1511</a>                }
 <a href=#1512 id=1512 data-nosnippet>1512</a>                <span class="kw">let </span>coefficient = coefficient.with_produced_expression(expression)<span class="question-mark">?</span>;
-<a href=#1513 id=1513 data-nosnippet>1513</a>                <span class="prelude-val">Ok</span>(product.multiply(coefficient)<span class="question-mark">?</span>)
+<a href=#1513 id=1513 data-nosnippet>1513</a>                <span class="prelude-val">Ok</span>(product.try_mul(<span class="kw-2">&amp;</span>coefficient)<span class="question-mark">?</span>)
 <a href=#1514 id=1514 data-nosnippet>1514</a>            },
 <a href=#1515 id=1515 data-nosnippet>1515</a>        )<span class="question-mark">?</span>;
 <a href=#1516 id=1516 data-nosnippet>1516</a>        <span class="kw">let </span>(active, frozen_integrands) =

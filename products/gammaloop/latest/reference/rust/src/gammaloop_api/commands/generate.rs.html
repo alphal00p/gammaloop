@@ -2263,7 +2263,7 @@
 <a href=#2262 id=2262 data-nosnippet>2262</a>        <span class="kw">let </span>contracted = diagram
 <a href=#2263 id=2263 data-nosnippet>2263</a>            .numerator()
 <a href=#2264 id=2264 data-nosnippet>2264</a>            .unwrap()
-<a href=#2265 id=2265 data-nosnippet>2265</a>            .multiply(diagram.projector())
+<a href=#2265 id=2265 data-nosnippet>2265</a>            .try_mul(diagram.projector())
 <a href=#2266 id=2266 data-nosnippet>2266</a>            .unwrap();
 <a href=#2267 id=2267 data-nosnippet>2267</a>        <span class="macro">assert!</span>(contracted.structure().logical_slots().is_empty());
 <a href=#2268 id=2268 data-nosnippet>2268</a>    }

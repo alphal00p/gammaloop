@@ -6241,6 +6241,17 @@
                 "members": []
               },
               {
+                "name": "collect_dummies",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Merge summands which are equal up to renaming their dummy indices.\n\nReturns\n-------\nTensorExpression\n    An equivalent expression. Untouched summands and directly merged\n    summands keep their written index labels; summands which fall back\n    to canonicalization may be relabelled.\n\nRaises\n------\nCanonicalizationError\n    Summands which a renaming cannot merge directly cannot be\n    canonicalized.\n\nNotes\n-----\nA summand which equals another one under a renaming of its contracted\nindices is merged directly: the group keeps the labels of its first\nsummand, with the summed coefficient. Other candidates, and summands\nwhich may vanish by antisymmetry, fall back to canonicalization as\nwith canonize(), which may relabel any summand it processes. Unlike\ncanonize(), the labels of the result therefore depend on the written\ninput, so use canonize() for labels which must agree across\nindependently constructed expressions. An expression with unresolved\npositional ports is returned unchanged, as their identities depend on\nthe order of its factors.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> space = Representation.euc(2)\n>>> M = TensorName(\"M\")(space, space)\n>>> v = TensorName(\"v\")(space)\n>>> total = M(\"i\", \"j\") * v(\"j\") + M(\"i\", \"k\") * v(\"k\")\n>>> collected = total.collect_dummies()\n>>> collected.rank\n1\n>>> collected.canonize() == total.canonize()\nTrue"
+                },
+                "signature": "def collect_dummies(self) -> TensorExpression:",
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "dirac_adjoint",
                 "kind": "method",
                 "docs": {
@@ -7771,7 +7782,7 @@
                     "kind": "overload",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Contract one chosen pair of axes between two tensors.\n\nParameters\n----------\nrhs : TensorExpression, Tensor, or TensorNetwork\n    Tensor to contract with this tensor.\nleft, right : int\n    Zero-based axis positions in this tensor and rhs, respectively.\n    The representations must be compatible under contraction.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    A symbolic tensor unless rhs carries component data, in which case\n    a lazy TensorNetwork is returned.\n\nNotes\n-----\nOther axes remain external. Axis numbers refer to ``axes``.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> contracted = A.contract_ports(A, left=1, right=0)\n>>> contracted.rank\n2"
+                      "body": "Contract one chosen pair of axes between two tensors.\n\nParameters\n----------\nrhs : TensorExpression, Tensor, or TensorNetwork\n    Tensor to contract with this tensor.\nleft, right : int\n    Zero-based axis positions in this tensor and rhs, respectively.\n    The representations must be compatible under contraction.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    A symbolic tensor unless rhs carries component data, in which case\n    a lazy TensorNetwork is returned.\n\nNotes\n-----\nOther axes remain external. Axis numbers refer to ``axes``. Dummy labels\ncontracted inside either operand are private to it and are renamed apart\nwhen they would meet a label of the other operand; external axes keep\ntheir labels.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> contracted = A.contract_ports(A, left=1, right=0)\n>>> contracted.rank\n2"
                     },
                     "signature": "def contract_ports(self, rhs: TensorExpression | Expression, *, left: int, right: int) -> TensorExpression:",
                     "default": null,
@@ -7816,7 +7827,7 @@
                     "kind": "overload",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Contract one chosen pair of axes between two tensors.\n\nParameters\n----------\nrhs : TensorExpression, Tensor, or TensorNetwork\n    Tensor to contract with this tensor.\nleft, right : int\n    Zero-based axis positions in this tensor and rhs, respectively.\n    The representations must be compatible under contraction.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    A symbolic tensor unless rhs carries component data, in which case\n    a lazy TensorNetwork is returned.\n\nNotes\n-----\nOther axes remain external. Axis numbers refer to ``axes``.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> contracted = A.contract_ports(A, left=1, right=0)\n>>> contracted.rank\n2"
+                      "body": "Contract one chosen pair of axes between two tensors.\n\nParameters\n----------\nrhs : TensorExpression, Tensor, or TensorNetwork\n    Tensor to contract with this tensor.\nleft, right : int\n    Zero-based axis positions in this tensor and rhs, respectively.\n    The representations must be compatible under contraction.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    A symbolic tensor unless rhs carries component data, in which case\n    a lazy TensorNetwork is returned.\n\nNotes\n-----\nOther axes remain external. Axis numbers refer to ``axes``. Dummy labels\ncontracted inside either operand are private to it and are renamed apart\nwhen they would meet a label of the other operand; external axes keep\ntheir labels.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> contracted = A.contract_ports(A, left=1, right=0)\n>>> contracted.rank\n2"
                     },
                     "signature": "def contract_ports(self, rhs: Union[Tensor, TensorNetwork], *, left: int, right: int) -> TensorNetwork:",
                     "default": null,
@@ -7870,7 +7881,7 @@
                     "kind": "overload",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Multiply two tensors along explicitly selected matrix channels.\n\nParameters\n----------\nrhs : TensorExpression, Tensor, or TensorNetwork\n    Next factor in the ordered matrix product.\nleft, right : tuple of int and int\n    (input_axis, output_axis) in this tensor and rhs, respectively.\n    The left output contracts with the right input. Other axes are\n    retained as spectator axes.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands return TensorExpression. A concrete rhs produces\n    a TensorNetwork that retains its data.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> product = A.compose(A, left=(0, 1), right=(0, 1))\n>>> product.rank\n2"
+                      "body": "Multiply two tensors along explicitly selected matrix channels.\n\nParameters\n----------\nrhs : TensorExpression, Tensor, or TensorNetwork\n    Next factor in the ordered matrix product.\nleft, right : tuple of int and int\n    (input_axis, output_axis) in this tensor and rhs, respectively.\n    The left output contracts with the right input. Other axes are\n    retained as spectator axes.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands return TensorExpression. A concrete rhs produces\n    a TensorNetwork that retains its data.\n\nNotes\n-----\nDummy labels contracted inside either operand are private to it and are\nrenamed apart when they would meet a label of the other operand; channel\nand spectator axes keep their labels.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> product = A.compose(A, left=(0, 1), right=(0, 1))\n>>> product.rank\n2"
                     },
                     "signature": "def compose(self, rhs: TensorExpression | Expression, *, left: tuple[int, int], right: tuple[int, int]) -> TensorExpression:",
                     "default": null,
@@ -7915,7 +7926,7 @@
                     "kind": "overload",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Multiply two tensors along explicitly selected matrix channels.\n\nParameters\n----------\nrhs : TensorExpression, Tensor, or TensorNetwork\n    Next factor in the ordered matrix product.\nleft, right : tuple of int and int\n    (input_axis, output_axis) in this tensor and rhs, respectively.\n    The left output contracts with the right input. Other axes are\n    retained as spectator axes.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands return TensorExpression. A concrete rhs produces\n    a TensorNetwork that retains its data.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> product = A.compose(A, left=(0, 1), right=(0, 1))\n>>> product.rank\n2"
+                      "body": "Multiply two tensors along explicitly selected matrix channels.\n\nParameters\n----------\nrhs : TensorExpression, Tensor, or TensorNetwork\n    Next factor in the ordered matrix product.\nleft, right : tuple of int and int\n    (input_axis, output_axis) in this tensor and rhs, respectively.\n    The left output contracts with the right input. Other axes are\n    retained as spectator axes.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands return TensorExpression. A concrete rhs produces\n    a TensorNetwork that retains its data.\n\nNotes\n-----\nDummy labels contracted inside either operand are private to it and are\nrenamed apart when they would meet a label of the other operand; channel\nand spectator axes keep their labels.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> product = A.compose(A, left=(0, 1), right=(0, 1))\n>>> product.rank\n2"
                     },
                     "signature": "def compose(self, rhs: Union[Tensor, TensorNetwork], *, left: tuple[int, int], right: tuple[int, int]) -> TensorNetwork:",
                     "default": null,
@@ -8124,7 +8135,7 @@
             "source": {
               "identifier": "spynso3::TensorFunctionLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7495,
+              "line": 7556,
               "column": 1
             }
           },
@@ -8440,7 +8451,7 @@
             "source": {
               "identifier": "spynso3::TensorLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7566,
+              "line": 7627,
               "column": 1
             }
           },
@@ -9146,7 +9157,7 @@
             "source": {
               "identifier": "spynso3::TensorName",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 8049,
+              "line": 8110,
               "column": 1
             }
           },
@@ -10505,7 +10516,7 @@
             "source": {
               "identifier": "spynso3::TensorNetwork",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 8604,
+              "line": 8665,
               "column": 1
             }
           },
@@ -11552,7 +11563,7 @@
             "source": {
               "identifier": "spynso3::TensorPattern",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10112,
+              "line": 10173,
               "column": 1
             }
           },
@@ -11648,7 +11659,7 @@
             "source": {
               "identifier": "spynso3::TensorRule",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10751,
+              "line": 10812,
               "column": 1
             }
           },
@@ -11825,7 +11836,7 @@
             "source": {
               "identifier": "spynso3::TensorStructure",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10823,
+              "line": 10884,
               "column": 1
             }
           },
@@ -11853,7 +11864,7 @@
             "source": {
               "identifier": "spynso3::Nc",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11054,
+              "line": 11115,
               "column": 1
             }
           },
@@ -11881,7 +11892,7 @@
             "source": {
               "identifier": "spynso3::as_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11069,
+              "line": 11130,
               "column": 1
             }
           },
@@ -12102,7 +12113,7 @@
             "source": {
               "identifier": "spynso3::chain",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11097,
+              "line": 11158,
               "column": 1
             }
           },
@@ -12233,7 +12244,7 @@
             "source": {
               "identifier": "spynso3::dot",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11233,
+              "line": 11294,
               "column": 1
             }
           },
@@ -12261,7 +12272,7 @@
             "source": {
               "identifier": "spynso3::format_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11325,
+              "line": 11386,
               "column": 1
             }
           },
@@ -12289,7 +12300,7 @@
             "source": {
               "identifier": "spynso3::formatted",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11358,
+              "line": 11419,
               "column": 1
             }
           },
@@ -12317,7 +12328,7 @@
             "source": {
               "identifier": "spynso3::load_math_font",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11399,
+              "line": 11460,
               "column": 1
             }
           },
@@ -12345,7 +12356,7 @@
             "source": {
               "identifier": "spynso3::set_symbolica_rayon_enabled",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11423,
+              "line": 11484,
               "column": 1
             }
           },
@@ -12373,7 +12384,7 @@
             "source": {
               "identifier": "spynso3::to_html",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11449,
+              "line": 11510,
               "column": 1
             }
           },
@@ -12401,7 +12412,7 @@
             "source": {
               "identifier": "spynso3::to_svg",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11491,
+              "line": 11552,
               "column": 1
             }
           },
@@ -12429,7 +12440,7 @@
             "source": {
               "identifier": "spynso3::to_typst",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11533,
+              "line": 11594,
               "column": 1
             }
           },
@@ -12457,7 +12468,7 @@
             "source": {
               "identifier": "spynso3::to_typst_project",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11568,
+              "line": 11629,
               "column": 1
             }
           },
@@ -12678,7 +12689,7 @@
             "source": {
               "identifier": "spynso3::trace",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11609,
+              "line": 11670,
               "column": 1
             }
           }

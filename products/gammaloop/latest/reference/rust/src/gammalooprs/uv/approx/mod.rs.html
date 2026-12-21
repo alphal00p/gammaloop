@@ -1159,7 +1159,7 @@
 <a href=#1158 id=1158 data-nosnippet>1158</a>                        .numerator(<span class="kw-2">&amp;</span>reduced, child.subgraph())<span class="question-mark">?
 <a href=#1159 id=1159 data-nosnippet>1159</a>                        </span>.state
 <a href=#1160 id=1160 data-nosnippet>1160</a>                        .expr
-<a href=#1161 id=1161 data-nosnippet>1161</a>                        .multiply(route_graph.global_numerator()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#1161 id=1161 data-nosnippet>1161</a>                        .try_mul(<span class="kw-2">&amp;</span>route_graph.global_numerator()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#1162 id=1162 data-nosnippet>1162</a>                    <span class="kw">let </span>resnum = feynkit_graph::NumeratorInterface::export(<span class="kw-2">&amp;</span>resnum).<span class="number">0</span>;
 <a href=#1163 id=1163 data-nosnippet>1163</a>                    <span class="kw">let </span>analysis_branches = sector
 <a href=#1164 id=1164 data-nosnippet>1164</a>                        .active

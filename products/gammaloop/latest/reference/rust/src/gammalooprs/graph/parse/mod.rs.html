@@ -449,7 +449,7 @@
 <a href=#448 id=448 data-nosnippet>448</a>            </span>.numerator(<span class="kw-2">&amp;</span><span class="self">self</span>.full_filter(), <span class="kw-2">&amp;</span><span class="self">self</span>.empty_subgraph())<span class="question-mark">?
 <a href=#449 id=449 data-nosnippet>449</a>            </span>.state
 <a href=#450 id=450 data-nosnippet>450</a>            .expr
-<a href=#451 id=451 data-nosnippet>451</a>            .multiply(<span class="self">self</span>.global_prefactor.scoped_product()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#451 id=451 data-nosnippet>451</a>            .try_mul(<span class="kw-2">&amp;</span><span class="self">self</span>.global_prefactor.scoped_product()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#452 id=452 data-nosnippet>452</a>        <span class="kw">if </span>full_num.is_zero() {
 <a href=#453 id=453 data-nosnippet>453</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(());
 <a href=#454 id=454 data-nosnippet>454</a>        }
@@ -584,7 +584,7 @@
 <a href=#583 id=583 data-nosnippet>583</a>            </span>.state
 <a href=#584 id=584 data-nosnippet>584</a>            .expr;
 <a href=#585 id=585 data-nosnippet>585</a>        <span class="kw">let </span>prefactor = <span class="self">self</span>.global_numerator()<span class="question-mark">?</span>;
-<a href=#586 id=586 data-nosnippet>586</a>        <span class="kw">let </span>full_num = numerator.multiply(prefactor)<span class="question-mark">?</span>;
+<a href=#586 id=586 data-nosnippet>586</a>        <span class="kw">let </span>full_num = numerator.try_mul(<span class="kw-2">&amp;</span>prefactor)<span class="question-mark">?</span>;
 <a href=#587 id=587 data-nosnippet>587</a>        <span class="kw">let </span>color_simplified = full_num
 <a href=#588 id=588 data-nosnippet>588</a>            .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
 <a href=#589 id=589 data-nosnippet>589</a>                color: <span class="prelude-val">Some</span>(ColorSimplifySettings::default().with_cof_dimension_invariants()),

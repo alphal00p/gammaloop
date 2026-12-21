@@ -7,7 +7,7 @@
 <a href=#6 id=6 data-nosnippet>6</a></span><span class="kw">mod </span>embedding;
 <a href=#7 id=7 data-nosnippet>7</a>
 <a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span><span class="self">self</span>::embedding::MomentumEmbedding;
-<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span><span class="kw">crate</span>::tensor::composition::ExplicitIndexOccurrences;
+<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span><span class="kw">crate</span>::tensor::composition;
 <a href=#10 id=10 data-nosnippet>10</a><span class="kw">use </span>std::cell::RefCell;
 <a href=#11 id=11 data-nosnippet>11</a><span class="kw">use </span>std::collections::{HashMap, HashSet};
 <a href=#12 id=12 data-nosnippet>12</a>
@@ -774,7 +774,7 @@
 <a href=#773 id=773 data-nosnippet>773</a>                        <span class="kw-2">**</span>out = <span class="kw">if </span>rewritten.as_view() == base {
 <a href=#774 id=774 data-nosnippet>774</a>                            rewritten.pow(exponent)
 <a href=#775 id=775 data-nosnippet>775</a>                        } <span class="kw">else </span>{
-<a href=#776 id=776 data-nosnippet>776</a>                            ExplicitIndexOccurrences::rewritten_power(
+<a href=#776 id=776 data-nosnippet>776</a>                            composition::rewritten_power(
 <a href=#777 id=777 data-nosnippet>777</a>                                base,
 <a href=#778 id=778 data-nosnippet>778</a>                                rewritten,
 <a href=#779 id=779 data-nosnippet>779</a>                                exponent.as_view(),

@@ -454,7 +454,7 @@
 <a href=#453 id=453 data-nosnippet>453</a>        parent.numerator = DiagramNumerator::Explicit(
 <a href=#454 id=454 data-nosnippet>454</a>            SymbolicTensor::infer(Atom::num(<span class="number">2</span>))
 <a href=#455 id=455 data-nosnippet>455</a>                .unwrap()
-<a href=#456 id=456 data-nosnippet>456</a>                .multiply(<span class="kw-2">&amp;</span>parent.graph[NodeIndex(<span class="number">1</span>)].numerator)
+<a href=#456 id=456 data-nosnippet>456</a>                .try_mul(<span class="kw-2">&amp;</span>parent.graph[NodeIndex(<span class="number">1</span>)].numerator)
 <a href=#457 id=457 data-nosnippet>457</a>                .unwrap(),
 <a href=#458 id=458 data-nosnippet>458</a>        );
 <a href=#459 id=459 data-nosnippet>459</a>        <span class="kw">let </span>result = parent.excise(<span class="kw-2">&amp;</span>selected, <span class="kw-2">&amp;</span>[]).unwrap();

@@ -366,7 +366,7 @@
 <a href=#365 id=365 data-nosnippet>365</a>    /// Concrete `cind` arguments are observed as components; callback results
 <a href=#366 id=366 data-nosnippet>366</a>    /// must preserve the original logical ports, including the rank of zero.
 <a href=#367 id=367 data-nosnippet>367</a>    </span><span class="kw">pub fn </span>expand_dots(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, TensorInferenceError&gt; {
-<a href=#368 id=368 data-nosnippet>368</a>        <span class="self">self</span>.explicit_index_occurrences()<span class="question-mark">?</span>;
+<a href=#368 id=368 data-nosnippet>368</a>        <span class="self">self</span>.proofs.require_admitted()<span class="question-mark">?</span>;
 <a href=#369 id=369 data-nosnippet>369</a>        <span class="kw">let </span>settings =
 <a href=#370 id=370 data-nosnippet>370</a>            ParseSettings::default().with_strict_tensor_filter(StrictTensorFilter::ContainsReps);
 <a href=#371 id=371 data-nosnippet>371</a>        <span class="kw">let </span>compact = DotNormalizer::metric_shorthand_to_dot(<span class="self">self</span>.expression().as_view());

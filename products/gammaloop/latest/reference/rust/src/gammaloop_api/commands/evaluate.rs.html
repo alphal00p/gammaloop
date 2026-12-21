@@ -148,12 +148,12 @@
 <a href=#147 id=147 data-nosnippet>147</a>                    },
 <a href=#148 id=148 data-nosnippet>148</a>                )<span class="question-mark">?</span>;
 <a href=#149 id=149 data-nosnippet>149</a>                complete_evaluation_for_this_graph =
-<a href=#150 id=150 data-nosnippet>150</a>                    complete_evaluation_for_this_graph.multiply(component)<span class="question-mark">?</span>;
+<a href=#150 id=150 data-nosnippet>150</a>                    complete_evaluation_for_this_graph.try_mul(<span class="kw-2">&amp;</span>component)<span class="question-mark">?</span>;
 <a href=#151 id=151 data-nosnippet>151</a>            }
 <a href=#152 id=152 data-nosnippet>152</a>            <span class="kw">let </span>overall_factor = SymbolicTensor::infer_indexed(g.overall_factor.clone())<span class="question-mark">?</span>;
 <a href=#153 id=153 data-nosnippet>153</a>            <span class="kw">let </span>complete = complete_evaluation_for_this_graph
-<a href=#154 id=154 data-nosnippet>154</a>                .multiply(g.global_prefactor.scoped_projector()<span class="question-mark">?</span>)<span class="question-mark">?
-<a href=#155 id=155 data-nosnippet>155</a>                </span>.multiply(overall_factor)<span class="question-mark">?</span>;
+<a href=#154 id=154 data-nosnippet>154</a>                .try_mul(<span class="kw-2">&amp;</span>g.global_prefactor.scoped_projector()<span class="question-mark">?</span>)<span class="question-mark">?
+<a href=#155 id=155 data-nosnippet>155</a>                </span>.try_mul(<span class="kw-2">&amp;</span>overall_factor)<span class="question-mark">?</span>;
 <a href=#156 id=156 data-nosnippet>156</a>            full_evaluation = <span class="prelude-val">Some</span>(<span class="kw">match </span>full_evaluation {
 <a href=#157 id=157 data-nosnippet>157</a>                <span class="prelude-val">Some</span>(sum) =&gt; sum.try_add(<span class="kw-2">&amp;</span>complete)<span class="question-mark">?</span>,
 <a href=#158 id=158 data-nosnippet>158</a>                <span class="prelude-val">None </span>=&gt; complete,
@@ -306,7 +306,7 @@
 <a href=#305 id=305 data-nosnippet>305</a>            <span class="macro">assert_eq!</span>(slot.rep(), Minkowski {}.new_rep(GS.dim).to_lib());
 <a href=#306 id=306 data-nosnippet>306</a>        }
 <a href=#307 id=307 data-nosnippet>307</a>        <span class="macro">assert!</span>(!component.is_zero());
-<a href=#308 id=308 data-nosnippet>308</a>        <span class="kw">let </span>closed = component.multiply(graph.graph.global_prefactor.scoped_projector()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#308 id=308 data-nosnippet>308</a>        <span class="kw">let </span>closed = component.try_mul(<span class="kw-2">&amp;</span>graph.graph.global_prefactor.scoped_projector()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#309 id=309 data-nosnippet>309</a>        <span class="macro">assert!</span>(
 <a href=#310 id=310 data-nosnippet>310</a>            closed.is_scalar(),
 <a href=#311 id=311 data-nosnippet>311</a>            <span class="string">"the declared projector must close both ports"
@@ -354,7 +354,7 @@
 <a href=#353 id=353 data-nosnippet>353</a>        )<span class="question-mark">?</span>;
 <a href=#354 id=354 data-nosnippet>354</a>        <span class="macro">assert_eq!</span>(
 <a href=#355 id=355 data-nosnippet>355</a>            source_metric
-<a href=#356 id=356 data-nosnippet>356</a>                .multiply(<span class="kw-2">&amp;</span>source_metric)<span class="question-mark">?
+<a href=#356 id=356 data-nosnippet>356</a>                .try_mul(<span class="kw-2">&amp;</span>source_metric)<span class="question-mark">?
 <a href=#357 id=357 data-nosnippet>357</a>                </span>.contract(ContractSettings::default())<span class="question-mark">?
 <a href=#358 id=358 data-nosnippet>358</a>                </span>.expression(),
 <a href=#359 id=359 data-nosnippet>359</a>            <span class="kw-2">&amp;</span>Atom::var(GS.dim)

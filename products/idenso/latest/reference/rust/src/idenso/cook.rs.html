@@ -1770,7 +1770,7 @@
 <a href=#1769 id=1769 data-nosnippet>1769</a>        <span class="kw">let </span>component =
 <a href=#1770 id=1770 data-nosnippet>1770</a>            SymbolicTensor::&lt;PartialStructure&gt;::infer(<span class="macro">function!</span>(tensor, <span class="kw-2">&amp;</span>metadata, outer)).unwrap();
 <a href=#1771 id=1771 data-nosnippet>1771</a>        <span class="kw">let </span>source = component
-<a href=#1772 id=1772 data-nosnippet>1772</a>            .pow(<span class="kw-2">&amp;</span>SymbolicTensor::infer(Atom::num(<span class="number">2</span>)).unwrap())
+<a href=#1772 id=1772 data-nosnippet>1772</a>            .try_pow(<span class="kw-2">&amp;</span>SymbolicTensor::infer(Atom::num(<span class="number">2</span>)).unwrap())
 <a href=#1773 id=1773 data-nosnippet>1773</a>            .unwrap();
 <a href=#1774 id=1774 data-nosnippet>1774</a>        <span class="macro">assert!</span>(!source.expression().is_zero());
 <a href=#1775 id=1775 data-nosnippet>1775</a>        <span class="macro">assert_eq!</span>(bad_calls.load(Ordering::Relaxed), <span class="number">0</span>);

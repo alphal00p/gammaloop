@@ -5,7 +5,7 @@
 <a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span><span class="kw">crate</span>::dirac::AGS;
 <a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span><span class="kw">crate</span>::epsilon::EPSILON_SYMBOL;
 <a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span><span class="kw">crate</span>::tensor::SymbolicTensor;
-<a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span><span class="kw">crate</span>::tensor::composition::ExplicitIndexOccurrences;
+<a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span><span class="kw">crate</span>::tensor::composition;
 <a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>spenso::network::library::symbolic::ETS;
 <a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span>spenso::network::parsing::ParseState;
 <a href=#10 id=10 data-nosnippet>10</a><span class="kw">use </span>spenso::network::tags::SPENSO_TAG;
@@ -134,7 +134,7 @@
 <a href=#133 id=133 data-nosnippet>133</a>                <span class="kw">let </span>rewritten = <span class="self">self</span>.rewrite(base)<span class="question-mark">?</span>;
 <a href=#134 id=134 data-nosnippet>134</a>                <span class="kw">let </span>exponent = <span class="self">self</span>.rewrite(exponent)<span class="question-mark">?</span>;
 <a href=#135 id=135 data-nosnippet>135</a>                <span class="kw">if </span>rewritten.as_view() != base {
-<a href=#136 id=136 data-nosnippet>136</a>                    <span class="prelude-val">Ok</span>(ExplicitIndexOccurrences::rewritten_power(
+<a href=#136 id=136 data-nosnippet>136</a>                    <span class="prelude-val">Ok</span>(composition::rewritten_power(
 <a href=#137 id=137 data-nosnippet>137</a>                        base,
 <a href=#138 id=138 data-nosnippet>138</a>                        rewritten,
 <a href=#139 id=139 data-nosnippet>139</a>                        exponent.as_view(),

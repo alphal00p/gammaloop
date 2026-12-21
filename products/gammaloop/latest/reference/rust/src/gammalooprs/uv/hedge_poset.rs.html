@@ -1639,7 +1639,7 @@
 <a href=#1638 id=1638 data-nosnippet>1638</a>                            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(<span class="string">"No terminal counterterm projection for {scheme}"</span>));
 <a href=#1639 id=1639 data-nosnippet>1639</a>                        }
 <a href=#1640 id=1640 data-nosnippet>1640</a>                    };
-<a href=#1641 id=1641 data-nosnippet>1641</a>                    <span class="prelude-val">Ok</span>(product.multiply(projection)<span class="question-mark">?</span>)
+<a href=#1641 id=1641 data-nosnippet>1641</a>                    <span class="prelude-val">Ok</span>(product.try_mul(<span class="kw-2">&amp;</span>projection)<span class="question-mark">?</span>)
 <a href=#1642 id=1642 data-nosnippet>1642</a>                },
 <a href=#1643 id=1643 data-nosnippet>1643</a>            )<span class="question-mark">?</span>;
 <a href=#1644 id=1644 data-nosnippet>1644</a>            <span class="kw">let </span>marked = marker.prefix(
@@ -1655,7 +1655,7 @@
 <a href=#1654 id=1654 data-nosnippet>1654</a>            <span class="kw">if </span>retained_prefactor.is_none() {
 <a href=#1655 id=1655 data-nosnippet>1655</a>                <span class="kw">let </span>overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())<span class="question-mark">?</span>;
 <a href=#1656 id=1656 data-nosnippet>1656</a>                retained_prefactor =
-<a href=#1657 id=1657 data-nosnippet>1657</a>                    <span class="prelude-val">Some</span>(graph.global_prefactor.scoped_product()<span class="question-mark">?</span>.multiply(overall)<span class="question-mark">?</span>);
+<a href=#1657 id=1657 data-nosnippet>1657</a>                    <span class="prelude-val">Some</span>(graph.global_prefactor.scoped_product()<span class="question-mark">?</span>.try_mul(<span class="kw-2">&amp;</span>overall)<span class="question-mark">?</span>);
 <a href=#1658 id=1658 data-nosnippet>1658</a>            }
 <a href=#1659 id=1659 data-nosnippet>1659</a>            <span class="kw">let </span>prefactor = retained_prefactor
 <a href=#1660 id=1660 data-nosnippet>1660</a>                .as_ref()
@@ -1665,7 +1665,7 @@
 <a href=#1664 id=1664 data-nosnippet>1664</a>                .with_mode(CookMode::ReversibleEncoding)
 <a href=#1665 id=1665 data-nosnippet>1665</a>                .with_representation_payloads(<span class="bool-val">true</span>, <span class="bool-val">true</span>);
 <a href=#1666 id=1666 data-nosnippet>1666</a>            <span class="kw">let </span>reduced = physical
-<a href=#1667 id=1667 data-nosnippet>1667</a>                .multiply(prefactor)<span class="question-mark">?
+<a href=#1667 id=1667 data-nosnippet>1667</a>                .try_mul(<span class="kw-2">&amp;</span>prefactor)<span class="question-mark">?
 <a href=#1668 id=1668 data-nosnippet>1668</a>                </span>.simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
 <a href=#1669 id=1669 data-nosnippet>1669</a>                    color: <span class="prelude-val">Some</span>(ColorSimplifySettings::default()),
 <a href=#1670 id=1670 data-nosnippet>1670</a>                    ..Default::default()
@@ -3319,7 +3319,7 @@
 <a href=#3318 id=3318 data-nosnippet>3318</a>                    ApproximationType::PolePart =&gt; integrated.physical_pole()<span class="question-mark">?</span>,
 <a href=#3319 id=3319 data-nosnippet>3319</a>                    scheme =&gt; <span class="macro">panic!</span>(<span class="string">"unexpected component scheme {scheme}"</span>),
 <a href=#3320 id=3320 data-nosnippet>3320</a>                };
-<a href=#3321 id=3321 data-nosnippet>3321</a>                <span class="prelude-val">Ok</span>(product.multiply(projection)<span class="question-mark">?</span>)
+<a href=#3321 id=3321 data-nosnippet>3321</a>                <span class="prelude-val">Ok</span>(product.try_mul(<span class="kw-2">&amp;</span>projection)<span class="question-mark">?</span>)
 <a href=#3322 id=3322 data-nosnippet>3322</a>            },
 <a href=#3323 id=3323 data-nosnippet>3323</a>        )<span class="question-mark">?</span>;
 <a href=#3324 id=3324 data-nosnippet>3324</a>        <span class="kw">let </span>terminal_key = <span class="kw-2">&amp;</span>forests.graph[terminal];

@@ -795,14 +795,14 @@
 <a href=#794 id=794 data-nosnippet>794</a>                        cache,
 <a href=#795 id=795 data-nosnippet>795</a>                    )<span class="question-mark">?</span>;
 <a href=#796 id=796 data-nosnippet>796</a>                    <span class="kw">for </span>factor <span class="kw">in </span>factors {
-<a href=#797 id=797 data-nosnippet>797</a>                        result = result.multiply(<span class="self">Self</span>::materialize(factor, numerators, cache)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#797 id=797 data-nosnippet>797</a>                        result = result.try_mul(<span class="kw-2">&amp;</span><span class="self">Self</span>::materialize(factor, numerators, cache)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#798 id=798 data-nosnippet>798</a>                    }
 <a href=#799 id=799 data-nosnippet>799</a>                    result
 <a href=#800 id=800 data-nosnippet>800</a>                }
 <a href=#801 id=801 data-nosnippet>801</a>                AtomView::Pow(power) =&gt; {
 <a href=#802 id=802 data-nosnippet>802</a>                    <span class="kw">let </span>(base, exponent) = power.get_base_exp();
 <a href=#803 id=803 data-nosnippet>803</a>                    <span class="self">Self</span>::materialize(base, numerators, cache)<span class="question-mark">?
-<a href=#804 id=804 data-nosnippet>804</a>                        </span>.pow(<span class="kw-2">&amp;</span><span class="self">Self</span>::materialize(exponent, numerators, cache)<span class="question-mark">?</span>)<span class="question-mark">?
+<a href=#804 id=804 data-nosnippet>804</a>                        </span>.try_pow(<span class="kw-2">&amp;</span><span class="self">Self</span>::materialize(exponent, numerators, cache)<span class="question-mark">?</span>)<span class="question-mark">?
 <a href=#805 id=805 data-nosnippet>805</a>                </span>}
 <a href=#806 id=806 data-nosnippet>806</a>                AtomView::Fun(call) <span class="kw">if </span>call.get_symbol() == family =&gt; {
 <a href=#807 id=807 data-nosnippet>807</a>                    <span class="kw">let </span><span class="kw-2">mut </span>entries = numerators.iter().filter(|entry| {
