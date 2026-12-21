@@ -17,7 +17,8 @@
 //!   (`UV_PROFILE_MAX_DOD`);
 //! - the approach probes (a)-(j): a bounded remainder or its expected power in
 //!   arbitrary precision, and f64 values that agree with it or whose errors
-//!   track the control's on the same point.
+//!   track the control's on the same point, where the control's f64 value is
+//!   finite.
 //!
 //! The `*_with_static_theory_mass` tests repeat the IR and UV gates of the
 //! quark ring and of the ghost ring with and without vacuum subtraction, with
@@ -260,10 +261,12 @@ enum PrecisionCheck {
     MatchesArb,
     /// Pure f64 loses no more digits than the bare control on the same point
     /// ([`MAX_CONTROL_ERROR_RATIO`]), where the control loses digits itself.
+    /// Points where the control's f64 value is nonfinite are skipped.
     TracksControl,
     /// Pure f64 loses digits at the bare control's rate on the same points,
     /// at most [`MAX_CONTROL_ERROR_OFFSET`] above it: the static k-mode of a
-    /// connected host, whose 1/k³ pair cancels in the remainder.
+    /// connected host, whose 1/k³ pair cancels in the remainder. Points where
+    /// the control's f64 value is nonfinite are skipped.
     TracksControlWithOffset,
     /// Pure f128 within [`MAX_F128_RELATIVE_ERROR`] at every point.
     QuadMatchesArb,
@@ -1415,37 +1418,58 @@ fn assert_probe(
     let precision = row.precision.precision();
     let values =
         thermal_rings::evaluate_ring_points(cli, name, Evaluation::Single(precision), &points)?;
-    let (measure, measured) = match row.precision {
+    let (measure, measured, skipped) = match row.precision {
         MatchesArb | QuadMatchesArb => {
             let errors = values
                 .iter()
                 .zip(&arb)
                 .map(|(&value, &reference)| relative_error(value, reference))
                 .collect::<Vec<_>>();
-            ("relative errors", errors)
+            ("relative errors", errors, 0)
         }
         TracksControl | TracksControlWithOffset => {
             let control =
                 control.unwrap_or_else(|| panic!("the control evaluated {label} for {context}"));
-            // Normalizing by the larger of |R| and |F| compares absolute
-            // errors where the subtraction cancels F, and relative errors
-            // where its counterterms exceed F.
-            let ratios = values
+            // A nonfinite evaluation reads as exactly zero. Where the
+            // control's f64 value is nonfinite, f64 has broken down and its
+            // error bounds nothing, so the point is skipped (measured at the
+            // innermost point of (e) at muB = 0 with vacuum subtraction).
+            let tracked = values
                 .iter()
                 .zip(&arb)
                 .zip(control.double.iter().zip(&control.arb))
+                .filter(|(_, (bare, bare_reference))| {
+                    bare.norm() > 0.0 || bare_reference.norm() == 0.0
+                })
+                .collect::<Vec<_>>();
+            let skipped = points.len() - tracked.len();
+            assert!(
+                !tracked.is_empty(),
+                "the control's f64 value is nonfinite at every point of {label} in {context}"
+            );
+            // Normalizing by the larger of |R| and |F| compares absolute
+            // errors where the subtraction cancels F, and relative errors
+            // where its counterterms exceed F.
+            let ratios = tracked
+                .into_iter()
                 .map(|((&value, &reference), (&bare, &bare_reference))| {
                     let error =
                         (value - reference).norm() / reference.norm().max(bare_reference.norm());
                     error / relative_error(bare, bare_reference).max(CONTROL_ERROR_FLOOR)
                 })
                 .collect::<Vec<_>>();
-            ("error ratios to the control", ratios)
+            ("error ratios to the control", ratios, skipped)
         }
     };
     let bound = row.precision.bound();
     let within = measured.iter().all(|&value| value <= bound);
-    let measured = scientific(&measured);
+    let measured = match skipped {
+        0 => scientific(&measured),
+        _ => format!(
+            "{} ({skipped} skipped: nonfinite control)",
+            scientific(&measured)
+        ),
+    };
     println!("{context}: {label}: {precision} {measure} {measured}");
     assert!(
         within,
