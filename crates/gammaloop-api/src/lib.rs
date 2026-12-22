@@ -326,6 +326,14 @@ pub struct OneShot {
     #[arg(long = "completions", value_enum)]
     completions: Option<CompletionShell>,
 
+    #[cfg(feature = "cli")]
+    /// Keep the kernel's Transparent Huge Page policy for this process. On Linux
+    /// the gammaloop executable otherwise disables THP at startup, which avoids
+    /// heavy kernel page-fault and compaction time on large runs. Setting
+    /// GAMMALOOP_ALLOW_THP=1 has the same effect.
+    #[arg(long, default_value_t = false)]
+    pub allow_thp: bool,
+
     // /// Debug level
     // #[arg(short = 'd', long, value_enum, default_value_t = LogLevel::Info)]
     // debug_level: LogLevel,
@@ -719,6 +727,8 @@ impl StateLoadOption {
             no_try_strings: false,
             #[cfg(feature = "cli")]
             completions: None,
+            #[cfg(feature = "cli")]
+            allow_thp: false,
             command: None,
         }
     }
@@ -1058,6 +1068,8 @@ impl OneShot {
             no_try_strings: false,
             #[cfg(feature = "cli")]
             completions: None,
+            #[cfg(feature = "cli")]
+            allow_thp: false,
             clean_state: false,
             processes: None,
             integrands: None,

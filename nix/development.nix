@@ -314,9 +314,10 @@ in
       "dev"
       "dev-optim"
       "ci-optim"
+      "perf"
       "release"
     ]
-    && !(isHost && profile == "dev-optim")
+    && !(isHost && (profile == "dev-optim" || profile == "perf"))
   ) "Unsupported development Cargo profile";
   assert lib.assertMsg (
     builtins.match "python3[0-9]+" pythonName != null && python ? interpreter

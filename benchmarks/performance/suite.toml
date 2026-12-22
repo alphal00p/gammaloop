@@ -103,6 +103,22 @@ discrete_dim = [0, 0]
 inputs = ["benchmarks/performance/gamma-star-ddbar-top-bubble.dot"]
 points = [[0.3684805278343727, 0.20242350926484026, 0.48242524836619227, 0.3919994435419629, 0.14345675651437087, 0.47075342347077187], [0.23, 0.31, 0.41, 0.53, 0.67, 0.79]]
 
+# One save writes a small Symbolica archive. Repeating it in one process keeps
+# the export cost visible above CLI startup and the single load.
+[state-io]
+card = "gluon-self-energy-state-io.toml"
+bench_duration_seconds = 0.75
+state_saves_per_process = 20
+required_metrics = ["generation_seconds", "state_save_seconds", "state_load_seconds", "warm_runtime_seconds_per_sample", "generation_peak_ram_bytes"]
+
+[state-io.corpus]
+process_id = 0
+integrand = "2L"
+continuous_dimension = 6
+discrete_dim = [0, 0]
+inputs = ["benchmarks/performance/gluon-self-energy-gl1.dot"]
+points = [[0.3684805278343727, 0.20242350926484026, 0.48242524836619227, 0.3919994435419629, 0.14345675651437087, 0.47075342347077187], [0.23, 0.31, 0.41, 0.53, 0.67, 0.79]]
+
 [routes.orientation-3d]
 explicit_orientation_sum_only = false
 summed = true
@@ -200,6 +216,11 @@ inputs = [
 [workloads.bmhv-settled-summands]
 family = "idenso"
 case = "bmhv-settled-summands"
+
+[workloads.sm-gl1-state-io]
+family = "state-io"
+process = "double_triangle"
+graph_name = "GL1"
 
 # The slow gate measures native Arb evaluator and complete physical-call times.
 # Generation runs once per revision, without a paired generation verdict.

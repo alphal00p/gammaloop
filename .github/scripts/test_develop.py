@@ -1458,6 +1458,7 @@ class BootstrapTests(unittest.TestCase):
         for profile, directory in (
             ("dev", "debug"),
             ("release", "release"),
+            ("perf", "perf"),
             ("dev-optim", "dev-optim"),
             ("ci-optim", "ci-optim"),
         ):
@@ -1644,7 +1645,9 @@ class BootstrapTests(unittest.TestCase):
         shutil.copyfile(REPOSITORY / "gammaloop", launcher)
         (self.bin / "tr").symlink_to(shutil.which("tr"))
         binaries = {}
-        for offset, profile in enumerate(("release", "dev-optim", "ci-optim", "debug")):
+        for offset, profile in enumerate(
+            ("release", "perf", "dev-optim", "ci-optim", "debug")
+        ):
             binary = self.root / "target" / profile / "gammaloop"
             binary.parent.mkdir(parents=True)
             binary.write_text(
@@ -1669,9 +1672,11 @@ class BootstrapTests(unittest.TestCase):
         selected([], "ci-optim")
         for profile in binaries:
             selected([f"--{profile}"], profile)
-        os.utime(binaries["release"], (102, 102))
+        os.utime(binaries["perf"], (103, 103))
+        selected([], "perf")
+        os.utime(binaries["release"], (103, 103))
         selected([], "release")
-        for profile in ("release", "dev-optim", "ci-optim"):
+        for profile in ("release", "perf", "dev-optim", "ci-optim"):
             binaries[profile].unlink()
         selected([], "debug")
 
