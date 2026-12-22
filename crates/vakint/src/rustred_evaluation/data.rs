@@ -250,10 +250,18 @@ pub(super) fn failure(detail: impl std::fmt::Display) -> RustRedEvaluationError 
     }
 }
 
+/// `path` as a canonical package-relative POSIX path: `/`-separated normal
+/// components, without an empty component (an empty path, or a leading,
+/// trailing or doubled `/`), a `.` or `..` component, or a backslash.
+/// Manifest keys are compared as strings (the size limit of
+/// `ibps/application.json` and of the coverage manifest, the files that
+/// loading skips), so each file has exactly one accepted spelling:
+/// `ibps//application.json` or `ibps/./application.json` would name the same
+/// file under another key.
 pub(super) fn relative_path(path: &str) -> Result<&Path, RustRedEvaluationError> {
     let value = Path::new(path);
-    if path.is_empty()
-        || path.contains('\\')
+    if path.contains('\\')
+        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
         || !value
             .components()
             .all(|p| matches!(p, Component::Normal(_)))
@@ -370,6 +378,16 @@ impl LoopData {
             source,
             manifest_sha256: pack.manifest_sha256.clone(),
         };
+        // Every key is canonical before any file is read: the size limits
+        // and the skipped files match keys by string.
+        for path in data
+            .manifest
+            .files
+            .keys()
+            .chain(std::iter::once(&data.manifest.coverage))
+        {
+            relative_path(path)?;
+        }
         for path in data.manifest.files.keys() {
             if data.manifest.is_unused_at_runtime(path) {
                 continue;
@@ -1262,6 +1280,69 @@ mod tests {
             error.contains("the 5L pack") && error.contains(&expected),
             "{error}"
         );
+    }
+
+    /// A non-canonical spelling of a manifest key (`ibps//application.json`,
+    /// `./ibps/application.json`, ...) that names `ibps/application.json`
+    /// on disk cannot escape its size limit: the pack is refused for the key
+    /// before the recorded file (here above [`MAX_MANIFEST_BYTES`], sparse
+    /// and unreadable) is opened. The coverage manifest is checked alike.
+    #[cfg(unix)]
+    #[test]
+    fn non_canonical_manifest_keys_are_refused_when_a_pack_loads() {
+        for (field, spelling) in [
+            ("files", "ibps//application.json"),
+            ("files", "./ibps/application.json"),
+            ("files", "ibps/./application.json"),
+            ("files", "ibps/application.json/"),
+            ("coverage", "./coverage.json"),
+            ("coverage", "coverage.json/"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut release = write_synthetic_five_loop_release(directory.path(), |application| {
+                File::create(application)
+                    .unwrap()
+                    .set_len(MAX_MANIFEST_BYTES + 1)
+                    .unwrap();
+            });
+            let pack = directory.path().join("5L");
+            fs::set_permissions(
+                pack.join("ibps/application.json"),
+                Permissions::from_mode(0o000),
+            )
+            .unwrap();
+            let manifest_path = pack.join("manifest.json");
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+            if field == "files" {
+                let files = manifest["files"].as_object_mut().unwrap();
+                let digest = files.remove("ibps/application.json").unwrap();
+                files.insert(spelling.to_owned(), digest);
+            } else {
+                manifest["coverage"] = json!(spelling);
+            }
+            let manifest = manifest.to_string();
+            fs::write(&manifest_path, &manifest).unwrap();
+            let entry = release
+                .loop_packs
+                .iter_mut()
+                .find(|pack| pack.loop_count == 5)
+                .unwrap();
+            entry.manifest_sha256 = format!("{:x}", Sha256::digest(&manifest));
+            fs::write(
+                directory.path().join("manifest.json"),
+                serde_json::to_vec(&release).unwrap(),
+            )
+            .unwrap();
+            let error = RustRedData::from_directory(directory.path(), "latest", 5)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("the 5L pack")
+                    && error.contains(&format!("invalid package-relative path {spelling:?}")),
+                "{spelling}: {error}"
+            );
+        }
     }
 
     /// A read stops one byte beyond the size it accepts, and fails when the

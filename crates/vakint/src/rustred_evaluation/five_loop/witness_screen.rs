@@ -513,9 +513,23 @@ const MAX_TOGETHER_DEGREE: u64 = 256;
 /// [`fraction_size`] admits for `together`.
 const MAX_TOGETHER_BITS: u64 = 1 << 12;
 
-/// Largest number of terms that [`expanded_terms`] admits for `expand` or
+/// Largest number of terms that [`expansion`] admits for `expand` or
 /// `expand_in(dot)`.
 const MAX_EXPANDED_TERMS: u64 = 1 << 18;
+
+/// Largest bit length of the numerator or the denominator of a coefficient
+/// of an expanded term that [`expansion`] admits.
+const MAX_EXPANDED_BITS: u64 = MAX_EVALUATED_BITS;
+
+/// Largest total size of the coefficients (number of terms times the bits
+/// of a coefficient, at least a machine word each) that [`expansion`]
+/// admits: 4 MiB.
+const MAX_EXPANDED_TOTAL_BITS: u64 = 1 << 25;
+
+/// Largest total size of an expansion (number of terms times the bits of a
+/// term: its coefficient and its other factors) that [`expansion`] admits:
+/// 128 MiB.
+const MAX_EXPANDED_FOOTPRINT_BITS: u64 = 1 << 30;
 
 /// `C(terms + exponent - 1, exponent)`, the number of monomials of the
 /// `exponent`-th power of a sum of `terms` monomials, or `None` above `limit`.
@@ -610,10 +624,11 @@ struct FractionSize {
 }
 
 impl FractionSize {
-    /// Bounds of the expanded denominator.
+    /// Bounds of the expanded denominator; the integer constant is bounded
+    /// even without denominator bases.
     fn denominator(&self) -> Option<Size> {
         self.denominator.values().try_fold(
-            Size::term(0, self.constant.significant_bits()),
+            Size::term(0, self.constant.significant_bits()).within()?,
             |size, (exponent, base)| size.times(base.pow(*exponent)?),
         )
     }
@@ -651,6 +666,15 @@ fn fraction_size(view: AtomView) -> Option<FractionSize> {
             for factor in product.iter() {
                 let factor = fraction_size(factor)?;
                 total.numerator = total.numerator.times(factor.numerator)?;
+                // Checked before the product is allocated.
+                if total
+                    .constant
+                    .significant_bits()
+                    .checked_add(factor.constant.significant_bits())?
+                    > MAX_TOGETHER_BITS
+                {
+                    return None;
+                }
                 total.constant = &total.constant * &factor.constant;
                 for (base, (exponent, size)) in factor.denominator {
                     let entry = total.denominator.entry(base).or_insert((0, size));
@@ -665,7 +689,12 @@ fn fraction_size(view: AtomView) -> Option<FractionSize> {
             let mut denominator = BTreeMap::<Atom, (u64, Size)>::new();
             let mut constant = Integer::one();
             for term in &terms {
+                // Both operands are within the bound, so the lcm has at most
+                // twice its bits before this check.
                 constant = constant.lcm(&term.constant);
+                if constant.significant_bits() > MAX_TOGETHER_BITS {
+                    return None;
+                }
                 for (base, (exponent, size)) in &term.denominator {
                     let entry = denominator.entry(base.clone()).or_insert((0, *size));
                     entry.0 = entry.0.max(*exponent);
@@ -738,45 +767,220 @@ fn fraction_size(view: AtomView) -> Option<FractionSize> {
     Some(fraction)
 }
 
-/// Upper bound on the number of terms that expanding `view` produces (`expand`),
-/// or `None` above [`MAX_EXPANDED_TERMS`] or [`MAX_EVALUATED_EXPONENT`]. With
-/// `in_dots` (`expand_in(dot)`), a subexpression without a scalar product
-/// stays whole and counts as one term. Negative and non-integer powers are
-/// not expanded.
-fn expanded_terms(view: AtomView, in_dots: bool) -> Option<u64> {
-    /// The bound, and whether `view` contains a scalar product.
-    fn terms(view: AtomView, in_dots: bool) -> Option<(u64, bool)> {
-        let (count, dot) = match view {
-            AtomView::Num(_) | AtomView::Var(_) => (1, false),
-            AtomView::Fun(function) => (1, function.get_symbol() == S.dot),
-            AtomView::Mul(product) => product.iter().try_fold((1u64, false), |total, factor| {
-                let (count, dot) = terms(factor, in_dots)?;
-                Some((total.0.checked_mul(count)?, total.1 || dot))
-            })?,
-            AtomView::Add(sum) => sum.iter().try_fold((0u64, false), |total, term| {
-                let (count, dot) = terms(term, in_dots)?;
-                Some((total.0.checked_add(count)?, total.1 || dot))
-            })?,
-            AtomView::Pow(pow) => {
-                let (count, dot) = terms(pow.get_base(), in_dots)?;
-                match rational(pow.get_exp()).filter(Rational::is_integer) {
-                    Some(exponent) if !exponent.is_negative() => {
-                        let exponent = u64::try_from(exponent.numerator().to_i64()?).ok()?;
-                        if exponent > MAX_EVALUATED_EXPONENT {
-                            return None;
-                        }
-                        (power_terms(count, exponent, MAX_EXPANDED_TERMS)?, dot)
-                    }
-                    _ => (1, dot),
-                }
-            }
-        };
-        if count > MAX_EXPANDED_TERMS {
-            return None;
-        }
-        Some((if in_dots && !dot { 1 } else { count }, dot))
+/// `b` with `|value| <= 2^b`: zero for a magnitude of at most one.
+fn magnitude_bits(value: &Integer) -> u64 {
+    match value.significant_bits() {
+        0 | 1 => 0,
+        bits => bits,
     }
-    terms(view, in_dots).map(|(count, _)| count)
+}
+
+/// Upper bounds on an expression in expanded form, term by term as the
+/// expansion produces them (before like terms merge): the number of terms,
+/// bit lengths `numerator` and `denominator` with the numerator and the
+/// denominator of every rational coefficient at most `2^numerator` and
+/// `2^denominator` in magnitude, and the bits `width` of the other factors of
+/// a term (their encoded atoms). Like terms that merge have a coefficient of
+/// at most the bits of the merged coefficients together, so the totals of
+/// [`Expansion::within`] bound the merged form too.
+#[derive(Clone, Copy, Debug)]
+struct Expansion {
+    terms: u64,
+    numerator: u64,
+    denominator: u64,
+    width: u64,
+}
+
+impl Expansion {
+    /// One term with the rational `coefficient` and other factors of `width`
+    /// bits.
+    fn term(coefficient: &Rational, width: u64) -> Option<Self> {
+        Self {
+            terms: 1,
+            numerator: magnitude_bits(coefficient.numerator_ref()),
+            denominator: magnitude_bits(coefficient.denominator_ref()),
+            width,
+        }
+        .within()
+    }
+
+    /// The bits of the coefficient of a term, at least a machine word.
+    fn coefficient_bits(self) -> Option<u64> {
+        Some(self.numerator.checked_add(self.denominator)?.max(64))
+    }
+
+    /// The bits of the whole expression: its terms with their coefficients
+    /// and other factors.
+    fn footprint(self) -> Option<u64> {
+        self.terms
+            .checked_mul(self.coefficient_bits()?.checked_add(self.width)?)
+    }
+
+    /// These bounds, or `None` above the expansion limits.
+    fn within(self) -> Option<Self> {
+        (self.terms <= MAX_EXPANDED_TERMS
+            && self.numerator <= MAX_EXPANDED_BITS
+            && self.denominator <= MAX_EXPANDED_BITS
+            && self.terms.checked_mul(self.coefficient_bits()?)? <= MAX_EXPANDED_TOTAL_BITS
+            && self.footprint()? <= MAX_EXPANDED_FOOTPRINT_BITS)
+            .then_some(self)
+    }
+
+    /// The distributed product.
+    fn times(self, other: Self) -> Option<Self> {
+        Self {
+            terms: self.terms.checked_mul(other.terms)?,
+            numerator: self.numerator.checked_add(other.numerator)?,
+            denominator: self.denominator.checked_add(other.denominator)?,
+            width: self.width.checked_add(other.width)?,
+        }
+        .within()
+    }
+
+    /// The `exponent`-th power by the multinomial theorem: a term is a
+    /// multinomial coefficient (at most `terms^exponent`) times a product of
+    /// powers of at most `exponent` distinct terms.
+    fn pow(self, exponent: u64) -> Option<Self> {
+        let multinomial = match self.terms {
+            0 | 1 => 0,
+            terms => u64::from(u64::BITS - (terms - 1).leading_zeros()),
+        };
+        Self {
+            terms: power_terms(self.terms, exponent, MAX_EXPANDED_TERMS)?,
+            numerator: self
+                .numerator
+                .checked_add(multinomial)?
+                .checked_mul(exponent)?,
+            denominator: self.denominator.checked_mul(exponent)?,
+            width: self
+                .width
+                .checked_add(64)?
+                .checked_mul(exponent.min(self.terms))?,
+        }
+        .within()
+    }
+
+    /// The sum: the terms of every summand.
+    fn sum(summands: impl IntoIterator<Item = Self>) -> Option<Self> {
+        summands
+            .into_iter()
+            .try_fold(None::<Self>, |total, summand| {
+                Some(Some(match total {
+                    None => summand,
+                    Some(total) => Self {
+                        terms: total.terms.checked_add(summand.terms)?,
+                        numerator: total.numerator.max(summand.numerator),
+                        denominator: total.denominator.max(summand.denominator),
+                        width: total.width.max(summand.width),
+                    }
+                    .within()?,
+                }))
+            })?
+    }
+}
+
+/// Whether `view` contains the symbol `dot` (as a function or a variable),
+/// as Symbolica's `expand_in(dot)` decides which subexpressions it expands.
+fn contains_dot(view: AtomView) -> bool {
+    let mut found = false;
+    view.visitor(&mut |part| {
+        found |= match part {
+            AtomView::Fun(function) => function.get_symbol() == S.dot,
+            AtomView::Var(variable) => variable.get_symbol() == S.dot,
+            _ => false,
+        };
+        !found
+    });
+    found
+}
+
+/// The rational coefficient that normalization takes out of `view`: its
+/// number, the product of a product's, and an integer power of its base's;
+/// one for anything else (a sum, a function, ...). `None` when it exceeds
+/// [`MAX_EVALUATED_BITS`] or [`MAX_EVALUATED_EXPONENT`] ([`power`]).
+fn numeric_content(view: AtomView) -> Option<Rational> {
+    match view {
+        AtomView::Num(_) => bounded(rational(view).unwrap_or_else(Rational::one)),
+        AtomView::Mul(product) => product.iter().try_fold(Rational::one(), |total, factor| {
+            bounded(&total * &numeric_content(factor)?)
+        }),
+        AtomView::Pow(pow) => match rational(pow.get_exp()).filter(Rational::is_integer) {
+            Some(exponent) => power(
+                &numeric_content(pow.get_base())?,
+                exponent.numerator().to_i64()?,
+            ),
+            None => Some(Rational::one()),
+        },
+        AtomView::Var(_) | AtomView::Fun(_) | AtomView::Add(_) => Some(Rational::one()),
+    }
+}
+
+/// Upper bounds ([`Expansion`]) on the result of `expand` on `view`, or with
+/// `in_dots` of `expand_in(dot)`, or `None` above the limits of
+/// [`Expansion::within`] or above [`MAX_EVALUATED_EXPONENT`]. It follows
+/// Symbolica's expansion (`src/expand.rs`): a product distributes its
+/// expanded factors and a sum expands its terms; a power with an integer
+/// exponent `e` expands its expanded base to the power `|e|` (multinomial
+/// theorem, the multinomial coefficients included) and, for `e < 0`,
+/// inverts that (a sum stays one factor, a single term inverts its
+/// coefficient); a power with any other exponent keeps its expanded base and
+/// exponent as one factor. Function arguments are never expanded. `expand_in(dot)` leaves a subexpression without the symbol
+/// `dot` as it is: one factor, whose numeric coefficient normalization still
+/// multiplies into its term. The estimate is linear in the size of `view`
+/// (times its depth with `in_dots`), so it bounds the work and the memory of
+/// the expansion before it starts.
+fn expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
+    let width = || u64::try_from(view.get_byte_size()).ok()?.checked_mul(8);
+    if in_dots && !contains_dot(view) {
+        return Expansion::term(&numeric_content(view)?, width()?);
+    }
+    match view {
+        AtomView::Num(_) => match rational(view) {
+            Some(value) => Expansion::term(&value, 0),
+            None => Expansion::term(&Rational::one(), width()?),
+        },
+        AtomView::Var(_) | AtomView::Fun(_) => Expansion::term(&Rational::one(), width()?),
+        AtomView::Mul(product) => product
+            .iter()
+            .try_fold(Expansion::term(&Rational::one(), 0)?, |total, factor| {
+                total.times(expansion(factor, in_dots)?)
+            }),
+        AtomView::Add(sum) => Expansion::sum(
+            sum.iter()
+                .map(|term| expansion(term, in_dots))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        AtomView::Pow(pow) => {
+            let base = expansion(pow.get_base(), in_dots)?;
+            let Some(exponent) = rational(pow.get_exp()).filter(Rational::is_integer) else {
+                let exponent = expansion(pow.get_exp(), in_dots)?;
+                let width = base.footprint()?.checked_add(exponent.footprint()?)?;
+                return Expansion::term(&Rational::one(), width);
+            };
+            let exponent = exponent.numerator().to_i64()?;
+            let magnitude = exponent.unsigned_abs();
+            if magnitude > MAX_EVALUATED_EXPONENT {
+                return None;
+            }
+            let single = base.terms == 1;
+            // A negative power expands the positive one before inverting it.
+            let power = base.pow(magnitude)?;
+            if exponent >= 0 {
+                Some(power)
+            } else if single {
+                // A single term inverts its coefficient.
+                Expansion {
+                    numerator: power.denominator,
+                    denominator: power.numerator,
+                    ..power
+                }
+                .within()
+            } else {
+                // The expanded power stays whole under its inverse.
+                Expansion::term(&Rational::one(), power.footprint()?)
+            }
+        }
+    }
 }
 
 /// Exact value of a coefficient with its variables at `point` and its opaque
@@ -868,11 +1072,11 @@ impl NumeratorGroups {
         opaque: bool,
         regulator: Option<Symbol>,
     ) -> Result<Self, Refusal> {
-        // A distribution above [`MAX_EXPANDED_TERMS`] skips this route.
+        // A distribution beyond the limits of [`expansion`] skips this route.
         if let Some(regulator) = regulator
             && opaque
             && has_opaque_atom(numerator)
-            && expanded_terms(numerator, true).is_some()
+            && expansion(numerator, true).is_some()
         {
             let distributed = numerator.to_owned().expand_in(Atom::var(S.dot));
             let regulated = Self::regulated(distributed.as_view(), regulator);
@@ -894,9 +1098,9 @@ impl NumeratorGroups {
         match Self::group(numerator, tensor) {
             // A product of sums (a sum of coefficient * scalar-product terms
             // times further factors) is distributed over the scalar products;
-            // the coefficients stay whole. A distribution above
-            // [`MAX_EXPANDED_TERMS`] keeps the refusal.
-            Err(Refusal::LoopFactor(_)) if tensor && expanded_terms(numerator, true).is_some() => {
+            // the coefficients stay whole. A distribution beyond the limits
+            // of [`expansion`] keeps the refusal.
+            Err(Refusal::LoopFactor(_)) if tensor && expansion(numerator, true).is_some() => {
                 let distributed = numerator.to_owned().expand_in(Atom::var(S.dot));
                 Self::group(distributed.as_view(), true)
             }
@@ -1385,7 +1589,7 @@ impl NumeratorGroups {
     }
 
     /// Fold the coefficients' parts onto the basis (see [`Self::fold_onto_basis`]);
-    /// `None` when [`expanded_terms`] does not bound the expansion of a
+    /// `None` when [`expansion`] does not bound the expansion of a
     /// folded part.
     fn fold_parts(
         self,
@@ -1416,7 +1620,7 @@ impl NumeratorGroups {
             .into_iter()
             .map(|(slot, terms)| {
                 let part = Atom::sum(terms);
-                expanded_terms(part.as_view(), false)?;
+                expansion(part.as_view(), false)?;
                 Some((slot, part.expand()))
             })
             .collect::<Option<Vec<_>>>()?
@@ -1864,7 +2068,7 @@ mod tests {
     }
 
     /// `together` and `expand` run only where [`fraction_size`] and
-    /// [`expanded_terms`] bound their result: `((ε+1)^4096+1)^4096 + 1/ε` (a
+    /// [`expansion`] bound their result: `((ε+1)^4096+1)^4096 + 1/ε` (a
     /// degree of 2^24), a common factor `(x+y+z+w+1)^4096` of a relation (about
     /// 10^13 terms) and a folded part `(sum of 4 scalar products)^4096` (about
     /// 10^10 terms) are refused before anything is expanded, by the helpers
@@ -1908,7 +2112,7 @@ mod tests {
             "x*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))+x^2*g(hedge(1,1),hedge(2,1))*dot(k(2),k(2))
             +x*(1+x)*g(hedge(1,1),hedge(2,1))*(dot(k(1),k(1))+dot(k(2),k(2))+dot(k(3),k(3))+dot(k(1),k(2)))^4096",
         );
-        assert!(expanded_terms(folded.as_view(), true).is_none());
+        assert!(expansion(folded.as_view(), true).is_none());
         for given in [None, Some(regulator)] {
             for (numerator, count) in [(&relation, 2), (&folded, 3)] {
                 let refusal = NumeratorGroups::try_new_regulated(numerator.as_view(), true, given)
@@ -1918,8 +2122,110 @@ mod tests {
             }
         }
         let small = parse("(dot(k(1),k(1))+dot(k(2),k(2)))^2*(a+b)");
-        assert_eq!(expanded_terms(small.as_view(), true), Some(3));
-        assert_eq!(expanded_terms(small.as_view(), false), Some(6));
+        assert_eq!(
+            expansion(small.as_view(), true).map(|size| size.terms),
+            Some(3)
+        );
+        assert_eq!(
+            expansion(small.as_view(), false).map(|size| size.terms),
+            Some(6)
+        );
+    }
+
+    /// [`expansion`] bounds what Symbolica's expansion does, not only the
+    /// terms it returns: a negative power expands the positive one before
+    /// inverting it (`(sum of 4 scalar products)^-4096`, about 10^10 terms),
+    /// and a power of a sum with a wide coefficient has few terms but
+    /// coefficients of about 2^29 bits each (`((2^200000+1)*a+b)^4096`). Both
+    /// are refused before `expand` or `expand_in(dot)` runs, by the helper and
+    /// through the [`NumeratorGroups`] entry points: the regulated route and
+    /// the distribution of a product of sums keep the refusal, and a folded
+    /// part is not expanded. Small negative powers and coefficients stay
+    /// accepted.
+    #[test]
+    fn negative_powers_and_wide_coefficients_are_bounded_before_expanding() {
+        Vakint::initialize_vakint_symbols();
+        let regulator = variable("ε");
+        let parse = |text: &str| vk_parse!(text).unwrap();
+        let external = "dot(p(1),p(1))+dot(p(2),p(2))+dot(p(3),p(3))+dot(p(4),p(4))";
+        let wide = &Integer::new(2).pow(200_000) + &Integer::one();
+        let negative = parse(&format!("({external})^-4096"));
+        let coefficient = parse(&format!("({wide}*dot(p(1),p(1))+dot(p(2),p(2)))^4096"));
+        for in_dots in [false, true] {
+            assert!(expansion(negative.as_view(), in_dots).is_none());
+            assert!(expansion(coefficient.as_view(), in_dots).is_none());
+        }
+        let terms = |text: &str, in_dots: bool| {
+            expansion(parse(text).as_view(), in_dots).map(|size| size.terms)
+        };
+        // The expanded square (10 terms) stays one factor under its inverse.
+        assert_eq!(terms(&format!("({external})^-2*(a+b)"), false), Some(2));
+        assert_eq!(terms(&format!("({external})^-2*(a+b)"), true), Some(1));
+        assert_eq!(terms("(3*dot(p(1),p(1))+dot(p(2),p(2)))^4", true), Some(5));
+        // `expand_in(dot)` leaves a sum without a scalar product whole.
+        assert_eq!(terms("(x+y+z+w)^-4096*dot(p(1),p(1))", true), Some(1));
+
+        let product_of_sums = |factor: &Atom| {
+            parse(&format!(
+                "({factor})*g(hedge(1,1),hedge(2,1))*(x*dot(k(1),k(1))+dot(k(2),k(2)))"
+            ))
+        };
+        let folded = |part: &str| {
+            parse(&format!(
+                "x*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))+x^2*g(hedge(1,1),hedge(2,1))*dot(k(2),k(2))
+                +x*(1+x)*g(hedge(1,1),hedge(2,1))*{part}"
+            ))
+        };
+        let wide_part = folded(&format!("({wide}*dot(k(1),k(1))+dot(k(2),k(2)))^4096"));
+        for given in [None, Some(regulator)] {
+            for factor in [&negative, &coefficient] {
+                let numerator = product_of_sums(factor);
+                assert!(expansion(numerator.as_view(), true).is_none());
+                let refusal = NumeratorGroups::try_new_regulated(numerator.as_view(), true, given)
+                    .err()
+                    .unwrap();
+                assert!(matches!(refusal, Refusal::LoopFactor(_)), "{refusal}");
+            }
+            let refusal = NumeratorGroups::try_new_regulated(wide_part.as_view(), true, given)
+                .err()
+                .unwrap();
+            assert_eq!(refusal, Refusal::DependentCoefficients(3));
+        }
+        // With small powers and numbers, the same shapes are grouped.
+        let small = product_of_sums(&parse(&format!("({external})^-2")));
+        assert!(NumeratorGroups::try_new_regulated(small.as_view(), true, Some(regulator)).is_ok());
+        let small = folded("(3*dot(k(1),k(1))+dot(k(2),k(2)))^2");
+        assert_eq!(
+            NumeratorGroups::try_new_regulated(small.as_view(), true, None)
+                .unwrap()
+                .shape()
+                .0,
+            2
+        );
+    }
+
+    /// [`fraction_size`] bounds the integer denominator of a sum before and
+    /// after each lcm, also without symbolic denominators: a sum of `x_i/p_i`
+    /// over the primes below 4000 (an lcm of about 5700 bits) and a single
+    /// `x/2^5000` are refused, a sum over the first 20 primes is not.
+    #[test]
+    fn fraction_size_bounds_integer_denominators() {
+        Vakint::initialize_vakint_symbols();
+        let primes = (2u32..4000)
+            .filter(|n| (2..*n).take_while(|d| d * d <= *n).all(|d| n % d != 0))
+            .collect::<Vec<_>>();
+        let sum = |count: usize| {
+            let terms = primes[..count]
+                .iter()
+                .enumerate()
+                .map(|(index, prime)| format!("x{index}/{prime}"))
+                .collect::<Vec<_>>();
+            vk_parse!(&terms.join("+")).unwrap()
+        };
+        assert!(fraction_size(sum(primes.len()).as_view()).is_none());
+        assert!(fraction_size(sum(20).as_view()).is_some());
+        assert!(fraction_size(vk_parse!("x/2^5000").unwrap().as_view()).is_none());
+        assert!(fraction_size(vk_parse!("x/2^4000").unwrap().as_view()).is_some());
     }
 
     /// The regulated route accumulates regulator values within
