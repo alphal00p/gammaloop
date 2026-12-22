@@ -1283,10 +1283,11 @@ pub struct ObservableSettings {
     /// Omit or set to zero for ordinary filling. Positive finite distances link nearby
     /// entries within a complete event group, using a strict cutoff.
     pub misbinning_max_normalized_distance: Option<f64>,
-    /// Width of the linear ramp replacing each bin edge, in units of the transformed
-    /// histogram's bin width. Omit or set to zero for sharp edges. An entry within half
-    /// a width of an edge is shared between the bins on both sides, so a bin's share
-    /// changes by at most `1 / width` per bin width. One gives triangular bins.
+    /// Width of the linear ramp replacing each interior bin edge, in units of the
+    /// transformed histogram's bin width. Omit or set to zero for sharp edges. An entry
+    /// within half a width of an interior edge is shared between the bins on both sides,
+    /// so a bin's share changes by at most `1 / width` per bin width. One gives triangular
+    /// interior bins. The outermost edges stay sharp, so in-range entries stay in range.
     pub edge_ramp_width: Option<f64>,
     pub histogram: HistogramSettings,
 }
@@ -1351,7 +1352,7 @@ struct ObservableSettingsSerde {
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     #[schemars(
         range(min = 0.0),
-        description = "Width of the linear ramp replacing each bin edge, in transformed bin widths. Omitted or zero keeps sharp edges; one gives triangular bins. Excludes misbinning_max_normalized_distance."
+        description = "Width of the linear ramp replacing each interior bin edge, in transformed bin widths. Omitted or zero keeps sharp edges; one gives triangular interior bins. The outermost edges stay sharp. Excludes misbinning_max_normalized_distance."
     )]
     edge_ramp_width: Option<f64>,
     #[serde(default)]

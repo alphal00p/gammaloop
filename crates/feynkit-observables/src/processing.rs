@@ -460,15 +460,14 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
                     continue;
                 }
 
-                // An entry shared by a ramp counts once in every bin it reaches, so the
-                // in-range count stays the sum of the in-range bins' entry counts.
+                // A ramp shares an in-range entry between in-range bins only, and the entry
+                // counts once in every bin it reaches, so the in-range count stays the sum
+                // of the in-range bins' entry counts. Flow entries fill sharply below.
                 if let Some((binning, width)) = ramp
                     && let Some(shares) = binning.ramp_shares(value, width)
                 {
                     for (index, share) in shares {
-                        if index < observable.histogram.n_bins {
-                            self.statistics.in_range_entry_count += 1;
-                        }
+                        self.statistics.in_range_entry_count += 1;
                         // Shares are binary64 like the coordinate they come from, and
                         // enter the event precision exactly.
                         let exact = Rational::try_from(share).expect("ramp shares are finite");

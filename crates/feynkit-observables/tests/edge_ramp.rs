@@ -1,9 +1,9 @@
 use bincode::{config, serde as bincode_serde};
 use feynkit_kinematics::FourMomentum;
 use feynkit_observables::{
-    Event, EventMetadata, EventProcessingSettings, HistogramEstimator, HistogramSnapshot,
-    ObservableBatchDelta, ObservableBundleDefinition, ObservableSettings, ObservableSnapshotBundle,
-    ObservableValueTransform,
+    Event, EventMetadata, EventProcessingSettings, HistogramEstimator, HistogramSettings,
+    HistogramSnapshot, ObservableBatchDelta, ObservableBundleDefinition, ObservableSettings,
+    ObservableSnapshotBundle, ObservableValueTransform,
 };
 use serde_json::json;
 use spenso::algebra::complex::Complex;
@@ -43,7 +43,7 @@ fn filled(settings: &EventProcessingSettings, entries: &[(f64, f64)]) -> Histogr
 }
 
 #[test]
-fn unit_ramps_share_entries_between_adjacent_bins_and_flows() {
+fn unit_ramps_share_entries_between_adjacent_in_range_bins() {
     let definition = ObservableBundleDefinition::new(&ramp_settings(1.)).unwrap();
     let mut group: Vec<_> = [(1.5, 8.), (2.25, 4.), (0.25, -8.), (3.75, 16.), (4.75, 2.)]
         .map(|(value, weight)| weighted_entry(value, weight))
@@ -58,15 +58,16 @@ fn unit_ramps_share_entries_between_adjacent_bins_and_flows() {
     // In-range fills: the sum of the in-range bins' entry counts.
     assert_eq!(hist.statistics.in_range_entry_count, 5);
     assert_eq!(hist.statistics.mitigated_cluster_count, 0);
-    // The entry at a bin centre and the one deep in the overflow are not shared; every
-    // other one straddles a ramp. Shares, unlike entries, add up to the five entries.
+    // Only the entry at 2.25 straddles a ramp. The entries at 0.25 and 3.75 lie within
+    // half a width of the outermost edges, which stay sharp, and the flow entry fills
+    // the overflow alone. Shares, unlike entries, add up to the five entries.
     for (bin, weight, entries, shared, shares) in [
-        (&hist.underflow_bin, -2., 1, 1, 0.25),
-        (&hist.bins[0], -6., 1, 1, 0.75),
+        (&hist.underflow_bin, 0., 0, 0, 0.),
+        (&hist.bins[0], -8., 1, 0, 1.),
         (&hist.bins[1], 9., 2, 1, 1.25),
         (&hist.bins[2], 3., 1, 1, 0.75),
-        (&hist.bins[3], 12., 1, 1, 0.75),
-        (&hist.overflow_bin, 6., 2, 1, 1.25),
+        (&hist.bins[3], 16., 1, 0, 1.),
+        (&hist.overflow_bin, 2., 1, 0, 1.),
     ] {
         assert_eq!(bin.sum_weights, weight);
         assert_eq!(bin.entry_count, entries);
@@ -86,8 +87,8 @@ fn unit_ramps_share_entries_between_adjacent_bins_and_flows() {
         coarse.statistical_status().estimator,
         HistogramEstimator::EdgeRamp { width: 1. }
     );
-    assert_eq!(coarse.bins[0].weighted_count, 2.);
-    assert_eq!(coarse.bins[1].weighted_count, 1.5);
+    assert_eq!(coarse.bins[0].weighted_count, 2.25);
+    assert_eq!(coarse.bins[1].weighted_count, 1.75);
     let bytes = bincode_serde::encode_to_vec(hist, config::standard()).unwrap();
     let (restored, consumed): (HistogramSnapshot, _) =
         bincode_serde::decode_from_slice(&bytes, config::standard()).unwrap();
@@ -123,6 +124,40 @@ fn ramp_width_sets_the_shared_range_and_the_plateau() {
             hist.underflow_bin.weighted_count + hist.overflow_bin.weighted_count,
             0.
         );
+    }
+}
+
+#[test]
+fn outermost_edges_stay_sharp() {
+    // A ramp two bin widths wide reaches one bin beyond each outermost edge. In range,
+    // the first and last bins keep that part; outside, an entry fills its flow bin alone.
+    let settings = |include_upper_edge| {
+        let mut settings = ramp_settings(2.);
+        let HistogramSettings::Continuous(histogram) =
+            &mut settings.observables.get_mut("x").unwrap().histogram
+        else {
+            unreachable!("the ramp settings are continuous");
+        };
+        histogram.include_upper_edge = include_upper_edge;
+        settings
+    };
+    for (closed, value, underflow, shares, overflow) in [
+        (false, -0.25, 1., [0.; 4], 0.),
+        (false, 0., 0., [1., 0., 0., 0.], 0.),
+        (false, 0.5, 0., [0.75, 0.25, 0., 0.], 0.),
+        (false, 3.5, 0., [0., 0., 0.25, 0.75], 0.),
+        (false, 4., 0., [0.; 4], 1.),
+        (true, 4., 0., [0., 0., 0., 1.], 0.),
+        (false, 4.25, 0., [0.; 4], 1.),
+    ] {
+        let hist = filled(&settings(closed), &[(value, 16.)]);
+        let context = format!("value {value}, closed upper edge {closed}");
+        assert_eq!(hist.underflow_bin.sum_weights, 16. * underflow, "{context}");
+        assert_eq!(hist.overflow_bin.sum_weights, 16. * overflow, "{context}");
+        for (bin, share) in hist.bins.iter().zip(shares) {
+            assert_eq!(bin.sum_weights, 16. * share, "{context}");
+            assert_eq!(bin.weighted_count, share, "{context}");
+        }
     }
 }
 
@@ -248,7 +283,7 @@ fn share_sums_survive_deltas_merges_removal_and_checkpoints() {
             .map(|bin| bin.weighted_count)
             .collect::<Vec<_>>()
     };
-    assert_eq!(shares(&once), [0.75, 1.25, 0.75, 0.75, 0.25, 0.25]);
+    assert_eq!(shares(&once), [1., 1.25, 0.75, 1., 0., 0.]);
 
     let delta = worker.take_delta();
     let bytes = bincode_serde::encode_to_vec(&delta, config::standard()).unwrap();

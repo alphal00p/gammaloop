@@ -90,9 +90,11 @@ pub enum HistogramEstimator {
     ClusterMisbinning {
         max_normalized_distance: f64,
     },
-    /// Every bin edge is a linear ramp `width` bin widths wide, so an entry near an
-    /// edge is shared between the adjacent bins. The histogram is the unmodified one
-    /// convolved with a box of that width.
+    /// Every interior bin edge is a linear ramp `width` bin widths wide, so an entry near
+    /// one is shared between the adjacent bins. In range, the histogram is the unmodified
+    /// one convolved with a box of that width. The outermost edges stay sharp: the first
+    /// and last bins keep what the box carries beyond the range, and the flow bins fill as
+    /// without a ramp.
     EdgeRamp {
         width: f64,
     },

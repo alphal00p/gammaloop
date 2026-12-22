@@ -166,7 +166,9 @@ impl<Scalar: ObservableScalar> BoundaryMargin<Scalar> {
 /// Construct it with [`crate::EventProcessingRuntime::event_classifier`].
 ///
 /// Classification uses histogram-local selections, entry selection, coordinate
-/// transformations and canonical binning. Misbinning mitigation runs later on weighted, complete event groups.
+/// transformations and canonical binning. Misbinning mitigation runs later on weighted,
+/// complete event groups, and an edge ramp shares entries between bins only during weighted
+/// accumulation.
 #[derive(Debug)]
 pub struct EventClassifier<'event, Scalar: ObservableScalar> {
     compiled: &'event CompiledBundle,

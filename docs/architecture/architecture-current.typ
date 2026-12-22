@@ -2068,11 +2068,15 @@ Omission and zero select ordinary filling. Cluster mitigation sorts the finite f
 transformed coordinate and links consecutive fills separated by less than the configured
 fraction of a bin width. Each connected cluster shares its weight equally among its original
 entries, including flow entries. Each non-singleton component counts as one mitigated cluster.
-A positive finite `edge_ramp_width` instead replaces every continuous bin edge by a linear ramp
-of that many transformed bin widths, so an entry near an edge is shared between the adjacent
-bins with shares summing to one up to rounding. It excludes the cluster distance and
-discrete histograms. Under a ramp an entry counts in `entry_count` of every bin it reaches,
-`mitigated_fill_count` counts fills with a share below one and `weighted_count` sums the shares.
+A positive finite `edge_ramp_width` instead replaces every interior continuous bin edge by a
+linear ramp of that many transformed bin widths, so an in-range entry near such an edge is
+shared between the adjacent bins with shares summing to one up to rounding. The outermost edges
+stay sharp: the first and last bins keep what a ramp would carry beyond the range, and flow
+entries fill their flow bins alone, so the flows and the in-range total match sharp filling.
+The ramp excludes the cluster distance and discrete histograms, and classification still
+reports the sharp bin of each entry.
+Under a ramp an entry counts in `entry_count` of every bin it reaches, `mitigated_fill_count`
+counts fills with a share below one and `weighted_count` sums the shares.
 Full, banded and dyadic moments are accumulated after complete sample reduction. Covariance uses
 sample means and includes zero/empty attempts. Full mode includes flow correlations;
 every mode records inclusive moments with and without flows. New and committed moments
