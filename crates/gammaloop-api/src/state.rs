@@ -2,7 +2,8 @@ use crate::state_metadata::{StateMetadata, StateMetadataReader, StateReadGuard, 
 #[cfg(test)]
 use gammalooprs::integrands::process::EvaluationTarget;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::io::IsTerminal;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, IsTerminal, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -22,6 +23,7 @@ use linnet::half_edge::subgraph::{SuBitGraph, SubGraphLike, SubSetLike};
 use schemars::{schema_for, JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
 use spenso::algebra::complex::Complex;
+use symbolica::state::State as SymbolicaState;
 #[cfg(not(target_os = "linux"))]
 use sysinfo::{get_current_pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use toml::Value as TomlValue;
@@ -1865,6 +1867,9 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // generation settings. States through version 29 require regeneration.
 const CURRENT_STATE_MANIFEST_VERSION: u32 = 30;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
+/// Buffer size for reading and writing `symbolica_state.bin`: Symbolica's state
+/// (de)serialisation issues many small reads and writes.
+const SYMBOLICA_STATE_IO_BUFFER_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -2007,21 +2012,17 @@ fn load_state_manifest(save_path: &Path) -> Result<StateManifest> {
     Ok(manifest)
 }
 
-/// Buffer size for reading and writing `symbolica_state.bin`: Symbolica's state
-/// (de)serialisation issues many small reads and writes.
-const SYMBOLICA_STATE_IO_BUFFER: usize = 256 * 1024;
-
 fn save_state_manifest(save_path: &Path) -> Result<()> {
     // Symbolica exports the entire symbol registry, including couplings removed from the
     // active model by restrictions. Its archive cannot serialize their print callbacks.
-    let mut ufo_print_symbols: Vec<_> = symbolica::state::State::symbol_iter()
+    let mut ufo_print_symbols: Vec<_> = SymbolicaState::symbol_iter()
         .filter(|(symbol, _)| {
             symbol.get_namespace() == "UFO" && symbol.get_print_function().is_some()
         })
         .map(|(symbol, _)| symbol.get_stripped_name().to_owned())
         .collect();
     ufo_print_symbols.sort_unstable();
-    let mut linnet_subgraph_print_labels: Vec<_> = symbolica::state::State::symbol_iter()
+    let mut linnet_subgraph_print_labels: Vec<_> = SymbolicaState::symbol_iter()
         .filter(|(symbol, _)| {
             symbol.get_namespace() == "linnet" && symbol.get_print_function().is_some()
         })
@@ -4018,12 +4019,23 @@ impl State {
                 model.default_param_card()
             };
 
-            let mut state_reader = io::BufReader::with_capacity(
-                SYMBOLICA_STATE_IO_BUFFER,
-                fs::File::open(save_path.join("symbolica_state.bin"))
-                    .context("Trying to open symbolica state binary")?,
+            let symbolica_state_path = save_path.join("symbolica_state.bin");
+            let mut state_reader = BufReader::with_capacity(
+                SYMBOLICA_STATE_IO_BUFFER_BYTES,
+                File::open(&symbolica_state_path).with_context(|| {
+                    format!(
+                        "Trying to open Symbolica state file {}",
+                        symbolica_state_path.display()
+                    )
+                })?,
             );
-            let symbolica_state = symbolica::state::State::import(&mut state_reader, None)?;
+            let symbolica_state =
+                SymbolicaState::import(&mut state_reader, None).with_context(|| {
+                    format!(
+                        "Trying to import Symbolica state file {}",
+                        symbolica_state_path.display()
+                    )
+                })?;
 
             // Every decoded graph binds to this one shared model.
             let model = Arc::new(model);
@@ -4184,12 +4196,25 @@ impl State {
         publication.start_mutation()?;
 
         {
-            let mut state_file = io::BufWriter::with_capacity(
-                SYMBOLICA_STATE_IO_BUFFER,
-                fs::File::create(selected_root_folder.join("symbolica_state.bin"))?,
+            let symbolica_state_path = selected_root_folder.join("symbolica_state.bin");
+            let mut state_file = BufWriter::with_capacity(
+                SYMBOLICA_STATE_IO_BUFFER_BYTES,
+                File::create(&symbolica_state_path).with_context(|| {
+                    format!(
+                        "Trying to create Symbolica state file {}",
+                        symbolica_state_path.display()
+                    )
+                })?,
             );
-            symbolica::state::State::export(&mut state_file)?;
-            io::Write::flush(&mut state_file)?;
+            // Late write errors such as a full disk may only surface in the flush.
+            SymbolicaState::export(&mut state_file)
+                .and_then(|()| state_file.flush())
+                .with_context(|| {
+                    format!(
+                        "Trying to write Symbolica state file {}",
+                        symbolica_state_path.display()
+                    )
+                })?;
         }
         self.process_list
             .save(&selected_root_folder, override_state_file)?;

@@ -125,9 +125,9 @@ anchor = "fn load_selected_at_revision("
 # generation settings and bump the state manifest to version 30 on top of #457's version 29;
 # architecture-current documents regenerating states through version 29.
 # Reviewed 2026-12-21 (pending owner confirmation): symbolica_state.bin is read through a 256 KiB BufReader and
-# written through a 256 KiB BufWriter that is flushed explicitly, so write errors propagate; the state format,
-# version-30 manifest checks and load order are unchanged.
-digest = "d28d562b734eccb12d013d08e62a8b3c9e4c16e7"
+# written through a 256 KiB BufWriter that is flushed explicitly, so write errors propagate and, like open and
+# import errors, name the file; the state format, version-30 manifest checks and load order are unchanged.
+digest = "acdf8ddd600f4105e357f9b7b3ee014c385b1ea9"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"

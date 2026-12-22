@@ -466,9 +466,9 @@ def python_package(arguments, backend):
         or os.environ.get("GAMMALOOP_BUILD_PROFILE")
         or (ROOT / ".config/build-profile").read_text().strip()
     )
-    if host and profile == "dev-optim":
+    if host and profile in ("dev-optim", "perf"):
         raise ValueError(
-            "The Community host has no dev-optim profile; use dev, ci-optim or release"
+            f"The Community host has no {profile} profile; use dev, ci-optim or release"
         )
     interpreter, details = python_environment(options.python, options.install)
     manifest = (

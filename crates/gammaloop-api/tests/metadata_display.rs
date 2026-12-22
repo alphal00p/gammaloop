@@ -1,23 +1,30 @@
 #![cfg(feature = "cli")]
 
-use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
+use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
 
 use gammaloop_api::state::{CommandHistory, RunHistory};
-use gammalooprs::{
-    graph::threshold_counterterms::ThresholdCountertermSpec,
-    settings::runtime::SamplingSettingsParser,
-};
+use gammalooprs::graph::threshold_counterterms::ThresholdCountertermSpec;
+use gammalooprs::settings::runtime::SamplingSettingsParser;
 use linnet::parser::DotGraph;
 use tempfile::tempdir;
 use walkdir::WalkDir;
+
+fn gammaloop_binary() -> OsString {
+    // Nextest remaps these paths when running an archived build in the Nix sandbox.
+    env::var_os("NEXTEST_BIN_EXE_gammaloop")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_gammaloop").into())
+}
 
 #[test]
 fn generated_metadata_stdout_roundtrips_without_state_writes() {
     let temp = tempdir().unwrap();
     let state = temp.path().join("state");
-    // Nextest remaps these paths when running an archived build in the Nix sandbox.
-    let binary = std::env::var_os("NEXTEST_BIN_EXE_gammaloop")
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_gammaloop").into());
+    let binary = gammaloop_binary();
     let fixture = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
         .join("../../tests/resources/graphs/scalar_box.dot");
     let mut history = RunHistory::default();
@@ -176,8 +183,7 @@ fn saved_gl15_amplitude_preserves_model_parameters_in_a_fresh_process() {
     let state = temp.path().join("state");
     let before = temp.path().join("before.json");
     let after = temp.path().join("after.json");
-    let binary = std::env::var_os("NEXTEST_BIN_EXE_gammaloop")
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_gammaloop").into());
+    let binary = gammaloop_binary();
     let mut history = RunHistory::default();
     history.cli_settings.global = toml::from_str(
         r#"
@@ -326,5 +332,105 @@ rotation_axis = []
     assert_eq!(
         reloaded, reference,
         "model parameters changed the GL15 amplitude after a fresh-process reload"
+    );
+}
+
+/// The `THP_enabled` field of a `/proc/<pid>/status` dump.
+#[cfg(target_os = "linux")]
+fn thp_enabled(status: &str) -> Option<&str> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("THP_enabled:"))
+        .map(str::trim)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn thp_policy_honours_opt_in_and_inherited_disable() {
+    let temp = tempdir().unwrap();
+    let binary = gammaloop_binary();
+    let launch = |allow_thp: Option<&str>, arguments: &[&str]| {
+        let mut command = Command::new(&binary);
+        command
+            .current_dir(temp.path())
+            .env("SHELL", "/bin/sh")
+            .env("GL_DISPLAY_FILTER", "off")
+            .env("GL_LOGFILE_FILTER", "off")
+            .env("GAMMALOOP_TEST_BIN", &binary)
+            .env_remove("GAMMALOOP_ALLOW_THP")
+            .args(arguments);
+        if let Some(value) = allow_thp {
+            command.env("GAMMALOOP_ALLOW_THP", value);
+        }
+        command.output().unwrap()
+    };
+    // The kernel hands the THP policy to child processes, so a command started
+    // from the CLI reports the policy of the CLI process itself.
+    let status_command = "! cat /proc/self/status";
+    let show_policy = ["-n", "-s", "state", "run", "-c", status_command];
+
+    let help = launch(Some("bogus"), &["--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--allow-thp"));
+    let rejected = launch(Some("bogus"), &show_policy);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("invalid GAMMALOOP_ALLOW_THP"));
+    assert_eq!(
+        thp_enabled(&String::from_utf8_lossy(&rejected.stdout)),
+        None
+    );
+
+    let Some(unchanged) = fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| thp_enabled(&status).map(str::to_owned))
+    else {
+        eprintln!("skipping THP policy checks: /proc/self/status reports no THP_enabled");
+        return;
+    };
+    // Returns the reported `THP_enabled` and whether the CLI warned that it
+    // could not query or set the THP policy, as in containers that deny `prctl`.
+    let policy = |allow_thp, arguments: &[&str]| {
+        let output = launch(allow_thp, arguments);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "launch failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        let prctl_denied = [
+            "PR_GET_THP_DISABLE",
+            "PR_SET_THP_DISABLE",
+            "PR_SET_THP_DISABLE, 0",
+        ]
+        .iter()
+        .any(|option| stderr.contains(&format!("warning: prctl({option}) failed")));
+        (thp_enabled(&stdout).map(str::to_owned), prctl_denied)
+    };
+
+    let unchanged = Some(unchanged);
+    let show_policy_allowed = [&["--allow-thp"], &show_policy[..]].concat();
+    assert_eq!(policy(Some("1"), &show_policy).0, unchanged);
+    let (allowed_policy, allow_prctl_denied) = policy(None, &show_policy_allowed);
+    if !allow_prctl_denied {
+        assert_eq!(allowed_policy, unchanged);
+    }
+
+    let (default_policy, prctl_denied) = policy(None, &show_policy);
+    if prctl_denied {
+        eprintln!("skipping THP-disable checks: prctl is denied for this process");
+        return;
+    }
+    let disabled = Some("0".to_owned());
+    assert_eq!(default_policy, disabled);
+
+    // The outer CLI disables THP; the inner one must not undo what it inherits.
+    // The executable path goes through the environment, so no command line ever
+    // parses it. The CLI quotes each `!` argument, so an inner `sh -c` expands it.
+    let nested = format!(
+        "! sh -c '\"$GAMMALOOP_TEST_BIN\" --allow-thp -n -s nested run -c \"{status_command}\"'"
+    );
+    assert_eq!(
+        policy(None, &["-n", "-s", "state", "run", "-c", &nested]).0,
+        disabled
     );
 }
