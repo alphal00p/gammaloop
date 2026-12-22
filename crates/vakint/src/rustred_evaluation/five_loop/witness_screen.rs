@@ -545,7 +545,9 @@ const LEAF_REEXPANSION: u64 = 3;
 
 /// [`Expansion::reexpansion`] of a subexpression of `nodes` atoms that the
 /// expansion leaves whole (a number, a variable, a function, or with
-/// `expand_in(dot)` a subexpression without `dot`, [`DotFree::expansion`]).
+/// `expand_in(dot)` a subexpression without `dot` raised whole,
+/// [`DotFree::whole`], whose products are raised factor by factor,
+/// [`DotFree::reexpansion`]).
 /// Normalization raises it to the power of an enclosing multinomial term
 /// (`normalize.rs:1008`), two atoms more, which `expand_in(dot)` tests for
 /// `dot` in the product (`expand.rs:198`), again in the power and once more in
@@ -1220,6 +1222,18 @@ struct DotFree {
     /// inverse of its other factors) becomes terms of the enclosing sum,
     /// which further factors multiply.
     terms: u64,
+    /// [`Expansion::reexpansion`]: normalization raises a product to the
+    /// power of an enclosing multinomial term factor by factor (`(∏ᵢ fᵢ)^p`
+    /// becomes `∏ᵢ fᵢ^p`, `normalize.rs:1008`), each factor in its own power,
+    /// so a product has the sum over its factors, a sum the largest over its
+    /// terms (each raised alone once exposed), and each at least the
+    /// [`leaf_reexpansion`] of its atoms (raised whole).
+    reexpansion: u64,
+    /// [`Expansion::expanded`]: its atoms, with the power and the exponent
+    /// that an enclosing power puts around each of its factors (a product) or
+    /// each of its exposed terms (a sum), and at least the [`leaf_expanded`]
+    /// of its atoms and terms.
+    expanded: u64,
 }
 
 impl DotFree {
@@ -1237,11 +1251,14 @@ impl DotFree {
             }
             _ => (0, 0),
         };
+        let nodes = atom_nodes(view)?;
         Self {
             numerator,
             denominator,
-            nodes: atom_nodes(view)?,
+            nodes,
             terms: 1,
+            reexpansion: leaf_reexpansion(nodes)?,
+            expanded: leaf_expanded(nodes, 1)?,
         }
         .within()
     }
@@ -1249,11 +1266,14 @@ impl DotFree {
     /// The sum of `terms`.
     fn sum(terms: impl IntoIterator<Item = Self>) -> Option<Self> {
         let mut bits = RationalSum::default();
+        // The sum itself.
         let mut total = Self {
             numerator: 0,
             denominator: 0,
             nodes: 1,
             terms: 0,
+            reexpansion: 0,
+            expanded: 1,
         };
         for term in terms {
             bits = bits.add(term.numerator, term.denominator)?;
@@ -1263,32 +1283,44 @@ impl DotFree {
                 denominator,
                 nodes: total.nodes.checked_add(term.nodes)?,
                 terms: total.terms.checked_add(term.terms)?,
+                reexpansion: total.reexpansion.max(term.reexpansion),
+                expanded: total.expanded.checked_add(term.expanded)?,
             }
             .within()?;
         }
-        Some(total)
+        total.whole()
     }
 
     /// The product of `factors`.
     fn product(factors: impl IntoIterator<Item = Self>) -> Option<Self> {
-        factors.into_iter().try_fold(
-            Self {
-                numerator: 0,
-                denominator: 0,
-                nodes: 1,
-                terms: 1,
-            },
-            |total, factor| {
+        factors
+            .into_iter()
+            .try_fold(
+                // The product itself.
                 Self {
-                    numerator: total.numerator.checked_add(factor.numerator)?,
-                    denominator: total.denominator.checked_add(factor.denominator)?,
-                    nodes: total.nodes.checked_add(factor.nodes)?,
-                    // Only one factor can be left bare.
-                    terms: total.terms.max(factor.terms),
-                }
-                .within()
-            },
-        )
+                    numerator: 0,
+                    denominator: 0,
+                    nodes: 1,
+                    terms: 1,
+                    reexpansion: 0,
+                    expanded: 1,
+                },
+                |total, factor| {
+                    Self {
+                        numerator: total.numerator.checked_add(factor.numerator)?,
+                        denominator: total.denominator.checked_add(factor.denominator)?,
+                        nodes: total.nodes.checked_add(factor.nodes)?,
+                        // Only one factor can be left bare, and it splits
+                        // within its own bounds.
+                        terms: total.terms.max(factor.terms),
+                        // Each factor is raised in its own power.
+                        reexpansion: total.reexpansion.checked_add(factor.reexpansion)?,
+                        expanded: total.expanded.checked_add(factor.expanded)?,
+                    }
+                    .within()
+                },
+            )?
+            .whole()
     }
 
     /// The `exponent`-th power of `base`, a sum if `sum`.
@@ -1309,6 +1341,23 @@ impl DotFree {
             // The power, its base and its exponent.
             nodes: base.nodes.checked_add(2)?,
             terms: base.terms,
+            // An enclosing power distributes over the factors of a product
+            // base, each in its own power, and merges with this power
+            // otherwise.
+            reexpansion: base.reexpansion,
+            expanded: base.expanded,
+        }
+        .whole()
+    }
+
+    /// These bounds with at least the [`leaf_reexpansion`] and the
+    /// [`leaf_expanded`] of all its atoms, as an enclosing power can raise the
+    /// subexpression whole, or `None` above the limits of [`Self::within`].
+    fn whole(self) -> Option<Self> {
+        Self {
+            reexpansion: self.reexpansion.max(leaf_reexpansion(self.nodes)?),
+            expanded: self.expanded.max(leaf_expanded(self.nodes, self.terms)?),
+            ..self
         }
         .within()
     }
@@ -1318,7 +1367,9 @@ impl DotFree {
     fn within(self) -> Option<Self> {
         (self.numerator <= MAX_EVALUATED_BITS
             && self.denominator <= MAX_EVALUATED_BITS
-            && self.nodes <= MAX_EXPANSION_WORK)
+            && self.nodes <= MAX_EXPANSION_WORK
+            && self.reexpansion <= MAX_EXPANSION_WORK
+            && self.expanded <= MAX_EXPANSION_WORK)
             .then_some(self)
     }
 
@@ -1326,10 +1377,10 @@ impl DotFree {
     /// `expand_in(dot)`: its worst coefficient bits, the terms it can split
     /// into (sharing its bits between them, a machine word more each), work
     /// for each of its atoms, as the test for `dot` of `expand_in(dot)` walks
-    /// through all of it once, leaving it whole, and the
-    /// [`leaf_reexpansion`] and [`leaf_expanded`] of its atoms, as
-    /// normalization and expansion visit each factor of a power or a product
-    /// of it again (`normalize.rs:1008`, `expand.rs:397`).
+    /// through all of it once, leaving it whole, and its
+    /// [`Self::reexpansion`] and [`Self::expanded`], as normalization and
+    /// expansion visit each factor of a power or a product of it again, each
+    /// in its own power (`normalize.rs:1008`, `expand.rs:397`).
     fn expansion(self, view: AtomView) -> Option<Expansion> {
         let width = u64::try_from(view.get_byte_size()).ok()?.checked_mul(8)?;
         Expansion {
@@ -1341,9 +1392,9 @@ impl DotFree {
                 terms => width.div_ceil(terms).checked_add(64)?,
             },
             work: self.nodes,
-            reexpansion: leaf_reexpansion(self.nodes)?,
+            reexpansion: self.reexpansion,
             nodes: self.nodes,
-            expanded: leaf_expanded(self.nodes, self.terms)?,
+            expanded: self.expanded,
         }
         .within()
     }
@@ -3180,7 +3231,7 @@ mod tests {
         // a sum of variables term by term, as `expand` expands each.
         assert!(!contains_dot(product.as_view()));
         let leaf = dot_free_leaf(product.as_view()).unwrap();
-        assert_eq!((leaf.work, leaf.reexpansion), (6001, 18012));
+        assert_eq!((leaf.work, leaf.reexpansion), (6001, 6000 * 12));
         for inner in &large {
             for in_dots in [false, true] {
                 let size = expansion(inner.as_view(), in_dots).unwrap();
@@ -3621,6 +3672,87 @@ mod tests {
             assert!(
                 expansion(product_of_sums(&shape).as_view(), true).is_some(),
                 "{shape}"
+            );
+        }
+    }
+
+    /// Normalization raises a product without `dot` to the power of a
+    /// multinomial term factor by factor (`normalize.rs:1008`), so
+    /// [`DotFree`] charges each factor its own [`leaf_reexpansion`] and
+    /// [`leaf_expanded`]: with `P` and `Q` products of 600 and 150 functions
+    /// `pfᵢ()` and `qfⱼ()` (registered after `dot`) and `D = D₁`, the 4097
+    /// terms of `(P + D Q)^4096` wrap each of the 750 functions in a power
+    /// and walk through it again. The bound refuses it before `expand_in(dot)`
+    /// runs, by the helper and through the [`NumeratorGroups`] entry points,
+    /// while a small version stays accepted and its bound covers the atoms of
+    /// its actual expansion.
+    #[test]
+    fn factors_of_dot_free_products_are_raised_one_by_one() {
+        Vakint::initialize_vakint_symbols();
+        let regulator = variable("ε");
+        let parse = |text: &str| vk_parse!(text).unwrap();
+        let dot = parse("dot(p(1),p(1))");
+        let product_of_sums = |factor: &Atom| {
+            factor * parse("g(hedge(1,1),hedge(2,1))*(x*dot(k(1),k(1))+dot(k(2),k(2)))")
+        };
+        let functions = |name: &str, count: usize| {
+            parse(
+                &(1..=count)
+                    .map(|i| format!("{name}{i}()"))
+                    .collect::<Vec<_>>()
+                    .join("*"),
+            )
+        };
+        let raised = |left: usize, right: usize, exponent: i64| {
+            (functions("pf", left) + &dot * functions("qf", right)).pow(Atom::num(exponent))
+        };
+
+        // Each function of `P` and `Q` is charged on its own, in the product
+        // and around it.
+        for (name, count) in [("pf", 600u64), ("qf", 150)] {
+            let product = functions(name, usize::try_from(count).unwrap());
+            let size = dot_free_size(product.as_view()).unwrap();
+            assert_eq!(
+                (size.reexpansion, size.expanded),
+                (count * 12, 1 + count * 3)
+            );
+            let leaf = dot_free_leaf(product.as_view()).unwrap();
+            assert_eq!(
+                (leaf.reexpansion, leaf.expanded),
+                (count * 12, 1 + count * 3)
+            );
+        }
+
+        let numerator = raised(600, 150, 4096);
+        for in_dots in [false, true] {
+            assert!(expansion(numerator.as_view(), in_dots).is_none());
+        }
+        let numerator = product_of_sums(&numerator);
+        assert!(expansion(numerator.as_view(), true).is_none());
+        for given in [None, Some(regulator)] {
+            let refusal = NumeratorGroups::try_new_regulated(numerator.as_view(), true, given)
+                .err()
+                .unwrap();
+            assert!(
+                matches!(refusal, Refusal::LoopFactor(_) | Refusal::Coefficient(_)),
+                "{refusal}"
+            );
+        }
+
+        // A small version stays accepted, and the bound covers the atoms of
+        // its expansion.
+        let small = raised(3, 2, 2);
+        for in_dots in [false, true] {
+            let size = expansion(small.as_view(), in_dots).unwrap();
+            let expanded = if in_dots {
+                small.expand_in(Atom::var(S.dot))
+            } else {
+                small.expand()
+            };
+            let actual = atom_nodes(expanded.as_view()).unwrap();
+            assert!(
+                size.expanded_nodes().unwrap() >= actual,
+                "{small}: {size:?} < {actual}"
             );
         }
     }
