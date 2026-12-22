@@ -1679,6 +1679,7 @@
       "linnet"
     ],
     "vakint": [
+      "feynkit-generator",
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
@@ -2073,6 +2074,7 @@
       ]
     },
     "vakint": {
+      "feynkit-generator": [],
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
