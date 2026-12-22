@@ -175,8 +175,8 @@ impl PreparedNumeratorFamilyCache {
     }
 
     /// Prefix of the private index names of joint family bodies. Stacks
-    /// sharing this cache name equal bodies equally; no other expression
-    /// uses the prefix.
+    /// sharing this cache name equal bodies equally, skipping names their
+    /// inputs already use.
     pub(super) fn joint_index_prefix(&self) -> &str {
         &self.joint_index_prefix
     }

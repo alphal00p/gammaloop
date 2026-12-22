@@ -117,6 +117,7 @@ use super::{
 
 mod family_cache;
 
+use ValueSign::{NonNegative, Pending, Real, Unknown};
 pub(crate) use family_cache::PreparedNumeratorFamilyCache;
 use family_cache::{FormalBinding, PreparedFamily, RegisteredFamilies};
 
@@ -450,7 +451,6 @@ impl<'a> SquareRootSigns<'a> {
         program: usize,
         mut call: impl FnMut(&mut Self, usize, &[ValueSign]),
     ) -> (ValueSign, bool) {
-        use ValueSign::*;
         let code = self.programs[program];
         let mut temporaries = vec![Pending; code.temporary_count];
         let mut outputs = vec![Pending; code.output_count];
@@ -2056,6 +2056,13 @@ impl EvaluatorStack {
                 let index = combined.len();
                 let mut formals = Vec::new();
                 let mut bodies = Vec::new();
+                // Inputs may already use a generated name. Skipping every
+                // symbol of the caller and member bodies keeps the numbering
+                // a function of the inputs alone, so equal bodies stay equal.
+                let mut used = core.get_all_symbols(true);
+                for (family, _, _) in &calls {
+                    used.extend(definitions[*family].rhs.expression().get_all_symbols(true));
+                }
                 let mut private_count = 0usize;
                 for (occurrence, (family, _, _)) in calls.iter().enumerate() {
                     let family = *family;
@@ -2072,14 +2079,18 @@ impl EvaluatorStack {
                             if !interface.contains(&part.to_owned()) {
                                 // Contraction removes private indices, so their
                                 // names need only be distinct within this body
-                                // and from every other index. Numbering them per
-                                // body under a prefix no input uses keeps equal
-                                // bodies of different stacks equal for the cache.
+                                // and from every other index.
                                 let fresh =
                                     private_indices.entry(slot.aind()).or_insert_with(|| {
-                                        let name = format!("{joint_index_prefix}_{private_count}");
-                                        private_count += 1;
-                                        Atom::var(symbol!(&name))
+                                        loop {
+                                            let name =
+                                                format!("{joint_index_prefix}_{private_count}");
+                                            private_count += 1;
+                                            let symbol = symbol!(&name);
+                                            if used.insert(symbol) {
+                                                break Atom::var(symbol);
+                                            }
+                                        }
                                     });
                                 **output = slot.rep().to_symbolic([fresh.clone()]);
                             } else {
@@ -5446,6 +5457,119 @@ mod tests {
                 assert_eq!(result.im.0, 0.0);
             }
         }
+    }
+
+    /// Prepare `g(a, j) (f(1) + 3 f(-2))` with the open family
+    /// `f(s) = g(a, i) g(i, j) (s + x^2)`, whose index `j` is named `dummy`.
+    fn prepare_joint_dummy_collision(
+        scope: &str,
+        dummy: Symbol,
+        cache: Option<&mut PreparedNumeratorFamilyCache>,
+    ) -> (ParamBuilder, impl FnMut(f64) -> Complex<F<f64>> + use<>) {
+        let metric = spenso::network::library::symbolic::ETS.metric;
+        let x = Atom::var(symbol!("evaluator_test::joint_dummy_x"));
+        let a = parse_lit!(spenso::mink(4, 221));
+        let i = parse_lit!(spenso::mink(4, 222));
+        let j = Slot::<LibraryRep, Aind>::try_from(a.as_view())
+            .unwrap()
+            .rep()
+            .to_symbolic([Atom::var(dummy)]);
+        let family = symbol!(&format!("evaluator_test::joint_dummy_{scope}_family"));
+        let s = Atom::var(symbol!(&format!("evaluator_test::joint_dummy_{scope}_s")));
+        let definition = Arc::new(
+            NumeratorDefinition::try_from(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: function!(family, 0, s.clone()),
+                rhs: function!(metric, &a, &i) * function!(metric, &i, &j) * (&s + x.pow(2)),
+                tags: vec![Atom::num(0)],
+                args: vec![Indeterminate::try_from(s).unwrap()],
+            })
+            .unwrap(),
+        );
+        let root =
+            function!(metric, &a, &j) * (function!(family, 0, 1) + 3 * function!(family, 0, -2));
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families_with_cache(
+            &[root],
+            &builder,
+            &[definition],
+            &settings,
+            symbol!(&format!("evaluator_test::joint_dummy_{scope}_scalar")),
+            InliningPolicy::Always,
+            cache,
+        )
+        .unwrap();
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        (prepared, move |value: f64| {
+            scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(
+                &mut evaluator,
+            )(&[Complex::new_re(F(value))]))
+        })
+    }
+
+    fn assert_joint_dummy_collision_value(mut evaluate: impl FnMut(f64) -> Complex<F<f64>>) {
+        for value in [0.5, 2.5, -1.25] {
+            // g(a, i) g(i, j) g(a, j) = 4, so 4 ((1 + x^2) + 3 (x^2 - 2)).
+            let expected = 16.0 * value * value - 20.0;
+            let result = evaluate(value);
+            assert!(
+                (result.re.0 - expected).abs() < 1e-12,
+                "{result} != {expected}"
+            );
+            assert_eq!(result.im.0, 0.0);
+        }
+    }
+
+    /// A caller index may already carry the first private index name of a
+    /// cached joint body. Every stack sharing the cache must skip it alike.
+    #[test]
+    fn family_cache_joint_private_indices_avoid_caller_indices() {
+        test_initialise().unwrap();
+        let mut cache = PreparedNumeratorFamilyCache::default();
+        let dummy = symbol!(&format!("{}_0", cache.joint_index_prefix()));
+        let (_, bare) = prepare_joint_dummy_collision("cached_bare", dummy, Some(&mut cache));
+        assert_eq!((cache.hits(), cache.misses()), (0, 1));
+        let (_, counterterm) =
+            prepare_joint_dummy_collision("cached_counterterm", dummy, Some(&mut cache));
+        assert_eq!((cache.hits(), cache.misses()), (1, 1));
+        assert_joint_dummy_collision_value(bare);
+        assert_joint_dummy_collision_value(counterterm);
+    }
+
+    /// Without a cache, the stack's own prefix may likewise name a caller
+    /// index. The prefix comes from a shared counter, so retry when another
+    /// stack takes the predicted scope first.
+    #[test]
+    fn joint_private_indices_avoid_caller_indices_without_cache() {
+        test_initialise().unwrap();
+        for attempt in 0..8 {
+            let scope = NETWORK_SCALAR_ALIAS_SCOPE.load(Ordering::Relaxed);
+            let dummy = symbol!(&format!("gammalooprs::numerator_joint_index_{scope}_0"));
+            let (prepared, evaluate) =
+                prepare_joint_dummy_collision(&format!("uncached_{attempt}"), dummy, None);
+            assert_joint_dummy_collision_value(evaluate);
+            let name = format!("gammalooprs::numerator_component_{scope}");
+            if get_symbol!(name.as_str()).is_some_and(|component| {
+                prepared
+                    .reps
+                    .iter()
+                    .any(|entry| entry.lhs.contains_symbol(component))
+            }) {
+                return;
+            }
+        }
+        panic!("no stack used the predicted joint index prefix");
     }
 
     #[test]
