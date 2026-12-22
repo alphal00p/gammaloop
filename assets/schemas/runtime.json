@@ -988,6 +988,45 @@
         "imag"
       ]
     },
+    "ObservableSectorSettings": {
+      "description": "Observable-sectored threshold subtraction of LU cross sections.\n\nThe threshold counterterms of every Cutkosky residue are weighted by the observable sectors\nof its cut family: the cuts whose events share the residue's classification under the\npartition observables and global selectors. Without `enabled` the threshold-counterterm\npipeline is unchanged.",
+      "type": "object",
+      "properties": {
+        "boundary_guard": {
+          "description": "The dimensionless boundary-distance band `[delta_0, delta_1]` over which a cut's sector\nmembership ramps from zero to one; `[0.005, 0.02]` when unset. `[0.0, 0.0]` restores\nsharp sector boundaries.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "enabled": {
+          "description": "Weight the threshold counterterms of LU cross sections by observable sectors.",
+          "type": "boolean"
+        },
+        "multichannel_scale": {
+          "description": "The scale `Q` of the multichannel factors and of the boundary-guard shrink near IR\nneighbours; `E_cm` when unset.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "partition_observables": {
+          "description": "Observables of `[observables]` whose common refinement, with the active global\nselectors, defines the sectors. When empty, every configured observable is used, and\nwithout observables the global selectors alone.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "ObservableSettings": {
       "type": "object",
       "properties": {
@@ -2132,6 +2171,10 @@
         "local_ct_settings": {
           "description": "Configuration for local ultraviolet counterterms in the numerical integrand.",
           "$ref": "#/$defs/LocalCounterTermSettings"
+        },
+        "observable_sectors": {
+          "description": "Observable-sectored threshold subtraction of LU cross sections.",
+          "$ref": "#/$defs/ObservableSectorSettings"
         },
         "overlap_settings": {
           "description": "Strategy used to choose centers shared by overlapping threshold surfaces.",

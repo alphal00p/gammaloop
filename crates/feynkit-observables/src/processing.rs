@@ -3,13 +3,15 @@
 use crate::ObservableValueTransform;
 use crate::binning;
 use crate::binning::HistogramBinPosition;
-use crate::classification::BoundaryMargin;
+use crate::boundaries::BoundaryMargin;
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
 use crate::compensated::{CompensatedSum, SampleBins};
 use crate::definition::HistogramDefinition;
 use crate::events::{PreparedEvent, PreparedEventGroup, PreparedEventGroupList};
 use crate::quantities;
-use crate::quantities::{ObservableCoordinateKind, ObservableDefinition, ObservableEntries};
+use crate::quantities::{
+    EntrySource, ObservableCoordinateKind, ObservableDefinition, ObservableEntries,
+};
 use crate::selectors::ConfiguredSelector;
 use crate::sparse::HistogramSample;
 use crate::{
@@ -19,7 +21,7 @@ use crate::{
     Result, SelectorsSettings,
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::mem;
 
 use crate::QuantitySettings;
@@ -315,36 +317,69 @@ impl HistogramObservable {
         event: &PreparedEvent<'_, Scalar>,
     ) -> Option<Vec<ObservableBinEntry<Scalar>>> {
         let entries = self.selected_event_entries(event)?;
-        Some(self.classify_entries(entries, None))
+        Some(self.classify_entries(entries, |_, _| {}))
     }
 
     /// As [`Self::classify_event`] for an event with the given global selection, adding to
-    /// `margin` the distances to every local selector bound that is not already global and,
-    /// for a selected event, to every sharp edge of every classified bin.
-    pub(crate) fn classify_event_with_margin<Scalar: ObservableScalar>(
-        &self,
+    /// `margin` the distances to the bounds of every local selector not yet in
+    /// `recorded_selectors`, which it joins, and, for a selected event, to every sharp edge of
+    /// every classified bin.
+    pub(crate) fn classify_event_with_margin<'observable, Scalar: ObservableScalar>(
+        &'observable self,
         event: &PreparedEvent<'_, Scalar>,
         passes_global_selectors: bool,
-        global_selector_names: &BTreeSet<String>,
+        recorded_selectors: &mut Vec<&'observable str>,
         margin: &mut BoundaryMargin<Scalar>,
     ) -> Option<Vec<ObservableBinEntry<Scalar>>> {
         let mut selected = passes_global_selectors;
-        let names = &self.selection_names;
-        for (index, (selector, name)) in self.selections.iter().zip(names).enumerate() {
-            // `passes_global_selectors` and `margin` already include the active global
-            // selectors, and an earlier occurrence of a repeated local one.
-            if global_selector_names.contains(name) || names[..index].contains(name) {
-                continue;
+        for (selector, name) in self.selections.iter().zip(&self.selection_names) {
+            if recorded_selectors.contains(&name.as_str()) {
+                selected &= selector.passes_prepared_event(event);
+            } else {
+                recorded_selectors.push(name);
+                selected &= selector.passes_with_margin(event, margin);
             }
-            selected &= selector.passes_with_margin(event, margin);
         }
-        selected.then(|| self.classify_entries(self.definition.process_event(event), Some(margin)))
+        if !selected {
+            return None;
+        }
+        let evaluated = self.definition.process_event_with_sources(event);
+        if evaluated.entries.iter().any(|entry| {
+            matches!(&entry.coordinate, ObservableCoordinate::Continuous(value)
+                if !value.is_finite())
+        }) {
+            margin.flag_nonfinite_coordinate();
+        }
+        let selected_start = quantities::entry_selection_range(
+            evaluated.entries.len(),
+            self.entry_selection,
+            self.entry_index,
+        )
+        .start;
+        let sources = &evaluated.sources[selected_start..];
+        Some(
+            self.classify_entries(evaluated.entries, |offset, entry| match entry {
+                Some((coordinate, position)) => {
+                    self.record_edge_distances(
+                        event,
+                        coordinate,
+                        sources[offset],
+                        position,
+                        margin,
+                    );
+                }
+                None => margin.flag_nonfinite_coordinate(),
+            }),
+        )
     }
 
+    /// The selected entries with a bin, in canonical bin order. `inspect` sees every selected
+    /// entry by its offset among them, with its coordinate and bin, or `None` without a finite
+    /// transformed coordinate.
     fn classify_entries<Scalar: ObservableScalar>(
         &self,
         entries: ObservableEntries<Scalar>,
-        mut margin: Option<&mut BoundaryMargin<Scalar>>,
+        mut inspect: impl FnMut(usize, Option<(&ObservableCoordinate<Scalar>, HistogramBinPosition)>),
     ) -> Vec<ObservableBinEntry<Scalar>> {
         let selected = quantities::entry_selection_range(
             entries.len(),
@@ -352,17 +387,17 @@ impl HistogramObservable {
             self.entry_index,
         );
         let mut classified = Vec::with_capacity(selected.len());
-        for entry in entries
+        for (offset, entry) in entries
             .into_iter()
             .skip(selected.start)
             .take(selected.len())
+            .enumerate()
         {
             let Some((_, position)) = self.bin_entry(&entry) else {
+                inspect(offset, None);
                 continue;
             };
-            if let Some(margin) = margin.as_deref_mut() {
-                self.record_edge_distances(&entry.coordinate, position, margin);
-            }
+            inspect(offset, Some((&entry.coordinate, position)));
             classified.push(ObservableBinEntry {
                 position,
                 weight_modifier: entry.weight_modifier,
@@ -376,17 +411,23 @@ impl HistogramObservable {
     /// categories have no continuous edges.
     fn record_edge_distances<Scalar: ObservableScalar>(
         &self,
+        event: &PreparedEvent<'_, Scalar>,
         coordinate: &ObservableCoordinate<Scalar>,
+        source: EntrySource,
         position: HistogramBinPosition,
         margin: &mut BoundaryMargin<Scalar>,
     ) {
-        if let ObservableCoordinate::Continuous(value) = coordinate {
+        if let ObservableCoordinate::Continuous(value) = coordinate
+            && let Some(quantity) = self.definition.boundary_quantity(event, source)
+        {
             let value_transform = self.histogram.value_transform;
             self.histogram
                 .continuous_binning()
                 .record_boundary_distances(
                     &quantities::transform_value(value, value_transform),
                     position,
+                    &quantity,
+                    value_transform,
                     self.definition.value_domain().transformed(value_transform),
                     margin,
                 );
@@ -604,7 +645,7 @@ mod tests {
             weight_modifier,
         })
         .collect();
-        let classified = observable.classify_entries(entries, None);
+        let classified = observable.classify_entries(entries, |_, _| {});
         assert_eq!(
             classified
                 .iter()

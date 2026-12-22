@@ -774,6 +774,9 @@ tests/resources/graphs/massless_triangle.dot 3/6/9
 tests/resources/graphs/mercedes.dot 4/8/14
 tests/resources/graphs/mercedes_qcd_vacuum.dot 4/6/12
 tests/resources/graphs/oak_diag.dot 7/13/22
+tests/resources/graphs/observable_sectors/epem_a_ttx_double_triangle.dot 6/11/18
+tests/resources/graphs/observable_sectors/epem_a_ttx_nnlo_ladder.dot 6/10/18
+tests/resources/graphs/observable_sectors/epem_a_ttx_nnlo_self_energy.dot 6/10/18
 tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot 4/7/12
 tests/resources/graphs/paper_figure_b1_double_triangle.dot 4/7/12
 tests/resources/graphs/paper_figure_b1_double_triangle_soft_ir.dot 6/10/18
@@ -860,6 +863,7 @@ tests/resources/graphs/scalar_self_energy_amp.dot 4/7/12
 tests/resources/graphs/scalar_sunrise.dot 2/5/8
 tests/resources/graphs/sunrise_qcd_vacuum.dot 2/3/6
 tests/resources/graphs/tennis_ball_qcd_vacuum.dot 4/6/12
+tests/resources/graphs/thresh_sub_lu_figure_b_forward.dot 10/16/30
 tests/resources/graphs/top_bubble.dot 4/4/8
 tests/resources/graphs/tree_triangle.dot 8/8/16
 tests/resources/graphs/trees/qqx_aaa.dot 3/7/9

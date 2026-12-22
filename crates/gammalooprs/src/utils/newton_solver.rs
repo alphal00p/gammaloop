@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
+    error::Error,
     fmt::{Display, Formatter},
 };
 use symbolica::domains::{dual::HyperDual, float::Float as SymbolicaFloat};
@@ -647,6 +648,8 @@ impl<T: FloatLike> Display for SafeguardedNewtonError<T> {
         }
     }
 }
+
+impl<T: FloatLike> Error for SafeguardedNewtonError<T> {}
 
 fn is_finite<T: FloatLike>(value: &F<T>) -> bool {
     !value.is_nan() && !value.is_infinite()

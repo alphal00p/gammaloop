@@ -80,6 +80,9 @@ pub struct SubtractionSettings {
     /// Disable local threshold subtraction while leaving the original integrand unchanged.
     #[serde(skip_serializing_if = "is_false")]
     pub disable_threshold_subtraction: bool,
+    /// Observable-sectored threshold subtraction of LU cross sections.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub observable_sectors: ObservableSectorSettings,
 }
 
 impl Default for SubtractionSettings {
@@ -91,7 +94,49 @@ impl Default for SubtractionSettings {
             esurface_existence_threshold: DEFAULT_ESURFACE_EXISTENCE_THRESHOLD,
             radial_root_residual_tolerance: 64.0,
             disable_threshold_subtraction: false,
+            observable_sectors: ObservableSectorSettings::default(),
         }
+    }
+}
+
+/// The default `[delta_0, delta_1]` of [`ObservableSectorSettings::boundary_guard`].
+pub const DEFAULT_OBSERVABLE_SECTOR_BOUNDARY_GUARD: [f64; 2] = [0.005, 0.02];
+
+/// Observable-sectored threshold subtraction of LU cross sections.
+///
+/// The threshold counterterms of every Cutkosky residue are weighted by the observable sectors
+/// of its cut family: the cuts whose events share the residue's classification under the
+/// partition observables and global selectors. Without `enabled` the threshold-counterterm
+/// pipeline is unchanged.
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default, Encode, Decode, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ObservableSectorSettings {
+    /// Weight the threshold counterterms of LU cross sections by observable sectors.
+    #[serde(skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    /// The scale `Q` of the multichannel factors and of the boundary-guard shrink near IR
+    /// neighbours; `E_cm` when unset.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub multichannel_scale: Option<f64>,
+    /// Observables of `[observables]` whose common refinement, with the active global
+    /// selectors, defines the sectors. When empty, every configured observable is used, and
+    /// without observables the global selectors alone.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub partition_observables: Vec<String>,
+    /// The dimensionless boundary-distance band `[delta_0, delta_1]` over which a cut's sector
+    /// membership ramps from zero to one; `[0.005, 0.02]` when unset. `[0.0, 0.0]` restores
+    /// sharp sector boundaries.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub boundary_guard: Option<[f64; 2]>,
+}
+
+impl ObservableSectorSettings {
+    /// The configured or default boundary-guard band `[delta_0, delta_1]`.
+    #[must_use]
+    pub fn resolved_boundary_guard(&self) -> [f64; 2] {
+        self.boundary_guard
+            .unwrap_or(DEFAULT_OBSERVABLE_SECTOR_BOUNDARY_GUARD)
     }
 }
 

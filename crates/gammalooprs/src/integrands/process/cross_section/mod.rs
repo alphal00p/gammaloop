@@ -8,13 +8,13 @@ use crate::cff::surface::HsurfaceID;
 use crate::cff::surface::HybridSurfaceID;
 use crate::graph::parse::complete_group_parsing;
 use crate::graph::{
-    ExternalConnection, FeynmanGraph, FinalizedCut, Graph, GraphGroup, GroupId, LmbIndex,
+    Edge, ExternalConnection, FeynmanGraph, FinalizedCut, Graph, GraphGroup, GroupId, LmbIndex,
     LoopMomentumBasis,
 };
 use crate::integrands::HasIntegrand;
 use crate::integrands::evaluation::{EvaluationResult, GraphEvaluationResult};
 use crate::integrands::process::evaluators::{
-    ActiveF64Backend, EvaluatorStack, evaluate_evaluator_single,
+    ActiveF64Backend, EvaluatorMethod, EvaluatorStack, evaluate_evaluator_single,
 };
 use crate::integrands::process::param_builder::LUParams;
 use crate::integrands::process::sampling::context::{SamplingLUHostPlan, SamplingMapContext};
@@ -34,7 +34,7 @@ use crate::integrands::process::{
     SamplingChannelId, SamplingCutSide, SharedEnergyJointMap,
     graph_to_group_id_for_group_structure, prepare_buffered_event,
 };
-use crate::model::{Model, ParticleIdGammaLoopExt};
+use crate::model::{Model, ParticleId, ParticleIdGammaLoopExt};
 use crate::momentum::sample::{
     ExternalFourMomenta, ExternalIndex, LoopIndex, LoopMomenta, MomentumSample, Subspace,
     SubspaceData,
@@ -58,9 +58,14 @@ use crate::subtraction::lu_counterterm::{
     LUCTKinematicPoint, LUCounterTerm, LUCounterTermEvaluators, LUCountertermEvaluation,
     LUSharedOverlaps, LUThresholdHelperEvaluators, LUVariantSubspaces,
 };
+use crate::subtraction::observable_sector::{
+    CutGroupThresholds, EsurfaceValues, GuardedSectorWeights, ObservableSectorGraph,
+    ObservableSectorParameters, ObservableSectorRuntime, ObservableSectorSetupError,
+    SectorClassificationError,
+};
 use crate::utils::hyperdual_utils::{
-    DualOrNot, extract_t_derivatives, extract_t_derivatives_complex, shape_from_cut_cff_index,
-    simple_n_deriv_shape,
+    DualOrNot, extract_t_derivatives, extract_t_derivatives_complex, new_constant,
+    shape_from_cut_cff_index, simple_n_deriv_shape,
 };
 use crate::utils::newton_solver::{NewtonIterationResult, RadialRootIdentity};
 use crate::utils::serde_utils::SmartSerde;
@@ -78,7 +83,7 @@ use std::time::Instant;
 use three_dimensional_reps::RepresentationMode;
 
 use itertools::Itertools;
-use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Flow, HedgePair, Orientation};
+use linnet::half_edge::involution::{EdgeData, EdgeIndex, EdgeVec, Flow, HedgePair, Orientation};
 use linnet::half_edge::subgraph::subset::SubSet;
 use linnet::half_edge::subgraph::{ModifySubSet, SubSetLike};
 use rayon::ThreadPool;
@@ -92,6 +97,9 @@ use symbolica::numerical_integration::{Grid, Sample};
 use tracing::{debug, warn};
 use typed_index_collections::{TiVec, ti_vec};
 
+use self::boundary_jets::MomentumJet;
+use self::sector_events::{SectorEventClassifier, SectorKey};
+
 use super::{
     GraphTerm, LmbMultiChannelingSetup, ProcessIntegrandImpl, create_grid, evaluate_sample,
     filtered_orientation_count, format_orientation_label, format_sampling_channel_label,
@@ -99,8 +107,13 @@ use super::{
     validate_group_orientation_catalogs, validate_process_runtime_settings,
 };
 
+mod boundary_jets;
 pub mod export;
 pub mod load;
+mod sector_events;
+
+#[cfg(test)]
+mod observable_sector_tests;
 #[cfg(test)]
 mod sampling_state_tests;
 
@@ -652,6 +665,8 @@ pub struct CrossSectionGraphTerm {
     #[allow(private_interfaces)]
     pub counterterm: LUCounterTerm,
     pub cut_group_data: CutGroupData,
+    /// Observable-sectored threshold subtraction, built at warm-up when enabled.
+    pub(crate) observable_sectors: RuntimeCache<ObservableSectorRuntime>,
 }
 
 struct CutEventGenerationContext<'a> {
@@ -665,6 +680,273 @@ struct DeferredCutEvaluation<T: FloatLike> {
     bare_cut_total: Complex<F<T>>,
     threshold_counterterm_weights: Vec<Complex<F<T>>>,
     accepted_event: Option<GenericEvent<T>>,
+    /// The sector key of the residue event when observable sectors are enabled.
+    sector_key: Option<SectorKey>,
+}
+
+fn particle_pdg(model: &Model, particle: ParticleId) -> isize {
+    particle
+        .resolve(model)
+        .pdg_code
+        .try_into()
+        .expect("PDG code must fit in an isize")
+}
+
+/// The PDG code of the particle that a cut edge of `particle` carries into the final state when
+/// its cut flow is `flow`.
+fn cut_leg_pdg(model: &Model, particle: ParticleId, flow: Flow) -> isize {
+    match flow {
+        Flow::Source => particle_pdg(model, particle),
+        Flow::Sink => particle_pdg(model, particle.antiparticle(model)),
+    }
+}
+
+/// Where the masses of cut particles are read from when building a cut's event.
+#[derive(Clone, Copy)]
+enum CutEventMasses<'a, T: FloatLike> {
+    /// The model values bound in a parameter builder, which must be real.
+    Model(&'a ParamBuilder<f64>),
+    /// The real masses at the working precision, for building events while the parameter
+    /// builder is borrowed by an evaluation; zero masses are massless.
+    Real(&'a EdgeVec<F<T>>),
+}
+
+/// One final-state leg of a cut.
+struct CutLeg<'a> {
+    pair: HedgePair,
+    edge: EdgeIndex,
+    /// The side of the cut the edge points to; the leg is outgoing along `Flow::Source`.
+    flow: Flow,
+    data: EdgeData<&'a Edge>,
+}
+
+/// Builds the event of an LU cut from the graph data it reads, so events can be built while the
+/// counterterm and parameter builder of the graph term are borrowed.
+#[derive(Clone, Copy)]
+struct CutEventBuilder<'a> {
+    graph: &'a Graph,
+    multi_channeling_setup: &'a LmbMultiChannelingSetup,
+    covariant_cut_representatives: &'a BTreeMap<isize, isize>,
+    explicit_orientation_sum_only: bool,
+}
+
+impl CutEventBuilder<'_> {
+    fn build<T: FloatLike>(
+        &self,
+        event_context: CutEventGenerationContext<'_>,
+        t_scaling_solution: &NewtonIterationResult<T>,
+        momentum_sample: &MomentumSample<T>,
+        cut_id: CutId,
+        cut: &FinalizedCut,
+        masses: CutEventMasses<'_, T>,
+    ) -> Result<GenericEvent<T>> {
+        let rescaled_momenta =
+            momentum_sample.rescaled_loop_momenta(&t_scaling_solution.solution, Subspace::None);
+
+        let mut new_event = GenericEvent::<T>::default();
+        new_event.cut_info.cut_id = cut_id.0;
+        new_event.cut_info.orientation_id = if self.explicit_orientation_sum_only {
+            Some(0)
+        } else {
+            momentum_sample.sample.orientation
+        };
+        new_event.cut_info.sampling_channel_id = event_context.channel_id.map(usize::from);
+        new_event.cut_info.sampling_channel_edge_ids = event_context
+            .channel_id
+            .map(|channel_id| {
+                let catalogue = self
+                    .multi_channeling_setup
+                    .sampling_catalogue
+                    .as_ref()
+                    .ok_or_else(|| {
+                        eyre!(
+                            "sampling event metadata for graph '{}' requires warm_up",
+                            self.graph.name
+                        )
+                    })?;
+                match catalogue.entries.get(channel_id.index()) {
+                    Some(super::SamplingCatalogueEntry::Lmb { edges, .. }) => {
+                        Ok(Some(edges.iter().copied().collect()))
+                    }
+                    Some(_) => Ok(None),
+                    None => Err(eyre!(
+                        "sampling event channel {} is absent from graph '{}'",
+                        channel_id.index(),
+                        self.graph.name
+                    )),
+                }
+            })
+            .transpose()?
+            .flatten();
+        // Set initial momenta and PDGs for the event
+        new_event
+            .kinematic_configuration
+            .0
+            .extend(rescaled_momenta.external_moms().clone());
+
+        let mut incoming_pdgs = self
+            .graph
+            .underlying
+            .iter_edges_of(&self.graph.initial_state_cut)
+            .map(|(_, edge_index, edge_data)| {
+                let pdg: isize = edge_data
+                    .data
+                    .particle()
+                    .resolve(event_context.model)
+                    .pdg_code
+                    .try_into()
+                    .expect("PDG code must fit in an isize");
+                (edge_index, pdg)
+            })
+            .collect::<Vec<_>>();
+        incoming_pdgs.sort_by_key(|(edge_index, _)| edge_index.0);
+        new_event
+            .cut_info
+            .particle_pdgs
+            .0
+            .extend(incoming_pdgs.into_iter().map(|(_, pdg)| pdg));
+
+        for leg in self.final_state_legs(cut) {
+            let CutLeg {
+                pair: p,
+                edge: eid,
+                flow: cut_flow,
+                data: d,
+            } = leg?;
+
+            let mut edge_spatial_momentum = self.graph.loop_momentum_basis.edge_signatures[eid]
+                .compute_three_momentum_from_four(
+                    rescaled_momenta.loop_moms(),
+                    momentum_sample.external_moms(),
+                );
+
+            if cut_flow == Flow::Sink {
+                edge_spatial_momentum = -edge_spatial_momentum;
+            }
+            let edge_pdg = particle_pdg(event_context.model, d.data.particle());
+            let cut_pdg = cut_leg_pdg(event_context.model, d.data.particle(), cut_flow);
+
+            let mass_value = match masses {
+                CutEventMasses::Model(param_builder) => {
+                    if let Some(mass) = d.data.mass.value(event_context.model, param_builder) {
+                        if !mass.im.is_zero() {
+                            return Err(eyre!(
+                                "Cut particles should have real-valued masses ({})",
+                                edge_pdg
+                            ));
+                        }
+                        Some(mass.re)
+                    } else {
+                        None
+                    }
+                }
+                CutEventMasses::Real(masses) => {
+                    Some(masses[eid].clone()).filter(|mass| !mass.is_zero())
+                }
+            };
+
+            let cut_four_momentum = edge_spatial_momentum.into_on_shell_four_momentum(mass_value);
+
+            debug!(
+                "event cut leg: edge={eid:?} name={} pair={} graph_orientation={:?} cut_flow={:?} pdg={} p={}",
+                d.data.name, p, d.orientation, cut_flow, cut_pdg, cut_four_momentum,
+            );
+
+            new_event.kinematic_configuration.1.push(cut_four_momentum);
+            new_event
+                .cut_info
+                .particle_pdgs
+                .1
+                .push(self.covariant_representative(cut_pdg));
+        }
+
+        Ok(new_event)
+    }
+
+    fn covariant_representative(&self, pdg: isize) -> isize {
+        self.covariant_cut_representatives
+            .get(&pdg)
+            .copied()
+            .unwrap_or(pdg)
+    }
+
+    /// The final-state legs of `cut`, in the order of the outgoing momenta of its event.
+    fn final_state_legs<'c>(
+        &'c self,
+        cut: &'c FinalizedCut,
+    ) -> impl Iterator<Item = Result<CutLeg<'c>>> + 'c {
+        let initial_state_cut_edges = self.graph.get_edges_in_initial_state_cut();
+        self.graph
+            .iter_edges_of(&cut.cut)
+            .filter(move |(_, edge, _)| !initial_state_cut_edges.contains(edge))
+            .map(|(pair, edge, data)| {
+                let flow = match pair {
+                    HedgePair::Split { split, .. } => split,
+                    HedgePair::Unpaired { flow, .. } => flow,
+                    HedgePair::Paired { .. } => {
+                        return Err(eyre!(
+                            "Found paired edge {edge:?} while building an event for cut {:?} in graph {}",
+                            cut.cut,
+                            self.graph.name
+                        ));
+                    }
+                };
+                Ok(CutLeg {
+                    pair,
+                    edge,
+                    flow,
+                    data,
+                })
+            })
+    }
+
+    /// The outgoing momenta of the event of `cut` as jets, from the loop momenta on the cut and
+    /// the external momenta, in the order of [`Self::build`].
+    fn outgoing_jets<T: FloatLike>(
+        &self,
+        loop_momenta: &LoopMomenta<HyperDual<F<T>>>,
+        external_momenta: &ExternalFourMomenta<HyperDual<F<T>>>,
+        cut: &FinalizedCut,
+        masses: &EdgeVec<F<T>>,
+    ) -> Result<Vec<MomentumJet<T>>> {
+        let spatial_externals = external_momenta
+            .iter()
+            .map(|momentum| momentum.spatial.clone())
+            .collect_vec();
+        self.final_state_legs(cut)
+            .map(|leg| {
+                let CutLeg { edge, flow, .. } = leg?;
+                let spatial = self.graph.loop_momentum_basis.edge_signatures[edge]
+                    .try_compute_momentum(&loop_momenta.0, &spatial_externals)
+                    .ok_or_else(|| {
+                        eyre!(
+                            "cut edge {edge:?} of graph {} carries no momentum",
+                            self.graph.name
+                        )
+                    })?;
+                let spatial = match flow {
+                    Flow::Source => spatial,
+                    Flow::Sink => -spatial,
+                };
+                let mass = &masses[edge];
+                let mass = (!mass.is_zero()).then(|| new_constant(&spatial.px, mass));
+                Ok(spatial.into_on_shell_four_momentum(mass))
+            })
+            .collect()
+    }
+
+    /// The sorted PDG codes of the final-state particles of the event of `cut`.
+    fn final_state_pdgs(&self, model: &Model, cut: &FinalizedCut) -> Result<Vec<isize>> {
+        let mut pdgs = self
+            .final_state_legs(cut)
+            .map(|leg| {
+                let CutLeg { flow, data, .. } = leg?;
+                Ok(self.covariant_representative(cut_leg_pdg(model, data.data.particle(), flow)))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        pdgs.sort_unstable();
+        Ok(pdgs)
+    }
 }
 
 impl CrossSectionGraphTerm {
@@ -1516,6 +1798,7 @@ impl CrossSectionGraphTerm {
                     .requires_complete_orientation_sum(),
                 counterterm,
                 cut_group_data: graph.derived_data.cut_group_data.clone(),
+                observable_sectors: RuntimeCache::default(),
             },
             stats,
         ))
@@ -1611,6 +1894,96 @@ impl CrossSectionGraphTerm {
         Ok(())
     }
 
+    fn cut_event_builder(&self) -> CutEventBuilder<'_> {
+        CutEventBuilder {
+            graph: &self.graph,
+            multi_channeling_setup: &self.multi_channeling_setup,
+            covariant_cut_representatives: &self.covariant_cut_representatives,
+            explicit_orientation_sum_only: self.explicit_orientation_sum_only,
+        }
+    }
+
+    /// Build the observable-sector runtime when `settings` enable it.
+    fn warm_up_observable_sectors(
+        &mut self,
+        settings: &RuntimeSettings,
+        model: &Model,
+    ) -> Result<()> {
+        self.observable_sectors.invalidate();
+        let sector_settings = &settings.subtraction.observable_sectors;
+        if !sector_settings.enabled || settings.subtraction.disable_threshold_subtraction {
+            return Ok(());
+        }
+        let partition_observables = if sector_settings.partition_observables.is_empty() {
+            settings.observables.keys().cloned().collect()
+        } else {
+            if let Some(name) = sector_settings
+                .partition_observables
+                .iter()
+                .find(|name| !settings.observables.contains_key(*name))
+            {
+                return Err(ObservableSectorSetupError::UnknownPartitionObservable {
+                    name: name.clone(),
+                }
+                .into());
+            }
+            sector_settings.partition_observables.clone()
+        };
+        let parameters = ObservableSectorParameters::try_new(
+            sector_settings
+                .multichannel_scale
+                .unwrap_or(settings.kinematics.e_cm),
+            sector_settings.resolved_boundary_guard(),
+            partition_observables,
+        )?;
+        let builder = self.cut_event_builder();
+        let final_state_pdgs = self
+            .cuts
+            .iter()
+            .map(|cut| builder.final_state_pdgs(model, cut))
+            .collect::<Result<TiVec<CutId, _>>>()?;
+        let thresholds = self
+            .counterterm
+            .thresholds
+            .iter_enumerated()
+            .map(|(cut_group_id, (left, right))| CutGroupThresholds {
+                left: &left.raw,
+                right: &right.raw,
+                default_subspaces: &self.counterterm.subspaces[cut_group_id],
+                variant_subspaces: self
+                    .counterterm
+                    .variant_subspaces
+                    .as_ref()
+                    .map(|variants| &variants[cut_group_id]),
+            })
+            .collect();
+        let runtime = ObservableSectorRuntime::try_new(
+            ObservableSectorGraph {
+                graph: &self.graph,
+                all_lmbs: &self.lmbs,
+                cuts: &self.cuts,
+                final_state_pdgs: &final_state_pdgs,
+                cut_esurfaces: &self.cut_esurface,
+                cut_groups: &self.cut_group_data.cut_groups,
+                active_cut_groups: &self.counterterm.active_cut_groups,
+                thresholds,
+                metadata_registry: self.counterterm.metadata_registry.as_ref(),
+                orientations: &self.orientations,
+                orientation_filter: &self.orientation_filter,
+                selects_orientations: !self.explicit_orientation_sum_only
+                    && settings.general.evaluator_method == EvaluatorMethod::SingleParametric,
+            },
+            parameters,
+        )?;
+        crate::debug_tags!(#subtraction, #observable_sector;
+            graph = %self.graph.name,
+            file.plan = %runtime.plan_report(),
+            "Resolved observable-sector subtraction plan"
+        );
+        self.observable_sectors.set(runtime);
+        Ok(())
+    }
+
     fn generate_event_for_cut<T: FloatLike>(
         &self,
         event_context: CutEventGenerationContext<'_>,
@@ -1619,151 +1992,14 @@ impl CrossSectionGraphTerm {
         cut_id: CutId,
         cut: &FinalizedCut,
     ) -> Result<GenericEvent<T>> {
-        let rescaled_momenta =
-            momentum_sample.rescaled_loop_momenta(&t_scaling_solution.solution, Subspace::None);
-
-        let mut new_event = GenericEvent::<T>::default();
-        new_event.cut_info.cut_id = cut_id.0;
-        new_event.cut_info.orientation_id = if self.explicit_orientation_sum_only {
-            Some(0)
-        } else {
-            momentum_sample.sample.orientation
-        };
-        new_event.cut_info.sampling_channel_id = event_context.channel_id.map(usize::from);
-        new_event.cut_info.sampling_channel_edge_ids = event_context
-            .channel_id
-            .map(|channel_id| {
-                let catalogue = self
-                    .multi_channeling_setup
-                    .sampling_catalogue
-                    .as_ref()
-                    .ok_or_else(|| {
-                        eyre!(
-                            "sampling event metadata for graph '{}' requires warm_up",
-                            self.graph.name
-                        )
-                    })?;
-                match catalogue.entries.get(channel_id.index()) {
-                    Some(super::SamplingCatalogueEntry::Lmb { edges, .. }) => {
-                        Ok(Some(edges.iter().copied().collect()))
-                    }
-                    Some(_) => Ok(None),
-                    None => Err(eyre!(
-                        "sampling event channel {} is absent from graph '{}'",
-                        channel_id.index(),
-                        self.graph.name
-                    )),
-                }
-            })
-            .transpose()?
-            .flatten();
-        // Set initial momenta and PDGs for the event
-        new_event
-            .kinematic_configuration
-            .0
-            .extend(rescaled_momenta.external_moms().clone());
-
-        let mut incoming_pdgs = self
-            .graph
-            .underlying
-            .iter_edges_of(&self.graph.initial_state_cut)
-            .map(|(_, edge_index, edge_data)| {
-                let pdg: isize = edge_data
-                    .data
-                    .particle()
-                    .resolve(event_context.model)
-                    .pdg_code
-                    .try_into()
-                    .expect("PDG code must fit in an isize");
-                (edge_index, pdg)
-            })
-            .collect::<Vec<_>>();
-        incoming_pdgs.sort_by_key(|(edge_index, _)| edge_index.0);
-        new_event
-            .cut_info
-            .particle_pdgs
-            .0
-            .extend(incoming_pdgs.into_iter().map(|(_, pdg)| pdg));
-
-        let initial_state_cut_edges = self.graph.get_edges_in_initial_state_cut();
-
-        for (p, eid, d) in self.graph.iter_edges_of(&cut.cut) {
-            if initial_state_cut_edges.contains(&eid) {
-                continue;
-            }
-
-            let cut_flow = match p {
-                HedgePair::Split {
-                    source: _,
-                    sink: _,
-                    split,
-                } => split,
-                HedgePair::Unpaired { hedge: _, flow } => flow,
-                HedgePair::Paired { .. } => {
-                    return Err(eyre!(
-                        "Found paired edge {eid:?} while building an event for cut {:?} in graph {}",
-                        cut.cut,
-                        self.graph.name
-                    ));
-                }
-            };
-
-            let mut edge_spatial_momentum = self.graph.loop_momentum_basis.edge_signatures[eid]
-                .compute_three_momentum_from_four(
-                    rescaled_momenta.loop_moms(),
-                    momentum_sample.external_moms(),
-                );
-
-            let particle = d.data.particle();
-            let edge_pdg: isize = particle
-                .resolve(event_context.model)
-                .pdg_code
-                .try_into()
-                .expect("PDG code must fit in an isize");
-
-            let cut_pdg = match cut_flow {
-                Flow::Source => edge_pdg,
-                Flow::Sink => {
-                    edge_spatial_momentum = -edge_spatial_momentum;
-                    particle
-                        .antiparticle(event_context.model)
-                        .resolve(event_context.model)
-                        .pdg_code
-                        .try_into()
-                        .expect("PDG code must fit in an isize")
-                }
-            };
-
-            let mass_value =
-                if let Some(mass) = d.data.mass.value(event_context.model, &self.param_builder) {
-                    if !mass.im.is_zero() {
-                        return Err(eyre!(
-                            "Cut particles should have real-valued masses ({})",
-                            edge_pdg
-                        ));
-                    }
-                    Some(mass.re)
-                } else {
-                    None
-                };
-
-            let cut_four_momentum = edge_spatial_momentum.into_on_shell_four_momentum(mass_value);
-
-            debug!(
-                "event cut leg: edge={eid:?} name={} pair={} graph_orientation={:?} cut_flow={:?} pdg={} p={}",
-                d.data.name, p, d.orientation, cut_flow, cut_pdg, cut_four_momentum,
-            );
-
-            new_event.kinematic_configuration.1.push(cut_four_momentum);
-            new_event.cut_info.particle_pdgs.1.push(
-                self.covariant_cut_representatives
-                    .get(&cut_pdg)
-                    .copied()
-                    .unwrap_or(cut_pdg),
-            );
-        }
-
-        Ok(new_event)
+        self.cut_event_builder().build(
+            event_context,
+            t_scaling_solution,
+            momentum_sample,
+            cut_id,
+            cut,
+            CutEventMasses::Model(&self.param_builder),
+        )
     }
 
     /// The origin of the generated loop momentum basis. `evaluate` rescales every
@@ -2766,6 +3002,14 @@ impl GraphTerm for CrossSectionGraphTerm {
                 .map(|mass| mass.re)
         }));
 
+        self.warm_up_observable_sectors(settings, model)
+            .wrap_err_with(|| {
+                format!(
+                    "graph '{}' cannot use observable-sectored threshold subtraction",
+                    self.graph.name
+                )
+            })?;
+
         self.check_basis_origin_inside_cut_surfaces(model, settings, &externals)
     }
 
@@ -3264,6 +3508,49 @@ impl GraphTerm for CrossSectionGraphTerm {
             }
 
             let accepted_event = prepared_event.buffered_event;
+            let mut sector_key = None;
+            if let Some(runtime) = self.observable_sectors.as_ref() {
+                let cut_id = self.cut_group_data.cut_groups[cut_group_id].cuts[0];
+                let generated = match &accepted_event {
+                    Some(_) => None,
+                    None => {
+                        let mut event = self.generate_event_for_cut::<T>(
+                            CutEventGenerationContext {
+                                model: context.model,
+                                channel_id: context.sampling_channel,
+                            },
+                            &solution,
+                            momentum_sample,
+                            cut_id,
+                            &self.cuts[cut_id],
+                        )?;
+                        event.inverse_rotate(context.rotation);
+                        Some(event)
+                    }
+                };
+                let event = accepted_event
+                    .as_ref()
+                    .or(generated.as_ref())
+                    .expect("the residue event is generated when it is not buffered");
+                let classified = sector_events::classify_event(
+                    context.event_processing_runtime.as_deref(),
+                    event,
+                    &runtime.parameters().partition_observables,
+                )?;
+                if classified.has_nonfinite_coordinate {
+                    context
+                        .evaluation_metadata
+                        .record_threshold_counterterm_error(format!(
+                            "The residue of cut group {} of graph '{}' has no observable sector: {}",
+                            cut_group_id.0,
+                            self.graph.name,
+                            SectorClassificationError::NonFiniteCoordinate { cut: cut_id },
+                        ));
+                    differential_result.integrand_result = Complex::new_re(F::from_f64(f64::NAN));
+                    return Ok(differential_result);
+                }
+                sector_key = Some(classified.key);
+            }
             let mut bare_cut_total = Complex::new_re(momentum_sample.zero());
             let threshold_counterterm_weights = Vec::with_capacity(max_occurrence);
             let mut kinematic_point = LUCTKinematicPoint::new(momentum_sample.clone());
@@ -3441,6 +3728,7 @@ impl GraphTerm for CrossSectionGraphTerm {
                 bare_cut_total,
                 threshold_counterterm_weights,
                 accepted_event,
+                sector_key,
             });
         }
 
@@ -3481,13 +3769,82 @@ impl GraphTerm for CrossSectionGraphTerm {
                         total: Complex::new_re(momentum_sample.zero()),
                         components: record_threshold_decomposition.then(Vec::new),
                     }
+                } else if let (Some(runtime), Some(residue_key)) = (
+                    self.observable_sectors.as_ref(),
+                    deferred.sector_key.as_ref(),
+                ) {
+                    // Each orientation family weights the counterterms of the orientations it
+                    // describes with its own sector plan.
+                    let surfaces = EsurfaceValues {
+                        cut_esurfaces: &self.cut_esurface,
+                        lmb: &self.graph.loop_momentum_basis,
+                        masses: &masses,
+                    };
+                    let mut total = LUCountertermEvaluation {
+                        total: Complex::new_re(momentum_sample.zero()),
+                        components: record_threshold_decomposition.then(Vec::new),
+                    };
+                    for (family, family_orientations) in
+                        runtime.family_orientations(cut_group_id, orientations)
+                    {
+                        let mut weights = GuardedSectorWeights {
+                            runtime,
+                            graph: &self.graph,
+                            family,
+                            cut_group: cut_group_id,
+                            surfaces: &surfaces,
+                            classifier: SectorEventClassifier {
+                                builder: CutEventBuilder {
+                                    graph: &self.graph,
+                                    multi_channeling_setup: &self.multi_channeling_setup,
+                                    covariant_cut_representatives: &self
+                                        .covariant_cut_representatives,
+                                    explicit_orientation_sum_only: self
+                                        .explicit_orientation_sum_only,
+                                },
+                                cuts: &self.cuts,
+                                cut_esurfaces: &self.cut_esurface,
+                                masses: &masses,
+                                e_cm: F::from_f64(context.settings.kinematics.e_cm),
+                                model: context.model,
+                                channel_id: context.sampling_channel,
+                                rotation: context.rotation,
+                                runtime: context.event_processing_runtime.as_deref(),
+                                partition_observables: &runtime.parameters().partition_observables,
+                                residue_key,
+                            },
+                        };
+                        let evaluation = self.counterterm.evaluate(
+                            &deferred.kinematic_point,
+                            cut_group_id,
+                            &self.lmbs,
+                            &self.graph,
+                            &masses,
+                            context.rotation,
+                            context.settings,
+                            context.representation,
+                            &mut self.param_builder,
+                            family_orientations,
+                            context.evaluation_metadata,
+                            record_threshold_decomposition,
+                            shared_overlaps[cut_group_id].as_ref(),
+                            Some(&mut weights),
+                        )?;
+                        total.total += evaluation.total;
+                        if let (Some(components), Some(family_components)) =
+                            (total.components.as_mut(), evaluation.components)
+                        {
+                            components.extend(family_components);
+                        }
+                    }
+                    total
                 } else {
                     self.counterterm.evaluate(
                         &deferred.kinematic_point,
                         cut_group_id,
                         &self.lmbs,
                         &self.graph,
-                        &self.graph.get_real_mass_vector(context.model),
+                        &masses,
                         context.rotation,
                         context.settings,
                         context.representation,
@@ -3496,6 +3853,7 @@ impl GraphTerm for CrossSectionGraphTerm {
                         context.evaluation_metadata,
                         record_threshold_decomposition,
                         shared_overlaps[cut_group_id].as_ref(),
+                        None,
                     )?
                 };
             let threshold_decomposition = counterterm_evaluation.components.map(|components| {
