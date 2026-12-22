@@ -897,20 +897,23 @@ fn contains_dot(view: AtomView) -> bool {
 /// The rational coefficient that normalization takes out of `view`: its
 /// number, the product of a product's, and an integer power of its base's;
 /// one for anything else (a sum, a function, ...). `None` when it exceeds
-/// [`MAX_EVALUATED_BITS`] or [`MAX_EVALUATED_EXPONENT`] ([`power`]).
+/// [`MAX_EVALUATED_BITS`] or [`MAX_EVALUATED_EXPONENT`] ([`power`]), and for
+/// a number that is not rational or a power whose exponent is not an integer
+/// number, as in [`expansion`]: normalization raises those too (an exact
+/// complex number, or `(N^(1/2))^k` to `N^(k/2)`).
 fn numeric_content(view: AtomView) -> Option<Rational> {
     match view {
-        AtomView::Num(_) => bounded(rational(view).unwrap_or_else(Rational::one)),
+        AtomView::Num(_) => bounded(rational(view)?),
         AtomView::Mul(product) => product.iter().try_fold(Rational::one(), |total, factor| {
             bounded(&total * &numeric_content(factor)?)
         }),
-        AtomView::Pow(pow) => match rational(pow.get_exp()).filter(Rational::is_integer) {
-            Some(exponent) => power(
+        AtomView::Pow(pow) => {
+            let exponent = rational(pow.get_exp()).filter(Rational::is_integer)?;
+            power(
                 &numeric_content(pow.get_base())?,
                 exponent.numerator().to_i64()?,
-            ),
-            None => Some(Rational::one()),
-        },
+            )
+        }
         AtomView::Var(_) | AtomView::Fun(_) | AtomView::Add(_) => Some(Rational::one()),
     }
 }
@@ -922,23 +925,34 @@ fn numeric_content(view: AtomView) -> Option<Rational> {
 /// expanded factors and a sum expands its terms; a power with an integer
 /// exponent `e` expands its expanded base to the power `|e|` (multinomial
 /// theorem, the multinomial coefficients included) and, for `e < 0`,
-/// inverts that (a sum stays one factor, a single term inverts its
-/// coefficient); a power with any other exponent keeps its expanded base and
-/// exponent as one factor. Function arguments are never expanded. `expand_in(dot)` leaves a subexpression without the symbol
-/// `dot` as it is: one factor, whose numeric coefficient normalization still
-/// multiplies into its term. The estimate is linear in the size of `view`
-/// (times its depth with `in_dots`), so it bounds the work and the memory of
-/// the expansion before it starts.
+/// inverts that: a single term inverts its coefficient, and a sum stays one
+/// factor but keeps its terms in the bound. An enclosing power or product
+/// brings such inverses together (`(a + S^-1)^n` has the term `S^-n`, which
+/// a power expands again), and the terms of the expanded `S^-1` raised and
+/// multiplied as if they were terms bound the expansions of the `S^-k`
+/// (`C(C(s+a-1, a)+b-1, b) >= C(s+ab-1, ab)` and
+/// `C(s+a-1, a) C(s+b-1, b) >= C(s+a+b-1, a+b)` for `s` terms of `S`).
+/// Function arguments are never expanded. `expand_in(dot)` leaves a
+/// subexpression without the symbol `dot` as it is: one factor, whose numeric
+/// coefficient normalization still multiplies into its term
+/// ([`numeric_content`]).
+///
+/// A number that is not rational, and a power whose exponent is not an
+/// integer number, are refused (`None`), as the grammar refuses them anyway:
+/// normalization raises an exact complex coefficient like a rational one, and
+/// Symbolica expands an exponent before it tests it for an integer, so that
+/// `4096 + (a+b)^2 - a^2 - 2*a*b - b^2` becomes one.
+///
+/// The estimate is linear in the size of `view` (times its depth with
+/// `in_dots`), so it bounds the work and the memory of the expansion before
+/// it starts.
 fn expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
     let width = || u64::try_from(view.get_byte_size()).ok()?.checked_mul(8);
     if in_dots && !contains_dot(view) {
         return Expansion::term(&numeric_content(view)?, width()?);
     }
     match view {
-        AtomView::Num(_) => match rational(view) {
-            Some(value) => Expansion::term(&value, 0),
-            None => Expansion::term(&Rational::one(), width()?),
-        },
+        AtomView::Num(_) => Expansion::term(&rational(view)?, 0),
         AtomView::Var(_) | AtomView::Fun(_) => Expansion::term(&Rational::one(), width()?),
         AtomView::Mul(product) => product
             .iter()
@@ -951,12 +965,8 @@ fn expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
                 .collect::<Option<Vec<_>>>()?,
         ),
         AtomView::Pow(pow) => {
+            let exponent = rational(pow.get_exp()).filter(Rational::is_integer)?;
             let base = expansion(pow.get_base(), in_dots)?;
-            let Some(exponent) = rational(pow.get_exp()).filter(Rational::is_integer) else {
-                let exponent = expansion(pow.get_exp(), in_dots)?;
-                let width = base.footprint()?.checked_add(exponent.footprint()?)?;
-                return Expansion::term(&Rational::one(), width);
-            };
             let exponent = exponent.numerator().to_i64()?;
             let magnitude = exponent.unsigned_abs();
             if magnitude > MAX_EVALUATED_EXPONENT {
@@ -976,8 +986,16 @@ fn expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
                 }
                 .within()
             } else {
-                // The expanded power stays whole under its inverse.
-                Expansion::term(&Rational::one(), power.footprint()?)
+                // The expanded power stays one factor under its inverse but
+                // keeps its terms, which an enclosing power or product may
+                // expand again; its coefficients go to either side.
+                let coefficient = power.numerator.max(power.denominator);
+                Expansion {
+                    numerator: coefficient,
+                    denominator: coefficient,
+                    ..power
+                }
+                .within()
             }
         }
     }
@@ -2158,9 +2176,10 @@ mod tests {
         let terms = |text: &str, in_dots: bool| {
             expansion(parse(text).as_view(), in_dots).map(|size| size.terms)
         };
-        // The expanded square (10 terms) stays one factor under its inverse.
-        assert_eq!(terms(&format!("({external})^-2*(a+b)"), false), Some(2));
-        assert_eq!(terms(&format!("({external})^-2*(a+b)"), true), Some(1));
+        // The expanded square (10 terms) stays one factor under its inverse,
+        // but keeps its terms in the bound.
+        assert_eq!(terms(&format!("({external})^-2*(a+b)"), false), Some(20));
+        assert_eq!(terms(&format!("({external})^-2*(a+b)"), true), Some(10));
         assert_eq!(terms("(3*dot(p(1),p(1))+dot(p(2),p(2)))^4", true), Some(5));
         // `expand_in(dot)` leaves a sum without a scalar product whole.
         assert_eq!(terms("(x+y+z+w)^-4096*dot(p(1),p(1))", true), Some(1));
@@ -2202,6 +2221,93 @@ mod tests {
                 .0,
             2
         );
+    }
+
+    /// [`expansion`] also bounds what Symbolica's expansion exposes, with `S`
+    /// a sum of four scalar products: inverse sums that an enclosing power or
+    /// product brings together (`(D₅ + S^-1)^4096` has the term `S^-4096`, of
+    /// about 10^10 terms once expanded, and so do products of such factors),
+    /// an exponent that expands to an integer
+    /// (`S^(4096 + (D₁+D₂)^2 - D₁^2 - 2*D₁*D₂ - D₂^2)`), a power whose
+    /// exponent is not an integer (`(x^(1/2)*D₁ + D₂)^4096`), and an exact
+    /// number that is not rational (`(i*N*D₁ + D₂)^4096` with
+    /// `N = 2^50000 + 1`, coefficients of about 2^27 bits). All are refused
+    /// before `expand` or `expand_in(dot)` runs, by the helper and through the
+    /// [`NumeratorGroups`] entry points. Small inverse sums stay accepted.
+    #[test]
+    fn exposed_inverses_exponents_and_inexact_numbers_are_bounded_before_expanding() {
+        Vakint::initialize_vakint_symbols();
+        let regulator = variable("ε");
+        let parse = |text: &str| vk_parse!(text).unwrap();
+        let dot = |i: usize| format!("dot(p({i}),p({i}))");
+        let inverse = format!("({})^-1", (1..=4).map(dot).collect::<Vec<_>>().join("+"));
+        let factors = |range: std::ops::RangeInclusive<usize>| {
+            range
+                .map(|i| format!("({}+{inverse})", dot(i)))
+                .collect::<Vec<_>>()
+                .join("*")
+        };
+        let wide = &Integer::new(2).pow(50_000) + &Integer::one();
+        let refused = [
+            parse(&format!("({}+{inverse})^4096", dot(5))),
+            parse(&factors(5..=12)),
+            parse(&format!(
+                "({})^(4096+({1}+{2})^2-{1}^2-2*{1}*{2}-{2}^2)",
+                (1..=4).map(dot).collect::<Vec<_>>().join("+"),
+                dot(1),
+                dot(2)
+            )),
+            parse(&format!("(x^(1/2)*{}+{})^4096", dot(1), dot(2))),
+            (Atom::i() * Atom::num(wide) * parse(&dot(1)) + parse(&dot(2))).pow(Atom::num(4096)),
+        ];
+        let product_of_sums = |factor: &Atom| {
+            parse(&format!(
+                "({factor})*g(hedge(1,1),hedge(2,1))*(x*dot(k(1),k(1))+dot(k(2),k(2)))"
+            ))
+        };
+        for factor in &refused {
+            for in_dots in [false, true] {
+                assert!(expansion(factor.as_view(), in_dots).is_none(), "{factor}");
+            }
+            let numerator = product_of_sums(factor);
+            assert!(expansion(numerator.as_view(), true).is_none());
+            // A clean refusal: the product of sums is not distributed, or a
+            // coefficient that is not rational is refused before it.
+            for given in [None, Some(regulator)] {
+                let refusal = NumeratorGroups::try_new_regulated(numerator.as_view(), true, given)
+                    .err()
+                    .unwrap();
+                assert!(
+                    matches!(refusal, Refusal::LoopFactor(_) | Refusal::Coefficient(_)),
+                    "{refusal}"
+                );
+            }
+        }
+
+        // Small inverse sums keep their terms and are grouped.
+        let terms = |text: &str, in_dots: bool| {
+            expansion(parse(text).as_view(), in_dots).map(|size| size.terms)
+        };
+        for in_dots in [false, true] {
+            assert_eq!(terms(&inverse, in_dots), Some(4));
+            assert_eq!(
+                terms(&format!("({}+{inverse})^2", dot(5)), in_dots),
+                Some(15)
+            );
+            assert_eq!(terms(&factors(5..=6), in_dots), Some(25));
+        }
+        for factor in [
+            inverse.clone(),
+            format!("({}+{inverse})^2", dot(5)),
+            factors(5..=6),
+        ] {
+            let numerator = product_of_sums(&parse(&factor));
+            assert!(
+                NumeratorGroups::try_new_regulated(numerator.as_view(), true, Some(regulator))
+                    .is_ok(),
+                "{factor}"
+            );
+        }
     }
 
     /// [`fraction_size`] bounds the integer denominator of a sum before and
