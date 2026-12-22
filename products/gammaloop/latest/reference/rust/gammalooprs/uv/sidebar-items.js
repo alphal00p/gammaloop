@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"mod":["approx","export","forest","hedge_poset","poset","profile","renormalization","settings","spinney","uv_graph","wood"],"struct":["Integrands"]};
+window.SIDEBAR_ITEMS = {"enum":["ComponentTopology","DivergenceBucket","RenormalizationRole","SchemeSource"],"mod":["approx","export","hedge_poset","profile","renormalization","settings","spinney","uv_graph"],"struct":["ComponentScheme","Integrands","LineMasses","ParametricIntegrands","ParseComponentTopologyError","SchemeInventory","SchemeResolution","SchemeResolver","SpinneyClass"]};

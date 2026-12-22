@@ -29,7 +29,7 @@
 <a href=#28 id=28 data-nosnippet>28</a>            <span class="kw">let </span>indices = <span class="self">self</span>.cutset.residue_selector.generate_allowed_keys();
 <a href=#29 id=29 data-nosnippet>29</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(FrozenActiveCt {
 <a href=#30 id=30 data-nosnippet>30</a>                active: OrientationIntegrands::from_ids_and_indices(
-<a href=#31 id=31 data-nosnippet>31</a>                    <span class="self">self</span>.orientation.orientation_ids()<span class="question-mark">?</span>,
+<a href=#31 id=31 data-nosnippet>31</a>                    <span class="self">self</span>.orientation.orientation_ids(),
 <a href=#32 id=32 data-nosnippet>32</a>                    <span class="kw-2">&amp;</span>indices,
 <a href=#33 id=33 data-nosnippet>33</a>                ),
 <a href=#34 id=34 data-nosnippet>34</a>                frozen_integrands: indices
@@ -113,7 +113,7 @@
 <a href=#112 id=112 data-nosnippet>112</a>                })
 <a href=#113 id=113 data-nosnippet>113</a>                .collect(),
 <a href=#114 id=114 data-nosnippet>114</a>        );
-<a href=#115 id=115 data-nosnippet>115</a>        <span class="kw">if </span><span class="self">self</span>.orientation.cff_options()<span class="question-mark">?</span>.representation
+<a href=#115 id=115 data-nosnippet>115</a>        <span class="kw">if </span><span class="self">self</span>.orientation.cff_options().representation
 <a href=#116 id=116 data-nosnippet>116</a>            == three_dimensional_reps::RepresentationMode::Ltd
 <a href=#117 id=117 data-nosnippet>117</a>        {
 <a href=#118 id=118 data-nosnippet>118</a>            <span class="comment">// A localized LTD source can have higher residue orders than the

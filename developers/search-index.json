@@ -223,7 +223,7 @@
   },
   {
     "title": "UV renormalization architecture",
-    "summary": "Orchestrator ownership, signed local and analytic scheme inputs, component-local OS and soft forest composition, and current boundaries.",
+    "summary": "Forest ownership, signed local and analytic scheme inputs, component-local OS and soft forest composition, and current boundaries.",
     "href": "architecture/uv-renormalization/",
     "kind": "developer current implemented"
   },
@@ -252,15 +252,21 @@
     "kind": "developer current implemented heading"
   },
   {
-    "title": "Orchestrators",
+    "title": "Forest execution",
     "summary": "UV renormalization architecture",
-    "href": "architecture/uv-renormalization/#orchestrators",
+    "href": "architecture/uv-renormalization/#forest-execution",
     "kind": "developer current implemented heading"
   },
   {
     "title": "Scheme and Computation Ownership",
     "summary": "UV renormalization architecture",
     "href": "architecture/uv-renormalization/#scheme-and-computation-ownership",
+    "kind": "developer current implemented heading"
+  },
+  {
+    "title": "Component classification and scheme selection",
+    "summary": "UV renormalization architecture",
+    "href": "architecture/uv-renormalization/#component-classification-and-scheme-selection",
     "kind": "developer current implemented heading"
   },
   {
@@ -1329,6 +1335,24 @@
     "title": "Original OS validation records",
     "summary": "On-shell counterterms for massive fermions",
     "href": "architecture/on-shell-counterterms/#original-os-validation-records",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Projected mixed OS woods",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#projected-mixed-os-woods",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "NNLO massive-bottom inventory",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#nnlo-massive-bottom-inventory",
+    "kind": "developer proposal implementation in progress heading"
+  },
+  {
+    "title": "Validation of the admitted policies",
+    "summary": "On-shell counterterms for massive fermions",
+    "href": "architecture/on-shell-counterterms/#validation-of-the-admitted-policies",
     "kind": "developer proposal implementation in progress heading"
   },
   {

@@ -650,39 +650,39 @@
 <a href=#649 id=649 data-nosnippet>649</a>    !pair.is_paired()
 <a href=#650 id=650 data-nosnippet>650</a>}
 <a href=#651 id=651 data-nosnippet>651</a>
-<a href=#652 id=652 data-nosnippet>652</a><span class="kw">pub mod </span>hedge_poset;
-<a href=#653 id=653 data-nosnippet>653</a><span class="kw">mod </span>marker;
-<a href=#654 id=654 data-nosnippet>654</a><span class="kw">mod </span>orchestrator;
-<a href=#655 id=655 data-nosnippet>655</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">use </span>orchestrator::on_shell_soft_carrier_edges;
-<a href=#656 id=656 data-nosnippet>656</a><span class="attr">#[cfg(test)]
-<a href=#657 id=657 data-nosnippet>657</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>overlap_control;
-<a href=#658 id=658 data-nosnippet>658</a><span class="attr">#[cfg(test)]
-<a href=#659 id=659 data-nosnippet>659</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>overlap_numerators;
-<a href=#660 id=660 data-nosnippet>660</a><span class="kw">pub mod </span>renormalization;
-<a href=#661 id=661 data-nosnippet>661</a><span class="kw">pub use </span>renormalization::{RenormalizationPart, RenormalizationStats};
-<a href=#662 id=662 data-nosnippet>662</a><span class="kw">pub mod </span>settings;
-<a href=#663 id=663 data-nosnippet>663</a><span class="kw">pub use </span>settings::{
-<a href=#664 id=664 data-nosnippet>664</a>    ApproximationType, CTIdentifier, CTRenormalizationRule, RenormalizationPrescriptionSettings,
-<a href=#665 id=665 data-nosnippet>665</a>    UVOrchestrator, UVgenerationSettings,
-<a href=#666 id=666 data-nosnippet>666</a>};
-<a href=#667 id=667 data-nosnippet>667</a><span class="kw">pub mod </span>uv_graph;
-<a href=#668 id=668 data-nosnippet>668</a><span class="kw">pub use </span>uv_graph::UltravioletGraph;
-<a href=#669 id=669 data-nosnippet>669</a>
-<a href=#670 id=670 data-nosnippet>670</a><span class="kw">pub mod </span>spinney;
-<a href=#671 id=671 data-nosnippet>671</a><span class="kw">pub use </span>spinney::Spinney;
-<a href=#672 id=672 data-nosnippet>672</a>
-<a href=#673 id=673 data-nosnippet>673</a><span class="kw">pub mod </span>poset;
-<a href=#674 id=674 data-nosnippet>674</a><span class="kw">pub use </span>poset::Poset;
-<a href=#675 id=675 data-nosnippet>675</a>
-<a href=#676 id=676 data-nosnippet>676</a><span class="kw">pub mod </span>wood;
-<a href=#677 id=677 data-nosnippet>677</a><span class="kw">pub use </span>wood::Wood;
+<a href=#652 id=652 data-nosnippet>652</a><span class="kw">mod </span>classification;
+<a href=#653 id=653 data-nosnippet>653</a><span class="attr">#[cfg(test)]
+<a href=#654 id=654 data-nosnippet>654</a></span><span class="kw">mod </span>classification_tests;
+<a href=#655 id=655 data-nosnippet>655</a><span class="kw">pub use </span>classification::{
+<a href=#656 id=656 data-nosnippet>656</a>    ComponentScheme, ComponentTopology, DivergenceBucket, LineMasses, ParseComponentTopologyError,
+<a href=#657 id=657 data-nosnippet>657</a>    RenormalizationRole, SchemeInventory, SchemeResolution, SchemeResolver, SchemeSource,
+<a href=#658 id=658 data-nosnippet>658</a>    SpinneyClass,
+<a href=#659 id=659 data-nosnippet>659</a>};
+<a href=#660 id=660 data-nosnippet>660</a><span class="kw">pub mod </span>hedge_poset;
+<a href=#661 id=661 data-nosnippet>661</a><span class="kw">mod </span>marker;
+<a href=#662 id=662 data-nosnippet>662</a><span class="kw">mod </span>orchestrator;
+<a href=#663 id=663 data-nosnippet>663</a><span class="kw">pub use </span>orchestrator::ParametricIntegrands;
+<a href=#664 id=664 data-nosnippet>664</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">use </span>orchestrator::on_shell_soft_carrier_edges;
+<a href=#665 id=665 data-nosnippet>665</a><span class="attr">#[cfg(test)]
+<a href=#666 id=666 data-nosnippet>666</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>overlap_control;
+<a href=#667 id=667 data-nosnippet>667</a><span class="attr">#[cfg(test)]
+<a href=#668 id=668 data-nosnippet>668</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>overlap_numerators;
+<a href=#669 id=669 data-nosnippet>669</a><span class="kw">pub mod </span>renormalization;
+<a href=#670 id=670 data-nosnippet>670</a><span class="kw">pub use </span>renormalization::{RenormalizationPart, RenormalizationStats};
+<a href=#671 id=671 data-nosnippet>671</a><span class="kw">pub mod </span>settings;
+<a href=#672 id=672 data-nosnippet>672</a><span class="kw">pub use </span>settings::{
+<a href=#673 id=673 data-nosnippet>673</a>    ApproximationType, CTIdentifier, CTRenormalizationRule, DuplicateOverrideError,
+<a href=#674 id=674 data-nosnippet>674</a>    RenormalizationPrescriptionSettings, RenormalizationPreset, UVgenerationSettings,
+<a href=#675 id=675 data-nosnippet>675</a>};
+<a href=#676 id=676 data-nosnippet>676</a><span class="kw">pub mod </span>uv_graph;
+<a href=#677 id=677 data-nosnippet>677</a><span class="kw">pub use </span>uv_graph::UltravioletGraph;
 <a href=#678 id=678 data-nosnippet>678</a>
-<a href=#679 id=679 data-nosnippet>679</a><span class="kw">pub mod </span>approx;
-<a href=#680 id=680 data-nosnippet>680</a>
-<a href=#681 id=681 data-nosnippet>681</a><span class="kw">pub mod </span>export;
-<a href=#682 id=682 data-nosnippet>682</a>
-<a href=#683 id=683 data-nosnippet>683</a><span class="kw">pub mod </span>forest;
-<a href=#684 id=684 data-nosnippet>684</a><span class="kw">pub use </span>forest::Forest;
+<a href=#679 id=679 data-nosnippet>679</a><span class="kw">pub mod </span>spinney;
+<a href=#680 id=680 data-nosnippet>680</a><span class="kw">pub use </span>spinney::Spinney;
+<a href=#681 id=681 data-nosnippet>681</a>
+<a href=#682 id=682 data-nosnippet>682</a><span class="kw">pub mod </span>approx;
+<a href=#683 id=683 data-nosnippet>683</a>
+<a href=#684 id=684 data-nosnippet>684</a><span class="kw">pub mod </span>export;
 <a href=#685 id=685 data-nosnippet>685</a>
 <a href=#686 id=686 data-nosnippet>686</a><span class="kw">pub mod </span>profile;
 <a href=#687 id=687 data-nosnippet>687</a><span class="kw">pub use </span>profile::{UVProfile, UVProfileAnalysis, UVProfilePassFail};

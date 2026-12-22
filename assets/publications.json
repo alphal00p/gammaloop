@@ -73,7 +73,7 @@
         "valentin-hirschi"
       ],
       "arxiv": "2612.27381",
-      "citations": 1,
+      "citations": 2,
       "types": [
         "article"
       ],
@@ -244,7 +244,7 @@
         "ben-ruijl"
       ],
       "arxiv": "2610.10729",
-      "citations": 5,
+      "citations": 6,
       "types": [
         "article"
       ],
@@ -1231,7 +1231,7 @@
       "venue": "SciPost Phys. 16 (2024) 130",
       "doi": "10.21468/SciPostPhys.16.5.130",
       "arxiv": "2203.11110",
-      "citations": 233,
+      "citations": 235,
       "types": [
         "article"
       ],
@@ -1878,7 +1878,7 @@
       "venue": "CERN Yellow Rep.Monogr. 7 (2019) 1",
       "doi": "10.23731/CYRM-2019-007.1",
       "arxiv": "1902.04070",
-      "citations": 346,
+      "citations": 347,
       "types": [
         "book chapter"
       ],
@@ -2273,7 +2273,7 @@
       "venue": "CERN Yellow Rep.Monogr. 7 (2019) 221",
       "doi": "10.23731/CYRM-2019-007.221",
       "arxiv": "1902.00134",
-      "citations": 1084,
+      "citations": 1085,
       "types": [
         "book chapter"
       ],
@@ -2462,7 +2462,7 @@
       "venue": "JHEP 11 (2021) 085",
       "doi": "10.1007/JHEP11(2021)085",
       "arxiv": "1804.10017",
-      "citations": 597,
+      "citations": 598,
       "types": [
         "article"
       ],
@@ -3988,7 +3988,7 @@
       "venue": "JHEP 07 (2014) 079",
       "doi": "10.1007/JHEP07(2014)079",
       "arxiv": "1405.0301",
-      "citations": 11267,
+      "citations": 11273,
       "types": [
         "article"
       ],
@@ -4400,7 +4400,7 @@
       "venue": "JHEP 05 (2011) 044",
       "doi": "10.1007/JHEP05(2011)044",
       "arxiv": "1103.0621",
-      "citations": 564,
+      "citations": 566,
       "types": [
         "article"
       ],

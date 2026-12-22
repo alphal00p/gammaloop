@@ -54,13 +54,13 @@
 <a href=#53 id=53 data-nosnippet>53</a>        graph: <span class="kw-2">&amp;</span>Graph,
 <a href=#54 id=54 data-nosnippet>54</a>        to_contract: <span class="kw-2">&amp;</span>SuBitGraph,
 <a href=#55 id=55 data-nosnippet>55</a>        generation_context: CffGenerationContext,
-<a href=#56 id=56 data-nosnippet>56</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;(SuBitGraph, Generate3DExpressionOptions)&gt; {
+<a href=#56 id=56 data-nosnippet>56</a>    ) -&gt; (SuBitGraph, Generate3DExpressionOptions) {
 <a href=#57 id=57 data-nosnippet>57</a>        <span class="kw">let </span>contract_subgraph = to_contract
 <a href=#58 id=58 data-nosnippet>58</a>            .union(<span class="kw-2">&amp;</span>graph.tree_edges)
 <a href=#59 id=59 data-nosnippet>59</a>            .subtract(<span class="kw-2">&amp;</span>graph.initial_state_cut);
-<a href=#60 id=60 data-nosnippet>60</a>        <span class="kw">let </span><span class="kw-2">mut </span>options = <span class="self">self</span>.orientation.cff_options()<span class="question-mark">?</span>.clone();
+<a href=#60 id=60 data-nosnippet>60</a>        <span class="kw">let </span><span class="kw-2">mut </span>options = <span class="self">self</span>.orientation.cff_options().clone();
 <a href=#61 id=61 data-nosnippet>61</a>        options.cff_generation_context = generation_context;
-<a href=#62 id=62 data-nosnippet>62</a>        <span class="prelude-val">Ok</span>((contract_subgraph, options))
+<a href=#62 id=62 data-nosnippet>62</a>        (contract_subgraph, options)
 <a href=#63 id=63 data-nosnippet>63</a>    }
 <a href=#64 id=64 data-nosnippet>64</a>
 <a href=#65 id=65 data-nosnippet>65</a>    <span class="kw">fn </span>cff(
@@ -71,7 +71,7 @@
 <a href=#70 id=70 data-nosnippet>70</a>        generation_context: CffGenerationContext,
 <a href=#71 id=71 data-nosnippet>71</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;(CutCFF, SuBitGraph)&gt; {
 <a href=#72 id=72 data-nosnippet>72</a>        <span class="kw">let </span>(contract_subgraph, <span class="kw-2">mut </span>options) =
-<a href=#73 id=73 data-nosnippet>73</a>            <span class="self">self</span>.cff_setup(graph, to_contract, generation_context)<span class="question-mark">?</span>;
+<a href=#73 id=73 data-nosnippet>73</a>            <span class="self">self</span>.cff_setup(graph, to_contract, generation_context);
 <a href=#74 id=74 data-nosnippet>74</a>        <span class="comment">// Exact projection applies the user pattern to full production maps.
 <a href=#75 id=75 data-nosnippet>75</a>        // Contracted edges are undirected in the reduced CFF and cannot be
 <a href=#76 id=76 data-nosnippet>76</a>        // filtered against a pattern that still constrains those edges.
@@ -175,7 +175,7 @@
 <a href=#174 id=174 data-nosnippet>174</a>        reduced: <span class="kw-2">&amp;</span>OrientationExpression,
 <a href=#175 id=175 data-nosnippet>175</a>        contract_subgraph: <span class="kw-2">&amp;</span>SuBitGraph,
 <a href=#176 id=176 data-nosnippet>176</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;OrientationID&gt;&gt; {
-<a href=#177 id=177 data-nosnippet>177</a>        <span class="kw">let </span>production = <span class="self">self</span>.orientation.exact_orientations()<span class="question-mark">?</span>;
+<a href=#177 id=177 data-nosnippet>177</a>        <span class="kw">let </span>production = <span class="self">self</span>.orientation.exact_orientations();
 <a href=#178 id=178 data-nosnippet>178</a>        <span class="kw">let </span>contracted_edges = graph.paired_edges(contract_subgraph);
 <a href=#179 id=179 data-nosnippet>179</a>        <span class="comment">// Contracted edges are undirected in the reduced CFF, so applying
 <a href=#180 id=180 data-nosnippet>180</a>        // the original full-graph pattern again is not equivalent to admitting
@@ -303,7 +303,7 @@
 <a href=#302 id=302 data-nosnippet>302</a>        reduced: <span class="kw-2">&amp;</span>OrientationExpression,
 <a href=#303 id=303 data-nosnippet>303</a>        contract_subgraph: <span class="kw-2">&amp;</span>SuBitGraph,
 <a href=#304 id=304 data-nosnippet>304</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;OrientationID&gt;&gt; {
-<a href=#305 id=305 data-nosnippet>305</a>        <span class="kw">let </span>production = <span class="self">self</span>.orientation.exact_orientations()<span class="question-mark">?</span>;
+<a href=#305 id=305 data-nosnippet>305</a>        <span class="kw">let </span>production = <span class="self">self</span>.orientation.exact_orientations();
 <a href=#306 id=306 data-nosnippet>306</a>        <span class="kw">let </span>contracted_edges = graph.paired_edges(contract_subgraph);
 <a href=#307 id=307 data-nosnippet>307</a>        <span class="comment">// The reduced source map owns numerator energies. Production maps only
 <a href=#308 id=308 data-nosnippet>308</a>        // host its surviving physical graph-edge directions. Exact denominator
@@ -380,8 +380,8 @@
 <a href=#379 id=379 data-nosnippet>379</a>        valid_production_ids: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>BTreeSet&lt;OrientationID&gt;&gt;,
 <a href=#380 id=380 data-nosnippet>380</a>        production_orientation_id: <span class="prelude-ty">Option</span>&lt;OrientationID&gt;,
 <a href=#381 id=381 data-nosnippet>381</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;(OrientationID, Atom)&gt;&gt; {
-<a href=#382 id=382 data-nosnippet>382</a>        <span class="kw">let </span>production = <span class="self">self</span>.orientation.exact_orientations()<span class="question-mark">?</span>;
-<a href=#383 id=383 data-nosnippet>383</a>        <span class="kw">if </span><span class="self">self</span>.orientation.cff_options()<span class="question-mark">?</span>.representation
+<a href=#382 id=382 data-nosnippet>382</a>        <span class="kw">let </span>production = <span class="self">self</span>.orientation.exact_orientations();
+<a href=#383 id=383 data-nosnippet>383</a>        <span class="kw">if </span><span class="self">self</span>.orientation.cff_options().representation
 <a href=#384 id=384 data-nosnippet>384</a>            == three_dimensional_reps::generation::RepresentationMode::Ltd
 <a href=#385 id=385 data-nosnippet>385</a>        {
 <a href=#386 id=386 data-nosnippet>386</a>            <span class="comment">// Localization changes LTD's affine map. It need not extend any
@@ -390,8 +390,8 @@
 <a href=#389 id=389 data-nosnippet>389</a>            // the branch's source map continues to own its numerator arguments.
 <a href=#390 id=390 data-nosnippet>390</a>            </span><span class="kw">let </span>id = <span class="self">self
 <a href=#391 id=391 data-nosnippet>391</a>                </span>.orientation
-<a href=#392 id=392 data-nosnippet>392</a>                .orientation_ids()<span class="question-mark">?
-<a href=#393 id=393 data-nosnippet>393</a>                </span>.into_iter()
+<a href=#392 id=392 data-nosnippet>392</a>                .orientation_ids()
+<a href=#393 id=393 data-nosnippet>393</a>                .into_iter()
 <a href=#394 id=394 data-nosnippet>394</a>                .next()
 <a href=#395 id=395 data-nosnippet>395</a>                .ok_or_else(|| <span class="macro">eyre!</span>(<span class="string">"LTD projection has no production residue maps"</span>))<span class="question-mark">?</span>;
 <a href=#396 id=396 data-nosnippet>396</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="macro">vec!</span>[(id, reduced_expression.clone())]);
@@ -429,8 +429,8 @@
 <a href=#428 id=428 data-nosnippet>428</a>                    // not define a complete production orientation at all;
 <a href=#429 id=429 data-nosnippet>429</a>                    // an independently summed source must keep them once
 <a href=#430 id=430 data-nosnippet>430</a>                    // under a permitted deterministic bookkeeping host.
-<a href=#431 id=431 data-nosnippet>431</a>                    </span><span class="self">self</span>.orientation.orientation_ids()<span class="question-mark">?
-<a href=#432 id=432 data-nosnippet>432</a>                </span>}
+<a href=#431 id=431 data-nosnippet>431</a>                    </span><span class="self">self</span>.orientation.orientation_ids()
+<a href=#432 id=432 data-nosnippet>432</a>                }
 <a href=#433 id=433 data-nosnippet>433</a>                <span class="prelude-val">Ok</span>(representatives) =&gt; representatives,
 <a href=#434 id=434 data-nosnippet>434</a>                <span class="prelude-val">Err</span>(error) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(error),
 <a href=#435 id=435 data-nosnippet>435</a>            };
@@ -451,8 +451,8 @@
 <a href=#450 id=450 data-nosnippet>450</a>            // dropping that residue-map sample.
 <a href=#451 id=451 data-nosnippet>451</a>            </span>representatives = <span class="self">self
 <a href=#452 id=452 data-nosnippet>452</a>                </span>.orientation
-<a href=#453 id=453 data-nosnippet>453</a>                .orientation_ids()<span class="question-mark">?
-<a href=#454 id=454 data-nosnippet>454</a>                </span>.into_iter()
+<a href=#453 id=453 data-nosnippet>453</a>                .orientation_ids()
+<a href=#454 id=454 data-nosnippet>454</a>                .into_iter()
 <a href=#455 id=455 data-nosnippet>455</a>                .filter(|id| valid_production_ids.is_none_or(|valid| valid.contains(id)))
 <a href=#456 id=456 data-nosnippet>456</a>                .collect();
 <a href=#457 id=457 data-nosnippet>457</a>        }
@@ -521,7 +521,7 @@
 <a href=#520 id=520 data-nosnippet>520</a>            <span class="string">"Preparing bounded soft-momentum routing proposals"
 <a href=#521 id=521 data-nosnippet>521</a>        </span>);
 <a href=#522 id=522 data-nosnippet>522</a>        <span class="kw">let </span>preparation_started = std::time::Instant::now();
-<a href=#523 id=523 data-nosnippet>523</a>        <span class="kw">let </span>optimize = <span class="self">self</span>.orientation.cff_options()<span class="question-mark">?</span>.representation
+<a href=#523 id=523 data-nosnippet>523</a>        <span class="kw">let </span>optimize = <span class="self">self</span>.orientation.cff_options().representation
 <a href=#524 id=524 data-nosnippet>524</a>            == three_dimensional_reps::generation::RepresentationMode::Cff;
 <a href=#525 id=525 data-nosnippet>525</a>        <span class="kw">let </span><span class="kw-2">mut </span>proposals =
 <a href=#526 id=526 data-nosnippet>526</a>            graph.soft_momentum_routing_proposals(numerators, active_edges, optimize)<span class="question-mark">?</span>;
@@ -556,275 +556,274 @@
 <a href=#555 id=555 data-nosnippet>555</a>            )<span class="question-mark">?</span>;
 <a href=#556 id=556 data-nosnippet>556</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>((numerator, projected));
 <a href=#557 id=557 data-nosnippet>557</a>        }
-<a href=#558 id=558 data-nosnippet>558</a>        <span class="kw">let </span>(contract_subgraph, options) =
-<a href=#559 id=559 data-nosnippet>559</a>            <span class="self">self</span>.cff_setup(graph, to_contract, generation_context)<span class="question-mark">?</span>;
-<a href=#560 id=560 data-nosnippet>560</a>        <span class="kw">let </span><span class="kw-2">mut </span>contract_edges = graph.paired_edges(<span class="kw-2">&amp;</span>contract_subgraph);
-<a href=#561 id=561 data-nosnippet>561</a>        contract_edges.sort_unstable();
-<a href=#562 id=562 data-nosnippet>562</a>        contract_edges.dedup();
-<a href=#563 id=563 data-nosnippet>563</a>        <span class="kw">let </span>setup_time = setup_started.elapsed();
-<a href=#564 id=564 data-nosnippet>564</a>        <span class="kw">let </span><span class="kw-2">mut </span>selected: <span class="prelude-ty">Option</span>&lt;(usize, usize, Vec&lt;Atom&gt;, GeneratedThreeDExpression)&gt; = <span class="prelude-val">None</span>;
-<a href=#565 id=565 data-nosnippet>565</a>        <span class="kw">for </span>(proposal, numerator) <span class="kw">in </span>proposals.into_iter().enumerate() {
-<a href=#566 id=566 data-nosnippet>566</a>            <span class="kw">let </span>started = std::time::Instant::now();
-<a href=#567 id=567 data-nosnippet>567</a>            <span class="kw">let </span>analysis = numerator
-<a href=#568 id=568 data-nosnippet>568</a>                .iter()
-<a href=#569 id=569 data-nosnippet>569</a>                .fold(Atom::one(), |product, factor| product * factor);
-<a href=#570 id=570 data-nosnippet>570</a>            <span class="kw">let </span>generated = graph.generate_raw_3d_expression_for_integrand(
-<a href=#571 id=571 data-nosnippet>571</a>                <span class="kw-2">&amp;</span>contract_edges,
-<a href=#572 id=572 data-nosnippet>572</a>                <span class="kw-2">&amp;</span>options,
-<a href=#573 id=573 data-nosnippet>573</a>                <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>analysis),
-<a href=#574 id=574 data-nosnippet>574</a>            )<span class="question-mark">?</span>;
-<a href=#575 id=575 data-nosnippet>575</a>            <span class="kw">let </span>map_count = generated.expression.orientations.len();
-<a href=#576 id=576 data-nosnippet>576</a>            <span class="macro">debug_tags!</span>(#generation, #profile, #uv, #summary;
-<a href=#577 id=577 data-nosnippet>577</a>                stage = <span class="string">"outer_cff_routing_proposal"</span>,
-<a href=#578 id=578 data-nosnippet>578</a>                proposal,
-<a href=#579 id=579 data-nosnippet>579</a>                native_source_maps = map_count,
-<a href=#580 id=580 data-nosnippet>580</a>                bounds = <span class="question-mark">?</span>generated.source_energy_degree_bounds,
-<a href=#581 id=581 data-nosnippet>581</a>                elapsed_ms = started.elapsed().as_secs_f64() * <span class="number">1000.0</span>,
-<a href=#582 id=582 data-nosnippet>582</a>                <span class="string">"Scored bounded soft-momentum routing proposal"
-<a href=#583 id=583 data-nosnippet>583</a>            </span>);
-<a href=#584 id=584 data-nosnippet>584</a>            <span class="comment">// These are actual native source rows. Selected host/map branches
-<a href=#585 id=585 data-nosnippet>585</a>            // can differ after cuts; rank proposal order only breaks count ties.
-<a href=#586 id=586 data-nosnippet>586</a>            </span><span class="kw">if </span>selected
-<a href=#587 id=587 data-nosnippet>587</a>                .as_ref()
-<a href=#588 id=588 data-nosnippet>588</a>                .is_none_or(|(best, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>)| map_count &lt; <span class="kw-2">*</span>best)
-<a href=#589 id=589 data-nosnippet>589</a>            {
-<a href=#590 id=590 data-nosnippet>590</a>                selected = <span class="prelude-val">Some</span>((map_count, proposal, numerator, generated));
-<a href=#591 id=591 data-nosnippet>591</a>            }
-<a href=#592 id=592 data-nosnippet>592</a>        }
-<a href=#593 id=593 data-nosnippet>593</a>        <span class="kw">let </span>(native_source_maps, selected_proposal, numerator, generated) =
-<a href=#594 id=594 data-nosnippet>594</a>            selected.expect(<span class="string">"soft routing always supplies a baseline"</span>);
-<a href=#595 id=595 data-nosnippet>595</a>        <span class="comment">// This enclosing timer includes every discarded proposal, including
-<a href=#596 id=596 data-nosnippet>596</a>        // preparation and destruction. The nested raw-generation event keeps
-<a href=#597 id=597 data-nosnippet>597</a>        // the winner's native generation separate from selection overhead.
-<a href=#598 id=598 data-nosnippet>598</a>        </span><span class="macro">debug_tags!</span>(#generation, #profile, #uv, #summary;
-<a href=#599 id=599 data-nosnippet>599</a>            stage = <span class="string">"outer_cff_routing_selection"</span>,
-<a href=#600 id=600 data-nosnippet>600</a>            graph = %graph.name,
-<a href=#601 id=601 data-nosnippet>601</a>            root_reuse = <span class="bool-val">false</span>,
-<a href=#602 id=602 data-nosnippet>602</a>            prepared_candidates,
-<a href=#603 id=603 data-nosnippet>603</a>            admitted_candidates = prepared_candidates,
-<a href=#604 id=604 data-nosnippet>604</a>            selected_proposal,
-<a href=#605 id=605 data-nosnippet>605</a>            native_source_maps,
-<a href=#606 id=606 data-nosnippet>606</a>            proposal_preparation_ms = proposal_preparation_time.as_secs_f64() * <span class="number">1000.0</span>,
-<a href=#607 id=607 data-nosnippet>607</a>            setup_ms = setup_time.as_secs_f64() * <span class="number">1000.0</span>,
-<a href=#608 id=608 data-nosnippet>608</a>            elapsed_ms = selection_started.elapsed().as_secs_f64() * <span class="number">1000.0</span>,
-<a href=#609 id=609 data-nosnippet>609</a>            <span class="string">"Selected bounded soft routing before surface conversion"
-<a href=#610 id=610 data-nosnippet>610</a>        </span>);
-<a href=#611 id=611 data-nosnippet>611</a>        <span class="kw">let </span>canonization = graph.get_esurface_canonization(<span class="kw-2">&amp;</span>graph.loop_momentum_basis);
-<a href=#612 id=612 data-nosnippet>612</a>        <span class="kw">let </span>initial_cut_edges = graph
-<a href=#613 id=613 data-nosnippet>613</a>            .iter_edges_of(<span class="kw-2">&amp;</span>graph.initial_state_cut)
-<a href=#614 id=614 data-nosnippet>614</a>            .map(|(<span class="kw">_</span>, edge, <span class="kw">_</span>)| edge)
-<a href=#615 id=615 data-nosnippet>615</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#616 id=616 data-nosnippet>616</a>        <span class="comment">// This is the first persistent surface mutation. Losing raw proposals
-<a href=#617 id=617 data-nosnippet>617</a>        // have already been dropped, and the winner is never generated twice.
-<a href=#618 id=618 data-nosnippet>618</a>        </span><span class="kw">let </span>generated = graph.convert_generated_expression_surfaces(
-<a href=#619 id=619 data-nosnippet>619</a>            generated,
-<a href=#620 id=620 data-nosnippet>620</a>            <span class="kw-2">&amp;</span>canonization,
-<a href=#621 id=621 data-nosnippet>621</a>            <span class="kw-2">&amp;</span>initial_cut_edges,
-<a href=#622 id=622 data-nosnippet>622</a>        )<span class="question-mark">?</span>;
-<a href=#623 id=623 data-nosnippet>623</a>        <span class="kw">let </span>cff = graph
-<a href=#624 id=624 data-nosnippet>624</a>            .cff_from_generated_expression(
-<a href=#625 id=625 data-nosnippet>625</a>                generated,
-<a href=#626 id=626 data-nosnippet>626</a>                <span class="kw-2">&amp;</span>contract_subgraph,
-<a href=#627 id=627 data-nosnippet>627</a>                <span class="self">self</span>.cutset,
-<a href=#628 id=628 data-nosnippet>628</a>                <span class="kw-2">&amp;</span>OrientationPattern::default(),
-<a href=#629 id=629 data-nosnippet>629</a>                <span class="kw-2">&amp;</span>options,
-<a href=#630 id=630 data-nosnippet>630</a>                <span class="prelude-val">None</span>,
-<a href=#631 id=631 data-nosnippet>631</a>            )<span class="question-mark">?
-<a href=#632 id=632 data-nosnippet>632</a>            </span>.with_medium_projection(
-<a href=#633 id=633 data-nosnippet>633</a>                <span class="self">self</span>.orientation.vacuum_subtraction,
-<a href=#634 id=634 data-nosnippet>634</a>                <span class="self">self</span>.orientation.phase_quenched_difference,
-<a href=#635 id=635 data-nosnippet>635</a>            )<span class="question-mark">?</span>;
-<a href=#636 id=636 data-nosnippet>636</a>        <span class="self">self</span>.orientation
-<a href=#637 id=637 data-nosnippet>637</a>            .record_energy_degree_bound_report(<span class="kw-2">&amp;</span>cff.energy_degree_bound_report);
-<a href=#638 id=638 data-nosnippet>638</a>        <span class="kw">let </span>projected = <span class="self">self</span>.project_cff(graph, to_contract, cff, contract_subgraph)<span class="question-mark">?</span>;
-<a href=#639 id=639 data-nosnippet>639</a>        <span class="prelude-val">Ok</span>((numerator, projected))
-<a href=#640 id=640 data-nosnippet>640</a>    }
-<a href=#641 id=641 data-nosnippet>641</a>
-<a href=#642 id=642 data-nosnippet>642</a>    <span class="kw">pub</span>(<span class="kw">in </span><span class="kw">crate</span>::uv::approx) <span class="kw">fn </span>project_cff(
-<a href=#643 id=643 data-nosnippet>643</a>        <span class="self">self</span>,
-<a href=#644 id=644 data-nosnippet>644</a>        graph: <span class="kw-2">&amp;</span>Graph,
-<a href=#645 id=645 data-nosnippet>645</a>        to_contract: <span class="kw-2">&amp;</span>SuBitGraph,
-<a href=#646 id=646 data-nosnippet>646</a>        cff: CutCFF,
-<a href=#647 id=647 data-nosnippet>647</a>        contract_subgraph: SuBitGraph,
-<a href=#648 id=648 data-nosnippet>648</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;OrientationIntegrands&gt; {
-<a href=#649 id=649 data-nosnippet>649</a>        <span class="comment">// A generalized source map can have several resolved production
-<a href=#650 id=650 data-nosnippet>650</a>        // extensions, but only some of them support the selected Cutkosky
-<a href=#651 id=651 data-nosnippet>651</a>        // residue. Restrict selector hosts to those admissible production IDs,
-<a href=#652 id=652 data-nosnippet>652</a>        // separately for every raised order. The root CFF is already the
-<a href=#653 id=653 data-nosnippet>653</a>        // authoritative selected source; reduced CFFs must consult that root.
-<a href=#654 id=654 data-nosnippet>654</a>        </span><span class="kw">let </span>has_selected_residue = <span class="self">self</span>.cutset.residue_selector.lu.is_some()
-<a href=#655 id=655 data-nosnippet>655</a>            || <span class="self">self</span>.cutset.residue_selector.left_th_cut.is_some()
-<a href=#656 id=656 data-nosnippet>656</a>            || <span class="self">self</span>.cutset.residue_selector.right_th_cut.is_some();
-<a href=#657 id=657 data-nosnippet>657</a>        <span class="kw">let </span>valid_production_ids = <span class="kw">if </span><span class="self">self</span>.orientation.cff_options()<span class="question-mark">?</span>.representation
-<a href=#658 id=658 data-nosnippet>658</a>            == three_dimensional_reps::RepresentationMode::Ltd
-<a href=#659 id=659 data-nosnippet>659</a>        {
-<a href=#660 id=660 data-nosnippet>660</a>            <span class="comment">// The selected source maps already own the complete LTD residue
-<a href=#661 id=661 data-nosnippet>661</a>            // sum. Reprojecting production maps cannot constrain their hosts.
-<a href=#662 id=662 data-nosnippet>662</a>            </span><span class="prelude-val">None
-<a href=#663 id=663 data-nosnippet>663</a>        </span>} <span class="kw">else if </span>has_selected_residue &amp;&amp; to_contract.is_empty() {
-<a href=#664 id=664 data-nosnippet>664</a>            <span class="prelude-val">Some</span>(
-<a href=#665 id=665 data-nosnippet>665</a>                cff.terms
-<a href=#666 id=666 data-nosnippet>666</a>                    .iter()
-<a href=#667 id=667 data-nosnippet>667</a>                    .map(|(index, term)| {
-<a href=#668 id=668 data-nosnippet>668</a>                        <span class="kw">let </span>ids = term
-<a href=#669 id=669 data-nosnippet>669</a>                            .orientations
-<a href=#670 id=670 data-nosnippet>670</a>                            .iter()
-<a href=#671 id=671 data-nosnippet>671</a>                            .filter(|orientation| !orientation.orientation.variants.is_empty())
-<a href=#672 id=672 data-nosnippet>672</a>                            .filter_map(|orientation| orientation.production_orientation_id)
-<a href=#673 id=673 data-nosnippet>673</a>                            .collect::&lt;BTreeSet&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#674 id=674 data-nosnippet>674</a>                        (<span class="kw-2">*</span>index, ids)
-<a href=#675 id=675 data-nosnippet>675</a>                    })
-<a href=#676 id=676 data-nosnippet>676</a>                    .collect::&lt;BTreeMap&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;(),
-<a href=#677 id=677 data-nosnippet>677</a>            )
-<a href=#678 id=678 data-nosnippet>678</a>        } <span class="kw">else if </span>has_selected_residue
-<a href=#679 id=679 data-nosnippet>679</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(root_expression) = <span class="self">self</span>.orientation.root_expression()
-<a href=#680 id=680 data-nosnippet>680</a>        {
-<a href=#681 id=681 data-nosnippet>681</a>            <span class="kw">let </span>unfiltered = OrientationPattern::default();
-<a href=#682 id=682 data-nosnippet>682</a>            <span class="prelude-val">Some</span>(
-<a href=#683 id=683 data-nosnippet>683</a>                graph
-<a href=#684 id=684 data-nosnippet>684</a>                    .cff_from_production_expression(root_expression, <span class="self">self</span>.cutset, <span class="kw-2">&amp;</span>unfiltered)<span class="question-mark">?
-<a href=#685 id=685 data-nosnippet>685</a>                    </span>.terms
-<a href=#686 id=686 data-nosnippet>686</a>                    .into_iter()
-<a href=#687 id=687 data-nosnippet>687</a>                    .map(|(index, term)| {
-<a href=#688 id=688 data-nosnippet>688</a>                        <span class="kw">let </span>ids = term
-<a href=#689 id=689 data-nosnippet>689</a>                            .orientations
-<a href=#690 id=690 data-nosnippet>690</a>                            .into_iter()
-<a href=#691 id=691 data-nosnippet>691</a>                            .filter(|orientation| !orientation.orientation.variants.is_empty())
-<a href=#692 id=692 data-nosnippet>692</a>                            .filter_map(|orientation| orientation.production_orientation_id)
-<a href=#693 id=693 data-nosnippet>693</a>                            .collect::&lt;BTreeSet&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#694 id=694 data-nosnippet>694</a>                        (index, ids)
-<a href=#695 id=695 data-nosnippet>695</a>                    })
-<a href=#696 id=696 data-nosnippet>696</a>                    .collect::&lt;BTreeMap&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;(),
-<a href=#697 id=697 data-nosnippet>697</a>            )
-<a href=#698 id=698 data-nosnippet>698</a>        } <span class="kw">else </span>{
-<a href=#699 id=699 data-nosnippet>699</a>            <span class="prelude-val">None
-<a href=#700 id=700 data-nosnippet>700</a>        </span>};
-<a href=#701 id=701 data-nosnippet>701</a>        <span class="kw">let </span>no_valid_production_ids = BTreeSet::new();
-<a href=#702 id=702 data-nosnippet>702</a>        <span class="kw">let </span>indices = cff.terms.keys().copied().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#703 id=703 data-nosnippet>703</a>        <span class="kw">let </span>source_orientation_count = cff
-<a href=#704 id=704 data-nosnippet>704</a>            .terms
-<a href=#705 id=705 data-nosnippet>705</a>            .values()
-<a href=#706 id=706 data-nosnippet>706</a>            .map(|term| term.orientations.len())
-<a href=#707 id=707 data-nosnippet>707</a>            .sum::&lt;usize&gt;();
-<a href=#708 id=708 data-nosnippet>708</a>        <span class="kw">let </span>source_variant_count = cff
-<a href=#709 id=709 data-nosnippet>709</a>            .terms
-<a href=#710 id=710 data-nosnippet>710</a>            .values()
-<a href=#711 id=711 data-nosnippet>711</a>            .flat_map(|term| <span class="kw-2">&amp;</span>term.orientations)
-<a href=#712 id=712 data-nosnippet>712</a>            .map(|term| term.orientation.variants.len())
-<a href=#713 id=713 data-nosnippet>713</a>            .sum::&lt;usize&gt;();
-<a href=#714 id=714 data-nosnippet>714</a>        <span class="comment">// Convert this reduced CFF's energy-factor convention once. Any
-<a href=#715 id=715 data-nosnippet>715</a>        // localized finite coefficient keeps its existing forest signs.
-<a href=#716 id=716 data-nosnippet>716</a>        </span><span class="kw">let </span>production_prefactor = Atom::num(cff.production_prefactor_factor());
-<a href=#717 id=717 data-nosnippet>717</a>        <span class="kw">let </span>ids = <span class="self">self</span>.orientation.orientation_ids()<span class="question-mark">?</span>;
-<a href=#718 id=718 data-nosnippet>718</a>        <span class="kw">if </span>ids.is_empty() {
-<a href=#719 id=719 data-nosnippet>719</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(
-<a href=#720 id=720 data-nosnippet>720</a>                <span class="string">"orientation pattern selects no production energy maps"
-<a href=#721 id=721 data-nosnippet>721</a>            </span>));
-<a href=#722 id=722 data-nosnippet>722</a>        }
-<a href=#723 id=723 data-nosnippet>723</a>        <span class="attr">#[allow(clippy::type_complexity)]
-<a href=#724 id=724 data-nosnippet>724</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>terms: Vec&lt;(
-<a href=#725 id=725 data-nosnippet>725</a>            OrientationID,
-<a href=#726 id=726 data-nosnippet>726</a>            <span class="prelude-ty">Option</span>&lt;Vec&lt;LinearEnergyExpr&gt;&gt;,
-<a href=#727 id=727 data-nosnippet>727</a>            BTreeMap&lt;CutCFFIndex, Atom&gt;,
-<a href=#728 id=728 data-nosnippet>728</a>        )&gt; = Vec::new();
-<a href=#729 id=729 data-nosnippet>729</a>        <span class="comment">// Full maps recover selectors for graph tree edges contracted by the
-<a href=#730 id=730 data-nosnippet>730</a>        // CFF source, not only the explicit UV subgraph. The former coarse
-<a href=#731 id=731 data-nosnippet>731</a>        // convention at to_contract alone is not a production projection.
-<a href=#732 id=732 data-nosnippet>732</a>        </span><span class="kw">let </span>internal_edges = graph.paired_edges(<span class="kw-2">&amp;</span>contract_subgraph);
-<a href=#733 id=733 data-nosnippet>733</a>        <span class="kw">for </span>(index, cff_term) <span class="kw">in </span>cff.terms {
-<a href=#734 id=734 data-nosnippet>734</a>            <span class="kw">let </span>valid_production_ids = valid_production_ids.as_ref().map(|valid_by_index| {
-<a href=#735 id=735 data-nosnippet>735</a>                valid_by_index
-<a href=#736 id=736 data-nosnippet>736</a>                    .get(<span class="kw-2">&amp;</span>index)
-<a href=#737 id=737 data-nosnippet>737</a>                    .unwrap_or(<span class="kw-2">&amp;</span>no_valid_production_ids)
-<a href=#738 id=738 data-nosnippet>738</a>            });
-<a href=#739 id=739 data-nosnippet>739</a>            <span class="kw">for </span>reduced <span class="kw">in </span>cff_term.orientations {
-<a href=#740 id=740 data-nosnippet>740</a>                <span class="comment">// A generalized carrier map can be under-resolved even for a
-<a href=#741 id=741 data-nosnippet>741</a>                // stored root residue. Keep that branch-owned numerator map
-<a href=#742 id=742 data-nosnippet>742</a>                // separate from the resolved production orientation selected
-<a href=#743 id=743 data-nosnippet>743</a>                // solely to partition the ordinary runtime orientation sum.
-<a href=#744 id=744 data-nosnippet>744</a>                </span><span class="kw">let </span>source_edge_energy_map = <span class="prelude-val">Some</span>(reduced.orientation.edge_energy_map.clone());
-<a href=#745 id=745 data-nosnippet>745</a>                <span class="kw">let </span>reduced_expression = <span class="kw-2">&amp;</span>reduced.expression * <span class="kw-2">&amp;</span>production_prefactor;
-<a href=#746 id=746 data-nosnippet>746</a>                <span class="kw">let </span>localized = <span class="self">self</span>.localized_orientation_terms(
-<a href=#747 id=747 data-nosnippet>747</a>                    graph,
-<a href=#748 id=748 data-nosnippet>748</a>                    <span class="kw-2">&amp;</span>reduced.orientation,
-<a href=#749 id=749 data-nosnippet>749</a>                    <span class="kw-2">&amp;</span>reduced_expression,
-<a href=#750 id=750 data-nosnippet>750</a>                    <span class="kw-2">&amp;</span>contract_subgraph,
-<a href=#751 id=751 data-nosnippet>751</a>                    <span class="kw-2">&amp;</span>internal_edges,
-<a href=#752 id=752 data-nosnippet>752</a>                    valid_production_ids,
-<a href=#753 id=753 data-nosnippet>753</a>                    reduced.production_orientation_id,
-<a href=#754 id=754 data-nosnippet>754</a>                )<span class="question-mark">?</span>;
-<a href=#755 id=755 data-nosnippet>755</a>                <span class="kw">for </span>(id, expression) <span class="kw">in </span>localized {
-<a href=#756 id=756 data-nosnippet>756</a>                    <span class="kw">let </span>branch = terms
-<a href=#757 id=757 data-nosnippet>757</a>                        .iter()
-<a href=#758 id=758 data-nosnippet>758</a>                        .position(|(selector_id, energy_map, <span class="kw">_</span>)| {
-<a href=#759 id=759 data-nosnippet>759</a>                            <span class="kw-2">*</span>selector_id == id &amp;&amp; energy_map == <span class="kw-2">&amp;</span>source_edge_energy_map
-<a href=#760 id=760 data-nosnippet>760</a>                        })
-<a href=#761 id=761 data-nosnippet>761</a>                        .unwrap_or_else(|| {
-<a href=#762 id=762 data-nosnippet>762</a>                            terms.push((
-<a href=#763 id=763 data-nosnippet>763</a>                                id,
-<a href=#764 id=764 data-nosnippet>764</a>                                source_edge_energy_map.clone(),
-<a href=#765 id=765 data-nosnippet>765</a>                                indices.iter().map(|index| (<span class="kw-2">*</span>index, Atom::Zero)).collect(),
-<a href=#766 id=766 data-nosnippet>766</a>                            ));
-<a href=#767 id=767 data-nosnippet>767</a>                            terms.len() - <span class="number">1
-<a href=#768 id=768 data-nosnippet>768</a>                        </span>});
-<a href=#769 id=769 data-nosnippet>769</a>                    <span class="kw-2">*</span>terms[branch]
-<a href=#770 id=770 data-nosnippet>770</a>                        .<span class="number">2
-<a href=#771 id=771 data-nosnippet>771</a>                        </span>.get_mut(<span class="kw-2">&amp;</span>index)
-<a href=#772 id=772 data-nosnippet>772</a>                        .expect(<span class="string">"all projected CFF branch keys were initialized"</span>) += expression;
-<a href=#773 id=773 data-nosnippet>773</a>                }
-<a href=#774 id=774 data-nosnippet>774</a>            }
-<a href=#775 id=775 data-nosnippet>775</a>        }
-<a href=#776 id=776 data-nosnippet>776</a>
-<a href=#777 id=777 data-nosnippet>777</a>        <span class="kw">if </span>terms.is_empty() {
-<a href=#778 id=778 data-nosnippet>778</a>            <span class="comment">// A reduced cograph can have no residue at the selected threshold.
-<a href=#779 id=779 data-nosnippet>779</a>            // Preserve that zero on its cut-order support, just as for a zero
-<a href=#780 id=780 data-nosnippet>780</a>            // integrated coefficient, before entering the nonempty direct lane.
-<a href=#781 id=781 data-nosnippet>781</a>            </span><span class="macro">debug_tags!</span>(#generation, #uv, #integrated, #projection;
-<a href=#782 id=782 data-nosnippet>782</a>                stage = <span class="string">"empty_cff_projection"</span>,
-<a href=#783 id=783 data-nosnippet>783</a>                source_orientation_count,
-<a href=#784 id=784 data-nosnippet>784</a>                source_variant_count,
-<a href=#785 id=785 data-nosnippet>785</a>                contracted = %to_contract.string_label(),
-<a href=#786 id=786 data-nosnippet>786</a>                residue_selector = <span class="question-mark">?</span><span class="self">self</span>.cutset.residue_selector,
-<a href=#787 id=787 data-nosnippet>787</a>                <span class="string">"Retaining a zero CFF projection on the selected cut orders"
-<a href=#788 id=788 data-nosnippet>788</a>            </span>);
-<a href=#789 id=789 data-nosnippet>789</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(OrientationIntegrands::from_ids_and_indices(ids, <span class="kw-2">&amp;</span>indices));
-<a href=#790 id=790 data-nosnippet>790</a>        }
-<a href=#791 id=791 data-nosnippet>791</a>
-<a href=#792 id=792 data-nosnippet>792</a>        <span class="prelude-val">Ok</span>(OrientationIntegrands(
-<a href=#793 id=793 data-nosnippet>793</a>            terms
-<a href=#794 id=794 data-nosnippet>794</a>                .into_iter()
-<a href=#795 id=795 data-nosnippet>795</a>                .map(|(selector_id, source_edge_energy_map, integrands)| {
-<a href=#796 id=796 data-nosnippet>796</a>                    OrientationIntegrandBranch {
-<a href=#797 id=797 data-nosnippet>797</a>                        selector_id,
-<a href=#798 id=798 data-nosnippet>798</a>                        source_edge_energy_map,
-<a href=#799 id=799 data-nosnippet>799</a>                        integrands: integrands.into_iter().collect(),
-<a href=#800 id=800 data-nosnippet>800</a>                    }
-<a href=#801 id=801 data-nosnippet>801</a>                })
-<a href=#802 id=802 data-nosnippet>802</a>                .collect(),
-<a href=#803 id=803 data-nosnippet>803</a>        ))
-<a href=#804 id=804 data-nosnippet>804</a>    }
-<a href=#805 id=805 data-nosnippet>805</a>
-<a href=#806 id=806 data-nosnippet>806</a>    <span class="attr">#[cfg(test)]
-<a href=#807 id=807 data-nosnippet>807</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>map_numerator(
-<a href=#808 id=808 data-nosnippet>808</a>        <span class="self">self</span>,
-<a href=#809 id=809 data-nosnippet>809</a>        graph: <span class="kw-2">&amp;</span>Graph,
-<a href=#810 id=810 data-nosnippet>810</a>        orientation_id: OrientationID,
-<a href=#811 id=811 data-nosnippet>811</a>        source_edge_energy_map: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>[LinearEnergyExpr]&gt;,
-<a href=#812 id=812 data-nosnippet>812</a>        numerator: <span class="kw-2">&amp;</span>Atom,
-<a href=#813 id=813 data-nosnippet>813</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Atom&gt; {
-<a href=#814 id=814 data-nosnippet>814</a>        <span class="self">self</span>.orientation
-<a href=#815 id=815 data-nosnippet>815</a>            .map_numerator(graph, orientation_id, source_edge_energy_map, numerator)
-<a href=#816 id=816 data-nosnippet>816</a>    }
-<a href=#817 id=817 data-nosnippet>817</a>
-<a href=#818 id=818 data-nosnippet>818</a>    <span class="doccomment">/// Materialize the opaque selector carried by an exact production-map
-<a href=#819 id=819 data-nosnippet>819</a>    /// branch. Explicit sums omit its runtime selector.
-<a href=#820 id=820 data-nosnippet>820</a>    </span><span class="attr">#[cfg(test)]
-<a href=#821 id=821 data-nosnippet>821</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>residue_map_key_selector(<span class="self">self</span>, id: OrientationID) -&gt; Atom {
-<a href=#822 id=822 data-nosnippet>822</a>        <span class="kw">if </span>!<span class="self">self</span>.orientation.explicit_orientation_sum_only {
-<a href=#823 id=823 data-nosnippet>823</a>            id.atom()
-<a href=#824 id=824 data-nosnippet>824</a>        } <span class="kw">else </span>{
-<a href=#825 id=825 data-nosnippet>825</a>            Atom::one()
-<a href=#826 id=826 data-nosnippet>826</a>        }
-<a href=#827 id=827 data-nosnippet>827</a>    }
-<a href=#828 id=828 data-nosnippet>828</a>}
+<a href=#558 id=558 data-nosnippet>558</a>        <span class="kw">let </span>(contract_subgraph, options) = <span class="self">self</span>.cff_setup(graph, to_contract, generation_context);
+<a href=#559 id=559 data-nosnippet>559</a>        <span class="kw">let </span><span class="kw-2">mut </span>contract_edges = graph.paired_edges(<span class="kw-2">&amp;</span>contract_subgraph);
+<a href=#560 id=560 data-nosnippet>560</a>        contract_edges.sort_unstable();
+<a href=#561 id=561 data-nosnippet>561</a>        contract_edges.dedup();
+<a href=#562 id=562 data-nosnippet>562</a>        <span class="kw">let </span>setup_time = setup_started.elapsed();
+<a href=#563 id=563 data-nosnippet>563</a>        <span class="kw">let </span><span class="kw-2">mut </span>selected: <span class="prelude-ty">Option</span>&lt;(usize, usize, Vec&lt;Atom&gt;, GeneratedThreeDExpression)&gt; = <span class="prelude-val">None</span>;
+<a href=#564 id=564 data-nosnippet>564</a>        <span class="kw">for </span>(proposal, numerator) <span class="kw">in </span>proposals.into_iter().enumerate() {
+<a href=#565 id=565 data-nosnippet>565</a>            <span class="kw">let </span>started = std::time::Instant::now();
+<a href=#566 id=566 data-nosnippet>566</a>            <span class="kw">let </span>analysis = numerator
+<a href=#567 id=567 data-nosnippet>567</a>                .iter()
+<a href=#568 id=568 data-nosnippet>568</a>                .fold(Atom::one(), |product, factor| product * factor);
+<a href=#569 id=569 data-nosnippet>569</a>            <span class="kw">let </span>generated = graph.generate_raw_3d_expression_for_integrand(
+<a href=#570 id=570 data-nosnippet>570</a>                <span class="kw-2">&amp;</span>contract_edges,
+<a href=#571 id=571 data-nosnippet>571</a>                <span class="kw-2">&amp;</span>options,
+<a href=#572 id=572 data-nosnippet>572</a>                <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>analysis),
+<a href=#573 id=573 data-nosnippet>573</a>            )<span class="question-mark">?</span>;
+<a href=#574 id=574 data-nosnippet>574</a>            <span class="kw">let </span>map_count = generated.expression.orientations.len();
+<a href=#575 id=575 data-nosnippet>575</a>            <span class="macro">debug_tags!</span>(#generation, #profile, #uv, #summary;
+<a href=#576 id=576 data-nosnippet>576</a>                stage = <span class="string">"outer_cff_routing_proposal"</span>,
+<a href=#577 id=577 data-nosnippet>577</a>                proposal,
+<a href=#578 id=578 data-nosnippet>578</a>                native_source_maps = map_count,
+<a href=#579 id=579 data-nosnippet>579</a>                bounds = <span class="question-mark">?</span>generated.source_energy_degree_bounds,
+<a href=#580 id=580 data-nosnippet>580</a>                elapsed_ms = started.elapsed().as_secs_f64() * <span class="number">1000.0</span>,
+<a href=#581 id=581 data-nosnippet>581</a>                <span class="string">"Scored bounded soft-momentum routing proposal"
+<a href=#582 id=582 data-nosnippet>582</a>            </span>);
+<a href=#583 id=583 data-nosnippet>583</a>            <span class="comment">// These are actual native source rows. Selected host/map branches
+<a href=#584 id=584 data-nosnippet>584</a>            // can differ after cuts; rank proposal order only breaks count ties.
+<a href=#585 id=585 data-nosnippet>585</a>            </span><span class="kw">if </span>selected
+<a href=#586 id=586 data-nosnippet>586</a>                .as_ref()
+<a href=#587 id=587 data-nosnippet>587</a>                .is_none_or(|(best, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>)| map_count &lt; <span class="kw-2">*</span>best)
+<a href=#588 id=588 data-nosnippet>588</a>            {
+<a href=#589 id=589 data-nosnippet>589</a>                selected = <span class="prelude-val">Some</span>((map_count, proposal, numerator, generated));
+<a href=#590 id=590 data-nosnippet>590</a>            }
+<a href=#591 id=591 data-nosnippet>591</a>        }
+<a href=#592 id=592 data-nosnippet>592</a>        <span class="kw">let </span>(native_source_maps, selected_proposal, numerator, generated) =
+<a href=#593 id=593 data-nosnippet>593</a>            selected.expect(<span class="string">"soft routing always supplies a baseline"</span>);
+<a href=#594 id=594 data-nosnippet>594</a>        <span class="comment">// This enclosing timer includes every discarded proposal, including
+<a href=#595 id=595 data-nosnippet>595</a>        // preparation and destruction. The nested raw-generation event keeps
+<a href=#596 id=596 data-nosnippet>596</a>        // the winner's native generation separate from selection overhead.
+<a href=#597 id=597 data-nosnippet>597</a>        </span><span class="macro">debug_tags!</span>(#generation, #profile, #uv, #summary;
+<a href=#598 id=598 data-nosnippet>598</a>            stage = <span class="string">"outer_cff_routing_selection"</span>,
+<a href=#599 id=599 data-nosnippet>599</a>            graph = %graph.name,
+<a href=#600 id=600 data-nosnippet>600</a>            root_reuse = <span class="bool-val">false</span>,
+<a href=#601 id=601 data-nosnippet>601</a>            prepared_candidates,
+<a href=#602 id=602 data-nosnippet>602</a>            admitted_candidates = prepared_candidates,
+<a href=#603 id=603 data-nosnippet>603</a>            selected_proposal,
+<a href=#604 id=604 data-nosnippet>604</a>            native_source_maps,
+<a href=#605 id=605 data-nosnippet>605</a>            proposal_preparation_ms = proposal_preparation_time.as_secs_f64() * <span class="number">1000.0</span>,
+<a href=#606 id=606 data-nosnippet>606</a>            setup_ms = setup_time.as_secs_f64() * <span class="number">1000.0</span>,
+<a href=#607 id=607 data-nosnippet>607</a>            elapsed_ms = selection_started.elapsed().as_secs_f64() * <span class="number">1000.0</span>,
+<a href=#608 id=608 data-nosnippet>608</a>            <span class="string">"Selected bounded soft routing before surface conversion"
+<a href=#609 id=609 data-nosnippet>609</a>        </span>);
+<a href=#610 id=610 data-nosnippet>610</a>        <span class="kw">let </span>canonization = graph.get_esurface_canonization(<span class="kw-2">&amp;</span>graph.loop_momentum_basis);
+<a href=#611 id=611 data-nosnippet>611</a>        <span class="kw">let </span>initial_cut_edges = graph
+<a href=#612 id=612 data-nosnippet>612</a>            .iter_edges_of(<span class="kw-2">&amp;</span>graph.initial_state_cut)
+<a href=#613 id=613 data-nosnippet>613</a>            .map(|(<span class="kw">_</span>, edge, <span class="kw">_</span>)| edge)
+<a href=#614 id=614 data-nosnippet>614</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#615 id=615 data-nosnippet>615</a>        <span class="comment">// This is the first persistent surface mutation. Losing raw proposals
+<a href=#616 id=616 data-nosnippet>616</a>        // have already been dropped, and the winner is never generated twice.
+<a href=#617 id=617 data-nosnippet>617</a>        </span><span class="kw">let </span>generated = graph.convert_generated_expression_surfaces(
+<a href=#618 id=618 data-nosnippet>618</a>            generated,
+<a href=#619 id=619 data-nosnippet>619</a>            <span class="kw-2">&amp;</span>canonization,
+<a href=#620 id=620 data-nosnippet>620</a>            <span class="kw-2">&amp;</span>initial_cut_edges,
+<a href=#621 id=621 data-nosnippet>621</a>        )<span class="question-mark">?</span>;
+<a href=#622 id=622 data-nosnippet>622</a>        <span class="kw">let </span>cff = graph
+<a href=#623 id=623 data-nosnippet>623</a>            .cff_from_generated_expression(
+<a href=#624 id=624 data-nosnippet>624</a>                generated,
+<a href=#625 id=625 data-nosnippet>625</a>                <span class="kw-2">&amp;</span>contract_subgraph,
+<a href=#626 id=626 data-nosnippet>626</a>                <span class="self">self</span>.cutset,
+<a href=#627 id=627 data-nosnippet>627</a>                <span class="kw-2">&amp;</span>OrientationPattern::default(),
+<a href=#628 id=628 data-nosnippet>628</a>                <span class="kw-2">&amp;</span>options,
+<a href=#629 id=629 data-nosnippet>629</a>                <span class="prelude-val">None</span>,
+<a href=#630 id=630 data-nosnippet>630</a>            )<span class="question-mark">?
+<a href=#631 id=631 data-nosnippet>631</a>            </span>.with_medium_projection(
+<a href=#632 id=632 data-nosnippet>632</a>                <span class="self">self</span>.orientation.vacuum_subtraction,
+<a href=#633 id=633 data-nosnippet>633</a>                <span class="self">self</span>.orientation.phase_quenched_difference,
+<a href=#634 id=634 data-nosnippet>634</a>            )<span class="question-mark">?</span>;
+<a href=#635 id=635 data-nosnippet>635</a>        <span class="self">self</span>.orientation
+<a href=#636 id=636 data-nosnippet>636</a>            .record_energy_degree_bound_report(<span class="kw-2">&amp;</span>cff.energy_degree_bound_report);
+<a href=#637 id=637 data-nosnippet>637</a>        <span class="kw">let </span>projected = <span class="self">self</span>.project_cff(graph, to_contract, cff, contract_subgraph)<span class="question-mark">?</span>;
+<a href=#638 id=638 data-nosnippet>638</a>        <span class="prelude-val">Ok</span>((numerator, projected))
+<a href=#639 id=639 data-nosnippet>639</a>    }
+<a href=#640 id=640 data-nosnippet>640</a>
+<a href=#641 id=641 data-nosnippet>641</a>    <span class="kw">pub</span>(<span class="kw">in </span><span class="kw">crate</span>::uv::approx) <span class="kw">fn </span>project_cff(
+<a href=#642 id=642 data-nosnippet>642</a>        <span class="self">self</span>,
+<a href=#643 id=643 data-nosnippet>643</a>        graph: <span class="kw-2">&amp;</span>Graph,
+<a href=#644 id=644 data-nosnippet>644</a>        to_contract: <span class="kw-2">&amp;</span>SuBitGraph,
+<a href=#645 id=645 data-nosnippet>645</a>        cff: CutCFF,
+<a href=#646 id=646 data-nosnippet>646</a>        contract_subgraph: SuBitGraph,
+<a href=#647 id=647 data-nosnippet>647</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;OrientationIntegrands&gt; {
+<a href=#648 id=648 data-nosnippet>648</a>        <span class="comment">// A generalized source map can have several resolved production
+<a href=#649 id=649 data-nosnippet>649</a>        // extensions, but only some of them support the selected Cutkosky
+<a href=#650 id=650 data-nosnippet>650</a>        // residue. Restrict selector hosts to those admissible production IDs,
+<a href=#651 id=651 data-nosnippet>651</a>        // separately for every raised order. The root CFF is already the
+<a href=#652 id=652 data-nosnippet>652</a>        // authoritative selected source; reduced CFFs must consult that root.
+<a href=#653 id=653 data-nosnippet>653</a>        </span><span class="kw">let </span>has_selected_residue = <span class="self">self</span>.cutset.residue_selector.lu.is_some()
+<a href=#654 id=654 data-nosnippet>654</a>            || <span class="self">self</span>.cutset.residue_selector.left_th_cut.is_some()
+<a href=#655 id=655 data-nosnippet>655</a>            || <span class="self">self</span>.cutset.residue_selector.right_th_cut.is_some();
+<a href=#656 id=656 data-nosnippet>656</a>        <span class="kw">let </span>valid_production_ids = <span class="kw">if </span><span class="self">self</span>.orientation.cff_options().representation
+<a href=#657 id=657 data-nosnippet>657</a>            == three_dimensional_reps::RepresentationMode::Ltd
+<a href=#658 id=658 data-nosnippet>658</a>        {
+<a href=#659 id=659 data-nosnippet>659</a>            <span class="comment">// The selected source maps already own the complete LTD residue
+<a href=#660 id=660 data-nosnippet>660</a>            // sum. Reprojecting production maps cannot constrain their hosts.
+<a href=#661 id=661 data-nosnippet>661</a>            </span><span class="prelude-val">None
+<a href=#662 id=662 data-nosnippet>662</a>        </span>} <span class="kw">else if </span>has_selected_residue &amp;&amp; to_contract.is_empty() {
+<a href=#663 id=663 data-nosnippet>663</a>            <span class="prelude-val">Some</span>(
+<a href=#664 id=664 data-nosnippet>664</a>                cff.terms
+<a href=#665 id=665 data-nosnippet>665</a>                    .iter()
+<a href=#666 id=666 data-nosnippet>666</a>                    .map(|(index, term)| {
+<a href=#667 id=667 data-nosnippet>667</a>                        <span class="kw">let </span>ids = term
+<a href=#668 id=668 data-nosnippet>668</a>                            .orientations
+<a href=#669 id=669 data-nosnippet>669</a>                            .iter()
+<a href=#670 id=670 data-nosnippet>670</a>                            .filter(|orientation| !orientation.orientation.variants.is_empty())
+<a href=#671 id=671 data-nosnippet>671</a>                            .filter_map(|orientation| orientation.production_orientation_id)
+<a href=#672 id=672 data-nosnippet>672</a>                            .collect::&lt;BTreeSet&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#673 id=673 data-nosnippet>673</a>                        (<span class="kw-2">*</span>index, ids)
+<a href=#674 id=674 data-nosnippet>674</a>                    })
+<a href=#675 id=675 data-nosnippet>675</a>                    .collect::&lt;BTreeMap&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;(),
+<a href=#676 id=676 data-nosnippet>676</a>            )
+<a href=#677 id=677 data-nosnippet>677</a>        } <span class="kw">else if </span>has_selected_residue
+<a href=#678 id=678 data-nosnippet>678</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(root_expression) = <span class="self">self</span>.orientation.root_expression()
+<a href=#679 id=679 data-nosnippet>679</a>        {
+<a href=#680 id=680 data-nosnippet>680</a>            <span class="kw">let </span>unfiltered = OrientationPattern::default();
+<a href=#681 id=681 data-nosnippet>681</a>            <span class="prelude-val">Some</span>(
+<a href=#682 id=682 data-nosnippet>682</a>                graph
+<a href=#683 id=683 data-nosnippet>683</a>                    .cff_from_production_expression(root_expression, <span class="self">self</span>.cutset, <span class="kw-2">&amp;</span>unfiltered)<span class="question-mark">?
+<a href=#684 id=684 data-nosnippet>684</a>                    </span>.terms
+<a href=#685 id=685 data-nosnippet>685</a>                    .into_iter()
+<a href=#686 id=686 data-nosnippet>686</a>                    .map(|(index, term)| {
+<a href=#687 id=687 data-nosnippet>687</a>                        <span class="kw">let </span>ids = term
+<a href=#688 id=688 data-nosnippet>688</a>                            .orientations
+<a href=#689 id=689 data-nosnippet>689</a>                            .into_iter()
+<a href=#690 id=690 data-nosnippet>690</a>                            .filter(|orientation| !orientation.orientation.variants.is_empty())
+<a href=#691 id=691 data-nosnippet>691</a>                            .filter_map(|orientation| orientation.production_orientation_id)
+<a href=#692 id=692 data-nosnippet>692</a>                            .collect::&lt;BTreeSet&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#693 id=693 data-nosnippet>693</a>                        (index, ids)
+<a href=#694 id=694 data-nosnippet>694</a>                    })
+<a href=#695 id=695 data-nosnippet>695</a>                    .collect::&lt;BTreeMap&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;(),
+<a href=#696 id=696 data-nosnippet>696</a>            )
+<a href=#697 id=697 data-nosnippet>697</a>        } <span class="kw">else </span>{
+<a href=#698 id=698 data-nosnippet>698</a>            <span class="prelude-val">None
+<a href=#699 id=699 data-nosnippet>699</a>        </span>};
+<a href=#700 id=700 data-nosnippet>700</a>        <span class="kw">let </span>no_valid_production_ids = BTreeSet::new();
+<a href=#701 id=701 data-nosnippet>701</a>        <span class="kw">let </span>indices = cff.terms.keys().copied().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#702 id=702 data-nosnippet>702</a>        <span class="kw">let </span>source_orientation_count = cff
+<a href=#703 id=703 data-nosnippet>703</a>            .terms
+<a href=#704 id=704 data-nosnippet>704</a>            .values()
+<a href=#705 id=705 data-nosnippet>705</a>            .map(|term| term.orientations.len())
+<a href=#706 id=706 data-nosnippet>706</a>            .sum::&lt;usize&gt;();
+<a href=#707 id=707 data-nosnippet>707</a>        <span class="kw">let </span>source_variant_count = cff
+<a href=#708 id=708 data-nosnippet>708</a>            .terms
+<a href=#709 id=709 data-nosnippet>709</a>            .values()
+<a href=#710 id=710 data-nosnippet>710</a>            .flat_map(|term| <span class="kw-2">&amp;</span>term.orientations)
+<a href=#711 id=711 data-nosnippet>711</a>            .map(|term| term.orientation.variants.len())
+<a href=#712 id=712 data-nosnippet>712</a>            .sum::&lt;usize&gt;();
+<a href=#713 id=713 data-nosnippet>713</a>        <span class="comment">// Convert this reduced CFF's energy-factor convention once. Any
+<a href=#714 id=714 data-nosnippet>714</a>        // localized finite coefficient keeps its existing forest signs.
+<a href=#715 id=715 data-nosnippet>715</a>        </span><span class="kw">let </span>production_prefactor = Atom::num(cff.production_prefactor_factor());
+<a href=#716 id=716 data-nosnippet>716</a>        <span class="kw">let </span>ids = <span class="self">self</span>.orientation.orientation_ids();
+<a href=#717 id=717 data-nosnippet>717</a>        <span class="kw">if </span>ids.is_empty() {
+<a href=#718 id=718 data-nosnippet>718</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre!</span>(
+<a href=#719 id=719 data-nosnippet>719</a>                <span class="string">"orientation pattern selects no production energy maps"
+<a href=#720 id=720 data-nosnippet>720</a>            </span>));
+<a href=#721 id=721 data-nosnippet>721</a>        }
+<a href=#722 id=722 data-nosnippet>722</a>        <span class="attr">#[allow(clippy::type_complexity)]
+<a href=#723 id=723 data-nosnippet>723</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>terms: Vec&lt;(
+<a href=#724 id=724 data-nosnippet>724</a>            OrientationID,
+<a href=#725 id=725 data-nosnippet>725</a>            <span class="prelude-ty">Option</span>&lt;Vec&lt;LinearEnergyExpr&gt;&gt;,
+<a href=#726 id=726 data-nosnippet>726</a>            BTreeMap&lt;CutCFFIndex, Atom&gt;,
+<a href=#727 id=727 data-nosnippet>727</a>        )&gt; = Vec::new();
+<a href=#728 id=728 data-nosnippet>728</a>        <span class="comment">// Full maps recover selectors for graph tree edges contracted by the
+<a href=#729 id=729 data-nosnippet>729</a>        // CFF source, not only the explicit UV subgraph. The former coarse
+<a href=#730 id=730 data-nosnippet>730</a>        // convention at to_contract alone is not a production projection.
+<a href=#731 id=731 data-nosnippet>731</a>        </span><span class="kw">let </span>internal_edges = graph.paired_edges(<span class="kw-2">&amp;</span>contract_subgraph);
+<a href=#732 id=732 data-nosnippet>732</a>        <span class="kw">for </span>(index, cff_term) <span class="kw">in </span>cff.terms {
+<a href=#733 id=733 data-nosnippet>733</a>            <span class="kw">let </span>valid_production_ids = valid_production_ids.as_ref().map(|valid_by_index| {
+<a href=#734 id=734 data-nosnippet>734</a>                valid_by_index
+<a href=#735 id=735 data-nosnippet>735</a>                    .get(<span class="kw-2">&amp;</span>index)
+<a href=#736 id=736 data-nosnippet>736</a>                    .unwrap_or(<span class="kw-2">&amp;</span>no_valid_production_ids)
+<a href=#737 id=737 data-nosnippet>737</a>            });
+<a href=#738 id=738 data-nosnippet>738</a>            <span class="kw">for </span>reduced <span class="kw">in </span>cff_term.orientations {
+<a href=#739 id=739 data-nosnippet>739</a>                <span class="comment">// A generalized carrier map can be under-resolved even for a
+<a href=#740 id=740 data-nosnippet>740</a>                // stored root residue. Keep that branch-owned numerator map
+<a href=#741 id=741 data-nosnippet>741</a>                // separate from the resolved production orientation selected
+<a href=#742 id=742 data-nosnippet>742</a>                // solely to partition the ordinary runtime orientation sum.
+<a href=#743 id=743 data-nosnippet>743</a>                </span><span class="kw">let </span>source_edge_energy_map = <span class="prelude-val">Some</span>(reduced.orientation.edge_energy_map.clone());
+<a href=#744 id=744 data-nosnippet>744</a>                <span class="kw">let </span>reduced_expression = <span class="kw-2">&amp;</span>reduced.expression * <span class="kw-2">&amp;</span>production_prefactor;
+<a href=#745 id=745 data-nosnippet>745</a>                <span class="kw">let </span>localized = <span class="self">self</span>.localized_orientation_terms(
+<a href=#746 id=746 data-nosnippet>746</a>                    graph,
+<a href=#747 id=747 data-nosnippet>747</a>                    <span class="kw-2">&amp;</span>reduced.orientation,
+<a href=#748 id=748 data-nosnippet>748</a>                    <span class="kw-2">&amp;</span>reduced_expression,
+<a href=#749 id=749 data-nosnippet>749</a>                    <span class="kw-2">&amp;</span>contract_subgraph,
+<a href=#750 id=750 data-nosnippet>750</a>                    <span class="kw-2">&amp;</span>internal_edges,
+<a href=#751 id=751 data-nosnippet>751</a>                    valid_production_ids,
+<a href=#752 id=752 data-nosnippet>752</a>                    reduced.production_orientation_id,
+<a href=#753 id=753 data-nosnippet>753</a>                )<span class="question-mark">?</span>;
+<a href=#754 id=754 data-nosnippet>754</a>                <span class="kw">for </span>(id, expression) <span class="kw">in </span>localized {
+<a href=#755 id=755 data-nosnippet>755</a>                    <span class="kw">let </span>branch = terms
+<a href=#756 id=756 data-nosnippet>756</a>                        .iter()
+<a href=#757 id=757 data-nosnippet>757</a>                        .position(|(selector_id, energy_map, <span class="kw">_</span>)| {
+<a href=#758 id=758 data-nosnippet>758</a>                            <span class="kw-2">*</span>selector_id == id &amp;&amp; energy_map == <span class="kw-2">&amp;</span>source_edge_energy_map
+<a href=#759 id=759 data-nosnippet>759</a>                        })
+<a href=#760 id=760 data-nosnippet>760</a>                        .unwrap_or_else(|| {
+<a href=#761 id=761 data-nosnippet>761</a>                            terms.push((
+<a href=#762 id=762 data-nosnippet>762</a>                                id,
+<a href=#763 id=763 data-nosnippet>763</a>                                source_edge_energy_map.clone(),
+<a href=#764 id=764 data-nosnippet>764</a>                                indices.iter().map(|index| (<span class="kw-2">*</span>index, Atom::Zero)).collect(),
+<a href=#765 id=765 data-nosnippet>765</a>                            ));
+<a href=#766 id=766 data-nosnippet>766</a>                            terms.len() - <span class="number">1
+<a href=#767 id=767 data-nosnippet>767</a>                        </span>});
+<a href=#768 id=768 data-nosnippet>768</a>                    <span class="kw-2">*</span>terms[branch]
+<a href=#769 id=769 data-nosnippet>769</a>                        .<span class="number">2
+<a href=#770 id=770 data-nosnippet>770</a>                        </span>.get_mut(<span class="kw-2">&amp;</span>index)
+<a href=#771 id=771 data-nosnippet>771</a>                        .expect(<span class="string">"all projected CFF branch keys were initialized"</span>) += expression;
+<a href=#772 id=772 data-nosnippet>772</a>                }
+<a href=#773 id=773 data-nosnippet>773</a>            }
+<a href=#774 id=774 data-nosnippet>774</a>        }
+<a href=#775 id=775 data-nosnippet>775</a>
+<a href=#776 id=776 data-nosnippet>776</a>        <span class="kw">if </span>terms.is_empty() {
+<a href=#777 id=777 data-nosnippet>777</a>            <span class="comment">// A reduced cograph can have no residue at the selected threshold.
+<a href=#778 id=778 data-nosnippet>778</a>            // Preserve that zero on its cut-order support, just as for a zero
+<a href=#779 id=779 data-nosnippet>779</a>            // integrated coefficient, before entering the nonempty direct lane.
+<a href=#780 id=780 data-nosnippet>780</a>            </span><span class="macro">debug_tags!</span>(#generation, #uv, #integrated, #projection;
+<a href=#781 id=781 data-nosnippet>781</a>                stage = <span class="string">"empty_cff_projection"</span>,
+<a href=#782 id=782 data-nosnippet>782</a>                source_orientation_count,
+<a href=#783 id=783 data-nosnippet>783</a>                source_variant_count,
+<a href=#784 id=784 data-nosnippet>784</a>                contracted = %to_contract.string_label(),
+<a href=#785 id=785 data-nosnippet>785</a>                residue_selector = <span class="question-mark">?</span><span class="self">self</span>.cutset.residue_selector,
+<a href=#786 id=786 data-nosnippet>786</a>                <span class="string">"Retaining a zero CFF projection on the selected cut orders"
+<a href=#787 id=787 data-nosnippet>787</a>            </span>);
+<a href=#788 id=788 data-nosnippet>788</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(OrientationIntegrands::from_ids_and_indices(ids, <span class="kw-2">&amp;</span>indices));
+<a href=#789 id=789 data-nosnippet>789</a>        }
+<a href=#790 id=790 data-nosnippet>790</a>
+<a href=#791 id=791 data-nosnippet>791</a>        <span class="prelude-val">Ok</span>(OrientationIntegrands(
+<a href=#792 id=792 data-nosnippet>792</a>            terms
+<a href=#793 id=793 data-nosnippet>793</a>                .into_iter()
+<a href=#794 id=794 data-nosnippet>794</a>                .map(|(selector_id, source_edge_energy_map, integrands)| {
+<a href=#795 id=795 data-nosnippet>795</a>                    OrientationIntegrandBranch {
+<a href=#796 id=796 data-nosnippet>796</a>                        selector_id,
+<a href=#797 id=797 data-nosnippet>797</a>                        source_edge_energy_map,
+<a href=#798 id=798 data-nosnippet>798</a>                        integrands: integrands.into_iter().collect(),
+<a href=#799 id=799 data-nosnippet>799</a>                    }
+<a href=#800 id=800 data-nosnippet>800</a>                })
+<a href=#801 id=801 data-nosnippet>801</a>                .collect(),
+<a href=#802 id=802 data-nosnippet>802</a>        ))
+<a href=#803 id=803 data-nosnippet>803</a>    }
+<a href=#804 id=804 data-nosnippet>804</a>
+<a href=#805 id=805 data-nosnippet>805</a>    <span class="attr">#[cfg(test)]
+<a href=#806 id=806 data-nosnippet>806</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>map_numerator(
+<a href=#807 id=807 data-nosnippet>807</a>        <span class="self">self</span>,
+<a href=#808 id=808 data-nosnippet>808</a>        graph: <span class="kw-2">&amp;</span>Graph,
+<a href=#809 id=809 data-nosnippet>809</a>        orientation_id: OrientationID,
+<a href=#810 id=810 data-nosnippet>810</a>        source_edge_energy_map: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>[LinearEnergyExpr]&gt;,
+<a href=#811 id=811 data-nosnippet>811</a>        numerator: <span class="kw-2">&amp;</span>Atom,
+<a href=#812 id=812 data-nosnippet>812</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Atom&gt; {
+<a href=#813 id=813 data-nosnippet>813</a>        <span class="self">self</span>.orientation
+<a href=#814 id=814 data-nosnippet>814</a>            .map_numerator(graph, orientation_id, source_edge_energy_map, numerator)
+<a href=#815 id=815 data-nosnippet>815</a>    }
+<a href=#816 id=816 data-nosnippet>816</a>
+<a href=#817 id=817 data-nosnippet>817</a>    <span class="doccomment">/// Materialize the opaque selector carried by an exact production-map
+<a href=#818 id=818 data-nosnippet>818</a>    /// branch. Explicit sums omit its runtime selector.
+<a href=#819 id=819 data-nosnippet>819</a>    </span><span class="attr">#[cfg(test)]
+<a href=#820 id=820 data-nosnippet>820</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>residue_map_key_selector(<span class="self">self</span>, id: OrientationID) -&gt; Atom {
+<a href=#821 id=821 data-nosnippet>821</a>        <span class="kw">if </span>!<span class="self">self</span>.orientation.explicit_orientation_sum_only {
+<a href=#822 id=822 data-nosnippet>822</a>            id.atom()
+<a href=#823 id=823 data-nosnippet>823</a>        } <span class="kw">else </span>{
+<a href=#824 id=824 data-nosnippet>824</a>            Atom::one()
+<a href=#825 id=825 data-nosnippet>825</a>        }
+<a href=#826 id=826 data-nosnippet>826</a>    }
+<a href=#827 id=827 data-nosnippet>827</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

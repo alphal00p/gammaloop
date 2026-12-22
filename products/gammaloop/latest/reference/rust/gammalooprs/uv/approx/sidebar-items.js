@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"mod":["direct_3d","final_integrand","integrated","local_3d","local_4d"],"struct":["Approximation","CutStructure","SimpleApprox","UVCtx"],"trait":["ForestNodeLike","Rooted"]};
+window.SIDEBAR_ITEMS = {"mod":["direct_3d","final_integrand","integrated","local_3d","local_4d"],"struct":["CutStructure","UVCtx"],"trait":["ForestNodeLike","Rooted"]};
