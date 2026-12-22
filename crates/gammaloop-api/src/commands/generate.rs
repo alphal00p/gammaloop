@@ -2,7 +2,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use color_eyre::owo_colors::OwoColorize;
-use tracing::info;
+use tracing::{info, warn};
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -336,10 +336,14 @@ pub struct SpecArgs {
     ///   --veto-graphs "GL_11 GL_15"
     #[arg(long = "loop-momentum-bases", value_name = "KEY=VALUE", num_args = 0.., value_parser = KvPair::from_str)]
     pub loop_momentum_bases: Option<Vec<KvPair>>,
-    /// Generate only graphs whose names appear in this allow-list.
+    /// Generate only graphs whose names appear in this allow-list. Runs before
+    /// numerator grouping, which can drop grouped partners and alter
+    /// `overall_factor`; use `select` after generation to keep complete groups.
     #[arg(long = "select-graphs", num_args = 0..)]
     pub select_graphs: Option<Vec<String>>,
-    /// Exclude graphs whose names appear in this deny-list.
+    /// Exclude graphs whose names appear in this deny-list. Runs before
+    /// numerator grouping, which can drop grouped partners and alter
+    /// `overall_factor`; use `select` after generation to keep complete groups.
     #[arg(long = "veto-graphs", num_args = 0..)]
     pub veto_graphs: Option<Vec<String>>,
     /// Prefix assigned to generated graph names; defaults to `GL`
@@ -681,6 +685,13 @@ impl Generate {
         let shared_model = state.shared_graph_model();
         let generation_info = if let Some((gen_mode, args)) = generation_mode {
             let mut spec = parse_spec_with_model(args, gen_mode, &state.model)?;
+            if (args.select_graphs.is_some() || args.veto_graphs.is_some())
+                && spec.process_definition.grouping != Grouping::None
+            {
+                warn!(
+                    "--select-graphs and --veto-graphs run before numerator grouping: grouped partners of the kept graphs may be dropped, which alters their overall_factor. To keep complete groups, generate without them and then run 'select --with-only-graph-names <NAME>...' or 'select --without-graph-names <NAME>...'."
+                );
+            }
             separate_species_in_medium(
                 &mut spec.process_definition.grouping,
                 global_settings.generation.medium.mode,

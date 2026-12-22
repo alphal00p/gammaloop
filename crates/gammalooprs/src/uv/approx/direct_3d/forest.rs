@@ -650,6 +650,9 @@ impl<'a> Direct3dApproximation<'a> {
         let mut context = Local4dProjectionContext::default();
         let mut coefficients = Vec::new();
         for (sigma, numerator) in [1, -1].into_iter().zip(&prepared.branches) {
+            // `on_shell_branches` has already substituted every fixed boundary
+            // momentum into these branch numerators, so erasing provenance tags
+            // here leaves no bare fixed-coordinate carrier for the 3D mapper.
             let numerator = numerator.with_produced_expression(
                 prepared.scope_masses(&GS.erase_uv_momentum_provenance(numerator.expression())),
             )?;

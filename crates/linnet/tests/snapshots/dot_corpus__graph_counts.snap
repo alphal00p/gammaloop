@@ -865,6 +865,7 @@ tests/resources/graphs/scalar_bubble.dot 2/4/6
 tests/resources/graphs/scalar_mercedes_with_extra_loop.dot 4/9/16
 tests/resources/graphs/scalar_self_energy_amp.dot 4/7/12
 tests/resources/graphs/scalar_sunrise.dot 2/5/8
+tests/resources/graphs/serial_os_top_self_energies.dot 6/10/18
 tests/resources/graphs/sunrise_qcd_vacuum.dot 2/3/6
 tests/resources/graphs/tennis_ball_qcd_vacuum.dot 4/6/12
 tests/resources/graphs/top_bubble.dot 4/4/8

@@ -19,7 +19,7 @@ use symbolica::prelude::*;
 
 use crate::debug_tags;
 use crate::graph::{FourDDenominator, Graph, LMBext, LoopMomentumBasis};
-use crate::momentum::sample::LoopIndex;
+use crate::momentum::sample::{ExternalIndex, LoopIndex};
 use crate::numerator::aind::Aind;
 use crate::numerator::symbolica_ext::NumeratorAtomExt;
 use crate::utils::symbols::{UvDenominatorClassId, UvMomentumProvenanceRole};
@@ -188,6 +188,77 @@ pub(crate) struct OnShellProjectionPoint {
 }
 
 impl OnShellProjectionPoint {
+    /// Fail closed if an untagged component-owned edge whose routing depends on
+    /// this point's source coordinate appears bare outside `den` blocks.
+    fn find_bare_owned_point_edge(
+        &self,
+        numerator: &Atom,
+        lmb: &LoopMomentumBasis,
+        coordinate_external: ExternalIndex,
+    ) -> Option<EdgeIndex> {
+        let mut bare_owned = None;
+        let _ = numerator.replace_map(|view, _, output| {
+            if bare_owned.is_some() {
+                **output = view.to_owned();
+                return;
+            }
+            let AtomView::Fun(function) = view else {
+                return;
+            };
+            if function.get_symbol() == GS.den && function.get_nargs() == 4 {
+                **output = view.to_owned();
+                return;
+            }
+            if function.get_symbol() == GS.emr_mom && function.get_nargs() > 0 {
+                if GS.uv_momentum_provenance_data(function.get(0)).is_some() {
+                    **output = view.to_owned();
+                    return;
+                }
+                if let Ok(edge) = usize::try_from(function.get(0)) {
+                    let edge = EdgeIndex(edge);
+                    if self.source_edges.contains(&edge)
+                        && lmb.edge_signatures[edge].external[coordinate_external].is_sign()
+                    {
+                        bare_owned = Some(edge);
+                    }
+                    **output = view.to_owned();
+                }
+            }
+        });
+        bare_owned
+    }
+
+    /// Rewrite only the payloads this component owns inside a complete sector
+    /// numerator: provenance-tagged momenta and typed denominator blocks. The
+    /// Taylor operation tags every component-owned momentum, so a bare
+    /// `emr_mom` on the source coordinate is a live factor of the cograph or of
+    /// a completed sibling counterterm and must keep its physical momentum.
+    fn map_owned_payloads(&self, numerator: &Atom, rewrite: impl Fn(&Atom) -> Atom) -> Atom {
+        numerator.replace_map(|view, _, output| {
+            let AtomView::Fun(function) = view else {
+                return;
+            };
+            let owner = if function.get_symbol() == GS.den && function.get_nargs() == 4 {
+                usize::try_from(function.get(0)).ok().map(EdgeIndex)
+            } else if function.get_symbol() == GS.emr_mom && function.get_nargs() > 0 {
+                GS.uv_momentum_provenance_data(function.get(0))
+                    .map(|(owner, _, _)| owner)
+            } else {
+                return;
+            };
+            // Assigning the output also stops the traversal, which keeps the
+            // payload of every other owner opaque.
+            let value = view.to_owned();
+            **output = if owner.is_some_and(|owner| self.source_edges.contains(&owner)) {
+                rewrite(&value)
+            } else {
+                value
+            };
+        })
+    }
+
+    /// Replace the fixed point by its source-crown coordinate in an expression
+    /// owned by this component.
     fn lift(&self, atom: &Atom, indexed: bool) -> Atom {
         atom.replace_map(|view, _, output| {
             if let AtomView::Fun(momentum) = view
@@ -218,6 +289,9 @@ impl OnShellProjectionPoint {
         })
     }
 
+    /// Inverse of [`Self::lift`], for an expression owned by this component.
+    /// Every bare source coordinate is the fixed point here; a complete sector
+    /// numerator also has live factors and goes through `map_owned_payloads`.
     fn restore(&self, atom: &Atom) -> Atom {
         atom.replace_map(|view, _, output| {
             let AtomView::Fun(momentum) = view else {
@@ -337,10 +411,15 @@ impl FourDTerm {
                             .iter()
                             .any(|owner| lmb.edge_signatures[*owner].external[external].is_sign())
                         && physical.equality_up_to_sign(physical_point))
-                    .then_some((*candidate, if physical == physical_point { 1 } else { -1 }))
+                    .then_some((
+                        external,
+                        *candidate,
+                        if physical == physical_point { 1 } else { -1 },
+                    ))
                 })
                 .collect::<Vec<_>>();
-            let [(coordinate, coordinate_sign)] = coordinates.as_slice() else {
+            let [(coordinate_external, coordinate, coordinate_sign)] = coordinates.as_slice()
+            else {
                 return Err(eyre!(
                     "OS point owner {edge} requires one certified active source-crown coordinate, found {coordinates:?}"
                 ));
@@ -354,8 +433,19 @@ impl FourDTerm {
                 velocity,
                 source_edges,
             };
-            let lifted = point.lift(self.numerator.expression(), false);
-            let restored = point.restore(&lifted);
+            if let Some(bare_edge) = point.find_bare_owned_point_edge(
+                self.numerator.expression(),
+                lmb,
+                *coordinate_external,
+            ) {
+                return Err(eyre!(
+                    "untagged OS-owned edge {bare_edge} depends on fixed source coordinate {coordinate} in component {component}"
+                ));
+            }
+            let lifted = point.map_owned_payloads(self.numerator.expression(), |payload| {
+                point.lift(payload, false)
+            });
+            let restored = point.map_owned_payloads(&lifted, |payload| point.restore(payload));
             if restored != *self.numerator.expression() {
                 debug_tags!(#uv, #local, #four_d, #trace;
                     stage = "os_point_numerator_certificate",

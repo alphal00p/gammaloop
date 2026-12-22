@@ -693,6 +693,17 @@ fn requested_orientations<I: ProcessIntegrandImpl>(
     }
 }
 
+/// Smallest fitted scaling, soft measure included, that counts as infrared finite.
+///
+/// For soft limits (which include the `3 * num_soft` radial measure), a
+/// logarithmic divergence has scaling exactly zero, while pure collinear limits
+/// add no measure term and sit near `-2`. Over a finite range a zero-scaling fit
+/// can drift by about a hundredth to either side, whereas finite limits have
+/// scaling one or more (and poorly conditioned fits stay above one half).
+/// Threshold limits use a separate `> 0.0` check below because an integrable
+/// threshold subtraction is checked directly on its slope without soft measure.
+const MINIMUM_IR_SCALING: f64 = 0.25;
+
 fn build_single_limit_report(
     ir_limit: &IrLimit,
     orientation_label: Option<String>,
@@ -705,7 +716,7 @@ fn build_single_limit_report(
         limit_name: format!("{}", ir_limit),
         orientation_label,
         ray_fingerprint: None,
-        passed: scaling > 0.0,
+        passed: scaling > MINIMUM_IR_SCALING,
         power_law_fit: slope,
         scaling,
         per_cut_reports,
@@ -3313,6 +3324,41 @@ mod tests {
         let fit = fit_power_law(x, y);
 
         assert!(fit.is_err());
+    }
+
+    #[test]
+    fn logarithmic_soft_scaling_fails_limit() {
+        let ir_limit = IrLimit::new_pure_soft(vec![EdgeIndex::from(1)]);
+        let soft_measure = 3.0 * ir_limit.num_soft() as f64;
+        for (scaling, passes) in [
+            (-0.01, false),
+            (0.0003, false),
+            (0.01, false),
+            (0.015, false),
+            (0.25, false),
+            (0.26, true),
+            (0.99, true),
+            (2.0, true),
+        ] {
+            let fit = PowerLawFit {
+                exponent: scaling - soft_measure,
+                r_squared: 0.999,
+            };
+            let report = build_single_limit_report(&ir_limit, None, fit, Vec::new());
+            assert!((report.scaling - scaling).abs() < 1.0e-12);
+            assert_eq!(report.passed, passes, "scaling {scaling}");
+        }
+        let threshold_limit = ThresholdLimit {
+            esurface_id: RaisedEsurfaceId::from(0usize),
+            variant_id: None,
+        };
+        let threshold_fit = PowerLawFit {
+            exponent: 0.01,
+            r_squared: 0.999,
+        };
+        let threshold_report =
+            build_threshold_limit_report(&threshold_limit, None, threshold_fit, Vec::new());
+        assert!(threshold_report.passed);
     }
 
     #[test]
