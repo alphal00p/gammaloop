@@ -727,9 +727,8 @@ minutes and over 1 GB to generate on one worker.
 
 The second thermal probe repeats this case with `do_algebra = false`. Color and
 Lorentz tensors then reach evaluator construction, which decides whether to
-close, factor, split or slice the shared numerator families. All families of
-this graph close in joint bodies, so factoring or splitting them first more than
-doubles generation time. The other GL1 cases simplify the algebra first, and
+close or factor the shared numerator families. All families of this graph close
+in joint bodies. The other GL1 cases simplify the algebra first, and
 each GL15 or GL297 stack has a single family, so none of them measures this. The
 GL1 orientation pattern keeps half of the orientations and only SingleParametric
 is built, which holds five comparison pairs to about a minute.
