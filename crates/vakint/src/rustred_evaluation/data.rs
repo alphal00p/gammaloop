@@ -189,6 +189,18 @@ pub(crate) struct CacheManifest {
 }
 
 impl LoopManifest {
+    /// The largest recorded size that a read of the listed file `path`
+    /// accepts: [`MAX_MANIFEST_BYTES`] for the JSON documents that are parsed
+    /// whole (the coverage manifest and `ibps/application.json`, RustRed's
+    /// saved-application manifest), unbounded for every other file.
+    fn size_limit(&self, path: &str) -> u64 {
+        if path == self.coverage || path == "ibps/application.json" {
+            MAX_MANIFEST_BYTES
+        } else {
+            u64::MAX
+        }
+    }
+
     /// Files that Vakint does not read when loading: the prepared
     /// depth-first cache with its metadata (releases up to v0.1.2), the
     /// benchmark inputs, and the optional derived files that only speed up
@@ -377,18 +389,10 @@ impl LoopData {
 
     /// The verified bytes of the listed pack file `path`: it must have the
     /// size and sha256 that the manifest records. A file of another size is
-    /// refused before it is read ([`read_file`]).
+    /// refused before it is read ([`read_file`]), and so is a record above
+    /// the file's size limit ([`LoopManifest::size_limit`]): pack loading and
+    /// every later read of such a manifest share that bound.
     pub(crate) fn read(&self, path: &str) -> Result<Vec<u8>, RustRedEvaluationError> {
-        self.read_at_most(path, u64::MAX)
-    }
-
-    /// [`Self::read`] of a file whose recorded size is at most `limit`; a
-    /// larger record is refused before anything is read.
-    pub(crate) fn read_at_most(
-        &self,
-        path: &str,
-        limit: u64,
-    ) -> Result<Vec<u8>, RustRedEvaluationError> {
         relative_path(path)?;
         let digest = self.manifest.files.get(path).ok_or_else(|| {
             failure(format!(
@@ -397,7 +401,7 @@ impl LoopData {
             ))
         })?;
         let shown = format!("{}L/{path}", self.manifest.loop_count);
-        FileSize::AtMost(limit).check(&shown, digest.bytes)?;
+        FileSize::AtMost(self.manifest.size_limit(path)).check(&shown, digest.bytes)?;
         resources::check_allocation(digest.bytes)?;
         let bytes = self.source.read(&shown, FileSize::Exact(digest.bytes))?;
         checked_bytes(&bytes, &digest.sha256)?;
@@ -1065,45 +1069,63 @@ mod tests {
         }
 
         /// These data with the loop packs of a 1L-5L release written to
-        /// `root`, whose manifests, checksums and coverage validate. Its 4L
-        /// and 5L packs have no native payloads, and `5L/ibps` holds only
-        /// `application.json`.
+        /// `root` ([`write_synthetic_five_loop_release`]), whose manifests,
+        /// checksums and coverage validate.
         #[cfg(unix)]
         pub(crate) fn with_synthetic_five_loop_release(&self, root: &Path) -> Self {
-            write_vendored_files(root);
-            let release_path = root.join("manifest.json");
-            let mut release: ReleaseManifest =
-                serde_json::from_slice(&fs::read(&release_path).unwrap()).unwrap();
-            for (loop_count, files) in [
-                (4, &["coverage.json"][..]),
-                (5, &["coverage.json", "ibps/application.json"][..]),
-            ] {
-                let pack = root.join(format!("{loop_count}L"));
-                fs::create_dir_all(pack.join("ibps")).unwrap();
-                let coverage = json!({
-                    "schema": "vakint.external-data.coverage.v1",
-                    "loop_count": loop_count,
-                });
-                fs::write(pack.join("coverage.json"), coverage.to_string()).unwrap();
-                fs::write(pack.join("ibps/application.json"), "{}").unwrap();
-                let manifest = loop_manifest(root, &release.version, loop_count, files).to_string();
-                fs::write(pack.join("manifest.json"), &manifest).unwrap();
-                release.loop_packs.push(LoopPack {
-                    loop_count,
-                    manifest: format!("{loop_count}L/manifest.json"),
-                    manifest_sha256: format!("{:x}", Sha256::digest(&manifest)),
-                    archive: String::new(),
-                    archive_sha256: None,
-                    archive_bytes: None,
-                });
-            }
-            fs::write(&release_path, serde_json::to_vec(&release).unwrap()).unwrap();
+            let release = write_synthetic_five_loop_release(root, |application| {
+                fs::write(application, "{}").unwrap();
+            });
             let source = Source::Directory(root.canonicalize().unwrap());
             let mut data = self.clone();
             data.loops = Self::load_loops(&source, &release, 5).unwrap();
             data.version = release.version;
             data
         }
+    }
+
+    /// Write a 1L-5L release to `root`: the vendored 1L-3L packs, and 4L and
+    /// 5L packs without native payloads whose `ibps` holds only
+    /// `application.json` (the 5L one written by `application`, and recorded
+    /// with its content then). Returns the release manifest.
+    #[cfg(unix)]
+    fn write_synthetic_five_loop_release(
+        root: &Path,
+        application: impl Fn(&Path),
+    ) -> ReleaseManifest {
+        write_vendored_files(root);
+        let release_path = root.join("manifest.json");
+        let mut release: ReleaseManifest =
+            serde_json::from_slice(&fs::read(&release_path).unwrap()).unwrap();
+        for (loop_count, files) in [
+            (4, &["coverage.json"][..]),
+            (5, &["coverage.json", "ibps/application.json"][..]),
+        ] {
+            let pack = root.join(format!("{loop_count}L"));
+            fs::create_dir_all(pack.join("ibps")).unwrap();
+            let coverage = json!({
+                "schema": "vakint.external-data.coverage.v1",
+                "loop_count": loop_count,
+            });
+            fs::write(pack.join("coverage.json"), coverage.to_string()).unwrap();
+            if loop_count == 5 {
+                application(&pack.join("ibps/application.json"));
+            } else {
+                fs::write(pack.join("ibps/application.json"), "{}").unwrap();
+            }
+            let manifest = loop_manifest(root, &release.version, loop_count, files).to_string();
+            fs::write(pack.join("manifest.json"), &manifest).unwrap();
+            release.loop_packs.push(LoopPack {
+                loop_count,
+                manifest: format!("{loop_count}L/manifest.json"),
+                manifest_sha256: format!("{:x}", Sha256::digest(&manifest)),
+                archive: String::new(),
+                archive_sha256: None,
+                archive_bytes: None,
+            });
+        }
+        fs::write(&release_path, serde_json::to_vec(&release).unwrap()).unwrap();
+        release
     }
 
     /// The manifest of a pack at `root` without families or masters that
@@ -1212,6 +1234,36 @@ mod tests {
         assert!(error.contains(&expected), "{error}");
     }
 
+    /// Initial pack validation bounds the JSON manifests it parses whole: a
+    /// 5L pack whose manifest records an `ibps/application.json` above
+    /// [`MAX_MANIFEST_BYTES`] is refused from that record, before the file
+    /// (here sparse and unreadable) is opened, exactly as a later
+    /// saved-application read refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn oversized_recorded_application_manifest_is_refused_when_a_pack_loads() {
+        let directory = tempfile::tempdir().unwrap();
+        write_synthetic_five_loop_release(directory.path(), |application| {
+            File::create(application)
+                .unwrap()
+                .set_len(MAX_MANIFEST_BYTES + 1)
+                .unwrap();
+        });
+        let application = directory.path().join("5L/ibps/application.json");
+        fs::set_permissions(&application, Permissions::from_mode(0o000)).unwrap();
+        let error = RustRedData::from_directory(directory.path(), "latest", 5)
+            .unwrap_err()
+            .to_string();
+        let expected = format!(
+            "5L/ibps/application.json of {} bytes exceeds {MAX_MANIFEST_BYTES} bytes",
+            MAX_MANIFEST_BYTES + 1
+        );
+        assert!(
+            error.contains("the 5L pack") && error.contains(&expected),
+            "{error}"
+        );
+    }
+
     /// A read stops one byte beyond the size it accepts, and fails when the
     /// file yields more than its metadata size: here a special file whose
     /// metadata size is zero.
@@ -1219,7 +1271,10 @@ mod tests {
     #[test]
     fn a_file_longer_than_its_metadata_size_is_refused() {
         let status = Path::new("/proc/self/status");
-        assert_eq!(fs::metadata(status).unwrap().len(), 0);
+        // Without a mounted procfs (some sandboxes) there is no such file.
+        if !fs::metadata(status).is_ok_and(|metadata| metadata.len() == 0) {
+            return;
+        }
         let error = read_file(status, "status", FileSize::AtMost(MAX_MANIFEST_BYTES))
             .unwrap_err()
             .to_string();

@@ -51,6 +51,7 @@ use rustred::family::IntegralKey;
 use rustred::resources::ResourceLimitError;
 use rustred::scalar_numerator::FamilyScalarNumeratorService;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::domains::integer::Integer;
 use symbolica::domains::rational::Rational;
 
 use super::super::numerator::{MatchedScalarInput, ScalarNumeratorForm};
@@ -99,7 +100,11 @@ struct Regulated {
 
 /// Exact weights of one lowered key, by independent slot: distinct
 /// coefficient, and group degree when the mass is symbolic.
-type KeyWeights = BTreeMap<(usize, u32), Atom>;
+type KeyWeights = BTreeMap<(usize, u32), Rational>;
+
+/// The expansion of every dependent coefficient (by original index) over the
+/// basis: `(basis position, lambda)`.
+type Lambdas = BTreeMap<usize, Vec<(usize, Rational)>>;
 
 /// Why a numerator is outside the exactly decidable grammar (the selection
 /// then lowers every witness in full). Diagnostics only.
@@ -292,20 +297,25 @@ fn regulator_degree(view: AtomView, regulator: Symbol) -> Option<u32> {
 
 /// A rational function of the regulator alone as `number * prod_b b^(e_b)`
 /// with polynomial bases `b` (the regulator itself or a polynomial in it). A
-/// sum that is not a polynomial is first brought to one fraction (`together`).
-fn decompose_regulator(view: AtomView, regulator: Symbol) -> Option<(Atom, BTreeMap<Atom, i64>)> {
+/// sum that is not a polynomial is first brought to one fraction (`together`),
+/// only if [`fraction_size`] bounds that fraction; the number is accumulated
+/// exactly within [`MAX_EVALUATED_BITS`] ([`power`], [`bounded`]). `None`
+/// outside this grammar or these bounds.
+fn decompose_regulator(
+    view: AtomView,
+    regulator: Symbol,
+) -> Option<(Rational, BTreeMap<Atom, i64>)> {
     fn collect(
         view: AtomView,
         exponent: i64,
         regulator: Symbol,
         rewrite: bool,
-        number: &mut Atom,
+        number: &mut Rational,
         bases: &mut BTreeMap<Atom, i64>,
     ) -> Option<()> {
         match view {
             AtomView::Num(_) => {
-                rational(view)?;
-                *number = &*number * &view.to_owned().pow(Atom::num(exponent));
+                *number = bounded(&*number * &power(&rational(view)?, exponent)?)?;
             }
             AtomView::Var(variable) if variable.get_symbol() == regulator => {
                 let total = bases.entry(view.to_owned()).or_insert(0);
@@ -316,6 +326,9 @@ fn decompose_regulator(view: AtomView, regulator: Symbol) -> Option<(Atom, BTree
                 *total = total.checked_add(exponent)?;
             }
             AtomView::Add(_) if rewrite => {
+                // Bounded before `together` expands anything: a nested power
+                // such as ((ε+1)^4096+1)^4096 + 1/ε is refused here.
+                fraction_size(view)?;
                 let fraction = view.to_owned().together();
                 collect(
                     fraction.as_view(),
@@ -350,7 +363,7 @@ fn decompose_regulator(view: AtomView, regulator: Symbol) -> Option<(Atom, BTree
         }
         Some(())
     }
-    let mut number = Atom::one();
+    let mut number = Rational::one();
     let mut bases = BTreeMap::new();
     collect(view, 1, regulator, true, &mut number, &mut bases)?;
     bases.retain(|_, exponent| *exponent != 0);
@@ -464,6 +477,12 @@ fn bounded(value: Rational) -> Option<Rational> {
     (bit_length(&value) <= MAX_EVALUATED_BITS).then_some(value)
 }
 
+/// `total + value * weight`, or `None` when the product or the sum exceeds
+/// [`MAX_EVALUATED_BITS`].
+fn add_product(total: &Rational, value: &Rational, weight: &Rational) -> Option<Rational> {
+    bounded(total + &bounded(value * weight)?)
+}
+
 /// `base^exponent` exactly, or `None` for a negative power of zero, an
 /// exponent above [`MAX_EVALUATED_EXPONENT`] in magnitude, or a power that
 /// could exceed [`MAX_EVALUATED_BITS`].
@@ -479,6 +498,285 @@ fn power(base: &Rational, exponent: i64) -> Option<Rational> {
     }
     let value = base.pow(magnitude);
     Some(if exponent < 0 { value.inv() } else { value })
+}
+
+/// Largest number of terms of the numerator or the denominator that
+/// [`fraction_size`] admits for `together`.
+const MAX_TOGETHER_TERMS: u64 = 1 << 14;
+
+/// Largest total degree of the numerator or the denominator that
+/// [`fraction_size`] admits for `together`.
+const MAX_TOGETHER_DEGREE: u64 = 256;
+
+/// Largest coefficient bit length (of the sum of the absolute values of the
+/// integer coefficients) of the numerator or the denominator that
+/// [`fraction_size`] admits for `together`.
+const MAX_TOGETHER_BITS: u64 = 1 << 12;
+
+/// Largest number of terms that [`expanded_terms`] admits for `expand` or
+/// `expand_in(dot)`.
+const MAX_EXPANDED_TERMS: u64 = 1 << 18;
+
+/// `C(terms + exponent - 1, exponent)`, the number of monomials of the
+/// `exponent`-th power of a sum of `terms` monomials, or `None` above `limit`.
+fn power_terms(terms: u64, exponent: u64, limit: u64) -> Option<u64> {
+    if terms <= 1 || exponent == 0 {
+        return Some(1);
+    }
+    let top = terms.checked_add(exponent)? - 1;
+    let mut count = 1u128;
+    // count = C(top, step + 1) after each step: an exact division.
+    for step in 0..exponent.min(terms - 1) {
+        count = count * u128::from(top - step) / u128::from(step + 1);
+        if count > u128::from(limit) {
+            return None;
+        }
+    }
+    u64::try_from(count).ok()
+}
+
+/// Upper bounds on a polynomial with integer coefficients in expanded form:
+/// its number of terms, its total degree, and the bit length of the sum of the
+/// absolute values of its coefficients (a bound on each coefficient that is
+/// subadditive under sums and submultiplicative under products).
+#[derive(Clone, Copy, Debug)]
+struct Size {
+    terms: u64,
+    degree: u64,
+    bits: u64,
+}
+
+impl Size {
+    fn term(degree: u64, bits: u64) -> Self {
+        Self {
+            terms: 1,
+            degree,
+            bits,
+        }
+    }
+
+    /// These bounds, or `None` above the `together` limits.
+    fn within(self) -> Option<Self> {
+        (self.terms <= MAX_TOGETHER_TERMS
+            && self.degree <= MAX_TOGETHER_DEGREE
+            && self.bits <= MAX_TOGETHER_BITS)
+            .then_some(self)
+    }
+
+    fn times(self, other: Self) -> Option<Self> {
+        Self {
+            terms: self.terms.checked_mul(other.terms)?,
+            degree: self.degree.checked_add(other.degree)?,
+            bits: self.bits.checked_add(other.bits)?,
+        }
+        .within()
+    }
+
+    fn pow(self, exponent: u64) -> Option<Self> {
+        Self {
+            terms: power_terms(self.terms, exponent, MAX_TOGETHER_TERMS)?,
+            degree: self.degree.checked_mul(exponent)?,
+            bits: self.bits.checked_mul(exponent)?,
+        }
+        .within()
+    }
+
+    fn sum(sizes: &[Self]) -> Option<Self> {
+        let mut total = Self {
+            terms: 0,
+            degree: 0,
+            bits: 0,
+        };
+        for size in sizes {
+            total.terms = total.terms.checked_add(size.terms)?;
+            total.degree = total.degree.max(size.degree);
+            total.bits = total.bits.max(size.bits);
+        }
+        // A sum of n coefficients below 2^b lies below 2^(b + log2(n) + 1).
+        let count = u64::try_from(sizes.len().max(1)).ok()?;
+        total.bits = total.bits.checked_add(u64::from(count.ilog2()) + 1)?;
+        total.within()
+    }
+}
+
+/// Upper bounds on the form that `together` gives an expression: a numerator
+/// over the product of the denominator bases (each base atom with its power
+/// and the bounds of its polynomial) and an integer `constant`.
+#[derive(Clone, Debug)]
+struct FractionSize {
+    numerator: Size,
+    denominator: BTreeMap<Atom, (u64, Size)>,
+    constant: Integer,
+}
+
+impl FractionSize {
+    /// Bounds of the expanded denominator.
+    fn denominator(&self) -> Option<Size> {
+        self.denominator.values().try_fold(
+            Size::term(0, self.constant.significant_bits()),
+            |size, (exponent, base)| size.times(base.pow(*exponent)?),
+        )
+    }
+}
+
+/// Upper bounds on the expanded numerator and denominator that `together`
+/// produces for `view`, or `None` above the limits of [`Size::within`], above
+/// [`MAX_EVALUATED_EXPONENT`] or outside rational expressions with integer
+/// powers. Variables and function atoms are indeterminates; a sum is brought
+/// to the product of its terms' distinct denominator bases at their highest
+/// powers and the lcm of their integer denominators, each numerator times its
+/// missing factors. The estimate is linear in the size of `view`, so it bounds
+/// the work of `together` (expansion, multiplication, gcd) before it starts.
+fn fraction_size(view: AtomView) -> Option<FractionSize> {
+    let fraction = match view {
+        AtomView::Num(_) => {
+            let value = rational(view)?;
+            FractionSize {
+                numerator: Size::term(0, value.numerator_ref().significant_bits()),
+                denominator: BTreeMap::new(),
+                constant: value.denominator(),
+            }
+        }
+        AtomView::Var(_) | AtomView::Fun(_) => FractionSize {
+            numerator: Size::term(1, 0),
+            denominator: BTreeMap::new(),
+            constant: Integer::one(),
+        },
+        AtomView::Mul(product) => {
+            let mut total = FractionSize {
+                numerator: Size::term(0, 0),
+                denominator: BTreeMap::new(),
+                constant: Integer::one(),
+            };
+            for factor in product.iter() {
+                let factor = fraction_size(factor)?;
+                total.numerator = total.numerator.times(factor.numerator)?;
+                total.constant = &total.constant * &factor.constant;
+                for (base, (exponent, size)) in factor.denominator {
+                    let entry = total.denominator.entry(base).or_insert((0, size));
+                    entry.0 = entry.0.checked_add(exponent)?;
+                }
+                total.denominator()?;
+            }
+            total
+        }
+        AtomView::Add(sum) => {
+            let terms = sum.iter().map(fraction_size).collect::<Option<Vec<_>>>()?;
+            let mut denominator = BTreeMap::<Atom, (u64, Size)>::new();
+            let mut constant = Integer::one();
+            for term in &terms {
+                constant = constant.lcm(&term.constant);
+                for (base, (exponent, size)) in &term.denominator {
+                    let entry = denominator.entry(base.clone()).or_insert((0, *size));
+                    entry.0 = entry.0.max(*exponent);
+                }
+            }
+            let common = FractionSize {
+                numerator: Size::term(0, 0),
+                denominator,
+                constant,
+            };
+            common.denominator()?;
+            let numerators = terms
+                .iter()
+                .map(|term| {
+                    let cofactor = (&common.constant / &term.constant).significant_bits();
+                    let mut numerator = term.numerator.times(Size::term(0, cofactor))?;
+                    for (base, (exponent, size)) in &common.denominator {
+                        let own = term.denominator.get(base).map_or(0, |(own, _)| *own);
+                        numerator = numerator.times(size.pow(exponent - own)?)?;
+                    }
+                    Some(numerator)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            FractionSize {
+                numerator: Size::sum(&numerators)?,
+                ..common
+            }
+        }
+        AtomView::Pow(pow) => {
+            let exponent = rational(pow.get_exp())?;
+            if !exponent.is_integer() {
+                return None;
+            }
+            let exponent = exponent.numerator().to_i64()?;
+            let magnitude = exponent.unsigned_abs();
+            if magnitude > MAX_EVALUATED_EXPONENT {
+                return None;
+            }
+            let base = fraction_size(pow.get_base())?;
+            if exponent >= 0 {
+                if base.constant.significant_bits().checked_mul(magnitude)? > MAX_TOGETHER_BITS {
+                    return None;
+                }
+                FractionSize {
+                    numerator: base.numerator.pow(magnitude)?,
+                    denominator: base
+                        .denominator
+                        .into_iter()
+                        .map(|(atom, (power, size))| {
+                            Some((atom, (power.checked_mul(magnitude)?, size)))
+                        })
+                        .collect::<Option<_>>()?,
+                    constant: base.constant.pow(magnitude),
+                }
+            } else {
+                // The base's numerator becomes a denominator base, its
+                // denominator (with its integer constant) a numerator.
+                FractionSize {
+                    numerator: base.denominator()?.pow(magnitude)?,
+                    denominator: BTreeMap::from([(
+                        pow.get_base().to_owned(),
+                        (magnitude, base.numerator),
+                    )]),
+                    constant: Integer::one(),
+                }
+            }
+        }
+    };
+    fraction.denominator()?;
+    Some(fraction)
+}
+
+/// Upper bound on the number of terms that expanding `view` produces (`expand`),
+/// or `None` above [`MAX_EXPANDED_TERMS`] or [`MAX_EVALUATED_EXPONENT`]. With
+/// `in_dots` (`expand_in(dot)`), a subexpression without a scalar product
+/// stays whole and counts as one term. Negative and non-integer powers are
+/// not expanded.
+fn expanded_terms(view: AtomView, in_dots: bool) -> Option<u64> {
+    /// The bound, and whether `view` contains a scalar product.
+    fn terms(view: AtomView, in_dots: bool) -> Option<(u64, bool)> {
+        let (count, dot) = match view {
+            AtomView::Num(_) | AtomView::Var(_) => (1, false),
+            AtomView::Fun(function) => (1, function.get_symbol() == S.dot),
+            AtomView::Mul(product) => product.iter().try_fold((1u64, false), |total, factor| {
+                let (count, dot) = terms(factor, in_dots)?;
+                Some((total.0.checked_mul(count)?, total.1 || dot))
+            })?,
+            AtomView::Add(sum) => sum.iter().try_fold((0u64, false), |total, term| {
+                let (count, dot) = terms(term, in_dots)?;
+                Some((total.0.checked_add(count)?, total.1 || dot))
+            })?,
+            AtomView::Pow(pow) => {
+                let (count, dot) = terms(pow.get_base(), in_dots)?;
+                match rational(pow.get_exp()).filter(Rational::is_integer) {
+                    Some(exponent) if !exponent.is_negative() => {
+                        let exponent = u64::try_from(exponent.numerator().to_i64()?).ok()?;
+                        if exponent > MAX_EVALUATED_EXPONENT {
+                            return None;
+                        }
+                        (power_terms(count, exponent, MAX_EXPANDED_TERMS)?, dot)
+                    }
+                    _ => (1, dot),
+                }
+            }
+        };
+        if count > MAX_EXPANDED_TERMS {
+            return None;
+        }
+        Some((if in_dots && !dot { 1 } else { count }, dot))
+    }
+    terms(view, in_dots).map(|(count, _)| count)
 }
 
 /// Exact value of a coefficient with its variables at `point` and its opaque
@@ -515,8 +813,9 @@ fn evaluate(
     }
 }
 
-/// Exact rank test over Q: Gaussian elimination on normalized numeric atoms.
-fn full_row_rank(mut rows: Vec<Vec<Atom>>) -> bool {
+/// Exact rank test over Q by Gaussian elimination; `false` (not proven) when
+/// an entry exceeds [`MAX_EVALUATED_BITS`].
+fn full_row_rank(mut rows: Vec<Vec<Rational>>) -> bool {
     let n = rows.len();
     let columns = rows.first().map_or(0, Vec::len);
     let mut rank = 0;
@@ -533,9 +832,14 @@ fn full_row_rank(mut rows: Vec<Vec<Atom>>) -> bool {
             if row[column].is_zero() {
                 continue;
             }
-            let factor = &row[column] / &pivot[column];
+            let Some(factor) = bounded(&row[column] / &pivot[column]) else {
+                return false;
+            };
             for (entry, value) in row.iter_mut().zip(&pivot).skip(column) {
-                *entry = &*entry - &factor * value;
+                let Some(reduced) = bounded(&*entry - &(&factor * value)) else {
+                    return false;
+                };
+                *entry = reduced;
             }
         }
         rank += 1;
@@ -564,9 +868,11 @@ impl NumeratorGroups {
         opaque: bool,
         regulator: Option<Symbol>,
     ) -> Result<Self, Refusal> {
+        // A distribution above [`MAX_EXPANDED_TERMS`] skips this route.
         if let Some(regulator) = regulator
             && opaque
             && has_opaque_atom(numerator)
+            && expanded_terms(numerator, true).is_some()
         {
             let distributed = numerator.to_owned().expand_in(Atom::var(S.dot));
             let regulated = Self::regulated(distributed.as_view(), regulator);
@@ -588,8 +894,9 @@ impl NumeratorGroups {
         match Self::group(numerator, tensor) {
             // A product of sums (a sum of coefficient * scalar-product terms
             // times further factors) is distributed over the scalar products;
-            // the coefficients stay whole.
-            Err(Refusal::LoopFactor(_)) if tensor => {
+            // the coefficients stay whole. A distribution above
+            // [`MAX_EXPANDED_TERMS`] keeps the refusal.
+            Err(Refusal::LoopFactor(_)) if tensor && expanded_terms(numerator, true).is_some() => {
                 let distributed = numerator.to_owned().expand_in(Atom::var(S.dot));
                 Self::group(distributed.as_view(), true)
             }
@@ -701,7 +1008,7 @@ impl NumeratorGroups {
         };
         let mut classes = Vec::<Atom>::new();
         let mut parts = Vec::<(u32, Atom)>::new();
-        let mut decomposed = BTreeMap::<Atom, (Atom, BTreeMap<Atom, i64>)>::new();
+        let mut decomposed = BTreeMap::<Atom, (Rational, BTreeMap<Atom, i64>)>::new();
         // (class, part) -> its terms' numbers and regulator factorizations.
         let mut contributions = BTreeMap::<(usize, usize), Vec<(Atom, Atom)>>::new();
         for term in terms {
@@ -822,10 +1129,11 @@ impl NumeratorGroups {
         }
         let regulator_values = |regulated: &Atom, number: &Atom| -> Option<Vec<Rational>> {
             let (factor, bases) = &decomposed[regulated];
+            let number = bounded(&rational(number.as_view())? * factor)?;
             points
                 .iter()
                 .map(|values| {
-                    let mut value = bounded(rational((number * factor).as_view())?)?;
+                    let mut value = number.clone();
                     for (base, base_value) in lowest.keys().zip(values) {
                         if let Some(exponent) = bases.get(base) {
                             value = bounded(&value * &power(base_value, *exponent)?)?;
@@ -842,7 +1150,8 @@ impl NumeratorGroups {
                 let values = regulator_values(regulated, number)
                     .ok_or_else(|| Refusal::Coefficient("regulator value".into()))?;
                 for (total, value) in sum.iter_mut().zip(&values) {
-                    *total = &*total + value;
+                    *total = bounded(&*total + value)
+                        .ok_or_else(|| Refusal::Coefficient("regulator value sum".into()))?;
                 }
             }
             entries.insert((*class, *part), sum);
@@ -884,18 +1193,15 @@ impl NumeratorGroups {
         for ((class, part), values) in entries {
             let targets = match lambdas.get(&class) {
                 None => vec![(position[&class], Rational::one())],
-                Some(lambda) => lambda
-                    .iter()
-                    .map(|(target, weight)| Some((*target, rational(weight.as_view())?)))
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or(Refusal::DependentCoefficients(count))?,
+                Some(lambda) => lambda.clone(),
             };
             for (target, weight) in targets {
                 let total = folded
                     .entry((target, part))
                     .or_insert_with(|| vec![Rational::zero(); values.len()]);
                 for (total, value) in total.iter_mut().zip(&values) {
-                    *total = &*total + &(value * &weight);
+                    *total = add_product(total, value, &weight)
+                        .ok_or_else(|| Refusal::Coefficient("folded regulator value".into()))?;
                 }
             }
         }
@@ -991,12 +1297,11 @@ impl NumeratorGroups {
     /// The basis of [`Self::fold_onto_basis`] (original indices, in order) and,
     /// for every other coefficient, its exactly verified expansion
     /// `(basis position, lambda)`. `None` at a pole, above 96 coefficients
-    /// (cubic cost) or when a candidate relation does not hold; an error when
+    /// (cubic cost), when an elimination value exceeds [`MAX_EVALUATED_BITS`],
+    /// when [`fraction_size`] does not bound the `together` of a candidate
+    /// relation, or when a candidate relation does not hold; an error when
     /// cancellation or a resource limit stops it.
-    #[allow(clippy::type_complexity)]
-    fn basis_relations(
-        &self,
-    ) -> Result<Option<(Vec<usize>, BTreeMap<usize, Vec<(usize, Atom)>>)>, ResourceLimitError> {
+    fn basis_relations(&self) -> Result<Option<(Vec<usize>, Lambdas)>, ResourceLimitError> {
         if self.coefficients.len() > 96 {
             return Ok(None);
         }
@@ -1005,24 +1310,33 @@ impl NumeratorGroups {
         };
         // Echelon rows with their pivot column and their combination of
         // original rows (only basis rows occur in a combination).
-        let mut echelon = Vec::<(Vec<Atom>, usize, BTreeMap<usize, Atom>)>::new();
+        let mut echelon = Vec::<(Vec<Rational>, usize, BTreeMap<usize, Rational>)>::new();
         let mut basis = Vec::<usize>::new();
-        let mut relations = Vec::<(usize, BTreeMap<usize, Atom>)>::new();
+        let mut relations = Vec::<(usize, BTreeMap<usize, Rational>)>::new();
         for (index, row) in rows.into_iter().enumerate() {
             execution::checkpoint()?;
             let mut reduced = row;
-            let mut combination = BTreeMap::from([(index, Atom::num(1))]);
+            let mut combination = BTreeMap::from([(index, Rational::one())]);
             for (echelon_row, pivot, echelon_combination) in &echelon {
                 if reduced[*pivot].is_zero() {
                     continue;
                 }
-                let factor = &reduced[*pivot] / &echelon_row[*pivot];
+                let Some(factor) = bounded(&reduced[*pivot] / &echelon_row[*pivot]) else {
+                    return Ok(None);
+                };
+                let factor = -factor;
                 for (entry, value) in reduced.iter_mut().zip(echelon_row) {
-                    *entry = &*entry - &factor * value;
+                    let Some(value) = add_product(entry, value, &factor) else {
+                        return Ok(None);
+                    };
+                    *entry = value;
                 }
                 for (original, weight) in echelon_combination {
-                    let total = combination.entry(*original).or_insert(Atom::Zero);
-                    *total = &*total - &factor * weight;
+                    let total = combination.entry(*original).or_insert_with(Rational::zero);
+                    let Some(weight) = add_product(total, weight, &factor) else {
+                        return Ok(None);
+                    };
+                    *total = weight;
                 }
             }
             match reduced.iter().position(|value| !value.is_zero()) {
@@ -1042,10 +1356,12 @@ impl NumeratorGroups {
             let relation = Atom::sum(
                 combination
                     .iter()
-                    .map(|(original, weight)| weight * &self.coefficients[*original])
+                    .map(|(original, weight)| {
+                        Atom::num(weight.clone()) * &self.coefficients[*original]
+                    })
                     .collect::<Vec<_>>(),
             );
-            if !relation.together().is_zero() {
+            if fraction_size(relation.as_view()).is_none() || !relation.together().is_zero() {
                 return Ok(None);
             }
         }
@@ -1068,11 +1384,13 @@ impl NumeratorGroups {
         Ok(Some((basis, lambdas)))
     }
 
-    /// Fold the coefficients' parts onto the basis (see [`Self::fold_onto_basis`]).
+    /// Fold the coefficients' parts onto the basis (see [`Self::fold_onto_basis`]);
+    /// `None` when [`expanded_terms`] does not bound the expansion of a
+    /// folded part.
     fn fold_parts(
         self,
         basis: Vec<usize>,
-        lambdas: BTreeMap<usize, Vec<(usize, Atom)>>,
+        lambdas: Lambdas,
         position: BTreeMap<usize, usize>,
     ) -> Option<Self> {
         let mut parts = BTreeMap::<(usize, u32), Vec<Atom>>::new();
@@ -1087,7 +1405,7 @@ impl NumeratorGroups {
                         parts
                             .entry((*target, group.degree))
                             .or_default()
-                            .push(weight * &group.part);
+                            .push(Atom::num(weight.clone()) * &group.part);
                     }
                 }
             }
@@ -1096,7 +1414,13 @@ impl NumeratorGroups {
         // without a group is dropped (renumbering keeps the group order).
         let parts = parts
             .into_iter()
-            .map(|(slot, terms)| (slot, Atom::sum(terms).expand()))
+            .map(|(slot, terms)| {
+                let part = Atom::sum(terms);
+                expanded_terms(part.as_view(), false)?;
+                Some((slot, part.expand()))
+            })
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
             .filter(|(_, part)| !part.is_zero())
             .collect::<Vec<_>>();
         let used = parts
@@ -1132,7 +1456,10 @@ impl NumeratorGroups {
     /// Exact values of every coefficient at `count + 2` deterministic rational
     /// points ([`sample_value`]), or `None` at a pole; an error when
     /// cancellation or a resource limit stops it.
-    fn evaluation_rows(&self, generic: bool) -> Result<Option<Vec<Vec<Atom>>>, ResourceLimitError> {
+    fn evaluation_rows(
+        &self,
+        generic: bool,
+    ) -> Result<Option<Vec<Vec<Rational>>>, ResourceLimitError> {
         let count = self.coefficients.len();
         let symbols = self.symbols.iter().copied().collect::<Vec<_>>();
         // Two extra points tolerate an unlucky singular square sample.
@@ -1165,7 +1492,7 @@ impl NumeratorGroups {
                 else {
                     return Ok(None);
                 };
-                row.push(Atom::num(value));
+                row.push(value);
             }
             rows.push(row);
         }
@@ -1229,8 +1556,11 @@ impl NumeratorGroups {
                     .entry(key)
                     .or_default()
                     .entry(slot)
-                    .or_insert(Atom::Zero);
-                *total = &*total + &weight;
+                    .or_insert_with(Rational::zero);
+                let Some(sum) = bounded(&*total + &weight) else {
+                    return Ok(None);
+                };
+                *total = sum;
             }
             let slot_complete = numeric.is_none()
                 || self
@@ -1310,13 +1640,6 @@ impl NumeratorGroups {
             ) else {
                 return Ok(None);
             };
-            let Some(keys) = keys
-                .into_iter()
-                .map(|(key, weight)| Some((key, rational(weight.as_view())?)))
-                .collect::<Option<Vec<_>>>()
-            else {
-                return Ok(None);
-            };
             lowered.push(keys);
         }
         let numeric = numeric_mass.as_ref().expect("mass mode is set").is_some();
@@ -1330,7 +1653,10 @@ impl NumeratorGroups {
                     .entry(slot)
                     .or_insert_with(|| vec![Rational::zero(); values.len()]);
                 for (total, value) in total.iter_mut().zip(values) {
-                    *total = &*total + &(value * weight);
+                    let Some(sum) = add_product(total, value, weight) else {
+                        return Ok(None);
+                    };
+                    *total = sum;
                 }
             }
         }
@@ -1353,7 +1679,8 @@ impl NumeratorGroups {
 
     /// Lower one group through the unchanged matcher route at unit mass and
     /// restore its exact rational weights (times the mass power for a numeric
-    /// mass). Sets the mass mode on the first group.
+    /// mass), each within [`MAX_EVALUATED_BITS`]. Sets the mass mode on the
+    /// first group.
     fn lower_group(
         &self,
         settings: &VakintSettings,
@@ -1361,8 +1688,8 @@ impl NumeratorGroups {
         descriptor: &super::ParentDescriptor,
         group: &Group,
         scalar: &FamilyScalarNumeratorService<'_>,
-        numeric_mass: &mut Option<Option<Atom>>,
-    ) -> Option<Vec<(IntegralKey, Atom)>> {
+        numeric_mass: &mut Option<Option<Rational>>,
+    ) -> Option<Vec<(IntegralKey, Rational)>> {
         let mut term = VakintTerm {
             integral: Atom::one(),
             numerator: group.part.clone(),
@@ -1392,7 +1719,7 @@ impl NumeratorGroups {
             .iter()
             .map(|lowered| {
                 let weight = lowered.coefficient().to_expression() * lowered.scalar_spectator();
-                rational(weight.as_view())?;
+                let weight = bounded(rational(weight.as_view())?)?;
                 let shift = input
                     .target
                     .powers()
@@ -1403,7 +1730,7 @@ impl NumeratorGroups {
                     })?;
                 let mass_power = u32::try_from(i64::from(group.degree).checked_sub(shift)?).ok()?;
                 let weight = match mass {
-                    Some(mass) => weight * mass.pow(Atom::num(i64::from(mass_power))),
+                    Some(mass) => bounded(&weight * &power(mass, i64::from(mass_power))?)?,
                     None => weight,
                 };
                 Some((lowered.integral().clone(), weight))
@@ -1427,10 +1754,11 @@ impl NumeratorGroups {
 
     /// `Some(Some(m))` for a nonzero rational mass, `Some(None)` for a plain
     /// non-constant mass in variables absent from every coefficient.
-    fn mass_mode(&self, mass: &Atom) -> Option<Option<Atom>> {
+    fn mass_mode(&self, mass: &Atom) -> Option<Option<Rational>> {
         if let AtomView::Num(_) = mass.as_view() {
-            return (rational(mass.as_view()).is_some() && !mass.is_zero())
-                .then(|| Some(mass.clone()));
+            return rational(mass.as_view())
+                .filter(|mass| !mass.is_zero())
+                .map(Some);
         }
         let symbols = mass.get_all_symbols(true);
         (is_plain(mass.as_view())
@@ -1524,6 +1852,153 @@ mod tests {
         assert!(bit_length(&wide) * 4096 > MAX_EVALUATED_BITS);
         assert_eq!(power(&wide, 4096), None);
         assert_eq!(power(&wide, -4096), None);
+    }
+
+    /// `1 / (2^200000 + offset)`: a number within [`MAX_EVALUATED_BITS`]
+    /// whose sum with another one of a coprime denominator is not.
+    fn wide_reciprocal(offset: i64) -> String {
+        format!(
+            "1/{}",
+            &Integer::new(2).pow(200_000) + &Integer::new(offset)
+        )
+    }
+
+    /// `together` and `expand` run only where [`fraction_size`] and
+    /// [`expanded_terms`] bound their result: `((ε+1)^4096+1)^4096 + 1/ε` (a
+    /// degree of 2^24), a common factor `(x+y+z+w+1)^4096` of a relation (about
+    /// 10^13 terms) and a folded part `(sum of 4 scalar products)^4096` (about
+    /// 10^10 terms) are refused before anything is expanded, by the helpers
+    /// and through the [`NumeratorGroups`] entry points (a clean refusal: the
+    /// selection lowers in full). The regulator number is accumulated within
+    /// [`MAX_EVALUATED_BITS`]. Physical shapes stay accepted.
+    #[test]
+    fn together_and_expand_are_bounded_before_they_start() {
+        Vakint::initialize_vakint_symbols();
+        let regulator = variable("ε");
+        let parse = |text: &str| vk_parse!(text).unwrap();
+        let nested = parse("((ε+1)^4096+1)^4096+ε^-1");
+        assert!(fraction_size(nested.as_view()).is_none());
+        assert!(decompose_regulator(nested.as_view(), regulator).is_none());
+        assert!(fraction_size(parse("(ε+1)^257+ε^-1").as_view()).is_none());
+        assert!(fraction_size(parse("(ε+1)^255+ε^-1").as_view()).is_some());
+        let numeric = parse("((3*(ε+1))^4096*ε)^4096*(ε+ε^-1)");
+        assert!(decompose_regulator(numeric.as_view(), regulator).is_none());
+        let physical =
+            parse("(5-2*ε)/(-2*(4-2*ε)+(4-2*ε)^2+(4-2*ε)^3)-2/(-2*(4-2*ε)+(4-2*ε)^2+(4-2*ε)^3)");
+        let (number, bases) = decompose_regulator(physical.as_view(), regulator).unwrap();
+        assert!(!number.is_zero() && !bases.is_empty());
+
+        let tensor = parse("(((ε+1)^4096+1)^4096+ε^-1)*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))");
+        assert!(matches!(
+            NumeratorGroups::regulated(tensor.as_view(), regulator).err(),
+            Some(Refusal::Coefficient(_))
+        ));
+        let refusal = NumeratorGroups::try_new_regulated(tensor.as_view(), true, Some(regulator))
+            .err()
+            .unwrap();
+        assert!(!matches!(refusal, Refusal::Stopped(_)), "{refusal}");
+
+        // c2 = A*(y+1) - A*y equals c1 = A: verifying it would expand A.
+        let relation = parse(
+            "(x+y+z+w+1)^4096*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))
+            +((x+y+z+w+1)^4096*(y+1)-(x+y+z+w+1)^4096*y)*g(hedge(1,1),hedge(2,1))*dot(k(2),k(2))",
+        );
+        // c3 = x*(1+x) = c1 + c2: folding would expand its part.
+        let folded = parse(
+            "x*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))+x^2*g(hedge(1,1),hedge(2,1))*dot(k(2),k(2))
+            +x*(1+x)*g(hedge(1,1),hedge(2,1))*(dot(k(1),k(1))+dot(k(2),k(2))+dot(k(3),k(3))+dot(k(1),k(2)))^4096",
+        );
+        assert!(expanded_terms(folded.as_view(), true).is_none());
+        for given in [None, Some(regulator)] {
+            for (numerator, count) in [(&relation, 2), (&folded, 3)] {
+                let refusal = NumeratorGroups::try_new_regulated(numerator.as_view(), true, given)
+                    .err()
+                    .unwrap();
+                assert_eq!(refusal, Refusal::DependentCoefficients(count));
+            }
+        }
+        let small = parse("(dot(k(1),k(1))+dot(k(2),k(2)))^2*(a+b)");
+        assert_eq!(expanded_terms(small.as_view(), true), Some(3));
+        assert_eq!(expanded_terms(small.as_view(), false), Some(6));
+    }
+
+    /// The regulated route accumulates regulator values within
+    /// [`MAX_EVALUATED_BITS`]: two terms of one class and part whose values
+    /// are each within the bound but whose sum is not, and the same after a
+    /// dependent class is folded onto one of them, are refused; the numerator
+    /// then takes the grouped route. Small numbers take the regulated route.
+    #[test]
+    fn regulated_value_accumulation_is_bounded() {
+        Vakint::initialize_vakint_symbols();
+        let regulator = variable("ε");
+        let numerators = |a: &str, b: &str| {
+            [
+                format!(
+                    "{a}*ε*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))+{b}*ε^-1*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))"
+                ),
+                // (x+1)^2-x^2-1 = 2x: either class folds onto the other.
+                format!(
+                    "{a}*ε*x*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))
+                    +{b}*ε^-1*((x+1)^2-x^2-1)*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))"
+                ),
+            ]
+            .map(|numerator| vk_parse!(&numerator).unwrap())
+        };
+        let wide = numerators(&wide_reciprocal(1), &wide_reciprocal(3));
+        for (numerator, reason) in wide
+            .iter()
+            .zip(["regulator value sum", "folded regulator value"])
+        {
+            let distributed = numerator.expand_in(Atom::var(S.dot));
+            assert_eq!(
+                NumeratorGroups::regulated(distributed.as_view(), regulator).err(),
+                Some(Refusal::Coefficient(reason.into()))
+            );
+            let groups =
+                NumeratorGroups::try_new_regulated(numerator.as_view(), true, Some(regulator))
+                    .unwrap();
+            assert!(groups.regulator_points().is_none());
+        }
+        for numerator in numerators("1/3", "1/5") {
+            let groups =
+                NumeratorGroups::try_new_regulated(numerator.as_view(), true, Some(regulator))
+                    .unwrap();
+            assert!(groups.regulator_points().is_some());
+        }
+    }
+
+    /// The regulated screen accumulates each key's slot values within
+    /// [`MAX_EVALUATED_BITS`]: two parts of one slot whose entries are each
+    /// within the bound but whose lowered sum on a common key is not make the
+    /// screen refuse the witness (`None`: the full lowering decides it). With
+    /// small numbers, the same numerator is screened on every witness.
+    #[test]
+    fn regulated_screen_accumulation_is_bounded() {
+        Vakint::initialize_vakint_symbols();
+        let settings = VakintSettings::default();
+        let screened = |a: &str, b: &str| {
+            let numerator = vk_parse!(&format!(
+                "{a}*ε*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))+{b}*ε^-1*g(hedge(1,1),hedge(2,1))*dot(k(2),k(2))"
+            ))
+            .unwrap();
+            let groups = NumeratorGroups::try_new_regulated(
+                numerator.as_view(),
+                true,
+                regulator_symbol(&settings),
+            )
+            .unwrap();
+            assert_eq!(groups.shape(), (1, 2));
+            let mut screened = Vec::new();
+            visit_ladder_witnesses(|witness, scalar| {
+                screened.push(groups.support(&settings, witness, scalar).is_some());
+            });
+            screened
+        };
+        let small = screened("1/3", "1/5");
+        assert!(small.len() > 1 && small.iter().all(|screened| *screened));
+        let wide = screened(&wide_reciprocal(1), &wide_reciprocal(3));
+        assert_eq!(wide.len(), small.len());
+        assert!(wide.iter().all(|screened| !screened));
     }
 
     /// A cancelled request stops the screen with its typed error instead of
@@ -1896,14 +2371,12 @@ mod tests {
         );
     }
 
-    /// [`assert_grouped_support_equals_full_weighted_lowering_support`]; with
-    /// `regulated`, the numerator must take the regulated route.
-    fn assert_screened_support_equals_full_weighted_lowering_support(
-        numerator: &str,
-        shape: Option<(usize, usize)>,
-        regulated: bool,
-        vanishing: bool,
-    ) {
+    /// Run `visit` on every verified witness of the five-loop ladder with the
+    /// scalar-numerator service of its common basis family (default
+    /// settings); returns the number of witnesses visited.
+    fn visit_ladder_witnesses(
+        mut visit: impl FnMut(&ReplacementRules, &FamilyScalarNumeratorService<'_>),
+    ) -> usize {
         let settings = VakintSettings::default();
         let topologies = crate::Topologies::generate_topologies().unwrap();
         topologies
@@ -1920,6 +2393,34 @@ mod tests {
             "topo(prop(0,edge(1,7),k(1),mUV^2,2)*prop(1,edge(3,5),k(2),mUV^2,2)*prop(10,edge(3,5),-k(2)-k(3)+k(4)+k(5),mUV^2,1)*prop(11,edge(1,7),-k(1)+k(4),mUV^2,1)*prop(2,edge(0,1),k(3),mUV^2,1)*prop(3,edge(0,3),-k(3)+k(4),mUV^2,2)*prop(4,edge(7,0),k(4),mUV^2,2)*prop(7,edge(1,3),k(5),mUV^2,1)*prop(8,edge(5,1),-k(3)+k(4)+k(5),mUV^2,2))"
         )
         .unwrap();
+        let mut visited = 0;
+        topologies
+            .match_topologies_to_user_input_with_selection(
+                input.as_view(),
+                false,
+                Default::default(),
+                |witnesses| {
+                    for witness in witnesses {
+                        visit(witness, &scalar);
+                        visited += 1;
+                    }
+                    Ok(None)
+                },
+            )
+            .unwrap()
+            .unwrap();
+        visited
+    }
+
+    /// [`assert_grouped_support_equals_full_weighted_lowering_support`]; with
+    /// `regulated`, the numerator must take the regulated route.
+    fn assert_screened_support_equals_full_weighted_lowering_support(
+        numerator: &str,
+        shape: Option<(usize, usize)>,
+        regulated: bool,
+        vanishing: bool,
+    ) {
+        let settings = VakintSettings::default();
         let numerator = vk_parse!(numerator).unwrap();
         let scalar_form = VakintTerm::scalar_product_form(&settings, numerator.as_view()).unwrap();
         let groups = if regulated {
@@ -1936,52 +2437,39 @@ mod tests {
         if let Some(shape) = shape {
             assert_eq!(groups.shape(), shape);
         }
-        let mut compared = 0;
-        topologies
-            .match_topologies_to_user_input_with_selection(
-                input.as_view(),
-                false,
-                Default::default(),
-                |witnesses| {
-                    for witness in witnesses {
-                        let grouped = groups.support(&settings, witness, &scalar).unwrap();
-                        let mut matched = witness.clone();
-                        matched.apply_replacement_rules().unwrap();
-                        let mut term = VakintTerm {
-                            integral: Atom::one(),
-                            numerator: numerator.clone(),
-                            vectors: Vec::new(),
-                        };
-                        term.apply_scalar_numerator_replacement_rules(&matched, &settings)
-                            .unwrap();
-                        let descriptor = super::super::select(&matched.canonical_topology).unwrap();
-                        let full = MatchedScalarInput::prepare(
-                            term.numerator.as_view(),
-                            &matched,
-                            &descriptor.momenta,
-                            descriptor.physical_slots,
-                            15,
-                            &settings,
-                            ScalarNumeratorForm::PreserveProducts,
-                        )
-                        .unwrap();
-                        let lowered = scalar
-                            .lower_weighted(&full.numerator, &full.target, &full.mass_squared)
-                            .unwrap();
-                        let expected = lowered
-                            .terms()
-                            .iter()
-                            .map(|term| term.integral().clone())
-                            .collect::<Vec<_>>();
-                        assert_eq!(expected.is_empty(), vanishing);
-                        assert_eq!(grouped, expected);
-                        compared += 1;
-                    }
-                    Ok(None)
-                },
+        let compared = visit_ladder_witnesses(|witness, scalar| {
+            let grouped = groups.support(&settings, witness, scalar).unwrap();
+            let mut matched = witness.clone();
+            matched.apply_replacement_rules().unwrap();
+            let mut term = VakintTerm {
+                integral: Atom::one(),
+                numerator: numerator.clone(),
+                vectors: Vec::new(),
+            };
+            term.apply_scalar_numerator_replacement_rules(&matched, &settings)
+                .unwrap();
+            let descriptor = super::super::select(&matched.canonical_topology).unwrap();
+            let full = MatchedScalarInput::prepare(
+                term.numerator.as_view(),
+                &matched,
+                &descriptor.momenta,
+                descriptor.physical_slots,
+                15,
+                &settings,
+                ScalarNumeratorForm::PreserveProducts,
             )
-            .unwrap()
             .unwrap();
+            let lowered = scalar
+                .lower_weighted(&full.numerator, &full.target, &full.mass_squared)
+                .unwrap();
+            let expected = lowered
+                .terms()
+                .iter()
+                .map(|term| term.integral().clone())
+                .collect::<Vec<_>>();
+            assert_eq!(expected.is_empty(), vanishing);
+            assert_eq!(grouped, expected);
+        });
         assert!(compared > 1, "the ladder has several verified witnesses");
     }
 
@@ -2255,7 +2743,7 @@ mod tests {
         let groups = NumeratorGroups::new(numerator.as_view()).unwrap();
         assert_eq!(
             groups.mass_mode(&vk_parse!("2").unwrap()),
-            Some(Some(vk_parse!("2").unwrap()))
+            Some(Some(Rational::new(2, 1)))
         );
         assert_eq!(groups.mass_mode(&vk_parse!("mUV^2").unwrap()), Some(None));
         assert_eq!(groups.mass_mode(&vk_parse!("x*mUV").unwrap()), None);

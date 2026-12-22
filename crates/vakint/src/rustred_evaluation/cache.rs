@@ -1197,7 +1197,7 @@ pub(super) fn saved_application_digest(
     let directory = RustRedData::application_directory(path);
     let application = match data.loops.get(&5) {
         Some(pack) if data.directory_root_for_ibps(5, directory).is_some() => {
-            pack.read_at_most("ibps/application.json", MAX_APPLICATION_MANIFEST_BYTES)?
+            pack.read("ibps/application.json")?
         }
         _ if directory.is_dir() => read_application_manifest(&directory.join("application.json"))?,
         _ => read_application_manifest(path)?,
