@@ -863,10 +863,10 @@ wrappers and native libraries can still refer to the Nix store. Installing a
 different binary retains the roots of previously installed binaries.
 The UFO-enabled Nix CLI uses the pinned Python 3.13 runtime and renderer data;
 Python wheels use the interpreter selected for packaging.
-`./gammaloop` selects the newest available `release`, `dev-optim` or `ci-optim`
-binary, falling back to `debug` only when none is available. Select a profile
-explicitly with
-`--release`, `--dev-optim`, `--ci-optim` or `--debug`.
+`./gammaloop` selects the newest available `release`, `perf`, `dev-optim` or
+`ci-optim` binary, falling back to `debug` only when none is available. Select a
+profile explicitly with
+`--release`, `--perf`, `--dev-optim`, `--ci-optim` or `--debug`.
 
 === cargo-dyndrv development
 <dyndrv-development>
