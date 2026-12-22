@@ -74,7 +74,7 @@
             "source": {
               "identifier": "feynkit_observables::ObservableBundleDefinition",
               "file": "crates/feynkit-observables/src/definition.rs",
-              "line": 65,
+              "line": 67,
               "column": 1
             }
           }

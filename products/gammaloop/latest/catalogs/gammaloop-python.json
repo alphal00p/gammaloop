@@ -5026,7 +5026,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Commit one sample with an explicit outer weight, including zero-weight misses."
+                  "body": "Commit one sample with an explicit outer weight, including zero-weight misses.\n\nSamples accepted above ``float64`` precision sum their native event weights in each bin\nbefore rounding, so bins keep nets that the reported ``event_groups`` cannot resolve."
                 },
                 "signature": "def add_sample(self, sample: EvaluationResult, coefficient: float) -> None:",
                 "default": null,
@@ -5307,7 +5307,7 @@
             "source": {
               "identifier": "gammaloop-python::ObservableBatchDelta",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2037,
+              "line": 2040,
               "column": 1
             }
           },
@@ -5400,7 +5400,7 @@
             "source": {
               "identifier": "gammaloop-python::ObservableBundle",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2069,
+              "line": 2072,
               "column": 1
             }
           },
@@ -5493,7 +5493,7 @@
             "source": {
               "identifier": "gammaloop-python::ObservableSample",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2102,
+              "line": 2105,
               "column": 1
             }
           },
@@ -5630,7 +5630,7 @@
             "source": {
               "identifier": "gammaloop-python::RebinningDescriptor",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2128,
+              "line": 2131,
               "column": 1
             }
           },
@@ -5696,7 +5696,7 @@
             "source": {
               "identifier": "gammaloop-python::Residue",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2171,
+              "line": 2174,
               "column": 1
             }
           },
@@ -5806,7 +5806,7 @@
             "source": {
               "identifier": "gammaloop-python::ResidueMap",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2188,
+              "line": 2191,
               "column": 1
             }
           },
@@ -5906,7 +5906,7 @@
             "source": {
               "identifier": "gammaloop-python::ResidueMapKey",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2229,
+              "line": 2232,
               "column": 1
             }
           },
@@ -6044,7 +6044,7 @@
             "source": {
               "identifier": "gammaloop-python::ResidueVariant",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2257,
+              "line": 2260,
               "column": 1
             }
           },
@@ -6265,7 +6265,7 @@
             "source": {
               "identifier": "gammaloop-python::SettingsValue",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2310,
+              "line": 2313,
               "column": 1
             }
           },
@@ -6379,7 +6379,7 @@
             "source": {
               "identifier": "gammaloop-python::SlotIntegrationResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2402,
+              "line": 2405,
               "column": 1
             }
           },
@@ -6484,7 +6484,7 @@
             "source": {
               "identifier": "gammaloop-python::StabilityResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2431,
+              "line": 2434,
               "column": 1
             }
           },
@@ -6675,7 +6675,7 @@
             "source": {
               "identifier": "gammaloop-python::StateMetadataReader",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2469,
+              "line": 2472,
               "column": 1
             }
           },
@@ -6733,7 +6733,7 @@
             "source": {
               "identifier": "gammaloop-python::ThermalDistributionFactor",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2517,
+              "line": 2520,
               "column": 1
             }
           },
@@ -6780,7 +6780,7 @@
             "source": {
               "identifier": "gammaloop-python::ThermalNumerator",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2532,
+              "line": 2535,
               "column": 1
             }
           },
@@ -6835,7 +6835,7 @@
             "source": {
               "identifier": "gammaloop-python::ThermalWeight",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2542,
+              "line": 2545,
               "column": 1
             }
           },
@@ -6914,7 +6914,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermAssociationMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2554,
+              "line": 2557,
               "column": 1
             }
           },
@@ -6993,7 +6993,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermComponentMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2572,
+              "line": 2575,
               "column": 1
             }
           },
@@ -7072,7 +7072,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermComponentOccurrence",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2590,
+              "line": 2593,
               "column": 1
             }
           },
@@ -7159,7 +7159,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermComponentWeight",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2608,
+              "line": 2611,
               "column": 1
             }
           },
@@ -7254,7 +7254,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermDirective",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2628,
+              "line": 2631,
               "column": 1
             }
           },
@@ -7325,7 +7325,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermEvaluatorMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2650,
+              "line": 2653,
               "column": 1
             }
           },
@@ -7372,7 +7372,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermEventInfo",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2666,
+              "line": 2669,
               "column": 1
             }
           },
@@ -7435,7 +7435,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermMetadataRegistry",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2676,
+              "line": 2679,
               "column": 1
             }
           },
@@ -7498,7 +7498,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermMultiplierMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2690,
+              "line": 2693,
               "column": 1
             }
           },
@@ -7649,7 +7649,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermVariantMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2704,
+              "line": 2707,
               "column": 1
             }
           },
@@ -7746,7 +7746,7 @@
             "source": {
               "identifier": "gammaloop-python::LogLevel",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2740,
+              "line": 2743,
               "column": 1
             }
           },
@@ -7776,7 +7776,7 @@
             "source": {
               "identifier": "gammaloop-python::atom_to_canonical_string",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2766,
+              "line": 2769,
               "column": 1
             }
           },
@@ -7806,7 +7806,7 @@
             "source": {
               "identifier": "gammaloop-python::contract",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2794,
+              "line": 2797,
               "column": 1
             }
           },
@@ -7836,7 +7836,7 @@
             "source": {
               "identifier": "gammaloop-python::evaluate_graph_overall_factor",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2822,
+              "line": 2825,
               "column": 1
             }
           }

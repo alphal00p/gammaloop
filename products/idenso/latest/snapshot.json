@@ -4,8 +4,8 @@
   "title": "Idenso",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "b5c3d887333386ccb51257c81ef273d3d146bbc0",
-  "git_timestamp": 1797893070,
+  "git_commit": "dd1d71de4628c24dea99626b41098a0d5222650b",
+  "git_timestamp": 1797924286,
   "route": "/products/idenso/latest/",
   "components": [
     {

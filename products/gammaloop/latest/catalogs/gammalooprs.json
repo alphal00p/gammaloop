@@ -615,7 +615,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::evaluation::SingleSampleEvaluationResult",
               "file": "crates/gammalooprs/src/integrands/evaluation.rs",
-              "line": 578,
+              "line": 712,
               "column": 1
             }
           },
@@ -670,7 +670,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::evaluation::BatchSampleEvaluationResult",
               "file": "crates/gammalooprs/src/integrands/evaluation.rs",
-              "line": 877,
+              "line": 1011,
               "column": 1
             }
           },
@@ -714,7 +714,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::evaluation::PreciseSingleSampleEvaluationResult",
               "file": "crates/gammalooprs/src/integrands/evaluation.rs",
-              "line": 891,
+              "line": 1025,
               "column": 1
             }
           },
@@ -758,7 +758,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::evaluation::PreciseBatchSampleEvaluationResult",
               "file": "crates/gammalooprs/src/integrands/evaluation.rs",
-              "line": 897,
+              "line": 1031,
               "column": 1
             }
           },
