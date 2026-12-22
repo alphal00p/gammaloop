@@ -116,6 +116,8 @@ pub(super) struct CacheSymbols {
 #[derive(Debug)]
 pub(crate) struct PreparedNumeratorFamilyCache {
     symbols: CacheSymbols,
+    /// Prefix of the private index names of joint family bodies.
+    joint_index_prefix: String,
     settings: Option<LoweringSettings>,
     families: Vec<PreparedFamily>,
     index: HashMap<FamilyKey, usize>,
@@ -124,26 +126,31 @@ pub(crate) struct PreparedNumeratorFamilyCache {
 
 impl Default for PreparedNumeratorFamilyCache {
     fn default() -> Self {
-        let symbols = loop {
+        let (symbols, joint_index_prefix) = loop {
             let scope = NETWORK_SCALAR_ALIAS_SCOPE.fetch_add(1, Ordering::Relaxed);
             let names = [
                 format!("gammalooprs::numerator_cached_component_{scope}"),
                 format!("gammalooprs::numerator_cached_coefficient_{scope}"),
                 format!("gammalooprs::numerator_cached_formal_{scope}"),
+                format!("gammalooprs::numerator_cached_joint_index_{scope}"),
             ];
             if names
                 .iter()
                 .all(|name| get_symbol!(name.as_str()).is_none())
             {
-                break CacheSymbols {
-                    component: symbol!(&names[0]),
-                    coefficient: symbol!(&names[1]),
-                    formal: symbol!(&names[2]; Scalar),
-                };
+                break (
+                    CacheSymbols {
+                        component: symbol!(&names[0]),
+                        coefficient: symbol!(&names[1]),
+                        formal: symbol!(&names[2]; Scalar),
+                    },
+                    names[3].clone(),
+                );
             }
         };
         Self {
             symbols,
+            joint_index_prefix,
             settings: None,
             families: Vec::new(),
             index: HashMap::new(),
@@ -165,6 +172,13 @@ impl PreparedNumeratorFamilyCache {
 
     pub(super) fn symbols(&self) -> CacheSymbols {
         self.symbols
+    }
+
+    /// Prefix of the private index names of joint family bodies. Stacks
+    /// sharing this cache name equal bodies equally; no other expression
+    /// uses the prefix.
+    pub(super) fn joint_index_prefix(&self) -> &str {
+        &self.joint_index_prefix
     }
 
     /// Fix the lowering settings on first use and reject a later change.
