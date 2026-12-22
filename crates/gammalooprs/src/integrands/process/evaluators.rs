@@ -14,7 +14,10 @@ use linnet::half_edge::{
     typed_vec::IndexLike,
 };
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
-use spenso::structure::{OrderedStructure, ScalarStructure};
+use spenso::structure::{
+    OrderedStructure, ScalarStructure,
+    slot::{SlotMatch, SlotMatcher},
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1373,6 +1376,7 @@ impl EvaluatorStack {
             atom_index,
             settings,
             tensor_map,
+            false,
             |net, scalar_aliases, term_index, layout| {
                 eyre::ensure!(
                     layout.order() == 0,
@@ -1466,6 +1470,7 @@ impl EvaluatorStack {
         atom_index: usize,
         settings: &EvaluatorSettings,
         tensor_map: Option<&ParsingTensorMap<'_>>,
+        factor_summands: bool,
         mut finish: impl FnMut(
             &ParsingNet,
             &ScalarAliases,
@@ -1624,6 +1629,16 @@ impl EvaluatorStack {
                 .with_produced_expression(GS.lower_esurfaces(network_input.expression()))?
         } else {
             network_input
+        };
+        // Summands of a closed family body repeat scalar brackets and vertex
+        // projector sums. Contracting them once per product keeps the scalar
+        // components compact.
+        let factored = factor_summands
+            .then(|| factor_family_summands(network_input.expression()))
+            .flatten();
+        let network_input = match factored {
+            Some(factored) => network_input.with_produced_expression(factored)?,
+            None => network_input,
         };
         let net: Canonicalized<ParsingNet> = network_input.into_network(
             TENSORLIB.read().unwrap().deref(),
@@ -2309,6 +2324,8 @@ impl EvaluatorStack {
                 family_index,
                 settings,
                 None,
+                // Only closed families are factored; open interfaces keep their sums.
+                definition.rhs.structure().logical_slots().is_empty(),
                 |net, scalar_aliases, term_index, layout| {
                     let tensor = match net.result_tensor(TENSORLIB.read().unwrap().deref())? {
                         ExecutionResult::One => {
@@ -4246,6 +4263,184 @@ impl_eager_evaluator_float!(f128, evaluator => &mut evaluator.f128);
 impl_eager_evaluator_float!(ArbPrec, evaluator => &mut evaluator.arb);
 impl_eager_evaluator_float!(SamplingFloat, evaluator => evaluator.sampling_fixed256.as_mut()
     .expect("fixed256 sampling evaluator must be prepared during warmup"));
+
+/// Factor shared summand factors out of a closed family body when that
+/// shrinks it. Guarded bodies are left alone: a factor hoisted out of a
+/// residue-map selector, theta or conditional branch, such as a denominator,
+/// would be evaluated where that branch is inactive.
+fn factor_family_summands(expression: &Atom) -> Option<Atom> {
+    if [
+        OrientationID::symbol(),
+        GS.theta,
+        GS.orientation_delta,
+        Symbol::IF,
+    ]
+    .into_iter()
+    .any(|guard| expression.contains_symbol(guard))
+    {
+        return None;
+    }
+    let factored = factor_common_summand_factors(expression.as_view());
+    (factored.as_view().get_byte_size() < expression.as_view().get_byte_size()).then_some(factored)
+}
+
+/// Greedily factor repeated factors out of the sums of `view`:
+/// `f a + f b + c -> f (a + b) + c`, most frequent factor first. Function
+/// arguments and powers are opaque, numbers stay with their summands, and bare
+/// tensor calls are never factored out.
+fn factor_common_summand_factors(view: AtomView<'_>) -> Atom {
+    match view {
+        AtomView::Add(add) => {
+            factor_common_terms(add.iter().map(factor_common_summand_factors).collect())
+        }
+        AtomView::Mul(mul) => {
+            let mut factors = mul
+                .iter()
+                .map(|factor| (factor, factor_common_summand_factors(factor)))
+                .collect::<Vec<_>>();
+            // A factored tensor sum that is no longer a sum merges into this
+            // product, together with the indices it now contracts outside its
+            // summands. If an index would then occur more than twice here, a
+            // dummy scope private to the sum met the other factors: keep such
+            // sums intact.
+            let merges = |factor: &AtomView<'_>, factored: &Atom| {
+                matches!(factor, AtomView::Add(_))
+                    && !matches!(factored.as_view(), AtomView::Add(_))
+                    && factor.is_tensorial(StrictTensorFilter::ContainsReps)
+            };
+            if factors
+                .iter()
+                .any(|(factor, factored)| merges(factor, factored))
+                && exposes_an_index_more_than_twice(
+                    factors.iter().map(|(_, factored)| factored.as_view()),
+                )
+            {
+                for (factor, factored) in &mut factors {
+                    if merges(factor, factored) {
+                        *factored = factor.to_owned();
+                    }
+                }
+            }
+            Atom::product(factors.iter().map(|(_, factored)| factored.as_view()))
+        }
+        _ => view.to_owned(),
+    }
+}
+
+/// Whether the product of `factors` exposes an explicit index more than twice.
+fn exposes_an_index_more_than_twice<'a>(factors: impl IntoIterator<Item = AtomView<'a>>) -> bool {
+    let mut slots = SlotMatcher::default();
+    let mut counts = HashMap::new();
+    for factor in factors {
+        count_exposed_indices(factor, 1, &mut slots, &mut counts);
+    }
+    counts.values().any(|count| *count > 2)
+}
+
+/// Add the multiplicities of the explicit indices that `view` exposes to an
+/// enclosing product. A sum exposes the indices that occur once in its first
+/// summand; an integer power repeats the indices of its base.
+fn count_exposed_indices<'a>(
+    view: AtomView<'a>,
+    weight: usize,
+    slots: &mut SlotMatcher,
+    counts: &mut HashMap<AtomView<'a>, usize>,
+) {
+    match view {
+        AtomView::Fun(fun) => match slots.classify(view) {
+            SlotMatch::Explicit(slot) => *counts.entry(slot.index()).or_default() += weight,
+            SlotMatch::Opaque => {}
+            SlotMatch::Other => {
+                for argument in fun.iter() {
+                    count_exposed_indices(argument, weight, slots, counts);
+                }
+            }
+        },
+        AtomView::Mul(product) => {
+            for factor in product.iter() {
+                count_exposed_indices(factor, weight, slots, counts);
+            }
+        }
+        AtomView::Add(sum) => {
+            let mut summand = HashMap::new();
+            if let Some(first) = sum.iter().next() {
+                count_exposed_indices(first, 1, slots, &mut summand);
+            }
+            for (index, count) in summand {
+                if count == 1 {
+                    *counts.entry(index).or_default() += weight;
+                }
+            }
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            let repeats = i64::try_from(exponent).map_or(1, |exponent| exponent.unsigned_abs());
+            count_exposed_indices(base, weight * repeats as usize, slots, counts);
+        }
+        AtomView::Num(_) | AtomView::Var(_) => {}
+    }
+}
+
+/// Whether `factor` may be factored out of the summands that share it.
+fn is_shared_summand_factor(factor: AtomView<'_>) -> bool {
+    !matches!(factor, AtomView::Num(_))
+        && !(matches!(factor, AtomView::Fun(_)) && factor.is_tensorial(StrictTensorFilter::Tagged))
+}
+
+fn factor_common_terms(mut terms: Vec<Atom>) -> Atom {
+    let mut summands = Vec::new();
+    while terms.len() > 1 {
+        let factor_lists = terms
+            .iter()
+            .map(|term| match term.as_view() {
+                AtomView::Mul(mul) => mul.iter().map(|factor| factor.to_owned()).collect(),
+                _ => vec![term.clone()],
+            })
+            .collect::<Vec<Vec<Atom>>>();
+        let mut counts = HashMap::<&Atom, usize>::new();
+        for factors in &factor_lists {
+            for factor in factors.iter().collect::<HashSet<_>>() {
+                if is_shared_summand_factor(factor.as_view()) {
+                    *counts.entry(factor).or_default() += 1;
+                }
+            }
+        }
+        // Ties prefer the larger factor, then the canonical order, so the
+        // result is deterministic.
+        let Some(common) = counts
+            .into_iter()
+            .filter(|(_, count)| *count > 1)
+            .max_by(|(a, count_a), (b, count_b)| {
+                count_a
+                    .cmp(count_b)
+                    .then_with(|| {
+                        a.as_view()
+                            .get_byte_size()
+                            .cmp(&b.as_view().get_byte_size())
+                    })
+                    .then_with(|| b.as_view().cmp(&a.as_view()))
+            })
+            .map(|(factor, _)| factor.clone())
+        else {
+            break;
+        };
+        let mut with = Vec::new();
+        let mut without = Vec::new();
+        for (term, mut factors) in terms.into_iter().zip(factor_lists) {
+            match factors.iter().position(|factor| *factor == common) {
+                Some(position) => {
+                    let _ = factors.swap_remove(position);
+                    with.push(Atom::product(factors));
+                }
+                None => without.push(term),
+            }
+        }
+        summands.push(common * factor_common_terms(with));
+        terms = without;
+    }
+    summands.extend(terms);
+    Atom::sum(summands)
+}
 
 #[cfg(test)]
 mod hyperbolic_tests;
@@ -8719,46 +8914,55 @@ mod tests {
         };
 
         for (input, is_zero) in [(&source, false), (&zero, true)] {
-            EvaluatorStack::preprocess_tensor(input, 0, &settings, None, |net, _, _, layout| {
-                let library = TENSORLIB.read().unwrap();
-                let ExecutionResult::Val(tensor) = net.result_tensor(library.deref())? else {
-                    panic!("an open matrix, including zero, must retain both axes");
-                };
-                assert_eq!(layout.order(), 2);
-                assert_eq!(
-                    layout
-                        .canonical_to_logical(&tensor.external_structure())
-                        .into_iter()
-                        .map(|slot| slot.to_atom())
-                        .collect::<Vec<_>>(),
-                    expected_slots,
-                );
-                let components = tensor
-                    .iter_expanded()
-                    .map(|(indices, body)| (layout.canonical_to_logical(&indices), body.to_owned()))
-                    .collect::<HashMap<_, _>>();
-                if is_zero {
-                    assert!(components.values().all(Atom::is_zero));
-                } else {
-                    // The logical axes are (nu, mu), so these two distinct
-                    // components must not be transposed by scalar rewriting.
-                    let nu_one_mu_two = GS.emr_vec(EdgeIndex(7), GS.cind(2))
-                        * GS.emr_vec(EdgeIndex(8), GS.cind(1))
-                        / Atom::num(2);
-                    let nu_two_mu_one = GS.emr_vec(EdgeIndex(7), GS.cind(1))
-                        * GS.emr_vec(EdgeIndex(8), GS.cind(2))
-                        / Atom::num(2);
-                    assert_ne!(nu_one_mu_two, nu_two_mu_one);
-                    assert_eq!(components[&vec![1, 2]], nu_one_mu_two);
-                    assert_eq!(components[&vec![2, 1]], nu_two_mu_one);
-                    assert!(
-                        components
-                            .values()
-                            .all(|body| !body.contains_symbol(CS.idx))
+            EvaluatorStack::preprocess_tensor(
+                input,
+                0,
+                &settings,
+                None,
+                false,
+                |net, _, _, layout| {
+                    let library = TENSORLIB.read().unwrap();
+                    let ExecutionResult::Val(tensor) = net.result_tensor(library.deref())? else {
+                        panic!("an open matrix, including zero, must retain both axes");
+                    };
+                    assert_eq!(layout.order(), 2);
+                    assert_eq!(
+                        layout
+                            .canonical_to_logical(&tensor.external_structure())
+                            .into_iter()
+                            .map(|slot| slot.to_atom())
+                            .collect::<Vec<_>>(),
+                        expected_slots,
                     );
-                }
-                Ok(Atom::Zero.into())
-            })
+                    let components = tensor
+                        .iter_expanded()
+                        .map(|(indices, body)| {
+                            (layout.canonical_to_logical(&indices), body.to_owned())
+                        })
+                        .collect::<HashMap<_, _>>();
+                    if is_zero {
+                        assert!(components.values().all(Atom::is_zero));
+                    } else {
+                        // The logical axes are (nu, mu), so these two distinct
+                        // components must not be transposed by scalar rewriting.
+                        let nu_one_mu_two = GS.emr_vec(EdgeIndex(7), GS.cind(2))
+                            * GS.emr_vec(EdgeIndex(8), GS.cind(1))
+                            / Atom::num(2);
+                        let nu_two_mu_one = GS.emr_vec(EdgeIndex(7), GS.cind(1))
+                            * GS.emr_vec(EdgeIndex(8), GS.cind(2))
+                            / Atom::num(2);
+                        assert_ne!(nu_one_mu_two, nu_two_mu_one);
+                        assert_eq!(components[&vec![1, 2]], nu_one_mu_two);
+                        assert_eq!(components[&vec![2, 1]], nu_two_mu_one);
+                        assert!(
+                            components
+                                .values()
+                                .all(|body| !body.contains_symbol(CS.idx))
+                        );
+                    }
+                    Ok(Atom::Zero.into())
+                },
+            )
             .unwrap();
         }
     }
@@ -8865,6 +9069,102 @@ mod tests {
                     "{mode:?}, {contraction:?}, {order:?}",
                 );
             }
+        }
+    }
+
+    #[test]
+    fn common_summand_factors_are_extracted_without_moving_tensor_calls() {
+        test_initialise().unwrap();
+        let [a, b, c, x, y] = ["a", "b", "c", "x", "y"]
+            .map(|name| Atom::var(symbol!(&format!("evaluator_test::summand_factor_{name}"))));
+        let bracket = &a + &b;
+        let gamma = Bispinor {}.new_rep(4).g(1, 2);
+        let source = Atom::num(2) * &bracket * &x * &gamma + &bracket * &y * &gamma + &c * &gamma;
+        let factored = factor_common_summand_factors(source.as_view());
+        assert_eq!((&factored - &source).expand(), Atom::Zero);
+        assert!(factored.as_view().get_byte_size() < source.as_view().get_byte_size());
+        // The bracket is shared by two summands; the bare tensor call is not
+        // pulled out although every summand carries it.
+        let AtomView::Add(sum) = factored.as_view() else {
+            panic!("expected a sum, got {factored}");
+        };
+        assert_eq!(sum.get_nargs(), 2);
+        assert!(sum.iter().any(|term| matches!(term, AtomView::Mul(product)
+            if product.iter().any(|factor| factor == bracket.as_view()))));
+        // Without a repeated factor the sum is returned unchanged.
+        let distinct = &a * &x + &b * &y;
+        assert_eq!(factor_common_summand_factors(distinct.as_view()), distinct);
+    }
+
+    #[test]
+    fn common_summand_factors_keep_nested_private_dummy_scopes() {
+        test_initialise().unwrap();
+        let i = parse_lit!(spenso::mink(4, 1));
+        let [c, d, p, q, x, y] = ["c", "d", "p", "q", "x", "y"].map(|name| {
+            function!(
+                SPENSO_TAG.tensor_symbol(&format!("evaluator_test::nested_scope_{name}")),
+                &i
+            )
+        });
+        let contract = |atom: &Atom| {
+            let mut net = atom.parse_into_net().unwrap();
+            net.execute::<SequentialRef, SmallestDegree, _, _, _>(
+                TENSORLIB.read().unwrap().deref(),
+                FUN_LIB.deref(),
+            )
+            .unwrap();
+            let ExecutionResult::Val(value) = net.result_scalar().unwrap() else {
+                panic!("expected a nonconstant scalar");
+            };
+            value.expand()
+        };
+        // The sum contracts its own private `i` between V and X or Y. Factoring
+        // V out would merge V (X + Y) into the outer product, where `i` already
+        // contracts C with D.
+        let shared = &p + &q;
+        let nested = &shared * &x + &shared * &y;
+        let source = &c * &d * &nested;
+        let factored = factor_common_summand_factors(source.as_view());
+        assert_eq!(factored, source);
+        assert_eq!(contract(&factored), contract(&source));
+        // Without the enclosing product the same sum is factored.
+        let factored = factor_common_summand_factors(nested.as_view());
+        assert_eq!(factored, &shared * (&x + &y));
+        assert_eq!(contract(&factored), contract(&nested));
+        // So it is when the enclosing product contracts a different index.
+        let j = parse_lit!(spenso::mink(4, 2));
+        let [e, g] = ["e", "g"].map(|name| {
+            function!(
+                SPENSO_TAG.tensor_symbol(&format!("evaluator_test::nested_scope_{name}")),
+                &j
+            )
+        });
+        let source = &e * &g * &nested;
+        let factored = factor_common_summand_factors(source.as_view());
+        assert_eq!(factored, &e * &g * &shared * (&x + &y));
+        assert_eq!(contract(&factored), contract(&source));
+    }
+
+    #[test]
+    fn guarded_family_sums_keep_their_denominators() {
+        test_initialise().unwrap();
+        let [a, b, x, y] = ["a", "b", "x", "y"]
+            .map(|name| Atom::var(symbol!(&format!("evaluator_test::guarded_sum_{name}"))));
+        let denominator = (&a + &b).pow(-1);
+        let unguarded = &x * &denominator + &y * &denominator;
+        assert_eq!(
+            factor_family_summands(&unguarded),
+            Some(&denominator * (&x + &y))
+        );
+        // A denominator shared by inactive branches stays inside them.
+        let guarded = [
+            OrientationID(1).atom() * &x * &denominator
+                + OrientationID(2).atom() * &y * &denominator,
+            Symbol::IF.call_args([a.clone(), &x * &denominator, Atom::Zero]) + &y * &denominator,
+            GS.sign_theta(GS.sign(EdgeIndex(0))) * &x * &denominator + &y * &denominator,
+        ];
+        for source in guarded {
+            assert_eq!(factor_family_summands(&source), None, "{source}");
         }
     }
 
