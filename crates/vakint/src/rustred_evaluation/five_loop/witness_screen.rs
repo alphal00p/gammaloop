@@ -563,6 +563,62 @@ fn power_terms(terms: u64, exponent: u64, limit: u64) -> Option<u64> {
     u64::try_from(count).ok()
 }
 
+/// `ceil(log2(count))`: the bits that adding up `count` numbers of at most
+/// `2^b` in magnitude adds to `b`.
+fn ceil_log2(count: u64) -> u64 {
+    match count {
+        0 | 1 => 0,
+        count => u64::from(u64::BITS - (count - 1).leading_zeros()),
+    }
+}
+
+/// Bit lengths of a sum of rationals brought to their common denominator,
+/// as normalization merges them (`a/P + b/Q = (a Q + b P) / (P Q)`): with
+/// summands of numerators at most `2^nᵢ` and denominators at most `2^dᵢ` in
+/// magnitude, the denominator is at most `2^d` with `d = Σ dᵢ`, and the
+/// numerator `Σ aᵢ d/dᵢ` at most `2^(max(nᵢ - dᵢ) + d + ceil(log2 k))` for
+/// `k` summands. Sums of unit coefficients add only `ceil(log2 k)` bits.
+#[derive(Clone, Copy, Debug, Default)]
+struct RationalSum {
+    count: u64,
+    denominator: u64,
+    /// `max(nᵢ - dᵢ)` over the summands so far.
+    excess: Option<i128>,
+}
+
+impl RationalSum {
+    /// The sum with one more summand of `numerator` and `denominator` bits.
+    fn add(self, numerator: u64, denominator: u64) -> Option<Self> {
+        let excess = i128::from(numerator) - i128::from(denominator);
+        Some(Self {
+            count: self.count.checked_add(1)?,
+            denominator: self.denominator.checked_add(denominator)?,
+            excess: Some(self.excess.map_or(excess, |known| known.max(excess))),
+        })
+    }
+
+    /// `(numerator, denominator)` bits of the sum.
+    fn bits(self) -> Option<(u64, u64)> {
+        let numerator =
+            self.excess? + i128::from(self.denominator) + i128::from(ceil_log2(self.count));
+        Some((u64::try_from(numerator.max(0)).ok()?, self.denominator))
+    }
+}
+
+/// The atoms of `view`, also inside the arguments of its functions, or `None`
+/// above [`MAX_EXPANSION_WORK`]. `expand_in(dot)` tests every subexpression
+/// it visits for the symbol `dot` (`contains_literally_or_as_symbol`,
+/// `id.rs`), which walks into function arguments, so a function atom costs
+/// its whole size at each visit.
+fn atom_nodes(view: AtomView) -> Option<u64> {
+    let mut nodes = 0u64;
+    view.visitor(&mut |_| {
+        nodes = nodes.saturating_add(1);
+        nodes <= MAX_EXPANSION_WORK
+    });
+    (nodes <= MAX_EXPANSION_WORK).then_some(nodes)
+}
+
 /// Upper bounds on a polynomial with integer coefficients in expanded form:
 /// its number of terms, its total degree, and the bit length of the sum of the
 /// absolute values of its coefficients (a bound on each coefficient that is
@@ -804,12 +860,15 @@ fn magnitude_bits(value: &Integer) -> u64 {
 
 /// Upper bounds on an expression in expanded form, term by term as the
 /// expansion produces them (before like terms merge): the number of terms,
-/// bit lengths `numerator` and `denominator` with the numerator and the
-/// denominator of every rational coefficient at most `2^numerator` and
-/// `2^denominator` in magnitude, and the bits `width` of the other factors of
-/// a term (their encoded atoms). Like terms that merge have a coefficient of
-/// at most the bits of the merged coefficients together, so the totals of
-/// [`Expansion::within`] bound the merged form too.
+/// bit lengths `numerator` and `denominator` with a common denominator of all
+/// rational coefficients at most `2^denominator` and the absolute values of
+/// the coefficients times it summing to at most `2^numerator`, and the bits
+/// `width` of the other factors of a term (their encoded atoms). Like terms
+/// that merge keep that common denominator and that sum, so every
+/// coefficient of the merged form, also raised by an enclosing power, is
+/// within the bit lengths too: a sum adds the bits of the denominators of its
+/// summands ([`Expansion::sum`]), a product those of its factors, and a power
+/// multiplies them by its exponent.
 ///
 /// `work` bounds the steps (calls of `expand_no_norm`) of Symbolica's
 /// recursive expansion (`src/expand.rs`), which can far exceed the terms: a
@@ -908,8 +967,11 @@ impl Expansion {
     }
 
     /// The `exponent`-th power by the multinomial theorem: a term is a
-    /// multinomial coefficient (at most `terms^exponent`) times a product of
-    /// powers of at most `exponent` distinct terms.
+    /// multinomial coefficient times a product of powers of at most
+    /// `exponent` distinct terms. Over the common denominator raised to the
+    /// power, the absolute values of its coefficients, multinomial
+    /// coefficients included, sum to the power of those of the base, so the
+    /// bit lengths multiply by the exponent.
     ///
     /// Its steps (`expand.rs:204-330`): the power, its base, and its exponent
     /// (a number); a single term is raised factor by factor and normalized,
@@ -922,10 +984,6 @@ impl Expansion {
     /// counted among them, and a product of counts of at least two bounds
     /// their sum.
     fn pow(self, exponent: u64) -> Option<Self> {
-        let multinomial = match self.terms {
-            0 | 1 => 0,
-            terms => u64::from(u64::BITS - (terms - 1).leading_zeros()),
-        };
         let terms = power_terms(self.terms, exponent, MAX_EXPANDED_TERMS)?;
         let again = match self.terms {
             0 | 1 => 0,
@@ -933,10 +991,7 @@ impl Expansion {
         };
         Self {
             terms,
-            numerator: self
-                .numerator
-                .checked_add(multinomial)?
-                .checked_mul(exponent)?,
+            numerator: self.numerator.checked_mul(exponent)?,
             denominator: self.denominator.checked_mul(exponent)?,
             width: self
                 .width
@@ -948,25 +1003,33 @@ impl Expansion {
         .within()
     }
 
-    /// The sum: the terms of every summand, and the steps of the sum and of
-    /// every summand.
+    /// The sum: the terms of every summand, their coefficients brought to a
+    /// common denominator ([`RationalSum`]: terms of different summands can
+    /// be like terms that normalization merges, `(D₁ + 1) (x + 1/P) - x + 1/Q`
+    /// has the term `1/P + 1/Q`), and the steps of the sum and of every
+    /// summand.
     fn sum(summands: impl IntoIterator<Item = Self>) -> Option<Self> {
-        let total = summands
-            .into_iter()
-            .try_fold(None::<Self>, |total, summand| {
-                Some(Some(match total {
+        let mut bits = RationalSum::default();
+        let mut total = None::<Self>;
+        for summand in summands {
+            bits = bits.add(summand.numerator, summand.denominator)?;
+            let (numerator, denominator) = bits.bits()?;
+            total = Some(
+                match total {
                     None => summand,
                     Some(total) => Self {
                         terms: total.terms.checked_add(summand.terms)?,
-                        numerator: total.numerator.max(summand.numerator),
-                        denominator: total.denominator.max(summand.denominator),
+                        numerator,
+                        denominator,
                         width: total.width.max(summand.width),
                         work: total.work.checked_add(summand.work)?,
                         reexpansion: total.reexpansion.checked_add(summand.reexpansion)?,
-                    }
-                    .within()?,
-                }))
-            })??;
+                    },
+                }
+                .within()?,
+            );
+        }
+        let total = total?;
         Self {
             work: total.work.checked_add(1)?,
             ..total
@@ -1019,10 +1082,12 @@ fn contains_dot(view: AtomView) -> bool {
 struct DotFree {
     /// Bit lengths with the numerator and the denominator of every numeric
     /// coefficient that normalization can take out of a part of the
-    /// subexpression at most `2^numerator` and `2^denominator` in magnitude.
+    /// subexpression, or merge from the exposed terms of its sums, at most
+    /// `2^numerator` and `2^denominator` in magnitude.
     numerator: u64,
     denominator: u64,
-    /// Its atoms (a function atom counted once, its arguments untouched).
+    /// Its atoms, also those inside the arguments of its functions
+    /// ([`atom_nodes`]).
     nodes: u64,
     /// The most terms it can split into: a sum that the expansion leaves
     /// bare (a product with the term `1` of a distributed sum, or with the
@@ -1042,10 +1107,14 @@ struct DotFree {
 /// `D₁ (x + N) + N`) and raise it, or any factor of a product, to an
 /// enclosing power, where normalization evaluates a numeric power
 /// (`normalize.rs:983`) or an exact complex coefficient (`coefficient.rs`).
-/// So a sum has the largest bits of its terms, a product the sum of the
-/// bits of its factors, and a power the bits of its base times its exponent,
-/// whichever part survives. Function arguments are neither normalized again
-/// nor expanded.
+/// Normalization merges the exposed terms that are numbers or like terms
+/// (`(D₁ + 1) (x + 1/P) - x + 1/Q` becomes `D₁ (x + 1/P) + 1/P + 1/Q`), so a
+/// sum has the bits of its terms brought to a common denominator
+/// ([`RationalSum`]), a product the sum of the bits of its factors, and a
+/// power the bits of its base times its exponent, whichever part survives.
+/// Function arguments are neither normalized again nor expanded, but
+/// `expand_in(dot)` walks through them in its test for `dot`, so a function
+/// counts all its atoms ([`atom_nodes`]).
 fn dot_free_size(view: AtomView) -> Option<DotFree> {
     let size = match view {
         AtomView::Num(_) => {
@@ -1060,27 +1129,31 @@ fn dot_free_size(view: AtomView) -> Option<DotFree> {
         AtomView::Var(_) | AtomView::Fun(_) => DotFree {
             numerator: 0,
             denominator: 0,
-            nodes: 1,
+            nodes: atom_nodes(view)?,
             terms: 1,
         },
-        AtomView::Add(sum) => sum.iter().try_fold(
-            DotFree {
+        AtomView::Add(sum) => {
+            let mut bits = RationalSum::default();
+            let mut total = DotFree {
                 numerator: 0,
                 denominator: 0,
                 nodes: 1,
                 terms: 0,
-            },
-            |total, term| {
+            };
+            for term in sum.iter() {
                 let term = dot_free_size(term)?;
-                DotFree {
-                    numerator: total.numerator.max(term.numerator),
-                    denominator: total.denominator.max(term.denominator),
+                bits = bits.add(term.numerator, term.denominator)?;
+                let (numerator, denominator) = bits.bits()?;
+                total = DotFree {
+                    numerator,
+                    denominator,
                     nodes: total.nodes.checked_add(term.nodes)?,
                     terms: total.terms.checked_add(term.terms)?,
                 }
-                .within()
-            },
-        )?,
+                .within()?;
+            }
+            total
+        }
         AtomView::Mul(product) => product.iter().try_fold(
             DotFree {
                 numerator: 0,
@@ -1178,7 +1251,10 @@ fn dot_free_leaf(view: AtomView) -> Option<Expansion> {
 /// raised and multiplied as if they were terms bound the expansions of the
 /// `S^-k` (`C(C(s+a-1, a)+b-1, b) >= C(s+ab-1, ab)` and
 /// `C(s+a-1, a) C(s+b-1, b) >= C(s+a+b-1, a+b)` for `s` terms of `S`).
-/// Function arguments are never expanded. `expand_in(dot)` leaves a
+/// Function arguments are never expanded, but `expand_in(dot)` walks through
+/// them in its test for `dot`, a step for each of their atoms
+/// ([`atom_nodes`]). The terms of a sum are brought to a common denominator
+/// ([`Expansion::sum`]), as like terms merge. `expand_in(dot)` leaves a
 /// subexpression without the symbol `dot` as it is: one factor, which the
 /// distribution and normalization around it can still split into its terms
 /// or strip to one of them, whose numeric coefficient normalization raises
@@ -1213,7 +1289,18 @@ fn bounded_expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
     }
     match view {
         AtomView::Num(_) => Expansion::term(&rational(view)?, 0),
-        AtomView::Var(_) | AtomView::Fun(_) => Expansion::term(&Rational::one(), width()?),
+        AtomView::Var(_) => Expansion::term(&Rational::one(), width()?),
+        // A step for each of its atoms: the test for `dot` of `expand_in(dot)`
+        // walks through its arguments ([`atom_nodes`]).
+        AtomView::Fun(_) => {
+            let nodes = atom_nodes(view)?;
+            Expansion {
+                work: nodes,
+                reexpansion: nodes.checked_mul(LEAF_REEXPANSION)?,
+                ..Expansion::term(&Rational::one(), width()?)?
+            }
+            .within()
+        }
         AtomView::Mul(product) => product.iter().try_fold(Expansion::unit(), |total, factor| {
             total.times(bounded_expansion(factor, in_dots)?)
         }),
@@ -1264,6 +1351,66 @@ fn bounded_expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
             }
         }
     }
+}
+
+/// Whether `expand_in(dot)` returns `view` unchanged, following
+/// `expand_no_norm` (`src/expand.rs`): a subexpression without `dot`, a
+/// number, a variable and a function (whose arguments are never expanded) are
+/// left as they are, a sum if all its terms are, a product if all its factors
+/// are and none is a sum with `dot` (which it would distribute), and a power
+/// if its base and exponent are and its base is neither a sum nor a product
+/// (which an integer exponent expands or distributes over). An unchanged
+/// result is not normalized again, so `expand_in(dot)` is then the identity.
+/// Conservative: `false` may also be returned for some unchanged `view`.
+fn expands_trivially_in_dot(view: AtomView) -> bool {
+    /// `(contains dot, unchanged)`.
+    fn visit(view: AtomView) -> (bool, bool) {
+        let (dot, unchanged) = match view {
+            AtomView::Num(_) => (false, true),
+            AtomView::Var(variable) => (variable.get_symbol() == S.dot, true),
+            AtomView::Fun(_) => (contains_dot(view), true),
+            AtomView::Add(sum) => sum.iter().fold((false, true), |(dot, unchanged), term| {
+                let (term_dot, term_unchanged) = visit(term);
+                (dot || term_dot, unchanged && term_unchanged)
+            }),
+            AtomView::Mul(product) => {
+                product
+                    .iter()
+                    .fold((false, true), |(dot, unchanged), factor| {
+                        let (factor_dot, factor_unchanged) = visit(factor);
+                        let distributed = factor_dot && matches!(factor, AtomView::Add(_));
+                        (
+                            dot || factor_dot,
+                            unchanged && factor_unchanged && !distributed,
+                        )
+                    })
+            }
+            AtomView::Pow(pow) => {
+                let (base_dot, base_unchanged) = visit(pow.get_base());
+                let (exponent_dot, exponent_unchanged) = visit(pow.get_exp());
+                let expanded = matches!(pow.get_base(), AtomView::Add(_) | AtomView::Mul(_));
+                (
+                    base_dot || exponent_dot,
+                    base_unchanged && exponent_unchanged && !expanded,
+                )
+            }
+        };
+        (dot, !dot || unchanged)
+    }
+    visit(view).1
+}
+
+/// `numerator` distributed over the scalar products (`expand_in(dot)`), or
+/// `None` when that distribution is beyond the limits of [`expansion`]. A
+/// numerator that `expand_in(dot)` leaves unchanged
+/// ([`expands_trivially_in_dot`]) is returned as it is, whatever its bounds:
+/// its terms are already distinct, so no coefficients merge.
+fn distribute_in_dots(numerator: AtomView) -> Option<Atom> {
+    if expands_trivially_in_dot(numerator) {
+        return Some(numerator.to_owned());
+    }
+    expansion(numerator, true)?;
+    Some(numerator.to_owned().expand_in(Atom::var(S.dot)))
 }
 
 /// Exact value of a coefficient with its variables at `point` and its opaque
@@ -1359,9 +1506,8 @@ impl NumeratorGroups {
         if let Some(regulator) = regulator
             && opaque
             && has_opaque_atom(numerator)
-            && expansion(numerator, true).is_some()
+            && let Some(distributed) = distribute_in_dots(numerator)
         {
-            let distributed = numerator.to_owned().expand_in(Atom::var(S.dot));
             let regulated = Self::regulated(distributed.as_view(), regulator);
             // A stopped screen is not retried through another grammar.
             if matches!(regulated, Ok(_) | Err(Refusal::Stopped(_))) {
@@ -1383,10 +1529,10 @@ impl NumeratorGroups {
             // times further factors) is distributed over the scalar products;
             // the coefficients stay whole. A distribution beyond the limits
             // of [`expansion`] keeps the refusal.
-            Err(Refusal::LoopFactor(_)) if tensor && expansion(numerator, true).is_some() => {
-                let distributed = numerator.to_owned().expand_in(Atom::var(S.dot));
-                Self::group(distributed.as_view(), true)
-            }
+            Err(Refusal::LoopFactor(reason)) if tensor => match distribute_in_dots(numerator) {
+                Some(distributed) => Self::group(distributed.as_view(), true),
+                None => Err(Refusal::LoopFactor(reason)),
+            },
             grouped => grouped,
         }
     }
@@ -2891,6 +3037,178 @@ mod tests {
                 "{factor}"
             );
         }
+    }
+
+    /// Normalization merges like terms of the expansion, so a sum brings the
+    /// coefficients of its summands to a common denominator: with
+    /// `P = 2^100000` and `Q = P + 1`, `((D₁ + 1) (x + 1/P) - x + 1/Q)^2`
+    /// becomes `D₁ (x + 1/P) + 1/P + 1/Q` squared, whose `(1/P + 1/Q)^2` has
+    /// a denominator of about 400000 bits, and `expand_in(dot)` walks through
+    /// function arguments in its test for `dot`, so `f(U)`, with `U` a product
+    /// of 6000 variables, costs as much as `U` in each mixed term of
+    /// `(D₂ + (D₁ + f(U))^-1024)^-1`. Both are refused before `expand` or
+    /// `expand_in(dot)` runs, by the helper and through the
+    /// [`NumeratorGroups`] entry points. The bound covers the merged
+    /// coefficients of the actual expansion, small shapes stay accepted, and a
+    /// numerator that `expand_in(dot)` leaves unchanged takes the regulated
+    /// route whatever the bits of its distinct terms.
+    #[test]
+    fn merged_coefficients_and_function_arguments_are_bounded_before_expanding() {
+        Vakint::initialize_vakint_symbols();
+        let regulator = variable("ε");
+        let parse = |text: &str| vk_parse!(text).unwrap();
+        let dot = |i: usize| parse(&format!("dot(p({i}),p({i}))"));
+        let x = parse("x");
+        let units_text = |count: usize| {
+            (1..=count)
+                .map(|i| format!("dot(p({i}),p({i}))"))
+                .collect::<Vec<_>>()
+                .join("+")
+        };
+        let merged = |p: &Integer, q: &Integer, exponent: i64| {
+            ((dot(1) + Atom::num(1)) * (&x + Atom::num(Rational::from(p.clone()).inv())) - &x
+                + Atom::num(Rational::from(q.clone()).inv()))
+            .pow(Atom::num(exponent))
+        };
+        let nested =
+            |inner: &Atom| (dot(2) + (dot(1) + inner).pow(Atom::num(-1024))).pow(Atom::num(-1));
+        let product_of_sums = |factor: &Atom| {
+            factor * parse("g(hedge(1,1),hedge(2,1))*(x*dot(k(1),k(1))+dot(k(2),k(2)))")
+        };
+        let product = parse(
+            &(1..=6000)
+                .map(|i| format!("x{i}"))
+                .collect::<Vec<_>>()
+                .join("*"),
+        );
+        let function = parse(&format!("f({product})"));
+
+        // Denominators of a sum add up, numerators keep the largest excess.
+        let wide = Integer::new(2).pow(100_000);
+        let coprime = &wide + &Integer::one();
+        let terms = parse(&format!("x/{wide}+y/{coprime}"));
+        let leaf = dot_free_leaf(terms.as_view()).unwrap();
+        assert_eq!((leaf.numerator, leaf.denominator), (100_002, 200_002));
+        let sum = parse(&format!("dot(p(1),p(1))/{wide}+dot(p(2),p(2))/{coprime}"));
+        let size = expansion(sum.as_view(), false).unwrap();
+        assert_eq!((size.numerator, size.denominator), (100_002, 200_002));
+        // Unit coefficients add only the bits of their count.
+        let units = parse(&units_text(64));
+        let size = expansion(units.as_view(), true).unwrap();
+        assert_eq!((size.terms, size.numerator, size.denominator), (64, 6, 0));
+
+        // Each atom inside the arguments of a function is charged.
+        assert_eq!(atom_nodes(function.as_view()), Some(6002));
+        assert_eq!(atom_nodes(dot(1).as_view()), Some(5));
+        assert_eq!(dot_free_size(function.as_view()).unwrap().nodes, 6002);
+        let size = bounded_expansion(function.as_view(), false).unwrap();
+        assert_eq!((size.work, size.reexpansion), (6002, 18006));
+        // A power of a sum of 20 scalar products (5 atoms each) stays within
+        // the work limit: 42504 terms of 301 steps each.
+        let power = parse(&format!("({})^5", units_text(20)));
+        for in_dots in [false, true] {
+            let size = expansion(power.as_view(), in_dots).unwrap();
+            assert_eq!((size.terms, size.work), (42504, 12_793_807));
+            assert!(size.work < MAX_EXPANSION_WORK);
+        }
+
+        for factor in [merged(&wide, &coprime, 2), nested(&function)] {
+            let text = excerpt(factor.as_view());
+            for in_dots in [false, true] {
+                assert!(expansion(factor.as_view(), in_dots).is_none(), "{text}");
+            }
+            assert!(fraction_size(factor.as_view()).is_none(), "{text}");
+            assert!(!expands_trivially_in_dot(factor.as_view()), "{text}");
+            let numerator = product_of_sums(&factor);
+            assert!(expansion(numerator.as_view(), true).is_none(), "{text}");
+            for given in [None, Some(regulator)] {
+                let refusal = NumeratorGroups::try_new_regulated(numerator.as_view(), true, given)
+                    .err()
+                    .unwrap();
+                assert!(
+                    matches!(refusal, Refusal::LoopFactor(_) | Refusal::Coefficient(_)),
+                    "{text}: {refusal}"
+                );
+            }
+        }
+
+        // The bound covers the merged coefficients of the actual expansion.
+        let moderate = Integer::new(2).pow(1000);
+        let factor = merged(&moderate, &(&moderate + &Integer::one()), 2);
+        for in_dots in [false, true] {
+            let bound = expansion(factor.as_view(), in_dots).unwrap();
+            let expanded = if in_dots {
+                factor.expand_in(Atom::var(S.dot))
+            } else {
+                factor.expand()
+            };
+            let terms = match expanded.as_view() {
+                AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
+                term => vec![term],
+            };
+            let mut widest = 0;
+            for term in terms {
+                let factors = match term {
+                    AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                    factor => vec![factor],
+                };
+                for coefficient in factors.into_iter().filter_map(rational) {
+                    widest = widest.max(magnitude_bits(coefficient.denominator_ref()));
+                    assert!(magnitude_bits(coefficient.numerator_ref()) <= bound.numerator);
+                    assert!(magnitude_bits(coefficient.denominator_ref()) <= bound.denominator);
+                }
+            }
+            // `(1/P + 1/Q)^2` merges the two denominators.
+            assert!(widest > 4000, "{widest}");
+        }
+
+        // Small shapes stay within the bound (`f` itself is outside the
+        // grammar, and the numerator with it is refused as a coefficient).
+        let small = merged(&Integer::new(3), &Integer::new(5), 2);
+        for factor in [
+            &small,
+            &(dot(2) + (dot(1) + parse("f(x*y)")).pow(Atom::num(-2))).pow(Atom::num(-1)),
+        ] {
+            for in_dots in [false, true] {
+                assert!(expansion(factor.as_view(), in_dots).is_some(), "{factor}");
+            }
+            assert!(expansion(product_of_sums(factor).as_view(), true).is_some());
+        }
+        let numerator = product_of_sums(&small);
+        assert!(
+            NumeratorGroups::try_new_regulated(numerator.as_view(), true, Some(regulator)).is_ok()
+        );
+
+        // `expand_in(dot)` leaves a distributed numerator unchanged: its
+        // distinct terms do not merge, so it skips the bound.
+        let distributed = parse(&format!(
+            "{}*ε*g(hedge(1,1),hedge(2,1))*dot(k(1),k(1))+{}*ε^-1*g(hedge(1,1),hedge(2,1))*dot(k(2),k(2))",
+            wide_reciprocal(1),
+            wide_reciprocal(3)
+        ));
+        assert!(expansion(distributed.as_view(), true).is_none());
+        for unchanged in [
+            distributed.clone(),
+            parse("x*(1+y)*dot(k(1),k(1))^2+f(dot(k(1),k(2))+1)*(x+y)^-3"),
+            parse("(x+y)^2+dot(k(1),k(1))^-1"),
+        ] {
+            assert!(expands_trivially_in_dot(unchanged.as_view()), "{unchanged}");
+            assert_eq!(unchanged.expand_in(Atom::var(S.dot)), unchanged);
+        }
+        for changed in [
+            "(dot(k(1),k(1))+1)*x",
+            "(dot(k(1),k(1))+dot(k(2),k(2)))^2",
+            "(dot(k(1),k(1))+x)^-2",
+        ] {
+            let changed = parse(changed);
+            assert!(!expands_trivially_in_dot(changed.as_view()), "{changed}");
+            assert_ne!(changed.expand_in(Atom::var(S.dot)), changed);
+        }
+        let groups =
+            NumeratorGroups::try_new_regulated(distributed.as_view(), true, Some(regulator))
+                .unwrap();
+        assert_eq!(groups.shape(), (1, 2));
+        assert!(groups.regulator_points().is_some());
     }
 
     /// [`fraction_size`] bounds the integer denominator of a sum before and
