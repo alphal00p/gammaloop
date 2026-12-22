@@ -69,7 +69,7 @@ use symbolica::atom::representation::FunView;
 use symbolica::coefficient::CoefficientView;
 use symbolica::evaluate::Slot::{Const, Out, Param, Temp};
 use symbolica::evaluate::{
-    ComplexEvaluatorSettings, ExportedInstructions, InliningPolicy, Instruction,
+    ComplexEvaluatorSettings, EvaluatorComposer, ExportedInstructions, InliningPolicy, Instruction,
     JITCompiledEvaluator,
 };
 use symbolica::get_symbol;
@@ -3858,6 +3858,28 @@ impl GenericEvaluator {
             tree = tree
                 .vectorize(&dualizer)
                 .map_err(|error| eyre!("Failed to vectorize evaluator: {error}"))?;
+            // Root-scope vectorization unfolds every sum and product into
+            // binary instructions and skips common-subexpression elimination.
+            // Recompose the dual program to flatten them again and share equal
+            // dual components. Pair elimination costs more than it saves here.
+            let (mut composer, inputs) = EvaluatorComposer::new_with_inputs(tree.get_input_len());
+            match composer.add(&tree, &inputs) {
+                Ok(outputs) => {
+                    // The composer owns a copy; release the uncomposed program
+                    // before CSE. Finishing only rejects foreign output slots.
+                    drop(tree);
+                    tree = composer
+                        .finish(
+                            &outputs,
+                            optimization_settings.clone().cpe_iterations(Some(0)),
+                        )
+                        .map_err(|error| eyre!("Failed to optimize dual evaluator: {error}"))?;
+                }
+                Err(error) => tracing::warn!(
+                    %error,
+                    "Keeping the dual evaluator without common-subexpression elimination"
+                ),
+            }
         }
         if !real_params.is_empty() {
             // Physical integrands only take sqrt of non-negative real invariants
@@ -7884,6 +7906,62 @@ mod tests {
                     dual_len,
                 );
             }
+        }
+    }
+
+    #[test]
+    fn dual_composition_preserves_every_exact_component() {
+        test_initialise().unwrap();
+        let [x, y] = ["x", "y"]
+            .map(|name| Atom::var(symbol!(&format!("evaluator_test::dual_compose_{name}"))));
+        let shared = (&x * &y + 1).pow(2);
+        let guarded = Symbol::IF.call_args([&y - 1, &shared * &x * &x, (&shared + &x).pow(-1)]);
+        let expression = &shared * (&x + 2) + &guarded * &shared + (&x + &y).pow(3);
+        let params = [x, y];
+        let shape = crate::utils::hyperdual_utils::mixed_derivative_shape(&[2, 1]);
+        let composed = GenericEvaluator::new_from_raw_params(
+            [expression.clone()],
+            &params,
+            &FunctionMap::default(),
+            vec![],
+            OptimizationSettings::default(),
+            Some((shape.clone(), Vec::new())),
+            &EvaluatorSettings::default(),
+        )
+        .unwrap()
+        .rational
+        .unwrap();
+        let uncomposed: ExpressionEvaluator<SymComplex<Fraction<IntegerRing>>> = expression
+            .evaluator(&params)
+            .function_map(FunctionMap::default())
+            .optimization_settings(OptimizationSettings::default())
+            .build()
+            .unwrap()
+            .vectorize(&Dualizer::new(
+                HyperDual::<SymComplex<Rational>>::new(shape.clone()),
+                Vec::new(),
+            ))
+            .unwrap();
+        assert!(
+            composed.export_instructions().instructions.len()
+                <= uncomposed.export_instructions().instructions.len()
+        );
+        let mut composed = composed.into_ring_evaluator(&Q).unwrap();
+        let mut uncomposed = uncomposed.into_ring_evaluator(&Q).unwrap();
+        let seed = |direction: &[usize]| shape.iter().position(|c| c == direction).unwrap();
+        // Both guard branches, each seeded in its own derivative direction.
+        for y_value in [1, 2] {
+            let mut inputs = vec![Rational::from(0); params.len() * shape.len()];
+            inputs[0] = Rational::from((3, 2));
+            inputs[seed(&[1, 0])] = Rational::from(1);
+            inputs[shape.len()] = Rational::from(y_value);
+            inputs[shape.len() + seed(&[0, 1])] = Rational::from(1);
+            let mut expected = vec![Rational::from(0); shape.len()];
+            let mut actual = expected.clone();
+            uncomposed.evaluate(&inputs, &mut expected);
+            composed.evaluate(&inputs, &mut actual);
+            assert!(expected.iter().any(|component| !component.is_zero()));
+            assert_eq!(actual, expected);
         }
     }
 
