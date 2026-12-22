@@ -611,6 +611,7 @@ class ProducerTests(unittest.TestCase):
                 "gl1-thermal-tensors",
                 "gamma-star-ddbar-top-bubble",
                 "gl297-nnlo-thresholds",
+                "ghg-3l-uv",
                 "paper-massless-soft-cff4d-arb",
                 "gl04-q1-squared-ltd-vs-cff-4d",
             },
@@ -875,8 +876,63 @@ class ProducerTests(unittest.TestCase):
                 self.repository,
             )
 
+    def test_three_loop_probe_builds_qcd_uv_forests_from_hashed_graphs(self):
+        name = "ghg-3l-uv"
+        fixture = producer.Fixture.from_suite(self.suite, name, self.repository)
+        self.assertFalse(fixture.precise)
+        self.assertEqual(fixture.corpus["continuous_dimension"], 9)
+        self.assertEqual(fixture.corpus["discrete_dim"], [])
+        self.assertEqual(len(fixture.corpus["points"]), 2)
+        self.assertEqual(
+            fixture.metrics,
+            [
+                "generation_seconds",
+                "warm_runtime_seconds_per_sample.SingleParametric",
+                "generation_peak_ram_bytes",
+            ],
+        )
+        card = producer.tomllib.loads(fixture.card)
+        # Disabling subtraction would skip the forests and every power count;
+        # integrated counterterms stay off so local UV generation stays within budget.
+        uv = card["cli_settings"]["global"]["generation"]["uv"]
+        self.assertIs(uv["subtract_uv"], True)
+        self.assertIs(uv["generate_integrated"], False)
+        sampling = card["default_runtime_settings"]["sampling"]
+        self.assertEqual(sampling["graphs"], "summed")
+        self.assertEqual(sampling["orientations"], "summed")
+        self.assertIs(sampling["lmb_multichanneling"], False)
+        imports = [
+            command
+            for command in card["commands"]
+            if command.startswith("import graphs ")
+        ]
+        self.assertEqual(len(imports), 1)
+        self.assertEqual(shlex.split(imports[0])[2], "corpus-graphs.dot")
+        read_bytes = Path.read_bytes
+        for graph in ("d2", "d9"):
+            with self.subTest(graph=graph):
+                self.assertIn(f"digraph {graph} ", fixture.combined_dot)
+                graph_input = f"benchmarks/performance/ghost-self-energy-3l-{graph}.dot"
+                self.assertIn(graph_input, fixture.corpus["inputs"])
+                graph_path = self.repository / graph_input
+                graph_text = graph_path.read_text()
+                for lmb_id in (0, 1, 2):
+                    self.assertIn(f"[lmb_id={lmb_id} ", graph_text)
+
+                def changed_graph(path, graph_path=graph_path):
+                    contents = read_bytes(path)
+                    return contents + b"\n" if path == graph_path else contents
+
+                with patch.object(Path, "read_bytes", changed_graph):
+                    changed = producer.Fixture.from_suite(
+                        self.suite, name, self.repository
+                    )
+                self.assertNotEqual(
+                    fixture.hashes["fixture_sha256"], changed.hashes["fixture_sha256"]
+                )
+
     @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
-    def test_all_nineteen_cases_run_through_real_hyperfine_and_seal(self):
+    def test_all_twenty_cases_run_through_real_hyperfine_and_seal(self):
         from gammabench.snapshot import load, verify
 
         self.hyperfine_read.stop()
@@ -957,7 +1013,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 19)
+        self.assertEqual(len(main_cases), 20)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -995,7 +1051,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 20)
+        self.assertEqual(len(names), 21)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -1920,7 +1976,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 20), ("slow", 1), ("all", 21)):
+        for lane, count in (("fast", 21), ("slow", 1), ("all", 22)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
@@ -1951,6 +2007,7 @@ disable_threshold_subtraction = false
             self.assertEqual(
                 "paper-massless-soft-cff4d-arb" in selected, lane != "fast"
             )
+            self.assertEqual("ghg-3l-uv" in selected, lane != "slow")
             self.assertTrue(set(selected) <= cases.keys())
 
     def test_multigraph_scalar_fixture_hashes_all_inputs_and_combines_dot(self):
