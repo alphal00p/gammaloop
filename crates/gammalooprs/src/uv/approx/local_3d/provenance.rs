@@ -135,52 +135,54 @@ impl Local3DLoopRescaling {
                 })
                 .collect::<Vec<_>>()
         };
-        let (conceptual_branches, materialization) =
-            if current.renormalization_scheme() == ApproximationType::IR && current.dod() > 0 {
-                (
-                    vec![
-                        Local3DSignedBranch {
-                            branch: Local3DConceptualBranch::U,
-                            coefficient: 1,
-                        },
-                        Local3DSignedBranch {
-                            branch: Local3DConceptualBranch::S,
-                            coefficient: 1,
-                        },
-                        Local3DSignedBranch {
-                            branch: Local3DConceptualBranch::US,
-                            coefficient: -1,
-                        },
-                    ],
-                    Local3DMaterialization::FactorizedSoft,
-                )
-            } else if current.renormalization_scheme() == ApproximationType::OS {
-                (
-                    vec![
-                        Local3DSignedBranch {
-                            branch: Local3DConceptualBranch::U,
-                            coefficient: 1,
-                        },
-                        Local3DSignedBranch {
-                            branch: Local3DConceptualBranch::O,
-                            coefficient: 1,
-                        },
-                        Local3DSignedBranch {
-                            branch: Local3DConceptualBranch::UO,
-                            coefficient: -1,
-                        },
-                    ],
-                    Local3DMaterialization::FactorizedOnShell,
-                )
-            } else {
-                (
-                    vec![Local3DSignedBranch {
+        let (conceptual_branches, materialization) = if current.renormalization_scheme()
+            == ApproximationType::IR
+            && current.soft_taylor_order() >= 0
+        {
+            (
+                vec![
+                    Local3DSignedBranch {
                         branch: Local3DConceptualBranch::U,
                         coefficient: 1,
-                    }],
-                    Local3DMaterialization::DirectU,
-                )
-            };
+                    },
+                    Local3DSignedBranch {
+                        branch: Local3DConceptualBranch::S,
+                        coefficient: 1,
+                    },
+                    Local3DSignedBranch {
+                        branch: Local3DConceptualBranch::US,
+                        coefficient: -1,
+                    },
+                ],
+                Local3DMaterialization::FactorizedSoft,
+            )
+        } else if current.renormalization_scheme() == ApproximationType::OS {
+            (
+                vec![
+                    Local3DSignedBranch {
+                        branch: Local3DConceptualBranch::U,
+                        coefficient: 1,
+                    },
+                    Local3DSignedBranch {
+                        branch: Local3DConceptualBranch::O,
+                        coefficient: 1,
+                    },
+                    Local3DSignedBranch {
+                        branch: Local3DConceptualBranch::UO,
+                        coefficient: -1,
+                    },
+                ],
+                Local3DMaterialization::FactorizedOnShell,
+            )
+        } else {
+            (
+                vec![Local3DSignedBranch {
+                    branch: Local3DConceptualBranch::U,
+                    coefficient: 1,
+                }],
+                Local3DMaterialization::DirectU,
+            )
+        };
 
         Local3DProjectionStep {
             topo_order: current.topo_order(),

@@ -83,7 +83,7 @@ This follows the general idea in
 
 The main reason for owning the DSL is that GammaLoop needs composable tag groups and stable semantics around presence, absence, and explicit boolean values.
 
-- Use stable targets for broad subsystems such as `gammalooprs::uv::forest` or `gammalooprs::integrands::process::cross_section`.
+- Use stable targets for broad subsystems such as `gammalooprs::uv::hedge_poset` or `gammalooprs::integrands::process::cross_section`.
 - Add boolean event fields as composable tags.
 - Filter by field presence with `target[{tag_a,tag_b,!tag_c}]=debug`, or by displayed boolean values with `target[{#tag_a,#!tag_c}]=debug`.
 
@@ -102,7 +102,7 @@ The supported directive forms are:
 Notes:
 
 - Directives are comma-separated.
-- `target` is matched as a module-style prefix, so `gammalooprs::uv=debug` matches `gammalooprs::uv` and `gammalooprs::uv::forest`.
+- `target` is matched as a module-style prefix, so `gammalooprs::uv=debug` matches `gammalooprs::uv` and `gammalooprs::uv::hedge_poset`.
 - A directive without an explicit `=level` is treated as `=trace`.
 - Tag groups are conjunctions: `[{generation,uv}]` means both tags must match.
 - `!tag` means the field is absent.
@@ -132,7 +132,7 @@ Presence/absence-only directives stay on the lazy metadata path.
 
 - `generation`
 - `!inspect`
-- `gammalooprs::uv::forest[{generation,uv,!dump}]=debug`
+- `gammalooprs::uv::hedge_poset[{generation,uv,!dump}]=debug`
 
 These can be decided from the callsite target and declared field names alone, so the filter can answer `always` or `never` at callsite registration time.
 
@@ -154,14 +154,14 @@ When multiple directives match the same event, GammaLoop prefers the most specif
 - then the directive with more tag requirements wins
 - then later directives win if the earlier specificity is identical
 
-This lets broad directives such as `gammalooprs=info` coexist with narrow tag-specific directives such as `gammalooprs::uv::forest[{generation,uv,dump}]=debug`.
+This lets broad directives such as `gammalooprs=info` coexist with narrow tag-specific directives such as `gammalooprs::uv::approx::final_integrand[{generation,uv,dump}]=debug`.
 
 === Copy-pasteable display tags
 
 Display logs render boolean fields next to the source as a directive tag group:
 
 ```text
-@gammalooprs::uv::forest[{#generation, #uv, #!inspect}] DEBUG: message
+@gammalooprs::uv::approx::final_integrand[{#generation, #profile, #uv, #numerator, #dump}] DEBUG: Cograph numerator before residue mapping
 ```
 
 Every boolean field is rendered this way, not only the standard tag vocabulary. `true` becomes `#field_name`; `false` becomes `#!field_name`. These boolean fields are removed from the normal display field table.
@@ -175,7 +175,7 @@ gammaloop --logging-prefix full -l debug ...
 Then the text after `@` and before the log level can be copied into a directive by adding `=debug`, for example:
 
 ```toml
-display_directive = "gammalooprs::uv::forest[{#generation, #uv, #!inspect}]=debug"
+display_directive = "gammalooprs::uv::approx::final_integrand[{#generation, #profile, #uv, #numerator, #dump}]=debug"
 ```
 
 This copy-paste form assumes the display source is the module target. Enabling `full_line_source` adds file and line information to the source display, which is useful for locating code but is not a valid directive target.
@@ -262,11 +262,11 @@ Use the most general tag that accurately captures the reason you want to turn th
 === Example queries
 
 - all generation-time UV forest logs:
-  - `gammalooprs::uv::forest[{generation,uv}]=debug`
-- only the large UV forest dumps for orientation-dependent generation logs:
-  - `gammalooprs::uv::forest[{generation,uv,orientation,dump}]=debug`
+  - `gammalooprs::uv::hedge_poset[{generation,uv}]=debug`
+- only the large cograph-numerator dumps from final UV integrand assembly:
+  - `gammalooprs::uv::approx::final_integrand[{generation,uv,dump}]=debug`
 - UV forest term-by-term generation logs:
-  - `gammalooprs::uv::forest[{generation,uv,term}]=debug`
+  - `gammalooprs::uv::hedge_poset[{generation,uv,term}]=debug`
 - all integration-time subtraction debug in amplitude evaluation:
   - `gammalooprs::integrands::process::amplitude[{integration,subtraction}]=debug`
 - per-sample integration inspection in cross-section evaluation:
@@ -284,7 +284,7 @@ Example display directive:
 
 ```toml
 [cli_settings.global]
-display_directive = "gammaloop_api=info,gammalooprs=info,symbolica=off,poly::gcd=off,gammalooprs::uv::forest[{generation,uv,orientation,dump}]=debug"
+display_directive = "gammaloop_api=info,gammalooprs=info,symbolica=off,poly::gcd=off,gammalooprs::uv::approx::final_integrand[{generation,uv,dump}]=debug"
 ```
 
 == Unsupported `EnvFilter` syntax

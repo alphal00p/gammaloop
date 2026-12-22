@@ -14,6 +14,7 @@ use gammaloop_api::{
     state::ProcessRef,
 };
 use gammaloop_integration_tests::{clean_test, get_example_cli, get_tests_workspace_path};
+use gammalooprs::uv::ComponentTopology;
 use gammalooprs::{
     graph::edge::PossibleParticle,
     integrands::{
@@ -559,10 +560,8 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                         );
                         assert_eq!(
                             identifier,
-                            CTIdentifier::new(
-                                [-6, 6].into_iter().collect(),
-                                Some([6, 21].into_iter().collect())
-                            )
+                            CTIdentifier::new(vec![-6, 6], Some([6, 21].into_iter().collect()))
+                                .with_topology(ComponentTopology::SelfEnergy)
                         );
                         if case == GammaStarTtxCase::OsSamplingProbe {
                             let component = graph

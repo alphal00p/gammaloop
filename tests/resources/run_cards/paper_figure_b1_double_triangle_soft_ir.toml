@@ -47,7 +47,6 @@ generate = 1
 generate_integrated = false
 add_marker = false
 inner_products = true
-orchestrator = "hedge_poset"
 
 # The parent CFF has many valid orientations.  This deterministic nonzero
 # signature is enumerated and audited by the acceptance test before generation,
@@ -59,7 +58,7 @@ pat = "(0,0,-,-,-,+,-,-,+,-)"
 prescription = "IR"
 
 [cli_settings.global.generation.uv.renormalization_prescription.overrides.ct_identifier]
-external_pdg_set = [-21, 21]
+external_pdg_set = [21, 21]
 internal_pdg_set = [1]
 
 # Both this photon self-energy and its massless-quark gluon bubble are
@@ -70,7 +69,7 @@ internal_pdg_set = [1]
 prescription = "IR"
 
 [cli_settings.global.generation.uv.renormalization_prescription.overrides.ct_identifier]
-external_pdg_set = [-22, 22]
+external_pdg_set = [22, 22]
 internal_pdg_set = [1, 21]
 
 [cli_settings.global.generation.tropical_subgraph_table]

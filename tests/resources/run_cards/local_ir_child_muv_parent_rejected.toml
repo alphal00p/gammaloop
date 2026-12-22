@@ -30,13 +30,12 @@ display_directive = "off"
 generate_integrated = false
 add_marker = false
 inner_products = true
-orchestrator = "hedge_poset"
 
 [[cli_settings.global.generation.uv.renormalization_prescription.overrides]]
 prescription = "IR"
 
 [cli_settings.global.generation.uv.renormalization_prescription.overrides.ct_identifier]
-external_pdg_set = [-1001, 1001]
+external_pdg_set = [1001, 1001]
 internal_pdg_set = [1002]
 
 [cli_settings.global.generation.tropical_subgraph_table]

@@ -6,7 +6,7 @@ use color_eyre::Result;
 use eyre::eyre;
 use linnet::half_edge::{
     HedgeGraph, PowersetIterator,
-    involution::{Flow, Hedge},
+    involution::Hedge,
     subgraph::{
         Cycle, InternalSubGraph, ModifySubSet, PairwiseSubSetOps, SuBitGraph, SubGraphLike,
         SubGraphOps, SubSetLike, SubSetOps, subset::SubSet,
@@ -20,6 +20,9 @@ use symbolica::{
 };
 use tracing::debug;
 
+use crate::debug_tags;
+use crate::uv::settings::CTIdentifier;
+use crate::uv::{ApproximationType, SchemeResolver, SpinneyClass, UVgenerationSettings};
 use crate::{
     graph::{Edge, FeynmanGraph, Graph, HedgeData, LMBext, LoopMomentumBasis, Vertex},
     integrands::process::param_builder::ParamBuilderGraph,
@@ -28,10 +31,9 @@ use crate::{
     numerator::{AppliedFeynmanRule, GetSingleAtom, Numerator},
     settings::global::MediumSettings,
     utils::{GS, W_},
-    uv::{ApproximationType, UVgenerationSettings, settings::CTIdentifier},
 };
 
-use super::{Spinney, Wood};
+use super::Spinney;
 
 pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     fn n_loops<S: SubGraphLike, E, V, H>(&self, subgraph: &S) -> usize
@@ -61,30 +63,14 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         edge_powers: T,
     ) -> Atom;
 
-    fn boundary_pdg_set<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
-        &self,
-        subgraph: &S,
-        model: &Model,
-    ) -> BTreeSet<isize>
-    where
-        Self: AsRef<HedgeGraph<E, V, H>>,
-    {
-        let graph = self.as_ref();
-        graph
-            .full_crown(subgraph)
-            .included_iter()
-            .filter_map(|hedge| {
-                let edge_id = graph[&hedge];
-                graph[edge_id].particle_pdg_code(model).map(|pdg| {
-                    if graph.flow(hedge) == Flow::Source {
-                        -pdg
-                    } else {
-                        pdg
-                    }
-                })
-            })
-            .collect()
-    }
+    /// Canonical identity of a component: the codes of its boundary legs with
+    /// every particle incoming, its internal particles and its topology. An
+    /// outgoing particle enters as its antiparticle, so a self-conjugate one has
+    /// the same code whatever the edge direction. Dummy edges are not legs.
+    fn ct_identifier(&self, component: &SuBitGraph, model: &Model) -> CTIdentifier;
+
+    /// Classify a connected component with apparent degree `dod`.
+    fn spinney_class(&self, component: &SuBitGraph, model: &Model, dod: i32) -> SpinneyClass;
 
     fn internal_pdg_set<E: UVE, V, H, S: SubGraphLike>(
         &self,
@@ -119,60 +105,41 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         })
     }
 
-    fn ct_identifier<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
-        &self,
-        subgraph: &S,
-        model: &Model,
-    ) -> CTIdentifier
-    where
-        Self: AsRef<HedgeGraph<E, V, H>>,
-    {
-        CTIdentifier::new(
-            self.boundary_pdg_set(subgraph, model),
-            Some(self.internal_pdg_set(subgraph, model)),
-        )
-    }
-
-    fn approximation_scheme<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
-        &self,
-        subgraph: &S,
-        model: &Model,
-        settings: &UVgenerationSettings,
-        dod: i32,
-    ) -> ApproximationType
-    where
-        Self: AsRef<HedgeGraph<E, V, H>>,
-    {
-        settings.approximation_scheme_for(
-            &self.ct_identifier(subgraph, model),
-            dod,
-            self.has_massive_boundary_external(subgraph, model),
-        )
-    }
-
-    fn classify_spinney<E: UVE, V, H>(
+    fn classify_spinney<E, V, H>(
         &self,
         spinney: InternalSubGraph,
         model: &Model,
-        settings: &UVgenerationSettings,
+        resolver: &SchemeResolver<'_>,
         lmb: &LoopMomentumBasis,
     ) -> Result<Option<Spinney>>
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
+        // The empty spinney is the root of every forest, not a vacuum
+        // component: no prescription may remove it.
+        if spinney.is_empty() {
+            return Ok(Some(Spinney::empty(self)));
+        }
         let dod = self.compute_dod(&spinney.filter);
         if dod < 0 {
             return Ok(None);
         }
 
-        let renormalization_scheme =
-            self.approximation_scheme(&spinney.filter, model, settings, dod);
-
-        if renormalization_scheme != ApproximationType::Unsubtracted {
-            Spinney::with_scheme(spinney, self, lmb, renormalization_scheme, dod)
-        } else {
-            Ok(None)
+        let class = self.spinney_class(&spinney.filter, model, dod);
+        let resolution = resolver.resolve(&class);
+        debug_tags!(#uv, #inspect;
+            stage = "classify_spinney",
+            component = %spinney.string_label(),
+            scheme = %class.label(resolution.scheme),
+            source = %resolution.source,
+            file.class = ?class,
+            "Resolved the renormalization scheme of a UV component"
+        );
+        if resolution.scheme == ApproximationType::Unsubtracted {
+            return Ok(None);
         }
+        let spinney = Spinney::with_scheme(spinney, self, lmb, resolution.scheme, dod)?;
+        Ok(spinney.map(|spinney| spinney.with_class(class)))
     }
 
     fn classified_spinneys<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
@@ -189,6 +156,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
             return Ok(vec![Spinney::empty(self)]);
         }
 
+        let resolver = settings.renormalization_prescription.bind(model)?;
         let graph = self.as_ref();
         let (connected, disconnected): (Vec<_>, Vec<_>) = self
             .spinneys(subgraph)
@@ -198,7 +166,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         let mut classified: Vec<_> = connected
             .into_iter()
             .filter_map(|spinney| {
-                self.classify_spinney(spinney, model, settings, lmb)
+                self.classify_spinney(spinney, model, &resolver, lmb)
                     .transpose()
             })
             .collect::<Result<_>>()?;
@@ -324,38 +292,6 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
             limits.push((ls, series));
         }
         limits
-    }
-
-    fn wood<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
-        &self,
-        subgraph: &S,
-        model: &Model,
-    ) -> Result<Wood>
-    where
-        Self: AsRef<HedgeGraph<E, V, H>>,
-    {
-        self.wood_with_settings(
-            subgraph,
-            model,
-            &UVgenerationSettings::default(),
-            &self.as_ref().lmb_of(&self.as_ref().full_filter()),
-        )
-    }
-
-    fn wood_with_settings<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
-        &self,
-        subgraph: &S,
-        model: &Model,
-        settings: &UVgenerationSettings,
-        lmb: &LoopMomentumBasis,
-    ) -> Result<Wood>
-    where
-        Self: AsRef<HedgeGraph<E, V, H>>,
-    {
-        Ok(Wood::from_spinneys(
-            self.classified_spinneys(subgraph, model, settings, lmb)?,
-            self,
-        ))
     }
 
     fn compute_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(&self, subgraph: &S) -> i32;
@@ -498,6 +434,14 @@ impl Graph {
 }
 
 impl UltravioletGraph for Graph {
+    fn ct_identifier(&self, component: &SuBitGraph, model: &Model) -> CTIdentifier {
+        self.component_identifier(component, model)
+    }
+
+    fn spinney_class(&self, component: &SuBitGraph, model: &Model, dod: i32) -> SpinneyClass {
+        self.component_class(component, model, dod)
+    }
+
     fn dummy_less_full_crown<S: SubGraphLike>(&self, subgraph: &S) -> S::Base
     where
         S::Base: ModifySubSet<Hedge>,

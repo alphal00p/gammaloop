@@ -1860,7 +1860,10 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // history (`ExplicitIndexOccurrences`) in favor of live public/private
 // bindings and regional/raw leaf facts. States through version 28 require
 // regeneration.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 29;
+// Version 30 removes the UV forest orchestrator selector and adopts the
+// per-component renormalization prescription layout in the positional
+// generation settings. States through version 29 require regeneration.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 30;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -4437,7 +4440,7 @@ mod tests {
         let manifest = load_state_manifest(temp.path()).unwrap();
         // The load guard accepts only the current constant; pin its value so a
         // layout bump must revisit this replay fixture.
-        assert_eq!(manifest.version, 29);
+        assert_eq!(manifest.version, 30);
         assert!(manifest
             .ufo_print_symbols
             .contains(&"orphan_ufo_printer".to_owned()));
@@ -4593,7 +4596,6 @@ mod tests {
         use gammalooprs::cff::expression::AllOrientations;
         use gammalooprs::cff::surface::GammaLoopSurfaceCache;
         use gammalooprs::uv::export::UVForestExportSettings;
-        use gammalooprs::uv::UVOrchestrator;
 
         test_initialise()?;
         for (folder, source, model) in [
@@ -4634,7 +4636,6 @@ mod tests {
             }
             let mut settings = GlobalSettings::default();
             settings.n_cores.generate = 1;
-            settings.generation.uv.orchestrator = UVOrchestrator::HedgePoset;
             assert!(!settings.generation.evaluator.compile);
             assert!(!settings.generation.evaluator.store_atom);
             assert!(settings.generation.uv.subtract_uv);

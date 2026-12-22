@@ -2501,10 +2501,9 @@ impl QcdMassReference {
             },
             ..Default::default()
         };
-        // CTIdentifier signs even self-conjugate outgoing gluons. Retain
-        // both native orientations, then attach through model conjugation.
-        let selectors =
-            [-21, 21].map(|gluon| CTIdentifier::new(BTreeSet::from([-6, 6, gluon]), None));
+        // One selector covers both native gluon orientations; attach through
+        // model conjugation below.
+        let selector = CTIdentifier::new(vec![-6, 6, 21], None);
         let pi = Atom::var(symbolica::atom::Symbol::PI);
         let epsilon = Atom::var(GS.dim_epsilon);
         // Independent single-scale vacuum references at mu=M=1, SU(3).
@@ -2611,9 +2610,7 @@ impl QcdMassReference {
                 if spinney.n_components() != 1
                     || spinney.dod != 0
                     || graph.n_loops(spinney.filter()) != 1
-                    || !selectors.iter().any(|selector| {
-                        selector.matches(&graph.ct_identifier(spinney.filter(), model))
-                    })
+                    || !selector.matches(&graph.ct_identifier(spinney.filter(), model))
                 {
                     continue;
                 }

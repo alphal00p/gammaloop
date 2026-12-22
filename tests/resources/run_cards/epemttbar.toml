@@ -8,7 +8,7 @@ commands = [
 ]
 
 [cli_settings.global]
-logfile_directive = "off,symbolica=off,poly::gcd=off,gammalooprs::uv::forest=debug,gammalooprs::uv::approx=debug"
+logfile_directive = "off,symbolica=off,poly::gcd=off,gammalooprs::uv::hedge_poset=debug,gammalooprs::uv::approx=debug"
 display_directive = "gammaloop_api=info,gammalooprs=info"
 
 [cli_settings.global.generation.uv]

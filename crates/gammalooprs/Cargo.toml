@@ -21,7 +21,6 @@ symbolica-notation = { workspace = true }
 dyn-clone = "1.0.17"
 feynkit-amplitude = { workspace = true }
 ahash = { workspace = true, features = ["serde"] }
-base62 = "2.2.4"
 bincode = { workspace = true, features = ["serde"] }
 bincode-trait-derive = { workspace = true }
 clarabel = "0"
@@ -65,7 +64,6 @@ schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde_yaml = { workspace = true }
-slotmap = { version = "1.1.1", features = ["serde"] }
 smallvec = { version = "1.15.1", features = ["const_generics", "serde"] }
 smartstring = { workspace = true, features = ["serde"] }
 spenso = { workspace = true, features = ["native-code-generation", "symbolica"] }

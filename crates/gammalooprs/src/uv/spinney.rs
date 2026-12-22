@@ -9,10 +9,9 @@ use linnet::half_edge::{
 };
 use tracing::debug;
 
-use crate::{
-    graph::{LMBext, LoopMomentumBasis, cuts::CutSet},
-    uv::{ApproximationType, UltravioletGraph},
-};
+use crate::graph::cuts::CutSet;
+use crate::graph::{LMBext, LoopMomentumBasis};
+use crate::uv::{ApproximationType, SpinneyClass, UltravioletGraph};
 
 #[derive(Clone, Debug, Eq)]
 pub struct Spinney {
@@ -24,6 +23,7 @@ pub struct Spinney {
     /// carry the renormalization schemes that determine the approximation.
     pub renormalization_scheme: ApproximationType,
     max_comp_loop_count: usize,
+    class: Option<SpinneyClass>,
 }
 
 impl LogMessage for Spinney {
@@ -51,6 +51,7 @@ impl Spinney {
             lmb: g.empty_lmb(),
             renormalization_scheme: ApproximationType::MUV,
             max_comp_loop_count: 0,
+            class: None,
         }
     }
 
@@ -109,7 +110,27 @@ impl Spinney {
             subgraph,
             renormalization_scheme,
             max_comp_loop_count,
+            class: None,
         }))
+    }
+
+    pub(crate) fn with_class(mut self, class: SpinneyClass) -> Self {
+        self.class = Some(class);
+        self
+    }
+
+    /// Classification that selected the scheme of a connected component.
+    /// Disconnected unions have none: their factors carry their own.
+    pub fn class(&self) -> Option<&SpinneyClass> {
+        self.class.as_ref()
+    }
+
+    /// Highest order in the external momenta that the soft operator subtracts,
+    /// which can exceed `dod - 1`; see [`SpinneyClass::soft_taylor_order`].
+    pub fn soft_taylor_order(&self) -> i32 {
+        self.class
+            .as_ref()
+            .map_or(self.dod - 1, |class| class.soft_taylor_order)
     }
 
     pub fn filter(&self) -> &SuBitGraph {

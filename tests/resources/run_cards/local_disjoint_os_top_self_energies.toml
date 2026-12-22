@@ -40,7 +40,6 @@ display_directive = "info"
 generate_integrated = false
 add_marker = false
 inner_products = true
-orchestrator = "hedge_poset"
 
 [[cli_settings.global.generation.uv.renormalization_prescription.overrides]]
 prescription = "OS"

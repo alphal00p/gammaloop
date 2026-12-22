@@ -460,7 +460,6 @@ explicit_orientation_sum_only = false
 generate_integrated = false
 add_marker = false
 inner_products = true
-orchestrator = "hedge_poset"
 [generation.uv.renormalization_prescription]
 massive_power_divergent = "OS"
 [generation.threshold_subtraction]
@@ -757,7 +756,6 @@ explicit_orientation_sum_only = true
 generate_integrated = false
 add_marker = false
 inner_products = true
-orchestrator = "hedge_poset"
 [generation.uv.renormalization_prescription]
 massive_power_divergent = "OS"
 massless_power_divergent = "Unsubtracted"
