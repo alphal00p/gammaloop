@@ -77,6 +77,9 @@ from a selected event with no valid entries. Results preserve repeated entries a
 precision-generic complex weight modifiers, sorted by canonical bin position including flows.
 Classification shares histogram-local selection, coordinate transforms and binning with
 accumulation. Weighting and group-local mitigation take place when the draw is filled.
+`classify_with_margin` returns the same entries with the event's dimensionless distances to every
+applicable sharp selector bound and bin edge (`boundary_distances`), and their minimum (`margin`),
+which vanishes linearly where the classification switches. Discrete bins have no such edges.
 GammaLoop's native adapter forwards this context API: convert a diagnostic event once with
 `to_observable_event`, then pass the converted event to its runtime's `event_classifier`.
 
@@ -111,6 +114,48 @@ With $lambda = (-1, 1)$ over the backward and forward bins, $F - B = lambda^T mu
 $lambda^T Sigma lambda = "Var"(B) + "Var"(F) - 2 "Cov"(B, F)$, using
 `HistogramSnapshot::variance` and `HistogramSnapshot::covariance`. Ratios such as
 $A_"FB" = (F - B) / (F + B)$ follow from the same covariance by linear error propagation.
+
+Smooth angular moments use `computation = "moments"` with a scalar `quantity` and a
+`moments` basis: `monomial` and `legendre` take a `degree`, and `polynomials` takes explicit
+coefficients in ascending powers. Each selected object fills discrete bin $i$ of a
+`domain = { type = "moments" }` histogram with weight modifier $p_i(x)$, so classification
+returns the same signed modifiers that accumulation multiplies by the event weight. The
+single polynomial $1.5 cos theta$ gives the smooth forward-backward numerator, and the three
+monomials $(1, c, c^2)$ give the helicity cross sections
+$sigma_T = 5 M_2 - M_0$, $sigma_L = 2 M_0 - 5 M_2$ and $sigma_A = 2 M_1$ of
+$(3/8)(1 + c^2) sigma_T + (3/4)(1 - c^2) sigma_L + (3/4) c sigma_A$. With full covariance one
+histogram records their exact draw-level covariance:
+
+```toml
+[quantities.top_moments]
+type = "particle"
+pdgs = [6]
+computation = "moments"
+quantity = "CosTheta"
+beam_pdg = 11
+moments = { basis = "monomial", degree = 2 }
+
+[quantities.top_afb]
+type = "particle"
+pdgs = [6]
+computation = "moments"
+quantity = "CosTheta"
+beam_pdg = 11
+moments = { basis = "polynomials", coefficients = [[0.0, 1.5]] }
+
+[observables.top_moments]
+quantity = "top_moments"
+domain = { type = "moments" }
+covariance = { type = "full" }
+```
+
+Moment quantities fill every moment of each object, so their histograms keep
+`entry_selection = "all"` and selectors reject them. Fills of one draw are summed per bin across
+cuts and groups at the widest precision of their events, with Neumaier compensation, and rounded to
+binary64 once, so large cancelling bare and counterterm weights keep their small net.
+`combine_same_draw` compensates the sum of its parts too, but each part was already rounded:
+the fills $[2^53, 1]$ and $[-2^53]$ give one in a single draw and zero as two parts. Keep
+cancelling fills in the same `prepare_sample` call.
 
 *Behavior change for existing cards.* A positive finite `misbinning_max_normalized_distance`
 now selects connected-cluster averaging. Previously a distance-only card selected opposite-sign
@@ -460,7 +505,8 @@ one correlated draw, call `definition.combine_same_draw(parts)` on their prepare
 then accumulate that result once. This sums bin weights before squaring or forming cross moments;
 each group's weights and mitigation have already been applied. Even an empty collection represents one
 empty draw when accumulated. Inputs are validated without first squaring them, so individually
-large, cancelling contributions do not prematurely overflow their second moments.
+large, cancelling contributions do not prematurely overflow their second moments. Combination
+fails if a bin sum, including its compensation, overflows binary64.
 
 Each part must contain complete event groups. Clusters that straddle two parts cannot
 be reconstructed from binned contributions. The caller establishes draw identity and prevents duplicates;

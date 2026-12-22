@@ -16,7 +16,7 @@ use tabled::settings::Style;
 use tabled::settings::style::HorizontalLine;
 use tabled::{Table, Tabled};
 
-#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CutInfo {
     pub particle_pdgs: (SmallVec<[isize; 2]>, SmallVec<[isize; 4]>),
     pub cut_id: usize,
@@ -106,6 +106,20 @@ impl<T: FloatLike> GenericEventGroupList<T> {
                 .map(GenericEventGroup::from_f64)
                 .collect(),
         )
+    }
+
+    /// Whether `reported` still holds the `f64` rounding of these events, as made by
+    /// [`Self::to_f64`], in every input of an observable: momenta, particle identities,
+    /// provenance and weight.
+    pub(crate) fn are_reported_by(&self, reported: &EventGroupList) -> bool {
+        self.len() == reported.len()
+            && self.iter().zip(reported.iter()).all(|(group, reported)| {
+                group.len() == reported.len()
+                    && group
+                        .iter()
+                        .zip(reported.iter())
+                        .all(|(event, reported)| event.is_reported_by(reported))
+            })
     }
 
     pub fn push_singleton(&mut self, event: GenericEvent<T>) {
@@ -432,6 +446,35 @@ impl<T: FloatLike> GenericEvent<T> {
         for momentum in self.kinematic_configuration.1.iter_mut() {
             *momentum = rotation.inverse_rotate_four(momentum);
         }
+    }
+
+    /// See [`GenericEventGroupList::are_reported_by`]. Compares bits, so that a reported NaN
+    /// weight still matches.
+    fn is_reported_by(&self, reported: &Event) -> bool {
+        let bits = |momentum: &FourMomentum<F<f64>>| {
+            [
+                momentum.temporal.value,
+                momentum.spatial.px,
+                momentum.spatial.py,
+                momentum.spatial.pz,
+            ]
+            .map(|component| component.0.to_bits())
+        };
+        let same_momenta = |native: &[FourMomentum<F<T>>], reported: &[FourMomentum<F<f64>>]| {
+            native.len() == reported.len()
+                && native
+                    .iter()
+                    .zip(reported)
+                    .all(|(native, reported)| bits(&native.to_f64()) == bits(reported))
+        };
+        let weight = into_complex_ff64(&self.weight);
+        let (incoming, outgoing) = &self.kinematic_configuration;
+        let (reported_incoming, reported_outgoing) = &reported.kinematic_configuration;
+        [weight.re, weight.im].map(|value| value.0.to_bits())
+            == [reported.weight.re, reported.weight.im].map(|value| value.0.to_bits())
+            && self.cut_info == reported.cut_info
+            && same_momenta(incoming, reported_incoming)
+            && same_momenta(outgoing, reported_outgoing)
     }
 
     pub fn to_f64(&self) -> Event {

@@ -524,13 +524,14 @@ domain = { type = "explicit_range", min = 0, max = 64 }
         },
     )?;
 
-    let evaluation = result.sample.evaluation;
+    let sample = result.sample;
+    let evaluation = &sample.evaluation;
     let mut accumulator = cli
         .state
         .process_list
         .get_integrand_mut(process_id, &integrand_name)?
         .new_observable_accumulator()?;
-    accumulator.accumulate_sample(&evaluation.event_groups, &evaluation.integrator_weight)?;
+    sample.accumulate_observables(&mut accumulator, &evaluation.integrator_weight)?;
     let observables = accumulator.snapshot_bundle()?;
     let metadata = evaluation
         .evaluation_metadata

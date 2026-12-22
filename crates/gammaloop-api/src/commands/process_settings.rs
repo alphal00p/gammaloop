@@ -406,9 +406,9 @@ fn summarize_jet_quantity(settings: &JetQuantitySettings) -> String {
 }
 
 fn summarize_quantity_computation(settings: &QuantityComputationSettings) -> String {
-    match settings.computation {
-        QuantityComputation::Scalar => format!(
-            "computation=scalar quantity={} ordering={} order={}{}",
+    let scalar_projection = || {
+        format!(
+            "quantity={} ordering={} order={}{}",
             settings.quantity.unwrap_or(FilterQuantity::PT),
             settings.ordering.unwrap_or(QuantityOrdering::Quantity),
             settings.order,
@@ -416,6 +416,17 @@ fn summarize_quantity_computation(settings: &QuantityComputationSettings) -> Str
                 .beam_pdg
                 .map(|pdg| format!(" beam_pdg={pdg}"))
                 .unwrap_or_default()
+        )
+    };
+    match settings.computation {
+        QuantityComputation::Scalar => format!("computation=scalar {}", scalar_projection()),
+        QuantityComputation::Moments => format!(
+            "computation=moments {} moments={}",
+            scalar_projection(),
+            settings
+                .moments
+                .as_ref()
+                .map_or_else(|| "missing".to_string(), ToString::to_string)
         ),
         QuantityComputation::Count => "computation=count".to_string(),
         QuantityComputation::Pair => format!(

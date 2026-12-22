@@ -1,20 +1,25 @@
 //! Precision-generic quantities, entries, and their compiled evaluation.
 
+use crate::binning;
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
 use crate::events::{Event, PreparedEvent};
 use crate::settings::QuantitySourceKind;
 use crate::{
-    EntrySelection, FilterQuantity, JetQuantitySettings, ObservablePhase, ObservableValueTransform,
-    PairQuantity, PairingMode, ParticleQuantitySettings, QuantityOrder, QuantityOrdering,
-    QuantitySettings, Result,
+    EntrySelection, FilterQuantity, JetQuantitySettings, MomentBasisSettings, ObservableError,
+    ObservablePhase, ObservableValueTransform, PairQuantity, PairingMode, ParticleQuantitySettings,
+    QuantityOrder, QuantityOrdering, QuantitySettings, Result,
 };
 use feynkit_kinematics::{FourMomentum, KinematicScalar};
 use numerica::domains::float::RealLike;
+use numerica::domains::rational::Rational;
 use serde::Serialize;
 use smallvec::{SmallVec, smallvec};
 use spenso::algebra::complex::Complex;
+use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::mem;
 use std::ops::Range;
+use std::result::Result as StdResult;
 
 /// A quantity that can be evaluated without histogramming or a physics process.
 ///
@@ -109,6 +114,23 @@ impl<Scalar: ObservableScalar> ObservableEntry<Scalar> {
             coordinate: ObservableCoordinate::Discrete(bin_id),
         }
     }
+
+    /// A real-weighted entry of moment bin `index`, which [`MomentBasis`]
+    /// guarantees to be a representable bin identifier.
+    fn weighted_discrete(index: usize, weight_modifier: Scalar) -> Self {
+        let zero = weight_modifier.zero();
+        Self {
+            coordinate: ObservableCoordinate::Discrete(
+                isize::try_from(index).expect("compiled moment indices fit isize"),
+            ),
+            weight_modifier: Complex::new(weight_modifier, zero),
+        }
+    }
+
+    /// Whether the multiplicative modifier can produce a finite fill.
+    pub(crate) fn has_finite_weight_modifier(&self) -> bool {
+        self.weight_modifier.re.is_finite() && self.weight_modifier.im.is_finite()
+    }
 }
 
 pub(crate) type ObservableEntries<Scalar> = SmallVec<[ObservableEntry<Scalar>; 8]>;
@@ -123,6 +145,66 @@ impl IntegralDefinition {
     ) -> ObservableEntries<Scalar> {
         let reference = &event.weight().re;
         smallvec![ObservableEntry::unit_discrete(0, reference)]
+    }
+}
+
+/// Closed range of values that a continuous quantity attains by construction.
+///
+/// A classification threshold, such as a bin edge or a selector bound, is a sharp boundary
+/// only if values on both of its sides are attainable. The bounds are exact binary64 numbers,
+/// like the edges and bounds they are compared with; `None` is unbounded.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ValueDomain {
+    lower: Option<f64>,
+    upper: Option<f64>,
+}
+
+impl ValueDomain {
+    pub(crate) const UNBOUNDED: Self = Self {
+        lower: None,
+        upper: None,
+    };
+    pub(crate) const NON_NEGATIVE: Self = Self {
+        lower: Some(0.0),
+        upper: None,
+    };
+    pub(crate) const COSINE: Self = Self {
+        lower: Some(-1.0),
+        upper: Some(1.0),
+    };
+
+    pub(crate) fn lower(self) -> Option<f64> {
+        self.lower
+    }
+
+    pub(crate) fn upper(self) -> Option<f64> {
+        self.upper
+    }
+
+    /// The domain of transformed coordinates. Only bounds with an exact image are kept, and
+    /// a dropped bound is treated as unbounded, which can only add sharp boundaries.
+    pub(crate) fn transformed(self, value_transform: ObservableValueTransform) -> Self {
+        match value_transform {
+            ObservableValueTransform::Identity => self,
+            // log10 maps the lower bound zero to minus infinity, and the upper bound one to 0.
+            ObservableValueTransform::Log10 => Self {
+                lower: None,
+                upper: self.upper.filter(|&upper| upper == 1.0).map(|_| 0.0),
+            },
+        }
+    }
+
+    /// Whether a threshold at `threshold` separates attainable values. The threshold value
+    /// itself is classified with the values below it if `threshold_belongs_below`, and with
+    /// the values above it otherwise.
+    pub(crate) fn separates(self, threshold: f64, threshold_belongs_below: bool) -> bool {
+        let below = self.lower.is_none_or(|lower| {
+            lower < threshold || (threshold_belongs_below && lower == threshold)
+        });
+        let above = self.upper.is_none_or(|upper| {
+            threshold < upper || (!threshold_belongs_below && threshold == upper)
+        });
+        below && above
     }
 }
 
@@ -163,29 +245,186 @@ impl BeamReference {
     }
 }
 
+/// Per-object scalar projection, sorted before entry selection.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ScalarProjection {
+    pub(crate) quantity: FilterQuantity,
+    pub(crate) ordering: QuantityOrdering,
+    pub(crate) order: QuantityOrder,
+    /// Present exactly for `CosTheta`.
+    pub(crate) beam: Option<BeamReference>,
+}
+
+impl ScalarProjection {
+    fn project<Scalar: ObservableScalar>(
+        &self,
+        momenta: &[&FourMomentum<Scalar>],
+        event: &PreparedEvent<'_, Scalar>,
+    ) -> SmallVec<[Scalar; 8]> {
+        let incoming_beam = self.beam.and_then(|beam| beam.find(event));
+        let mut keyed = momenta
+            .iter()
+            .filter_map(|momentum| {
+                self.quantity
+                    .project_momentum(momentum, incoming_beam)
+                    .map(|value| (self.ordering.scalar_sort_key(momentum, &value), value))
+            })
+            .collect::<SmallVec<[(Scalar, Scalar); 8]>>();
+        sort_by_keys(&mut keyed, self.order);
+        keyed.into_iter().map(|(_, value)| value).collect()
+    }
+}
+
+/// Compiled polynomials of a moments quantity; polynomial `i` fills discrete bin `i`.
+/// Every basis is evaluated at the event precision `Scalar`: monomials by repeated
+/// multiplication, Legendre polynomials by their three-term recurrence, and explicit
+/// polynomials by Horner's method.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) enum MomentBasis {
+    Monomial {
+        count: usize,
+    },
+    Legendre {
+        count: usize,
+    },
+    /// Nonempty coefficient lists in ascending powers. The finite binary64 settings
+    /// coefficients are stored as exact rationals and lifted to the event precision,
+    /// where Horner's method rounds each step.
+    Polynomials(Vec<Vec<Rational>>),
+}
+
+impl MomentBasis {
+    pub(crate) fn try_new(settings: &MomentBasisSettings) -> Result<Self> {
+        // Standalone evaluators have no histogram layout that would reject the count.
+        let count = |degree: usize| {
+            degree
+                .checked_add(1)
+                .filter(|&count| binning::validate_bin_count(count).is_ok())
+                .ok_or_else(|| {
+                    ObservableError::InvalidDefinition(format!(
+                        "moment degree {degree} exceeds the supported number of discrete bins"
+                    ))
+                })
+        };
+        match settings {
+            MomentBasisSettings::Monomial { degree } => Ok(Self::Monomial {
+                count: count(*degree)?,
+            }),
+            MomentBasisSettings::Legendre { degree } => Ok(Self::Legendre {
+                count: count(*degree)?,
+            }),
+            MomentBasisSettings::Polynomials { coefficients } => {
+                if coefficients.is_empty() || coefficients.iter().any(Vec::is_empty) {
+                    return Err(ObservableError::InvalidDefinition(
+                        "moment polynomials must be nonempty lists of coefficients".into(),
+                    ));
+                }
+                coefficients
+                    .iter()
+                    .map(|polynomial| {
+                        polynomial
+                            .iter()
+                            .map(|&coefficient| Rational::try_from(coefficient))
+                            .collect::<StdResult<Vec<_>, _>>()
+                    })
+                    .collect::<StdResult<Vec<_>, _>>()
+                    .map(Self::Polynomials)
+                    .map_err(|error| {
+                        ObservableError::InvalidDefinition(format!(
+                            "moment polynomial coefficients must be finite: {error}"
+                        ))
+                    })
+            }
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            MomentBasis::Monomial { count } | MomentBasis::Legendre { count } => *count,
+            MomentBasis::Polynomials(polynomials) => polynomials.len(),
+        }
+    }
+
+    /// Append one discrete entry per moment, weighted by the moment's value at `x`.
+    /// A nonfinite `x` makes every modifier nonfinite, including constant moments,
+    /// so the object's moments are omitted together rather than partially filled.
+    fn push_entries<Scalar: ObservableScalar>(
+        &self,
+        x: &Scalar,
+        entries: &mut ObservableEntries<Scalar>,
+    ) {
+        if !x.is_finite() {
+            entries.extend(
+                (0..self.count()).map(|index| ObservableEntry::weighted_discrete(index, x.clone())),
+            );
+            return;
+        }
+        match self {
+            MomentBasis::Monomial { count } => {
+                let mut power = x.one();
+                for index in 0..*count {
+                    if index > 0 {
+                        power *= x;
+                    }
+                    entries.push(ObservableEntry::weighted_discrete(index, power.clone()));
+                }
+            }
+            MomentBasis::Legendre { count } => {
+                // (n + 1) P_{n+1}(x) = (2n + 1) x P_n(x) - n P_{n-1}(x).
+                let mut previous = x.zero();
+                let mut current = x.one();
+                for degree in 0..*count {
+                    entries.push(ObservableEntry::weighted_discrete(degree, current.clone()));
+                    if degree + 1 < *count {
+                        let next = (x.from_usize(2 * degree + 1) * x * &current
+                            - x.from_usize(degree) * &previous)
+                            / x.from_usize(degree + 1);
+                        previous = mem::replace(&mut current, next);
+                    }
+                }
+            }
+            MomentBasis::Polynomials(polynomials) => {
+                for (index, coefficients) in polynomials.iter().enumerate() {
+                    let (leading, lower) = coefficients
+                        .split_last()
+                        .expect("compiled moment polynomials are nonempty");
+                    let value = lower
+                        .iter()
+                        .rev()
+                        .fold(x.from_rational(leading), |value, coefficient| {
+                            value * x + x.from_rational(coefficient)
+                        });
+                    entries.push(ObservableEntry::weighted_discrete(index, value));
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) enum ResolvedQuantityComputation {
-    Scalar {
-        quantity: FilterQuantity,
-        ordering: QuantityOrdering,
-        order: QuantityOrder,
-        /// Present exactly for `CosTheta`.
-        beam: Option<BeamReference>,
-    },
+    Scalar(ScalarProjection),
     Count,
     Pair {
         quantity: PairQuantity,
         pairing: PairingMode,
         order: QuantityOrder,
     },
+    Moments {
+        projection: ScalarProjection,
+        basis: MomentBasis,
+    },
 }
 
 impl ResolvedQuantityComputation {
     fn coordinate_kind(&self) -> ObservableCoordinateKind {
         match self {
-            ResolvedQuantityComputation::Scalar { .. }
-            | ResolvedQuantityComputation::Pair { .. } => ObservableCoordinateKind::Continuous,
-            ResolvedQuantityComputation::Count => ObservableCoordinateKind::Discrete,
+            ResolvedQuantityComputation::Scalar(_) | ResolvedQuantityComputation::Pair { .. } => {
+                ObservableCoordinateKind::Continuous
+            }
+            ResolvedQuantityComputation::Count | ResolvedQuantityComputation::Moments { .. } => {
+                ObservableCoordinateKind::Discrete
+            }
         }
     }
 
@@ -195,27 +434,11 @@ impl ResolvedQuantityComputation {
         event: &PreparedEvent<'_, Scalar>,
     ) -> ObservableEntries<Scalar> {
         match self {
-            ResolvedQuantityComputation::Scalar {
-                quantity,
-                ordering,
-                order,
-                beam,
-            } => {
-                let incoming_beam = beam.and_then(|beam| beam.find(event));
-                let mut entries = momenta
-                    .iter()
-                    .filter_map(|momentum| {
-                        quantity
-                            .project_momentum(momentum, incoming_beam)
-                            .map(|value| SortableObservableEntry {
-                                sort_key: ordering.scalar_sort_key(momentum, &value),
-                                entry: ObservableEntry::unit_continuous(value),
-                            })
-                    })
-                    .collect::<SmallVec<[SortableObservableEntry<Scalar>; 8]>>();
-                sort_observable_entries(&mut entries, *order);
-                entries.into_iter().map(|entry| entry.entry).collect()
-            }
+            ResolvedQuantityComputation::Scalar(projection) => projection
+                .project(momenta, event)
+                .into_iter()
+                .map(ObservableEntry::unit_continuous)
+                .collect(),
             ResolvedQuantityComputation::Count => {
                 let reference = event_representative_one(event);
                 smallvec![ObservableEntry::unit_discrete(
@@ -229,26 +452,47 @@ impl ResolvedQuantityComputation {
                 order,
             } => match pairing {
                 PairingMode::AllPairs => {
-                    let mut entries = SmallVec::<[SortableObservableEntry<Scalar>; 8]>::new();
+                    let mut keyed = SmallVec::<[(Scalar, Scalar); 8]>::new();
                     for left_index in 0..momenta.len() {
                         for right_index in left_index + 1..momenta.len() {
                             let value =
                                 quantity.project_momenta(momenta[left_index], momenta[right_index]);
-                            entries.push(SortableObservableEntry {
-                                sort_key: value.clone(),
-                                entry: ObservableEntry::unit_continuous(value),
-                            });
+                            keyed.push((value.clone(), value));
                         }
                     }
-                    sort_observable_entries(&mut entries, *order);
-                    entries.into_iter().map(|entry| entry.entry).collect()
+                    sort_by_keys(&mut keyed, *order);
+                    keyed
+                        .into_iter()
+                        .map(|(_, value)| ObservableEntry::unit_continuous(value))
+                        .collect()
                 }
             },
+            ResolvedQuantityComputation::Moments { projection, basis } => {
+                let mut entries = ObservableEntries::new();
+                for value in projection.project(momenta, event) {
+                    basis.push_entries(&value, &mut entries);
+                }
+                entries
+            }
+        }
+    }
+
+    fn value_domain(&self) -> ValueDomain {
+        match self {
+            ResolvedQuantityComputation::Scalar(projection) => projection.quantity.value_domain(),
+            ResolvedQuantityComputation::Pair { quantity, .. } => quantity.value_domain(),
+            // Discrete coordinates have no continuous range.
+            ResolvedQuantityComputation::Count | ResolvedQuantityComputation::Moments { .. } => {
+                ValueDomain::UNBOUNDED
+            }
         }
     }
 
     fn supports_misbinning_mitigation(&self) -> bool {
-        !matches!(self, ResolvedQuantityComputation::Count)
+        matches!(
+            self,
+            ResolvedQuantityComputation::Scalar(_) | ResolvedQuantityComputation::Pair { .. }
+        )
     }
 }
 
@@ -449,6 +693,18 @@ impl ObservableDefinition {
         }
     }
 
+    /// Attainable values of continuous coordinates; see [`ValueDomain`].
+    pub(crate) fn value_domain(&self) -> ValueDomain {
+        match self {
+            ObservableDefinition::ObjectQuantity(definition) => {
+                definition.computation.value_domain()
+            }
+            ObservableDefinition::Integral(_) | ObservableDefinition::Metadata(_) => {
+                ValueDomain::UNBOUNDED
+            }
+        }
+    }
+
     pub(crate) fn supports_misbinning_mitigation(&self) -> bool {
         match self {
             ObservableDefinition::ObjectQuantity(definition) => {
@@ -482,17 +738,12 @@ fn event_representative_one<Scalar: ObservableScalar>(event: &PreparedEvent<'_, 
         .unwrap_or_else(|| event.weight().re.one())
 }
 
-#[derive(Debug, Clone)]
-struct SortableObservableEntry<Scalar: ObservableScalar> {
-    sort_key: Scalar,
-    entry: ObservableEntry<Scalar>,
-}
-
-fn sort_observable_entries<Scalar: ObservableScalar>(
-    entries: &mut SmallVec<[SortableObservableEntry<Scalar>; 8]>,
+/// Stably sort `(sort key, value)` pairs by their keys; see [`compare_sort_keys`].
+fn sort_by_keys<Scalar: ObservableScalar, Value>(
+    keyed: &mut [(Scalar, Value)],
     order: QuantityOrder,
 ) {
-    entries.sort_by(|lhs, rhs| compare_sort_keys(&lhs.sort_key, &rhs.sort_key, order));
+    keyed.sort_by(|(lhs, _), (rhs, _)| compare_sort_keys(lhs, rhs, order));
 }
 
 /// Order comparable keys in the requested direction, followed by incomparable
@@ -548,25 +799,191 @@ pub(crate) fn transform_value<Scalar: ObservableScalar>(
     }
 }
 
-pub(crate) fn combined_entry_weight<Scalar: ObservableScalar>(
-    event: &PreparedEvent<'_, Scalar>,
-    entry: &ObservableEntry<Scalar>,
-) -> Complex<Scalar> {
-    event.weight().clone() * entry.weight_modifier.clone()
-}
-
 impl ObservablePhase {
-    pub(crate) fn project<Scalar: ObservableScalar>(&self, weight: &Complex<Scalar>) -> Scalar {
+    /// The projected part of `weight * modifier * coefficient`.
+    ///
+    /// Every factor first takes the widest precision among them. Scalars that loosely
+    /// track their precision round a product to its narrower operand, which would drop
+    /// the low bits of a finer weight before its compensated sum.
+    pub(crate) fn project_product<Scalar: ObservableScalar>(
+        self,
+        weight: &Complex<Scalar>,
+        modifier: &Complex<Scalar>,
+        coefficient: &Scalar,
+    ) -> Scalar {
+        let factors = [
+            &weight.re,
+            &weight.im,
+            &modifier.re,
+            &modifier.im,
+            coefficient,
+        ];
+        let precision = factors
+            .iter()
+            .map(|factor| factor.get_precision())
+            .max()
+            .expect("the product has factors");
+        let [weight_re, weight_im, modifier_re, modifier_im, coefficient] = factors.map(|factor| {
+            if factor.get_precision() < precision {
+                let mut promoted = factor.clone();
+                promoted.set_precision(precision);
+                Cow::Owned(promoted)
+            } else {
+                Cow::Borrowed(factor)
+            }
+        });
+        let product =
+            |lhs: &Scalar, rhs: &Scalar| Self::range_safe_product([lhs, rhs, &coefficient]);
         match self {
-            ObservablePhase::Real => weight.re.clone(),
-            ObservablePhase::Imag => weight.im.clone(),
+            ObservablePhase::Real => {
+                product(&weight_re, &modifier_re) - product(&weight_im, &modifier_im)
+            }
+            ObservablePhase::Imag => {
+                product(&weight_re, &modifier_im) + product(&weight_im, &modifier_re)
+            }
         }
+    }
+
+    /// Multiply the factors of smallest and largest magnitude first. Their product
+    /// lies between them, unless all three factors lie on the same side of one and
+    /// the last multiplication moves it further from one. With normal factors, the
+    /// intermediate product therefore leaves the normal range only if the result does.
+    fn range_safe_product<Scalar: ObservableScalar>(factors: [&Scalar; 3]) -> Scalar {
+        let [mut smallest, mut middle, mut largest] =
+            factors.map(|factor| (factor.absolute_magnitude(), factor));
+        // A sorting network leaves the order of incomparable NaN factors arbitrary.
+        if middle.0 < smallest.0 {
+            mem::swap(&mut smallest, &mut middle);
+        }
+        if largest.0 < middle.0 {
+            mem::swap(&mut middle, &mut largest);
+        }
+        if middle.0 < smallest.0 {
+            mem::swap(&mut smallest, &mut middle);
+        }
+        smallest.1.clone() * largest.1 * middle.1
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{QuantityOrder, compare_sort_keys};
+    use crate::ObservablePhase;
+    use numerica::domains::float::{Float, FloatLike};
+    use spenso::algebra::complex::Complex;
+
+    #[test]
+    fn weight_products_avoid_premature_underflow_and_overflow() {
+        let power = |exponent: i32| 2.0_f64.powi(exponent);
+        for (exponents, expected) in [
+            ([-600, -500, 1000], power(-100)),
+            ([600, 500, -1000], power(100)),
+            // Products outside the binary64 range still leave it.
+            ([-600, -500, 10], 0.0),
+            ([600, 500, 10], f64::INFINITY),
+        ] {
+            let [a, b, c] = exponents.map(power);
+            for [weight, modifier, coefficient] in [
+                [a, b, c],
+                [a, c, b],
+                [b, a, c],
+                [b, c, a],
+                [c, a, b],
+                [c, b, a],
+            ] {
+                let real = |value| Complex::new(value, 0.0);
+                let imaginary = |value| Complex::new(0.0, value);
+                for (phase, weight, modifier, expected) in [
+                    (
+                        ObservablePhase::Real,
+                        real(-weight),
+                        real(modifier),
+                        -expected,
+                    ),
+                    (
+                        ObservablePhase::Imag,
+                        imaginary(weight),
+                        real(modifier),
+                        expected,
+                    ),
+                    (
+                        ObservablePhase::Imag,
+                        real(weight),
+                        imaginary(modifier),
+                        expected,
+                    ),
+                    (
+                        ObservablePhase::Real,
+                        imaginary(weight),
+                        imaginary(modifier),
+                        -expected,
+                    ),
+                ] {
+                    assert_eq!(
+                        phase.project_product(&weight, &modifier, &coefficient),
+                        expected,
+                        "{phase:?}: {weight:?} * {modifier:?} * {coefficient:e}"
+                    );
+                }
+            }
+        }
+        assert!(
+            ObservablePhase::Real
+                .project_product(&Complex::new(f64::NAN, 0.0), &Complex::new(1.0, 0.0), &2.0)
+                .is_nan()
+        );
+    }
+
+    #[test]
+    fn weight_products_take_the_widest_precision_of_their_factors() {
+        // Products at the binary64 precision of the coefficient 2 or of the unit modifier
+        // would round (1 + 2^-79) * 2 to 2.
+        let narrow = Float::with_val(53, 1);
+        let wide = Float::with_val(192, 1);
+        let tail = wide.clone() / wide.from_usize(2).pow(79);
+        let coefficient = narrow.from_usize(2);
+        let expected = (wide.clone() + &tail) * wide.from_usize(2);
+        let real = |value: &Float| Complex::new(value.clone(), value.zero());
+        let imaginary = |value: &Float| Complex::new(value.zero(), value.clone());
+        let nearly_one = wide.clone() + &tail;
+        for (phase, weight, modifier, expected) in [
+            (
+                ObservablePhase::Real,
+                real(&nearly_one),
+                real(&narrow),
+                expected.clone(),
+            ),
+            (
+                ObservablePhase::Real,
+                imaginary(&nearly_one),
+                imaginary(&narrow),
+                -expected.clone(),
+            ),
+            (
+                ObservablePhase::Imag,
+                imaginary(&nearly_one),
+                real(&narrow),
+                expected.clone(),
+            ),
+            (
+                ObservablePhase::Imag,
+                real(&nearly_one),
+                imaginary(&narrow),
+                expected.clone(),
+            ),
+            // The wide part of the modifier sets the precision of the narrow weight.
+            (
+                ObservablePhase::Real,
+                real(&narrow),
+                Complex::new(nearly_one.clone(), wide.zero()),
+                expected.clone(),
+            ),
+        ] {
+            let product = phase.project_product(&weight, &modifier, &coefficient);
+            assert_eq!(product, expected, "{phase:?}");
+            assert_eq!(product.get_precision(), 192);
+        }
+    }
 
     #[test]
     fn incomparable_sort_keys_follow_valid_keys_in_both_orders() {

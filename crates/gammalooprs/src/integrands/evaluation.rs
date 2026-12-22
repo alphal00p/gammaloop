@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
+use std::result::Result as StdResult;
 use std::time::Duration;
 
 use bincode::{Decode, Encode};
 use colored::Colorize;
+use eyre::{Result as EyreResult, WrapErr};
 use feynkit_observables::ContinuousHistogramConfig;
 use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -22,10 +24,10 @@ use crate::observables::events::{
     format_complex_generic, format_optional_real_generic, format_real_generic,
 };
 use crate::observables::{
-    AdditionalWeightKey, EventGroupList, GenericEventGroupList, HistogramAccumulatorState,
-    HistogramMedianPosition, HistogramSnapshot, ObservableAccumulationError,
-    ObservableAccumulatorBundle, ObservableError, ObservablePhase, ObservableSnapshotBundle,
-    ObservableValueTransform,
+    AdditionalWeightKey, EventGroupList, EventProcessingRuntime, GenericEventGroupList,
+    HistogramAccumulatorState, HistogramMedianPosition, HistogramSnapshot, NativeEventGroups,
+    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableError, ObservablePhase,
+    ObservableSample, ObservableSnapshotBundle, ObservableValueTransform,
 };
 use crate::settings::runtime::{IntegrationStatisticsSnapshot, Precision};
 use crate::utils::newton_solver::RadialRootDiagnostics;
@@ -133,6 +135,10 @@ pub struct EvaluationResult {
     pub integrator_weight: F<f64>,
     /// All correlated event groups for this input, before the outer integrator weight.
     pub event_groups: EventGroupList,
+    /// The events behind `event_groups`, kept for observables when they were accepted above
+    /// `f64` precision. See [`Self::prepare_observable_sample`].
+    #[serde(skip)]
+    pub(crate) native_event_groups: Option<NativeEventGroups>,
     pub evaluation_metadata: EvaluationMetaData,
 }
 
@@ -174,9 +180,12 @@ pub struct GenericEvaluationResultOutput<T: FloatLike> {
 impl<T: FloatLike> GenericEvaluationResult<T> {
     /// Narrow only the final native map/partition/physics contribution at the
     /// ordinary integration/reporting boundary. Precise APIs retain this value.
-    pub(crate) fn try_into_f64(self) -> eyre::Result<EvaluationResult> {
-        use eyre::WrapErr;
+    pub(crate) fn try_into_f64(self) -> EyreResult<EvaluationResult> {
+        self.try_split_f64().map(|(report, _)| report)
+    }
 
+    /// As [`Self::try_into_f64`], returning the native events beside their report.
+    fn try_split_f64(self) -> EyreResult<(EvaluationResult, GenericEventGroupList<T>)> {
         let one = self.integrator_weight.one();
         let remaining_factor =
             self.parameterization_jacobian.as_ref().unwrap_or(&one) * &self.integrator_weight;
@@ -188,7 +197,7 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
         // be retained if any unapplied factor can promote its contribution.
         // None keeps the strict policy for separately stored factors and auxiliary
         // entries whose complete remaining multiplier is unavailable.
-        let check = |value: &F<T>, remaining: Option<&F<T>>| -> eyre::Result<()> {
+        let check = |value: &F<T>, remaining: Option<&F<T>>| -> EyreResult<()> {
             let reported = value.into_f64();
             if value.0.is_finite() {
                 if !reported.is_finite() {
@@ -275,7 +284,7 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
                 }
             }
         }
-        Ok(EvaluationResult {
+        let report = EvaluationResult {
             integrand_result: Complex::new(
                 self.integrand_result.re.into_ff64(),
                 self.integrand_result.im.into_ff64(),
@@ -288,8 +297,10 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
                 .map(|value| value.into_ff64()),
             integrator_weight: self.integrator_weight.into_ff64(),
             event_groups: self.event_groups.to_f64(),
+            native_event_groups: None,
             evaluation_metadata: self.evaluation_metadata,
-        })
+        };
+        Ok((report, self.event_groups))
     }
 
     pub fn into_output(self, minimal_output: bool) -> GenericEvaluationResultOutput<T> {
@@ -319,12 +330,30 @@ pub enum PreciseEvaluationResult {
 }
 
 impl PreciseEvaluationResult {
-    pub(crate) fn try_into_f64(self) -> eyre::Result<EvaluationResult> {
+    pub(crate) fn try_into_f64(self) -> EyreResult<EvaluationResult> {
         match self {
             Self::Double(result) => result.try_into_f64(),
             Self::Quad(result) => result.try_into_f64(),
             Self::Arb(result) => result.try_into_f64(),
         }
+    }
+
+    /// As [`Self::try_into_f64`], keeping events accepted above `f64` precision for
+    /// [`EvaluationResult::prepare_observable_sample`].
+    pub(crate) fn try_into_f64_for_observables(self) -> EyreResult<EvaluationResult> {
+        let (mut report, native_event_groups) = match self {
+            Self::Double(result) => return result.try_into_f64(),
+            Self::Quad(result) => {
+                let (report, event_groups) = result.try_split_f64()?;
+                (report, NativeEventGroups::quad(event_groups))
+            }
+            Self::Arb(result) => {
+                let (report, event_groups) = result.try_split_f64()?;
+                (report, NativeEventGroups::arb(event_groups))
+            }
+        };
+        report.native_event_groups = Some(native_event_groups);
+        Ok(report)
     }
 
     pub fn into_output(self, minimal_output: bool) -> PreciseEvaluationResultOutput {
@@ -368,10 +397,78 @@ impl EvaluationResult {
             parameterization_jacobian: None,
             integrator_weight: F(0.0),
             event_groups: EventGroupList::default(),
+            native_event_groups: None,
             evaluation_metadata: EvaluationMetaData::new_empty(),
         }
     }
 
+    /// Prepare this evaluation's events as one statistical sample with the complete outer
+    /// `coefficient`, without forming moments.
+    ///
+    /// Prefer this to passing `event_groups` to [`EventProcessingRuntime::prepare_sample`]: an
+    /// evaluation accepted above `f64` precision by an integrand with observables also keeps its
+    /// native events, whose weights may cancel within one bin beyond `f64` precision. They are
+    /// summed per bin at that precision and rounded once.
+    ///
+    /// ```
+    /// use gammalooprs::integrands::evaluation::EvaluationResult;
+    /// use gammalooprs::observables::EventProcessingRuntime;
+    /// use gammalooprs::settings::RuntimeSettings;
+    /// use gammalooprs::utils::F;
+    /// let mut observables = EventProcessingRuntime::from_settings(&RuntimeSettings::default())?;
+    /// let sample = EvaluationResult::zero().prepare_observable_sample(&mut observables, &F(1.0))?;
+    /// assert!(sample.histograms().is_empty());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Rejects nonfinite coefficients, `event_groups` modified after a native evaluation was
+    /// reported, and invalid observable contributions.
+    pub fn prepare_observable_sample(
+        &self,
+        runtime: &mut EventProcessingRuntime,
+        coefficient: &F<f64>,
+    ) -> StdResult<ObservableSample, ObservableAccumulationError> {
+        runtime.prepare_evaluation(
+            &self.event_groups,
+            self.native_event_groups.as_ref(),
+            coefficient,
+        )
+    }
+
+    /// Accumulate the sample prepared by [`Self::prepare_observable_sample`]. A rejected sample
+    /// is not counted.
+    ///
+    /// # Errors
+    /// As for [`Self::prepare_observable_sample`], and for statistical overflow.
+    pub fn accumulate_observables(
+        &self,
+        runtime: &mut EventProcessingRuntime,
+        coefficient: &F<f64>,
+    ) -> StdResult<(), ObservableAccumulationError> {
+        let sample = self.prepare_observable_sample(runtime, coefficient)?;
+        Ok(runtime.accumulate_contribution(&sample)?)
+    }
+
+    /// Drop the event payload, including native events kept for observables, once
+    /// [`Self::accumulate_observables`] has consumed it.
+    pub fn clear_events(&mut self) {
+        self.event_groups.clear();
+        self.native_event_groups = None;
+    }
+
+    /// The API record of this evaluation, which prepares the same observable sample; see
+    /// [`SampleEvaluationResult::prepare_observable_sample`].
+    #[must_use]
+    pub fn into_sample(mut self, minimal_output: bool) -> SampleEvaluationResult {
+        SampleEvaluationResult {
+            native_event_groups: self.native_event_groups.take(),
+            evaluation: self.into_output(minimal_output),
+        }
+    }
+
+    /// The plain `f64` record of this evaluation. Use [`Self::into_sample`] to keep native
+    /// events for observables.
     pub fn into_output(self, minimal_output: bool) -> EvaluationResultOutput {
         EvaluationResultOutput {
             integrand_result: self.integrand_result,
@@ -564,9 +661,46 @@ impl Display for SampleEvaluationResult {
     }
 }
 
+/// One evaluation as returned by the sample-evaluation APIs; see
+/// [`EvaluationResult::into_sample`].
 #[derive(Clone, Serialize, Debug)]
 pub struct SampleEvaluationResult {
     pub evaluation: EvaluationResultOutput,
+    #[serde(skip)]
+    native_event_groups: Option<NativeEventGroups>,
+}
+
+impl SampleEvaluationResult {
+    /// Prepare this evaluation's events as one statistical sample at their accepted precision;
+    /// see [`EvaluationResult::prepare_observable_sample`].
+    ///
+    /// # Errors
+    /// As for [`EvaluationResult::prepare_observable_sample`].
+    pub fn prepare_observable_sample(
+        &self,
+        runtime: &mut EventProcessingRuntime,
+        coefficient: &F<f64>,
+    ) -> StdResult<ObservableSample, ObservableAccumulationError> {
+        runtime.prepare_evaluation(
+            &self.evaluation.event_groups,
+            self.native_event_groups.as_ref(),
+            coefficient,
+        )
+    }
+
+    /// Accumulate the sample prepared by [`Self::prepare_observable_sample`]; see
+    /// [`EvaluationResult::accumulate_observables`].
+    ///
+    /// # Errors
+    /// As for [`EvaluationResult::accumulate_observables`].
+    pub fn accumulate_observables(
+        &self,
+        runtime: &mut EventProcessingRuntime,
+        coefficient: &F<f64>,
+    ) -> StdResult<(), ObservableAccumulationError> {
+        let sample = self.prepare_observable_sample(runtime, coefficient)?;
+        Ok(runtime.accumulate_contribution(&sample)?)
+    }
 }
 
 #[derive(Clone, Debug)]

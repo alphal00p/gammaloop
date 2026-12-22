@@ -88,8 +88,8 @@ fn main() -> Result<()> {
         .process_list
         .get_integrand_mut(process_id, &integrand_name)?
         .new_observable_accumulator()?;
-    let sample = &single_result.sample.evaluation;
-    accumulator.accumulate_sample(&sample.event_groups, &sample.integrator_weight)?;
+    let sample = &single_result.sample;
+    sample.accumulate_observables(&mut accumulator, &sample.evaluation.integrator_weight)?;
     for (name, histogram) in accumulator.snapshot_bundle()?.histograms {
         println!(
             "{name}: {} samples, {} bins",
