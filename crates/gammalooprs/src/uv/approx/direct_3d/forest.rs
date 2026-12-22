@@ -180,7 +180,7 @@ impl Direct3dCts {
         // Bridge this source's CFF energy-factor convention once at the root.
         // Forest Taylor subtraction signs are applied separately below.
         let production_prefactor = Atom::num(cff.production_prefactor_factor());
-        let exact_orientations = localizer.orientation.exact_orientations()?;
+        let exact_orientations = localizer.orientation.exact_orientations();
         let mut branches: BTreeMap<OrientationID, BTreeMap<CutCFFIndex, Atom>> = BTreeMap::new();
 
         for (index, term) in cff.terms {
@@ -642,7 +642,7 @@ impl<'a> Direct3dApproximation<'a> {
                 .pow(Atom::num(exponent.numerator()));
             })
         };
-        let mut options = self.localizer.orientation.cff_options()?.clone();
+        let mut options = self.localizer.orientation.cff_options().clone();
         // On-shell UV coefficients live in vacuum; only the outer cograph keeps the medium.
         options.medium_mode = MediumMode::Vacuum;
         options.cff_generation_context = CffGenerationContext::EmbeddedCffFactor;
@@ -901,7 +901,7 @@ impl<'a> Direct3dApproximation<'a> {
                 }
             })
         };
-        let mut options = self.localizer.orientation.cff_options()?.clone();
+        let mut options = self.localizer.orientation.cff_options().clone();
         // Proper component replays construct inner UV contours in vacuum before
         // attaching the live outer cograph in the active medium.
         options.medium_mode = MediumMode::Vacuum;
@@ -924,7 +924,7 @@ impl<'a> Direct3dApproximation<'a> {
         let host = self
             .localizer
             .orientation
-            .orientation_ids()?
+            .orientation_ids()
             .into_iter()
             .next()
             .ok_or_else(|| eyre!("a component source requires a permitted selector host"))?;

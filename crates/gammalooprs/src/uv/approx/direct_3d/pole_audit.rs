@@ -242,11 +242,11 @@ pub(crate) fn physical_full_h_fixture() -> Result<(Graph, GenerationSettings)> {
             renormalization_prescription: RenormalizationPrescriptionSettings {
                 overrides: vec![
                     CTRenormalizationRule::new(
-                        CTIdentifier::new([-21, 21].into(), Some([1].into())),
+                        CTIdentifier::new(vec![21, 21], Some([1].into())),
                         ApproximationType::IR,
                     ),
                     CTRenormalizationRule::new(
-                        CTIdentifier::new([-22, 22].into(), Some([1, 21].into())),
+                        CTIdentifier::new(vec![22, 22], Some([1, 21].into())),
                         ApproximationType::IR,
                     ),
                 ],

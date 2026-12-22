@@ -1544,6 +1544,7 @@ subtract_uv = true
 generate_integrated = true
 local_uv_cts_from_expanded_4d_integrands = true
 [global.generation.uv.renormalization_prescription]
+preset = "custom"
 log_divergent = "MUV"
 massive_power_divergent = "MUV"
 massless_power_divergent = "MUV"
@@ -1641,6 +1642,7 @@ disable_threshold_subtraction = false
                 ("softct = true", "softct = false"),
                 ('"MSbar"', '"pySecDec"'),
                 ('additional_normalization = "1"', 'additional_normalization = "i"'),
+                ('preset = "custom"', 'preset = "qcd_hybrid"'),
                 ('log_divergent = "MUV"', 'log_divergent = "IR"'),
             )
         )

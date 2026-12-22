@@ -381,16 +381,16 @@
       "additionalProperties": false
     },
     "CTIdentifier": {
+      "description": "Particle content and topology of a UV component, or a pattern for it.\n\nThe boundary codes form a multiset. They are kept sorted, so equality and\nmatching never depend on the order in which they were given.",
       "type": "object",
       "properties": {
         "external_pdg_set": {
-          "description": "Signed PDG identifiers on the counterterm's external boundary.",
+          "description": "PDG codes of every boundary leg with all particles incoming: an outgoing particle counts\nas its antiparticle. Repeat a code for each leg, e.g. `[21, 21]` for a gluon self-energy\nand `[-6, 6]` for a top self-energy. Order is irrelevant. Omitting it selects components\nwithout legs.",
           "type": "array",
           "items": {
             "type": "integer",
             "format": "int"
-          },
-          "uniqueItems": true
+          }
         },
         "internal_pdg_set": {
           "description": "Optional internal PDG identifiers; omitting them makes the rule match any internal set.",
@@ -403,6 +403,17 @@
             "format": "int"
           },
           "uniqueItems": true
+        },
+        "topology": {
+          "description": "Optional attachment of the boundary legs: `vacuum`, `tadpole`, `self_energy` or `vertex(n)`.\nOmitting it makes the rule match any topology.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComponentTopology"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -793,6 +804,23 @@
         "O1",
         "O2",
         "O3"
+      ]
+    },
+    "ComponentTopology": {
+      "description": "How the boundary legs attach to a component: `vacuum` without legs, `tadpole` if all legs enter at one vertex, `self_energy` for two legs at distinct vertices and `vertex(n)` for n >= 3 legs.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "vacuum",
+            "tadpole",
+            "self_energy"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^vertex\\(([3-9]|[1-9][0-9]+)\\)$"
+        }
       ]
     },
     "ContractionMode": {
@@ -4414,15 +4442,47 @@
           "description": "Approximation applied to power-divergent counterterms with massless external structure.",
           "$ref": "#/$defs/ApproximationType"
         },
+        "on_shell_quarks": {
+          "description": "Positive PDG codes of the massive quarks that `qcd_hybrid` renormalizes on shell. Omit it to\nselect every massive quark; the others use `massive_power_divergent`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 1
+          },
+          "uniqueItems": true
+        },
         "overrides": {
           "description": "Counterterm-specific prescription rules evaluated before the divergence-class defaults.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/CTRenormalizationRule"
           }
+        },
+        "preset": {
+          "description": "Derive schemes from the physical role of each component. `qcd_hybrid` applies the hybrid\nMSbar and on-shell operator for QCD corrections of arXiv:2203.11038, Eq. 4.26. Overrides take\nprecedence; components the preset does not cover keep the defaults below.",
+          "$ref": "#/$defs/RenormalizationPreset"
         }
       },
       "additionalProperties": false
+    },
+    "RenormalizationPreset": {
+      "description": "Rule set that assigns schemes to the components no override matches.",
+      "oneOf": [
+        {
+          "description": "Only the degree-and-mass defaults of the prescription.",
+          "type": "string",
+          "const": "custom"
+        },
+        {
+          "description": "`T` of arXiv:2203.11038, Eq. 4.26: the soft-improved operator for\nmassless self-energies and linear vertices, the on-shell operator for\nmassive quarks and `log_divergent` for logarithmic components.",
+          "type": "string",
+          "const": "qcd_hybrid"
+        }
+      ]
     },
     "Renormalize": {
       "type": "object",
@@ -6324,14 +6384,6 @@
       },
       "additionalProperties": false
     },
-    "UVOrchestrator": {
-      "type": "string",
-      "enum": [
-        "legacy_dag_forest",
-        "hedge_poset",
-        "compare"
-      ]
-    },
     "UVgenerationSettings": {
       "type": "object",
       "properties": {
@@ -6368,16 +6420,12 @@
           "maxItems": 4,
           "minItems": 4
         },
-        "orchestrator": {
-          "description": "Algorithm used to enumerate and combine nested ultraviolet counterterms.",
-          "$ref": "#/$defs/UVOrchestrator"
-        },
         "project_integrated_uv_cts_onto_tensor_integrals": {
           "description": "Reduce universal tensor kernels; false sends each complete numerator to Vakint.",
           "type": "boolean"
         },
         "renormalization_prescription": {
-          "description": "Default and counterterm-specific renormalization approximation schemes.",
+          "description": "Preset, default and counterterm-specific renormalization approximation schemes.",
           "$ref": "#/$defs/RenormalizationPrescriptionSettings"
         },
         "softct": {

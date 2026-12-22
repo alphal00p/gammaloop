@@ -1165,6 +1165,7 @@ def generate(binary, repository, directory, fixture, deadline):
             )
             or uv["renormalization_prescription"]
             != {
+                "preset": "custom",
                 "log_divergent": "MUV",
                 "massive_power_divergent": "MUV",
                 "massless_power_divergent": "MUV",

@@ -29,14 +29,6 @@ impl RenormalizationPart {
         self.expression
     }
 
-    pub(crate) fn legacy(expression: Atom, structure: IndexedStructure) -> Self {
-        Self {
-            expression,
-            stats: RenormalizationStats::default(),
-            structure,
-        }
-    }
-
     pub(crate) fn new(
         expression: Atom,
         structure: IndexedStructure,
@@ -82,3 +74,52 @@ impl PartialEq for RenormalizationPart {
 }
 
 impl Eq for RenormalizationPart {}
+
+#[cfg(test)]
+mod tests {
+    use super::RenormalizationPart;
+    use crate::initialisation;
+    use crate::numerator::aind::Aind;
+    use crate::utils::GS;
+    use color_eyre::Result;
+    use idenso::tensor::SymbolicTensor;
+    use idenso::{CookMode, CookSettings, bis, gamma};
+    use linnet::half_edge::involution::EdgeIndex;
+    use spenso::structure::abstract_index::AbstractIndex;
+    use spenso::{chain, mink};
+    use symbolica::atom::Atom;
+    use symbolica::{function, symbol};
+
+    #[test]
+    fn cooked_tensor_recovers_the_producer_open_ports() -> Result<()> {
+        initialisation::test_initialise()?;
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let start = bis!(4, Atom::from(Aind::Hedge(0, 0)));
+        let end = bis!(4, Atom::from(Aind::Hedge(1, 0)));
+        // An integration's private contraction, owned by its producer scope.
+        let index = mink!(
+            4,
+            function!(
+                AbstractIndex::scope_symbol(),
+                Atom::var(symbol!("renormalization_test::retained_scope")),
+                Atom::from(Aind::Dummy(2))
+            )
+        );
+        let raw = chain!(start, end, gamma!(index.clone())) * GS.emr_vec(EdgeIndex::from(0), index);
+        let source = SymbolicTensor::infer_indexed(cooking.try_cook(raw.as_view())?)?;
+        // A vanishing part cannot reveal its ports through its expression.
+        for value in [source.clone(), source.with_produced_expression(Atom::Zero)?] {
+            let part = RenormalizationPart::new(
+                cooking.uncook(value.expression().as_view()),
+                value.structure().clone(),
+                1,
+            );
+            let recovered = part.cooked_tensor()?;
+            assert_eq!(recovered.structure(), value.structure());
+            assert_eq!(recovered.expression(), value.expression());
+        }
+        Ok(())
+    }
+}

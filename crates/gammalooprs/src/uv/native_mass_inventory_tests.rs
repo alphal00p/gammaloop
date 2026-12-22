@@ -1,13 +1,13 @@
-//! Private native overlapping-forest consumers; public admission remains guarded.
+//! Native overlapping OS-over-MUV forests admitted on the projected-4D route.
 use super::*;
-use crate::{
-    graph::feynman_graph::FeynmanGraph,
-    initialisation::test_initialise,
-    uv::{
-        approx::integrated::native_mass_tests::QcdMassReference,
-        orchestrator::validate_local_counterterm_schemes, settings::FinalIntegrandDimension,
-    },
+use crate::graph::feynman_graph::FeynmanGraph;
+use crate::initialisation;
+use crate::uv::approx::integrated::native_mass_tests::QcdMassReference;
+use crate::uv::orchestrator;
+use crate::uv::orchestrator::{
+    LocalCountertermValidationError, MixedOnShellPolicyRejection, WoodRelation,
 };
+use crate::uv::settings::FinalIntegrandDimension;
 
 impl QcdMassReference {
     fn certify_projected_wood_histories(
@@ -64,7 +64,6 @@ impl QcdMassReference {
                 generate_integrated,
                 final_integrand: FinalIntegrandDimension::ThreeD,
                 local_uv_cts_from_expanded_4d_integrands: true,
-                orchestrator: crate::uv::UVOrchestrator::HedgePoset,
                 add_marker: false,
                 ..retained.settings
             },
@@ -79,12 +78,29 @@ impl QcdMassReference {
         assert_eq!(cuts.cuts.len(), 1);
         let cut = cuts.cuts[0].clone();
         assert!(cut.union.is_empty());
-        let rejection = validate_local_counterterm_schemes(&graph, &cuts, &settings.uv)
-            .expect_err("public OS-over-MUV admission remains a separate guarded boundary");
+        // The projected route admits an OS parent over its completed MUV
+        // vertex children; direct 3D replay has no MUV prefix and rejects it.
+        assert!(orchestrator::validate_local_counterterm_schemes(
+            &graph,
+            &cuts,
+            &settings.uv
+        )?);
+        let direct = UVgenerationSettings {
+            local_uv_cts_from_expanded_4d_integrands: false,
+            ..settings.uv.clone()
+        };
+        let rejection = orchestrator::validate_local_counterterm_schemes(&graph, &cuts, &direct)
+            .expect_err("direct 3D OS replay has no MUV child prefix");
         assert!(
-            rejection
-                .to_string()
-                .contains("unsupported nested or disconnected scheme policy")
+            matches!(
+                rejection,
+                LocalCountertermValidationError::MixedOnShellPolicy {
+                    relation: WoodRelation::Nested,
+                    reason: MixedOnShellPolicyRejection::DirectThreeDOsOverMuv,
+                    ..
+                }
+            ),
+            "{rejection}"
         );
         let wood = Wood::new(cuts, &graph, &model, &settings)?;
         assert_eq!(wood.vakint_settings.number_of_terms_in_epsilon_expansion, 3);
@@ -145,7 +161,7 @@ impl QcdMassReference {
         debug_tags!(#uv, #local, #four_d, #inspect;
             stage = "native_qg_private_projected_wood_inventory",
             source = source_name, generate_integrated,
-            file.histories = ?histories, public_guard_rejected = true,
+            file.histories = ?histories, projected_guard_admitted = true,
             "The existing classified wood owns all six overlapping-source histories"
         );
 
@@ -171,7 +187,7 @@ impl QcdMassReference {
             &settings.orientation_pattern,
             true,
         );
-        assert!(!orientation.orientation_ids()?.is_empty());
+        assert!(!orientation.orientation_ids().is_empty());
         // This is the production private orchestrator sequence, below the public
         // scheme guard. Each projected node runs the existing canonical/full-pole
         // and immutable signed-CFF reconstruction certificates; first failure stops.
@@ -375,7 +391,7 @@ impl QcdMassReference {
         debug_tags!(#uv, #local, #four_d, #inspect;
             stage = "native_qg_private_projected_wood_complete",
             source = source_name, operations = 6, generate_integrated,
-            public_admission_changed = false,
+            projected_public_admission = true,
             numerical_evaluation_performed = false,
             file.roots = ?integrands.iter().collect::<Vec<_>>(),
             file.numerator_definitions = ?integrands.numerators(),
@@ -387,24 +403,24 @@ impl QcdMassReference {
 
 #[test]
 fn native_d11_projected_wood_preserves_complete_local_histories() -> Result<()> {
-    test_initialise()?;
+    initialisation::test_initialise()?;
     QcdMassReference::new()?.certify_projected_wood_histories(&[6, 6, 21], false)
 }
 
 #[test]
 fn native_d02_projected_wood_preserves_complete_local_histories() -> Result<()> {
-    test_initialise()?;
+    initialisation::test_initialise()?;
     QcdMassReference::new()?.certify_projected_wood_histories(&[6, 21, 21], false)
 }
 
 #[test]
 fn native_d11_projected_wood_preserves_integrated_prefix_histories() -> Result<()> {
-    test_initialise()?;
+    initialisation::test_initialise()?;
     QcdMassReference::new()?.certify_projected_wood_histories(&[6, 6, 21], true)
 }
 
 #[test]
 fn native_d02_projected_wood_preserves_integrated_prefix_histories() -> Result<()> {
-    test_initialise()?;
+    initialisation::test_initialise()?;
     QcdMassReference::new()?.certify_projected_wood_histories(&[6, 21, 21], true)
 }

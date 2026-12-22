@@ -1227,18 +1227,6 @@ fn source_energy_map_owns_factorized_contact_branch() -> Result<()> {
         localizer.map_numerator(&graph, OrientationID(0), None, &numerator)?,
         mapped
     );
-    let four_d = Localizer::new(&cutset, OrientationProjection::four_d(&pattern));
-    assert!(four_d.orientation.orientation_ids().is_err());
-    assert!(four_d.orientation.cff_options().is_err());
-    for source_map in [None, Some(reduced.edge_energy_map.as_slice())] {
-        assert!(
-            four_d
-                .map_numerator(&graph, OrientationID(0), source_map, &numerator)
-                .expect_err("a 4D-only context cannot silently map a 3D numerator")
-                .to_string()
-                .contains("four-dimensional-only renormalization has no 3D residue maps")
-        );
-    }
 
     Ok(())
 }
@@ -1491,7 +1479,7 @@ fn exact_cff_defers_contracted_edge_patterns_to_full_projection() -> Result<()> 
 }
 
 #[test]
-fn denominator_only_cff_has_no_localizer_fallback() -> Result<()> {
+fn denominator_only_cff_generates_nonzero_orientations() -> Result<()> {
     let mut graph = two_edge_graph()?;
     let pattern = OrientationPattern::default();
     let cutset = CutSet::empty(graph.n_hedges());
@@ -1505,21 +1493,6 @@ fn denominator_only_cff_has_no_localizer_fallback() -> Result<()> {
             .iter()
             .any(|orientation| !orientation.expression.is_zero())
     }));
-
-    let four_d = Localizer::new(&cutset, OrientationProjection::four_d(&pattern));
-    let unsupported_numerator = (GS.emr_mom(EdgeIndex(0), GS.cind(0)) + Atom::one()).pow(-1);
-    assert!(
-        four_d
-            .projected_cff(
-                &mut graph,
-                &to_contract,
-                [&unsupported_numerator],
-                CffGenerationContext::Standalone,
-            )
-            .expect_err("4D-only context must not silently ignore a 3D numerator")
-            .to_string()
-            .contains("four-dimensional-only renormalization has no 3D projection options")
-    );
     Ok(())
 }
 
