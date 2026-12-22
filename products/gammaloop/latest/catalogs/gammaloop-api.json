@@ -1224,7 +1224,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::generate::Generate::run",
               "file": "crates/gammaloop-api/src/commands/generate.rs",
-              "line": 645,
+              "line": 649,
               "column": 1
             }
           },

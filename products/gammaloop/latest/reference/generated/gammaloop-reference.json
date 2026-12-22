@@ -9821,7 +9821,7 @@
           "value_names": [
             "SELECT_GRAPHS"
           ],
-          "help": "Generate only graphs whose names appear in this allow-list",
+          "help": "Generate only graphs whose names appear in this allow-list. Runs before numerator grouping, which can drop grouped partners and alter `overall_factor`; use `select` after generation to keep complete groups",
           "required": false,
           "positional": false,
           "index": null,
@@ -9851,7 +9851,7 @@
           "value_names": [
             "VETO_GRAPHS"
           ],
-          "help": "Exclude graphs whose names appear in this deny-list",
+          "help": "Exclude graphs whose names appear in this deny-list. Runs before numerator grouping, which can drop grouped partners and alter `overall_factor`; use `select` after generation to keep complete groups",
           "required": false,
           "positional": false,
           "index": null,
@@ -11270,7 +11270,7 @@
           "value_names": [
             "SELECT_GRAPHS"
           ],
-          "help": "Generate only graphs whose names appear in this allow-list",
+          "help": "Generate only graphs whose names appear in this allow-list. Runs before numerator grouping, which can drop grouped partners and alter `overall_factor`; use `select` after generation to keep complete groups",
           "required": false,
           "positional": false,
           "index": null,
@@ -11300,7 +11300,7 @@
           "value_names": [
             "VETO_GRAPHS"
           ],
-          "help": "Exclude graphs whose names appear in this deny-list",
+          "help": "Exclude graphs whose names appear in this deny-list. Runs before numerator grouping, which can drop grouped partners and alter `overall_factor`; use `select` after generation to keep complete groups",
           "required": false,
           "positional": false,
           "index": null,
