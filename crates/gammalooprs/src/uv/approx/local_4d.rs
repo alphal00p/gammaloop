@@ -860,9 +860,13 @@ impl FourDSector {
             canonical.terms.push(term);
         }
         canonical.merge_terms()?;
-        // Each source term was certified above. Merging only adds terms with
-        // equal sign-canonical numerators, so production skips this second
-        // certificate; tests keep checking every merged bucket.
+        // Each source term was certified above. Merging adds the numerators,
+        // and separately the source numerators, of terms that share one
+        // common denominator and one on-shell frame. Projection onto the
+        // neutral component frame is linear in the numerator there, so a
+        // merged bucket reproduces the sum of its certified sources:
+        // production skips this second certificate; tests keep checking
+        // every merged bucket.
         #[cfg(test)]
         for term in &canonical.terms {
             let projected_neutral =

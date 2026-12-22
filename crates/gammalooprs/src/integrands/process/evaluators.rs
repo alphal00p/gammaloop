@@ -6,18 +6,16 @@ use idenso::{
     CookMode, CookSettings, IndexTooling,
     color::{ColorSimplifier, ColorSimplifySettings},
     dirac::GammaSimplifySettings,
-    tensor::SymbolicTensor,
+    tensor::{SymbolicTensor, composition::validate_explicit_index_occurrences},
 };
+use itertools::Itertools;
 use linnet::half_edge::{
     involution::{EdgeVec, Orientation},
     subgraph::{SubSetIter, SubSetLike, subset::SubSet},
     typed_vec::IndexLike,
 };
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
-use spenso::structure::{
-    OrderedStructure, ScalarStructure,
-    slot::{SlotMatch, SlotMatcher},
-};
+use spenso::structure::{OrderedStructure, ScalarStructure};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -336,6 +334,237 @@ impl<'a> DispatchWork<'a> {
             improved |= after.total() < before.total();
         }
         improved
+    }
+}
+
+/// What is known about the sign of an evaluator value, from most to least
+/// precise. `Pending` is the identity of [`ValueSign::join`]: a call result
+/// not analysed yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ValueSign {
+    Pending,
+    NonNegative,
+    Real,
+    Unknown,
+}
+
+impl ValueSign {
+    fn join(self, other: Self) -> Self {
+        self.max(other)
+    }
+}
+
+/// Proves that the square roots of an evaluator take non-negative real
+/// arguments. With `sqrt_real`, Symbolica compiles every square root of a
+/// real argument as a real square root, so a negative argument, such as a
+/// real model parameter later updated to a negative value, would evaluate to
+/// NaN instead of to an imaginary root.
+///
+/// Symbolica allocates temporaries in instruction order and joins branch
+/// results explicitly, so one pass in instruction order sees, at every read,
+/// the value written last on the executed path. Sub-evaluator inputs join
+/// the facts of all their call sites and are reanalysed until no fact grows.
+struct SquareRootSigns<'a> {
+    programs: Vec<&'a RationalProgram>,
+    bodies: HashMap<(Symbol, &'a [Atom]), usize>,
+    inputs: Vec<Vec<ValueSign>>,
+    results: Vec<ValueSign>,
+    analysed: Vec<bool>,
+    callers: Vec<HashSet<usize>>,
+}
+
+impl<'a> SquareRootSigns<'a> {
+    /// Whether every square root of `root` and of its sub-evaluators has a
+    /// non-negative argument when the `real_params` inputs are real.
+    fn are_real(root: &'a RationalProgram, real_params: &[usize]) -> bool {
+        let mut analysis = Self {
+            programs: vec![root],
+            bodies: HashMap::new(),
+            inputs: vec![vec![ValueSign::Unknown; root.input_count]],
+            results: vec![ValueSign::Pending],
+            analysed: vec![false],
+            callers: vec![HashSet::new()],
+        };
+        for input in real_params {
+            if let Some(sign) = analysis.inputs[0].get_mut(*input) {
+                *sign = ValueSign::Real;
+            }
+        }
+        analysis.collect_bodies(root);
+        let mut pending = std::collections::VecDeque::from([0]);
+        let mut queued = vec![false; analysis.programs.len()];
+        queued[0] = true;
+        while let Some(program) = pending.pop_front() {
+            queued[program] = false;
+            analysis.analysed[program] = true;
+            let mut grown = Vec::new();
+            let (outputs, _) = analysis.pass(program, |analysis, body, arguments| {
+                analysis.callers[body].insert(program);
+                let inputs = &mut analysis.inputs[body];
+                let before = inputs.clone();
+                for (input, argument) in inputs.iter_mut().zip(arguments) {
+                    *input = input.join(*argument);
+                }
+                if *inputs != before || !analysis.analysed[body] {
+                    grown.push(body);
+                }
+            });
+            if program != 0 {
+                let result = analysis.results[program].join(outputs);
+                if result != analysis.results[program] {
+                    analysis.results[program] = result;
+                    grown.extend(analysis.callers[program].iter().copied());
+                }
+            }
+            for program in grown {
+                if !queued[program] {
+                    queued[program] = true;
+                    pending.push_back(program);
+                }
+            }
+        }
+        (0..analysis.programs.len()).all(|program| analysis.pass(program, |_, _, _| {}).1)
+    }
+
+    fn collect_bodies(&mut self, program: &'a RationalProgram) {
+        for body in &program.sub_evaluators {
+            let key = (body.symbol, body.tags.as_slice());
+            if self.bodies.contains_key(&key) {
+                continue;
+            }
+            self.bodies.insert(key, self.programs.len());
+            self.programs.push(&body.instructions);
+            self.inputs
+                .push(vec![ValueSign::Pending; body.instructions.input_count]);
+            self.results.push(ValueSign::Pending);
+            self.analysed.push(false);
+            self.callers.push(HashSet::new());
+            self.collect_bodies(&body.instructions);
+        }
+    }
+
+    /// Run `program` once with the current facts. Returns the join of its
+    /// outputs and whether each of its square roots has a non-negative argument.
+    fn pass(
+        &mut self,
+        program: usize,
+        mut call: impl FnMut(&mut Self, usize, &[ValueSign]),
+    ) -> (ValueSign, bool) {
+        use ValueSign::*;
+        let code = self.programs[program];
+        let mut temporaries = vec![Pending; code.temporary_count];
+        let mut outputs = vec![Pending; code.output_count];
+        let mut real_roots = true;
+        for instruction in &code.instructions {
+            let sign = |slot: &symbolica::evaluate::Slot| match *slot {
+                Param(index) => self.inputs[program][index],
+                Const(index) => {
+                    let constant = &code.constants[index];
+                    if code
+                        .constant_functions
+                        .iter()
+                        .any(|function| function.index == index)
+                        || !constant.im.is_zero()
+                    {
+                        Unknown
+                    } else if constant.re.is_negative() {
+                        Real
+                    } else {
+                        NonNegative
+                    }
+                }
+                Temp(index) => temporaries[index],
+                Out(index) => outputs[index],
+            };
+            let (output, value) = match instruction {
+                Instruction::Add(output, arguments, _) => (
+                    output,
+                    arguments.iter().map(sign).fold(NonNegative, |sum, sign| {
+                        if sum == Pending || sign == Pending {
+                            Pending
+                        } else {
+                            sum.join(sign)
+                        }
+                    }),
+                ),
+                Instruction::Mul(output, arguments, _) => {
+                    let signs = arguments.iter().map(sign).collect_vec();
+                    let value = if signs.contains(&Pending) {
+                        Pending
+                    } else if signs.contains(&Unknown) {
+                        Unknown
+                    } else if arguments
+                        .iter()
+                        .zip(&signs)
+                        .filter(|(_, sign)| **sign == Real)
+                        .counts_by(|(slot, _)| *slot)
+                        .values()
+                        .all(|count| count % 2 == 0)
+                    {
+                        // Real factors that appear an even number of times.
+                        NonNegative
+                    } else {
+                        Real
+                    };
+                    (output, value)
+                }
+                Instruction::Pow(output, base, exponent, _) => (
+                    output,
+                    match sign(base) {
+                        Real if exponent % 2 == 0 => NonNegative,
+                        sign => sign,
+                    },
+                ),
+                Instruction::Powf(output, ..) => (output, Unknown),
+                Instruction::Fun(output, function, _) => {
+                    let (symbol, tags, arguments) = &**function;
+                    let arguments = arguments.iter().map(sign).collect_vec();
+                    if let Some(&body) = self.bodies.get(&(*symbol, tags.as_slice())) {
+                        call(self, body, &arguments);
+                        (output, self.results[body])
+                    } else {
+                        let argument = match arguments.as_slice() {
+                            [argument] if tags.is_empty() => *argument,
+                            _ => Unknown,
+                        };
+                        if *symbol == Symbol::SQRT {
+                            real_roots &= argument == NonNegative;
+                        }
+                        let value = if argument == Pending {
+                            Pending
+                        } else if *symbol == Symbol::ABS
+                            || (*symbol == Symbol::SQRT && argument == NonNegative)
+                            || (*symbol == Symbol::EXP && argument <= Real)
+                        {
+                            NonNegative
+                        } else if (*symbol == Symbol::SIN || *symbol == Symbol::COS)
+                            && argument <= Real
+                        {
+                            Real
+                        } else if *symbol == Symbol::CONJ {
+                            argument
+                        } else {
+                            Unknown
+                        };
+                        (output, value)
+                    }
+                }
+                Instruction::Assign(output, argument) => (output, sign(argument)),
+                Instruction::Join(output, _, yes, no) => (output, sign(yes).join(sign(no))),
+                Instruction::IfElse(..) | Instruction::Goto(_) | Instruction::Label(_) => {
+                    continue;
+                }
+            };
+            match *output {
+                Temp(index) => temporaries[index] = value,
+                Out(index) => outputs[index] = value,
+                Param(_) | Const(_) => {}
+            }
+        }
+        (
+            outputs.into_iter().fold(Pending, ValueSign::join),
+            real_roots,
+        )
     }
 }
 
@@ -1691,6 +1920,7 @@ impl EvaluatorStack {
         families: &HashMap<(Symbol, Vec<Atom>), usize>,
         tag_counts: &HashMap<Symbol, usize>,
         symbols: (Symbol, Symbol, Symbol),
+        joint_index_prefix: &str,
     ) -> Result<(Vec<Atom>, Vec<Arc<NumeratorDefinition>>)> {
         let (joint_symbol, argument_symbol, shadow_symbol) = symbols;
         // Renaming a formal hidden inside a parameter alias would lose its
@@ -1841,14 +2071,13 @@ impl EvaluatorStack {
                         if let Ok(slot) = Slot::<LibraryRep, Aind>::try_from(part) {
                             if !interface.contains(&part.to_owned()) {
                                 // Contraction removes private indices, so their
-                                // names need only be distinct within this body.
-                                // Numbering them per body keeps equal bodies of
-                                // different stacks equal for the family cache.
+                                // names need only be distinct within this body
+                                // and from every other index. Numbering them per
+                                // body under a prefix no input uses keeps equal
+                                // bodies of different stacks equal for the cache.
                                 let fresh =
                                     private_indices.entry(slot.aind()).or_insert_with(|| {
-                                        let name = format!(
-                                            "gammalooprs::numerator_joint_index_{private_count}"
-                                        );
+                                        let name = format!("{joint_index_prefix}_{private_count}");
                                         private_count += 1;
                                         Atom::var(symbol!(&name))
                                     });
@@ -2098,7 +2327,14 @@ impl EvaluatorStack {
             return Ok((atoms, builder));
         }
         let family_preparation_started = std::time::Instant::now();
-        let (shadow_symbol, component_symbol, coefficient_symbol, joint_symbol, argument_symbol) = loop {
+        let (
+            shadow_symbol,
+            component_symbol,
+            coefficient_symbol,
+            joint_symbol,
+            argument_symbol,
+            joint_index_prefix,
+        ) = loop {
             let scope = NETWORK_SCALAR_ALIAS_SCOPE.fetch_add(1, Ordering::Relaxed);
             let names = [
                 format!("gammalooprs::numerator_tensor_{scope}"),
@@ -2106,6 +2342,7 @@ impl EvaluatorStack {
                 format!("gammalooprs::numerator_coefficient_{scope}"),
                 format!("gammalooprs::numerator_joint_{scope}"),
                 format!("gammalooprs::numerator_joint_argument_{scope}"),
+                format!("gammalooprs::numerator_joint_index_{scope}"),
             ];
             if names
                 .iter()
@@ -2117,9 +2354,15 @@ impl EvaluatorStack {
                     symbol!(&names[2]),
                     symbol!(&names[3]),
                     symbol!(&names[4]; Scalar),
+                    names[5].clone(),
                 );
             }
         };
+        // Joint bodies lowered through the cache must name their private
+        // indices alike in every stack that shares it.
+        let joint_index_prefix = family_cache.as_deref().map_or(joint_index_prefix, |cache| {
+            cache.joint_index_prefix().to_owned()
+        });
         // Validate the flat physical family catalog before selecting bodies.
         // Unused Taylor coefficients need no tensor contraction, but malformed
         // signatures and conflicting definitions must remain errors.
@@ -2183,6 +2426,7 @@ impl EvaluatorStack {
             &families,
             &tag_counts,
             (joint_symbol, argument_symbol, shadow_symbol),
+            &joint_index_prefix,
         )?;
         crate::debug_tags!(#generation, #profile, #summary;
             stage = "evaluator_stack_numerator_families_combined",
@@ -2476,8 +2720,12 @@ impl EvaluatorStack {
                             .filter_map(|(_, body)| (!body.is_zero()).then_some(body))
                             .collect::<HashSet<_>>()
                             .into_par_iter()
-                            .map(|raw| (raw, raw.collect_compact_factors()))
-                            .collect::<HashMap<AtomView<'_>, Atom>>()
+                            .map(|raw| {
+                                let started = std::time::Instant::now();
+                                let collected = raw.collect_compact_factors();
+                                (raw, (collected, started.elapsed()))
+                            })
+                            .collect::<HashMap<AtomView<'_>, _>>()
                     } else {
                         HashMap::new()
                     };
@@ -2495,12 +2743,23 @@ impl EvaluatorStack {
                         // does not make the scalar compiler share unnecessary
                         // arithmetic across different orientation branches.
                         // Powers and lazy guards keep their existing boundaries.
-                        let collection_started = std::time::Instant::now();
                         let input_bytes = body.get_byte_size();
                         let cache_hit = !seen_components.insert(body) && collection_cache_enabled;
-                        let body = match collected_components.get(&body) {
-                            Some(collected) => collected.clone(),
-                            None => body.collect_compact_factors(),
+                        // Report the time spent collecting this body, once.
+                        let (body, elapsed) = match collected_components.get(&body) {
+                            Some((collected, elapsed)) => (
+                                collected.clone(),
+                                if cache_hit {
+                                    Default::default()
+                                } else {
+                                    *elapsed
+                                },
+                            ),
+                            None => {
+                                let started = std::time::Instant::now();
+                                let collected = body.collect_compact_factors();
+                                (collected, started.elapsed())
+                            }
                         };
                         component_collection_requests += 1;
                         component_collection_cache_hits += usize::from(cache_hit);
@@ -2511,7 +2770,7 @@ impl EvaluatorStack {
                             output_bytes = body.as_view().get_byte_size(),
                             cache_hit,
                             unique_inputs = seen_components.len(),
-                            elapsed_ms = collection_started.elapsed().as_secs_f64() * 1000.0,
+                            elapsed_ms = elapsed.as_secs_f64() * 1000.0,
                             "Collected completed numerator component factors"
                         );
                         let positions = argument_positions(&body);
@@ -3899,12 +4158,19 @@ impl GenericEvaluator {
             }
         }
         if !real_params.is_empty() {
-            // Physical integrands only take sqrt of non-negative real invariants
-            // (on-shell energies sqrt(k^2 + m^2) and positive constants), while
-            // log/powf/custom functions stay conservative.
+            // On-shell energies sqrt(k^2 + m^2) compile as real square roots
+            // only when every square root provably has a non-negative argument;
+            // a real parameter, such as a model coupling, may still turn
+            // negative. Log, powf and custom functions stay complex.
+            let sqrt_real = SquareRootSigns::are_real(&tree.export_instructions(), real_params);
+            crate::debug_tags!(#generation, #profile, #compile, #summary;
+                stage = "evaluator_real_square_roots",
+                sqrt_real,
+                "Classified evaluator square roots"
+            );
             tree.set_real_params(
                 real_params,
-                ComplexEvaluatorSettings::new(true, false, false, false),
+                ComplexEvaluatorSettings::new(sqrt_real, false, false, false),
             )
             .map_err(|error| eyre!("Failed to set real parameters on evaluator: {error}"))?;
         }
@@ -4281,7 +4547,18 @@ fn factor_family_summands(expression: &Atom) -> Option<Atom> {
         return None;
     }
     let factored = factor_common_summand_factors(expression.as_view());
-    (factored.as_view().get_byte_size() < expression.as_view().get_byte_size()).then_some(factored)
+    // The factoring steps keep the scopes they merge valid. Whatever they
+    // produce, an expression with an index used more than twice never reaches
+    // the tensor network.
+    (factored.as_view().get_byte_size() < expression.as_view().get_byte_size()
+        && has_valid_explicit_indices(&factored))
+    .then_some(factored)
+}
+
+/// Whether every explicit index of `atom` occurs at most twice in each scope.
+fn has_valid_explicit_indices(atom: &Atom) -> bool {
+    !atom.is_tensorial(StrictTensorFilter::ContainsReps)
+        || validate_explicit_index_occurrences(atom).is_ok()
 }
 
 /// Greedily factor repeated factors out of the sums of `view`:
@@ -4291,93 +4568,39 @@ fn factor_family_summands(expression: &Atom) -> Option<Atom> {
 fn factor_common_summand_factors(view: AtomView<'_>) -> Atom {
     match view {
         AtomView::Add(add) => {
-            factor_common_terms(add.iter().map(factor_common_summand_factors).collect())
+            factor_common_terms(&add.iter().map(factor_common_summand_factors).collect_vec())
         }
         AtomView::Mul(mul) => {
-            let mut factors = mul
-                .iter()
-                .map(|factor| (factor, factor_common_summand_factors(factor)))
-                .collect::<Vec<_>>();
             // A factored tensor sum that is no longer a sum merges into this
             // product, together with the indices it now contracts outside its
-            // summands. If an index would then occur more than twice here, a
-            // dummy scope private to the sum met the other factors: keep such
-            // sums intact.
-            let merges = |factor: &AtomView<'_>, factored: &Atom| {
-                matches!(factor, AtomView::Add(_))
-                    && !matches!(factored.as_view(), AtomView::Add(_))
-                    && factor.is_tensorial(StrictTensorFilter::ContainsReps)
-            };
-            if factors
+            // summands. Should that use an index a third time, the sum's
+            // private dummy scope met the other factors: such sums keep their
+            // factored summands but stay sums.
+            let factors = mul
                 .iter()
-                .any(|(factor, factored)| merges(factor, factored))
-                && exposes_an_index_more_than_twice(
-                    factors.iter().map(|(_, factored)| factored.as_view()),
-                )
-            {
-                for (factor, factored) in &mut factors {
-                    if merges(factor, factored) {
-                        *factored = factor.to_owned();
+                .map(|factor| match factor {
+                    AtomView::Add(add) => {
+                        let terms = add.iter().map(factor_common_summand_factors).collect_vec();
+                        let factored = factor_common_terms(&terms);
+                        let merges = !matches!(factored.as_view(), AtomView::Add(_))
+                            && factor.is_tensorial(StrictTensorFilter::ContainsReps);
+                        (factored, merges.then_some(terms))
                     }
-                }
+                    _ => (factor_common_summand_factors(factor), None),
+                })
+                .collect_vec();
+            let product = Atom::product(factors.iter().map(|(factored, _)| factored));
+            if factors.iter().all(|(_, terms)| terms.is_none())
+                || has_valid_explicit_indices(&product)
+            {
+                return product;
             }
-            Atom::product(factors.iter().map(|(_, factored)| factored.as_view()))
+            Atom::product(factors.iter().map(|(factored, terms)| match terms {
+                Some(terms) => Atom::sum(terms),
+                None => factored.clone(),
+            }))
         }
         _ => view.to_owned(),
-    }
-}
-
-/// Whether the product of `factors` exposes an explicit index more than twice.
-fn exposes_an_index_more_than_twice<'a>(factors: impl IntoIterator<Item = AtomView<'a>>) -> bool {
-    let mut slots = SlotMatcher::default();
-    let mut counts = HashMap::new();
-    for factor in factors {
-        count_exposed_indices(factor, 1, &mut slots, &mut counts);
-    }
-    counts.values().any(|count| *count > 2)
-}
-
-/// Add the multiplicities of the explicit indices that `view` exposes to an
-/// enclosing product. A sum exposes the indices that occur once in its first
-/// summand; an integer power repeats the indices of its base.
-fn count_exposed_indices<'a>(
-    view: AtomView<'a>,
-    weight: usize,
-    slots: &mut SlotMatcher,
-    counts: &mut HashMap<AtomView<'a>, usize>,
-) {
-    match view {
-        AtomView::Fun(fun) => match slots.classify(view) {
-            SlotMatch::Explicit(slot) => *counts.entry(slot.index()).or_default() += weight,
-            SlotMatch::Opaque => {}
-            SlotMatch::Other => {
-                for argument in fun.iter() {
-                    count_exposed_indices(argument, weight, slots, counts);
-                }
-            }
-        },
-        AtomView::Mul(product) => {
-            for factor in product.iter() {
-                count_exposed_indices(factor, weight, slots, counts);
-            }
-        }
-        AtomView::Add(sum) => {
-            let mut summand = HashMap::new();
-            if let Some(first) = sum.iter().next() {
-                count_exposed_indices(first, 1, slots, &mut summand);
-            }
-            for (index, count) in summand {
-                if count == 1 {
-                    *counts.entry(index).or_default() += weight;
-                }
-            }
-        }
-        AtomView::Pow(power) => {
-            let (base, exponent) = power.get_base_exp();
-            let repeats = i64::try_from(exponent).map_or(1, |exponent| exponent.unsigned_abs());
-            count_exposed_indices(base, weight * repeats as usize, slots, counts);
-        }
-        AtomView::Num(_) | AtomView::Var(_) => {}
     }
 }
 
@@ -4387,58 +4610,130 @@ fn is_shared_summand_factor(factor: AtomView<'_>) -> bool {
         && !(matches!(factor, AtomView::Fun(_)) && factor.is_tensorial(StrictTensorFilter::Tagged))
 }
 
-fn factor_common_terms(mut terms: Vec<Atom>) -> Atom {
-    let mut summands = Vec::new();
-    while terms.len() > 1 {
-        let factor_lists = terms
-            .iter()
-            .map(|term| match term.as_view() {
-                AtomView::Mul(mul) => mul.iter().map(|factor| factor.to_owned()).collect(),
-                _ => vec![term.clone()],
-            })
-            .collect::<Vec<Vec<Atom>>>();
-        let mut counts = HashMap::<&Atom, usize>::new();
-        for factors in &factor_lists {
-            for factor in factors.iter().collect::<HashSet<_>>() {
-                if is_shared_summand_factor(factor.as_view()) {
-                    *counts.entry(factor).or_default() += 1;
-                }
-            }
-        }
-        // Ties prefer the larger factor, then the canonical order, so the
-        // result is deterministic.
-        let Some(common) = counts
-            .into_iter()
-            .filter(|(_, count)| *count > 1)
-            .max_by(|(a, count_a), (b, count_b)| {
-                count_a
-                    .cmp(count_b)
-                    .then_with(|| {
-                        a.as_view()
-                            .get_byte_size()
-                            .cmp(&b.as_view().get_byte_size())
-                    })
-                    .then_with(|| b.as_view().cmp(&a.as_view()))
-            })
-            .map(|(factor, _)| factor.clone())
-        else {
-            break;
-        };
-        let mut with = Vec::new();
-        let mut without = Vec::new();
-        for (term, mut factors) in terms.into_iter().zip(factor_lists) {
-            match factors.iter().position(|factor| *factor == common) {
-                Some(position) => {
-                    let _ = factors.swap_remove(position);
-                    with.push(Atom::product(factors));
-                }
-                None => without.push(term),
-            }
-        }
-        summands.push(common * factor_common_terms(with));
-        terms = without;
+/// A factor ordered as Symbolica sorts expressions, with the encoding
+/// breaking the ties of that order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CanonicalFactor<'a>(AtomView<'a>);
+
+impl Ord for CanonicalFactor<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        AtomView::cmp(&self.0, &other.0).then_with(|| self.0.get_data().cmp(other.0.get_data()))
     }
-    summands.extend(terms);
+}
+
+impl PartialOrd for CanonicalFactor<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Factor the most frequent shared factor out of `terms`, then the most
+/// frequent one among the remaining terms, and so on. Each term is indexed
+/// once and the factor counts are updated as terms are factored, so many
+/// disjoint groups of terms cost no rescans. The recursion into the cofactors
+/// of a group removes one factor per level, so its depth is bounded by the
+/// arity of the largest product.
+fn factor_common_terms(terms: &[Atom]) -> Atom {
+    // Ties prefer the larger factor, then the canonical order, so the result
+    // is deterministic.
+    fn rank(
+        factor: AtomView<'_>,
+        count: usize,
+    ) -> (usize, usize, std::cmp::Reverse<CanonicalFactor<'_>>) {
+        (
+            count,
+            factor.get_byte_size(),
+            std::cmp::Reverse(CanonicalFactor(factor)),
+        )
+    }
+
+    let factor_lists = terms
+        .iter()
+        .map(|term| match term.as_view() {
+            AtomView::Mul(mul) => mul.iter().collect_vec(),
+            view => vec![view],
+        })
+        .collect_vec();
+    let shared_lists = factor_lists
+        .iter()
+        .map(|factors| {
+            factors
+                .iter()
+                .copied()
+                .filter(|factor| is_shared_summand_factor(*factor))
+                .unique()
+                .collect_vec()
+        })
+        .collect_vec();
+    let mut sharing = HashMap::<AtomView<'_>, Vec<usize>>::new();
+    for (index, factors) in shared_lists.iter().enumerate() {
+        for factor in factors {
+            sharing.entry(*factor).or_default().push(index);
+        }
+    }
+    let mut counts = sharing
+        .iter()
+        .map(|(factor, sharing)| (*factor, sharing.len()))
+        .collect::<HashMap<_, _>>();
+    let mut ranking = counts
+        .iter()
+        .filter(|(_, count)| **count > 1)
+        .map(|(factor, count)| rank(*factor, *count))
+        .collect::<BTreeSet<_>>();
+    let mut factored = vec![false; terms.len()];
+    let mut summands = Vec::new();
+    while let Some((_, _, std::cmp::Reverse(CanonicalFactor(common)))) = ranking.pop_last() {
+        let group = sharing[&common]
+            .iter()
+            .copied()
+            .filter(|index| !factored[*index])
+            .collect_vec();
+        for index in &group {
+            factored[*index] = true;
+            for factor in &shared_lists[*index] {
+                let count = counts
+                    .get_mut(factor)
+                    .expect("every shared factor is counted");
+                if *count > 1 {
+                    ranking.remove(&rank(*factor, *count));
+                }
+                *count -= 1;
+                if *count > 1 {
+                    ranking.insert(rank(*factor, *count));
+                }
+            }
+        }
+        let cofactors = group
+            .iter()
+            .map(|index| {
+                let mut factors = factor_lists[*index].clone();
+                let position = factors
+                    .iter()
+                    .position(|factor| *factor == common)
+                    .expect("the group shares the common factor");
+                let _ = factors.swap_remove(position);
+                Atom::product(factors)
+            })
+            .collect_vec();
+        let inner = factor_common_terms(&cofactors);
+        // A cofactor sum that cancels or collapses to one product merges into
+        // the common factor, exposing the dummy indices its summands kept
+        // private. Keep such a group unfactored.
+        let collapsed = !matches!(inner.as_view(), AtomView::Add(_));
+        let candidate = common.to_owned() * inner;
+        summands.push(if !collapsed || has_valid_explicit_indices(&candidate) {
+            candidate
+        } else {
+            Atom::sum(group.iter().map(|index| &terms[*index]))
+        });
+    }
+    summands.extend(
+        terms
+            .iter()
+            .zip(&factored)
+            .filter(|(_, factored)| !**factored)
+            .map(|(term, _)| term.clone()),
+    );
     Atom::sum(summands)
 }
 
@@ -6335,6 +6630,7 @@ mod tests {
                 symbol!("evaluator_test::trace_binder_argument"),
                 SPENSO_TAG.tensor_symbol("evaluator_test::trace_binder_shadow"),
             ),
+            "evaluator_test::trace_binder_index",
         )
         .unwrap();
         assert!(joints.is_empty());
@@ -6428,6 +6724,7 @@ mod tests {
             &calls,
             &tag_counts,
             (joint, argument, shadow),
+            "evaluator_test::joint_body_index",
         )
         .unwrap();
         assert_eq!(joints.len(), 1);
@@ -9106,18 +9403,7 @@ mod tests {
                 &i
             )
         });
-        let contract = |atom: &Atom| {
-            let mut net = atom.parse_into_net().unwrap();
-            net.execute::<SequentialRef, SmallestDegree, _, _, _>(
-                TENSORLIB.read().unwrap().deref(),
-                FUN_LIB.deref(),
-            )
-            .unwrap();
-            let ExecutionResult::Val(value) = net.result_scalar().unwrap() else {
-                panic!("expected a nonconstant scalar");
-            };
-            value.expand()
-        };
+        let contract = contract_closed;
         // The sum contracts its own private `i` between V and X or Y. Factoring
         // V out would merge V (X + Y) into the outer product, where `i` already
         // contracts C with D.
@@ -9143,6 +9429,284 @@ mod tests {
         let factored = factor_common_summand_factors(source.as_view());
         assert_eq!(factored, &e * &g * &shared * (&x + &y));
         assert_eq!(contract(&factored), contract(&source));
+    }
+
+    /// Contract a closed tensor expression to its expanded scalar value.
+    fn contract_closed(atom: &Atom) -> Atom {
+        let mut net = atom.parse_into_net().unwrap();
+        net.execute::<SequentialRef, SmallestDegree, _, _, _>(
+            TENSORLIB.read().unwrap().deref(),
+            FUN_LIB.deref(),
+        )
+        .unwrap();
+        let ExecutionResult::Val(value) = net.result_scalar().unwrap() else {
+            panic!("expected a nonconstant scalar");
+        };
+        value.expand()
+    }
+
+    /// Contract a closed tensor expression through evaluator preprocessing,
+    /// with or without factoring its summands first.
+    fn preprocessed_closed(source: &Atom, do_algebra: bool, factor_summands: bool) -> Atom {
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let tensor =
+            SymbolicTensor::infer_indexed(cooking.try_cook(source.as_view()).unwrap()).unwrap();
+        let settings = EvaluatorSettings {
+            do_algebra,
+            ..Default::default()
+        };
+        EvaluatorStack::preprocess_tensor(
+            &tensor,
+            0,
+            &settings,
+            None,
+            factor_summands,
+            |net, _, _, layout| {
+                assert_eq!(layout.order(), 0);
+                Ok(match net.result_scalar()? {
+                    ExecutionResult::One => Atom::num(1),
+                    ExecutionResult::Zero => Atom::Zero,
+                    ExecutionResult::Val(value) => value.into_owned(),
+                }
+                .into())
+            },
+        )
+        .unwrap()
+        .into_inner()
+        .expand()
+    }
+
+    /// Factoring `source` keeps every index scope valid and its contraction.
+    fn assert_factoring_preserves_contraction(source: &Atom) {
+        let factored = factor_common_summand_factors(source.as_view());
+        validate_explicit_index_occurrences(&factored).unwrap();
+        assert_eq!(contract_closed(&factored), contract_closed(source));
+        if let Some(factored) = factor_family_summands(source) {
+            validate_explicit_index_occurrences(&factored).unwrap();
+            assert_eq!(contract_closed(&factored), contract_closed(source));
+        }
+        for do_algebra in [false, true] {
+            assert_eq!(
+                preprocessed_closed(source, do_algebra, true),
+                preprocessed_closed(source, do_algebra, false),
+                "do_algebra = {do_algebra}"
+            );
+        }
+    }
+
+    #[test]
+    fn common_summand_factors_keep_scopes_of_cancelled_cofactors() {
+        test_initialise().unwrap();
+        let i = parse_lit!(spenso::mink(4, 1));
+        let [p, q, r, s, x, y] = ["p", "q", "r", "s", "x", "y"].map(|name| {
+            function!(
+                SPENSO_TAG.tensor_symbol(&format!("evaluator_test::cancelled_scope_{name}")),
+                &i
+            )
+        });
+        let z = Atom::var(symbol!("evaluator_test::cancelled_scope_z"));
+        let a = &p + &q;
+        let b = &r + &s;
+        // Factoring A and then B out of both summands leaves the cofactor sum
+        // (X Y + z) - z, which cancels to X Y and would merge the private `i`
+        // of X Y with the one A and B contract.
+        let source = &a * &b * (&x * &y + &z) - &a * &b * &z;
+        assert!(validate_explicit_index_occurrences(&(&a * &b * &x * &y)).is_err());
+        assert_factoring_preserves_contraction(&source);
+        // A valid peer sum of the same expression is still factored.
+        let w = Atom::var(symbol!("evaluator_test::cancelled_scope_w"));
+        let peer = &w * &x * &y + &w * &r * &s;
+        let factored = factor_common_summand_factors((&source + &peer).as_view());
+        validate_explicit_index_occurrences(&factored).unwrap();
+        assert!(matches!(factored.as_view(), AtomView::Add(sum)
+            if sum.iter().any(|term| term == (&w * (&x * &y + &r * &s)).as_view())));
+        assert_factoring_preserves_contraction(&(&source + &peer));
+    }
+
+    #[test]
+    fn common_summand_factors_distinguish_indices_of_different_representations() {
+        test_initialise().unwrap();
+        let m = parse_lit!(spenso::mink(4, 1));
+        let b = parse_lit!(spenso::bis(4, 1));
+        let [c, d] = ["c", "d"].map(|name| {
+            function!(
+                SPENSO_TAG.tensor_symbol(&format!("evaluator_test::two_rep_scope_{name}")),
+                &m
+            )
+        });
+        let [p, q, x, y] = ["p", "q", "x", "y"].map(|name| {
+            function!(
+                SPENSO_TAG.tensor_symbol(&format!("evaluator_test::two_rep_scope_{name}")),
+                &m,
+                &b
+            )
+        });
+        let shared = &p + &q;
+        // The Minkowski and bispinor indices share the label 1. Factoring
+        // P + Q out of the bracket would use the Minkowski index four times.
+        let source = &c * &d * (&shared * &x + &shared * &y);
+        assert!(validate_explicit_index_occurrences(&(&c * &d * &shared * (&x + &y))).is_err());
+        assert_eq!(factor_common_summand_factors(source.as_view()), source);
+        assert_factoring_preserves_contraction(&source);
+    }
+
+    #[test]
+    fn square_roots_are_real_only_for_provably_non_negative_arguments() {
+        let ose = symbol!("evaluator_test::real_root_ose");
+        let program = |instructions, temporary_count, sub_evaluators| RationalProgram {
+            input_count: 2,
+            output_count: 1,
+            instructions,
+            temporary_count,
+            constants: vec![SymComplex::new(Rational::from(-1), Rational::zero())],
+            constant_functions: vec![],
+            sub_evaluators,
+        };
+        let root = |body: Vec<Instruction>, temporary_count, instructions| {
+            program(
+                instructions,
+                temporary_count,
+                vec![symbolica::evaluate::ExportedSubEvaluator {
+                    symbol: ose,
+                    tags: vec![],
+                    input_count: 2,
+                    output_count: 1,
+                    instructions: Arc::new(program(body, 3, vec![])),
+                }],
+            )
+        };
+        let root_of = |argument| {
+            Instruction::Fun(
+                Out(0),
+                Box::new((Symbol::SQRT, vec![], vec![argument])),
+                false,
+            )
+        };
+        let call = Instruction::Fun(
+            Temp(0),
+            Box::new((ose, vec![], vec![Param(0), Param(1)])),
+            false,
+        );
+        // ose(q, m) = sqrt(q q + m m), as an on-shell energy.
+        let energy = vec![
+            Instruction::Mul(Temp(0), vec![Param(0), Param(0)], 0),
+            Instruction::Mul(Temp(1), vec![Param(1), Param(1)], 0),
+            Instruction::Add(Temp(2), vec![Temp(0), Temp(1)], 0),
+            root_of(Temp(2)),
+        ];
+        let calls_energy = root(
+            energy.clone(),
+            2,
+            vec![call.clone(), Instruction::Assign(Out(0), Temp(0))],
+        );
+        assert!(SquareRootSigns::are_real(&calls_energy, &[0, 1]));
+        // A complex mass makes the radicand complex.
+        assert!(!SquareRootSigns::are_real(&calls_energy, &[0]));
+        // A real but signed radicand, such as a coupling, may be negative.
+        let signed = vec![
+            Instruction::Mul(Temp(0), vec![Param(0), Param(1)], 0),
+            root_of(Temp(0)),
+        ];
+        assert!(!SquareRootSigns::are_real(
+            &root(
+                signed,
+                1,
+                vec![call.clone(), Instruction::Assign(Out(0), Temp(0))]
+            ),
+            &[0, 1]
+        ));
+        // Call results carry their sign into the caller.
+        let doubled = vec![
+            call.clone(),
+            Instruction::Add(Temp(1), vec![Temp(0), Temp(0)], 0),
+            root_of(Temp(1)),
+        ];
+        assert!(SquareRootSigns::are_real(
+            &root(energy.clone(), 2, doubled),
+            &[0, 1]
+        ));
+        let negated = vec![
+            call,
+            Instruction::Mul(Temp(1), vec![Temp(0), Const(0)], 0),
+            root_of(Temp(1)),
+        ];
+        assert!(!SquareRootSigns::are_real(
+            &root(energy, 2, negated),
+            &[0, 1]
+        ));
+    }
+
+    #[test]
+    fn compiled_square_roots_of_real_parameters_keep_their_sign() {
+        test_initialise().unwrap();
+        let real_root_is_real = |evaluator: &GenericEvaluator| {
+            evaluator
+                .f64_eager
+                .export_instructions()
+                .instructions
+                .iter()
+                .find_map(|instruction| match instruction {
+                    Instruction::Fun(_, call, real) if call.0 == Symbol::SQRT => Some(*real),
+                    _ => None,
+                })
+                .expect("the evaluator takes a square root")
+        };
+        // On-shell energies keep their real square root.
+        let [q1, q2, q3, m] = ["q1", "q2", "q3", "m"]
+            .map(|name| Atom::var(symbol!(&format!("evaluator_test::real_root_{name}"))));
+        let energy = GenericEvaluator::new_from_raw_params_impl(
+            [(q1.pow(2) + q2.pow(2) + q3.pow(2) + m.pow(2)).pow((1, 2))],
+            &[q1, q2, q3, m],
+            &FunctionMap::default(),
+            vec![],
+            OptimizationSettings::default(),
+            None,
+            &[0, 1, 2, 3],
+            &EvaluatorSettings::default(),
+        )
+        .unwrap();
+        assert!(real_root_is_real(&energy));
+
+        // A real parameter generated at lambda = 4 may later be negative.
+        let lambda = Atom::var(symbol!("evaluator_test::real_root_lambda"));
+        let mut evaluator = GenericEvaluator::new_from_raw_params_impl(
+            [lambda.pow((1, 2))],
+            std::slice::from_ref(&lambda),
+            &FunctionMap::default(),
+            vec![],
+            OptimizationSettings::default(),
+            None,
+            &[0],
+            &EvaluatorSettings::default(),
+        )
+        .unwrap();
+        assert!(!real_root_is_real(&evaluator));
+        for jit_direct_translation in [false, true] {
+            for optimization_level in [
+                CompilationOptimizationLevel::O0,
+                CompilationOptimizationLevel::O2,
+            ] {
+                evaluator
+                    .activate_symjit(&CompilationOptionsSnapshot {
+                        optimization_level,
+                        jit_direct_translation,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                assert_eq!(evaluator.active_f64_backend(), ActiveF64Backend::Symjit);
+                for (lambda, expected) in [(4.0, (2.0, 0.0)), (-4.0, (0.0, 2.0))] {
+                    let actual =
+                        <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[
+                            Complex::new_re(F(lambda)),
+                        ]);
+                    assert!(
+                        (actual.re.0 - expected.0).abs() < 1e-12
+                            && (actual.im.0 - expected.1).abs() < 1e-12,
+                        "level={optimization_level}, direct={jit_direct_translation}, lambda={lambda}, actual={actual:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

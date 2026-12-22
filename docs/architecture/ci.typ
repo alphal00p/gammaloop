@@ -760,9 +760,7 @@ are set before generation because generation decides which thresholds exist.
 The orientation pattern keeps four orientations and sixteen stacks; the full
 sum would exceed the case budget. Threshold counterterms contribute at both
 fixed points. Only SingleParametric is built: the other evaluator methods are
-covered by the smaller probes. `numerator_family_split` stays at its default,
-since a baseline without that setting could not read the shared card, and
-Rust tests cover its `formal_support` mode. This case has a six-minute budget,
+covered by the smaller probes. This case has a six-minute budget,
 so that a confirmation, which raises it to ten pairs, still fits on a noisy
 hosted runner.
 
