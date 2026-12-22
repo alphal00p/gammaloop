@@ -531,6 +531,19 @@ const MAX_EXPANDED_TOTAL_BITS: u64 = 1 << 25;
 /// 128 MiB.
 const MAX_EXPANDED_FOOTPRINT_BITS: u64 = 1 << 30;
 
+/// Largest number of steps of Symbolica's recursive expansion that
+/// [`expansion`] admits for `expand` or `expand_in(dot)` ([`Expansion`]): 64
+/// per term at the term limit, so that expanding again the terms of a power of
+/// a sum stays admitted, while nested inverses whose expansion doubles at
+/// every level (with linearly many terms) are refused.
+const MAX_EXPANSION_WORK: u64 = 1 << 24;
+
+/// [`Expansion::reexpansion`] of an atom that the expansion leaves whole (a
+/// number, a variable, a function, or with `expand_in(dot)` a subexpression
+/// without `dot`): raised to a power in a product that is expanded again, at
+/// most three steps (the power, its base and its exponent).
+const LEAF_REEXPANSION: u64 = 3;
+
 /// `C(terms + exponent - 1, exponent)`, the number of monomials of the
 /// `exponent`-th power of a sum of `terms` monomials, or `None` above `limit`.
 fn power_terms(terms: u64, exponent: u64, limit: u64) -> Option<u64> {
@@ -642,7 +655,17 @@ impl FractionSize {
 /// powers and the lcm of their integer denominators, each numerator times its
 /// missing factors. The estimate is linear in the size of `view`, so it bounds
 /// the work of `together` (expansion, multiplication, gcd) before it starts.
+/// A built-in function anywhere in `view` is refused: normalization does not
+/// keep it an indeterminate ([`contains_builtin_function`]).
 fn fraction_size(view: AtomView) -> Option<FractionSize> {
+    if contains_builtin_function(view) {
+        return None;
+    }
+    bounded_fraction(view)
+}
+
+/// [`fraction_size`] of a `view` without built-in functions.
+fn bounded_fraction(view: AtomView) -> Option<FractionSize> {
     let fraction = match view {
         AtomView::Num(_) => {
             let value = rational(view)?;
@@ -664,7 +687,7 @@ fn fraction_size(view: AtomView) -> Option<FractionSize> {
                 constant: Integer::one(),
             };
             for factor in product.iter() {
-                let factor = fraction_size(factor)?;
+                let factor = bounded_fraction(factor)?;
                 total.numerator = total.numerator.times(factor.numerator)?;
                 // Checked before the product is allocated.
                 if total
@@ -685,7 +708,10 @@ fn fraction_size(view: AtomView) -> Option<FractionSize> {
             total
         }
         AtomView::Add(sum) => {
-            let terms = sum.iter().map(fraction_size).collect::<Option<Vec<_>>>()?;
+            let terms = sum
+                .iter()
+                .map(bounded_fraction)
+                .collect::<Option<Vec<_>>>()?;
             let mut denominator = BTreeMap::<Atom, (u64, Size)>::new();
             let mut constant = Integer::one();
             for term in &terms {
@@ -733,7 +759,7 @@ fn fraction_size(view: AtomView) -> Option<FractionSize> {
             if magnitude > MAX_EVALUATED_EXPONENT {
                 return None;
             }
-            let base = fraction_size(pow.get_base())?;
+            let base = bounded_fraction(pow.get_base())?;
             if exponent >= 0 {
                 if base.constant.significant_bits().checked_mul(magnitude)? > MAX_TOGETHER_BITS {
                     return None;
@@ -783,25 +809,62 @@ fn magnitude_bits(value: &Integer) -> u64 {
 /// a term (their encoded atoms). Like terms that merge have a coefficient of
 /// at most the bits of the merged coefficients together, so the totals of
 /// [`Expansion::within`] bound the merged form too.
+///
+/// `work` bounds the steps (calls of `expand_no_norm`) of Symbolica's
+/// recursive expansion (`src/expand.rs`), which can far exceed the terms: a
+/// power of a sum normalizes each multinomial term and expands it again
+/// (`expand.rs:325`), and so again each inverse sum `S^-m` in it, expanding
+/// `S` and the multinomial terms of `S^m`. With `F₀ = D₂` and
+/// `Fₙ₊₁ = (D₁ + Fₙ)^-1`, `F₄₀` has 41 terms but about `2^40` steps.
 #[derive(Clone, Copy, Debug)]
 struct Expansion {
     terms: u64,
     numerator: u64,
     denominator: u64,
     width: u64,
+    /// The steps of the expansion: one per atom it visits, a sum and a
+    /// product with their parts, a product one more per distributed term
+    /// (`expand.rs:414`, distributed terms are not expanded again), and a
+    /// power as in [`Self::pow`].
+    work: u64,
+    /// The steps of expanding again a normalized product of powers of terms of
+    /// the expansion (a multinomial term of an enclosing power of a sum),
+    /// besides the step of the product itself and per term of the enclosing
+    /// power: at most [`LEAF_REEXPANSION`] for each leaf of the expression and,
+    /// for each inverse sum `S^-1` with `S` the expansion of a power of `t`
+    /// terms and this bound `r`, `3 + (t + 1) (1 + r)`: the power `S^-m`, its
+    /// exponent, `S` expanded again (`1 + t (1 + r)`) and a share of `1 + r`
+    /// of each multinomial term of `S^m`, which an enclosing power counts
+    /// among its own terms. Additive over sums and products, and unchanged by
+    /// a power, as normalization merges the powers of one atom.
+    reexpansion: u64,
 }
 
 impl Expansion {
     /// One term with the rational `coefficient` and other factors of `width`
-    /// bits.
+    /// bits: an atom that the expansion leaves whole.
     fn term(coefficient: &Rational, width: u64) -> Option<Self> {
         Self {
             terms: 1,
             numerator: magnitude_bits(coefficient.numerator_ref()),
             denominator: magnitude_bits(coefficient.denominator_ref()),
             width,
+            work: 1,
+            reexpansion: LEAF_REEXPANSION,
         }
         .within()
+    }
+
+    /// The empty product: the step of a product itself.
+    fn unit() -> Self {
+        Self {
+            terms: 1,
+            numerator: 0,
+            denominator: 0,
+            width: 0,
+            work: 1,
+            reexpansion: 0,
+        }
     }
 
     /// The bits of the coefficient of a term, at least a machine word.
@@ -822,17 +885,23 @@ impl Expansion {
             && self.numerator <= MAX_EXPANDED_BITS
             && self.denominator <= MAX_EXPANDED_BITS
             && self.terms.checked_mul(self.coefficient_bits()?)? <= MAX_EXPANDED_TOTAL_BITS
-            && self.footprint()? <= MAX_EXPANDED_FOOTPRINT_BITS)
+            && self.footprint()? <= MAX_EXPANDED_FOOTPRINT_BITS
+            && self.work <= MAX_EXPANSION_WORK
+            && self.reexpansion <= MAX_EXPANSION_WORK)
             .then_some(self)
     }
 
-    /// The distributed product.
+    /// The distributed product, a factor of a product (one step per
+    /// distributed term).
     fn times(self, other: Self) -> Option<Self> {
+        let terms = self.terms.checked_mul(other.terms)?;
         Self {
-            terms: self.terms.checked_mul(other.terms)?,
+            terms,
             numerator: self.numerator.checked_add(other.numerator)?,
             denominator: self.denominator.checked_add(other.denominator)?,
             width: self.width.checked_add(other.width)?,
+            work: self.work.checked_add(other.work)?.checked_add(terms)?,
+            reexpansion: self.reexpansion.checked_add(other.reexpansion)?,
         }
         .within()
     }
@@ -840,13 +909,29 @@ impl Expansion {
     /// The `exponent`-th power by the multinomial theorem: a term is a
     /// multinomial coefficient (at most `terms^exponent`) times a product of
     /// powers of at most `exponent` distinct terms.
+    ///
+    /// Its steps (`expand.rs:204-330`): the power, its base, and its exponent
+    /// (a number); a single term is raised factor by factor and normalized,
+    /// not expanded again, while a sum normalizes each multinomial term and
+    /// expands it again, at most `1 + reexpansion` steps per term of the
+    /// power ([`Self::reexpansion`]). A normalized multinomial term has
+    /// leaves and inverse sums of the base only, and the multinomial terms of
+    /// the powers `S^m` of its inverse sums that it expands again number, over
+    /// all its multinomial terms, at most the terms of the power: they are
+    /// counted among them, and a product of counts of at least two bounds
+    /// their sum.
     fn pow(self, exponent: u64) -> Option<Self> {
         let multinomial = match self.terms {
             0 | 1 => 0,
             terms => u64::from(u64::BITS - (terms - 1).leading_zeros()),
         };
+        let terms = power_terms(self.terms, exponent, MAX_EXPANDED_TERMS)?;
+        let again = match self.terms {
+            0 | 1 => 0,
+            _ => terms.checked_mul(self.reexpansion.checked_add(1)?)?,
+        };
         Self {
-            terms: power_terms(self.terms, exponent, MAX_EXPANDED_TERMS)?,
+            terms,
             numerator: self
                 .numerator
                 .checked_add(multinomial)?
@@ -856,13 +941,16 @@ impl Expansion {
                 .width
                 .checked_add(64)?
                 .checked_mul(exponent.min(self.terms))?,
+            work: self.work.checked_add(2)?.checked_add(again)?,
+            reexpansion: self.reexpansion,
         }
         .within()
     }
 
-    /// The sum: the terms of every summand.
+    /// The sum: the terms of every summand, and the steps of the sum and of
+    /// every summand.
     fn sum(summands: impl IntoIterator<Item = Self>) -> Option<Self> {
-        summands
+        let total = summands
             .into_iter()
             .try_fold(None::<Self>, |total, summand| {
                 Some(Some(match total {
@@ -872,11 +960,40 @@ impl Expansion {
                         numerator: total.numerator.max(summand.numerator),
                         denominator: total.denominator.max(summand.denominator),
                         width: total.width.max(summand.width),
+                        work: total.work.checked_add(summand.work)?,
+                        reexpansion: total.reexpansion.checked_add(summand.reexpansion)?,
                     }
                     .within()?,
                 }))
-            })?
+            })??;
+        Self {
+            work: total.work.checked_add(1)?,
+            ..total
+        }
+        .within()
     }
+}
+
+/// Whether `view` contains a function that Symbolica defines
+/// ([`Symbol::is_builtin`]: `abs`, `exp`, `log`, `sin`, `cos`, `sqrt`,
+/// `conj`, `if`, `coeff`, `arg`, `der`, ...), also inside the arguments of
+/// another function. Normalization rewrites such functions in the expressions
+/// that `expand` and `together` build, so they are not the indeterminates that
+/// [`expansion`] and [`fraction_size`] assume: `abs(x)^(2k)` becomes `x^(2k)`
+/// for a real `x` (`normalize.rs:1031`), exposing a sum that an enclosing
+/// expansion expands again, and `abs`, `conj`, `log`, `if`, `coeff`, `sin`
+/// and `cos` rewrite themselves or their arguments (`normalize.rs:1323-1560`).
+/// (`exp` and `sqrt` normalize to powers, `normalize.rs:851,862`, refused for
+/// their exponents.)
+/// Built-in constants (`𝑒`, `𝜋`) are variables and stay admitted, as do the
+/// functions of Vakint (`dot`, `k`, `p`, `g`, ...) and of the user.
+fn contains_builtin_function(view: AtomView) -> bool {
+    let mut found = false;
+    view.visitor(&mut |part| {
+        found |= matches!(part, AtomView::Fun(function) if function.get_symbol().is_builtin());
+        !found
+    });
+    found
 }
 
 /// Whether `view` contains the symbol `dot` (as a function or a variable),
@@ -919,34 +1036,48 @@ fn numeric_content(view: AtomView) -> Option<Rational> {
 }
 
 /// Upper bounds ([`Expansion`]) on the result of `expand` on `view`, or with
-/// `in_dots` of `expand_in(dot)`, or `None` above the limits of
-/// [`Expansion::within`] or above [`MAX_EVALUATED_EXPONENT`]. It follows
-/// Symbolica's expansion (`src/expand.rs`): a product distributes its
-/// expanded factors and a sum expands its terms; a power with an integer
-/// exponent `e` expands its expanded base to the power `|e|` (multinomial
-/// theorem, the multinomial coefficients included) and, for `e < 0`,
-/// inverts that: a single term inverts its coefficient, and a sum stays one
-/// factor but keeps its terms in the bound. An enclosing power or product
-/// brings such inverses together (`(a + S^-1)^n` has the term `S^-n`, which
-/// a power expands again), and the terms of the expanded `S^-1` raised and
-/// multiplied as if they were terms bound the expansions of the `S^-k`
-/// (`C(C(s+a-1, a)+b-1, b) >= C(s+ab-1, ab)` and
+/// `in_dots` of `expand_in(dot)`, and on the steps of that expansion, or
+/// `None` above the limits of [`Expansion::within`] or above
+/// [`MAX_EVALUATED_EXPONENT`]. It follows Symbolica's expansion
+/// (`src/expand.rs`): a product distributes its expanded factors and a sum
+/// expands its terms; a power with an integer exponent `e` expands its
+/// expanded base to the power `|e|` (multinomial theorem, the multinomial
+/// coefficients included), expanding each multinomial term again, and, for
+/// `e < 0`, inverts that: a single term inverts its coefficient, and a sum
+/// stays one factor but keeps its terms in the bound. An enclosing power or
+/// product brings such inverses together (`(a + S^-1)^n` has the term
+/// `S^-n`, which a power expands again), and the terms of the expanded `S^-1`
+/// raised and multiplied as if they were terms bound the expansions of the
+/// `S^-k` (`C(C(s+a-1, a)+b-1, b) >= C(s+ab-1, ab)` and
 /// `C(s+a-1, a) C(s+b-1, b) >= C(s+a+b-1, a+b)` for `s` terms of `S`).
 /// Function arguments are never expanded. `expand_in(dot)` leaves a
 /// subexpression without the symbol `dot` as it is: one factor, whose numeric
 /// coefficient normalization still multiplies into its term
 /// ([`numeric_content`]).
 ///
-/// A number that is not rational, and a power whose exponent is not an
-/// integer number, are refused (`None`), as the grammar refuses them anyway:
-/// normalization raises an exact complex coefficient like a rational one, and
-/// Symbolica expands an exponent before it tests it for an integer, so that
-/// `4096 + (a+b)^2 - a^2 - 2*a*b - b^2` becomes one.
+/// A number that is not rational, a power whose exponent is not an integer
+/// number, and a built-in function anywhere in `view`
+/// ([`contains_builtin_function`]) are refused (`None`), as the grammar
+/// refuses them anyway: normalization raises an exact complex coefficient
+/// like a rational one, Symbolica expands an exponent before it tests it for
+/// an integer, so that `4096 + (a+b)^2 - a^2 - 2*a*b - b^2` becomes one, and
+/// normalization rewrites a built-in function, so that
+/// `(D₅ + abs(abs(D₁) + abs(D₂) + abs(D₃) - 1))^4096` has the multinomial
+/// terms `D₅^(4096-2k) (abs(D₁) + abs(D₂) + abs(D₃) - 1)^(2k)`, which it
+/// expands again.
 ///
 /// The estimate is linear in the size of `view` (times its depth with
 /// `in_dots`), so it bounds the work and the memory of the expansion before
 /// it starts.
 fn expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
+    if contains_builtin_function(view) {
+        return None;
+    }
+    bounded_expansion(view, in_dots)
+}
+
+/// [`expansion`] of a `view` without built-in functions.
+fn bounded_expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
     let width = || u64::try_from(view.get_byte_size()).ok()?.checked_mul(8);
     if in_dots && !contains_dot(view) {
         return Expansion::term(&numeric_content(view)?, width()?);
@@ -954,19 +1085,17 @@ fn expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
     match view {
         AtomView::Num(_) => Expansion::term(&rational(view)?, 0),
         AtomView::Var(_) | AtomView::Fun(_) => Expansion::term(&Rational::one(), width()?),
-        AtomView::Mul(product) => product
-            .iter()
-            .try_fold(Expansion::term(&Rational::one(), 0)?, |total, factor| {
-                total.times(expansion(factor, in_dots)?)
-            }),
+        AtomView::Mul(product) => product.iter().try_fold(Expansion::unit(), |total, factor| {
+            total.times(bounded_expansion(factor, in_dots)?)
+        }),
         AtomView::Add(sum) => Expansion::sum(
             sum.iter()
-                .map(|term| expansion(term, in_dots))
+                .map(|term| bounded_expansion(term, in_dots))
                 .collect::<Option<Vec<_>>>()?,
         ),
         AtomView::Pow(pow) => {
             let exponent = rational(pow.get_exp()).filter(Rational::is_integer)?;
-            let base = expansion(pow.get_base(), in_dots)?;
+            let base = bounded_expansion(pow.get_base(), in_dots)?;
             let exponent = exponent.numerator().to_i64()?;
             let magnitude = exponent.unsigned_abs();
             if magnitude > MAX_EVALUATED_EXPONENT {
@@ -988,11 +1117,18 @@ fn expansion(view: AtomView, in_dots: bool) -> Option<Expansion> {
             } else {
                 // The expanded power stays one factor under its inverse but
                 // keeps its terms, which an enclosing power or product may
-                // expand again; its coefficients go to either side.
+                // expand again; its coefficients go to either side. An inverse
+                // sum, as `Expansion::reexpansion` counts it.
                 let coefficient = power.numerator.max(power.denominator);
+                let reexpansion = power
+                    .terms
+                    .checked_add(1)?
+                    .checked_mul(power.reexpansion.checked_add(1)?)?
+                    .checked_add(3)?;
                 Expansion {
                     numerator: coefficient,
                     denominator: coefficient,
+                    reexpansion,
                     ..power
                 }
                 .within()
@@ -1992,6 +2128,8 @@ impl NumeratorGroups {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::RangeInclusive;
+
     use super::*;
     use crate::utils::vakint_macros::vk_parse;
     use crate::{Cancellation, Vakint};
@@ -2241,7 +2379,7 @@ mod tests {
         let parse = |text: &str| vk_parse!(text).unwrap();
         let dot = |i: usize| format!("dot(p({i}),p({i}))");
         let inverse = format!("({})^-1", (1..=4).map(dot).collect::<Vec<_>>().join("+"));
-        let factors = |range: std::ops::RangeInclusive<usize>| {
+        let factors = |range: RangeInclusive<usize>| {
             range
                 .map(|i| format!("({}+{inverse})", dot(i)))
                 .collect::<Vec<_>>()
@@ -2307,6 +2445,189 @@ mod tests {
                     .is_ok(),
                 "{factor}"
             );
+        }
+    }
+
+    /// A built-in function is not an opaque atom of [`expansion`]: with
+    /// `A = abs(abs(D₁) + abs(D₂) + abs(D₃) - 1)`, `(D₅ + A)^4096` has 4097
+    /// terms as if `A` were one, but normalization turns `A^(2k)` into a power
+    /// of a sum of four terms, which the expansion expands again (about
+    /// 1.1 * 10^10 terms), and so with `x_i` in place of `D_i`, where `A` has
+    /// no scalar product. Both are refused before `expand` or `expand_in(dot)`
+    /// runs, by the helper and through the [`NumeratorGroups`] entry points,
+    /// and [`fraction_size`] refuses built-in functions before `together`.
+    /// Vakint's and user functions and built-in constants stay admitted.
+    #[test]
+    fn builtin_functions_are_refused_before_expanding() {
+        Vakint::initialize_vakint_symbols();
+        let regulator = variable("ε");
+        let parse = |text: &str| vk_parse!(text).unwrap();
+        let dot = |i: usize| format!("dot(p({i}),p({i}))");
+        let normalizing = |inner: &dyn Fn(usize) -> String| {
+            parse(&format!(
+                "({}+abs(abs({})+abs({})+abs({})-1))^4096",
+                dot(5),
+                inner(1),
+                inner(2),
+                inner(3)
+            ))
+        };
+        let product_of_sums = |factor: &Atom| {
+            parse(&format!(
+                "({factor})*g(hedge(1,1),hedge(2,1))*(x*dot(k(1),k(1))+dot(k(2),k(2)))"
+            ))
+        };
+        for factor in [normalizing(&dot), normalizing(&|i| format!("x{i}"))] {
+            assert!(contains_builtin_function(factor.as_view()), "{factor}");
+            for in_dots in [false, true] {
+                // Without the refusal, the bound would admit it.
+                assert_eq!(
+                    bounded_expansion(factor.as_view(), in_dots).map(|size| size.terms),
+                    Some(4097)
+                );
+                assert!(expansion(factor.as_view(), in_dots).is_none(), "{factor}");
+            }
+            let numerator = product_of_sums(&factor);
+            assert!(expansion(numerator.as_view(), true).is_none());
+            for given in [None, Some(regulator)] {
+                let refusal = NumeratorGroups::try_new_regulated(numerator.as_view(), true, given)
+                    .err()
+                    .unwrap();
+                assert!(
+                    matches!(refusal, Refusal::LoopFactor(_) | Refusal::Coefficient(_)),
+                    "{refusal}"
+                );
+            }
+        }
+        for builtin in ["abs(x)", "log(x)", "sin(x)", "cos(x)", "conj(x)"] {
+            let inside = parse(&format!("({}+f({builtin}))^2", dot(1)));
+            assert!(contains_builtin_function(inside.as_view()), "{inside}");
+            assert!(expansion(inside.as_view(), false).is_none(), "{inside}");
+            let fraction = parse(&format!("(ε+{builtin})^2+ε^-1"));
+            assert!(fraction_size(fraction.as_view()).is_none(), "{fraction}");
+        }
+        assert!(fraction_size(parse("(ε+x)^2+ε^-1").as_view()).is_some());
+        // `exp` and `sqrt` normalize to powers, refused for their exponents.
+        for power in ["exp(x)", "sqrt(x)"] {
+            let power = parse(&format!("({}+{power})^2", dot(1)));
+            assert!(!contains_builtin_function(power.as_view()), "{power}");
+            for in_dots in [false, true] {
+                assert!(expansion(power.as_view(), in_dots).is_none(), "{power}");
+            }
+            assert!(fraction_size(power.as_view()).is_none(), "{power}");
+        }
+
+        // Vakint's and user functions and built-in constants stay opaque.
+        let opaque = parse(&format!(
+            "({}+f(x)+g(hedge(1,1),hedge(2,1))+p(1,hedge(1,1)))^2",
+            dot(1)
+        )) * Atom::var(Symbol::PI);
+        assert!(!contains_builtin_function(opaque.as_view()));
+        for in_dots in [false, true] {
+            assert!(expansion(opaque.as_view(), in_dots).is_some());
+        }
+    }
+
+    /// [`expansion`] bounds the steps of Symbolica's expansion, not only its
+    /// terms: with `F₀ = D₂` and `Fₙ₊₁ = (D₁ + Fₙ)^-1`, `Fₙ` has `n + 1`
+    /// terms, but the expansion of `Fₙ₊₁` expands `Fₙ` with its base and
+    /// again as a multinomial term, about `2^n` steps. `F₄₀`, and the chains
+    /// through products and squares, are refused before `expand` or
+    /// `expand_in(dot)` runs, by the helper and through the
+    /// [`NumeratorGroups`] entry points; their bounds increase along the
+    /// chain. `F₂` and `F₃`, products of nested sums, and powers of sums with
+    /// many terms stay accepted.
+    #[test]
+    fn recursive_expansion_work_is_bounded_before_expanding() {
+        Vakint::initialize_vakint_symbols();
+        let regulator = variable("ε");
+        let parse = |text: &str| vk_parse!(text).unwrap();
+        let dot = |i: usize| parse(&format!("dot(p({i}),p({i}))"));
+        let chain = |step: &dyn Fn(Atom) -> Atom, depth: usize| {
+            (0..depth).fold(dot(2), |nested, _| step(nested))
+        };
+        let inverse = |nested: Atom| (dot(1) + nested).pow(Atom::num(-1));
+        let squared = |nested: Atom| (dot(1) + nested).pow(Atom::num(-2));
+        let product = |nested: Atom| ((dot(1) + &nested) * (dot(3) + nested)).pow(Atom::num(-1));
+        let scaled = |nested: Atom| (dot(1) + dot(3) * nested).pow(Atom::num(-1));
+        let product_of_sums = |factor: &Atom| {
+            parse(&format!(
+                "({factor})*g(hedge(1,1),hedge(2,1))*(x*dot(k(1),k(1))+dot(k(2),k(2)))"
+            ))
+        };
+        // The product chain doubles its size at every level.
+        let steps: [(&dyn Fn(Atom) -> Atom, usize); 4] = [
+            (&inverse, 40),
+            (&squared, 40),
+            (&scaled, 40),
+            (&product, 12),
+        ];
+        for (step, deepest) in steps {
+            for in_dots in [false, true] {
+                // The bound increases until it refuses, and refuses deeper.
+                let mut previous = Some(0);
+                for depth in 0..=deepest {
+                    let nested = chain(step, depth);
+                    let work = expansion(nested.as_view(), in_dots).map(|size| size.work);
+                    match (previous, work) {
+                        (Some(previous), Some(work)) => assert!(work > previous, "{nested}"),
+                        (_, None) => assert!(depth > 1, "{nested}"),
+                        (None, Some(_)) => panic!("{nested} is admitted below a refusal"),
+                    }
+                    previous = work;
+                }
+                assert_eq!(previous, None);
+            }
+            let numerator = product_of_sums(&chain(step, deepest));
+            for given in [None, Some(regulator)] {
+                let refusal = NumeratorGroups::try_new_regulated(numerator.as_view(), true, given)
+                    .err()
+                    .unwrap();
+                assert!(
+                    matches!(refusal, Refusal::LoopFactor(_) | Refusal::Coefficient(_)),
+                    "{refusal}"
+                );
+            }
+        }
+        for (depth, terms) in [(2, 3), (3, 4)] {
+            let nested = chain(&inverse, depth);
+            for in_dots in [false, true] {
+                assert_eq!(
+                    expansion(nested.as_view(), in_dots).map(|size| size.terms),
+                    Some(terms)
+                );
+            }
+            let numerator = product_of_sums(&nested);
+            assert!(
+                NumeratorGroups::try_new_regulated(numerator.as_view(), true, Some(regulator))
+                    .is_ok(),
+                "{nested}"
+            );
+        }
+        // Powers and products of sums without nested inverses stay accepted
+        // near the term limit.
+        let sum = |range: RangeInclusive<usize>| {
+            range
+                .map(|i| format!("dot(p({i}),p({i}))"))
+                .collect::<Vec<_>>()
+                .join("+")
+        };
+        for (text, terms) in [
+            (format!("({})^100", sum(1..=2)), 101),
+            (format!("({})^4", sum(1..=20)), 8855),
+            (format!("({})^5", sum(1..=20)), 42504),
+            (
+                format!("({})*({})*({})", sum(1..=64), sum(65..=128), sum(129..=192)),
+                262_144,
+            ),
+        ] {
+            for in_dots in [false, true] {
+                assert_eq!(
+                    expansion(parse(&text).as_view(), in_dots).map(|size| size.terms),
+                    Some(terms),
+                    "{text}"
+                );
+            }
         }
     }
 
