@@ -201,10 +201,11 @@ flow bins alone, with `include_upper_edge` applied as usual. The flow bins and t
 total therefore equal those of sharp filling, and a boundary with nothing beyond it, such as
 $cos theta = plus.minus 1$, $p_T = 0$ or a selector cut at `x_min`, loses no weight to
 the flows.
-Under a ramp `entry_count` counts the entry in every bin it reaches,
-`mitigated_fill_count` counts fills with a share below one, and `weighted_count` sums the
-shares. `in_range_entry_count` remains the sum of the in-range bins' entry counts. Without a
-ramp every fill has a share of one, so `weighted_count` equals `entry_count`.
+Each bin's `entry_count` sums the shares of the entries it receives, so sharp and cluster
+filling count whole entries and a ramp leaves fractional counts that add up to the number of
+entries up to rounding. `mitigated_fill_count` counts cluster members only and stays zero under a ramp.
+`in_range_entry_count` is the sum of the in-range bins' entry counts: snapshots derive it from
+the bins and reject any other value, so samples and deltas do not carry it.
 
 The former `local_smoothing` option has been removed. To switch an analysis that used it,
 configure the desired mitigation rule and replay its draws. Smoothed checkpoints cannot
@@ -435,8 +436,8 @@ worker transport format.
 Observable definitions, sample and delta transport, and statistics-only recovery use
 protocol version 6. Restoring data is different from reading settings for a fresh run:
 protocol 3 could bind that same distance to legacy-paired moments, protocol 4 neither
-recorded closed upper edges and the CosTheta beam nor rejected the retired AFB quantity,
-and protocol 5 bins lack `weighted_count`.
+recorded closed upper edges and the CosTheta beam nor rejected the retired AFB quantity, and
+protocol 5 counted whole entries and carried the in-range entry count in samples and deltas.
 Older definitions and deltas are rejected. Start fresh receivers and replay original draws
 under the new definition. Never change a version or definition ID on already-mitigated data.
 Campaign checkpoints and contributions use independent-estimate version 3, whose layouts

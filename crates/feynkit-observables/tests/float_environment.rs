@@ -121,7 +121,7 @@ mod mxcsr {
         };
         assert_eq!(mismatch.histogram.as_deref(), Some("h"));
         assert_eq!(mismatch.location, MomentLocation::Bin(1));
-        assert_eq!((mismatch.entries, mismatch.samples), (Some(3), 5));
+        assert_eq!((mismatch.entries, mismatch.samples), (Some(3.0), 5));
         assert_eq!(mismatch.check, MomentCheck::Square);
         // Every square was below f64::MIN_POSITIVE and was flushed.
         assert_eq!(mismatch.actual, 0.0);

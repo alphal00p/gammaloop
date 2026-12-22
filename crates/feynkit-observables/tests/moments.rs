@@ -125,11 +125,11 @@ fn assert_classification_matches_accumulation(
     event: &Event<f64>,
 ) {
     let entries = classified(settings, event);
-    let mut expected = BTreeMap::<HistogramBinPosition, (f64, usize)>::new();
+    let mut expected = BTreeMap::<HistogramBinPosition, (f64, f64)>::new();
     for entry in &entries {
         let bin = expected.entry(entry.position).or_default();
         bin.0 += event.weight().re * entry.weight_modifier.re;
-        bin.1 += 1;
+        bin.1 += 1.0;
     }
     let mut runtime = EventProcessingRuntime::from_settings(settings).unwrap();
     runtime
@@ -184,7 +184,7 @@ fn smooth_forward_backward_weight_is_one_and_a_half_cos_theta() {
         let histogram = &runtime.snapshot_bundle().unwrap().histograms["top"];
         assert_eq!(histogram.bins.len(), 1);
         assert_eq!(histogram.bins[0].sum_weights, 0.0);
-        assert_eq!(histogram.bins[0].entry_count, cosines.len());
+        assert_eq!(histogram.bins[0].entry_count, cosines.len() as f64);
     }
 }
 

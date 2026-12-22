@@ -5,8 +5,7 @@ use crate::binning;
 use crate::binning::HistogramBinPosition;
 use crate::compensated::SampleBins;
 use crate::{
-    HistogramDelta, HistogramEstimator, HistogramSample, HistogramStatisticsSnapshot,
-    ObservableError,
+    HistogramDelta, HistogramEstimator, HistogramFillCounters, HistogramSample, ObservableError,
 };
 use thiserror::Error;
 
@@ -120,7 +119,7 @@ impl HistogramAccumulatorState {
         &mut self,
         entries: impl IntoIterator<Item = (Option<HistogramBinPosition>, f64)>,
     ) -> Result<(), ObservableAccumulationError> {
-        let mut statistics = HistogramStatisticsSnapshot::default();
+        let mut statistics = HistogramFillCounters::default();
         let mut bins = SampleBins::default();
         for (position, weight) in entries {
             let Some(position) = position.filter(|_| weight.is_finite()) else {
@@ -130,10 +129,7 @@ impl HistogramAccumulatorState {
             let index = match position {
                 HistogramBinPosition::Underflow => self.bins.len(),
                 HistogramBinPosition::Overflow => self.bins.len() + 1,
-                HistogramBinPosition::InRange(index) => {
-                    statistics.in_range_entry_count += 1;
-                    index
-                }
+                HistogramBinPosition::InRange(index) => index,
             };
             bins.add_fill(index, &weight, false);
         }
@@ -206,8 +202,7 @@ mod tests {
             (snapshot.bins.len(), &snapshot.underflow_bin),
             (snapshot.bins.len() + 1, &snapshot.overflow_bin),
         ] {
-            assert_eq!(bin.entry_count, 2);
-            assert_eq!(bin.weighted_count, 2.0);
+            assert_eq!(bin.entry_count, 2.0);
             assert_eq!(bin.sum_weights, 1.0);
             assert_eq!(bin.sum_weights_squared, 1.0);
             assert_eq!(bin.average(2), 0.5);
@@ -229,7 +224,6 @@ mod tests {
             .fill_discrete_sample(&[(0, 10.0), (0, -9.0)])
             .unwrap();
         assert_eq!(discrete.snapshot().bins[0].sum_weights_squared, 1.0);
-        assert_eq!(discrete.snapshot().bins[0].weighted_count, 2.0);
     }
 
     #[test]

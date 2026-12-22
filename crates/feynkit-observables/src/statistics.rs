@@ -18,17 +18,6 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
 
-/// Whether a bin's share sum is finite, nonnegative and at most its entry count, which
-/// also makes it zero without entries.
-///
-/// The comparison is exact. Every share lies in `[0, 1]`, and adding a value of at most
-/// one to a partial sum of at most `k` cannot round above the representable integer
-/// `k + 1` because rounding is monotone; merging two such sums is bounded the same way.
-/// Only removal subtracts, and it clamps its residual; see `raw_updates`.
-pub(crate) fn weighted_count_is_consistent(weighted_count: f64, entry_count: usize) -> bool {
-    weighted_count.is_finite() && weighted_count >= 0.0 && weighted_count <= entry_count as f64
-}
-
 /// One bin's committed and pending raw sums, with centered sampling moments.
 /// See [`HistogramAccumulatorState::snapshot`] for publication.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -38,13 +27,12 @@ pub struct ObservableBinAccumulator {
     pub(crate) new_sum_weights: f64,
     pub sum_weights_squared: f64,
     pub(crate) new_sum_weights_squared: f64,
-    pub entry_count: usize,
-    pub(crate) new_entry_count: usize,
+    /// Committed share sum; see [`HistogramBinSnapshot::entry_count`].
+    pub entry_count: f64,
+    pub(crate) new_entry_count: f64,
+    /// Committed cluster fills; see [`HistogramBinSnapshot::mitigated_fill_count`].
     pub mitigated_fill_count: usize,
     pub(crate) new_mitigated_fill_count: usize,
-    /// Committed share sum; see [`HistogramBinSnapshot::weighted_count`].
-    pub weighted_count: f64,
-    pub(crate) new_weighted_count: f64,
 }
 
 impl ObservableBinAccumulator {
@@ -58,19 +46,14 @@ impl ObservableBinAccumulator {
         self.sum_weights_squared + self.new_sum_weights_squared
     }
 
-    /// Entries including pending draws; see [`Self::total_sum_weights`].
-    pub fn total_entry_count(&self) -> usize {
+    /// Entry shares including pending draws; see [`Self::total_sum_weights`].
+    pub fn total_entry_count(&self) -> f64 {
         self.entry_count + self.new_entry_count
     }
 
     /// Mitigated fills including pending draws; see [`Self::total_sum_weights`].
     pub fn total_mitigated_fill_count(&self) -> usize {
         self.mitigated_fill_count + self.new_mitigated_fill_count
-    }
-
-    /// Entry shares including pending draws; see [`Self::total_sum_weights`].
-    pub fn total_weighted_count(&self) -> f64 {
-        self.weighted_count + self.new_weighted_count
     }
 
     pub(crate) fn average(&self, sample_count: usize) -> f64 {
@@ -86,13 +69,11 @@ impl ObservableBinAccumulator {
         self.sum_weights_squared += self.new_sum_weights_squared;
         self.entry_count += self.new_entry_count;
         self.mitigated_fill_count += self.new_mitigated_fill_count;
-        self.weighted_count += self.new_weighted_count;
 
         self.new_sum_weights = 0.0;
         self.new_sum_weights_squared = 0.0;
-        self.new_entry_count = 0;
+        self.new_entry_count = 0.0;
         self.new_mitigated_fill_count = 0;
-        self.new_weighted_count = 0.0;
     }
 
     /// Committed and pending second moments of `samples` draws after scaling weights by
@@ -134,31 +115,27 @@ impl ObservableBinAccumulator {
             sum_weights_squared: snapshot.sum_weights_squared,
             new_sum_weights_squared: 0.0,
             entry_count: snapshot.entry_count,
-            new_entry_count: 0,
+            new_entry_count: 0.0,
             mitigated_fill_count: snapshot.mitigated_fill_count,
             new_mitigated_fill_count: 0,
-            weighted_count: snapshot.weighted_count,
-            new_weighted_count: 0.0,
         }
     }
 }
 
-/// Fill counters, separate from the number of independent draws.
-/// See [`HistogramAccumulatorState::statistics`].
+/// Fill counters that the bins do not record, separate from the number of independent
+/// draws. See [`HistogramAccumulatorState::statistics`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ObservableHistogramStatistics {
-    pub in_range_entry_count: usize,
     pub nan_value_count: usize,
     pub mitigated_cluster_count: usize,
-    pub(crate) new_in_range_entry_count: usize,
     pub(crate) new_nan_value_count: usize,
     pub(crate) new_mitigated_cluster_count: usize,
 }
 
 impl ObservableHistogramStatistics {
-    pub(crate) fn snapshot(&self) -> HistogramStatisticsSnapshot {
-        HistogramStatisticsSnapshot {
-            in_range_entry_count: self.in_range_entry_count + self.new_in_range_entry_count,
+    /// Counters including pending draws.
+    pub(crate) fn total(&self) -> HistogramFillCounters {
+        HistogramFillCounters {
             nan_value_count: self.nan_value_count + self.new_nan_value_count,
             mitigated_cluster_count: self.mitigated_cluster_count
                 + self.new_mitigated_cluster_count,
@@ -166,11 +143,9 @@ impl ObservableHistogramStatistics {
     }
 
     pub(crate) fn update_iter(&mut self) {
-        self.in_range_entry_count += self.new_in_range_entry_count;
         self.nan_value_count += self.new_nan_value_count;
         self.mitigated_cluster_count += self.new_mitigated_cluster_count;
 
-        self.new_in_range_entry_count = 0;
         self.new_nan_value_count = 0;
         self.new_mitigated_cluster_count = 0;
     }
@@ -185,15 +160,15 @@ pub struct HistogramBinSnapshot {
     pub x_max: Option<f64>,
     pub bin_id: Option<isize>,
     pub label: Option<String>,
-    pub entry_count: usize,
+    /// Sum of the shares of the entries filling this bin; event weights never enter it.
+    /// Sharp and cluster filling give every fill a share of one, so this is a whole
+    /// number there. An edge ramp splits an in-range entry near an interior edge into
+    /// shares that sum to one up to rounding.
+    pub entry_count: f64,
     pub sum_weights: f64,
     pub sum_weights_squared: f64,
+    /// Fills of entries in non-singleton misbinning clusters; zero for other estimators.
     pub mitigated_fill_count: usize,
-    /// Sum of the shares of the entries filling this bin. Each entry's shares sum to one,
-    /// up to rounding, over all bins including the flows. Ordinary and cluster filling give
-    /// every fill a share of one, so this equals `entry_count`; an edge ramp gives shared
-    /// entries fractional shares. Event weights never enter it.
-    pub weighted_count: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -203,11 +178,10 @@ pub(crate) struct HistogramBinSnapshotView<'state> {
     x_max: Option<f64>,
     bin_id: Option<isize>,
     label: Option<&'state str>,
-    entry_count: usize,
+    entry_count: f64,
     sum_weights: f64,
     sum_weights_squared: f64,
     mitigated_fill_count: usize,
-    weighted_count: f64,
 }
 
 impl<'state> HistogramBinSnapshotView<'state> {
@@ -230,7 +204,6 @@ impl<'state> HistogramBinSnapshotView<'state> {
             sum_weights: bin.total_sum_weights(),
             sum_weights_squared: bin.total_sum_weights_squared(),
             mitigated_fill_count: bin.total_mitigated_fill_count(),
-            weighted_count: bin.total_weighted_count(),
         }
     }
 
@@ -245,7 +218,6 @@ impl<'state> HistogramBinSnapshotView<'state> {
             sum_weights: self.sum_weights,
             sum_weights_squared: self.sum_weights_squared,
             mitigated_fill_count: self.mitigated_fill_count,
-            weighted_count: self.weighted_count,
         }
     }
 }
@@ -280,7 +252,6 @@ impl HistogramBinSnapshot {
         self.sum_weights += other.sum_weights;
         self.sum_weights_squared += other.sum_weights_squared;
         self.mitigated_fill_count += other.mitigated_fill_count;
-        self.weighted_count += other.weighted_count;
     }
 
     /// Second moment of `samples` draws after scaling weights by `factor`; see
@@ -305,13 +276,48 @@ impl HistogramBinSnapshot {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
-/// Published fill counters; see [`HistogramSnapshot::statistics`].
-pub struct HistogramStatisticsSnapshot {
-    pub in_range_entry_count: usize,
+/// Fill counters of a draw or population that its bins do not record. Samples and deltas
+/// carry them; see [`HistogramStatisticsSnapshot`] for the published counters.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash, JsonSchema)]
+pub struct HistogramFillCounters {
+    /// Selected entries skipped for a nonfinite coordinate or weight.
     pub nan_value_count: usize,
     /// Non-singleton clusters whose weights were averaged, counted once per complete group component.
     pub mitigated_cluster_count: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
+/// Published fill counters; see [`HistogramSnapshot::statistics`].
+pub struct HistogramStatisticsSnapshot {
+    /// Sum of the in-range bins' `entry_count`, derived from them whenever a snapshot is
+    /// built. Snapshot validation rejects any other value.
+    pub in_range_entry_count: f64,
+    /// See [`HistogramFillCounters::nan_value_count`].
+    pub nan_value_count: usize,
+    /// See [`HistogramFillCounters::mitigated_cluster_count`].
+    pub mitigated_cluster_count: usize,
+}
+
+impl HistogramStatisticsSnapshot {
+    /// Publish `counters` next to the entry count of the in-range bins, summed in order.
+    pub(crate) fn new(
+        in_range_entry_counts: impl Iterator<Item = f64>,
+        counters: HistogramFillCounters,
+    ) -> Self {
+        Self {
+            in_range_entry_count: in_range_entry_counts.fold(0.0, |sum, count| sum + count),
+            nan_value_count: counters.nan_value_count,
+            mitigated_cluster_count: counters.mitigated_cluster_count,
+        }
+    }
+
+    /// The counters that the bins do not record.
+    pub(crate) fn counters(&self) -> HistogramFillCounters {
+        HistogramFillCounters {
+            nan_value_count: self.nan_value_count,
+            mitigated_cluster_count: self.mitigated_cluster_count,
+        }
+    }
 }
 
 #[derive(
@@ -533,6 +539,18 @@ impl HistogramSnapshot {
         self.validate_snapshot_moments()
     }
 
+    /// Require the published in-range entry count to be the one the bins derive.
+    pub(crate) fn validate_derived_statistics(&self) -> Result<()> {
+        let derived = HistogramStatisticsSnapshot::new(
+            self.bins.iter().map(|bin| bin.entry_count),
+            self.statistics.counters(),
+        );
+        if self.statistics != derived {
+            return Err(ObservableError::InvalidCount);
+        }
+        Ok(())
+    }
+
     /// Write validated JSON and flush buffered output; see [`Self::from_json_file`].
     ///
     /// # Errors
@@ -699,9 +717,14 @@ impl HistogramSnapshot {
             .merge_in_place(&other.underflow_bin, left_samples, right_samples);
         self.overflow_bin
             .merge_in_place(&other.overflow_bin, left_samples, right_samples);
-        self.statistics.in_range_entry_count += other.statistics.in_range_entry_count;
-        self.statistics.nan_value_count += other.statistics.nan_value_count;
-        self.statistics.mitigated_cluster_count += other.statistics.mitigated_cluster_count;
+        self.statistics = HistogramStatisticsSnapshot::new(
+            self.bins.iter().map(|bin| bin.entry_count),
+            HistogramFillCounters {
+                nan_value_count: self.statistics.nan_value_count + other.statistics.nan_value_count,
+                mitigated_cluster_count: self.statistics.mitigated_cluster_count
+                    + other.statistics.mitigated_cluster_count,
+            },
+        );
     }
 
     /// Multiply weights by `factor` and second moments by its square.
@@ -1452,10 +1475,14 @@ impl HistogramAccumulatorState {
     /// ```
     pub fn snapshot(&self) -> HistogramSnapshot {
         let sample_count = self.total_sample_count();
-        let bins = self
+        let bins: Vec<HistogramBinSnapshot> = self
             .snapshot_bins()
             .map(HistogramBinSnapshotView::into_owned)
             .collect();
+        let statistics = HistogramStatisticsSnapshot::new(
+            bins.iter().map(|bin| bin.entry_count),
+            self.statistics.total(),
+        );
         let (x_min, x_max) = self
             .geometry()
             .expect("validated histogram geometry")
@@ -1484,7 +1511,7 @@ impl HistogramAccumulatorState {
             overflow_bin: self
                 .snapshot_bin(HistogramBinPosition::Overflow)
                 .into_owned(),
-            statistics: self.statistics.snapshot(),
+            statistics,
         }
     }
 
@@ -1614,10 +1641,8 @@ impl HistogramAccumulatorState {
             underflow_bin: ObservableBinAccumulator::from_snapshot(&snapshot.underflow_bin),
             overflow_bin: ObservableBinAccumulator::from_snapshot(&snapshot.overflow_bin),
             statistics: ObservableHistogramStatistics {
-                in_range_entry_count: snapshot.statistics.in_range_entry_count,
                 nan_value_count: snapshot.statistics.nan_value_count,
                 mitigated_cluster_count: snapshot.statistics.mitigated_cluster_count,
-                new_in_range_entry_count: 0,
                 new_nan_value_count: 0,
                 new_mitigated_cluster_count: 0,
             },

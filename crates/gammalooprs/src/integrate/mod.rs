@@ -199,10 +199,11 @@ pub struct IntegrationWorkspaceManifest {
 }
 
 impl IntegrationWorkspaceManifest {
-    /// Version 9 stores protocol-6 observable checkpoints, whose bins record the share sum
-    /// `weighted_count`, also in the binary diagnostic histograms of the integration state.
-    /// Version 8 lacked it; version 7 predates closed upper edges, the CosTheta beam and
-    /// the removal of AFB. Older workspaces require a restart; see [`Self::validate_version`].
+    /// Version 9 stores protocol-6 observable checkpoints, whose bins count entries as sums
+    /// of shares, also in the binary diagnostic histograms of the integration state, and
+    /// whose in-range entry count is derived from the bins. Version 8 counted whole entries;
+    /// version 7 predates closed upper edges, the CosTheta beam and the removal of AFB. Older
+    /// workspaces require a restart; see [`Self::validate_version`].
     pub const CURRENT_VERSION: u32 = 9;
 
     /// A missing descriptor requests physics. Resume never silently changes that

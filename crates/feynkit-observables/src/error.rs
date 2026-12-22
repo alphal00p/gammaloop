@@ -77,7 +77,7 @@ impl ObservableError {
 
     /// Record the histogram entries of an [`Self::InconsistentMoments`] failure, keeping
     /// already recorded entries. Other variants pass through unchanged.
-    pub(crate) fn with_entries(mut self, entries: usize) -> Self {
+    pub(crate) fn with_entries(mut self, entries: f64) -> Self {
         if let Self::InconsistentMoments(mismatch) = &mut self {
             mismatch.entries.get_or_insert(entries);
         }
@@ -197,8 +197,9 @@ pub struct MomentMismatch {
     pub check: MomentCheck,
     /// Draws in the validated population, including draws without an entry.
     pub samples: usize,
-    /// Histogram entries of the failing bin, when known.
-    pub entries: Option<usize>,
+    /// Entry share sum of the failing bin, when known; see
+    /// [`crate::HistogramBinSnapshot::entry_count`].
+    pub entries: Option<f64>,
     /// Mean of the centered state over all samples.
     pub mean: f64,
     pub co_moment: f64,

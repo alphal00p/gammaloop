@@ -2,10 +2,9 @@
 
 use crate::binning::HistogramBinPosition;
 use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment, Resolution};
-use crate::statistics::weighted_count_is_consistent;
 use crate::{
     CovarianceMode, HistogramAccumulatorState, HistogramBinSnapshot, HistogramDelta,
-    HistogramSnapshot, HistogramSnapshotKind, HistogramStatisticsSnapshot, MomentLocation,
+    HistogramFillCounters, HistogramSnapshot, HistogramSnapshotKind, MomentLocation,
     ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBinAccumulator,
     ObservableBundleDefinition, ObservableError, ObservableSnapshotBundle, Result,
 };
@@ -17,9 +16,8 @@ struct BinTotals {
     sum: f64,
     square: f64,
     centered: CenteredMoment,
-    entries: usize,
+    entries: f64,
     mitigated: usize,
-    weighted: f64,
 }
 
 impl From<&ObservableBinAccumulator> for BinTotals {
@@ -30,7 +28,6 @@ impl From<&ObservableBinAccumulator> for BinTotals {
             centered: bin.centered,
             entries: bin.total_entry_count(),
             mitigated: bin.total_mitigated_fill_count(),
-            weighted: bin.total_weighted_count(),
         }
     }
 }
@@ -42,7 +39,6 @@ impl From<&HistogramBinSnapshot> for BinTotals {
             centered: bin.centered,
             entries: bin.entry_count,
             mitigated: bin.mitigated_fill_count,
-            weighted: bin.weighted_count,
         }
     }
 }
@@ -56,40 +52,27 @@ impl BinTotals {
                 .centered
                 .padded(left_samples)?
                 .merged(other.centered.padded(right_samples)?)?,
-            entries: self
-                .entries
-                .checked_add(other.entries)
-                .ok_or(ObservableError::InvalidCount)?,
+            entries: Arithmetic::sum(self.entries, other.entries)?,
             mitigated: self
                 .mitigated
                 .checked_add(other.mitigated)
                 .ok_or(ObservableError::InvalidCount)?,
-            weighted: Arithmetic::sum(self.weighted, other.weighted)?,
         })
     }
 
     /// Residual of removing `other`, validated by the caller; see
     /// [`HistogramAccumulatorState::prepared_removal`].
     fn remove(self, other: Self, total_samples: usize, removed_samples: usize) -> Result<Self> {
-        let entries = self
-            .entries
-            .checked_sub(other.entries)
-            .ok_or(ObservableError::InvalidCount)?;
+        let entries = Arithmetic::remove_entry_count(self.entries, other.entries, total_samples)?;
         let mitigated = self
             .mitigated
             .checked_sub(other.mitigated)
             .ok_or(ObservableError::InvalidCount)?;
-        let weighted = Arithmetic::remove_weighted_count(
-            self.weighted,
-            other.weighted,
-            self.entries,
-            entries,
-        )?;
         let total = self.centered.padded(total_samples)?;
         let removed = other.centered.padded(removed_samples)?;
-        // Every fill counts an entry, so a bin without remaining entries holds only zero
-        // draws. Restore that exact state rather than a cancelled residual.
-        Ok(if entries == 0 {
+        // Every fill adds a positive share, so a bin without remaining entries holds only
+        // zero draws. Restore that exact state rather than a cancelled residual.
+        Ok(if entries == 0.0 {
             Arithmetic::require_cancelled(self.sum, other.sum, total_samples)?;
             Arithmetic::require_cancelled(self.square, other.square, total_samples)?;
             Self {
@@ -98,7 +81,6 @@ impl BinTotals {
                 centered: total.removed_leaving_zeros(removed)?,
                 entries,
                 mitigated,
-                weighted,
             }
         } else {
             Self {
@@ -107,7 +89,6 @@ impl BinTotals {
                 centered: total.removed_scalar(removed)?,
                 entries,
                 mitigated,
-                weighted,
             }
         })
     }
@@ -116,19 +97,15 @@ impl BinTotals {
         if !self.sum.is_finite()
             || !self.square.is_finite()
             || self.square < 0.0
-            || self.mitigated > self.entries
-            || !weighted_count_is_consistent(self.weighted, self.entries)
-            || (self.entries == 0
+            || !self.entries.is_finite()
+            || self.entries < 0.0
+            || (self.entries == 0.0
                 && (self.sum != 0.0 || self.square != 0.0 || !self.centered.holds_only_zeros()))
         {
             return Err(ObservableError::InvalidMoments);
         }
         if samples == 0
-            && (self.sum != 0.0
-                || self.square != 0.0
-                || self.entries != 0
-                || self.mitigated != 0
-                || self.weighted != 0.0)
+            && (self.sum != 0.0 || self.square != 0.0 || self.entries != 0.0 || self.mitigated != 0)
         {
             return Err(ObservableError::RebuildRequired);
         }
@@ -144,7 +121,6 @@ impl BinTotals {
             centered: self.centered,
             entry_count: self.entries,
             mitigated_fill_count: self.mitigated,
-            weighted_count: self.weighted,
             ..ObservableBinAccumulator::default()
         };
     }
@@ -168,34 +144,37 @@ impl Arithmetic {
         Ok(result.max(0.0))
     }
 
+    /// Rounding that sums of `left` and `right` over `samples` draws may have accumulated.
+    fn accumulated_rounding(left: f64, right: f64, samples: usize) -> f64 {
+        64.0 * f64::EPSILON * samples.max(1) as f64 * left.abs().max(right.abs())
+    }
+
     /// Require two sums of the same `samples` draws to agree to their accumulated rounding,
     /// because removing them leaves exactly zero.
     fn require_cancelled(left: f64, right: f64, samples: usize) -> Result<()> {
         let residual = Self::sum(left, -right)?;
-        let tolerance = 64.0 * f64::EPSILON * samples.max(1) as f64 * left.abs().max(right.abs());
-        if residual.abs() > tolerance {
+        if residual.abs() > Self::accumulated_rounding(left, right, samples) {
             return Err(ObservableError::RebuildRequired);
         }
         Ok(())
     }
 
-    /// Remove a share sum of `entries` fills, leaving `remaining` fills. Unlike sums, a
-    /// difference of rounded share sums can leave the exact bounds `[0, remaining]` of
-    /// [`weighted_count_is_consistent`]. A residual within the rounding of `entries`
-    /// summed shares is clamped into them, so no remaining fill means exactly zero.
-    fn remove_weighted_count(
-        left: f64,
-        right: f64,
-        entries: usize,
-        remaining: usize,
-    ) -> Result<f64> {
+    /// Remove the entry share sum `right` from the share sum `left` of `samples` draws.
+    /// Whole entries leave whole residuals, which are exact. Fractional shares round as
+    /// they are summed, so a residual below one entry and within the accumulated rounding
+    /// counts as no entries, and the caller then requires the bin's weights to cancel too.
+    /// A negative residual beyond that removes entries that were never merged.
+    fn remove_entry_count(left: f64, right: f64, samples: usize) -> Result<f64> {
         let residual = Self::sum(left, -right)?;
-        let tolerance = 64.0 * f64::EPSILON * entries.max(1) as f64 * left.abs().max(right.abs());
-        let remaining = remaining as f64;
-        if residual < -tolerance || residual > remaining + tolerance {
-            return Err(ObservableError::RebuildRequired);
+        if residual.abs() < 1.0
+            && residual.abs() <= Self::accumulated_rounding(left, right, samples)
+        {
+            return Ok(0.0);
         }
-        Ok(residual.clamp(0.0, remaining))
+        if residual < 0.0 {
+            return Err(ObservableError::InvalidCount);
+        }
+        Ok(residual)
     }
 
     /// Remove a scalar sum over bins. Without remaining entries in those bins every
@@ -205,11 +184,11 @@ impl Arithmetic {
         right: Moment,
         left_samples: usize,
         right_samples: usize,
-        remaining_entries: usize,
+        remaining_entries: f64,
     ) -> Result<Moment> {
         let total = left.centered.padded(left_samples)?;
         let removed = right.centered.padded(right_samples)?;
-        if remaining_entries == 0 {
+        if remaining_entries == 0.0 {
             Self::require_cancelled(left.total(), right.total(), left_samples)?;
             return Ok(Moment::with_centered(
                 0.0,
@@ -427,16 +406,14 @@ impl<'source> HistogramSource<'source> {
             ])
             .copied()
     }
-    fn counters(self) -> [usize; 3] {
+    fn counters(self) -> [usize; 2] {
         match self {
             Self::Accumulator(source) => [
-                source.statistics.in_range_entry_count + source.statistics.new_in_range_entry_count,
                 source.statistics.nan_value_count + source.statistics.new_nan_value_count,
                 source.statistics.mitigated_cluster_count
                     + source.statistics.new_mitigated_cluster_count,
             ],
             Self::Snapshot(source) => [
-                source.statistics.in_range_entry_count,
                 source.statistics.nan_value_count,
                 source.statistics.mitigated_cluster_count,
             ],
@@ -550,6 +527,9 @@ impl<'source> HistogramSource<'source> {
                     .with_entries(bin.entries)
             })?;
         }
+        if let Self::Snapshot(source) = self {
+            source.validate_derived_statistics()?;
+        }
         let correlations = match self {
             Self::Accumulator(source) => &source.correlations,
             Self::Snapshot(source) => &source.correlations,
@@ -653,14 +633,6 @@ impl<'source> HistogramSource<'source> {
         if samples == 0 && self.counters().iter().any(|count| *count != 0) {
             return Err(ObservableError::InvalidCount);
         }
-        let entries = (0..bin_count).try_fold(0usize, |count, index| {
-            count
-                .checked_add(self.bin(index).entries)
-                .ok_or(ObservableError::InvalidCount)
-        })?;
-        if entries != self.counters()[0] {
-            return Err(ObservableError::InvalidCount);
-        }
         Ok(())
     }
 
@@ -748,9 +720,8 @@ impl<'source> HistogramSource<'source> {
         }
         let counters = self.counters();
         target.statistics.update_iter();
-        target.statistics.in_range_entry_count += counters[0];
-        target.statistics.nan_value_count += counters[1];
-        target.statistics.mitigated_cluster_count += counters[2];
+        target.statistics.nan_value_count += counters[0];
+        target.statistics.mitigated_cluster_count += counters[1];
     }
 }
 
@@ -1032,9 +1003,8 @@ impl HistogramAccumulatorState {
                         sum: 0.0,
                         square: 0.0,
                         centered: CenteredMoment::default(),
-                        entries: 0,
+                        entries: 0.0,
                         mitigated: 0,
-                        weighted: 0.0,
                     },
                     |incoming| BinTotals {
                         sum: incoming.sum_weights,
@@ -1042,7 +1012,6 @@ impl HistogramAccumulatorState {
                         centered: incoming.centered,
                         entries: incoming.entry_count,
                         mitigated: incoming.mitigated_fill_count,
-                        weighted: incoming.weighted_count,
                     },
                 );
             bins.insert(
@@ -1051,7 +1020,7 @@ impl HistogramAccumulatorState {
             );
         }
         let remaining_entries =
-            |indices: Range<usize>| -> usize { indices.map(|index| bins[&index].entries).sum() };
+            |indices: Range<usize>| -> f64 { indices.map(|index| bins[&index].entries).sum() };
         let in_range = Arithmetic::remove_scalar_moment(
             self.correlations.in_range_total,
             update.map_or(Moment::default(), |update| {
@@ -1158,15 +1127,14 @@ impl HistogramAccumulatorState {
         validate_scalar(in_range, 0..bin_count)?;
         validate_scalar(including_flows, 0..bin_count + 2)?;
         let old_counts = HistogramSource::Accumulator(self).counters();
-        let new_counts = update.map_or([0; 3], |update| {
+        let new_counts = update.map_or([0; 2], |update| {
             [
-                update.statistics.in_range_entry_count,
                 update.statistics.nan_value_count,
                 update.statistics.mitigated_cluster_count,
             ]
         });
-        let mut counts = [0; 3];
-        for index in 0..3 {
+        let mut counts = [0; 2];
+        for index in 0..2 {
             counts[index] = old_counts[index]
                 .checked_sub(new_counts[index])
                 .ok_or(ObservableError::InvalidCount)?;
@@ -1181,10 +1149,9 @@ impl HistogramAccumulatorState {
             dyadic,
             in_range,
             including_flows,
-            statistics: HistogramStatisticsSnapshot {
-                in_range_entry_count: counts[0],
-                nan_value_count: counts[1],
-                mitigated_cluster_count: counts[2],
+            statistics: HistogramFillCounters {
+                nan_value_count: counts[0],
+                mitigated_cluster_count: counts[1],
             },
         })
     }
@@ -1210,18 +1177,11 @@ impl HistogramAccumulatorState {
             .iter()
             .chain([&self.underflow_bin, &self.overflow_bin])
         {
-            bin.entry_count
-                .checked_add(bin.new_entry_count)
-                .ok_or(ObservableError::InvalidCount)?;
             bin.mitigated_fill_count
                 .checked_add(bin.new_mitigated_fill_count)
                 .ok_or(ObservableError::InvalidCount)?;
         }
         for (committed, pending) in [
-            (
-                self.statistics.in_range_entry_count,
-                self.statistics.new_in_range_entry_count,
-            ),
             (
                 self.statistics.nan_value_count,
                 self.statistics.new_nan_value_count,
@@ -1320,7 +1280,7 @@ struct HistogramRemoval {
     dyadic: Vec<(usize, Moment)>,
     in_range: Moment,
     including_flows: Moment,
-    statistics: HistogramStatisticsSnapshot,
+    statistics: HistogramFillCounters,
 }
 
 /// Preflighted raw subtraction; see [`ObservableAccumulatorBundle::prepare_remove_delta`].
@@ -1356,7 +1316,6 @@ impl PreparedRawRemoval<'_> {
             state.correlations.in_range_total = update.in_range;
             state.correlations.including_flows_total = update.including_flows;
             state.statistics.update_iter();
-            state.statistics.in_range_entry_count = update.statistics.in_range_entry_count;
             state.statistics.nan_value_count = update.statistics.nan_value_count;
             state.statistics.mitigated_cluster_count = update.statistics.mitigated_cluster_count;
         }
@@ -1390,15 +1349,11 @@ mod tests {
                     .map(|&(index, weight)| BinContribution {
                         index,
                         weight,
-                        entry_count: 1,
+                        entry_count: 1.0,
                         mitigated_fill_count: 0,
-                        weighted_count: 1.0,
                     })
                     .collect(),
-                statistics: HistogramStatisticsSnapshot {
-                    in_range_entry_count: bins.len(),
-                    ..HistogramStatisticsSnapshot::default()
-                },
+                statistics: HistogramFillCounters::default(),
             }],
         )
         .unwrap()
@@ -1558,15 +1513,11 @@ mod tests {
                         .map(|index| BinContribution {
                             index,
                             weight,
-                            entry_count: 1,
+                            entry_count: 1.0,
                             mitigated_fill_count: 0,
-                            weighted_count: 1.0,
                         })
                         .collect(),
-                    statistics: HistogramStatisticsSnapshot {
-                        in_range_entry_count: 2,
-                        ..HistogramStatisticsSnapshot::default()
-                    },
+                    statistics: HistogramFillCounters::default(),
                 }],
             )
             .unwrap()
@@ -1580,7 +1531,7 @@ mod tests {
         direct.accumulate_sample(&make_sample(0.0)).unwrap();
         assert_eq!(scaled.snapshot_bundle(), direct.snapshot_bundle());
         assert_eq!(scaled.histograms["x"].total_sample_count(), 1);
-        assert_eq!(scaled.histograms["x"].bins[0].total_entry_count(), 1);
+        assert_eq!(scaled.histograms["x"].bins[0].total_entry_count(), 1.0);
         assert_eq!(
             scaled.histograms["x"].correlations.rows[0][0]
                 .centered
@@ -1634,16 +1585,18 @@ mod tests {
     }
 
     #[test]
-    fn removed_share_sums_are_clamped_only_within_their_rounding() {
-        let remove = Arithmetic::remove_weighted_count;
-        assert_eq!(remove(1.0 + f64::EPSILON, 0.0, 2, 1).unwrap(), 1.0);
-        assert_eq!(remove(0.3, 0.3 + f64::EPSILON, 2, 1).unwrap(), 0.0);
-        assert_eq!(remove(0.1 + 0.2, 0.3, 2, 0).unwrap(), 0.0);
-        assert_eq!(remove(1.75, 0.5, 3, 2).unwrap(), 1.25);
-        for (left, right, remaining) in [(2.0, 0.0, 1), (0.25, 0.5, 1), (0.5, 0.25, 0)] {
+    fn removed_share_sums_vanish_only_within_their_rounding() {
+        let remove = Arithmetic::remove_entry_count;
+        assert_eq!(remove(3.0, 1.0, 3).unwrap(), 2.0);
+        assert_eq!(remove(1.75, 0.5, 3).unwrap(), 1.25);
+        // A fractional residual beyond the rounding is a share that remains.
+        assert_eq!(remove(0.5, 0.25, 2).unwrap(), 0.25);
+        assert_eq!(remove(0.1 + 0.2, 0.3, 2).unwrap(), 0.0);
+        assert_eq!(remove(0.3, 0.1 + 0.2, 2).unwrap(), 0.0);
+        for (left, right) in [(1.0, 2.0), (0.25, 0.5)] {
             assert!(matches!(
-                remove(left, right, 3, remaining),
-                Err(ObservableError::RebuildRequired)
+                remove(left, right, 3),
+                Err(ObservableError::InvalidCount)
             ));
         }
     }
@@ -1661,15 +1614,11 @@ mod tests {
                         .map(|(index, weight)| BinContribution {
                             index,
                             weight,
-                            entry_count: 1,
+                            entry_count: 1.0,
                             mitigated_fill_count: 0,
-                            weighted_count: 1.0,
                         })
                         .collect(),
-                    statistics: HistogramStatisticsSnapshot {
-                        in_range_entry_count: 2,
-                        ..HistogramStatisticsSnapshot::default()
-                    },
+                    statistics: HistogramFillCounters::default(),
                 }],
             )
             .unwrap()
@@ -1732,15 +1681,11 @@ mod tests {
                     .map(|(index, weight)| BinContribution {
                         index,
                         weight,
-                        entry_count: 1,
+                        entry_count: 1.0,
                         mitigated_fill_count: 0,
-                        weighted_count: 1.0,
                     })
                     .collect(),
-                statistics: HistogramStatisticsSnapshot {
-                    in_range_entry_count: 1,
-                    ..HistogramStatisticsSnapshot::default()
-                },
+                statistics: HistogramFillCounters::default(),
             }],
         )
         .unwrap();

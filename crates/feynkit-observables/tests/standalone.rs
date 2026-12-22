@@ -228,11 +228,11 @@ fn cluster_links_stop_at_the_exact_distance() {
     let snapshot = histogram(Some(0.51), &[&[(0.75, 10.0), (1.25, -6.0)]]);
     assert_eq!(weights(&snapshot), [2.0, 2.0, 0.0]);
     assert_eq!(snapshot.sample_count, 1);
-    assert_eq!(snapshot.statistics.in_range_entry_count, 2);
+    assert_eq!(snapshot.statistics.in_range_entry_count, 2.0);
     assert_eq!(snapshot.statistics.mitigated_cluster_count, 1);
     for bin in &snapshot.bins[..2] {
         assert_eq!(bin.sum_weights_squared, 4.0);
-        assert_eq!(bin.entry_count, 1);
+        assert_eq!(bin.entry_count, 1.0);
         assert_eq!(bin.mitigated_fill_count, 1);
     }
     assert_eq!(

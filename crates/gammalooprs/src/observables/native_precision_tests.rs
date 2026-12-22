@@ -138,7 +138,7 @@ fn report<T: FloatLike>(
         .unwrap()
 }
 
-fn assert_bin(bin: &HistogramBinSnapshot, sum: f64, sum_squared: f64, entries: usize) {
+fn assert_bin(bin: &HistogramBinSnapshot, sum: f64, sum_squared: f64, entries: f64) {
     assert_eq!(
         (bin.sum_weights, bin.sum_weights_squared, bin.entry_count),
         (sum, sum_squared, entries),
@@ -171,27 +171,27 @@ fn assert_cancelling_groups_keep_their_nets<T: FloatLike>(big: f64, precision: W
     let hemispheres = &reported_snapshot.histograms["hemispheres"];
     assert_eq!(hemispheres.sample_count, 3);
     let [backward, forward] = [&hemispheres.bins[0], &hemispheres.bins[1]];
-    assert_bin(backward, -1.5, 9.0 + 2.25, 4);
-    assert_bin(forward, 0.5, 1.0 + 0.25, 4);
+    assert_bin(backward, -1.5, 9.0 + 2.25, 4.0);
+    assert_bin(forward, 0.5, 1.0 + 0.25, 4.0);
     assert_eq!(forward.sum_weights + backward.sum_weights, -1.0);
     assert_eq!(forward.sum_weights - backward.sum_weights, 2.0);
     assert_bin(
         &reported_snapshot.histograms["integral"].bins[0],
         -1.0,
         4.0 + 1.0,
-        8,
+        8.0,
     );
     assert_bin(
         &reported_snapshot.histograms["backward"].bins[0],
         -1.5,
         11.25,
-        4,
+        4.0,
     );
     assert_bin(
         &reported_snapshot.histograms["imaginary"].bins[0],
         0.0,
         0.0,
-        8,
+        8.0,
     );
 
     // The reported f64 events cannot represent these nets, however they are summed.
@@ -357,7 +357,7 @@ fn native_fills_above_f64_range_cancel_and_uncancelled_overflow_is_rejected() {
         .unwrap();
     let integral = &snapshot(&observables).histograms["integral"];
     assert_eq!(integral.statistics.nan_value_count, 1);
-    assert_bin(&integral.bins[0], 2.0e10, 4.0e20, 3);
+    assert_bin(&integral.bins[0], 2.0e10, 4.0e20, 3.0);
 
     // An uncancelled native sum exceeding f64::MAX fails closed at the binary64 transport boundary.
     let uncancelled = GenericEventGroupList(vec![GenericEventGroup(vec![event(
@@ -477,7 +477,7 @@ fn assert_moments_compensate_native_fills<T: FloatLike>(big: f64, precision: Wra
     let snapshot = snapshot(&observables);
     let legendre = &snapshot.histograms["legendre"];
     for (bin, expected) in legendre.bins.iter().zip(expected) {
-        assert_eq!(bin.entry_count, 6);
+        assert_eq!(bin.entry_count, 6.0);
         assert!(
             (bin.sum_weights - expected).abs() < 1e-14,
             "moment {:?} is {} instead of {expected}",

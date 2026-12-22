@@ -143,9 +143,9 @@ fn cos_theta_selects_every_matching_particle_and_looks_up_beam_by_pdg() {
         assert!(histogram.include_upper_edge);
         assert_eq!(histogram.bins[0].sum_weights, 1.0);
         assert_eq!(histogram.bins[1].sum_weights, 2.0);
-        assert_eq!(histogram.underflow_bin.entry_count, 0);
-        assert_eq!(histogram.overflow_bin.entry_count, 0);
-        assert_eq!(histogram.statistics.in_range_entry_count, 3);
+        assert_eq!(histogram.underflow_bin.entry_count, 0.0);
+        assert_eq!(histogram.overflow_bin.entry_count, 0.0);
+        assert_eq!(histogram.statistics.in_range_entry_count, 3.0);
     }
     let forward = [(5, [0.0, 0.0, 1.0])];
     let opposite = quantity_settings(
@@ -182,8 +182,8 @@ fn missing_matches_or_beams_are_empty_and_invalid_directions_are_not_accepted() 
         let snapshot = runtime.snapshot_bundle().unwrap();
         let histogram = &snapshot.histograms["b_hemispheres"];
         assert_eq!(histogram.statistics.nan_value_count, 1);
-        assert_eq!(histogram.statistics.in_range_entry_count, 0);
-        assert_eq!(histogram.overflow_bin.entry_count, 0);
+        assert_eq!(histogram.statistics.in_range_entry_count, 0.0);
+        assert_eq!(histogram.overflow_bin.entry_count, 0.0);
     }
 }
 
@@ -273,9 +273,13 @@ fn only_an_included_upper_edge_keeps_the_endpoint_in_range() {
             .unwrap();
         let snapshot = runtime.snapshot_bundle().unwrap();
         let histogram = &snapshot.histograms["b_hemispheres"];
-        let in_range = usize::from(expected != HistogramBinPosition::Overflow);
+        let in_range = if expected == HistogramBinPosition::Overflow {
+            0.0
+        } else {
+            1.0
+        };
         assert_eq!(histogram.statistics.in_range_entry_count, in_range);
-        assert_eq!(histogram.overflow_bin.entry_count, 1 - in_range);
+        assert_eq!(histogram.overflow_bin.entry_count, 1.0 - in_range);
     }
 }
 

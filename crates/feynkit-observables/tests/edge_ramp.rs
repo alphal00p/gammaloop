@@ -55,40 +55,39 @@ fn unit_ramps_share_entries_between_adjacent_in_range_bins() {
     worker.accumulate_contribution(&sample).unwrap();
     let snapshot = worker.snapshot_bundle().unwrap();
     let hist = &snapshot.histograms["x"];
-    // In-range fills: the sum of the in-range bins' entry counts.
-    assert_eq!(hist.statistics.in_range_entry_count, 5);
+    // The shares of the four in-range entries add up to four.
+    assert_eq!(hist.statistics.in_range_entry_count, 4.);
     assert_eq!(hist.statistics.mitigated_cluster_count, 0);
-    // Only the entry at 2.25 straddles a ramp. The entries at 0.25 and 3.75 lie within
-    // half a width of the outermost edges, which stay sharp, and the flow entry fills
-    // the overflow alone. Shares, unlike entries, add up to the five entries.
-    for (bin, weight, entries, shared, shares) in [
-        (&hist.underflow_bin, 0., 0, 0, 0.),
-        (&hist.bins[0], -8., 1, 0, 1.),
-        (&hist.bins[1], 9., 2, 1, 1.25),
-        (&hist.bins[2], 3., 1, 1, 0.75),
-        (&hist.bins[3], 16., 1, 0, 1.),
-        (&hist.overflow_bin, 2., 1, 0, 1.),
+    // Only the entry at 2.25 straddles a ramp, and each bin counts its share. The entries
+    // at 0.25 and 3.75 lie within half a width of the outermost edges, which stay sharp,
+    // and the flow entry fills the overflow alone. Ramps form no clusters.
+    for (bin, weight, entries) in [
+        (&hist.underflow_bin, 0., 0.),
+        (&hist.bins[0], -8., 1.),
+        (&hist.bins[1], 9., 1.25),
+        (&hist.bins[2], 3., 0.75),
+        (&hist.bins[3], 16., 1.),
+        (&hist.overflow_bin, 2., 1.),
     ] {
         assert_eq!(bin.sum_weights, weight);
         assert_eq!(bin.entry_count, entries);
-        assert_eq!(bin.mitigated_fill_count, shared);
-        assert_eq!(bin.weighted_count, shares);
+        assert_eq!(bin.mitigated_fill_count, 0);
     }
-    let total_shares = hist
-        .bins
-        .iter()
-        .chain([&hist.underflow_bin, &hist.overflow_bin])
-        .map(|bin| bin.weighted_count)
-        .sum::<f64>();
-    assert_eq!(total_shares, 5.);
     assert_eq!(hist.integral_including_flows().unwrap().mean, Some(22.));
     let coarse = hist.rebin(2).unwrap();
     assert_eq!(
         coarse.statistical_status().estimator,
         HistogramEstimator::EdgeRamp { width: 1. }
     );
-    assert_eq!(coarse.bins[0].weighted_count, 2.25);
-    assert_eq!(coarse.bins[1].weighted_count, 1.75);
+    assert_eq!(
+        coarse
+            .bins
+            .iter()
+            .map(|bin| bin.entry_count)
+            .collect::<Vec<_>>(),
+        [2.25, 1.75]
+    );
+    assert_eq!(coarse.statistics, hist.statistics);
     let bytes = bincode_serde::encode_to_vec(hist, config::standard()).unwrap();
     let (restored, consumed): (HistogramSnapshot, _) =
         bincode_serde::decode_from_slice(&bytes, config::standard()).unwrap();
@@ -109,20 +108,12 @@ fn ramp_width_sets_the_shared_range_and_the_plateau() {
         let hist = filled(&ramp_settings(width), &[(value, 16.)]);
         for (bin, share) in hist.bins.iter().zip(shares) {
             assert_eq!(bin.sum_weights, 16. * share, "width {width}, value {value}");
-            assert_eq!(bin.entry_count, usize::from(share > 0.));
-            assert_eq!(
-                bin.mitigated_fill_count,
-                usize::from(share > 0. && share < 1.)
-            );
-            assert_eq!(bin.weighted_count, share);
+            assert_eq!(bin.entry_count, share);
+            assert_eq!(bin.mitigated_fill_count, 0);
         }
         assert_eq!(
             hist.underflow_bin.entry_count + hist.overflow_bin.entry_count,
-            0
-        );
-        assert_eq!(
-            hist.underflow_bin.weighted_count + hist.overflow_bin.weighted_count,
-            0.
+            0.0
         );
     }
 }
@@ -156,7 +147,6 @@ fn outermost_edges_stay_sharp() {
         assert_eq!(hist.overflow_bin.sum_weights, 16. * overflow, "{context}");
         for (bin, share) in hist.bins.iter().zip(shares) {
             assert_eq!(bin.sum_weights, 16. * share, "{context}");
-            assert_eq!(bin.weighted_count, share, "{context}");
         }
     }
 }
@@ -235,8 +225,17 @@ fn ramp_settings_check_the_width_and_keep_distinct_estimator_identities() {
     assert!(!toml::to_string(&plain).unwrap().contains("edge_ramp_width"));
 }
 
+/// Entry counts of the bins, then the underflow and the overflow.
+fn entry_counts(hist: &HistogramSnapshot) -> Vec<f64> {
+    hist.bins
+        .iter()
+        .chain([&hist.underflow_bin, &hist.overflow_bin])
+        .map(|bin| bin.entry_count)
+        .collect()
+}
+
 #[test]
-fn sharp_and_cluster_fills_give_every_entry_a_share_of_one() {
+fn sharp_and_cluster_fills_count_whole_entries() {
     let entries = [
         (-1., 1.),
         (0.25, 1.),
@@ -252,18 +251,20 @@ fn sharp_and_cluster_fills_give_every_entry_a_share_of_one() {
     observable.misbinning_max_normalized_distance = Some(0.5);
     for (settings, mitigated) in [(ramp_settings(0.), 0), (cluster, 4)] {
         let hist = filled(&settings, &entries);
+        let counts = entry_counts(&hist);
+        assert!(counts.iter().all(|count| count.fract() == 0.), "{counts:?}");
+        assert_eq!(counts.iter().sum::<f64>(), 7.);
         let bins = || {
             hist.bins
                 .iter()
                 .chain([&hist.underflow_bin, &hist.overflow_bin])
         };
+        // Mitigated fills are whole entries, so no bin has more of them than entries.
+        assert!(bins().all(|bin| bin.mitigated_fill_count as f64 <= bin.entry_count));
         assert_eq!(
             bins().map(|bin| bin.mitigated_fill_count).sum::<usize>(),
             mitigated
         );
-        for bin in bins() {
-            assert_eq!(bin.weighted_count, bin.entry_count as f64);
-        }
     }
 }
 
@@ -276,14 +277,7 @@ fn share_sums_survive_deltas_merges_removal_and_checkpoints() {
         .into();
     worker.accumulate_sample(&[group], &1.).unwrap();
     let once = worker.snapshot_bundle().unwrap().histograms["x"].clone();
-    let shares = |hist: &HistogramSnapshot| {
-        hist.bins
-            .iter()
-            .chain([&hist.underflow_bin, &hist.overflow_bin])
-            .map(|bin| bin.weighted_count)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(shares(&once), [1., 1.25, 0.75, 1., 0., 0.]);
+    assert_eq!(entry_counts(&once), [1., 1.25, 0.75, 1., 0., 0.]);
 
     let delta = worker.take_delta();
     let bytes = bincode_serde::encode_to_vec(&delta, config::standard()).unwrap();
@@ -296,11 +290,12 @@ fn share_sums_survive_deltas_merges_removal_and_checkpoints() {
     receiver.merge_delta(&decoded).unwrap();
     receiver.merge_delta(&decoded).unwrap();
     let twice = receiver.snapshot_bundle();
-    let doubled = shares(&once)
+    let doubled = entry_counts(&once)
         .iter()
-        .map(|share| 2. * share)
+        .map(|count| 2. * count)
         .collect::<Vec<_>>();
-    assert_eq!(shares(&twice.histograms["x"]), doubled);
+    assert_eq!(entry_counts(&twice.histograms["x"]), doubled);
+    assert_eq!(twice.histograms["x"].statistics.in_range_entry_count, 8.);
 
     let json = serde_json::to_string(&twice).unwrap();
     let restored: ObservableSnapshotBundle = serde_json::from_str(&json).unwrap();
@@ -314,13 +309,31 @@ fn share_sums_survive_deltas_merges_removal_and_checkpoints() {
 
     receiver.remove_delta(&decoded).unwrap();
     assert_eq!(
-        shares(&receiver.snapshot_bundle().histograms["x"]),
-        shares(&once)
+        entry_counts(&receiver.snapshot_bundle().histograms["x"]),
+        entry_counts(&once)
     );
-    receiver.remove_delta(&decoded).unwrap();
-    assert!(
-        shares(&receiver.snapshot_bundle().histograms["x"])
-            .iter()
-            .all(|&share| share == 0.)
+}
+
+#[test]
+fn removing_every_draw_empties_bins_whose_shares_rounded() {
+    // None of these shares is a dyadic fraction, so their sums round.
+    let definition = ObservableBundleDefinition::new(&ramp_settings(1.)).unwrap();
+    let deltas = [1.6, 2.3, 2.45, 1.85].map(|value| {
+        let mut worker = definition.worker();
+        worker
+            .accumulate_sample(&[vec![weighted_entry(value, 0.1)]], &1.)
+            .unwrap();
+        worker.take_delta()
+    });
+    let mut receiver = definition.accumulator();
+    for delta in &deltas {
+        receiver.merge_delta(delta).unwrap();
+    }
+    for delta in &deltas {
+        receiver.remove_delta(delta).unwrap();
+    }
+    assert_eq!(
+        receiver.snapshot_bundle(),
+        definition.accumulator().snapshot_bundle()
     );
 }

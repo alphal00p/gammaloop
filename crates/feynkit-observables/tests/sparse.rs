@@ -92,9 +92,9 @@ fn same_draw_combination_never_squares_partial_weights() {
     let delta = worker.take_delta();
     assert_eq!(delta.sample_count(), 1);
     assert_eq!(delta.histograms()[0].bins[0].sum_weights_squared, 0.0);
-    assert_eq!(delta.histograms()[0].bins[0].entry_count, 2);
+    assert_eq!(delta.histograms()[0].bins[0].entry_count, 2.0);
     let mut invalid = serde_json::to_value(&left).unwrap();
-    invalid["histograms"][0]["bins"][0]["entry_count"] = json!(usize::MAX);
+    invalid["histograms"][0]["bins"][0]["entry_count"] = json!(-1.0);
     let invalid: ObservableSample = serde_json::from_value(invalid).unwrap();
     assert!(definition.combine_same_draw([&invalid, &right]).is_err());
     assert!(wrong.combine_same_draw([&left]).is_err());
@@ -420,10 +420,8 @@ fn dense_pending_moments_reject_overflow_atomically() {
             match mutation {
                 0 => {
                     for bin in value["histograms"][0]["bins"].as_array_mut().unwrap() {
-                        bin["entry_count"] = json!(usize::MAX / 10);
+                        bin["entry_count"] = json!(f64::MAX);
                     }
-                    value["histograms"][0]["statistics"]["in_range_entry_count"] =
-                        json!(8 * (usize::MAX / 10));
                 }
                 1 => {
                     let mut weighted = definition.worker();

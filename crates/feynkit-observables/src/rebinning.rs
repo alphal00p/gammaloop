@@ -3,8 +3,8 @@
 use crate::correlations::CenteredMoment;
 use crate::{
     CanonicalBinIndex, DisplayBinIndex, HistogramBinSnapshot, HistogramSnapshot,
-    HistogramSnapshotKind, HistogramStatisticalStatus, IndependentEstimate, ObservableError,
-    Result, UncertaintyStatus,
+    HistogramSnapshotKind, HistogramStatisticalStatus, HistogramStatisticsSnapshot,
+    IndependentEstimate, ObservableError, Result, UncertaintyStatus,
 };
 use std::ops::Range;
 
@@ -325,15 +325,11 @@ impl HistogramSnapshot {
                 let mut bin = chunk[0].clone();
                 bin.x_max = chunk.last().and_then(|bin| bin.x_max);
                 for other in &chunk[1..] {
-                    bin.entry_count = bin
-                        .entry_count
-                        .checked_add(other.entry_count)
-                        .ok_or(ObservableError::InvalidCount)?;
+                    bin.entry_count += other.entry_count;
                     bin.mitigated_fill_count = bin
                         .mitigated_fill_count
                         .checked_add(other.mitigated_fill_count)
                         .ok_or(ObservableError::InvalidCount)?;
-                    bin.weighted_count += other.weighted_count;
                 }
                 bin.centered = if ends[0] == 0 && ends[1] == self.bins.len() {
                     self.correlations
@@ -402,10 +398,13 @@ impl HistogramSnapshot {
             log_y_axis: self.log_y_axis,
             discrete_min_bin_id: self.discrete_min_bin_id,
             discrete_ordering: self.discrete_ordering,
-            bins,
             underflow_bin: self.underflow_bin.clone(),
             overflow_bin: self.overflow_bin.clone(),
-            statistics: self.statistics.clone(),
+            statistics: HistogramStatisticsSnapshot::new(
+                bins.iter().map(|bin| bin.entry_count),
+                self.statistics.counters(),
+            ),
+            bins,
         })
     }
 

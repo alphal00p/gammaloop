@@ -680,8 +680,8 @@ fn event_processing_runtime_filters_events_and_builds_snapshots() -> Result<()> 
         imag_histogram.bins[1].average(imag_histogram.sample_count),
         0.0,
     );
-    assert_eq!(real_histogram.underflow_bin.entry_count, 0);
-    assert_eq!(real_histogram.overflow_bin.entry_count, 0);
+    assert_eq!(real_histogram.underflow_bin.entry_count, 0.0);
+    assert_eq!(real_histogram.overflow_bin.entry_count, 0.0);
 
     let artifact_dir = new_artifact_dir("test_differential_runtime_snapshots")?;
     let json_path = artifact_dir.join("observables.json");
@@ -791,13 +791,13 @@ fn event_processing_runtime_merges_worker_results_and_batch_histograms() -> Resu
 
     let rebinned = batch_real_histogram.rebin(2)?;
     assert_eq!(rebinned.bins.len(), 1);
-    assert_eq!(rebinned.bins[0].entry_count, 2);
+    assert_eq!(rebinned.bins[0].entry_count, 2.0);
     assert_close(rebinned.bins[0].average(rebinned.sample_count), 3.0);
 
     let merged_again = merged_real_histogram.merge(batch_real_histogram)?;
     assert_eq!(merged_again.sample_count, 4);
-    assert_eq!(merged_again.bins[0].entry_count, 2);
-    assert_eq!(merged_again.bins[1].entry_count, 2);
+    assert_eq!(merged_again.bins[0].entry_count, 2.0);
+    assert_eq!(merged_again.bins[1].entry_count, 2.0);
 
     Ok(())
 }
@@ -818,8 +818,8 @@ fn event_group_contributions_fill_multiple_bins_with_one_sample_per_bin() -> Res
 
     let histogram = &runtime.snapshot_bundle()?.histograms["pt_real"];
     assert_eq!(histogram.sample_count, 1);
-    assert_eq!(histogram.bins[0].entry_count, 1);
-    assert_eq!(histogram.bins[1].entry_count, 1);
+    assert_eq!(histogram.bins[0].entry_count, 1.0);
+    assert_eq!(histogram.bins[1].entry_count, 1.0);
     assert_close(histogram.bins[0].average(histogram.sample_count), 2.0);
     assert_close(histogram.bins[1].average(histogram.sample_count), 3.0);
     assert_eq!(
@@ -827,8 +827,8 @@ fn event_group_contributions_fill_multiple_bins_with_one_sample_per_bin() -> Res
             .bins
             .iter()
             .map(|bin| bin.entry_count)
-            .sum::<usize>(),
-        2
+            .sum::<f64>(),
+        2.0
     );
 
     Ok(())
@@ -857,13 +857,13 @@ fn grouped_histogram_updates_keep_same_bin_entries_correlated() -> Result<()> {
     let histogram = &runtime.snapshot_bundle()?.histograms["pt_real"];
     assert_eq!(histogram.sample_count, 2);
 
-    assert_eq!(histogram.bins[0].entry_count, 3);
+    assert_eq!(histogram.bins[0].entry_count, 3.0);
     assert_close(histogram.bins[0].sum_weights, 8.0);
     assert_close(histogram.bins[0].sum_weights_squared, 34.0);
     assert_close(histogram.bins[0].average(histogram.sample_count), 4.0);
     assert_close(histogram.variance(0).unwrap().sqrt(), 1.0);
 
-    assert_eq!(histogram.bins[1].entry_count, 1);
+    assert_eq!(histogram.bins[1].entry_count, 1.0);
     assert_close(histogram.bins[1].sum_weights, 4.0);
     assert_close(histogram.bins[1].sum_weights_squared, 16.0);
     assert_close(histogram.bins[1].average(histogram.sample_count), 2.0);
@@ -911,22 +911,25 @@ fn scalar_quantities_project_particle_and_jet_momenta() -> Result<()> {
 
     assert_eq!(
         snapshot.histograms["particle_px_hist"].bins[2].entry_count,
-        1
+        1.0
     );
     assert_eq!(
         snapshot.histograms["particle_py_hist"].bins[1].entry_count,
-        1
+        1.0
     );
     assert_eq!(
         snapshot.histograms["particle_pz_hist"].bins[2].entry_count,
-        1
+        1.0
     );
     assert_eq!(
         snapshot.histograms["particle_mass_hist"].bins[2].entry_count,
-        1
+        1.0
     );
-    assert_eq!(snapshot.histograms["jet_px_hist"].bins[2].entry_count, 1);
-    assert_eq!(snapshot.histograms["jet_mass_hist"].bins[2].entry_count, 1);
+    assert_eq!(snapshot.histograms["jet_px_hist"].bins[2].entry_count, 1.0);
+    assert_eq!(
+        snapshot.histograms["jet_mass_hist"].bins[2].entry_count,
+        1.0
+    );
 
     Ok(())
 }
@@ -950,16 +953,19 @@ fn count_and_pair_quantities_handle_exact_counts_and_delta_r() -> Result<()> {
 
     assert_eq!(
         snapshot.histograms["particle_count_hist"].bins[2].entry_count,
-        1
+        1.0
     );
-    assert_eq!(snapshot.histograms["jet_count_hist"].bins[2].entry_count, 1);
+    assert_eq!(
+        snapshot.histograms["jet_count_hist"].bins[2].entry_count,
+        1.0
+    );
     assert_eq!(
         snapshot.histograms["particle_delta_r_hist"].bins[1].entry_count,
-        1
+        1.0
     );
     assert_eq!(
         snapshot.histograms["jet_delta_r_hist"].bins[1].entry_count,
-        1
+        1.0
     );
 
     Ok(())
@@ -1020,7 +1026,7 @@ fn leading_only_uses_configured_particle_ordering() -> Result<()> {
         let histogram = &runtime.snapshot_bundle()?.histograms[observable_name];
         assert_eq!(histogram.sample_count, 1);
         assert_eq!(
-            histogram.bins[expected_bin].entry_count, 1,
+            histogram.bins[expected_bin].entry_count, 1.0,
             "{observable_name}"
         );
         assert_eq!(
@@ -1028,8 +1034,8 @@ fn leading_only_uses_configured_particle_ordering() -> Result<()> {
                 .bins
                 .iter()
                 .map(|bin| bin.entry_count)
-                .sum::<usize>(),
-            1,
+                .sum::<f64>(),
+            1.0,
             "{observable_name}"
         );
     }
@@ -1077,14 +1083,14 @@ fn leading_only_uses_pt_for_default_jet_ordering() -> Result<()> {
 
     let histogram = &runtime.snapshot_bundle()?.histograms["jet_energy_leading"];
     assert_eq!(histogram.sample_count, 1);
-    assert_eq!(histogram.bins[2].entry_count, 1);
+    assert_eq!(histogram.bins[2].entry_count, 1.0);
     assert_eq!(
         histogram
             .bins
             .iter()
             .map(|bin| bin.entry_count)
-            .sum::<usize>(),
-        1
+            .sum::<f64>(),
+        1.0
     );
 
     Ok(())
@@ -1107,7 +1113,7 @@ fn pair_quantities_respect_order_direction_for_leading_only() -> Result<()> {
     descending_runtime.update_results()?;
     let descending_histogram =
         &descending_runtime.snapshot_bundle()?.histograms["particle_delta_r_leading"];
-    assert_eq!(descending_histogram.bins[3].entry_count, 1);
+    assert_eq!(descending_histogram.bins[3].entry_count, 1.0);
 
     let mut ascending_runtime = EventProcessingRuntime::from_settings(
         &leading_pair_quantity_runtime_settings(QuantityOrder::Ascending),
@@ -1118,7 +1124,7 @@ fn pair_quantities_respect_order_direction_for_leading_only() -> Result<()> {
     ascending_runtime.update_results()?;
     let ascending_histogram =
         &ascending_runtime.snapshot_bundle()?.histograms["particle_delta_r_leading"];
-    assert_eq!(ascending_histogram.bins[0].entry_count, 1);
+    assert_eq!(ascending_histogram.bins[0].entry_count, 1.0);
 
     Ok(())
 }
@@ -1148,7 +1154,7 @@ fn sample_coefficients_preserve_correlations_and_zero_attempts_without_mutating_
     assert_eq!(histogram.sample_count, 2);
     assert_eq!(histogram.bins[0].sum_weights, 3.0);
     assert_eq!(histogram.bins[0].sum_weights_squared, 9.0);
-    assert_eq!(histogram.bins[0].entry_count, 2);
+    assert_eq!(histogram.bins[0].entry_count, 2.0);
     assert_eq!(histogram.variance(0).unwrap().sqrt(), 1.5);
     assert_eq!(groups[0][0].weight.re, F(10.0));
     assert_eq!(groups[1][0].weight.re, F(-9.0));

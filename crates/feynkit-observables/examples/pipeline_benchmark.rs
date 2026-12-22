@@ -3,9 +3,8 @@
 //! `just build feynkit-observables --example pipeline_benchmark`.
 
 use feynkit_observables::{
-    BinContribution, CovarianceMode, EventProcessingSettings, HistogramSample,
-    HistogramStatisticsSnapshot, IndependentEstimateLayout, ObservableBundleDefinition,
-    ObservableSample,
+    BinContribution, CovarianceMode, EventProcessingSettings, HistogramFillCounters,
+    HistogramSample, IndependentEstimateLayout, ObservableBundleDefinition, ObservableSample,
 };
 use serde_json::json;
 use std::error::Error;
@@ -56,15 +55,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .map(|index| BinContribution {
                             index,
                             weight: if index % 2 == 0 { 1.0 } else { -0.5 },
-                            entry_count: 1,
+                            entry_count: 1.0,
                             mitigated_fill_count: 0,
-                            weighted_count: 1.0,
                         })
                         .collect(),
-                    statistics: HistogramStatisticsSnapshot {
-                        in_range_entry_count: occupied,
-                        ..HistogramStatisticsSnapshot::default()
-                    },
+                    statistics: HistogramFillCounters::default(),
                 }]
             };
             let sample = ObservableSample::new(&definition, entries())?;

@@ -2016,7 +2016,6 @@ mod histogram_rescaling_tests {
                 "sum_weights",
                 "sum_weights_squared",
                 "mitigated_fill_count",
-                "weighted_count",
             ] {
                 assert!(
                     bin.hasattr(name).unwrap(),
@@ -2098,23 +2097,19 @@ pub struct PyHistogramBinSnapshot {
     /// Optional label of a discrete bin.
     #[pyo3(get)]
     pub label: Option<String>,
-    /// Number of event entries accumulated in this bin.
+    /// Sum of the shares of the entries filling this bin. Sharp and cluster filling count
+    /// whole entries; an edge ramp splits an entry near an interior edge into shares.
     #[pyo3(get)]
-    pub entry_count: usize,
+    pub entry_count: f64,
     /// Sum of per-sample projected weights for this bin.
     #[pyo3(get)]
     pub sum_weights: f64,
     /// Sum of squared per-sample projected weights for this bin.
     #[pyo3(get)]
     pub sum_weights_squared: f64,
-    /// Number of original entries participating in non-singleton mitigation clusters, or
-    /// shared by an edge ramp with a share below one.
+    /// Fills of entries in non-singleton misbinning clusters; zero for other estimators.
     #[pyo3(get)]
     pub mitigated_fill_count: usize,
-    /// Sum of the shares of the entries filling this bin, excluding event weights. Equals
-    /// ``entry_count`` unless an edge ramp shares entries between bins.
-    #[pyo3(get)]
-    pub weighted_count: f64,
     centered_moment: Option<CenteredMoment>,
 }
 
@@ -2123,8 +2118,8 @@ pub struct PyHistogramBinSnapshot {
 #[pyclass(from_py_object, name = "HistogramStats", get_all)]
 #[derive(Clone)]
 pub struct PyHistogramStatisticsSnapshot {
-    /// Number of event entries assigned to in-range bins.
-    pub in_range_entry_count: usize,
+    /// Sum of the in-range bins' entry counts.
+    pub in_range_entry_count: f64,
     /// Number of entries skipped because their coordinate was non-finite.
     pub nan_value_count: usize,
     /// Number of non-singleton clusters averaged across all complete event groups.
@@ -3209,7 +3204,6 @@ impl PyHistogramBinSnapshot {
             sum_weights: bin.sum_weights,
             sum_weights_squared: bin.sum_weights_squared,
             mitigated_fill_count: bin.mitigated_fill_count,
-            weighted_count: bin.weighted_count,
             centered_moment,
         }
     }

@@ -2023,12 +2023,11 @@ Histogram accumulation is based on:
 
 - a histogram-level `sample_count`
 - sparse per-bin sufficient statistics:
-  - `entry_count`
+  - `entry_count`, the sum of the entries' shares, a whole number unless an edge ramp
+    shares entries between bins
   - `sum_weights`
   - `sum_weights_squared`
-  - `mitigated_fill_count`
-  - `weighted_count`, the sum of the entries' shares, which equals `entry_count`
-    unless an edge ramp shares entries between bins
+  - `mitigated_fill_count`, the fills of non-singleton misbinning clusters
   - centered means and second/co-moments, including lazy implicit-zero counts
 - `HistogramAccumulatorState` / `ObservableAccumulatorBundle` for
   mergeable runtime state
@@ -2073,10 +2072,11 @@ linear ramp of that many transformed bin widths, so an in-range entry near such 
 shared between the adjacent bins with shares summing to one up to rounding. The outermost edges
 stay sharp: the first and last bins keep what a ramp would carry beyond the range, and flow
 entries fill their flow bins alone, so the flows and the in-range total match sharp filling.
-The ramp excludes the cluster distance and discrete histograms, and classification still
-reports the sharp bin of each entry.
-Under a ramp an entry counts in `entry_count` of every bin it reaches, `mitigated_fill_count`
-counts fills with a share below one and `weighted_count` sums the shares.
+Each bin's `entry_count` sums the shares it receives; ramps form no clusters, so
+`mitigated_fill_count` stays zero. Snapshots derive `in_range_entry_count` from the in-range
+bins, and samples and deltas carry only the NaN and cluster counters. The ramp excludes the
+cluster distance and discrete histograms, and classification still reports the sharp bin of
+each entry.
 Full, banded and dyadic moments are accumulated after complete sample reduction. Covariance uses
 sample means and includes zero/empty attempts. Full mode includes flow correlations;
 every mode records inclusive moments with and without flows. New and committed moments
@@ -2281,13 +2281,14 @@ mode. Authoritative completed-iteration state lives in
 snapshots live under `state/observables/<process>@<integrand>/`.
 User-facing `integration_result.json` and observable files are derived
 snapshots, not the resume authority.
-Workspace manifest version 9 includes centered covariance/estimator metadata and the per-bin
-`weighted_count` in binary diagnostic histogram checkpoints and iteration-addressed observable
+Workspace manifest version 9 includes centered covariance/estimator metadata and share-sum
+entry counts in binary diagnostic histogram checkpoints and iteration-addressed observable
 checkpoints. It rejects both incompatible version-4 layouts (main's selected-group fingerprints
 and this branch's earlier raw covariance histograms), versions 5 and 6 with their earlier AFB
 selector/observable semantics, version 7, whose checkpoints predate closed upper edges, the
-CosTheta beam selection and the removal of AFB, and version 8, whose bins lack `weighted_count`. The AFB rejection also matters for runs using AFB only as a
-selector, without configured observables. Binary enum encoding does not require
+CosTheta beam selection and the removal of AFB, and version 8, whose bins count whole entries.
+The AFB rejection also matters for runs using AFB only as a selector, without configured
+observables. Binary enum encoding does not require
 self-describing Serde input. Standalone observable transport separately uses protocol
 version 6, and independent aggregates use layout version 3. Workspaces through version 6
 additionally require a restart because their recorded histograms may represent legacy pairing. The manifest retains the

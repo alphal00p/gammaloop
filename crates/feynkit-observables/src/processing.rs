@@ -13,8 +13,8 @@ use crate::quantities::{ObservableCoordinateKind, ObservableDefinition, Observab
 use crate::selectors::ConfiguredSelector;
 use crate::sparse::HistogramSample;
 use crate::{
-    EntrySelection, EventProcessingSettings, HistogramEstimator, HistogramProcessInfo,
-    HistogramSettings, HistogramStatisticsSnapshot, ObservableBinEntry, ObservableCoordinate,
+    EntrySelection, EventProcessingSettings, HistogramEstimator, HistogramFillCounters,
+    HistogramProcessInfo, HistogramSettings, ObservableBinEntry, ObservableCoordinate,
     ObservableEntry, ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings,
     Result, SelectorsSettings,
 };
@@ -402,7 +402,7 @@ impl HistogramObservable {
 struct DrawFills<Scalar> {
     pending_contributions: Vec<PendingBinContribution<Scalar>>,
     bins: SampleBins<Scalar>,
-    statistics: HistogramStatisticsSnapshot,
+    statistics: HistogramFillCounters,
 }
 
 impl<Scalar: ObservableScalar> DrawFills<Scalar> {
@@ -410,7 +410,7 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
         Self {
             pending_contributions: Vec::new(),
             bins: SampleBins::default(),
-            statistics: HistogramStatisticsSnapshot::default(),
+            statistics: HistogramFillCounters::default(),
         }
     }
 
@@ -460,14 +460,12 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
                     continue;
                 }
 
-                // A ramp shares an in-range entry between in-range bins only, and the entry
-                // counts once in every bin it reaches, so the in-range count stays the sum
-                // of the in-range bins' entry counts. Flow entries fill sharply below.
+                // A ramp shares an in-range entry between in-range bins only, and each bin
+                // counts the entry's share. Flow entries fill sharply below.
                 if let Some((binning, width)) = ramp
                     && let Some(shares) = binning.ramp_shares(value, width)
                 {
                     for (index, share) in shares {
-                        self.statistics.in_range_entry_count += 1;
                         // Shares are binary64 like the coordinate they come from, and
                         // enter the event precision exactly.
                         let exact = Rational::try_from(share).expect("ramp shares are finite");
@@ -480,10 +478,7 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
                 let bin_index = match bin_position {
                     HistogramBinPosition::Underflow => observable.histogram.n_bins,
                     HistogramBinPosition::Overflow => observable.histogram.n_bins + 1,
-                    HistogramBinPosition::InRange(index) => {
-                        self.statistics.in_range_entry_count += 1;
-                        index
-                    }
+                    HistogramBinPosition::InRange(index) => index,
                 };
                 if !cluster {
                     self.bins.add_fill(bin_index, &projected_weight, false);

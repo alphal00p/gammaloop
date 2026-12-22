@@ -3,9 +3,8 @@
 //! run the example binary. Times are medians of seven repeated measurements.
 
 use feynkit_observables::{
-    BinContribution, CovarianceMode, EventProcessingSettings, HistogramSample,
-    HistogramStatisticsSnapshot, ObservableBatchDelta, ObservableBundleDefinition,
-    ObservableSample,
+    BinContribution, CovarianceMode, EventProcessingSettings, HistogramFillCounters,
+    HistogramSample, ObservableBatchDelta, ObservableBundleDefinition, ObservableSample,
 };
 use serde_json::json;
 use std::error::Error;
@@ -60,15 +59,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .map(|index| BinContribution {
                             index,
                             weight: if index % 2 == 0 { 1.0 } else { -0.5 },
-                            entry_count: 1,
+                            entry_count: 1.0,
                             mitigated_fill_count: 0,
-                            weighted_count: 1.0,
                         })
                         .collect(),
-                    statistics: HistogramStatisticsSnapshot {
-                        in_range_entry_count: occupied,
-                        ..HistogramStatisticsSnapshot::default()
-                    },
+                    statistics: HistogramFillCounters::default(),
                 }],
             )?;
             worker.accumulate_contribution(&sample)?;

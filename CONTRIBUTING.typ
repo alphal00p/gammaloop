@@ -1537,8 +1537,8 @@ preferences; they protect behavior that has been easy to regress.
 - Histogram accumulation is sparse. Do not explicitly zero-fill untouched bins.
   The sparse state is:
   - histogram-level `sample_count`;
-  - per-bin raw stats `entry_count`, `sum_weights`, `sum_weights_squared`,
-    `mitigated_fill_count`, `weighted_count`;
+  - per-bin raw stats `entry_count` (a sum of entry shares), `sum_weights`,
+    `sum_weights_squared`, `mitigated_fill_count`;
   - mergeable centered means and second/co-moments as the authoritative
     uncertainty state, with omitted zero draws accounted for lazily;
   - underflow and overflow as full bins with the same raw-stat structure.

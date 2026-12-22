@@ -5,8 +5,9 @@ use crate::correlations::{AggregateMoment, HistogramCorrelations, Moment};
 use crate::definition::PROTOCOL_VERSION;
 use crate::{
     CovarianceMode, HistogramAccumulatorState, HistogramEstimator, HistogramSnapshot,
-    ObservableAccumulatorBundle, ObservableBundleDefinition, ObservableDefinitionId,
-    ObservableError, ObservableSnapshotBundle, Result,
+    HistogramStatisticsSnapshot, ObservableAccumulatorBundle, ObservableBinAccumulator,
+    ObservableBundleDefinition, ObservableDefinitionId, ObservableError, ObservableSnapshotBundle,
+    Result,
 };
 use serde::ser::{SerializeMap, SerializeSeq, SerializeStruct};
 use serde::{Deserialize, Serialize, Serializer};
@@ -266,7 +267,16 @@ impl Serialize for HistogramSnapshotView<'_> {
             "overflow_bin",
             &histogram.snapshot_bin(HistogramBinPosition::Overflow),
         )?;
-        state.serialize_field("statistics", &histogram.statistics.snapshot())?;
+        state.serialize_field(
+            "statistics",
+            &HistogramStatisticsSnapshot::new(
+                histogram
+                    .bins
+                    .iter()
+                    .map(ObservableBinAccumulator::total_entry_count),
+                histogram.statistics.total(),
+            ),
+        )?;
         state.end()
     }
 }

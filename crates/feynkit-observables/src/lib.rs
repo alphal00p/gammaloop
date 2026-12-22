@@ -80,9 +80,9 @@ pub use sparse::{
 };
 pub use statistics::{
     ContinuousHistogramConfig, HistogramAccumulatorState, HistogramBinSnapshot,
-    HistogramMedianPosition, HistogramSnapshot, HistogramSnapshotKind, HistogramStatisticsSnapshot,
-    ObservableAccumulatorBundle, ObservableBinAccumulator, ObservableHistogramStatistics,
-    ObservableSnapshotBundle,
+    HistogramFillCounters, HistogramMedianPosition, HistogramSnapshot, HistogramSnapshotKind,
+    HistogramStatisticsSnapshot, ObservableAccumulatorBundle, ObservableBinAccumulator,
+    ObservableHistogramStatistics, ObservableSnapshotBundle,
 };
 pub use views::{
     HistogramSnapshotView, ObservableSnapshotView, ObservableStatisticsSnapshot,

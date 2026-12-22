@@ -4,9 +4,8 @@ use crate::compensated::{CompensatedSum, SampleBins};
 use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment, Resolution};
 use crate::definition::PROTOCOL_VERSION;
 use crate::pending::PendingMoments;
-use crate::statistics::weighted_count_is_consistent;
 use crate::{
-    CovarianceMode, HistogramAccumulatorState, HistogramDefinition, HistogramStatisticsSnapshot,
+    CovarianceMode, HistogramAccumulatorState, HistogramDefinition, HistogramFillCounters,
     MomentLocation, ObservableAccumulatorBundle, ObservableBundleDefinition,
     ObservableDefinitionId, ObservableError, ObservableStorageUsage, Result,
 };
@@ -20,10 +19,9 @@ use std::mem;
 pub struct BinContribution {
     pub index: usize,
     pub weight: f64,
-    pub entry_count: usize,
+    /// Sum of the entries' shares; see [`crate::HistogramBinSnapshot::entry_count`].
+    pub entry_count: f64,
     pub mitigated_fill_count: usize,
-    /// Sum of the entries' shares; see [`crate::HistogramBinSnapshot::weighted_count`].
-    pub weighted_count: f64,
 }
 
 /// Sparse entries and diagnostics for one observable in one independent draw.
@@ -33,7 +31,7 @@ pub struct BinContribution {
 pub struct HistogramSample {
     pub observable_index: usize,
     pub bins: Vec<BinContribution>,
-    pub statistics: HistogramStatisticsSnapshot,
+    pub statistics: HistogramFillCounters,
 }
 
 impl HistogramSample {
@@ -45,27 +43,13 @@ impl HistogramSample {
             || self.bins.iter().any(|bin| {
                 bin.index >= bin_count + 2
                     || !bin.weight.is_finite()
-                    || bin.mitigated_fill_count > bin.entry_count
-                    || (bin.entry_count == 0 && bin.weight != 0.0)
-                    || !weighted_count_is_consistent(bin.weighted_count, bin.entry_count)
+                    || !bin.entry_count.is_finite()
+                    || bin.entry_count < 0.0
+                    || (bin.entry_count == 0.0 && bin.weight != 0.0)
             })
         {
             return Err(ObservableError::InvalidContribution(
                 "sample bins must be finite, unique, sorted, in range, and have consistent counters".into(),
-            ));
-        }
-        let entries = self
-            .bins
-            .iter()
-            .filter(|bin| bin.index < bin_count)
-            .try_fold(0usize, |count, bin| {
-                count
-                    .checked_add(bin.entry_count)
-                    .ok_or(ObservableError::InvalidCount)
-            })?;
-        if entries != self.statistics.in_range_entry_count {
-            return Err(ObservableError::InvalidContribution(
-                "in-range entry count does not match sample bins".into(),
             ));
         }
         Ok(())
@@ -174,9 +158,9 @@ pub struct BinMomentDelta {
     pub sum_weights: f64,
     pub sum_weights_squared: f64,
     pub centered: CenteredMoment,
-    pub entry_count: usize,
+    /// Sum of the entries' shares; see [`crate::HistogramBinSnapshot::entry_count`].
+    pub entry_count: f64,
     pub mitigated_fill_count: usize,
-    pub weighted_count: f64,
 }
 
 /// A raw cross-product sum with centered moments of the jointly nonzero subset.
@@ -211,7 +195,7 @@ pub struct HistogramDelta {
     pub including_flows_sum_squared: f64,
     pub in_range_centered: CenteredMoment,
     pub including_flows_centered: CenteredMoment,
-    pub statistics: HistogramStatisticsSnapshot,
+    pub statistics: HistogramFillCounters,
 }
 
 impl HistogramDelta {
@@ -235,7 +219,6 @@ impl HistogramDelta {
                 centered: CenteredMoment::from_value(bin.weight),
                 entry_count: bin.entry_count,
                 mitigated_fill_count: bin.mitigated_fill_count,
-                weighted_count: bin.weighted_count,
             })
             .collect();
         let mut in_range = CompensatedSum::<f64>::default();
@@ -306,7 +289,7 @@ impl HistogramDelta {
             including_flows_sum_squared: total * total,
             in_range_centered: CenteredMoment::from_value(in_range),
             including_flows_centered: CenteredMoment::from_value(total),
-            statistics: sample.statistics.clone(),
+            statistics: sample.statistics,
         };
         delta.validate(bin_count, covariance, 1)?;
         Ok(delta)
@@ -332,9 +315,9 @@ impl HistogramDelta {
                     || !bin.sum_weights.is_finite()
                     || !bin.sum_weights_squared.is_finite()
                     || bin.sum_weights_squared < 0.0
-                    || bin.mitigated_fill_count > bin.entry_count
-                    || !weighted_count_is_consistent(bin.weighted_count, bin.entry_count)
-                    || (bin.entry_count == 0
+                    || !bin.entry_count.is_finite()
+                    || bin.entry_count < 0.0
+                    || (bin.entry_count == 0.0
                         && (bin.sum_weights != 0.0
                             || bin.sum_weights_squared != 0.0
                             || !bin.centered.holds_only_zeros()))
@@ -346,7 +329,6 @@ impl HistogramDelta {
         {
             return Err(invalid());
         }
-        let mut in_range_entries = 0usize;
         let resolution = Resolution::of_total(self.including_flows_centered, samples);
         for bin in &self.bins {
             bin.centered
@@ -361,14 +343,6 @@ impl HistogramDelta {
                         .at(MomentLocation::canonical_bin(bin.index, bins))
                         .with_entries(bin.entry_count)
                 })?;
-            if bin.index < bins {
-                in_range_entries = in_range_entries
-                    .checked_add(bin.entry_count)
-                    .ok_or(ObservableError::InvalidCount)?;
-            }
-        }
-        if in_range_entries != self.statistics.in_range_entry_count {
-            return Err(invalid());
         }
         self.in_range_centered
             .validate_raw_with(
@@ -618,7 +592,6 @@ impl HistogramDelta {
             bin.new_sum_weights_squared += delta.sum_weights_squared;
             bin.new_entry_count += delta.entry_count;
             bin.new_mitigated_fill_count += delta.mitigated_fill_count;
-            bin.new_weighted_count += delta.weighted_count;
             bin.centered = bin
                 .centered
                 .padded(previous_samples)
@@ -661,7 +634,6 @@ impl HistogramDelta {
                 )
                 .expect("preflighted centered total merge");
         }
-        state.statistics.new_in_range_entry_count += self.statistics.in_range_entry_count;
         state.statistics.new_nan_value_count += self.statistics.nan_value_count;
         state.statistics.new_mitigated_cluster_count += self.statistics.mitigated_cluster_count;
     }
@@ -747,7 +719,7 @@ struct HistogramDeltaBuilder {
     cross_width: usize,
     in_range: Moment,
     including_flows: Moment,
-    statistics: HistogramStatisticsSnapshot,
+    statistics: HistogramFillCounters,
 }
 
 impl HistogramDeltaBuilder {
@@ -849,9 +821,9 @@ impl HistogramDeltaBuilder {
                 pending.map_or(0.0, |value| value.sum_weights_squared),
                 bin.sum_weights_squared,
             )?;
-            Self::check_count(
-                current.map_or(0, |value| value.total_entry_count()),
-                pending.map_or(0, |value| value.entry_count),
+            Self::check_sum(
+                current.map_or(0.0, |value| value.total_entry_count()),
+                pending.map_or(0.0, |value| value.entry_count),
                 bin.entry_count,
             )?;
             Self::check_count(
@@ -983,13 +955,6 @@ impl HistogramDeltaBuilder {
         }
         Self::check_count(
             base.map_or(0, |state| {
-                state.statistics.in_range_entry_count + state.statistics.new_in_range_entry_count
-            }),
-            self.statistics.in_range_entry_count,
-            delta.statistics.in_range_entry_count,
-        )?;
-        Self::check_count(
-            base.map_or(0, |state| {
                 state.statistics.nan_value_count + state.statistics.new_nan_value_count
             }),
             self.statistics.nan_value_count,
@@ -1020,7 +985,6 @@ impl HistogramDeltaBuilder {
             target.sum_weights_squared += bin.sum_weights_squared;
             target.entry_count += bin.entry_count;
             target.mitigated_fill_count += bin.mitigated_fill_count;
-            target.weighted_count += bin.weighted_count;
             target.centered = target
                 .centered
                 .padded(previous_samples)
@@ -1068,7 +1032,6 @@ impl HistogramDeltaBuilder {
                 samples,
             )
             .expect("preflighted centered total merge");
-        self.statistics.in_range_entry_count += delta.statistics.in_range_entry_count;
         self.statistics.nan_value_count += delta.statistics.nan_value_count;
         self.statistics.mitigated_cluster_count += delta.statistics.mitigated_cluster_count;
     }
@@ -1316,14 +1279,14 @@ impl ObservableBundleDefinition {
 #[derive(Debug, Default)]
 struct HistogramSampleBuilder {
     bins: SampleBins<f64>,
-    statistics: HistogramStatisticsSnapshot,
+    statistics: HistogramFillCounters,
 }
 
 impl HistogramSampleBuilder {
     fn add(&mut self, sample: &HistogramSample) -> Result<()> {
         for incoming in &sample.bins {
             let bin = self.bins.bin_mut(incoming.index, &incoming.weight);
-            HistogramDeltaBuilder::check_count(0, bin.entry_count, incoming.entry_count)?;
+            HistogramDeltaBuilder::check_sum(0.0, bin.entry_count, incoming.entry_count)?;
             HistogramDeltaBuilder::check_count(
                 0,
                 bin.mitigated_fill_count,
@@ -1336,13 +1299,8 @@ impl HistogramSampleBuilder {
             }
             bin.entry_count += incoming.entry_count;
             bin.mitigated_fill_count += incoming.mitigated_fill_count;
-            bin.weighted_count += incoming.weighted_count;
         }
         for (current, incoming) in [
-            (
-                &mut self.statistics.in_range_entry_count,
-                sample.statistics.in_range_entry_count,
-            ),
             (
                 &mut self.statistics.nan_value_count,
                 sample.statistics.nan_value_count,
@@ -1499,7 +1457,7 @@ mod tests {
     use super::{BinContribution, HistogramDelta, HistogramSample, ObservableSample};
     use crate::correlations::CenteredMoment;
     use crate::{
-        CovarianceMode, EventProcessingSettings, HistogramStatisticsSnapshot, MomentCheck,
+        CovarianceMode, EventProcessingSettings, HistogramFillCounters, MomentCheck,
         MomentLocation, ObservableBatchDelta, ObservableBundleDefinition, ObservableError,
     };
     use serde_json::json;
@@ -1527,15 +1485,11 @@ mod tests {
                     .map(|&(index, weight)| BinContribution {
                         index,
                         weight,
-                        entry_count: 1,
+                        entry_count: 1.0,
                         mitigated_fill_count: 0,
-                        weighted_count: 1.0,
                     })
                     .collect(),
-                statistics: HistogramStatisticsSnapshot {
-                    in_range_entry_count: entries.iter().filter(|(index, _)| *index < 2).count(),
-                    ..HistogramStatisticsSnapshot::default()
-                },
+                statistics: HistogramFillCounters::default(),
             }],
         )
         .unwrap()
@@ -1680,10 +1634,6 @@ mod tests {
         let mut invalid = valid.clone();
         invalid.histograms[0].bins[0].sum_weights_squared = 0.0;
         assert!(invalid.validate(&definition).is_err());
-        assert!(receiver.merge_delta(&invalid).is_err());
-        assert_eq!(receiver.snapshot_bundle(), before);
-        let mut invalid = valid.clone();
-        invalid.histograms[0].statistics.in_range_entry_count += 1;
         assert!(receiver.merge_delta(&invalid).is_err());
         assert_eq!(receiver.snapshot_bundle(), before);
         let mut invalid = valid.clone();
@@ -1832,11 +1782,10 @@ mod tests {
             bins: vec![BinContribution {
                 index: 0,
                 weight: 1.0,
-                entry_count: 0,
+                entry_count: 0.0,
                 mitigated_fill_count: 0,
-                weighted_count: 0.0,
             }],
-            statistics: HistogramStatisticsSnapshot::default(),
+            statistics: HistogramFillCounters::default(),
         };
         assert!(ObservableSample::new(&definition, vec![weighted_without_entries]).is_err());
 
@@ -1846,9 +1795,7 @@ mod tests {
             .unwrap();
         let valid = worker.take_delta();
         let mut invalid = valid.clone();
-        invalid.histograms[0].bins[0].entry_count = 0;
-        invalid.histograms[0].bins[0].weighted_count = 0.0;
-        invalid.histograms[0].statistics.in_range_entry_count = 0;
+        invalid.histograms[0].bins[0].entry_count = 0.0;
         assert!(invalid.validate(&definition).is_err());
         let mut receiver = definition.accumulator();
         let before = receiver.snapshot_bundle();
@@ -1858,15 +1805,14 @@ mod tests {
         receiver.merge_delta(&valid).unwrap();
         let mut snapshot = receiver.snapshot_bundle();
         let histogram = snapshot.histograms.get_mut("x").unwrap();
-        histogram.bins[0].entry_count = 0;
-        histogram.bins[0].weighted_count = 0.0;
-        histogram.statistics.in_range_entry_count = 0;
+        histogram.bins[0].entry_count = 0.0;
+        histogram.statistics.in_range_entry_count = 0.0;
         assert!(snapshot.validate().is_err());
         assert!(receiver.prepare_merge_snapshot(&snapshot).is_err());
     }
 
     #[test]
-    fn share_sums_must_be_finite_nonnegative_and_bounded_by_entries() {
+    fn entry_counts_must_be_finite_and_nonnegative_and_derive_the_in_range_count() {
         let definition = definition(CovarianceMode::Full);
         let mut worker = definition.worker();
         worker
@@ -1875,36 +1821,37 @@ mod tests {
         let valid = worker.take_delta();
         let mut receiver = definition.accumulator();
         receiver.merge_delta(&valid).unwrap();
-        for weighted_count in [f64::NAN, f64::INFINITY, -0.5, 1.5] {
+        for entry_count in [f64::NAN, f64::INFINITY, -0.5] {
             let contribution = HistogramSample {
                 observable_index: 0,
                 bins: vec![BinContribution {
                     index: 0,
                     weight: 1.0,
-                    entry_count: 1,
+                    entry_count,
                     mitigated_fill_count: 0,
-                    weighted_count,
                 }],
-                statistics: HistogramStatisticsSnapshot {
-                    in_range_entry_count: 1,
-                    ..HistogramStatisticsSnapshot::default()
-                },
+                statistics: HistogramFillCounters::default(),
             };
             assert!(ObservableSample::new(&definition, vec![contribution]).is_err());
 
             let mut invalid = valid.clone();
-            invalid.histograms[0].bins[0].weighted_count = weighted_count;
+            invalid.histograms[0].bins[0].entry_count = entry_count;
             assert!(invalid.validate(&definition).is_err());
 
             let mut snapshot = receiver.snapshot_bundle();
-            snapshot.histograms.get_mut("x").unwrap().bins[0].weighted_count = weighted_count;
+            let histogram = snapshot.histograms.get_mut("x").unwrap();
+            histogram.bins[0].entry_count = entry_count;
+            histogram.statistics.in_range_entry_count = entry_count;
             assert!(snapshot.validate().is_err());
             assert!(receiver.prepare_merge_snapshot(&snapshot).is_err());
         }
-        // A zero-entry bin carries no share either.
+        // The published in-range count is derived from the bins and cannot disagree.
         let mut snapshot = receiver.snapshot_bundle();
-        snapshot.histograms.get_mut("x").unwrap().bins[1].weighted_count = 0.5;
+        let histogram = snapshot.histograms.get_mut("x").unwrap();
+        assert_eq!(histogram.statistics.in_range_entry_count, 1.0);
+        histogram.statistics.in_range_entry_count = 2.0;
         assert!(snapshot.validate().is_err());
+        assert!(receiver.prepare_merge_snapshot(&snapshot).is_err());
     }
 
     #[test]

@@ -1320,9 +1320,10 @@ class HistogramBin:
         Optional label of a discrete bin.
         """
     @property
-    def entry_count(self) -> builtins.int:
+    def entry_count(self) -> builtins.float:
         r"""
-        Number of event entries accumulated in this bin.
+        Sum of the shares of the entries filling this bin. Sharp and cluster filling count
+        whole entries; an edge ramp splits an entry near an interior edge into shares.
         """
     @property
     def sum_weights(self) -> builtins.float:
@@ -1337,14 +1338,7 @@ class HistogramBin:
     @property
     def mitigated_fill_count(self) -> builtins.int:
         r"""
-        Number of original entries participating in non-singleton mitigation clusters, or
-        shared by an edge ramp with a share below one.
-        """
-    @property
-    def weighted_count(self) -> builtins.float:
-        r"""
-        Sum of the shares of the entries filling this bin, excluding event weights. Equals
-        ``entry_count`` unless an edge ramp shares entries between bins.
+        Fills of entries in non-singleton misbinning clusters; zero for other estimators.
         """
     def average(self, sample_count: builtins.int) -> builtins.float:
         r"""
@@ -1511,9 +1505,9 @@ class HistogramStats:
     Aggregate entry, NaN, and misbinning-mitigation counts for a histogram.
     """
     @property
-    def in_range_entry_count(self) -> builtins.int:
+    def in_range_entry_count(self) -> builtins.float:
         r"""
-        Number of event entries assigned to in-range bins.
+        Sum of the in-range bins' entry counts.
         """
     @property
     def nan_value_count(self) -> builtins.int:

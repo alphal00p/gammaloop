@@ -139,11 +139,11 @@ first save. When the state was published, compilation, including a failed attemp
 invalidates the sidecar until the next explicit save. Metadata reads never repair, upgrade or
 write to a state; read-only sessions keep their existing restrictions. Old states without a
 sidecar report `Missing`; explicitly load and save them to create one.
-Metadata schema 6 accompanies observable protocol 6, which records the per-bin share sum
-`weighted_count`, closed upper edges and the CosTheta beam selection, and no longer accepts the
-retired `afb` quantity; use a two-bin
-`CosTheta` histogram with full covariance instead. A fresh run with a positive distance-only
-misbinning setting clusters cuts within each complete event group. Remove any explicit
+Metadata schema 6 accompanies observable protocol 6, which counts bin entries as sums of shares
+and derives the in-range entry count from the bins. Like protocol 5, it records closed upper
+edges and the CosTheta beam selection and no longer accepts the retired `afb` quantity; use a
+two-bin `CosTheta` histogram with full covariance instead. A fresh run with a positive
+distance-only misbinning setting clusters cuts within each complete event group. Remove any explicit
 `misbinning_mode` from the card. Restart earlier integration workspaces and rebuild accumulated
 observables from draws under the chosen rule. Older metadata sidecars
 report `UnsupportedSchema`; regenerate them by explicitly loading and saving a compatible

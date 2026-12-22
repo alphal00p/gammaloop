@@ -2140,9 +2140,9 @@ mod tests {
         // The innermost location, entry count and name are kept.
         let message = ObservableError::InconsistentMoments(mismatch)
             .at(MomentLocation::Bin(3))
-            .with_entries(2)
+            .with_entries(2.0)
             .at(MomentLocation::Overflow)
-            .with_entries(7)
+            .with_entries(7.0)
             .in_histogram("pt")
             .in_histogram("outer")
             .to_string();

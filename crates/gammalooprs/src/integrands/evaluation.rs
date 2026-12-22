@@ -1179,7 +1179,8 @@ fn summarize_numerical_stability(stability: &NumericalStabilityHistograms) -> Op
                     histogram.x_min.unwrap_or_default(),
                     histogram.x_max.unwrap_or_default()
                 ),
-                overflow: format_count(histogram.overflow_bin.entry_count),
+                // Stability histograms fill sharply, so their entry counts are whole numbers.
+                overflow: format_count(histogram.overflow_bin.entry_count as usize),
             })
         })
         .collect::<Vec<_>>();
@@ -2187,9 +2188,9 @@ mod tests {
             .expect("quad histogram");
 
         assert_eq!(double_histogram.sample_count, 1);
-        assert_eq!(double_histogram.statistics.in_range_entry_count, 1);
+        assert_eq!(double_histogram.statistics.in_range_entry_count, 1.0);
         assert_eq!(quad_histogram.sample_count, 1);
-        assert_eq!(quad_histogram.overflow_bin.entry_count, 1);
+        assert_eq!(quad_histogram.overflow_bin.entry_count, 1.0);
         let Some(NumericalStabilityMedian::InRange {
             log10_relative_accuracy,
         }) = stability.median(NumericalStabilityLevel::Double)

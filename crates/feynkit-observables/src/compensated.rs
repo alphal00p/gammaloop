@@ -80,10 +80,9 @@ impl<Scalar: ObservableScalar> CompensatedSum<Scalar> {
 #[derive(Debug, Clone)]
 pub(crate) struct GroupBinContribution<Scalar> {
     pub(crate) projected_weight: CompensatedSum<Scalar>,
-    pub(crate) entry_count: usize,
+    /// Sum of the fills' shares; see [`crate::HistogramBinSnapshot::entry_count`].
+    pub(crate) entry_count: f64,
     pub(crate) mitigated_fill_count: usize,
-    /// Sum of the fills' shares; see [`crate::HistogramBinSnapshot::weighted_count`].
-    pub(crate) weighted_count: f64,
 }
 
 /// The occupied bins of one draw, keyed by canonical index with flow bins at `B` and `B + 1`.
@@ -105,9 +104,8 @@ impl<Scalar: ObservableScalar> SampleBins<Scalar> {
     ) -> &mut GroupBinContribution<Scalar> {
         self.0.entry(index).or_insert_with(|| GroupBinContribution {
             projected_weight: CompensatedSum::new(reference.zero()),
-            entry_count: 0,
+            entry_count: 0.0,
             mitigated_fill_count: 0,
-            weighted_count: 0.0,
         })
     }
 
@@ -115,19 +113,15 @@ impl<Scalar: ObservableScalar> SampleBins<Scalar> {
     pub(crate) fn add_fill(&mut self, index: usize, projected_weight: &Scalar, mitigated: bool) {
         let bin = self.bin_mut(index, projected_weight);
         bin.projected_weight.add(projected_weight);
-        bin.entry_count += 1;
+        bin.entry_count += 1.0;
         bin.mitigated_fill_count += usize::from(mitigated);
-        bin.weighted_count += 1.0;
     }
 
-    /// Fill the `share` of an entry that carries `projected_weight` of its weight. A share
-    /// below one counts as a mitigated fill.
+    /// Fill the `share` of an entry that carries `projected_weight` of its weight.
     pub(crate) fn add_share(&mut self, index: usize, projected_weight: &Scalar, share: f64) {
         let bin = self.bin_mut(index, projected_weight);
         bin.projected_weight.add(projected_weight);
-        bin.entry_count += 1;
-        bin.mitigated_fill_count += usize::from(share < 1.0);
-        bin.weighted_count += share;
+        bin.entry_count += share;
     }
 
     /// Round every bin's sum to the binary64 wire format once.
@@ -139,7 +133,6 @@ impl<Scalar: ObservableScalar> SampleBins<Scalar> {
                 weight: bin.projected_weight.value().to_f64(),
                 entry_count: bin.entry_count,
                 mitigated_fill_count: bin.mitigated_fill_count,
-                weighted_count: bin.weighted_count,
             })
             .collect()
     }

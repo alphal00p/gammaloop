@@ -66,12 +66,12 @@ fn separate_groups_preserve_draw_covariance_without_cross_group_clustering() {
     let snapshot = receiver.snapshot_bundle();
     let histogram = &snapshot.histograms["cos_theta"];
     assert_eq!(histogram.sample_count, 1);
-    assert_eq!(histogram.statistics.in_range_entry_count, 4);
+    assert_eq!(histogram.statistics.in_range_entry_count, 4.0);
     assert_eq!(histogram.statistics.mitigated_cluster_count, 2);
     for (bin, expected_weight) in histogram.bins.iter().zip([4.0, -2.0]) {
         assert_eq!(bin.sum_weights, expected_weight);
         assert_eq!(bin.sum_weights_squared, expected_weight * expected_weight);
-        assert_eq!(bin.entry_count, 2);
+        assert_eq!(bin.entry_count, 2.0);
         assert_eq!(bin.mitigated_fill_count, 2);
     }
     assert!(matches!(
@@ -152,7 +152,7 @@ fn clusters_use_strict_transitive_links_multiplicities_and_flow_bins() {
     let hist = &snapshot.histograms["x"];
     assert_eq!(hist.sample_count, 2);
     assert_eq!(hist.statistics.mitigated_cluster_count, 2);
-    assert_eq!(hist.statistics.in_range_entry_count, 5);
+    assert_eq!(hist.statistics.in_range_entry_count, 5.0);
     for (bin, weight, count) in [
         (&hist.underflow_bin, 2., 1),
         (&hist.bins[0], 6., 3),
@@ -161,7 +161,7 @@ fn clusters_use_strict_transitive_links_multiplicities_and_flow_bins() {
     ] {
         assert_eq!(bin.sum_weights, weight);
         assert_eq!(bin.sum_weights_squared, weight * weight);
-        assert_eq!(bin.entry_count, count);
+        assert_eq!(bin.entry_count, count as f64);
         assert_eq!(bin.mitigated_fill_count, count);
     }
     assert_eq!(hist.covariance(0, 1).unwrap(), 12.);

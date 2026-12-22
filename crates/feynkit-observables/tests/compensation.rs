@@ -73,9 +73,9 @@ fn cancelling_fills_keep_the_net_of_each_sample_including_flow_bins() {
     assert_eq!(
         bins,
         [
-            (Some(-1), 0.5, 0.25, 3),
-            (Some(0), 0.5, 0.25, 6),
-            (Some(1), 1.0, 1.0, 3)
+            (Some(-1), 0.5, 0.25, 3.0),
+            (Some(0), 0.5, 0.25, 6.0),
+            (Some(1), 1.0, 1.0, 3.0)
         ]
     );
 
@@ -90,9 +90,9 @@ fn cancelling_fills_keep_the_net_of_each_sample_including_flow_bins() {
     let snapshot = continuous.snapshot();
     assert_eq!(snapshot.sample_count, 3);
     for (bin, sum, sum_squared, entries) in [
-        (&snapshot.underflow_bin, 1.0, 1.0, 3),
-        (&snapshot.bins[0], -1.0, 5.0, 4),
-        (&snapshot.overflow_bin, 1.0, 1.0, 3),
+        (&snapshot.underflow_bin, 1.0, 1.0, 3.0),
+        (&snapshot.bins[0], -1.0, 5.0, 4.0),
+        (&snapshot.overflow_bin, 1.0, 1.0, 3.0),
     ] {
         assert_eq!(bin.sum_weights, sum);
         assert_eq!(bin.sum_weights_squared, sum_squared);
@@ -127,7 +127,7 @@ fn cancelling_fills_keep_the_net_of_each_sample_including_flow_bins() {
         .collect::<Vec<ObservableSample>>();
     let combined = definition.combine_same_draw(&parts).unwrap();
     for bin in &combined.histograms()[0].bins {
-        assert_eq!((bin.weight, bin.entry_count), (1.0, 3));
+        assert_eq!((bin.weight, bin.entry_count), (1.0, 3.0));
     }
     worker.accumulate_contribution(&combined).unwrap();
     let mut receiver = definition.accumulator();
@@ -215,7 +215,7 @@ fn cancelling_fills_keep_their_rounded_sample_net_across_groups_and_draws() {
         let histogram = &snapshot.histograms["integral"];
         assert_eq!(histogram.sample_count, 4);
         let bin = &histogram.bins[0];
-        assert_eq!(bin.entry_count, 3 * weights.len());
+        assert_eq!(bin.entry_count, 3.0 * weights.len() as f64);
         assert_eq!(bin.sum_weights, net);
         assert_eq!(bin.sum_weights_squared, 3.0 * (net * net));
     }
@@ -266,7 +266,7 @@ fn prepare<Scalar: ObservableScalar>(
 }
 
 /// Weights and entry counts of the bin, underflow and overflow that were filled.
-fn weights(sample: &ObservableSample) -> Vec<(f64, usize)> {
+fn weights(sample: &ObservableSample) -> Vec<(f64, f64)> {
     sample.histograms()[0]
         .bins
         .iter()
@@ -289,11 +289,14 @@ fn assert_native_net_survives<Scalar: ObservableScalar>(one: Scalar) {
     let one_group = vec![[fills(&bare), fills(&counterterm)].concat()];
     let two_groups = vec![fills(&bare).to_vec(), fills(&counterterm).to_vec()];
     for groups in [&one_group, &two_groups] {
-        assert_eq!(weights(&prepare(&definition, groups, &one)), [(NET, 2); 3]);
+        assert_eq!(
+            weights(&prepare(&definition, groups, &one)),
+            [(NET, 2.0); 3]
+        );
         let coefficient = -one.from_usize(4);
         assert_eq!(
             weights(&prepare(&definition, groups, &coefficient)),
-            [(-4.0 * NET, 2); 3]
+            [(-4.0 * NET, 2.0); 3]
         );
     }
 
@@ -301,7 +304,7 @@ fn assert_native_net_survives<Scalar: ObservableScalar>(one: Scalar) {
     let clustered = px_definition(0.5);
     let group = vec![px_event(1, bare.clone()), px_event(1, counterterm.clone())];
     let sample = prepare(&clustered, &[group], &one);
-    assert_eq!(weights(&sample), [(NET, 2)]);
+    assert_eq!(weights(&sample), [(NET, 2.0)]);
     assert_eq!(sample.histograms()[0].bins[0].mitigated_fill_count, 2);
 
     // Parts are rounded to binary64 before they are combined.
@@ -309,7 +312,7 @@ fn assert_native_net_survives<Scalar: ObservableScalar>(one: Scalar) {
         .map(|weight| prepare(&definition, &[vec![px_event(1, weight.clone())]], &one));
     assert_eq!(
         weights(&definition.combine_same_draw(&parts).unwrap()),
-        [(1.0, 2)]
+        [(1.0, 2.0)]
     );
 }
 
@@ -339,7 +342,7 @@ fn cluster_means_keep_the_widest_precision_of_their_members() {
             let counterweight = vec![px_event(1, -narrow_one.from_usize(2))];
             let sample = prepare(&clustered, &[cluster, counterweight], &narrow_coefficient);
             let net = coefficient as f64 * 2.0_f64.powi(-79);
-            assert_eq!(weights(&sample), [(net, 3)]);
+            assert_eq!(weights(&sample), [(net, 3.0)]);
             assert_eq!(sample.histograms()[0].bins[0].mitigated_fill_count, 2);
         }
     }
@@ -365,7 +368,7 @@ fn fill_products_keep_the_widest_precision_of_their_factors() {
         ],
     ] {
         let sample = prepare(&definition, &groups, &coefficient);
-        assert_eq!(weights(&sample), [(2.0_f64.powi(-78), 2)]);
+        assert_eq!(weights(&sample), [(2.0_f64.powi(-78), 2.0)]);
     }
 }
 
@@ -385,13 +388,13 @@ fn same_draw_parts_keep_only_the_residuals_of_their_rounded_weights() {
         weights(&definition.combine_same_draw(&parts).unwrap())
     };
     // One draw, or parts whose own weights are exact, keep the net of one.
-    assert_eq!(weights(&part(&[big, 1.0, -big])), [(1.0, 3)]);
-    assert_eq!(combine(&[&[big, 1.0, -big]]), [(1.0, 3)]);
-    assert_eq!(combine(&[&[big], &[1.0], &[-big]]), [(1.0, 3)]);
-    assert_eq!(combine(&[&[big, -big], &[1.0]]), [(1.0, 3)]);
+    assert_eq!(weights(&part(&[big, 1.0, -big])), [(1.0, 3.0)]);
+    assert_eq!(combine(&[&[big, 1.0, -big]]), [(1.0, 3.0)]);
+    assert_eq!(combine(&[&[big], &[1.0], &[-big]]), [(1.0, 3.0)]);
+    assert_eq!(combine(&[&[big, -big], &[1.0]]), [(1.0, 3.0)]);
     // The part [2^53, 1] rounds to 2^53, so its residual is lost before combination.
-    assert_eq!(weights(&part(&[big, 1.0])), [(big, 2)]);
-    assert_eq!(combine(&[&[big, 1.0], &[-big]]), [(0.0, 3)]);
+    assert_eq!(weights(&part(&[big, 1.0])), [(big, 2.0)]);
+    assert_eq!(combine(&[&[big, 1.0], &[-big]]), [(0.0, 3.0)]);
 }
 
 #[test]
@@ -434,7 +437,7 @@ fn fill_products_keep_representable_weights_with_extreme_factors() {
         let sample = prepare(&definition, &[vec![event]], &power(coefficient));
         assert_eq!(
             weights(&sample),
-            [(power(weight + coefficient), 1), (first_moment, 1)]
+            [(power(weight + coefficient), 1.0), (first_moment, 1.0)]
         );
         assert_eq!(sample.histograms()[0].statistics.nan_value_count, 0);
     }

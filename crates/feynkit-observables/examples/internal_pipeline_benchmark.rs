@@ -6,9 +6,8 @@
 
 use feynkit_observables::{
     BinContribution, ContinuousHistogramConfig, CovarianceMode, EventProcessingSettings,
-    HistogramAccumulatorState, HistogramSample, HistogramStatisticsSnapshot,
-    ObservableAccumulatorBundle, ObservableBundleDefinition, ObservablePhase, ObservableSample,
-    ObservableValueTransform,
+    HistogramAccumulatorState, HistogramFillCounters, HistogramSample, ObservableAccumulatorBundle,
+    ObservableBundleDefinition, ObservablePhase, ObservableSample, ObservableValueTransform,
 };
 use serde_json::json;
 use std::error::Error;
@@ -95,15 +94,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .map(|index| BinContribution {
                         index,
                         weight: if index % 2 == 0 { 1.0 } else { -0.5 },
-                        entry_count: 1,
+                        entry_count: 1.0,
                         mitigated_fill_count: 0,
-                        weighted_count: 1.0,
                     })
                     .collect(),
-                statistics: HistogramStatisticsSnapshot {
-                    in_range_entry_count: bins,
-                    ..HistogramStatisticsSnapshot::default()
-                },
+                statistics: HistogramFillCounters::default(),
             }],
         )?;
         runtime.accumulate_contribution(&sample)?;

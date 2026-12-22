@@ -96,8 +96,8 @@ fn assert_cancelling_groups_keep_their_nets<Scalar: ObservableScalar>(big: Scala
             .bins
             .iter()
             .map(|bin| bin.entry_count)
-            .sum::<usize>(),
-        8
+            .sum::<f64>(),
+        8.0
     );
     let integral = &snapshot.histograms["integral"].bins[0];
     assert_close(integral.sum_weights, -1.0);
@@ -191,7 +191,7 @@ fn cancelling_fills_keep_their_rounded_sample_net_across_groups_and_draws() {
     let histogram = &snapshot.histograms["integral"];
     assert_eq!(histogram.sample_count, 4);
     let bin = &histogram.bins[0];
-    assert_eq!(bin.entry_count, 3 * weights.len());
+    assert_eq!(bin.entry_count, 3.0 * weights.len() as f64);
     assert_eq!(bin.sum_weights, net);
     assert_eq!(bin.sum_weights_squared, 3.0 * (net * net));
 }
@@ -213,7 +213,7 @@ fn same_draw_parts_are_combined_with_compensation() {
     });
     let combined = worker.definition().combine_same_draw(&parts).unwrap();
     assert_eq!(combined.histograms()[0].bins[0].weight, 1.0);
-    assert_eq!(combined.histograms()[0].bins[0].entry_count, 3);
+    assert_eq!(combined.histograms()[0].bins[0].entry_count, 3.0);
 }
 
 #[test]

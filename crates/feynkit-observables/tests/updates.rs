@@ -3,10 +3,10 @@ use bincode::serde as bincode_serde;
 use feynkit_observables::{
     BinContribution, ContinuousHistogramConfig, CovarianceMode, DiscreteBinOrdering, Event,
     EventMetadata, EventProcessingSettings, HistogramAccumulatorState, HistogramEstimator,
-    HistogramSample, HistogramSnapshot, HistogramStatisticsSnapshot,
-    IndependentEstimateAccumulator, IndependentEstimateContribution, IndependentEstimateLayout,
-    ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBundleDefinition, ObservablePhase,
-    ObservableSample, ObservableSnapshotBundle, ObservableStatisticsSnapshot,
+    HistogramFillCounters, HistogramSample, HistogramSnapshot, IndependentEstimateAccumulator,
+    IndependentEstimateContribution, IndependentEstimateLayout, ObservableAccumulatorBundle,
+    ObservableBatchDelta, ObservableBundleDefinition, ObservablePhase, ObservableSample,
+    ObservableSnapshotBundle, ObservableStatisticsSnapshot,
 };
 use serde_json::Value;
 use serde_json::json;
@@ -171,20 +171,6 @@ fn previous_distance_only_card_can_start_fresh_but_legacy_results_cannot_resume(
         "legacy_misbinning"
     );
     let error = serde_json::from_value::<HistogramSnapshot>(old_histogram.clone()).unwrap_err();
-    assert!(error.to_string().contains("weighted_count"));
-    // Supplying the share sums that protocol 6 added still leaves the paired estimator.
-    let mut upgraded = old_histogram.clone();
-    let add_shares = |bin: &mut Value| {
-        bin["weighted_count"] = bin["entry_count"].as_f64().unwrap().into();
-    };
-    upgraded["bins"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .for_each(add_shares);
-    add_shares(&mut upgraded["underflow_bin"]);
-    add_shares(&mut upgraded["overflow_bin"]);
-    let error = serde_json::from_value::<HistogramSnapshot>(upgraded).unwrap_err();
     assert!(error.to_string().contains("legacy-paired raw histogram"));
     assert!(
         serde_json::from_value::<ObservableStatisticsSnapshot>(old["statistics"].clone()).is_err()
@@ -264,13 +250,11 @@ fn sample(definition: &ObservableBundleDefinition, weight: f64) -> ObservableSam
                     .map(|index| BinContribution {
                         index,
                         weight: weight * (index as f64 - 2.0),
-                        entry_count: 1,
+                        entry_count: 1.0,
                         mitigated_fill_count: 0,
-                        weighted_count: 1.0,
                     })
                     .collect(),
-                statistics: HistogramStatisticsSnapshot {
-                    in_range_entry_count: 3,
+                statistics: HistogramFillCounters {
                     nan_value_count: 1,
                     mitigated_cluster_count: 0,
                 },
@@ -322,15 +306,11 @@ fn draw(definition: &ObservableBundleDefinition, bins: &[(usize, f64)]) -> Obser
                 .map(|&(index, weight)| BinContribution {
                     index,
                     weight,
-                    entry_count: 1,
+                    entry_count: 1.0,
                     mitigated_fill_count: 0,
-                    weighted_count: 1.0,
                 })
                 .collect(),
-            statistics: HistogramStatisticsSnapshot {
-                in_range_entry_count: bins.len(),
-                ..HistogramStatisticsSnapshot::default()
-            },
+            statistics: HistogramFillCounters::default(),
         }],
     )
     .unwrap()
@@ -413,8 +393,8 @@ fn typed_samples_reject_invalid_inputs_without_squaring() {
             0 => invalid[0].bins[0].weight = f64::NAN,
             1 => invalid[0].bins[0].index = 6,
             2 => invalid[0].bins.swap(0, 1),
-            3 => invalid[0].bins[0].mitigated_fill_count = 2,
-            4 => invalid[0].statistics.in_range_entry_count = 99,
+            3 => invalid[0].bins[0].entry_count = -1.0,
+            4 => invalid[0].bins[0].entry_count = 0.0,
             _ => invalid.swap(0, 1),
         }
         assert!(ObservableSample::new(&definition, invalid).is_err());
@@ -798,7 +778,7 @@ fn snapshot_merge_preserves_extreme_finite_uniform_geometry() {
         assert_eq!(merged.x_min, original.x_min);
         assert_eq!(merged.x_max, original.x_max);
         assert_eq!(merged.sum_weights, 2.0 * original.sum_weights);
-        assert_eq!(merged.entry_count, 2 * original.entry_count);
+        assert_eq!(merged.entry_count, 2.0 * original.entry_count);
     }
     assert_eq!(source_bytes, serde_json::to_vec(&snapshot).unwrap());
 }
