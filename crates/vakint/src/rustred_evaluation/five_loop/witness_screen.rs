@@ -444,11 +444,37 @@ fn scalar_product_degree(view: AtomView) -> Option<u32> {
 /// left to the full lowering.
 const MAX_EVALUATED_EXPONENT: u64 = 4096;
 
-/// `base^exponent` exactly, or `None` for a negative power of zero or an
-/// exponent above [`MAX_EVALUATED_EXPONENT`] in magnitude.
+/// Largest bit length of the numerator or the denominator of an exact value
+/// that [`evaluate`] and [`power`] produce; a larger one (a nested power, say)
+/// is left to the full lowering. Every operand is within the bound, so an
+/// operation's result before this check has at most about twice its bits,
+/// and a power above it is refused before its digits are allocated.
+const MAX_EVALUATED_BITS: u64 = 1 << 18;
+
+/// The larger bit length of the numerator and the denominator of `value`.
+fn bit_length(value: &Rational) -> u64 {
+    value
+        .numerator_ref()
+        .significant_bits()
+        .max(value.denominator_ref().significant_bits())
+}
+
+/// `value`, or `None` above [`MAX_EVALUATED_BITS`].
+fn bounded(value: Rational) -> Option<Rational> {
+    (bit_length(&value) <= MAX_EVALUATED_BITS).then_some(value)
+}
+
+/// `base^exponent` exactly, or `None` for a negative power of zero, an
+/// exponent above [`MAX_EVALUATED_EXPONENT`] in magnitude, or a power that
+/// could exceed [`MAX_EVALUATED_BITS`].
 fn power(base: &Rational, exponent: i64) -> Option<Rational> {
     let magnitude = exponent.unsigned_abs();
     if magnitude > MAX_EVALUATED_EXPONENT || (exponent < 0 && base.is_zero()) {
+        return None;
+    }
+    // A number below 2^b has its m-th power below 2^(b m): checked before
+    // the power is computed.
+    if bit_length(base).checked_mul(magnitude)? > MAX_EVALUATED_BITS {
         return None;
     }
     let value = base.pow(magnitude);
@@ -457,7 +483,8 @@ fn power(base: &Rational, exponent: i64) -> Option<Rational> {
 
 /// Exact value of a coefficient with its variables at `point` and its opaque
 /// atoms at `values`, or `None` at a pole, at an unassigned variable or
-/// function atom, or outside the rational grammar.
+/// function atom, outside the rational grammar, or when a number, partial
+/// sum, partial product or power exceeds [`MAX_EVALUATED_BITS`].
 fn evaluate(
     view: AtomView,
     point: &BTreeMap<Symbol, Rational>,
@@ -465,17 +492,17 @@ fn evaluate(
     values: &[Rational],
 ) -> Option<Rational> {
     match view {
-        AtomView::Num(_) => rational(view),
-        AtomView::Var(variable) => point.get(&variable.get_symbol()).cloned(),
+        AtomView::Num(_) => rational(view).and_then(bounded),
+        AtomView::Var(variable) => point.get(&variable.get_symbol()).cloned().and_then(bounded),
         AtomView::Fun(_) => opaque
             .iter()
             .position(|known| known.as_view() == view)
-            .map(|index| values[index].clone()),
+            .and_then(|index| bounded(values[index].clone())),
         AtomView::Add(sum) => sum.iter().try_fold(Rational::zero(), |total, term| {
-            Some(&total + &evaluate(term, point, opaque, values)?)
+            bounded(&total + &evaluate(term, point, opaque, values)?)
         }),
         AtomView::Mul(product) => product.iter().try_fold(Rational::one(), |total, factor| {
-            Some(&total * &evaluate(factor, point, opaque, values)?)
+            bounded(&total * &evaluate(factor, point, opaque, values)?)
         }),
         AtomView::Pow(pow) => {
             let exponent = rational(pow.get_exp())?;
@@ -798,10 +825,10 @@ impl NumeratorGroups {
             points
                 .iter()
                 .map(|values| {
-                    let mut value = rational((number * factor).as_view())?;
+                    let mut value = bounded(rational((number * factor).as_view())?)?;
                     for (base, base_value) in lowest.keys().zip(values) {
                         if let Some(exponent) = bases.get(base) {
-                            value = &value * &power(base_value, *exponent)?;
+                            value = bounded(&value * &power(base_value, *exponent)?)?;
                         }
                     }
                     Some(value)
@@ -1454,6 +1481,49 @@ mod tests {
                 "{outside}"
             );
         }
+    }
+
+    /// Nested powers whose exponents are each within the exponent bound, and
+    /// long products of admissible powers, are refused by the bit bound
+    /// before their digits are allocated: one sampled value of
+    /// `(((x+1)^4096+1)^4096+1)^4096` alone would need far more than 100 GiB.
+    /// The full lowering decides them instead. Values within the bound are
+    /// still exact.
+    #[test]
+    fn exact_evaluation_bounds_the_bits_of_nested_powers_and_products() {
+        Vakint::initialize_vakint_symbols();
+        let x = variable("x");
+        let point = BTreeMap::from([(x, Rational::new(1, 2))]);
+        let within = vk_parse!("(x+1)^4096*x^-4096").unwrap();
+        assert_eq!(
+            evaluate(within.as_view(), &point, &[], &[]),
+            Some(Rational::new(3, 1).pow(4096))
+        );
+        assert_eq!(
+            power(&Rational::new(3, 2), 4096),
+            Some(Rational::new(3, 2).pow(4096))
+        );
+        let product = (1..=64)
+            .map(|shift| format!("(x+{shift})^4096"))
+            .collect::<Vec<_>>()
+            .join("*");
+        for outside in [
+            "((x+1)^4096+1)^4096",
+            "(((x+1)^4096+1)^4096+1)^4096",
+            "((x+1)^4096+(x+2)^4096)^4096*x",
+            product.as_str(),
+        ] {
+            let outside = vk_parse!(outside).unwrap();
+            assert_eq!(
+                evaluate(outside.as_view(), &point, &[], &[]),
+                None,
+                "{outside}"
+            );
+        }
+        let wide = Rational::new(3, 2).pow(4096);
+        assert!(bit_length(&wide) * 4096 > MAX_EVALUATED_BITS);
+        assert_eq!(power(&wide, 4096), None);
+        assert_eq!(power(&wide, -4096), None);
     }
 
     /// A cancelled request stops the screen with its typed error instead of

@@ -1,6 +1,8 @@
 //! Validated immutable data snapshots shared by one Vakint engine.
 
 use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{Error as IoError, Read};
 use std::{
     collections::BTreeMap,
     fs,
@@ -14,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use symbolica::atom::AtomCore;
 
+use super::cache::MAX_APPLICATION_MANIFEST_BYTES;
 use super::{
     RustRedEvaluationError,
     artifact::{ArtifactFamily, ArtifactSnapshot},
@@ -51,6 +54,59 @@ pub(super) fn vendored_files() -> Result<&'static [VendoredFile], RustRedEvaluat
 
 pub(super) const RELEASE_SCHEMA: &str = "vakint.external-data.v1";
 const LOOP_SCHEMA: &str = "vakint.external-data.loop.v1";
+
+/// Largest release or loop manifest read: no verified manifest records their
+/// sizes. RustRed's metadata bound, as for a saved-application manifest.
+const MAX_MANIFEST_BYTES: u64 = MAX_APPLICATION_MANIFEST_BYTES;
+
+/// The size a read of a data file accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileSize {
+    /// Exactly the size a verified manifest records.
+    Exact(u64),
+    /// At most this many bytes, for a file no verified manifest records.
+    AtMost(u64),
+}
+
+impl FileSize {
+    /// Whether a file of `bytes` bytes has an accepted size; `shown` names
+    /// the file in the error.
+    fn check(self, shown: &str, bytes: u64) -> Result<(), RustRedEvaluationError> {
+        match self {
+            Self::Exact(expected) if bytes != expected => {
+                Err(failure(format!("incorrect size of {shown}")))
+            }
+            Self::AtMost(limit) if bytes > limit => Err(failure(format!(
+                "{shown} of {bytes} bytes exceeds {limit} bytes"
+            ))),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The bytes of the file at `path` (`shown` names it in errors), of an
+/// accepted `size`. The size is checked from the file's metadata before the
+/// file is opened, so a replaced file of another size is refused without
+/// being read. The read itself stops one byte beyond the metadata size: a
+/// file that grows meanwhile, or a special file whose content exceeds its
+/// metadata size, never allocates more than that and is refused.
+fn read_file(path: &Path, shown: &str, size: FileSize) -> Result<Vec<u8>, RustRedEvaluationError> {
+    let io_failure = |error: IoError| failure(format!("{}: {error}", path.display()));
+    let bytes = fs::metadata(path).map_err(io_failure)?.len();
+    size.check(shown, bytes)?;
+    resources::check_allocation(bytes)?;
+    let capacity = usize::try_from(bytes.saturating_add(1)).map_err(failure)?;
+    let mut contents = Vec::with_capacity(capacity);
+    File::open(path)
+        .map_err(io_failure)?
+        .take(bytes.saturating_add(1))
+        .read_to_end(&mut contents)
+        .map_err(io_failure)?;
+    if contents.len() as u64 != bytes {
+        return Err(failure(format!("{shown} changed while it was read")));
+    }
+    Ok(contents)
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct ReleaseManifest {
@@ -230,9 +286,17 @@ pub(super) fn checked_bytes(bytes: &[u8], expected: &str) -> Result<(), RustRedE
 }
 
 impl Source {
-    fn read(&self, path: &str) -> Result<Vec<u8>, RustRedEvaluationError> {
+    /// The bytes of the release-relative `path`, of an accepted `size`
+    /// ([`read_file`] for a directory).
+    fn read(&self, path: &str, size: FileSize) -> Result<Vec<u8>, RustRedEvaluationError> {
         crate::execution::checkpoint()?;
         let relative = relative_path(path)?;
+        let copy = |bytes: &[u8]| {
+            let length = bytes.len().try_into().map_err(failure)?;
+            size.check(path, length)?;
+            resources::check_allocation(length)?;
+            Ok(bytes.to_vec())
+        };
         match self {
             Self::Override {
                 original,
@@ -240,10 +304,9 @@ impl Source {
                 bytes,
             } => {
                 if path == overridden {
-                    resources::check_allocation(bytes.len().try_into().map_err(failure)?)?;
-                    Ok(bytes.to_vec())
+                    copy(bytes)
                 } else {
-                    original.read(path)
+                    original.read(path, size)
                 }
             }
             Self::Vendored => {
@@ -251,22 +314,19 @@ impl Source {
                     .iter()
                     .find(|(name, _)| *name == path)
                     .ok_or_else(|| failure(format!("missing vendored data file {path}")))?;
-                resources::check_allocation(bytes.len().try_into().map_err(failure)?)?;
-                Ok(bytes.to_vec())
+                copy(bytes)
             }
             Self::Directory(root) => {
                 // Symlinks would allow a developer checkout to escape the same
                 // file boundary that the release extractor enforces.
-                let current = path_without_symlinks(root, relative)?;
-                resources::check_allocation(
-                    fs::metadata(&current)
-                        .map_err(|error| failure(format!("{}: {error}", current.display())))?
-                        .len(),
-                )?;
-                fs::read(&current)
-                    .map_err(|error| failure(format!("{}: {error}", current.display())))
+                read_file(&path_without_symlinks(root, relative)?, path, size)
             }
         }
+    }
+
+    /// A release or loop manifest, of at most [`MAX_MANIFEST_BYTES`].
+    fn read_manifest(&self, path: &str) -> Result<Vec<u8>, RustRedEvaluationError> {
+        self.read(path, FileSize::AtMost(MAX_MANIFEST_BYTES))
     }
 }
 
@@ -276,7 +336,7 @@ impl LoopData {
         pack: &LoopPack,
         version: &str,
     ) -> Result<Self, RustRedEvaluationError> {
-        let bytes = source.read(&pack.manifest)?;
+        let bytes = source.read_manifest(&pack.manifest)?;
         checked_bytes(&bytes, &pack.manifest_sha256)?;
         let manifest: LoopManifest = serde_json::from_slice(&bytes).map_err(failure)?;
         if manifest.schema != LOOP_SCHEMA
@@ -315,7 +375,20 @@ impl LoopData {
         Ok(data)
     }
 
+    /// The verified bytes of the listed pack file `path`: it must have the
+    /// size and sha256 that the manifest records. A file of another size is
+    /// refused before it is read ([`read_file`]).
     pub(crate) fn read(&self, path: &str) -> Result<Vec<u8>, RustRedEvaluationError> {
+        self.read_at_most(path, u64::MAX)
+    }
+
+    /// [`Self::read`] of a file whose recorded size is at most `limit`; a
+    /// larger record is refused before anything is read.
+    pub(crate) fn read_at_most(
+        &self,
+        path: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, RustRedEvaluationError> {
         relative_path(path)?;
         let digest = self.manifest.files.get(path).ok_or_else(|| {
             failure(format!(
@@ -323,16 +396,10 @@ impl LoopData {
                 self.manifest.loop_count
             ))
         })?;
+        let shown = format!("{}L/{path}", self.manifest.loop_count);
+        FileSize::AtMost(limit).check(&shown, digest.bytes)?;
         resources::check_allocation(digest.bytes)?;
-        let bytes = self
-            .source
-            .read(&format!("{}L/{path}", self.manifest.loop_count))?;
-        if bytes.len() as u64 != digest.bytes {
-            return Err(failure(format!(
-                "incorrect size of {}L/{path}",
-                self.manifest.loop_count
-            )));
-        }
+        let bytes = self.source.read(&shown, FileSize::Exact(digest.bytes))?;
         checked_bytes(&bytes, &digest.sha256)?;
         Ok(bytes)
     }
@@ -447,11 +514,13 @@ impl std::fmt::Debug for RustRedData {
 
 impl RustRedData {
     /// Recognize a checkout or an installed pack before considering a bare IBP path.
+    /// A candidate release manifest is read only up to [`MAX_MANIFEST_BYTES`].
     pub(super) fn release_root(path: &Path) -> Result<Option<PathBuf>, RustRedEvaluationError> {
         for root in path.ancestors().take(4) {
             let manifest = root.join("manifest.json");
             if manifest.is_file() {
-                let bytes = fs::read(manifest).map_err(failure)?;
+                let shown = manifest.display().to_string();
+                let bytes = read_file(&manifest, &shown, FileSize::AtMost(MAX_MANIFEST_BYTES))?;
                 if serde_json::from_slice::<ReleaseManifest>(&bytes).is_ok() {
                     return Ok(Some(root.to_owned()));
                 }
@@ -560,7 +629,7 @@ impl RustRedData {
     ) -> Result<Arc<Self>, RustRedEvaluationError> {
         let source = Source::Directory(path.canonicalize().map_err(failure)?);
         let manifest: ReleaseManifest =
-            serde_json::from_slice(&source.read("manifest.json")?).map_err(failure)?;
+            serde_json::from_slice(&source.read_manifest("manifest.json")?).map_err(failure)?;
         if version != "latest" && manifest.version != version {
             return Err(failure(format!(
                 "requested version {version}, but local data declares {}",
@@ -630,7 +699,7 @@ impl RustRedData {
         }
         let source = Source::Directory(root);
         let manifest: ReleaseManifest =
-            serde_json::from_slice(&source.read("manifest.json")?).map_err(failure)?;
+            serde_json::from_slice(&source.read_manifest("manifest.json")?).map_err(failure)?;
         // This is the same complete schema/checksum/coverage validation used by
         // ordinary loading. It deliberately precedes an identity reuse decision.
         let loops = Self::load_loops(&source, &manifest, max_loop_count)?;
@@ -656,7 +725,7 @@ impl RustRedData {
         let data = cell.get_or_try_init(|| {
             let source = Source::Vendored;
             let manifest =
-                serde_json::from_slice(&source.read("manifest.json")?).map_err(failure)?;
+                serde_json::from_slice(&source.read_manifest("manifest.json")?).map_err(failure)?;
             Self::load(source, manifest, 3)
         })?;
         crate::execution::checkpoint()?;
@@ -963,6 +1032,10 @@ fn default_activation() -> VakintSettings {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    #[cfg(unix)]
+    use std::fs::Permissions;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use resources::{ResourceBudget, ResourceLimitError, ResourceLimits};
@@ -1111,6 +1184,53 @@ mod tests {
         );
         // the first missing path component is named (here the pack directory)
         assert!(error.contains(&format!("/{}L: ", top + 1)), "{error}");
+    }
+
+    /// A release manifest above [`MAX_MANIFEST_BYTES`] is refused from its
+    /// metadata, before it is opened (here it is unreadable), both when the
+    /// release is loaded and when one is recognized.
+    #[cfg(unix)]
+    #[test]
+    fn oversized_release_manifest_is_refused_before_reading() {
+        let directory = vendored_directory();
+        let manifest = File::create(directory.path().join("manifest.json")).unwrap();
+        manifest.set_len(MAX_MANIFEST_BYTES + 1).unwrap();
+        manifest
+            .set_permissions(Permissions::from_mode(0o000))
+            .unwrap();
+        let expected = format!(
+            "manifest.json of {} bytes exceeds {MAX_MANIFEST_BYTES} bytes",
+            MAX_MANIFEST_BYTES + 1
+        );
+        let error = RustRedData::from_directory(directory.path(), "latest", 3)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&expected), "{error}");
+        let error = RustRedData::release_root(directory.path())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&expected), "{error}");
+    }
+
+    /// A read stops one byte beyond the size it accepts, and fails when the
+    /// file yields more than its metadata size: here a special file whose
+    /// metadata size is zero.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_longer_than_its_metadata_size_is_refused() {
+        let status = Path::new("/proc/self/status");
+        assert_eq!(fs::metadata(status).unwrap().len(), 0);
+        let error = read_file(status, "status", FileSize::AtMost(MAX_MANIFEST_BYTES))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("status changed while it was read"),
+            "{error}"
+        );
+        let error = read_file(status, "status", FileSize::Exact(1))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("incorrect size of status"), "{error}");
     }
 
     #[test]
@@ -1689,7 +1809,7 @@ mod tests {
         Vakint::initialize_vakint_symbols();
         let source = Source::Directory(super::super::test_data::external_path_through(5));
         let release: ReleaseManifest =
-            serde_json::from_slice(&source.read("manifest.json").unwrap()).unwrap();
+            serde_json::from_slice(&source.read_manifest("manifest.json").unwrap()).unwrap();
         // Graph lookup does not need to construct a reduction application or
         // attach its caches. Authenticate the same pack boundary directly.
         for (loop_count, name) in [(4, "P9"), (5, "P1")] {
@@ -1774,7 +1894,7 @@ mod tests {
                 .unwrap(),
         );
         let release: ReleaseManifest =
-            serde_json::from_slice(&source.read("manifest.json").unwrap()).unwrap();
+            serde_json::from_slice(&source.read_manifest("manifest.json").unwrap()).unwrap();
         assert_eq!(release.schema, RELEASE_SCHEMA);
         let pack = release
             .loop_packs

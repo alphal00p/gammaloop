@@ -40,6 +40,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use super::factor_provider::ShippedFactorProvider;
 use super::numerator::{MatchedScalarInput, ScalarNumeratorForm};
 use super::{MatchedContribution, RustRedEvaluationError, cache, factor_projection};
+use crate::citations::{CitationSource, USED_CITATIONS};
 use crate::execution;
 use crate::symbols::S;
 use crate::topologies::FiveLoopCatalogue;
@@ -1403,34 +1404,14 @@ impl Vakint {
             let setup_started = std::time::Instant::now();
             self.validate_settings(settings)?;
             let application = self.saved_application(settings)?;
-            let mut expression = VakintExpression::try_from(input)?;
             log::debug!(target: "vakint::saved_application", "phase=frontend_setup elapsed_seconds={:.6}", setup_started.elapsed().as_secs_f64());
-            log::debug!(target: "vakint::five_loop_match", "phase=symbolic_input input={input}");
-            let canonical_started = std::time::Instant::now();
-            // A term equal to a package master is first written as the master's
-            // own parent form: canonicalization may move a contracted input onto
-            // another (possibly 2-isomorphic) census embedding of its graph.
-            for term in &mut expression.0 {
-                self.transport_rustred_master_term(settings, &mut term.integral, &mut term.numerator)?;
-            }
-            expression.canonicalize(settings, &self.topologies, false)?;
-            log::debug!(target: "vakint::saved_application", "phase=frontend_canonicalization elapsed_seconds={:.6}", canonical_started.elapsed().as_secs_f64());
-            log::debug!(target: "vakint::five_loop_match", "phase=symbolic_canonical input={expression}");
             // This is an internal scalar handoff, not the public tensor-output
             // presentation boundary. Reopening scalar powers here can manufacture
             // a rank22 indexed expression before a rank0 scalar application.
             let mut tensor_settings = settings.clone();
             tensor_settings.use_dot_product_notation = true;
-            let tensor_started = std::time::Instant::now();
-            expression.tensor_reduce(self, &tensor_settings)?;
-            log::debug!(target: "vakint::saved_application", "phase=frontend_tensor_prepass elapsed_seconds={:.6}", tensor_started.elapsed().as_secs_f64());
-            log::debug!(target: "vakint::five_loop_match", "phase=symbolic_tensor_reduced input={expression}");
+            let terms = self.rustred_symbolic_terms(settings, &tensor_settings, input)?;
             let mut contributions = Vec::new();
-            let split_started = std::time::Instant::now();
-            let expression = Atom::from(expression);
-            let terms = VakintExpression::split_integrals(expression.as_view())?;
-            drop(expression);
-            log::debug!(target: "vakint::saved_application", "phase=scalar_input_split elapsed_seconds={:.6}", split_started.elapsed().as_secs_f64());
             for mut term in terms {
                 crate::execution::checkpoint()?;
                 let matching_started = std::time::Instant::now();
@@ -1466,6 +1447,9 @@ impl Vakint {
                 // This parent span includes callee cleanup. Its recorded
                 // subphases must not be added to it as disjoint durations.
                 let batch_started = std::time::Instant::now();
+                // Every nonempty batch is a RustRed reduction, as in
+                // `rustred_reduce_ordered`.
+                USED_CITATIONS.record(CitationSource::RustRed);
                 let step_cache =
                     self.ordered_step_cache(settings, application.ordered_cache_program())?;
                 // The batch is the internal scalar handoff in closed dot products
@@ -1506,6 +1490,46 @@ impl Vakint {
             log::debug!(target: "vakint::saved_application", "phase=public_result_packing elapsed_seconds={:.6}", packing_started.elapsed().as_secs_f64());
             Ok(result)
         })
+    }
+
+    /// The scalar terms of a five-loop symbolic request, before matching:
+    /// master transport, canonicalization, the tensor prepass (under
+    /// `tensor_settings`) and the split by topology.
+    ///
+    /// Every term is reduced by RustRed, which stages input coefficients
+    /// ([`VakintExpression::prepare_evaluation_with`]), whatever the
+    /// evaluation order of `settings` lists. Each finite-precision literal is
+    /// therefore an independently tracked source before any topology is
+    /// collected: `(1.25+x)*T + (-1.25-x)*T` keeps the two sources of `1.25`
+    /// instead of cancelling to an exact zero, as in `evaluate`.
+    fn rustred_symbolic_terms(
+        &self,
+        settings: &VakintSettings,
+        tensor_settings: &VakintSettings,
+        input: AtomView,
+    ) -> Result<Vec<VakintTerm>, VakintError> {
+        let mut expression =
+            VakintExpression::prepare_evaluation_with(input, settings, |_| Ok(true))?;
+        log::debug!(target: "vakint::five_loop_match", "phase=symbolic_input input={input}");
+        let canonical_started = std::time::Instant::now();
+        // A term equal to a package master is first written as the master's
+        // own parent form: canonicalization may move a contracted input onto
+        // another (possibly 2-isomorphic) census embedding of its graph.
+        for term in &mut expression.0 {
+            self.transport_rustred_master_term(settings, &mut term.integral, &mut term.numerator)?;
+        }
+        expression.canonicalize(settings, &self.topologies, false)?;
+        log::debug!(target: "vakint::saved_application", "phase=frontend_canonicalization elapsed_seconds={:.6}", canonical_started.elapsed().as_secs_f64());
+        log::debug!(target: "vakint::five_loop_match", "phase=symbolic_canonical input={expression}");
+        let tensor_started = std::time::Instant::now();
+        expression.tensor_reduce(self, tensor_settings)?;
+        log::debug!(target: "vakint::saved_application", "phase=frontend_tensor_prepass elapsed_seconds={:.6}", tensor_started.elapsed().as_secs_f64());
+        log::debug!(target: "vakint::five_loop_match", "phase=symbolic_tensor_reduced input={expression}");
+        let split_started = std::time::Instant::now();
+        let expression = Atom::from(expression);
+        let terms = VakintExpression::split_integrals(expression.as_view())?;
+        log::debug!(target: "vakint::saved_application", "phase=scalar_input_split elapsed_seconds={:.6}", split_started.elapsed().as_secs_f64());
+        Ok(terms)
     }
 }
 
@@ -2247,6 +2271,7 @@ impl SavedApplication {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs as unix_fs;
@@ -2261,11 +2286,16 @@ mod tests {
         CandidateRoutedApplicationEnvelope, CandidateRoutedObservationOptions,
         CandidateRoutedObserverFault, CandidateRoutedObserverStatus,
     };
+    use symbolica::domains::float::SingleFloat;
 
     use super::*;
+    use crate::precision;
     use crate::rustred_evaluation::test_data;
     use crate::utils::vakint_macros::vk_parse;
-    use crate::{EvaluationMethod, EvaluationOrder, RustRedEvaluationOptions, RustRedMasterMode};
+    use crate::{
+        EvaluationMethod, EvaluationOrder, PySecDecOptions, RustRedEvaluationOptions,
+        RustRedMasterMode,
+    };
 
     #[test]
     fn fmft_measure_conversion_cancels_exactly_in_each_epsilon_spelling() {
@@ -2720,6 +2750,86 @@ mod tests {
             });
             assert_eq!(dots, use_dot_product_notation, "{presented}");
         }
+    }
+
+    /// `(1.25+x)*T + (-1.25-x)*T`, as five-loop symbolic input: its two
+    /// literals become independent sources before `T` is collected, so the
+    /// scalar term survives with a value that is zero only within their
+    /// precision, never an exact zero. RustRed reduces every symbolic term,
+    /// so this holds whatever the evaluation order lists (an order whose
+    /// methods do not stage input coefficients included). No package is
+    /// needed: the catalogue alone matches `T`.
+    #[test]
+    fn symbolic_input_tracking_precedes_topology_collection() {
+        let vakint = Vakint::new().unwrap();
+        vakint
+            .topologies
+            .install_five_loop_catalogue(FiveLoopCatalogue::prepare().unwrap());
+        let input = vk_parse!("1.25+x").unwrap() * root() + vk_parse!("-1.25-x").unwrap() * root();
+        let pysecdec =
+            EvaluationOrder(vec![EvaluationMethod::PySecDec(PySecDecOptions::default())]);
+        for evaluation_order in [settings().evaluation_order, pysecdec] {
+            let settings = VakintSettings {
+                evaluation_order,
+                run_time_decimal_precision: 40,
+                ..settings()
+            };
+            let tensor_settings = VakintSettings {
+                use_dot_product_notation: true,
+                ..settings.clone()
+            };
+            let terms = vakint
+                .rustred_symbolic_terms(&settings, &tensor_settings, input.as_view())
+                .unwrap();
+            assert_eq!(terms.len(), 1, "{}", settings.evaluation_order);
+            let numerator = &terms[0].numerator;
+            let sources = precision::legacy::collect_sources(numerator.as_view()).unwrap();
+            assert_eq!(sources.len(), 2, "{numerator}");
+            let (value, _) = precision::evaluate_coefficient(
+                numerator.as_view(),
+                &BTreeMap::new(),
+                &HashMap::new(),
+                &settings,
+            )
+            .unwrap();
+            assert!(value.value().re.is_zero());
+            assert!(!value.precision().real().exact_zero());
+        }
+    }
+
+    /// The public symbolic entry point on a package: the tracked sources of
+    /// `(1.25+x)*B + (-1.25-x)*B` (`B` the scalar banana) survive the native
+    /// reduction, and the reduction records the RustRed citation, which this
+    /// entry point does not reach through `rustred_reduce_ordered`. Loading
+    /// the package records no citation; the flag is process-wide, and each
+    /// test runs in its own process under nextest (`just test`).
+    #[test]
+    #[ignore = "requires VAKINT_SAVED_APPLICATION pointing to a five-loop saved application admitting the scalar banana"]
+    fn external_symbolic_evaluation_tracks_literals_and_cites_rustred() {
+        let path = PathBuf::from(
+            std::env::var_os("VAKINT_SAVED_APPLICATION")
+                .expect("set VAKINT_SAVED_APPLICATION to a five-loop saved application"),
+        );
+        let mut settings = VakintSettings {
+            run_time_decimal_precision: 40,
+            ..settings()
+        };
+        let vakint = Vakint::new()
+            .unwrap()
+            .with_rustred_application(&mut settings, path)
+            .unwrap();
+        assert!(!USED_CITATIONS.is_recorded(CitationSource::RustRed));
+        let banana = "topo(prop(1,edge(1,2),k(1),1,1)*prop(2,edge(1,2),k(2),1,1)\
+                      *prop(3,edge(1,2),k(3),1,1)*prop(4,edge(1,2),k(4),1,1)\
+                      *prop(5,edge(1,2),k(5),1,1)*prop(6,edge(1,2),-k(1)-k(2)-k(3)-k(4)-k(5),1,4))";
+        let input = vk_parse!(format!("(1.25+x)*{banana}+(-1.25-x)*{banana}")).unwrap();
+        let result = vakint
+            .evaluate_rustred_symbolic(&settings, input.as_view())
+            .unwrap();
+        assert!(USED_CITATIONS.is_recorded(CitationSource::RustRed));
+        assert!(!result.value.is_zero());
+        let sources = precision::legacy::collect_sources(result.value.as_view()).unwrap();
+        assert_eq!(sources.len(), 2, "{}", result.value);
     }
 
     #[test]

@@ -1182,13 +1182,14 @@ fn read_application_manifest(path: &Path) -> Result<Vec<u8>, VakintError> {
 /// An application identity deliberately excludes cache inventory, release names
 /// and numerical master coefficients: none changes a raw Route/Apply record.
 ///
-/// `path` is a package directory or its `application.json`. The official 5L
-/// pack's `application.json` is read through the pack, so it must still have
-/// the size and sha256 that the active release recorded: a replaced manifest
-/// is an error, never unverified rules evaluated with that release's master
-/// catalog. A bare package is identified by its current manifest (at most
-/// [`MAX_APPLICATION_MANIFEST_BYTES`]), so replacing it at the same path
-/// yields another identity.
+/// `path` is a package directory or its `application.json`, of at most
+/// [`MAX_APPLICATION_MANIFEST_BYTES`]. The official 5L pack's
+/// `application.json` is read through the pack, so it must still have the
+/// size and sha256 that the active release recorded: a replaced manifest is
+/// an error (one of another size is refused before it is read), never
+/// unverified rules evaluated with that release's master catalog. A bare
+/// package is identified by its current manifest, so replacing it at the
+/// same path yields another identity.
 pub(super) fn saved_application_digest(
     data: &RustRedData,
     path: &Path,
@@ -1196,7 +1197,7 @@ pub(super) fn saved_application_digest(
     let directory = RustRedData::application_directory(path);
     let application = match data.loops.get(&5) {
         Some(pack) if data.directory_root_for_ibps(5, directory).is_some() => {
-            pack.read("ibps/application.json")?
+            pack.read_at_most("ibps/application.json", MAX_APPLICATION_MANIFEST_BYTES)?
         }
         _ if directory.is_dir() => read_application_manifest(&directory.join("application.json"))?,
         _ => read_application_manifest(path)?,

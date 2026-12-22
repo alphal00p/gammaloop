@@ -5619,10 +5619,29 @@ impl fmt::Display for VakintExpression {
 }
 
 impl VakintExpression {
+    /// [`Self::prepare_evaluation_with`], tracking the literals of a term whose
+    /// every selectable evaluation method stages input coefficients.
     pub(crate) fn prepare_evaluation(
         input: AtomView,
         vakint: &Vakint,
         settings: &VakintSettings,
+    ) -> Result<Self, VakintError> {
+        Self::prepare_evaluation_with(input, settings, |term| {
+            term.tracks_input_coefficients(vakint, settings)
+        })
+    }
+
+    /// Split `input` into its integral terms. Each finite-precision literal
+    /// outside a topology is first lifted to a placeholder, so that collecting
+    /// equal topologies never combines (or cancels) independent literals;
+    /// in a term for which `tracks` holds, each literal then becomes an
+    /// independently tracked source of this request; otherwise it is restored
+    /// to its value (and may then combine with the term's other literals).
+    /// `tracks` is asked only for terms holding a literal.
+    pub(crate) fn prepare_evaluation_with(
+        input: AtomView,
+        settings: &VakintSettings,
+        mut tracks: impl FnMut(&VakintTerm) -> Result<bool, VakintError>,
     ) -> Result<Self, VakintError> {
         let topo = S.topo;
         let mut has_float = false;
@@ -5641,9 +5660,10 @@ impl VakintExpression {
         let request_id = Vakint::next_input_request_id()?;
 
         // Collection already combines coefficients of equal topologies. Lift
-        // each finite occurrence before that algebra, then select its backend
-        // using the concrete matched topology. PySecDec receives its original
-        // numeric input, never these placeholders or private source leaves.
+        // each finite occurrence before that algebra, then decide its tracking
+        // per term (by default from the concrete matched topology's backends).
+        // PySecDec receives its original numeric input, never these
+        // placeholders or private source leaves.
         let placeholder = (0..)
             .map(|index| vk_symbol!(format!("input_coefficient_placeholder_{index}")))
             .find(|symbol| !input.contains_symbol(*symbol))
@@ -5677,7 +5697,7 @@ impl VakintExpression {
                 }
                 let track = match track {
                     Some(track) => track,
-                    None => *track.insert(term.tracks_input_coefficients(vakint, settings)?),
+                    None => *track.insert(tracks(term)?),
                 };
                 let value = if track {
                     precision::legacy::stage_table(
