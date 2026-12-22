@@ -666,9 +666,10 @@ pub trait UVE {
     fn chemical_potential_atom(&self, model: &Model) -> Option<Atom>;
 }
 
-/// Most terms that the expansion of any tied leading coefficient in
-/// [`leading_rescale_order`] may produce, as bounded by
-/// [`expanded_term_bound`], before the structural route declines to expand.
+/// Most terms that the expansion of all tied leading coefficients of a sum in
+/// [`leading_rescale_order`] may produce together, as bounded by
+/// [`polynomial_expansion_bound`], before the structural route declines to
+/// expand.
 const MAX_TIED_EXPANSION_TERMS: usize = 4096;
 
 /// Leading power of `t` near `t = 0`, and its `t`-free coefficient, read off
@@ -683,9 +684,10 @@ const MAX_TIED_EXPANSION_TERMS: usize = 4096;
 ///
 /// Returns `None` whenever the order cannot be decided this way: `t` inside a
 /// function argument or an exponent, `t` in the base of a non-integer power,
-/// a zero factor, a cancelling leading order, tied coefficients with
-/// negative or non-integer powers, whose sum can vanish only after
-/// rational simplification, or tied coefficients whose expansion could
+/// a call of a Symbolica built-in function such as `sin` or `sqrt`, whose
+/// identities expansion does not apply, a zero factor, a cancelling leading
+/// order, tied coefficients that [`polynomial_expansion_bound`] cannot
+/// expand canonically, or tied coefficients whose expansions could together
 /// exceed [`MAX_TIED_EXPANSION_TERMS`] terms. Callers then fall back to the
 /// exact series expansion.
 fn leading_rescale_order(view: AtomView<'_>, t: Symbol) -> Option<(i64, Atom)> {
@@ -696,7 +698,12 @@ fn leading_rescale_order(view: AtomView<'_>, t: Symbol) -> Option<(i64, Atom)> {
         } else {
             (0, view.to_owned())
         }),
-        AtomView::Fun(_) => (!view.contains_symbol(t)).then(|| (0, view.to_owned())),
+        // Built-in functions obey identities such as `sin(x)^2 + cos(x)^2 =
+        // 1` or `exp(log(x)) = x` that neither normalization nor
+        // expansion applies, so a call can hide a zero.
+        AtomView::Fun(function) => (!function.get_symbol().is_builtin()
+            && !view.contains_symbol(t))
+        .then(|| (0, view.to_owned())),
         AtomView::Pow(power) => {
             let (base, exponent) = power.get_base_exp();
             if exponent.contains_symbol(t) {
@@ -745,13 +752,16 @@ fn leading_rescale_order(view: AtomView<'_>, t: Symbol) -> Option<(i64, Atom)> {
             let coefficient = if tied.len() == 1 {
                 tied.pop()?
             } else {
-                let expands_exactly = tied.iter().all(|coefficient| {
-                    !has_non_positive_or_non_integer_power(coefficient.as_view())
-                        && expanded_term_bound(coefficient.as_view(), MAX_TIED_EXPANSION_TERMS)
-                            .is_some()
-                });
-                if !expands_exactly {
-                    return None;
+                // The budget covers the expansion of the whole tied sum.
+                let mut total_terms = 0usize;
+                for coefficient in &tied {
+                    let terms = polynomial_expansion_bound(
+                        coefficient.as_view(),
+                        MAX_TIED_EXPANSION_TERMS,
+                    )?;
+                    total_terms = total_terms
+                        .checked_add(terms)
+                        .filter(|&total| total <= MAX_TIED_EXPANSION_TERMS)?;
                 }
                 Atom::sum(&tied).expand()
             };
@@ -760,48 +770,47 @@ fn leading_rescale_order(view: AtomView<'_>, t: Symbol) -> Option<(i64, Atom)> {
     }
 }
 
-/// Whether `view` contains a power whose exponent is not a positive integer.
+/// An upper bound on the number of terms of the full expansion of `view`,
+/// or `None` once that bound exceeds `cap` or when expansion cannot decide
+/// whether a sum containing `view` vanishes.
 ///
 /// Expansion multiplies out positive integer powers only, so it decides
 /// whether a polynomial vanishes but leaves rational and radical expressions
-/// uncombined: `x/(x+y) + y/(x+y) - 1` expands to a nonzero atom. Expansion
-/// keeps function calls as opaque atoms, so their arguments are not inspected.
-fn has_non_positive_or_non_integer_power(view: AtomView<'_>) -> bool {
-    match view {
-        AtomView::Num(_) | AtomView::Var(_) | AtomView::Fun(_) => false,
-        AtomView::Pow(power) => {
-            let (base, exponent) = power.get_base_exp();
-            !i64::try_from(exponent).is_ok_and(|exponent| exponent > 0)
-                || has_non_positive_or_non_integer_power(base)
-        }
-        AtomView::Mul(product) => product.iter().any(has_non_positive_or_non_integer_power),
-        AtomView::Add(sum) => sum.iter().any(has_non_positive_or_non_integer_power),
-    }
-}
-
-/// An upper bound on the number of terms of the full expansion of `view`,
-/// or `None` once that bound exceeds `cap`.
+/// uncombined: `x/(x+y) + y/(x+y) - 1` expands to a nonzero atom. Every power
+/// must therefore have a positive integer exponent that fits a `u32`, which
+/// also bounds the expansion of `b^n` by `bound(b)^n`. Sums add the bounds of
+/// their terms and products multiply those of their factors.
 ///
-/// Sums add the bounds of their terms, products multiply those of their
-/// factors, and a positive integer power `b^n` is bounded by `bound(b)^n`.
-/// Every other atom counts as one term.
-fn expanded_term_bound(view: AtomView<'_>, cap: usize) -> Option<usize> {
+/// Expansion keeps function calls as opaque atoms and leaves their arguments
+/// untouched, so a call counts as one term only if it is not a Symbolica
+/// built-in and its arguments are in the canonical form checked by
+/// [`is_canonical_argument`]. Symbolica built-in constants kept as symbols,
+/// such as `𝑖`, satisfy identities that expansion does not apply and are
+/// declined as well.
+fn polynomial_expansion_bound(view: AtomView<'_>, cap: usize) -> Option<usize> {
     let bound = match view {
-        AtomView::Num(_) | AtomView::Var(_) | AtomView::Fun(_) => 1,
+        AtomView::Num(_) => 1,
+        AtomView::Var(variable) => {
+            if variable.get_symbol().is_builtin() {
+                return None;
+            }
+            1
+        }
+        AtomView::Fun(function) => {
+            if function.get_symbol().is_builtin() || !function.iter().all(is_canonical_argument) {
+                return None;
+            }
+            1
+        }
         AtomView::Pow(power) => {
             let (base, exponent) = power.get_base_exp();
-            match i64::try_from(exponent)
-                .ok()
-                .and_then(|exponent| u32::try_from(exponent).ok())
-            {
-                Some(exponent) => expanded_term_bound(base, cap)?.checked_pow(exponent)?,
-                None => 1,
-            }
+            let exponent = positive_u32_exponent(exponent)?;
+            polynomial_expansion_bound(base, cap)?.checked_pow(exponent)?
         }
         AtomView::Mul(product) => {
             let mut bound = 1usize;
             for factor in product.iter() {
-                bound = bound.checked_mul(expanded_term_bound(factor, cap)?)?;
+                bound = bound.checked_mul(polynomial_expansion_bound(factor, cap)?)?;
                 if bound > cap {
                     return None;
                 }
@@ -811,7 +820,7 @@ fn expanded_term_bound(view: AtomView<'_>, cap: usize) -> Option<usize> {
         AtomView::Add(sum) => {
             let mut bound = 0usize;
             for term in sum.iter() {
-                bound = bound.checked_add(expanded_term_bound(term, cap)?)?;
+                bound = bound.checked_add(polynomial_expansion_bound(term, cap)?)?;
                 if bound > cap {
                     return None;
                 }
@@ -822,12 +831,47 @@ fn expanded_term_bound(view: AtomView<'_>, cap: usize) -> Option<usize> {
     (bound <= cap).then_some(bound)
 }
 
+/// Whether the function argument `view` is a normalized, fully expanded
+/// polynomial in symbols and calls of the same kind, whose syntax is then
+/// canonical: two such arguments are equal exactly when they are identical.
+fn is_canonical_argument(view: AtomView<'_>) -> bool {
+    match view {
+        AtomView::Num(_) => true,
+        AtomView::Var(variable) => !variable.get_symbol().is_builtin(),
+        AtomView::Fun(function) => {
+            !function.get_symbol().is_builtin() && function.iter().all(is_canonical_argument)
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            positive_u32_exponent(exponent).is_some()
+                && matches!(base, AtomView::Var(_) | AtomView::Fun(_))
+                && is_canonical_argument(base)
+        }
+        AtomView::Mul(product) => product
+            .iter()
+            .all(|factor| !matches!(factor, AtomView::Add(_)) && is_canonical_argument(factor)),
+        AtomView::Add(sum) => sum.iter().all(is_canonical_argument),
+    }
+}
+
+/// The exponent `view` as a positive integer that fits a `u32`, if it is one.
+fn positive_u32_exponent(view: AtomView<'_>) -> Option<u32> {
+    i64::try_from(view)
+        .ok()
+        .and_then(|exponent| u32::try_from(exponent).ok())
+        .filter(|&exponent| exponent > 0)
+}
+
 #[cfg(test)]
 mod power_counting_tests {
     use super::*;
     use crate::graph::parse::IntoGraph;
-    use crate::initialisation::test_initialise;
-    use crate::utils::load_generic_model;
+    use crate::initialisation;
+    use crate::utils;
+    use idenso::color::CS;
+    use idenso::dirac::AGS;
+    use spenso::network::library::symbolic::ETS;
+    use spenso::structure::abstract_index::AIND_SYMBOLS;
     use symbolica::{parse, symbol};
 
     const DOD2_BUBBLE: &str =
@@ -843,7 +887,7 @@ mod power_counting_tests {
     }
 
     fn term_bound(expression: &str) -> Option<usize> {
-        expanded_term_bound(parse!(expression).as_view(), MAX_TIED_EXPANSION_TERMS)
+        polynomial_expansion_bound(parse!(expression).as_view(), MAX_TIED_EXPANSION_TERMS)
     }
 
     /// The dod2 bubble with the numerator of edge 3 multiplied by `factor`.
@@ -854,7 +898,9 @@ mod power_counting_tests {
             &format!("({DOD2_BUBBLE_EDGE_3})*({factor})"),
             1,
         );
-        source.into_graph(&load_generic_model("scalars")).unwrap()
+        source
+            .into_graph(&utils::load_generic_model("scalars"))
+            .unwrap()
     }
 
     fn loop_cycle(graph: &Graph) -> SuBitGraph {
@@ -868,7 +914,7 @@ mod power_counting_tests {
 
     #[test]
     fn leading_rescale_order_reads_products_sums_and_powers() {
-        test_initialise().unwrap();
+        initialisation::test_initialise().unwrap();
         let (order, coefficient) = leading("x^2/t^3*(y+t)").unwrap();
         assert_eq!(order, -3);
         assert_eq!(coefficient, parse!("x^2*y"));
@@ -889,7 +935,7 @@ mod power_counting_tests {
 
     #[test]
     fn leading_rescale_order_declines_undecidable_orders() {
-        test_initialise().unwrap();
+        initialisation::test_initialise().unwrap();
         // A cancelling leading order needs the next order of every term.
         assert_eq!(leading("(x/t+y)^2 - x^2/t^2"), None);
         // `t` inside a function, an exponent or a non-integer power is not
@@ -902,7 +948,7 @@ mod power_counting_tests {
 
     #[test]
     fn leading_rescale_order_proves_t_free_power_bases_nonzero() {
-        test_initialise().unwrap();
+        initialisation::test_initialise().unwrap();
         let hidden_zero = "((x+1)^2-x^2-2*x-1)";
         assert_eq!(leading(&format!("{hidden_zero}^2")), None);
         assert_eq!(leading(&format!("{hidden_zero}^(1/2)")), None);
@@ -912,7 +958,7 @@ mod power_counting_tests {
 
     #[test]
     fn leading_rescale_order_declines_rational_cancellations() {
-        test_initialise().unwrap();
+        initialisation::test_initialise().unwrap();
         // Expansion does not bring rational terms to a common denominator.
         assert_eq!(leading("(1/(x^2-1) - 1/((x-1)*(x+1)))/t^2 + y/t"), None);
         assert_eq!(leading("x/(x+y)/t + y/(x+y)/t - 1/t"), None);
@@ -925,15 +971,32 @@ mod power_counting_tests {
 
     #[test]
     fn leading_rescale_order_bounds_tied_expansions() {
-        test_initialise().unwrap();
+        initialisation::test_initialise().unwrap();
         assert_eq!(term_bound("(a+b)*(c+d+e) + f"), Some(7));
         assert_eq!(term_bound("(x+1)^12"), Some(MAX_TIED_EXPANSION_TERMS));
         assert_eq!(term_bound("(x+1)^13"), None);
-        assert_eq!(term_bound("(x+1)^-13"), Some(1));
 
-        let (order, _) = leading("(x+1)^12/t + y/t").unwrap();
+        let (order, _) = leading("(x+1)^11/t + y/t").unwrap();
         assert_eq!(order, -1);
         assert_eq!(leading("(x+1)^13/t + y/t"), None);
+        // The budget covers the whole tied sum, not each term on its own:
+        // `4096 + 1` terms exceed it.
+        assert_eq!(leading("(x+1)^12/t + y/t"), None);
+        let binomial_powers = (1..=5)
+            .map(|index| format!("(x{index}+y{index})^10"))
+            .collect::<Vec<_>>();
+        assert!(
+            binomial_powers
+                .iter()
+                .all(|power| term_bound(power) == Some(1024))
+        );
+        let (order, _) = leading(&format!("{}/t + z/t", binomial_powers[0])).unwrap();
+        assert_eq!(order, -1);
+        assert_eq!(
+            leading(&format!("{} + t", binomial_powers.join(" + "))),
+            None
+        );
+
         let binomials = (1..=14)
             .map(|index| format!("(x{index}+y{index})"))
             .collect::<Vec<_>>()
@@ -945,9 +1008,89 @@ mod power_counting_tests {
     }
 
     #[test]
+    fn leading_rescale_order_expands_only_positive_u32_powers() {
+        initialisation::test_initialise().unwrap();
+        assert_eq!(term_bound("x^4294967295"), Some(1));
+        for power in [
+            "(x+1)^-13",
+            "x^-1",
+            "x^(1/2)",
+            "x^y",
+            "x^4294967296",
+            "(x+y)^4294967296",
+        ] {
+            assert_eq!(term_bound(power), None, "{power}");
+        }
+        // Equal to `t`, but no expansion can multiply out these powers.
+        assert_eq!(
+            leading("(x+y)^4294967297 - x*(x+y)^4294967296 - y*(x+y)^4294967296 + t"),
+            None
+        );
+    }
+
+    #[test]
+    fn leading_rescale_order_declines_builtin_functions() {
+        initialisation::test_initialise().unwrap();
+        // Equal to `1/t`, but no expansion applies `sin^2 + cos^2 = 1`.
+        assert_eq!(leading("1/(sin(x)^2 + cos(x)^2 - 1 + t)"), None);
+        assert_eq!(leading("log(x)/t"), None);
+        assert_eq!(leading("log(x)^2/t + y/t"), None);
+        // Expansion leaves function arguments untouched, so a tied call must
+        // have canonical arguments.
+        assert_eq!(leading("f(sin(x)^2 + cos(x)^2) - f(1) + t"), None);
+        assert_eq!(leading("f((x+1)^2) - f(x^2+2*x+1) + t"), None);
+        assert_eq!(leading("f(x/(x+y) + y/(x+y)) - f(1) + t"), None);
+        let (order, coefficient) = leading("f(x, g(y)^2, 2*z+w) + h(x) + t").unwrap();
+        assert_eq!(order, 0);
+        assert_eq!(coefficient, parse!("f(x, g(y)^2, 2*z+w) + h(x)"));
+
+        // Tensor, color and momentum symbols are not Symbolica built-ins.
+        for symbol in [
+            GS.emr_mom,
+            GS.rescale,
+            GS.uv_momentum_provenance,
+            ETS.delta,
+            ETS.metric,
+            AGS.gamma,
+            CS.f,
+            CS.t,
+            AIND_SYMBOLS.cind,
+            symbol!("spenso::mink"),
+            symbol!("spenso::bis"),
+            symbol!("spenso::coad"),
+        ] {
+            assert!(!symbol.is_builtin(), "{symbol}");
+        }
+        assert!(Symbol::SIN.is_builtin() && Symbol::SQRT.is_builtin());
+    }
+
+    #[test]
+    fn structural_power_counting_declines_builtin_functions() {
+        initialisation::test_initialise().unwrap();
+        let q3 = "Q(3,spenso::cind(0))";
+        let hidden_zero = "(sin(MU)^2 + cos(MU)^2 - 1)";
+        // The hidden zero leaves `1/Q` in the first factor and `1` in the second.
+        for (label, factor, expected) in [
+            ("builtin sum", format!("1/({hidden_zero} + {q3})"), 1),
+            (
+                "builtin coefficient",
+                format!("1/(1 + {hidden_zero}*{q3})"),
+                2,
+            ),
+        ] {
+            let graph = bubble_with_edge_3_factor(&factor);
+            let cycle = loop_cycle(&graph);
+            let (structural, series) = graph.compute_dod_routes(&cycle);
+            assert_eq!(structural, None, "{label}: structural degree");
+            assert_eq!(series, expected, "{label}: series degree");
+            assert_eq!(graph.compute_dod(&cycle), expected, "{label}");
+        }
+    }
+
+    #[test]
     fn structural_power_counting_agrees_with_the_series() {
-        test_initialise().unwrap();
-        let model = load_generic_model("scalars");
+        initialisation::test_initialise().unwrap();
+        let model = utils::load_generic_model("scalars");
         let marginal = DOD2_BUBBLE.replacen(
             "Q(2,spenso::mink(4,edge(2,1)))",
             "Q(2,spenso::cind(0))*Q(2,spenso::mink(4,edge(2,1)))",
@@ -986,7 +1129,7 @@ mod power_counting_tests {
 
     #[test]
     fn structural_power_counting_declines_hidden_zeros_and_brackets() {
-        test_initialise().unwrap();
+        initialisation::test_initialise().unwrap();
         let q3 = "Q(3,spenso::cind(0))";
         for (label, factor, expected) in [
             // The squared coefficient of `Q^2` vanishes identically, so the
@@ -1024,8 +1167,8 @@ mod power_counting_tests {
 
     #[test]
     fn structural_power_counting_matches_three_loop_ghost_cycle_unions() {
-        test_initialise().unwrap();
-        let model = load_generic_model("sm");
+        initialisation::test_initialise().unwrap();
+        let model = utils::load_generic_model("sm");
         let graphs = Graph::from_dot(RQFT_GHOST_3L, &model).unwrap();
         assert_eq!(graphs.len(), 78);
         let mut degrees = BTreeSet::new();
