@@ -491,7 +491,7 @@ class Model:
     >>> model = hep.Model.standard_model()
     >>> photon = model.particle("a")
     >>> process = model.process(["e-", "e+"], ["mu-", "mu+"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(0)).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.generate_diagrams(loops=0, name_prefix="D")
     >>> assert result.report.completed
     >>> scalar_model = hep.Model.phi4()
     >>> assert scalar_model.particle("phi").spin == 1
@@ -626,28 +626,77 @@ class Model:
         >>> model = hep.Model.standard_model()
         """
     @staticmethod
-    def qcd() -> Model:
+    def qcd(*, quarks: typing.Optional[typing.Sequence[Particle | builtins.str | builtins.int]] = None, massless: typing.Optional[builtins.bool | typing.Sequence[Particle | builtins.str | builtins.int]] = None) -> Model:
         r"""
-        Load QCD with six quark flavors, gluons, and gluon ghosts, filtered from
-        the Standard Model. Preserves its parameters and their default values.
+        Load QCD: gluons, gluon ghosts and quarks, filtered from the Standard Model with its
+        parameters and their default values.
+
+        By default all six quark flavors are kept. ``quarks`` keeps only the listed flavors
+        and their antiquarks; ``quarks=[]`` gives pure Yang-Mills theory. ``massless``
+        zeroes quark masses in the result: True for every kept quark, or the listed
+        particles exactly as ``with_massless``.
 
         Examples
         --------
         Using the setup in the ``Model`` class example:
 
         >>> model = hep.Model.qcd()
+        >>> down = hep.Model.qcd(quarks=["d"], massless=["d"])
+        >>> assert sorted(p.name for p in down.particles) == ["d", "d~", "g", "ghG", "ghG~"]
+        >>> assert down.particle("d~").is_massless
+        >>> gluons = hep.Model.qcd(quarks=[])
+        >>> light = hep.Model.qcd(quarks=["u", "d", "s"], massless=True)
+
+        Parameters
+        ----------
+        quarks : sequence[Particle | str | int] or None, optional
+            Quark flavors to keep, by particle, name or PDG code; their antiquarks are kept
+            too. None keeps all six flavors.
+        massless : bool | sequence[Particle | str | int] or None, optional
+            True zeroes the masses of all kept quarks and a sequence those of the listed
+            particles; False or None keeps the Standard Model masses.
+
+        Raises
+        ------
+        ModelError
+            If a listed particle is unknown or not a quark, or a massless particle is not in
+            the model.
         """
     @staticmethod
-    def qed() -> Model:
+    def qed(*, fermions: typing.Optional[typing.Sequence[Particle | builtins.str | builtins.int]] = None, massless: typing.Optional[builtins.bool | typing.Sequence[Particle | builtins.str | builtins.int]] = None) -> Model:
         r"""
-        Load QED with photons and all charged fermions (including quarks), filtered
-        from the Standard Model. Preserves its parameters and their default values.
+        Load QED: the photon and charged fermions, filtered from the Standard Model with its
+        parameters and their default values.
+
+        By default every charged fermion is kept, the charged leptons and the quarks.
+        ``fermions`` keeps only the listed fermions and their antiparticles. ``massless``
+        zeroes fermion masses in the result: True for every kept fermion, or the listed
+        particles exactly as ``with_massless``.
 
         Examples
         --------
         Using the setup in the ``Model`` class example:
 
         >>> model = hep.Model.qed()
+        >>> electrons = hep.Model.qed(fermions=["e-"], massless=True)
+        >>> assert sorted(p.name for p in electrons.particles) == ["a", "e+", "e-"]
+        >>> assert electrons.particle("e+").is_massless
+        >>> leptons = hep.Model.qed(fermions=["e-", "mu-", "ta-"], massless=["e-"])
+
+        Parameters
+        ----------
+        fermions : sequence[Particle | str | int] or None, optional
+            Charged fermions to keep, by particle, name or PDG code; their antiparticles are
+            kept too. None keeps every charged fermion.
+        massless : bool | sequence[Particle | str | int] or None, optional
+            True zeroes the masses of all kept fermions and a sequence those of the listed
+            particles; False or None keeps the Standard Model masses.
+
+        Raises
+        ------
+        ModelError
+            If a listed particle is unknown or not a charged fermion, or a massless particle
+            is not in the model.
         """
     @staticmethod
     def electroweak() -> Model:
@@ -777,18 +826,19 @@ class Model:
         Start a scattering process from its incoming and outgoing particles.
 
         This is the first step of diagram generation:
-        ``Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram / Amplitude``.
+        ``Model -> Process -> FeynmanDiagramSet -> FeynmanDiagram / Amplitude``.
         Particles are given by name, PDG code, ``Particle`` or ``ParticleSelector`` and are
         checked against this model. Loop order, coupling orders and topology rules are chosen
-        afterwards with ``Process.amplitude`` or ``Process.cross_section``.
+        afterwards, with ``Process.generate_diagrams``, ``Process.amplitude``,
+        ``Process.cross_section`` or the request methods.
 
         Examples
         --------
         Using the setup in the ``Model`` class example:
 
         >>> process = model.process(["e-", "e+"], ["a", "a"])
-        >>> diagrams = process.amplitude(loops=0).build(naming="D")
-        >>> amplitude = diagrams.into_amplitude()
+        >>> diagrams = process.generate_diagrams(loops=0, name_prefix="D")
+        >>> amplitude = diagrams.to_amplitude()
 
         Parameters
         ----------
@@ -2175,7 +2225,7 @@ class Particle:
         >>> from symbolica import S, E
         >>> from symbolica.community import hepkit as hep
         >>> model = hep.Model.standard_model()
-        >>> diagram = model.process(["e-", "e+"], ["mu-", "mu+"]).amplitude(loops=hep.diagram.Loops.total(0)).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
+        >>> diagram = model.process(["e-", "e+"], ["mu-", "mu+"]).generate_diagrams(loops=0, name_prefix="D").diagrams[0]
         >>> electron = model.particle("e-")
         >>> projector = diagram.projector_expression()
         >>> spin_summed = electron.sum_spins(projector, S("gammalooprs::P")(1), edge=1)

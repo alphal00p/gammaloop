@@ -42,7 +42,7 @@ use crate::error;
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> rep = diagram.integrate_energy(method="cff")
 /// >>> energy = next(iter(rep.on_shell_energies.values()))
@@ -186,7 +186,7 @@ impl PyOnShellEnergy {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> rep = diagram.integrate_energy(method="cff")
 /// >>> surface = rep.surfaces[0]
@@ -514,7 +514,7 @@ fn coefficient_list(coefficients: &BTreeMap<usize, Atom>) -> String {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> rep = diagram.integrate_energy(method="cff")
 /// >>> factor = rep.orientations[0].families[0].factors[0]

@@ -16,23 +16,18 @@ forwarding_process = forwarding_model.process(
 )
 forwarding_diagram = next(
     item
-    for item in forwarding_process.amplitude(
-        loops=fk.diagram.Loops.total(1),
-        restrict=fk.diagram.Restrict()
-        .only_vertices(["V_3_SCALAR_000"])
-        .exclude_particles(["scalar_1", "scalar_2"]),
-        topology=fk.diagram.TopologyRules(
-            max_vertices=3,
-            self_loops=True,
-            bridges=fk.diagram.Bridges.one_pi_in_loops(),
-            self_energies=fk.diagram.Veto.all(),
-            tadpoles=fk.diagram.Veto.all(),
-            snails=fk.diagram.Veto.massless(),
-        ),
-    )
-    .generate()
-    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
-    .diagrams
+    for item in forwarding_process.generate_diagrams(
+        loops=1,
+        only_vertices=["V_3_SCALAR_000"],
+        exclude_particles=["scalar_1", "scalar_2"],
+        max_vertices=3,
+        self_loops=True,
+        one_pi="loops",
+        self_energies="all",
+        tadpoles="all",
+        snails="massless",
+        name_prefix="D",
+    ).diagrams
     if all(edge.source != edge.target for edge in item.edges)
 )
 forwarding_cff = forwarding_diagram.integrate_energy(method="cff")

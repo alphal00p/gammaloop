@@ -68,21 +68,21 @@ define_exception!(
     DiagramError,
     FeynkitError,
     TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
-    "Invalid Feynman-diagram topology, annotation, or model reference.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.amplitude(loops=hep.diagram.Loops.total(1)).generate().build()\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.with_loop_momentum_edges([])\n... except hep.diagram.DiagramError as error:\n...     message = str(error)"
+    "Invalid Feynman-diagram topology, annotation, or model reference.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.generate_diagrams(loops=1)\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.with_loop_momentum_edges([])\n... except hep.diagram.DiagramError as error:\n...     message = str(error)"
 );
 define_exception!(
     symbolica.community.hepkit.diagram,
     GenerationError,
     FeynkitError,
     TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
-    "Invalid process configuration or Feynman-diagram generation failure.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> try:\n...     process.amplitude(loops=hep.diagram.Loops.forward(1))\n... except hep.diagram.GenerationError as error:\n...     message = str(error)"
+    "Invalid process configuration or Feynman-diagram generation failure.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> try:\n...     process.amplitude_request(loops=hep.diagram.Loops.forward(1))\n... except hep.diagram.GenerationError as error:\n...     message = str(error)"
 );
 define_exception!(
     symbolica.community.hepkit.energy,
     CffError,
     FeynkitError,
     TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
-    "Failure while constructing a Cross-Free Family representation.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named(\"D\")))\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.integrate_energy(method=\"cff\", contracted_edges=[999999])\n... except hep.energy.CffError as error:\n...     message = str(error)"
+    "Failure while constructing a Cross-Free Family representation.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.generate_diagrams(loops=1, one_pi=\"loops\", self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.integrate_energy(method=\"cff\", contracted_edges=[999999])\n... except hep.energy.CffError as error:\n...     message = str(error)"
 );
 define_exception!(
     symbolica.community.hepkit.kinematics,

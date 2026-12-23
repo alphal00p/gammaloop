@@ -174,7 +174,7 @@ class IntegralFamily:
         >>> from symbolica.community import hepkit as hep, graph
         >>> model = hep.Model.phi4()
         >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-        >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+        >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
         >>> diagram = result.diagrams[0]
         >>> family = hep.IntegralFamily.from_diagram(diagram)
         >>> assert family.is_complete

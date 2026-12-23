@@ -519,7 +519,7 @@ class Diagram:
 
     Examples
     --------
-    >>> diagram = model.process([], []).amplitude(loops=2).build()[0]
+    >>> diagram = model.process([], []).generate_diagrams(loops=2)[0]
     """
 
     @property

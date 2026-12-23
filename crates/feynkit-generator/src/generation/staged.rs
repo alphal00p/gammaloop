@@ -851,6 +851,7 @@ impl Request {
         }
         let topology = &self.topology;
         if topology.self_energies.enabled()
+            || topology.leg_insertions.enabled()
             || topology.tadpoles.enabled()
             || topology.snails.enabled()
             || topology.factorized_loops != Range::Unrestricted
@@ -868,8 +869,9 @@ impl Request {
             criterion(
                 "physical topology vetoes",
                 format!(
-                    "complete states only; self_energies={:?}, tadpoles={:?}, snails={:?}, factorized_loops={:?}; unknown mass vetoed only when both masses are excluded",
+                    "complete states only; self_energies={:?}, leg_insertions={:?}, tadpoles={:?}, snails={:?}, factorized_loops={:?}; unknown mass vetoed only when both masses are excluded",
                     topology.self_energies,
+                    topology.leg_insertions,
                     topology.tadpoles,
                     topology.snails,
                     topology.factorized_loops
@@ -882,8 +884,9 @@ impl Request {
                 criterion(
                     "physical topology vetoes",
                     format!(
-                        "complete states only; mass-selective check with self_energies={:?}, tadpoles={:?}, snails={:?}, factorized_loops={:?}",
+                        "complete states only; mass-selective check with self_energies={:?}, leg_insertions={:?}, tadpoles={:?}, snails={:?}, factorized_loops={:?}",
                         topology.self_energies,
+                        topology.leg_insertions,
                         topology.tadpoles,
                         topology.snails,
                         topology.factorized_loops
@@ -2933,6 +2936,123 @@ mod tests {
             .unwrap();
         assert!(all.report().completed && amputated.report().completed);
         assert!(!amputated.is_empty() && amputated.len() < all.len());
+    }
+
+    #[test]
+    fn qgraf_options_reproduce_qgraf_counts() {
+        // Diagram counts from QGRAF 3.6.10 (model, incoming, outgoing, loops, options, count).
+        // QGRAF keeps zero-momentum tadpole stems, so the comparison enables zero_flow_edges.
+        // One-point functions check only 'onshell' and 'onepi': their snail and tadpole
+        // classification differs from QGRAF's (see TopologyRules::from_qgraf).
+        type QgrafCount = (
+            &'static str,
+            usize,
+            usize,
+            usize,
+            &'static [&'static str],
+            u32,
+        );
+        let run = Run::default().threads(1);
+        let cases: &[QgrafCount] = &[
+            ("phi4", 1, 3, 1, &[], 7),
+            ("phi4", 1, 3, 1, &["onshell"], 3),
+            ("phi4", 1, 3, 2, &[], 42),
+            ("phi4", 1, 3, 2, &["onshell"], 12),
+            ("phi4", 1, 3, 2, &["onshell", "notadpole"], 12),
+            ("phi4", 1, 3, 2, &["onshell", "nosnail"], 9),
+            ("phi4", 1, 3, 2, &["notadpole"], 42),
+            ("phi4", 1, 3, 2, &["nosnail"], 13),
+            ("phi4", 1, 1, 1, &[], 1),
+            ("phi4", 1, 1, 1, &["notadpole"], 1),
+            ("phi4", 1, 1, 1, &["nosnail"], 0),
+            ("phi4", 1, 1, 1, &["onshell"], 1),
+            ("phi4", 1, 1, 2, &[], 3),
+            ("phi4", 1, 1, 2, &["onshell"], 2),
+            ("phi4", 1, 1, 3, &[], 10),
+            ("phi4", 1, 1, 3, &["onshell"], 5),
+            ("phi4", 1, 1, 3, &["nosnail"], 1),
+            ("phi4", 1, 1, 3, &["notadpole"], 10),
+            ("phi4", 2, 2, 1, &[], 7),
+            ("phi4", 2, 2, 1, &["onshell"], 3),
+            ("phi4", 2, 2, 2, &[], 42),
+            ("phi4", 2, 2, 2, &["onshell"], 12),
+            ("phi4", 2, 2, 2, &["nosnail"], 13),
+            ("phi4", 2, 2, 2, &["onshell", "nosnail"], 9),
+            ("phi4", 2, 2, 2, &["onepi"], 12),
+            ("phi4", 2, 2, 2, &["notadpole"], 42),
+            ("phi3", 1, 1, 1, &[], 2),
+            ("phi3", 1, 1, 1, &["nosnail"], 1),
+            ("phi3", 1, 1, 1, &["notadpole"], 1),
+            ("phi3", 1, 1, 1, &["onshell"], 2),
+            ("phi3", 1, 1, 2, &[], 10),
+            ("phi3", 1, 1, 2, &["onshell"], 6),
+            ("phi3", 1, 1, 2, &["notadpole"], 3),
+            ("phi3", 1, 1, 2, &["nosnail"], 3),
+            ("phi3", 1, 1, 2, &["onepi"], 2),
+            ("phi3", 1, 1, 2, &["onshell", "nosnail"], 2),
+            ("phi3", 1, 1, 3, &[], 66),
+            ("phi3", 1, 1, 3, &["onshell"], 34),
+            ("phi3", 1, 1, 3, &["nosnail"], 15),
+            ("phi3", 1, 1, 3, &["notadpole"], 15),
+            ("phi3", 1, 1, 3, &["onshell", "nosnail"], 10),
+            ("phi3", 1, 2, 1, &[], 7),
+            ("phi3", 1, 2, 1, &["onshell"], 1),
+            ("phi3", 1, 2, 1, &["notadpole"], 4),
+            ("phi3", 1, 2, 1, &["onshell", "notadpole"], 1),
+            ("phi3", 1, 2, 2, &[], 58),
+            ("phi3", 1, 2, 2, &["onshell"], 10),
+            ("phi3", 1, 2, 2, &["nosnail"], 22),
+            ("phi3", 1, 2, 2, &["notadpole"], 22),
+            ("phi3", 1, 2, 2, &["onshell", "nosnail"], 7),
+            ("phi3", 1, 3, 2, &[], 465),
+            ("phi3", 1, 3, 2, &["onshell"], 153),
+            ("phi3", 1, 0, 1, &[], 1),
+            ("phi3", 1, 0, 1, &["onshell"], 1),
+            ("phi3", 1, 0, 2, &[], 3),
+            ("phi3", 1, 0, 2, &["onshell"], 1),
+            ("phi3", 1, 0, 2, &["onepi"], 1),
+            ("phi3", 1, 0, 3, &[], 12),
+            ("phi3", 1, 0, 3, &["onshell"], 3),
+            ("phi3", 1, 0, 3, &["onepi"], 3),
+            ("phi34", 1, 2, 1, &[], 14),
+            ("phi34", 1, 2, 1, &["onshell"], 5),
+            ("phi34", 1, 2, 1, &["nosnail"], 7),
+            ("phi34", 1, 2, 1, &["notadpole"], 10),
+            ("phi34", 1, 2, 1, &["onshell", "nosnail"], 4),
+            ("phi34", 1, 2, 2, &[], 217),
+            ("phi34", 1, 2, 2, &["onshell"], 58),
+            ("phi34", 1, 2, 2, &["nosnail"], 70),
+            ("phi34", 1, 2, 2, &["notadpole"], 115),
+            ("phi34", 1, 2, 2, &["onshell", "nosnail"], 34),
+            ("phi34", 1, 1, 2, &[], 29),
+            ("phi34", 1, 1, 2, &["onshell"], 20),
+            ("phi34", 1, 1, 2, &["nosnail"], 7),
+            ("phi34", 1, 1, 2, &["notadpole"], 13),
+            ("phi34", 1, 1, 2, &["onshell", "nosnail"], 6),
+            ("phi34", 1, 1, 3, &[], 351),
+            ("phi34", 1, 1, 3, &["onshell"], 204),
+        ];
+        for &(name, incoming, outgoing, loops, options, expected) in cases {
+            let model = Arc::new(match name {
+                "phi3" => Model::phi3(),
+                "phi4" => Model::phi4(),
+                _ => Model::phi_3_4(),
+            });
+            let topology = TopologyRules::default()
+                .with_zero_flow_edges(true)
+                .with_qgraf(options.iter().copied())
+                .unwrap();
+            let counts = Process::new(vec!["phi"; incoming], vec!["phi"; outgoing])
+                .amplitude(Loops::total(loops..=loops))
+                .with_topology(topology)
+                .count(model, &run)
+                .unwrap();
+            assert_eq!(
+                counts.diagrams,
+                BigUint::from(expected),
+                "{name} {incoming}->{outgoing} at {loops} loops with {options:?}"
+            );
+        }
     }
 
     #[test]

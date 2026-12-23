@@ -1,4 +1,4 @@
-//! Typed Python predicates for the in-flight generation hooks of a `Request`.
+//! Typed Python predicates for the in-flight generation hooks of a request.
 //!
 //! Each hook receives one scoped view from `symbolica.community.graph` and returns whether
 //! generation keeps the candidate. Callables are validated when Python passes them in; the

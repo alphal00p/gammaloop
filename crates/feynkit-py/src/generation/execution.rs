@@ -1,4 +1,5 @@
-use super::{PyGenerationProgress, PyParticle, PyRequest, PyRun, error};
+use super::requests::RequestCore;
+use super::{PyGenerationProgress, PyParticle, PyRun, error};
 use crate::progress::MarimoProgress;
 use feynkit_generator::{
     CancellationToken, ExternalLabel, GenerationControl, GenerationError, GenerationProgress,
@@ -373,7 +374,7 @@ impl ProgressDelivery {
 pub(super) fn execute<T: Send>(
     py: Python<'_>,
     model: Arc<Model>,
-    hooks: Option<&PyRequest>,
+    hooks: Option<&RequestCore>,
     controls: Option<&PyRun>,
     initial_title: Option<&str>,
     work: impl FnOnce(Option<Request>, Run) -> Result<T, GenerationError> + Send,

@@ -19,7 +19,7 @@ use std::ops::{Add, Div, Mul, Rem};
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
 /// >>> events = []
 /// >>> run = hep.diagram.Run(progress=lambda event: events.append(event) or True)
 /// >>> counts = request.count(run=run)
@@ -69,13 +69,13 @@ impl From<Stage> for PyStage {
     }
 }
 
-/// Exact generation totals returned by Request.count(), before numerator construction. Integers have arbitrary precision; sum_inv_aut and physical_weight are exact fractions. Interrupted prefixes have complete=False.
+/// Exact generation totals returned by count() on a request, before numerator construction. Integers have arbitrary precision; sum_inv_aut and physical_weight are exact fractions. Interrupted prefixes have complete=False.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
 /// >>> counts = request.count()
 /// >>> assert counts.complete and counts.diagrams > 0
 /// >>> assert counts.sum_inv_aut > 0
@@ -109,7 +109,7 @@ impl PyCounts {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
 /// >>> counts = request.count()
 /// >>> loop_counts = counts.per_loop[0]
 /// >>> assert loop_counts.diagrams == counts.diagrams
@@ -671,7 +671,7 @@ fn loop_counts_html(counts: &LoopCounts, complete: bool) -> String {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
 /// >>> events = []
 /// >>> run = hep.diagram.Run(progress=lambda event: events.append(event) or True)
 /// >>> counts = request.count(run=run)
@@ -752,7 +752,7 @@ impl PyGenerationProgress {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
 /// >>> generated = request.generate()
 /// >>> report = generated.report
 /// >>> assert report.completed and report.retained_count == len(generated)

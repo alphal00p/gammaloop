@@ -90,7 +90,7 @@ impl Source {
         match self {
             Self::Discovered(_) => "DiagramSet",
             Self::Routed(_) => "RoutedSet",
-            Self::Built(_) => "BuiltDiagramSet",
+            Self::Built(_) => "FeynmanDiagramSet",
             Self::Amplitude(amplitude) if amplitude.is_conjugated() => "Conjugate amplitude",
             Self::Amplitude(_) => "Amplitude",
         }
@@ -3381,10 +3381,10 @@ def drawing(selection):
 
 
 model = fk.Model.standard_model()
-request = model.process(["g", "g"], ["H", "g"]).amplitude(
+request = model.process(["g", "g"], ["H", "g"]).amplitude_request(
     loops=1, orders={"QCD": 3}, topology=fk.diagram.TopologyRules.amputated())
 discovered = request.generate()
-routed = discovered.route(naming="D")
+routed = discovered.route(name_prefix="D")
 "##;
 
     fn run(source: &str) {
@@ -3603,7 +3603,7 @@ assert view["selection"]["badge"]["label"] == "Topology " + view["selection"]["t
 drawing(view["selection"])
 
 # An exact name is found before a row of the same spelling; `#` addresses the row.
-named = discovered.route(naming="S")
+named = discovered.route(name_prefix="S")
 alias = named[1].name
 assert alias[0] == "S" and int(alias[1:]) == 1, alias
 aliases = Browser(named)
@@ -3628,10 +3628,10 @@ assert unnamed["title"] == f"#{unnamed['diagram']}"
     #[test]
     fn constructed_stages_keep_their_previews_and_evaluate_single_terms() {
         run(r##"
-built = routed.numerators()
+built = routed.apply_feynman_rules()
 browser = Browser(built)
 view = browser.view
-assert view["title"] == "BuiltDiagramSet" and view["selection"]["contribution"] is False
+assert view["title"] == "FeynmanDiagramSet" and view["selection"]["contribution"] is False
 assert view["selection"]["integrand"] is True and view["selection"]["momenta"] is True
 assert view["selection"]["propagator_count"] > 0
 built_idx = view["selection"]["diagram"]
@@ -3643,7 +3643,7 @@ assert view["list"]["rows"][0]["label"].startswith("S") and view["drawer"]["wire
 assert view["selection"]["selector"] == f"built[{built_idx}]"
 assert "<mi>k</mi>" in drawing(view["selection"])
 
-# Integrand payload is evaluated lazily on demand for BuiltDiagramSet only.
+# Integrand payload is evaluated lazily on demand for FeynmanDiagramSet only.
 assert browser.widget.latest_reply("integrand") is None
 browser.widget.callback(browser.widget, {
     "action": "integrand", "client": "test", "id": 3, "diagram": built_idx}, [])
@@ -3663,7 +3663,7 @@ for bad in (len(built), -1, "0", True):
 
 # Small tree-level set (<= 4 topologies) keeps 1-col grid metadata and 0-loop integrand.
 qed = fk.Model.qed()
-ee_aa = qed.process(["e-", "e+"], ["a", "a"]).amplitude(loops=0, orders={"QED": 2}).build(naming="D")
+ee_aa = qed.process(["e-", "e+"], ["a", "a"]).generate_diagrams(loops=0, orders={"QED": 2}, name_prefix="D")
 qed_browser = Browser(ee_aa)
 qed_view = qed_browser.view
 assert qed_view["list"]["total"] == 2 and qed_view["selection"]["momenta"] is True
@@ -3693,7 +3693,7 @@ assert browser.view["list"]["rows"][0]["thumbnail"].startswith("<svg")
 assert sum(int(count) for _, count in browser.walk()) == len(grouped)
 assert browser.view["list"]["noun"] == "shapes"
 
-amplitude = built.into_amplitude()
+amplitude = built.to_amplitude()
 browser = Browser(amplitude)
 view = browser.view
 assert view["title"] == "Amplitude" and view["selection"]["contribution"] is True
@@ -3755,7 +3755,7 @@ assert browser.widget.callback is None
     fn browsing_an_amplitude_constructs_only_the_requested_term() {
         run_with(
             r#"
-amplitude = routed.numerators().into_amplitude()
+amplitude = routed.apply_feynman_rules().to_amplitude()
 # Text alone constructs no preview term.
 assert "DiagramView" in amplitude._repr_mimebundle_(include=["text/plain"])["text/plain"]
 "#,
@@ -4076,8 +4076,8 @@ import sys
 import types
 from unittest.mock import patch
 
-built = routed.numerators()
-amplitude = built.into_amplitude()
+built = routed.apply_feynman_rules()
+amplitude = built.to_amplitude()
 
 # 1. AnyWidget path (Jupyter): .value / .selected track selected_index on all stages.
 with Unavailable("marimo"):

@@ -54,7 +54,7 @@ impl PyFeynmanDiagram {
     /// >>> from symbolica import E, S
     /// >>> from symbolica.community import hepkit as hep
     /// >>> model = hep.Model.phi3()
-    /// >>> diagram = model.process(["phi"], ["phi"]).amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=2, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
+    /// >>> diagram = model.process(["phi"], ["phi"]).generate_diagrams(loops=1, max_vertices=2, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D").diagrams[0]
     /// >>> from symbolica.community.hepkit.sector_decomposition import with_diagram_expressions
     /// >>> diagram = with_diagram_expressions(diagram, overall_factor=diagram.overall_factor_expression(evaluate=True))
     /// >>> eps, D = S("eps", "D")
@@ -146,7 +146,7 @@ pyo3_stub_gen::inventory::submit! {
                 >>> from symbolica import E, S
                 >>> from symbolica.community import hepkit as hep
                 >>> model = hep.Model.phi3()
-                >>> diagram = model.process(["phi"], ["phi"]).amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=2, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
+                >>> diagram = model.process(["phi"], ["phi"]).generate_diagrams(loops=1, max_vertices=2, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D").diagrams[0]
                 >>> from symbolica.community.hepkit.sector_decomposition import with_diagram_expressions
                 >>> diagram = with_diagram_expressions(diagram, overall_factor=diagram.overall_factor_expression(evaluate=True))
                 >>> eps, D = S("eps", "D")

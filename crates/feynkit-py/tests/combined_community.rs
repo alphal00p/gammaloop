@@ -390,9 +390,12 @@ assert not hasattr(hep, "TopologyRules")
 model = Model.phi4()
 process = model.process(["phi", "phi"], ["phi", "phi"])
 assert isinstance(process, Process)
-diagrams = process.amplitude(loops=1, topology=TopologyRules.one_pi()).build()
-amplitude = diagrams.into_amplitude()
+diagrams = process.generate_diagrams(loops=1, one_pi=True)
+assert isinstance(diagrams, hep.diagram.FeynmanDiagramSet)
+amplitude = diagrams.to_amplitude()
 assert isinstance(amplitude, Amplitude)
+assert isinstance(process.amplitude(loops=1, one_pi=True), Amplitude)
+assert not hasattr(hep.diagram, "Request") and not hasattr(hep.diagram, "BuiltDiagramSet")
 
 # The front-door, domain and pipeline examples run in the installed package layout. Method
 # examples reuse the namespace of their class example, as the documentation states.
@@ -412,11 +415,51 @@ def run_examples(owner, *attributes):
 run_examples(hep, None)
 for name, _ in SUBMODULES:
     run_examples(getattr(hep, name), None)
-run_examples(TopologyRules, None, "one_pi", "bridges", "self_energies", "amputated")
-run_examples(Model, None, "process")
-run_examples(Process, None, "amplitude", "cross_section")
-run_examples(hep.diagram.Request, None, "generate", "build")
-run_examples(hep.diagram.BuiltDiagramSet, None)
+run_examples(TopologyRules, None, "one_pi", "bridges", "self_energies", "leg_insertions", "amputated", "qgraf")
+run_examples(Model, None, "process", "qcd", "qed")
+run_examples(
+    Process,
+    None,
+    "generate_diagrams",
+    "amplitude",
+    "cross_section",
+    "amplitude_request",
+    "cross_section_request",
+)
+run_examples(
+    hep.diagram.AmplitudeRequest,
+    None,
+    "generate",
+    "generate_diagrams",
+    "amplitude",
+    "one_pi",
+    "orders",
+    "restrict",
+    "topology",
+    "symmetrize",
+    "only_particles",
+    "exclude_particles",
+    "only_vertices",
+    "exclude_vertices",
+    "amputated",
+    "qgraf",
+    "bridges",
+    "tadpoles",
+    "snails",
+    "self_energies",
+    "leg_insertions",
+    "self_loops",
+    "zero_flow_edges",
+    "max_vertices",
+    "fermion_loops",
+    "factorized_loops",
+    "count",
+    "explain",
+    "_repr_html_",
+)
+run_examples(hep.diagram.CrossSectionRequest, None, "cuts", "generate", "generate_diagrams")
+run_examples(hep.diagram.FeynmanDiagramSet, None, "to_amplitude")
+run_examples(hep.diagram.DiagramSet, None, "apply_feynman_rules", "route")
 run_examples(hep.diagram.Restrict, None)
 if hasattr(graph, "Bridges"):
     run_examples(graph.Bridges, None, "any", "at_most", "one_pi", "one_pi_in_loops")

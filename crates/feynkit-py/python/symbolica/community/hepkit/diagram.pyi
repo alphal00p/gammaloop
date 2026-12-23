@@ -3,16 +3,19 @@
 r"""
 Feynman-diagram generation, inspection and display.
 
-``Model.process`` creates a ``Process``; ``Process.amplitude`` and
-``Process.cross_section`` create a ``Request`` whose ``build()`` returns a
-``BuiltDiagramSet`` of ``FeynmanDiagram`` objects.
+``Model.process`` creates a ``Process``. ``Process.generate_diagrams`` returns a
+``FeynmanDiagramSet`` of ``FeynmanDiagram`` objects with numerators;
+``Process.amplitude_request`` and ``Process.cross_section_request`` return an
+``AmplitudeRequest`` or ``CrossSectionRequest`` to refine with chained methods, count, or
+generate in stages before ``DiagramSet.apply_feynman_rules()``.
 
 Examples
 --------
 >>> from symbolica.community import hepkit as hep
 >>> process = hep.Model.phi4().process(["phi", "phi"], ["phi", "phi"])
->>> request = process.amplitude(loops=1, topology=hep.diagram.TopologyRules.one_pi())
->>> diagrams = request.build(naming="D")
+>>> diagrams = process.generate_diagrams(loops=1, one_pi=True, name_prefix="D")
+>>> request = process.amplitude_request(loops=1).one_pi()
+>>> assert len(request.generate_diagrams(name_prefix="D")) == len(diagrams)
 """
 
 import builtins
@@ -54,283 +57,1069 @@ class _DiagramExplorer(typing.Protocol[_SelectedDiagram]):
     def close(self) -> None: ...
 
 @typing.final
-class BuiltDiagramIterator:
+class AmplitudeRequest:
     r"""
-    An owning iterator returned by iter(built); its backing result remains alive while the iterator is retained.
+    An immutable description of which amplitude diagrams to generate: loop order, coupling
+    orders, restrictions and topology rules.
+
+    Create one with ``Process.amplitude_request``; creating or refining it does no work.
+    Each refinement, such as ``snails()``, ``one_pi()`` or ``exclude_particles([...])``,
+    returns a new request and leaves this one unchanged. Then call
+
+    - ``generate_diagrams()`` for a ``FeynmanDiagramSet`` of diagrams with numerators;
+    - ``amplitude()`` for their coherent sum, an ``Amplitude``;
+    - ``count()`` for exact diagram counts without constructing anything;
+    - ``generate()`` for compact diagrams without numerators, to inspect or select before
+      ``DiagramSet.apply_feynman_rules()``.
+
+    Python predicates prune or select diagrams while they are generated: pass them to
+    ``Process.amplitude_request`` or register them with the ``prune_skeletons``,
+    ``prune_dressings`` and ``select`` decorators. Registering a hook again replaces the
+    previous one; refinements keep the hooks registered so far.
 
     Examples
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
-    >>> generated = request.generate()
-    >>> built = generated.build()
-    >>> iterator = iter(built)
-    >>> first = next(iterator)
-    """
-    def __iter__(self) -> BuiltDiagramIterator:
-        r"""
-        Return this iterator without resetting its position.
-
-        Examples
-        --------
-        Using the setup in this class example:
-
-        >>> assert iter(iterator) is iterator
-        """
-    def __next__(self) -> FeynmanDiagram:
-        r"""
-        Return the next retained item, or raise StopIteration at exhaustion.
-
-        Examples
-        --------
-        Using the setup in this class example:
-
-        >>> iterator = iter(built)
-        >>> first = next(iterator)
-        """
-
-@typing.final
-class BuiltDiagramSet:
-    r"""
-    Generated Feynman diagrams with their numerators, ready to use or sum into an amplitude.
-
-    Returned by ``Request.build()``, or by ``DiagramSet.build()`` and ``RoutedSet.numerators()``
-    after the optional staged steps. Index or iterate it for ``FeynmanDiagram`` objects, call
-    ``into_amplitude()`` for their coherent sum, or ``group()`` to merge diagrams with equal
-    numerators. The set remembers its generation report and which squared coupling orders may
-    interfere.
-
-    Examples
-    --------
-    >>> from symbolica.community import hepkit as hep
-    >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
-    >>> generated = request.generate()
-    >>> built = generated.build()
-    >>> assert len(built) == len(generated)
-    >>> built.validate_groups()
-    >>> amplitude = request.build(naming="D").into_amplitude()
+    >>> process = model.process(["e-", "e+"], ["a", "a"])
+    >>> request = process.amplitude_request(loops=0)
+    >>> generated = request.generate(threads=1)
+    >>> assert generated.report.completed and len(generated) > 0
+    >>> loop = request.one_pi().snails()
     """
     @property
-    def diagrams(self) -> BuiltDiagramSet:
+    def check_heredity(self) -> builtins.bool:
         r"""
-        Shared sequence view of constructed diagrams, without an eager Python list.
+        Enable native hereditary-pruning checks for this Python request.
+        Either this preference or ``Run(check_heredity=True)`` enables checking; False
+        never disables an explicitly enabled Run. Refined requests keep the preference,
+        which is not persisted.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> assert len(built.diagrams) == len(built)
+        >>> request.check_heredity = True
+        >>> assert request.check_heredity and request.count().complete
+        """
+    @check_heredity.setter
+    def check_heredity(self, value: builtins.bool) -> None:
+        r"""
+        Set the request-local preference for native hereditary-pruning checks.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> request.check_heredity = True
+        >>> assert request.count(threads=1).complete
+
+        Parameters
+        ----------
+        value : bool
+            Enable checking for this request; False does not override an enabled Run.
         """
     @property
-    def groups(self) -> builtins.list[DiagramGroup]:
+    def class_dressings(self) -> builtins.bool:
         r"""
-        Numerator-equivalence groups and their member weights.
+        Permit dressing hooks to inspect unresolved flavour classes (default False).
+        Rejection must hold for every refinement. By default these states are skipped
+        for both calling-thread and worker hooks, delaying particle-only pruning safely.
+        Refined requests keep the preference, which is not persisted.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> grouped = built.group(hep.diagram.Grouping("identical"))
-        >>> grouped.validate_groups()
-        >>> groups = grouped.groups
+        >>> request.class_dressings = True
+        >>> assert request.class_dressings
+        """
+    @class_dressings.setter
+    def class_dressings(self, value: builtins.bool) -> None:
+        r"""
+        Opt dressing hooks into class states.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> request.class_dressings = True
+        >>> assert request.class_dressings
+
+        Parameters
+        ----------
+        value : bool
+            Whether the hook understands all refinements of a class.
         """
     @property
-    def report(self) -> GenerationReport:
+    def process(self) -> Process:
         r"""
-        Owned report from construction, selection, or grouping.
+        Validated external-state definition.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> assert built.report.completed
+        >>> assert request.process.incoming == process.incoming
         """
-    def __len__(self) -> builtins.int:
+    @property
+    def loops(self) -> Loops:
         r"""
-        Number of retained items in this shared sequence.
+        Required loop domain and inclusive limits.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> assert len(built) > 0
+        >>> bounds = request.loops
         """
-    def __getitem__(self, index: builtins.int) -> FeynmanDiagram:
+    def only_particles(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> AmplitudeRequest:
         r"""
-        Access one retained item by index. Negative indices count from the end; invalid indices raise IndexError.
+        Return a new request that allows only ``particles`` inside the diagrams.
+
+        Each call adds an allowed set; several sets intersect. The refined request keeps
+        the hooks and execution preferences; this request is unchanged.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> first = built[0]
-        >>> last = built[-1]
-        >>> assert len(built) > 0
+        >>> photons = request.only_particles(["e-", "a"])
+        >>> assert repr(photons.restrict()) != repr(request.restrict())
 
         Parameters
         ----------
-        index : int
-            Sequence index, with Python negative-index semantics.
+        particles : sequence[Particle | ParticleSelector | str | int]
+            Allowed internal particle species.
         """
-    def __iter__(self) -> BuiltDiagramIterator:
+    def exclude_particles(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> AmplitudeRequest:
         r"""
-        Iterate the retained sequence without an eager Python list.
+        Return a new request that also excludes ``particles`` from inside the diagrams.
+
+        Exclusions accumulate, so ``exclude_particles(["Z"]).exclude_particles(["H"])``
+        excludes both. The refined request keeps the hooks and execution preferences;
+        this request is unchanged.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> assert sum(1 for item in built) == len(built)
-        """
-    def select(self, selection: Selection, *, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
-        r"""
-        Return the subset selected by IDs, names, vetoes, and forced cuts.
-
-        Examples
-        --------
-        Using the setup in this class example:
-
-        >>> empty = built.select(hep.diagram.Selection(select=[]))
-        >>> assert len(empty) == 0
+        >>> no_bosons = request.exclude_particles(["Z"]).exclude_particles(["H"])
+        >>> assert repr(no_bosons.restrict()) == repr(request.exclude_particles(["Z", "H"]).restrict())
 
         Parameters
         ----------
-        selection : Selection
-            Selection policy; explicit empty inclusion retains no diagrams.
+        particles : sequence[Particle | ParticleSelector | str | int]
+            Excluded internal particle species.
+        """
+    def only_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> AmplitudeRequest:
+        r"""
+        Return a new request that allows only ``vertices`` in the diagrams.
+
+        Each call adds an allowed set; several sets intersect. The refined request keeps
+        the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> nothing = request.only_vertices([])
+        >>> assert nothing.count().diagrams == 0
+
+        Parameters
+        ----------
+        vertices : sequence[VertexRule | str]
+            Allowed vertex rules.
+        """
+    def exclude_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> AmplitudeRequest:
+        r"""
+        Return a new request that also excludes ``vertices`` from the diagrams.
+
+        Exclusions accumulate. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> vertex = model.vertex_rules[0]
+        >>> fewer = request.exclude_vertices([vertex])
+        >>> assert fewer.count().diagrams <= request.count().diagrams
+
+        Parameters
+        ----------
+        vertices : sequence[VertexRule | str]
+            Excluded vertex rules.
+        """
+    def amputated(self) -> AmplitudeRequest:
+        r"""
+        Return a new request that vetoes self-energy insertions on external legs,
+        tadpoles and snails, keeping the other topology rules.
+
+        This applies the vetoes of ``TopologyRules.amputated()`` to the current rules,
+        so bridges, vertex bounds and loop counts stay as they are. The refined request
+        keeps the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> amputated = request.max_vertices(4).amputated()
+        >>> rules = amputated.topology()
+        >>> assert rules.snails.enabled() and rules.max_vertices == 4
+        """
+    def qgraf(self, options: typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]) -> AmplitudeRequest:
+        r"""
+        Return a new request with QGRAF options applied to the current topology rules.
+
+        The supported options are ``"onepi"``, ``"onshell"``, ``"notadpole"`` and
+        ``"nosnail"``, exactly as in ``TopologyRules.qgraf``; other QGRAF options raise
+        ValueError naming the equivalent topology rule, if any. The refined request keeps
+        the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> no_snails = request.qgraf(["nosnail"]).topology()
+        >>> assert no_snails.snails.enabled() and no_snails.tadpoles.enabled()
+        >>> assert request.qgraf("onshell").topology().leg_insertions.enabled()
+
+        Parameters
+        ----------
+        options : str | sequence[str]
+            One QGRAF option or several.
+
+        Raises
+        ------
+        ValueError
+            If an option has no faithful topology-rule equivalent.
+        """
+    def bridges(self, bridges: Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int) -> AmplitudeRequest:
+        r"""
+        Return a new request with the bridge policy ``bridges``.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> bridgeless = request.bridges(0)
+        >>> assert bridgeless.count().diagrams <= request.count().diagrams
+
+        Parameters
+        ----------
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int
+            Bridge policy; an int ``n`` means ``Bridges.at_most(n)``.
+        """
+    def tadpoles(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> AmplitudeRequest:
+        r"""
+        Return a new request that vetoes tadpoles, by default all of them.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.tadpoles().topology().tadpoles.enabled()
+        >>> massless = request.tadpoles("massless")
+
+        Parameters
+        ----------
+        veto : Veto | 'all' | 'massless' | 'massive' | 'none'
+            Which tadpoles to veto; ``"none"`` allows them again.
+        """
+    def snails(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> AmplitudeRequest:
+        r"""
+        Return a new request that vetoes snails, by default all of them.
+
+        A snail is a loop without external momentum attached directly at a vertex, such
+        as a self-loop. The refined request keeps the hooks and execution preferences;
+        this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.snails().topology().snails.enabled()
+        >>> massless = request.snails("massless")
+
+        Parameters
+        ----------
+        veto : Veto | 'all' | 'massless' | 'massive' | 'none'
+            Which snails to veto; ``"none"`` allows them again.
+        """
+    def self_energies(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> AmplitudeRequest:
+        r"""
+        Return a new request that vetoes self-energy insertions on external legs, by
+        default all of them.
+
+        These are GammaLoop's insertions, whose loop carries the leg momentum; use
+        ``leg_insertions()`` for QGRAF's ``onshell``, which also vetoes the snails and
+        tadpoles cut off with a leg. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.self_energies().topology().self_energies.enabled()
+        >>> massive = request.self_energies("massive")
+
+        Parameters
+        ----------
+        veto : Veto | 'all' | 'massless' | 'massive' | 'none'
+            Which external self-energy insertions to veto; ``"none"`` allows them again.
+        """
+    def leg_insertions(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> AmplitudeRequest:
+        r"""
+        Return a new request that vetoes every loop insertion on an external leg, by
+        default all of them, as QGRAF's ``onshell`` does.
+
+        An insertion is an internal propagator that cuts off one external leg together
+        with a loop of any kind: self-energy insertions, and the snails and tadpoles cut
+        off with the leg. The refined request keeps the hooks and execution preferences;
+        this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.leg_insertions().topology().leg_insertions.enabled()
+        >>> massless = request.leg_insertions("massless")
+
+        Parameters
+        ----------
+        veto : Veto | 'all' | 'massless' | 'massive' | 'none'
+            Which leg insertions to veto, by the mass of their leg; ``"none"`` allows
+            them again.
+        """
+    def self_loops(self, allowed: builtins.bool) -> AmplitudeRequest:
+        r"""
+        Return a new request that allows or forbids edges joining a vertex to itself.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert not request.self_loops(False).topology().self_loops
+
+        Parameters
+        ----------
+        allowed : bool
+            Whether self-loop edges are allowed.
+        """
+    def zero_flow_edges(self, allowed: builtins.bool) -> AmplitudeRequest:
+        r"""
+        Return a new request that allows or forbids edges carrying identically zero
+        momentum.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.zero_flow_edges(True).topology().zero_flow_edges
+
+        Parameters
+        ----------
+        allowed : bool
+            Whether zero-momentum edges are allowed.
+        """
+    def max_vertices(self, n: builtins.int) -> AmplitudeRequest:
+        r"""
+        Return a new request with at most ``n`` internal vertices.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.max_vertices(4).topology().max_vertices == 4
+
+        Parameters
+        ----------
+        n : int
+            Upper bound on the number of internal vertices.
+        """
+    def fermion_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> AmplitudeRequest:
+        r"""
+        Return a new request with the allowed number of closed fermion loops.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> no_fermion_loops = request.fermion_loops(0)
+
+        Parameters
+        ----------
+        bounds : Range | int | tuple[int, int | None]
+            Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
+            unbounded.
+        """
+    def factorized_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> AmplitudeRequest:
+        r"""
+        Return a new request with the allowed number of factorized loops.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> unfactorized = request.factorized_loops(0)
+
+        Parameters
+        ----------
+        bounds : Range | int | tuple[int, int | None]
+            Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
+            unbounded.
+        """
+    def count(self, *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Counts:
+        r"""
+        Count physical assignments and exact weights without constructing diagrams.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> counts = request.count(threads=1)
+        >>> exact_weight = counts.sum_inv_aut
+        >>> assert request.count(run=hep.diagram.Run(threads=1)).diagrams == counts.diagrams
+
+        Parameters
+        ----------
+        run : Run or None, optional
+            Execution controls; no FeynmanDiagram or numerator is constructed. Mutually
+            exclusive with threads.
+        threads : int or None, optional
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If run and threads are both given.
+        """
+    def explain(self) -> PlanReport:
+        r"""
+        Explain the active criteria without searching.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> report = request.explain()
+        >>> criteria = report.criteria
+        """
+    def generate_diagrams(self, *, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Generate the diagrams and apply the Feynman rules: the usual way to obtain
+        diagrams with numerators.
+
+        Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
+        ``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
+        to name the diagrams ``D0``, ``D1``, ...
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> built = request.generate_diagrams(name_prefix="D", threads=1)
+        >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
+        >>> assert len(request.generate_diagrams(run=hep.diagram.Run(threads=1))) == len(built)
+
+        Parameters
+        ----------
+        options : NumeratorOptions | None
+            Complete numerator settings; mutually exclusive with the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a
+            naming policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
-            Execution settings, cancellation, and progress callback for selection.
-        """
-    def group(self, grouping: Grouping, *, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
-        r"""
-        Return numerator-equivalence groups under the requested comparison relation.
+            Execution settings, cancellation, and progress for generation and
+            construction. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
 
-        Scalar rescaling with one numerical sample is refused; identical and sign grouping
-        with one sample issue a ``UserWarning``.
+        Raises
+        ------
+        TypeError
+            If options is combined with any non-None inline NumeratorOptions field
+            (including filter_zero_color=False), or run with threads.
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this request's physics criteria and active hooks as an HTML summary card.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> grouped = built.group(hep.diagram.Grouping("identical"))
-        >>> grouped.validate_groups()
+        >>> html = request._repr_html_()
+        >>> assert " request</span>" in html
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Describe the request, including its hooks and execution preferences.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> print(request)
+        """
+    def one_pi(self, mode: builtins.bool | typing.Literal['loops'] = True) -> AmplitudeRequest:
+        r"""
+        Return a new request for one-particle irreducible (1PI) diagrams.
+
+        ``True`` requires 1PI diagrams at every loop order; ``"loops"`` keeps trees and
+        requires 1PI from one loop on. ``False`` leaves the bridge policy unchanged. The
+        refined request keeps the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> one_pi = request.one_pi()
+        >>> assert repr(one_pi.topology()) == repr(hep.diagram.TopologyRules.one_pi())
+        >>> in_loops = request.one_pi("loops")
 
         Parameters
         ----------
-        grouping : Grouping
-            Numerator equivalence relation and comparison settings.
-        run : Run | None
-            Execution settings, cancellation, and progress callback for grouping.
+        mode : bool | 'loops'
+            True for 1PI at every loop order, ``"loops"`` for 1PI from one loop on.
         """
-    def validate_groups(self) -> None:
+    def amplitude(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, amplitude_options: typing.Optional[AmplitudeOptions] = None, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Amplitude:
         r"""
-        Check that group masters, members, and weights obey native invariants; raise on inconsistency.
+        Generate the diagrams, apply the Feynman rules and sum them coherently into an
+        ``Amplitude``.
+
+        Equal to ``generate_diagrams(...).to_amplitude(...)``: amplitude settings go either
+        in ``amplitude_options=AmplitudeOptions(...)`` or inline as ``dimension=`` and
+        ``real=``; numerator settings as in ``generate_diagrams``.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> grouped = built.group(hep.diagram.Grouping("up_to_sign"))
-        >>> grouped.validate_groups()
-        """
-    def into_amplitude(self, options: typing.Optional[AmplitudeOptions] = None) -> Amplitude:
-        r"""
-        Construct an amplitude while preserving resolved allowed interference pairs.
-
-        Completion, model consistency, external-state compatibility, and the first
-        diagram's operator are checked immediately; remaining diagrams' symbolic
-        terms are constructed lazily when indexed, rendered, or summed via
-        ``terms``, ``expression``, or ``squared``.
-
-        Examples
-        --------
-        Using the setup in this class example:
-
-        >>> amplitude = built.into_amplitude(hep.amplitude.AmplitudeOptions(dimension=4))
+        >>> amplitude = request.amplitude(name_prefix="D", threads=1)
+        >>> in_four = request.amplitude(dimension=4)
         >>> squared = amplitude.squared()
 
         Parameters
         ----------
-        options : AmplitudeOptions | None
-            Lorentz dimension and additional real expressions.
+        dimension : Expression | int | str | None
+            Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
+        real : sequence[Expression] | None
+            Inline AmplitudeOptions field: additional expressions treated as real under
+            complex conjugation.
+        amplitude_options : AmplitudeOptions | None
+            Complete amplitude settings; mutually exclusive with dimension and real.
+        options : NumeratorOptions | None
+            Complete numerator settings; mutually exclusive with the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If amplitude_options is combined with dimension or real, options with an inline
+            NumeratorOptions field, or run with threads.
         """
-    def __repr__(self) -> builtins.str:
+    @overload
+    def prune_skeletons(self, callback: collections.abc.Callable[[SkeletonView], builtins.bool], *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[SkeletonView], builtins.bool]:
         r"""
-        Describe diagram count, group count, and completion state.
+        Register a hereditary topology predicate and return the original callable.
+
+        Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
+        The predicate receives a scoped ``symbolica.community.graph.SkeletonView`` of each
+        partial topology and returns ``False`` to prune it and every extension. Registration
+        replaces the previous topology hook of this request; requests refined from it afterwards
+        keep the hook. Worker permission applies only to this hook; unmarked hooks and progress
+        stay on the invoking thread.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> assert "BuiltDiagramSet" in repr(built)
-        """
-    def render(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, max_diagrams: typing.Optional[builtins.int] = 6) -> DiagramView:
-        r"""
-        Render a notebook preview of the constructed diagram collection.
-
-        Examples
-        --------
-        Using the setup in this class example:
-
-        >>> view = built.render()
-        >>> assert view is not None
+        >>> @request.prune_skeletons
+        ... def no_self_edges(view):
+        ...     return all(view.self_loops(v) == 0 for v in range(view.n_vertices))
+        >>> assert request.count().complete
 
         Parameters
         ----------
-        config : RenderSettings or None, optional
-            Shared layout and drawing overrides.
-        style : DiagramStyle or None, optional
-            Particle, momentum, and physical index presentation.
-        max_diagrams : int or None, optional
-            Maximum number of preview diagrams; None includes the full collection.
+        callback : Callable[[SkeletonView], bool] or None
+            Topology predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit the existing predicate worker; mutable graph snapshots require False.
         """
-    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+    @overload
+    def prune_skeletons(self, callback: None = None, *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[collections.abc.Callable[[SkeletonView], builtins.bool]], collections.abc.Callable[[SkeletonView], builtins.bool]]:
         r"""
-        Display the constructed collection through its native notebook preview.
+        Register a hereditary topology predicate and return the original callable.
+
+        Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
+        The predicate receives a scoped ``symbolica.community.graph.SkeletonView`` of each
+        partial topology and returns ``False`` to prune it and every extension. Registration
+        replaces the previous topology hook of this request; requests refined from it afterwards
+        keep the hook. Worker permission applies only to this hook; unmarked hooks and progress
+        stay on the invoking thread.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> bundle = built._repr_mimebundle_(include=["text/plain"])
-        >>> assert bundle["text/plain"]
+        >>> @request.prune_skeletons
+        ... def no_self_edges(view):
+        ...     return all(view.self_loops(v) == 0 for v in range(view.n_vertices))
+        >>> assert request.count().complete
 
         Parameters
         ----------
-        include : sequence[str] or None, optional
-            MIME types to include; None permits every supported representation.
-        exclude : sequence[str] or None, optional
-            MIME types to omit from the returned bundle.
+        callback : Callable[[SkeletonView], bool] or None
+            Topology predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit the existing predicate worker; mutable graph snapshots require False.
         """
-    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[FeynmanDiagram]:
+    @overload
+    def prune_dressings(self, callback: collections.abc.Callable[[DressingView], builtins.bool], *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[DressingView], builtins.bool]:
         r"""
-        Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+        Register a hereditary field-assignment predicate and return the original callable.
 
-        In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
-        installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+        Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
+        The predicate receives a scoped ``symbolica.community.graph.DressingView`` of each
+        partial particle assignment and returns ``False`` to prune it and every refinement.
+        Registration replaces the previous dressing hook of this request. States with unresolved
+        flavour classes are skipped unless ``request.class_dressings = True`` opts in. An
+        opted-in rejection must hold for every refinement. The scoped view expires after each
+        call; retain an explicit graph snapshot only on the invoking thread.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> explorer = built.widget(selected=0)  # Requires marimo or anywidget.
+        >>> @request.prune_dressings(thread_safe=True)
+        ... def no_gluon_ghosts(view):
+        ...     return all(abs(getattr(stub.data, "pdg_code", 0)) != 9000005
+        ...                for _, _, stub in view.edges() if stub is not None)
+        >>> assert request.count(threads=1).complete
 
         Parameters
         ----------
-        selected : int or None, optional
-            Initial diagram index (supports negative Python indices); None opens the default view.
+        callback : Callable[[DressingView], bool] or None
+            Field-assignment predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit this hook to run on the existing predicate worker.
         """
-    def _mime_(self) -> typing.Any:
+    @overload
+    def prune_dressings(self, callback: None = None, *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[collections.abc.Callable[[DressingView], builtins.bool]], collections.abc.Callable[[DressingView], builtins.bool]]:
         r"""
-        Return Marimo MIME data with static output and an optional live diagram gallery widget.
+        Register a hereditary field-assignment predicate and return the original callable.
+
+        Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
+        The predicate receives a scoped ``symbolica.community.graph.DressingView`` of each
+        partial particle assignment and returns ``False`` to prune it and every refinement.
+        Registration replaces the previous dressing hook of this request. States with unresolved
+        flavour classes are skipped unless ``request.class_dressings = True`` opts in. An
+        opted-in rejection must hold for every refinement. The scoped view expires after each
+        call; retain an explicit graph snapshot only on the invoking thread.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> mime_type, _ = built._mime_()
-        >>> assert mime_type
+        >>> @request.prune_dressings(thread_safe=True)
+        ... def no_gluon_ghosts(view):
+        ...     return all(abs(getattr(stub.data, "pdg_code", 0)) != 9000005
+        ...                for _, _, stub in view.edges() if stub is not None)
+        >>> assert request.count(threads=1).complete
+
+        Parameters
+        ----------
+        callback : Callable[[DressingView], bool] or None
+            Field-assignment predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit this hook to run on the existing predicate worker.
+        """
+    @overload
+    def select(self, callback: collections.abc.Callable[[GenerationDiagramView], builtins.bool], *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[GenerationDiagramView], builtins.bool]:
+        r"""
+        Register a complete-diagram predicate and return the original callable.
+
+        Use ``@request.select`` or ``@request.select(thread_safe=True)``. The predicate
+        receives a scoped ``symbolica.community.graph.GenerationDiagramView`` of each complete
+        diagram and returns ``False`` to drop it. Registration replaces the previous selection
+        hook of this request. This terminal predicate need not be hereditary.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> @request.select
+        ... def two_vertices(view):
+        ...     return view.n_vertices == 2
+        >>> selected = request.generate()
+        >>> assert all(len(diagram.rules) == 2 for diagram in selected)
+
+        Parameters
+        ----------
+        callback : Callable[[GenerationDiagramView], bool] or None
+            Complete-diagram predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit this hook to run on the existing predicate worker.
+        """
+    @overload
+    def select(self, callback: None = None, *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[collections.abc.Callable[[GenerationDiagramView], builtins.bool]], collections.abc.Callable[[GenerationDiagramView], builtins.bool]]:
+        r"""
+        Register a complete-diagram predicate and return the original callable.
+
+        Use ``@request.select`` or ``@request.select(thread_safe=True)``. The predicate
+        receives a scoped ``symbolica.community.graph.GenerationDiagramView`` of each complete
+        diagram and returns ``False`` to drop it. Registration replaces the previous selection
+        hook of this request. This terminal predicate need not be hereditary.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> @request.select
+        ... def two_vertices(view):
+        ...     return view.n_vertices == 2
+        >>> selected = request.generate()
+        >>> assert all(len(diagram.rules) == 2 for diagram in selected)
+
+        Parameters
+        ----------
+        callback : Callable[[GenerationDiagramView], bool] or None
+            Complete-diagram predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit this hook to run on the existing predicate worker.
+        """
+    @overload
+    def orders(self, orders: None = None) -> Orders:
+        r"""
+        Return the coupling-order constraints, or a new request that also imposes ``orders``.
+
+        Refining intersects the constraints: plain and squared ranges intersect and perturbative
+        powers keep the smaller value, so a refinement never widens the search. The refined
+        request keeps the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.orders()
+        >>> refined = request.orders({"QED": 2})
+        >>> assert refined is not request and repr(request.orders()) == repr(current)
+
+        Parameters
+        ----------
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Further coupling-order constraints; a mapping constrains plain orders, exactly as
+            ``Orders(plain=...)``. None returns the current constraints.
+        """
+    @overload
+    def orders(self, orders: Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]) -> AmplitudeRequest:
+        r"""
+        Return the coupling-order constraints, or a new request that also imposes ``orders``.
+
+        Refining intersects the constraints: plain and squared ranges intersect and perturbative
+        powers keep the smaller value, so a refinement never widens the search. The refined
+        request keeps the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.orders()
+        >>> refined = request.orders({"QED": 2})
+        >>> assert refined is not request and repr(request.orders()) == repr(current)
+
+        Parameters
+        ----------
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Further coupling-order constraints; a mapping constrains plain orders, exactly as
+            ``Orders(plain=...)``. None returns the current constraints.
+        """
+    @overload
+    def restrict(self, restrict: None = None) -> Restrict:
+        r"""
+        Return the particle and vertex restrictions, or a new request that also applies
+        ``restrict``.
+
+        Refining merges the restrictions: allowed sets intersect and excluded sets accumulate,
+        exactly like the chained ``only_particles``, ``exclude_particles``, ``only_vertices`` and
+        ``exclude_vertices`` methods. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.restrict()
+        >>> refined = request.restrict(hep.diagram.Restrict(exclude_particles=["Z"]))
+        >>> assert repr(refined.restrict()) == repr(request.exclude_particles(["Z"]).restrict())
+
+        Parameters
+        ----------
+        restrict : Restrict or None, optional
+            Further restrictions, merged into the current ones. None returns the current
+            restrictions.
+        """
+    @overload
+    def restrict(self, restrict: Restrict) -> AmplitudeRequest:
+        r"""
+        Return the particle and vertex restrictions, or a new request that also applies
+        ``restrict``.
+
+        Refining merges the restrictions: allowed sets intersect and excluded sets accumulate,
+        exactly like the chained ``only_particles``, ``exclude_particles``, ``only_vertices`` and
+        ``exclude_vertices`` methods. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.restrict()
+        >>> refined = request.restrict(hep.diagram.Restrict(exclude_particles=["Z"]))
+        >>> assert repr(refined.restrict()) == repr(request.exclude_particles(["Z"]).restrict())
+
+        Parameters
+        ----------
+        restrict : Restrict or None, optional
+            Further restrictions, merged into the current ones. None returns the current
+            restrictions.
+        """
+    @overload
+    def topology(self, topology: None = None) -> TopologyRules:
+        r"""
+        Return the topology rules, or a new request whose topology rules are ``topology``.
+
+        Unlike the field refinements such as ``snails()`` or ``bridges()``, passing rules replaces
+        them entirely. The refined request keeps the hooks and execution preferences; this
+        request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.topology()
+        >>> replaced = request.topology(hep.diagram.TopologyRules.amputated())
+        >>> assert replaced.topology().snails.enabled() and repr(request.topology()) == repr(current)
+
+        Parameters
+        ----------
+        topology : TopologyRules or None, optional
+            Replacement topology rules. None returns the current rules.
+        """
+    @overload
+    def topology(self, topology: TopologyRules) -> AmplitudeRequest:
+        r"""
+        Return the topology rules, or a new request whose topology rules are ``topology``.
+
+        Unlike the field refinements such as ``snails()`` or ``bridges()``, passing rules replaces
+        them entirely. The refined request keeps the hooks and execution preferences; this
+        request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.topology()
+        >>> replaced = request.topology(hep.diagram.TopologyRules.amputated())
+        >>> assert replaced.topology().snails.enabled() and repr(request.topology()) == repr(current)
+
+        Parameters
+        ----------
+        topology : TopologyRules or None, optional
+            Replacement topology rules. None returns the current rules.
+        """
+    @overload
+    def symmetrize(self, symmetrize: None = None) -> Symmetrize:
+        r"""
+        Return the external-leg symmetrization, or a new request that uses ``symmetrize``.
+
+        Passing a value replaces the symmetrization. The refined request keeps the hooks and
+        execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.symmetrize()
+        >>> same = request.symmetrize(current)
+        >>> assert repr(same.symmetrize()) == repr(current)
+
+        Parameters
+        ----------
+        symmetrize : Symmetrize or None, optional
+            Replacement symmetrization. None returns the current choice.
+        """
+    @overload
+    def symmetrize(self, symmetrize: Symmetrize) -> AmplitudeRequest:
+        r"""
+        Return the external-leg symmetrization, or a new request that uses ``symmetrize``.
+
+        Passing a value replaces the symmetrization. The refined request keeps the hooks and
+        execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.symmetrize()
+        >>> same = request.symmetrize(current)
+        >>> assert repr(same.symmetrize()) == repr(current)
+
+        Parameters
+        ----------
+        symmetrize : Symmetrize or None, optional
+            Replacement symmetrization. None returns the current choice.
+        """
+    @overload
+    def generate(self, *, numerators: typing.Literal[False] = False, options: None = None, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: None = None, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
+        r"""
+        Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
+
+        ``numerators=False`` returns a compact ``DiagramSet``: cheap to count, iterate, render
+        and select before ``DiagramSet.apply_feynman_rules()``. ``numerators=True`` also applies
+        the Feynman rules under the same Run and returns a ``FeynmanDiagramSet``, exactly like
+        ``generate_diagrams()``.
+
+        Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings apply
+        to generation. When this call returns normally (including an incomplete result after
+        cancellation), progress receives one terminal ``Stage.Done``; errors raise before
+        emitting it.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> compact = request.generate(threads=1)
+        >>> assert len(compact) == request.count().diagrams
+        >>> built = request.generate(numerators=True, name_prefix="D")
+        >>> assert len(built) == len(compact)
+
+        Parameters
+        ----------
+        numerators : bool
+            False for compact diagrams without numerators, True to apply the Feynman rules.
+        options : NumeratorOptions | None
+            Complete numerator settings; requires numerators=True and is mutually exclusive with
+            the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If a numerator setting is given with numerators=False, if options is combined with
+            an inline field (including filter_zero_color=False), or run with threads.
+        """
+    @overload
+    def generate(self, *, numerators: typing.Literal[True], options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
+
+        ``numerators=False`` returns a compact ``DiagramSet``: cheap to count, iterate, render
+        and select before ``DiagramSet.apply_feynman_rules()``. ``numerators=True`` also applies
+        the Feynman rules under the same Run and returns a ``FeynmanDiagramSet``, exactly like
+        ``generate_diagrams()``.
+
+        Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings apply
+        to generation. When this call returns normally (including an incomplete result after
+        cancellation), progress receives one terminal ``Stage.Done``; errors raise before
+        emitting it.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> compact = request.generate(threads=1)
+        >>> assert len(compact) == request.count().diagrams
+        >>> built = request.generate(numerators=True, name_prefix="D")
+        >>> assert len(built) == len(compact)
+
+        Parameters
+        ----------
+        numerators : bool
+            False for compact diagrams without numerators, True to apply the Feynman rules.
+        options : NumeratorOptions | None
+            Complete numerator settings; requires numerators=True and is mutually exclusive with
+            the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If a numerator setting is given with numerators=False, if options is combined with
+            an inline field (including filter_zero_color=False), or run with threads.
         """
 
 @typing.final
@@ -383,13 +1172,13 @@ class CancellationToken:
 @typing.final
 class Counts:
     r"""
-    Exact generation totals returned by Request.count(), before numerator construction. Integers have arbitrary precision; sum_inv_aut and physical_weight are exact fractions. Interrupted prefixes have complete=False.
+    Exact generation totals returned by count() on a request, before numerator construction. Integers have arbitrary precision; sum_inv_aut and physical_weight are exact fractions. Interrupted prefixes have complete=False.
 
     Examples
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> counts = request.count()
     >>> assert counts.complete and counts.diagrams > 0
     >>> assert counts.sum_inv_aut > 0
@@ -495,6 +1284,1037 @@ class Counts:
         """
 
 @typing.final
+class CrossSectionRequest:
+    r"""
+    An immutable description of which forward-scattering graphs to generate for a cross
+    section: loop order, coupling orders, restrictions, topology rules and physical cuts.
+
+    Create one with ``Process.cross_section_request``; creating or refining it does no
+    work. Each refinement, such as ``cuts(...)``, ``snails()`` or
+    ``exclude_particles([...])``, returns a new request and leaves this one unchanged.
+    Then call ``generate_diagrams()`` for a ``FeynmanDiagramSet``, ``count()`` for exact
+    counts, or ``generate()`` for compact graphs without numerators.
+
+    There is no ``one_pi()`` refinement: the forward graph of a two-particle final state
+    already contains a loop at tree level, and a 1PI requirement removes its physical
+    s-channel bridges. Use ``bridges()`` or ``topology()`` to bound bridges deliberately.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> model = hep.Model.standard_model()
+    >>> process = model.process(["e-", "e+"], ["a", "a"])
+    >>> request = process.cross_section_request(loops=1)
+    >>> one_cut = request.cuts(hep.diagram.Cuts(blobs=1, spectators=0)).snails()
+    >>> assert one_cut.count().complete
+    """
+    @property
+    def check_heredity(self) -> builtins.bool:
+        r"""
+        Enable native hereditary-pruning checks for this Python request.
+        Either this preference or ``Run(check_heredity=True)`` enables checking; False
+        never disables an explicitly enabled Run. Refined requests keep the preference,
+        which is not persisted.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> request.check_heredity = True
+        >>> assert request.check_heredity and request.count().complete
+        """
+    @check_heredity.setter
+    def check_heredity(self, value: builtins.bool) -> None:
+        r"""
+        Set the request-local preference for native hereditary-pruning checks.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> request.check_heredity = True
+        >>> assert request.count(threads=1).complete
+
+        Parameters
+        ----------
+        value : bool
+            Enable checking for this request; False does not override an enabled Run.
+        """
+    @property
+    def class_dressings(self) -> builtins.bool:
+        r"""
+        Permit dressing hooks to inspect unresolved flavour classes (default False).
+        Rejection must hold for every refinement. By default these states are skipped
+        for both calling-thread and worker hooks, delaying particle-only pruning safely.
+        Refined requests keep the preference, which is not persisted.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> request.class_dressings = True
+        >>> assert request.class_dressings
+        """
+    @class_dressings.setter
+    def class_dressings(self, value: builtins.bool) -> None:
+        r"""
+        Opt dressing hooks into class states.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> request.class_dressings = True
+        >>> assert request.class_dressings
+
+        Parameters
+        ----------
+        value : bool
+            Whether the hook understands all refinements of a class.
+        """
+    @property
+    def process(self) -> Process:
+        r"""
+        Validated external-state definition.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.process.incoming == process.incoming
+        """
+    @property
+    def loops(self) -> Loops:
+        r"""
+        Required loop domain and inclusive limits.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> bounds = request.loops
+        """
+    def only_particles(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> CrossSectionRequest:
+        r"""
+        Return a new request that allows only ``particles`` inside the diagrams.
+
+        Each call adds an allowed set; several sets intersect. The refined request keeps
+        the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> photons = request.only_particles(["e-", "a"])
+        >>> assert repr(photons.restrict()) != repr(request.restrict())
+
+        Parameters
+        ----------
+        particles : sequence[Particle | ParticleSelector | str | int]
+            Allowed internal particle species.
+        """
+    def exclude_particles(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> CrossSectionRequest:
+        r"""
+        Return a new request that also excludes ``particles`` from inside the diagrams.
+
+        Exclusions accumulate, so ``exclude_particles(["Z"]).exclude_particles(["H"])``
+        excludes both. The refined request keeps the hooks and execution preferences;
+        this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> no_bosons = request.exclude_particles(["Z"]).exclude_particles(["H"])
+        >>> assert repr(no_bosons.restrict()) == repr(request.exclude_particles(["Z", "H"]).restrict())
+
+        Parameters
+        ----------
+        particles : sequence[Particle | ParticleSelector | str | int]
+            Excluded internal particle species.
+        """
+    def only_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> CrossSectionRequest:
+        r"""
+        Return a new request that allows only ``vertices`` in the diagrams.
+
+        Each call adds an allowed set; several sets intersect. The refined request keeps
+        the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> nothing = request.only_vertices([])
+        >>> assert nothing.count().diagrams == 0
+
+        Parameters
+        ----------
+        vertices : sequence[VertexRule | str]
+            Allowed vertex rules.
+        """
+    def exclude_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> CrossSectionRequest:
+        r"""
+        Return a new request that also excludes ``vertices`` from the diagrams.
+
+        Exclusions accumulate. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> vertex = model.vertex_rules[0]
+        >>> fewer = request.exclude_vertices([vertex])
+        >>> assert fewer.count().diagrams <= request.count().diagrams
+
+        Parameters
+        ----------
+        vertices : sequence[VertexRule | str]
+            Excluded vertex rules.
+        """
+    def amputated(self) -> CrossSectionRequest:
+        r"""
+        Return a new request that vetoes self-energy insertions on external legs,
+        tadpoles and snails, keeping the other topology rules.
+
+        This applies the vetoes of ``TopologyRules.amputated()`` to the current rules,
+        so bridges, vertex bounds and loop counts stay as they are. The refined request
+        keeps the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> amputated = request.max_vertices(4).amputated()
+        >>> rules = amputated.topology()
+        >>> assert rules.snails.enabled() and rules.max_vertices == 4
+        """
+    def qgraf(self, options: typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]) -> CrossSectionRequest:
+        r"""
+        Return a new request with QGRAF options applied to the current topology rules.
+
+        The supported options are ``"onepi"``, ``"onshell"``, ``"notadpole"`` and
+        ``"nosnail"``, exactly as in ``TopologyRules.qgraf``; other QGRAF options raise
+        ValueError naming the equivalent topology rule, if any. The refined request keeps
+        the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> no_snails = request.qgraf(["nosnail"]).topology()
+        >>> assert no_snails.snails.enabled() and no_snails.tadpoles.enabled()
+        >>> assert request.qgraf("onshell").topology().leg_insertions.enabled()
+
+        Parameters
+        ----------
+        options : str | sequence[str]
+            One QGRAF option or several.
+
+        Raises
+        ------
+        ValueError
+            If an option has no faithful topology-rule equivalent.
+        """
+    def bridges(self, bridges: Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int) -> CrossSectionRequest:
+        r"""
+        Return a new request with the bridge policy ``bridges``.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> bridgeless = request.bridges(0)
+        >>> assert bridgeless.count().diagrams <= request.count().diagrams
+
+        Parameters
+        ----------
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int
+            Bridge policy; an int ``n`` means ``Bridges.at_most(n)``.
+        """
+    def tadpoles(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> CrossSectionRequest:
+        r"""
+        Return a new request that vetoes tadpoles, by default all of them.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.tadpoles().topology().tadpoles.enabled()
+        >>> massless = request.tadpoles("massless")
+
+        Parameters
+        ----------
+        veto : Veto | 'all' | 'massless' | 'massive' | 'none'
+            Which tadpoles to veto; ``"none"`` allows them again.
+        """
+    def snails(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> CrossSectionRequest:
+        r"""
+        Return a new request that vetoes snails, by default all of them.
+
+        A snail is a loop without external momentum attached directly at a vertex, such
+        as a self-loop. The refined request keeps the hooks and execution preferences;
+        this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.snails().topology().snails.enabled()
+        >>> massless = request.snails("massless")
+
+        Parameters
+        ----------
+        veto : Veto | 'all' | 'massless' | 'massive' | 'none'
+            Which snails to veto; ``"none"`` allows them again.
+        """
+    def self_energies(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> CrossSectionRequest:
+        r"""
+        Return a new request that vetoes self-energy insertions on external legs, by
+        default all of them.
+
+        These are GammaLoop's insertions, whose loop carries the leg momentum; use
+        ``leg_insertions()`` for QGRAF's ``onshell``, which also vetoes the snails and
+        tadpoles cut off with a leg. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.self_energies().topology().self_energies.enabled()
+        >>> massive = request.self_energies("massive")
+
+        Parameters
+        ----------
+        veto : Veto | 'all' | 'massless' | 'massive' | 'none'
+            Which external self-energy insertions to veto; ``"none"`` allows them again.
+        """
+    def leg_insertions(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> CrossSectionRequest:
+        r"""
+        Return a new request that vetoes every loop insertion on an external leg, by
+        default all of them, as QGRAF's ``onshell`` does.
+
+        An insertion is an internal propagator that cuts off one external leg together
+        with a loop of any kind: self-energy insertions, and the snails and tadpoles cut
+        off with the leg. The refined request keeps the hooks and execution preferences;
+        this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.leg_insertions().topology().leg_insertions.enabled()
+        >>> massless = request.leg_insertions("massless")
+
+        Parameters
+        ----------
+        veto : Veto | 'all' | 'massless' | 'massive' | 'none'
+            Which leg insertions to veto, by the mass of their leg; ``"none"`` allows
+            them again.
+        """
+    def self_loops(self, allowed: builtins.bool) -> CrossSectionRequest:
+        r"""
+        Return a new request that allows or forbids edges joining a vertex to itself.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert not request.self_loops(False).topology().self_loops
+
+        Parameters
+        ----------
+        allowed : bool
+            Whether self-loop edges are allowed.
+        """
+    def zero_flow_edges(self, allowed: builtins.bool) -> CrossSectionRequest:
+        r"""
+        Return a new request that allows or forbids edges carrying identically zero
+        momentum.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.zero_flow_edges(True).topology().zero_flow_edges
+
+        Parameters
+        ----------
+        allowed : bool
+            Whether zero-momentum edges are allowed.
+        """
+    def max_vertices(self, n: builtins.int) -> CrossSectionRequest:
+        r"""
+        Return a new request with at most ``n`` internal vertices.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert request.max_vertices(4).topology().max_vertices == 4
+
+        Parameters
+        ----------
+        n : int
+            Upper bound on the number of internal vertices.
+        """
+    def fermion_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> CrossSectionRequest:
+        r"""
+        Return a new request with the allowed number of closed fermion loops.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> no_fermion_loops = request.fermion_loops(0)
+
+        Parameters
+        ----------
+        bounds : Range | int | tuple[int, int | None]
+            Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
+            unbounded.
+        """
+    def factorized_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> CrossSectionRequest:
+        r"""
+        Return a new request with the allowed number of factorized loops.
+
+        The refined request keeps the hooks and execution preferences; this request is
+        unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> unfactorized = request.factorized_loops(0)
+
+        Parameters
+        ----------
+        bounds : Range | int | tuple[int, int | None]
+            Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
+            unbounded.
+        """
+    def count(self, *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Counts:
+        r"""
+        Count physical assignments and exact weights without constructing diagrams.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> counts = request.count(threads=1)
+        >>> exact_weight = counts.sum_inv_aut
+        >>> assert request.count(run=hep.diagram.Run(threads=1)).diagrams == counts.diagrams
+
+        Parameters
+        ----------
+        run : Run or None, optional
+            Execution controls; no FeynmanDiagram or numerator is constructed. Mutually
+            exclusive with threads.
+        threads : int or None, optional
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If run and threads are both given.
+        """
+    def explain(self) -> PlanReport:
+        r"""
+        Explain the active criteria without searching.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> report = request.explain()
+        >>> criteria = report.criteria
+        """
+    def generate_diagrams(self, *, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Generate the diagrams and apply the Feynman rules: the usual way to obtain
+        diagrams with numerators.
+
+        Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
+        ``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
+        to name the diagrams ``D0``, ``D1``, ...
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> built = request.generate_diagrams(name_prefix="D", threads=1)
+        >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
+        >>> assert len(request.generate_diagrams(run=hep.diagram.Run(threads=1))) == len(built)
+
+        Parameters
+        ----------
+        options : NumeratorOptions | None
+            Complete numerator settings; mutually exclusive with the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a
+            naming policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress for generation and
+            construction. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If options is combined with any non-None inline NumeratorOptions field
+            (including filter_zero_color=False), or run with threads.
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render this request's physics criteria and active hooks as an HTML summary card.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> html = request._repr_html_()
+        >>> assert " request</span>" in html
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Describe the request, including its hooks and execution preferences.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> print(request)
+        """
+    @overload
+    def prune_skeletons(self, callback: collections.abc.Callable[[SkeletonView], builtins.bool], *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[SkeletonView], builtins.bool]:
+        r"""
+        Register a hereditary topology predicate and return the original callable.
+
+        Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
+        The predicate receives a scoped ``symbolica.community.graph.SkeletonView`` of each
+        partial topology and returns ``False`` to prune it and every extension. Registration
+        replaces the previous topology hook of this request; requests refined from it afterwards
+        keep the hook. Worker permission applies only to this hook; unmarked hooks and progress
+        stay on the invoking thread.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> @request.prune_skeletons
+        ... def no_self_edges(view):
+        ...     return all(view.self_loops(v) == 0 for v in range(view.n_vertices))
+        >>> assert request.count().complete
+
+        Parameters
+        ----------
+        callback : Callable[[SkeletonView], bool] or None
+            Topology predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit the existing predicate worker; mutable graph snapshots require False.
+        """
+    @overload
+    def prune_skeletons(self, callback: None = None, *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[collections.abc.Callable[[SkeletonView], builtins.bool]], collections.abc.Callable[[SkeletonView], builtins.bool]]:
+        r"""
+        Register a hereditary topology predicate and return the original callable.
+
+        Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
+        The predicate receives a scoped ``symbolica.community.graph.SkeletonView`` of each
+        partial topology and returns ``False`` to prune it and every extension. Registration
+        replaces the previous topology hook of this request; requests refined from it afterwards
+        keep the hook. Worker permission applies only to this hook; unmarked hooks and progress
+        stay on the invoking thread.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> @request.prune_skeletons
+        ... def no_self_edges(view):
+        ...     return all(view.self_loops(v) == 0 for v in range(view.n_vertices))
+        >>> assert request.count().complete
+
+        Parameters
+        ----------
+        callback : Callable[[SkeletonView], bool] or None
+            Topology predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit the existing predicate worker; mutable graph snapshots require False.
+        """
+    @overload
+    def prune_dressings(self, callback: collections.abc.Callable[[DressingView], builtins.bool], *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[DressingView], builtins.bool]:
+        r"""
+        Register a hereditary field-assignment predicate and return the original callable.
+
+        Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
+        The predicate receives a scoped ``symbolica.community.graph.DressingView`` of each
+        partial particle assignment and returns ``False`` to prune it and every refinement.
+        Registration replaces the previous dressing hook of this request. States with unresolved
+        flavour classes are skipped unless ``request.class_dressings = True`` opts in. An
+        opted-in rejection must hold for every refinement. The scoped view expires after each
+        call; retain an explicit graph snapshot only on the invoking thread.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> @request.prune_dressings(thread_safe=True)
+        ... def no_gluon_ghosts(view):
+        ...     return all(abs(getattr(stub.data, "pdg_code", 0)) != 9000005
+        ...                for _, _, stub in view.edges() if stub is not None)
+        >>> assert request.count(threads=1).complete
+
+        Parameters
+        ----------
+        callback : Callable[[DressingView], bool] or None
+            Field-assignment predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit this hook to run on the existing predicate worker.
+        """
+    @overload
+    def prune_dressings(self, callback: None = None, *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[collections.abc.Callable[[DressingView], builtins.bool]], collections.abc.Callable[[DressingView], builtins.bool]]:
+        r"""
+        Register a hereditary field-assignment predicate and return the original callable.
+
+        Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
+        The predicate receives a scoped ``symbolica.community.graph.DressingView`` of each
+        partial particle assignment and returns ``False`` to prune it and every refinement.
+        Registration replaces the previous dressing hook of this request. States with unresolved
+        flavour classes are skipped unless ``request.class_dressings = True`` opts in. An
+        opted-in rejection must hold for every refinement. The scoped view expires after each
+        call; retain an explicit graph snapshot only on the invoking thread.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> @request.prune_dressings(thread_safe=True)
+        ... def no_gluon_ghosts(view):
+        ...     return all(abs(getattr(stub.data, "pdg_code", 0)) != 9000005
+        ...                for _, _, stub in view.edges() if stub is not None)
+        >>> assert request.count(threads=1).complete
+
+        Parameters
+        ----------
+        callback : Callable[[DressingView], bool] or None
+            Field-assignment predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit this hook to run on the existing predicate worker.
+        """
+    @overload
+    def select(self, callback: collections.abc.Callable[[GenerationDiagramView], builtins.bool], *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[GenerationDiagramView], builtins.bool]:
+        r"""
+        Register a complete-diagram predicate and return the original callable.
+
+        Use ``@request.select`` or ``@request.select(thread_safe=True)``. The predicate
+        receives a scoped ``symbolica.community.graph.GenerationDiagramView`` of each complete
+        diagram and returns ``False`` to drop it. Registration replaces the previous selection
+        hook of this request. This terminal predicate need not be hereditary.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> @request.select
+        ... def two_vertices(view):
+        ...     return view.n_vertices == 2
+        >>> selected = request.generate()
+        >>> assert all(len(diagram.rules) == 2 for diagram in selected)
+
+        Parameters
+        ----------
+        callback : Callable[[GenerationDiagramView], bool] or None
+            Complete-diagram predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit this hook to run on the existing predicate worker.
+        """
+    @overload
+    def select(self, callback: None = None, *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[collections.abc.Callable[[GenerationDiagramView], builtins.bool]], collections.abc.Callable[[GenerationDiagramView], builtins.bool]]:
+        r"""
+        Register a complete-diagram predicate and return the original callable.
+
+        Use ``@request.select`` or ``@request.select(thread_safe=True)``. The predicate
+        receives a scoped ``symbolica.community.graph.GenerationDiagramView`` of each complete
+        diagram and returns ``False`` to drop it. Registration replaces the previous selection
+        hook of this request. This terminal predicate need not be hereditary.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> @request.select
+        ... def two_vertices(view):
+        ...     return view.n_vertices == 2
+        >>> selected = request.generate()
+        >>> assert all(len(diagram.rules) == 2 for diagram in selected)
+
+        Parameters
+        ----------
+        callback : Callable[[GenerationDiagramView], bool] or None
+            Complete-diagram predicate. None returns a parameterized decorator.
+        thread_safe : bool
+            Permit this hook to run on the existing predicate worker.
+        """
+    @overload
+    def orders(self, orders: None = None) -> Orders:
+        r"""
+        Return the coupling-order constraints, or a new request that also imposes ``orders``.
+
+        Refining intersects the constraints: plain and squared ranges intersect and perturbative
+        powers keep the smaller value, so a refinement never widens the search. The refined
+        request keeps the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.orders()
+        >>> refined = request.orders({"QED": 2})
+        >>> assert refined is not request and repr(request.orders()) == repr(current)
+
+        Parameters
+        ----------
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Further coupling-order constraints; a mapping constrains plain orders, exactly as
+            ``Orders(plain=...)``. None returns the current constraints.
+        """
+    @overload
+    def orders(self, orders: Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]) -> CrossSectionRequest:
+        r"""
+        Return the coupling-order constraints, or a new request that also imposes ``orders``.
+
+        Refining intersects the constraints: plain and squared ranges intersect and perturbative
+        powers keep the smaller value, so a refinement never widens the search. The refined
+        request keeps the hooks and execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.orders()
+        >>> refined = request.orders({"QED": 2})
+        >>> assert refined is not request and repr(request.orders()) == repr(current)
+
+        Parameters
+        ----------
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Further coupling-order constraints; a mapping constrains plain orders, exactly as
+            ``Orders(plain=...)``. None returns the current constraints.
+        """
+    @overload
+    def restrict(self, restrict: None = None) -> Restrict:
+        r"""
+        Return the particle and vertex restrictions, or a new request that also applies
+        ``restrict``.
+
+        Refining merges the restrictions: allowed sets intersect and excluded sets accumulate,
+        exactly like the chained ``only_particles``, ``exclude_particles``, ``only_vertices`` and
+        ``exclude_vertices`` methods. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.restrict()
+        >>> refined = request.restrict(hep.diagram.Restrict(exclude_particles=["Z"]))
+        >>> assert repr(refined.restrict()) == repr(request.exclude_particles(["Z"]).restrict())
+
+        Parameters
+        ----------
+        restrict : Restrict or None, optional
+            Further restrictions, merged into the current ones. None returns the current
+            restrictions.
+        """
+    @overload
+    def restrict(self, restrict: Restrict) -> CrossSectionRequest:
+        r"""
+        Return the particle and vertex restrictions, or a new request that also applies
+        ``restrict``.
+
+        Refining merges the restrictions: allowed sets intersect and excluded sets accumulate,
+        exactly like the chained ``only_particles``, ``exclude_particles``, ``only_vertices`` and
+        ``exclude_vertices`` methods. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.restrict()
+        >>> refined = request.restrict(hep.diagram.Restrict(exclude_particles=["Z"]))
+        >>> assert repr(refined.restrict()) == repr(request.exclude_particles(["Z"]).restrict())
+
+        Parameters
+        ----------
+        restrict : Restrict or None, optional
+            Further restrictions, merged into the current ones. None returns the current
+            restrictions.
+        """
+    @overload
+    def topology(self, topology: None = None) -> TopologyRules:
+        r"""
+        Return the topology rules, or a new request whose topology rules are ``topology``.
+
+        Unlike the field refinements such as ``snails()`` or ``bridges()``, passing rules replaces
+        them entirely. The refined request keeps the hooks and execution preferences; this
+        request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.topology()
+        >>> replaced = request.topology(hep.diagram.TopologyRules.amputated())
+        >>> assert replaced.topology().snails.enabled() and repr(request.topology()) == repr(current)
+
+        Parameters
+        ----------
+        topology : TopologyRules or None, optional
+            Replacement topology rules. None returns the current rules.
+        """
+    @overload
+    def topology(self, topology: TopologyRules) -> CrossSectionRequest:
+        r"""
+        Return the topology rules, or a new request whose topology rules are ``topology``.
+
+        Unlike the field refinements such as ``snails()`` or ``bridges()``, passing rules replaces
+        them entirely. The refined request keeps the hooks and execution preferences; this
+        request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.topology()
+        >>> replaced = request.topology(hep.diagram.TopologyRules.amputated())
+        >>> assert replaced.topology().snails.enabled() and repr(request.topology()) == repr(current)
+
+        Parameters
+        ----------
+        topology : TopologyRules or None, optional
+            Replacement topology rules. None returns the current rules.
+        """
+    @overload
+    def symmetrize(self, symmetrize: None = None) -> Symmetrize:
+        r"""
+        Return the external-leg symmetrization, or a new request that uses ``symmetrize``.
+
+        Passing a value replaces the symmetrization. The refined request keeps the hooks and
+        execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.symmetrize()
+        >>> same = request.symmetrize(current)
+        >>> assert repr(same.symmetrize()) == repr(current)
+
+        Parameters
+        ----------
+        symmetrize : Symmetrize or None, optional
+            Replacement symmetrization. None returns the current choice.
+        """
+    @overload
+    def symmetrize(self, symmetrize: Symmetrize) -> CrossSectionRequest:
+        r"""
+        Return the external-leg symmetrization, or a new request that uses ``symmetrize``.
+
+        Passing a value replaces the symmetrization. The refined request keeps the hooks and
+        execution preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.symmetrize()
+        >>> same = request.symmetrize(current)
+        >>> assert repr(same.symmetrize()) == repr(current)
+
+        Parameters
+        ----------
+        symmetrize : Symmetrize or None, optional
+            Replacement symmetrization. None returns the current choice.
+        """
+    @overload
+    def generate(self, *, numerators: typing.Literal[False] = False, options: None = None, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: None = None, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
+        r"""
+        Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
+
+        ``numerators=False`` returns a compact ``DiagramSet``: cheap to count, iterate, render
+        and select before ``DiagramSet.apply_feynman_rules()``. ``numerators=True`` also applies
+        the Feynman rules under the same Run and returns a ``FeynmanDiagramSet``, exactly like
+        ``generate_diagrams()``.
+
+        Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings apply
+        to generation. When this call returns normally (including an incomplete result after
+        cancellation), progress receives one terminal ``Stage.Done``; errors raise before
+        emitting it.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> compact = request.generate(threads=1)
+        >>> assert len(compact) == request.count().diagrams
+        >>> built = request.generate(numerators=True, name_prefix="D")
+        >>> assert len(built) == len(compact)
+
+        Parameters
+        ----------
+        numerators : bool
+            False for compact diagrams without numerators, True to apply the Feynman rules.
+        options : NumeratorOptions | None
+            Complete numerator settings; requires numerators=True and is mutually exclusive with
+            the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If a numerator setting is given with numerators=False, if options is combined with
+            an inline field (including filter_zero_color=False), or run with threads.
+        """
+    @overload
+    def generate(self, *, numerators: typing.Literal[True], options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
+
+        ``numerators=False`` returns a compact ``DiagramSet``: cheap to count, iterate, render
+        and select before ``DiagramSet.apply_feynman_rules()``. ``numerators=True`` also applies
+        the Feynman rules under the same Run and returns a ``FeynmanDiagramSet``, exactly like
+        ``generate_diagrams()``.
+
+        Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings apply
+        to generation. When this call returns normally (including an incomplete result after
+        cancellation), progress receives one terminal ``Stage.Done``; errors raise before
+        emitting it.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> compact = request.generate(threads=1)
+        >>> assert len(compact) == request.count().diagrams
+        >>> built = request.generate(numerators=True, name_prefix="D")
+        >>> assert len(built) == len(compact)
+
+        Parameters
+        ----------
+        numerators : bool
+            False for compact diagrams without numerators, True to apply the Feynman rules.
+        options : NumeratorOptions | None
+            Complete numerator settings; requires numerators=True and is mutually exclusive with
+            the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If a numerator setting is given with numerators=False, if options is combined with
+            an inline field (including filter_zero_color=False), or run with threads.
+        """
+    @overload
+    def cuts(self, cuts: None = None) -> Cuts:
+        r"""
+        Return the physical-cut criteria, or a new request that keeps only ``cuts``.
+
+        Passing criteria replaces them. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.cuts()
+        >>> one_blob = request.cuts(hep.diagram.Cuts(blobs=1, spectators=0))
+        >>> assert current.blobs.maximum is None
+
+        Parameters
+        ----------
+        cuts : Cuts or None, optional
+            Replacement cut criteria. None returns the current criteria.
+        """
+    @overload
+    def cuts(self, cuts: Cuts) -> CrossSectionRequest:
+        r"""
+        Return the physical-cut criteria, or a new request that keeps only ``cuts``.
+
+        Passing criteria replaces them. The refined request keeps the hooks and execution
+        preferences; this request is unchanged.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> current = request.cuts()
+        >>> one_blob = request.cuts(hep.diagram.Cuts(blobs=1, spectators=0))
+        >>> assert current.blobs.maximum is None
+
+        Parameters
+        ----------
+        cuts : Cuts or None, optional
+            Replacement cut criteria. None returns the current criteria.
+        """
+
+@typing.final
 class CutAmplitude:
     r"""
     Order and loop constraints applied to each amplitude on a physical cut.
@@ -565,7 +2385,7 @@ class CutPartition:
     >>> from symbolica import S, E
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.phi4()
-    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
+    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D").diagrams[0]
 
     >>> partitions = diagram.all_cuts([0], [1])
     >>> boundary_edges = partitions[0].boundary_left.edges
@@ -708,7 +2528,7 @@ class DiagramCut:
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.cross_section(loops=hep.diagram.Loops.forward(1), topology=hep.diagram.TopologyRules(self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless()), cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0))).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.cross_section(loops=1, self_energies="all", tadpoles="all", snails="massless", cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)), name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> cut = diagram.cuts[0]
     >>> factors = cut.propagators()
@@ -830,7 +2650,7 @@ class DiagramCutSide:
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.cross_section(loops=hep.diagram.Loops.forward(1), topology=hep.diagram.TopologyRules(self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless()), cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0))).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.cross_section(loops=1, self_energies="all", tadpoles="all", snails="massless", cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)), name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> cut = diagram.cuts[0]
     >>> side = cut.left
@@ -884,7 +2704,7 @@ class DiagramEdge:
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> edge = diagram.internal_edges[0]
     >>> endpoints = (edge.source, edge.target)
@@ -1236,7 +3056,7 @@ class DiagramError(FeynkitError):
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1)).generate().build()
+    >>> result = process.generate_diagrams(loops=1)
     >>> diagram = result.diagrams[0]
     >>> try:
     ...     diagram.with_loop_momentum_edges([])
@@ -1259,7 +3079,7 @@ class DiagramGroup:
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1)).generate().build()
+    >>> result = process.generate_diagrams(loops=1)
     >>> diagram = result.diagrams[0]
     >>> group = result.groups[0]
     >>> master_diagram = result.diagrams[group.master]
@@ -1298,7 +3118,7 @@ class DiagramHalfEdge:
     >>> from symbolica import S, E
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.phi4()
-    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
+    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D").diagrams[0]
 
     >>> endpoints = [(half.id, half.vertex, half.edge.particle_name) for half in diagram.half_edges]
     """
@@ -1348,7 +3168,7 @@ class DiagramIterator:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> generated = request.generate()
     >>> iterator = iter(generated)
     >>> assert next(iterator).loops == 0
@@ -1378,13 +3198,15 @@ class DiagramIterator:
 @typing.final
 class DiagramSet:
     r"""
-    Compact physical diagrams generated by Request.generate(). Iteration does not construct Feynman diagrams; build() explicitly constructs numerators.
+    Compact physical diagrams without numerators, returned by ``generate()`` on a request or by
+    ``Process.generate_diagrams(numerators=False)``. Iteration does not construct Feynman
+    diagrams; ``apply_feynman_rules()`` constructs them with their numerators.
 
     Examples
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> generated = request.generate()
     >>> assert generated.report.completed
     >>> assert all(diagram.loops == 0 for diagram in generated)
@@ -1446,7 +3268,7 @@ class DiagramSet:
 
         >>> assert sum(1 for item in generated) == len(generated)
         """
-    def route(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None) -> RoutedSet:
+    def route(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> RoutedSet:
         r"""
         Finalize signed geometry without evaluating local rules or projectors.
 
@@ -1454,9 +3276,10 @@ class DiagramSet:
         --------
         Using the setup in the DiagramSet class example:
 
-        >>> routed = generated.route(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named()))
+        >>> routed = generated.route(hep.diagram.NumeratorOptions(name_prefix=hep.diagram.Naming.named()))
         >>> assert len(routed) == len(generated)
-        >>> assert len(generated.route(naming="D")) == len(generated)
+        >>> assert len(generated.route(name_prefix="D")) == len(generated)
+        >>> assert len(generated.route(name_prefix="D", threads=1)) == len(generated)
 
         Parameters
         ----------
@@ -1467,57 +3290,66 @@ class DiagramSet:
             Inline NumeratorOptions field: global numerator prefactor, retained for construction.
         projector : Expression | None
             Inline NumeratorOptions field: optional numerator projector, retained for construction.
-        naming : Naming | str | None
-            Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix or naming policy; None requests
+            no names.
         filter_zero_color : bool | None
             Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
             Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
-            Scheduling, cancellation and progress for routing.
+            Scheduling, cancellation and progress for routing. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
 
         Raises
         ------
         TypeError
             If options is combined with any non-None inline NumeratorOptions field (including
-            filter_zero_color=False).
+            filter_zero_color=False), or run with threads.
         """
-    def build(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
+    def apply_feynman_rules(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
         r"""
-        Construct Feynman diagrams and numerators from these compact generated diagrams.
+        Apply the model's Feynman rules to these compact diagrams: construct each Feynman
+        diagram with its numerator.
 
         Examples
         --------
         Using the setup in this class example:
 
-        >>> built = generated.build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("sample")))
+        >>> built = generated.apply_feynman_rules(hep.diagram.NumeratorOptions(name_prefix="sample"))
         >>> assert len(built) == len(generated)
-        >>> short = generated.build(naming="sample")
+        >>> short = generated.apply_feynman_rules(name_prefix="sample")
         >>> assert [d.name for d in short] == [d.name for d in built]
+        >>> assert len(generated.apply_feynman_rules(name_prefix="sample", threads=1)) == len(built)
 
         Parameters
         ----------
         options : NumeratorOptions | None
-            Numerator, naming, zero-color filtering, and loop-momentum-basis settings.
+            Numerator, name-prefix, zero-color filtering, and loop-momentum-basis settings.
             Mutually exclusive with any non-None keyword field below.
         prefactor : Expression | None
             Inline NumeratorOptions field: global numerator prefactor.
         projector : Expression | None
             Inline NumeratorOptions field: optional numerator projector.
-        naming : Naming | str | None
-            Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix or naming policy; None requests
+            no names.
         filter_zero_color : bool | None
             Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
             Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
-            Execution settings, cancellation, and progress callback for this build.
+            Execution settings, cancellation, and progress callback for this build. Mutually
+            exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
 
         Raises
         ------
         TypeError
             If options is combined with any non-None inline NumeratorOptions field (including
-            filter_zero_color=False).
+            filter_zero_color=False), or run with threads.
         """
     def render(self, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, max_diagrams: typing.Optional[builtins.int] = 6) -> DiagramView:
         r"""
@@ -1739,7 +3571,7 @@ class DiagramThresholdCandidate:
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.cross_section(loops=hep.diagram.Loops.forward(1), topology=hep.diagram.TopologyRules(self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless()), cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0))).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.cross_section(loops=1, self_energies="all", tadpoles="all", snails="massless", cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)), name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> cut = diagram.cuts[0]
     >>> thresholds = diagram.topology_threshold_candidates
@@ -1805,7 +3637,7 @@ class DiagramVertex:
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> vertex = diagram.vertices[0]
     >>> interaction = model.vertex_rule(vertex.interaction)
@@ -1920,7 +3752,7 @@ class FeynmanDiagram:
     r"""
     A generated or imported Feynman diagram, with particles, momenta and Feynman rules.
 
-    Obtain diagrams from ``Model.process(...).amplitude(loops=hep.diagram.Loops.total(0)).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams``;
+    Obtain diagrams from ``Model.process(...).generate_diagrams(loops=0, name_prefix="D").diagrams``;
     use ``from_json`` or ``from_dot`` to restore a saved diagram with its model.
     There is no direct Python constructor. ``internal_edges`` are propagators,
     whereas ``external_edges`` carry the scattering or decay states.
@@ -1941,7 +3773,7 @@ class FeynmanDiagram:
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> diagram.validate()
     >>> assert diagram.loop_count == 1
@@ -1982,7 +3814,7 @@ class FeynmanDiagram:
         --------
         Using the setup in the ``FeynmanDiagram`` class example:
 
-        >>> selected = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).select(hep.diagram.Selection(select=[diagram.id]))
+        >>> selected = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D").select(hep.diagram.Selection(select=[diagram.id]))
         >>> assert len(selected.diagrams) == 1
         """
     @property
@@ -2809,7 +4641,7 @@ class FeynmanDiagram:
         >>> from symbolica import S, E
         >>> from symbolica.community import hepkit as hep, graph
         >>> model = hep.Model.phi4()
-        >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.diagram.Loops.total(2)).generate().build().diagrams[0]
+        >>> vacuum_diagram = model.process([], []).generate_diagrams(loops=2).diagrams[0]
         >>> reducer = hep.TensorReducer(E("4"), integrated=[E("gammalooprs::Q")])
         >>> scalar_numerator = vacuum_diagram.reduce_tensor_numerator(reducer)
 
@@ -2840,7 +4672,7 @@ class FeynmanDiagram:
         >>> from symbolica import S, E
         >>> from symbolica.community import hepkit as hep, graph
         >>> model = hep.Model.phi4()
-        >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.diagram.Loops.total(2)).generate().build().diagrams[0]
+        >>> vacuum_diagram = model.process([], []).generate_diagrams(loops=2).diagrams[0]
         >>> reducer = hep.TensorReducer(E("4"), integrated=[E("gammalooprs::Q")])
         >>> scalar_graphs = vacuum_diagram.reduce_tensor_graphs(reducer)
 
@@ -3170,7 +5002,7 @@ class FeynmanDiagram:
         >>> from symbolica import E, S
         >>> from symbolica.community import hepkit as hep
         >>> model = hep.Model.phi3()
-        >>> diagram = model.process(["phi"], ["phi"]).amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=2, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
+        >>> diagram = model.process(["phi"], ["phi"]).generate_diagrams(loops=1, max_vertices=2, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D").diagrams[0]
         >>> from symbolica.community.hepkit.sector_decomposition import with_diagram_expressions
         >>> diagram = with_diagram_expressions(diagram, overall_factor=diagram.overall_factor_expression(evaluate=True))
         >>> eps, D = S("eps", "D")
@@ -3209,6 +5041,316 @@ class FeynmanDiagram:
             A callable receives every native event after observer and may cancel.
         """
 
+@typing.final
+class FeynmanDiagramIterator:
+    r"""
+    An owning iterator returned by iter(built); its backing result remains alive while the iterator is retained.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> model = hep.Model.standard_model()
+    >>> built = model.process([11, -11], [22, 22]).generate_diagrams(loops=0)
+    >>> iterator = iter(built)
+    >>> first = next(iterator)
+    """
+    def __iter__(self) -> FeynmanDiagramIterator:
+        r"""
+        Return this iterator without resetting its position.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert iter(iterator) is iterator
+        """
+    def __next__(self) -> FeynmanDiagram:
+        r"""
+        Return the next retained item, or raise StopIteration at exhaustion.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> iterator = iter(built)
+        >>> first = next(iterator)
+        """
+
+@typing.final
+class FeynmanDiagramSet:
+    r"""
+    Generated Feynman diagrams with their numerators, ready to use or sum into an amplitude.
+
+    Returned by ``Process.generate_diagrams()``, ``Process.cross_section()`` and
+    ``generate_diagrams()`` on a request, or by ``DiagramSet.apply_feynman_rules()`` and
+    ``RoutedSet.apply_feynman_rules()`` after the optional staged steps. Index or iterate it for
+    ``FeynmanDiagram`` objects, call ``to_amplitude()`` for their coherent sum, or ``group()`` to
+    merge diagrams with equal numerators. The set remembers its generation report and which
+    squared coupling orders may interfere.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> model = hep.Model.standard_model()
+    >>> process = model.process([11, -11], [22, 22])
+    >>> built = process.generate_diagrams(loops=0, name_prefix="D")
+    >>> generated = process.generate_diagrams(loops=0, numerators=False)
+    >>> assert len(built) == len(generated.apply_feynman_rules())
+    >>> built.validate_groups()
+    >>> amplitude = built.to_amplitude()
+    """
+    @property
+    def diagrams(self) -> FeynmanDiagramSet:
+        r"""
+        Shared sequence view of constructed diagrams, without an eager Python list.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert len(built.diagrams) == len(built)
+        """
+    @property
+    def groups(self) -> builtins.list[DiagramGroup]:
+        r"""
+        Numerator-equivalence groups and their member weights.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> grouped = built.group(hep.diagram.Grouping("identical"))
+        >>> grouped.validate_groups()
+        >>> groups = grouped.groups
+        """
+    @property
+    def report(self) -> GenerationReport:
+        r"""
+        Owned report from construction, selection, or grouping.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert built.report.completed
+        """
+    def __len__(self) -> builtins.int:
+        r"""
+        Number of retained items in this shared sequence.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert len(built) > 0
+        """
+    def __getitem__(self, index: builtins.int) -> FeynmanDiagram:
+        r"""
+        Access one retained item by index. Negative indices count from the end; invalid indices raise IndexError.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> first = built[0]
+        >>> last = built[-1]
+        >>> assert len(built) > 0
+
+        Parameters
+        ----------
+        index : int
+            Sequence index, with Python negative-index semantics.
+        """
+    def __iter__(self) -> FeynmanDiagramIterator:
+        r"""
+        Iterate the retained sequence without an eager Python list.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert sum(1 for item in built) == len(built)
+        """
+    def select(self, selection: Selection, *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Return the subset selected by IDs, names, vetoes, and forced cuts.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> empty = built.select(hep.diagram.Selection(select=[]))
+        >>> assert len(empty) == 0
+        >>> assert len(built.select(hep.diagram.Selection(), threads=1)) == len(built)
+
+        Parameters
+        ----------
+        selection : Selection
+            Selection policy; explicit empty inclusion retains no diagrams.
+        run : Run | None
+            Execution settings, cancellation, and progress callback for selection. Mutually
+            exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If run and threads are both given.
+        """
+    def group(self, grouping: Grouping, *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Return numerator-equivalence groups under the requested comparison relation.
+
+        Scalar rescaling with one numerical sample is refused; identical and sign grouping
+        with one sample issue a ``UserWarning``.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> grouped = built.group(hep.diagram.Grouping("identical"))
+        >>> grouped.validate_groups()
+        >>> assert len(built.group(hep.diagram.Grouping("identical"), threads=1)) == len(grouped)
+
+        Parameters
+        ----------
+        grouping : Grouping
+            Numerator equivalence relation and comparison settings.
+        run : Run | None
+            Execution settings, cancellation, and progress callback for grouping. Mutually
+            exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If run and threads are both given.
+        """
+    def validate_groups(self) -> None:
+        r"""
+        Check that group masters, members, and weights obey native invariants; raise on inconsistency.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> grouped = built.group(hep.diagram.Grouping("up_to_sign"))
+        >>> grouped.validate_groups()
+        """
+    def to_amplitude(self, options: typing.Optional[AmplitudeOptions] = None, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None) -> Amplitude:
+        r"""
+        Sum these diagrams coherently into an ``Amplitude``, preserving the resolved allowed
+        interference pairs. The set itself is unchanged.
+
+        Completion, model consistency, external-state compatibility, and the first
+        diagram's operator are checked immediately; remaining diagrams' symbolic
+        terms are constructed lazily when indexed, rendered, or summed via
+        ``terms``, ``expression``, or ``squared``.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> amplitude = built.to_amplitude(dimension=4)
+        >>> same = built.to_amplitude(hep.amplitude.AmplitudeOptions(dimension=4))
+        >>> squared = amplitude.squared()
+
+        Parameters
+        ----------
+        options : AmplitudeOptions | None
+            Lorentz dimension and additional real expressions. Mutually exclusive with
+            dimension and real.
+        dimension : Expression | int | str | None
+            Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
+        real : sequence[Expression] | None
+            Inline AmplitudeOptions field: additional expressions treated as real under
+            complex conjugation.
+
+        Raises
+        ------
+        TypeError
+            If options is combined with dimension or real.
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Describe diagram count, group count, and completion state.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert "FeynmanDiagramSet" in repr(built)
+        """
+    def render(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, max_diagrams: typing.Optional[builtins.int] = 6) -> DiagramView:
+        r"""
+        Render a notebook preview of the constructed diagram collection.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> view = built.render()
+        >>> assert view is not None
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Shared layout and drawing overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation.
+        max_diagrams : int or None, optional
+            Maximum number of preview diagrams; None includes the full collection.
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Display the constructed collection through its native notebook preview.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> bundle = built._repr_mimebundle_(include=["text/plain"])
+        >>> assert bundle["text/plain"]
+
+        Parameters
+        ----------
+        include : sequence[str] or None, optional
+            MIME types to include; None permits every supported representation.
+        exclude : sequence[str] or None, optional
+            MIME types to omit from the returned bundle.
+        """
+    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[FeynmanDiagram]:
+        r"""
+        Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
+
+        In Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``
+        installation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> explorer = built.widget(selected=0)  # Requires marimo or anywidget.
+
+        Parameters
+        ----------
+        selected : int or None, optional
+            Initial diagram index (supports negative Python indices); None opens the default view.
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Return Marimo MIME data with static output and an optional live diagram gallery widget.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> mime_type, _ = built._mime_()
+        >>> assert mime_type
+        """
+
 class GenerationError(FeynkitError):
     r"""
     Invalid process configuration or Feynman-diagram generation failure.
@@ -3220,7 +5362,7 @@ class GenerationError(FeynkitError):
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
     >>> try:
-    ...     process.amplitude(loops=hep.diagram.Loops.forward(1))
+    ...     process.amplitude_request(loops=hep.diagram.Loops.forward(1))
     ... except hep.diagram.GenerationError as error:
     ...     message = str(error)
     """
@@ -3235,7 +5377,7 @@ class GenerationProgress:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> events = []
     >>> run = hep.diagram.Run(progress=lambda event: events.append(event) or True)
     >>> counts = request.count(run=run)
@@ -3297,7 +5439,7 @@ class GenerationReport:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> generated = request.generate()
     >>> report = generated.report
     >>> assert report.completed and report.retained_count == len(generated)
@@ -3383,7 +5525,7 @@ class GroupMember:
     r"""
     One diagram and its numerator ratio inside a grouped result.
 
-    A group member points into ``BuiltDiagramSet.diagrams`` and expresses its
+    A group member points into ``FeynmanDiagramSet.diagrams`` and expresses its
     numerator relative to the group's master diagram.
 
     Examples
@@ -3392,7 +5534,7 @@ class GroupMember:
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1)).generate().build()
+    >>> result = process.generate_diagrams(loops=1)
     >>> diagram = result.diagrams[0]
     >>> group = result.groups[0]
     >>> member = group.members[0]
@@ -3435,7 +5577,7 @@ class GroupMember:
     @property
     def diagram(self) -> builtins.int:
         r"""
-        Return the collapsed master index in ``BuiltDiagramSet.diagrams``.
+        Return the collapsed master index in ``FeynmanDiagramSet.diagrams``.
 
         Examples
         --------
@@ -3542,7 +5684,7 @@ class LoopCounts:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> counts = request.count()
     >>> loop_counts = counts.per_loop[0]
     >>> assert loop_counts.diagrams == counts.diagrams
@@ -3638,7 +5780,7 @@ class LoopMomentumBasis:
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> basis = diagram.loop_momentum_basis
     >>> assert len(basis.loop_edges) == diagram.loop_count
@@ -3938,7 +6080,7 @@ class MomentumSignature:
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> basis = diagram.loop_momentum_basis
     >>> edge_id = basis.loop_edges[0]
@@ -4036,7 +6178,8 @@ class MomentumSignature:
 @typing.final
 class Naming:
     r"""
-    An explicit naming demand for built diagrams. Generation and default builds do not compute names.
+    An explicit naming demand for Feynman diagrams. Generation does not compute names; pass
+    ``name_prefix="D"`` (or ``Naming.named("D")``) to name them ``D0``, ``D1``, ...
 
     Examples
     --------
@@ -4079,13 +6222,17 @@ class Naming:
 @typing.final
 class NumeratorOptions:
     r"""
-    Options for the explicit numerator-build stage. These do not construct graphs during generation.
+    Options for applying Feynman rules: numerator prefactor and projector, diagram names,
+    zero-color filtering and loop-momentum bases. Generation alone does not use them.
+
+    Every method that applies Feynman rules, such as ``Process.generate_diagrams`` or
+    ``DiagramSet.apply_feynman_rules``, also accepts these fields directly as keywords.
 
     Examples
     --------
     >>> from symbolica.community import hepkit as hep
-    >>> options = hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("sample"))
-    >>> assert options.prefactor == 1 and "sample" in repr(options.naming)
+    >>> options = hep.diagram.NumeratorOptions(name_prefix="sample")
+    >>> assert options.prefactor == 1 and "sample" in repr(options.name_prefix)
     """
     @property
     def prefactor(self) -> Expression:
@@ -4106,13 +6253,14 @@ class NumeratorOptions:
         >>> assert hep.diagram.NumeratorOptions().projector is None
         """
     @property
-    def naming(self) -> Naming:
+    def name_prefix(self) -> Naming:
         r"""
-        Explicit graph naming policy; None requests no names.
+        Diagram naming policy, from ``name_prefix``; ``Naming.none()`` requests no names.
 
         Examples
         --------
-        >>> assert repr(hep.diagram.NumeratorOptions().naming) == "Naming.none()"
+        >>> assert repr(hep.diagram.NumeratorOptions().name_prefix) == "Naming.none()"
+        >>> assert repr(hep.diagram.NumeratorOptions(name_prefix="D").name_prefix) == 'Naming.named("D")'
         """
     @property
     def filter_zero_color(self) -> builtins.bool:
@@ -4123,9 +6271,9 @@ class NumeratorOptions:
         --------
         >>> assert hep.diagram.NumeratorOptions(filter_zero_color=True).filter_zero_color
         """
-    def __new__(cls, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None) -> NumeratorOptions:
+    def __new__(cls, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None) -> NumeratorOptions:
         r"""
-        Set numerator, naming, color filtering, and loop-momentum-basis demands.
+        Set numerator, diagram-name, color filtering, and loop-momentum-basis demands.
 
         Examples
         --------
@@ -4133,7 +6281,7 @@ class NumeratorOptions:
         >>> factor = S("factor")
         >>> options = hep.diagram.NumeratorOptions(prefactor=factor)
         >>> assert options.prefactor == factor
-        >>> assert repr(hep.diagram.NumeratorOptions(naming="D").naming) == repr(hep.diagram.Naming.named("D"))
+        >>> assert repr(hep.diagram.NumeratorOptions(name_prefix="D").name_prefix) == repr(hep.diagram.Naming.named("D"))
 
         Parameters
         ----------
@@ -4141,9 +6289,9 @@ class NumeratorOptions:
             Global numerator prefactor; None uses one.
         projector : Expression | None
             Optional numerator projector.
-        naming : Naming | str | None
-            Explicit graph naming policy; a string is the prefix of Naming.named(prefix), and
-            None requests no names.
+        name_prefix : Naming | str | None
+            Diagram names: a prefix such as ``"D"`` names them ``D0``, ``D1``, ... exactly as
+            ``Naming.named("D")``, and None requests no names.
         filter_zero_color : bool
             Remove diagrams whose constructed color numerator vanishes.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
@@ -4151,11 +6299,14 @@ class NumeratorOptions:
         """
     def __repr__(self) -> builtins.str:
         r"""
-        Return a compact representation of the configured options.
+        Return a constructor-style representation with the Python keyword names.
 
         Examples
         --------
-        >>> assert "NumeratorOptions" in repr(hep.diagram.NumeratorOptions())
+        >>> assert repr(hep.diagram.NumeratorOptions(name_prefix="D")) == (
+        ...     'NumeratorOptions(prefactor=1, projector=None, name_prefix=Naming.named("D"), '
+        ...     'filter_zero_color=False, loop_momentum_bases=[])'
+        ... )
         """
 
 @typing.final
@@ -4294,7 +6445,7 @@ class Orders:
         --------
         >>> orders = hep.diagram.Orders().perturbative("QCD", 1)
         >>> model = hep.Model.standard_model()
-        >>> request = model.process([21, 21], [21, 21]).cross_section(loops=hep.diagram.Loops.forward(1), orders=orders)
+        >>> request = model.process([21, 21], [21, 21]).cross_section_request(loops=1, orders=orders)
 
         Parameters
         ----------
@@ -4505,7 +6656,7 @@ class PreparedDiagram:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> generated = request.generate()
     >>> diagram = generated[0]
     >>> assert diagram.loops == 0 and diagram.aut >= 1
@@ -4678,7 +6829,7 @@ class PreparedEdge:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> generated = request.generate()
     >>> diagram = generated[0]
     >>> edge = diagram.edges[0]
@@ -4741,7 +6892,7 @@ class PreparedLeg:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> generated = request.generate()
     >>> diagram = generated[0]
     >>> attachment, leg, edge_index = diagram.legs[0]
@@ -4786,22 +6937,26 @@ class Process:
     r"""
     The incoming and outgoing particles of a scattering process, checked against a model.
 
-    Create a process with ``Model.process``. It fixes only the external particles; choose
-    what to generate with ``amplitude`` (amplitude diagrams at a given loop order) or
-    ``cross_section`` (forward-scattering graphs with physical cuts). Both return a
-    ``Request`` that holds the loop order, coupling orders and topology rules.
+    Create a process with ``Model.process``. It fixes only the external particles; each
+    method is named after what it returns:
 
-    Pipeline: ``Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram /
-    Amplitude``.
+    - ``generate_diagrams(loops=...)``: a ``FeynmanDiagramSet`` of amplitude diagrams with
+      numerators;
+    - ``amplitude(loops=...)``: their coherent sum, an ``Amplitude``;
+    - ``cross_section(loops=...)``: forward-scattering graphs with physical cuts;
+    - ``amplitude_request(...)`` and ``cross_section_request(...)``: reusable requests to
+      refine, count, explain or generate in stages.
+
+    Pipeline: ``Model -> Process -> FeynmanDiagramSet -> FeynmanDiagram / Amplitude``.
 
     Examples
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
     >>> process = model.process(["e-", "e+"], ["a", "a"])
-    >>> request = process.amplitude(loops=hep.diagram.Loops.total(0))
-    >>> assert request.count().complete
-    >>> diagrams = process.amplitude(loops=0).build(naming="D")
+    >>> diagrams = process.generate_diagrams(loops=0, name_prefix="D")
+    >>> amplitude = process.amplitude(loops=0)
+    >>> assert process.amplitude_request(loops=0).count().complete
     """
     @property
     def model(self) -> Model:
@@ -4919,28 +7074,40 @@ class Process:
         alternatives : sequence[sequence[Particle | ParticleSelector | str | int]]
             Allowed outgoing particle lists.
         """
-    def amplitude(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None) -> Request:
+    def amplitude_request(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None) -> AmplitudeRequest:
         r"""
-        Request the Feynman diagrams of this process's scattering amplitude.
+        Create a reusable request for this process's amplitude diagrams.
 
         Only ``loops`` is required: ``loops=1`` asks for the one-loop diagrams and
         ``loops=(0, 1)`` for trees and one-loop diagrams together. Optionally constrain the
-        coupling ``orders`` (for example ``{"QED": 2}``), ``restrict`` the particles and
-        vertices, or pass ``topology=hep.diagram.TopologyRules.one_pi()`` for 1PI diagrams.
+        coupling ``orders`` (for example ``{"QED": 2}``), restrict the particles and vertices
+        (``exclude_particles=["H"]``), or select topologies (``one_pi=True`` for 1PI diagrams,
+        ``amputated=True``, or QGRAF options such as ``qgraf=["onepi", "nosnail"]``).
         A process with no external particles, ``model.process([], [])``, yields vacuum diagrams.
 
-        Creating the request does no work. Call ``build()`` on it for Feynman diagrams with
-        numerators, or ``count()`` and ``generate()`` to inspect the diagrams first.
+        The restriction and topology keywords build the ``Restrict`` and ``TopologyRules``
+        that ``restrict=`` and ``topology=`` otherwise take; pass each group in one form only.
+        Inline topology keywords start from ``TopologyRules.qgraf(qgraf)``, from
+        ``TopologyRules.amputated()`` for ``amputated=True``, or from ``TopologyRules()``, and
+        the field keywords override that start.
+
+        Creating the request does no work. Refine it with chained methods such as
+        ``snails()`` or ``exclude_particles([...])``, each returning a new request, then call
+        ``generate_diagrams()``, ``amplitude()``, ``count()`` or ``generate()``. For a single
+        result, ``generate_diagrams()`` and ``amplitude()`` on the process take the same
+        keywords.
 
         Examples
         --------
         Using the setup in the ``Process`` class example:
 
-        >>> request = process.amplitude(loops=0, orders={"QED": 2})
-        >>> diagrams = request.build(naming="D")
-        >>> amplitude = diagrams.into_amplitude()
-        >>> explicit = process.amplitude(loops=hep.diagram.Loops.total(0))
+        >>> request = process.amplitude_request(loops=0, orders={"QED": 2})
+        >>> assert request.count().complete
+        >>> explicit = process.amplitude_request(loops=hep.diagram.Loops.total(0))
         >>> assert repr(request.loops) == repr(explicit.loops)
+        >>> loop = process.amplitude_request(loops=1, one_pi=True, exclude_particles=["H"])
+        >>> chained = process.amplitude_request(loops=1).one_pi().exclude_particles(["H"])
+        >>> assert repr(loop.topology()) == repr(chained.topology()) == repr(hep.diagram.TopologyRules.one_pi())
 
         Parameters
         ----------
@@ -4951,44 +7118,168 @@ class Process:
             Coupling-order constraints. A mapping such as ``{"QED": 2}`` constrains plain
             orders, exactly as ``Orders(plain=...)``; use Orders for squared orders.
         restrict : Restrict or None, optional
-            Allowed or excluded particles and vertices, checked against the model.
+            Allowed or excluded particles and vertices, checked against the model. Mutually
+            exclusive with the four restriction keywords below.
+        only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline Restrict clause: allowed internal particle species.
+        exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline Restrict clause: excluded internal particle species.
+        only_vertices : sequence[VertexRule | str] or None, optional
+            Inline Restrict clause: allowed vertex rules.
+        exclude_vertices : sequence[VertexRule | str] or None, optional
+            Inline Restrict clause: excluded vertex rules.
         topology : TopologyRules or None, optional
             Topology rules such as ``TopologyRules.one_pi()``; None keeps every topology.
+            Mutually exclusive with the topology keywords below.
+        one_pi : bool | 'loops' or None, optional
+            Inline topology field: True keeps one-particle irreducible (1PI) diagrams at every
+            loop order, and ``"loops"`` keeps trees and requires 1PI from one loop on.
+            Mutually exclusive with bridges and qgraf.
+        amputated : bool or None, optional
+            Inline topology preset: True starts from ``TopologyRules.amputated()``, vetoing
+            self-energy insertions on external legs, tadpoles and snails.
+        qgraf : str | sequence[str] or None, optional
+            Inline topology preset: QGRAF options, as in ``TopologyRules.qgraf``. Mutually
+            exclusive with one_pi, amputated and bridges.
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
+            Inline topology field: bridge policy; an int ``n`` means ``Bridges.at_most(n)``.
+        self_loops : bool or None, optional
+            Inline topology field: allow graph edges joining a vertex to itself.
+        zero_flow_edges : bool or None, optional
+            Inline topology field: allow edges carrying identically zero momentum.
+        max_vertices : int or None, optional
+            Inline topology field: upper bound on the number of internal vertices.
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of self-energy insertions on external legs whose loop
+            carries the leg momentum, as GammaLoop's ``--filter-selfenergies``.
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of every loop insertion on an external leg, snails and
+            tadpoles cut off with the leg included, as QGRAF's ``onshell``.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: tadpole veto.
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: snail veto.
+        fermion_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: allowed number of closed fermion loops.
+        factorized_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: allowed number of factorized loops.
         symmetrize : Symmetrize or None, optional
             Symmetrize over permutations of the external legs; off by default.
         prune_skeletons : Callable[[SkeletonView], bool] or None, optional
             Called on partial particle-agnostic topologies while they grow; return False to
             prune the topology and every diagram grown from it. Same as
-            ``Request.prune_skeletons``.
+            ``AmplitudeRequest.prune_skeletons``.
         prune_dressings : Callable[[DressingView], bool] or None, optional
             Called on partial particle assignments; return False to prune the assignment and
-            every refinement. Same as ``Request.prune_dressings``.
+            every refinement. Same as ``AmplitudeRequest.prune_dressings``.
         select : Callable[[GenerationDiagramView], bool] or None, optional
             Called once on every complete diagram; return False to drop it. Same as
-            ``Request.select``.
+            ``AmplitudeRequest.select``.
+
+        Raises
+        ------
+        TypeError
+            If restrict or topology is combined with any non-None keyword of its group
+            (including ``amputated=False`` or ``one_pi=False``), if one_pi is combined with
+            bridges, or if qgraf is combined with one_pi, amputated or bridges.
+        ValueError
+            If qgraf names a QGRAF option without a topology-rule equivalent.
         """
-    def cross_section(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, topology: typing.Optional[TopologyRules] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None) -> Request:
+    def amplitude(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, amplitude_options: typing.Optional[AmplitudeOptions] = None, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Amplitude:
         r"""
-        Request the forward-scattering graphs of this process's cross section.
+        Generate this process's amplitude diagrams, apply the Feynman rules and sum them
+        coherently into an ``Amplitude``.
 
-        Each generated graph glues an amplitude to a conjugate amplitude, and its physical
-        cuts (Cutkosky cuts through the final state) are enumerated as well. ``loops`` counts
-        the loops of the whole forward graph, so a two-particle final state starts at
-        ``loops=1`` at tree level and each further order adds real and virtual corrections.
-        ``cuts`` restricts which cuts are kept; the other options match ``amplitude``.
-
-        Creating the request does no work. Call ``build()`` on it for Feynman diagrams with
-        numerators, or ``count()`` and ``generate()`` to inspect the graphs first.
+        Equal to ``amplitude_request(...).amplitude(...)``, or to
+        ``generate_diagrams(...).to_amplitude(...)`` under one Run. The keywords describing
+        what to generate are those of ``amplitude_request``; amplitude settings go either in
+        ``amplitude_options=AmplitudeOptions(...)`` or inline as ``dimension=`` and ``real=``,
+        and numerator settings as in ``generate_diagrams``.
 
         Examples
         --------
         Using the setup in the ``Process`` class example:
 
-        >>> forward = process.cross_section(loops=1, cuts=hep.diagram.Cuts(blobs=1, spectators=0))
+        >>> amplitude = process.amplitude(loops=0)
+        >>> squared = amplitude.squared()
+        >>> in_four = process.amplitude(loops=0, orders={"QED": 2}, dimension=4, name_prefix="D")
+
+        Parameters
+        ----------
+        loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
+            Loop order, coupling orders, restrictions and external-leg symmetrization.
+        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
+            Inline Restrict clauses.
+        topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
+            Topology rules, or their inline presets and fields.
+        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
+            Further inline topology fields.
+        prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
+            Generation hooks.
+        dimension : Expression | int | str | None
+            Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
+        real : sequence[Expression] | None
+            Inline AmplitudeOptions field: additional expressions treated as real under
+            complex conjugation.
+        amplitude_options : AmplitudeOptions | None
+            Complete amplitude settings; mutually exclusive with dimension and real.
+        options : NumeratorOptions | None
+            Complete numerator settings; mutually exclusive with the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            For conflicting request keywords as in ``amplitude_request``, or if
+            amplitude_options is combined with dimension or real, options with an inline
+            NumeratorOptions field, or run with threads.
+        ValueError
+            If qgraf names a QGRAF option without a topology-rule equivalent.
+        """
+    def cross_section_request(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None) -> CrossSectionRequest:
+        r"""
+        Create a reusable request for this process's cross-section graphs.
+
+        Each generated forward-scattering graph glues an amplitude to a conjugate amplitude,
+        and its physical cuts (Cutkosky cuts through the final state) are enumerated as well.
+        ``loops`` counts the loops of the whole forward graph, so a two-particle final state
+        starts at ``loops=1`` at tree level and each further order adds real and virtual
+        corrections. ``cuts`` restricts which cuts are kept; the other keywords match
+        ``amplitude_request``.
+
+        There is no ``one_pi=`` keyword: the forward graph of a two-particle final state
+        already contains a loop at tree level, and a 1PI requirement removes its physical
+        s-channel bridges. Pass ``bridges=`` or ``topology=`` to bound bridges deliberately.
+
+        Creating the request does no work. Refine it with chained methods such as
+        ``cuts(...)`` or ``snails()``, then call ``generate_diagrams()``, ``count()`` or
+        ``generate()``; ``Process.cross_section`` takes the same keywords for a single result.
+
+        Examples
+        --------
+        Using the setup in the ``Process`` class example:
+
+        >>> forward = process.cross_section_request(loops=1, cuts=hep.diagram.Cuts(blobs=1, spectators=0))
         >>> compact = forward.generate()
-        >>> explicit = process.cross_section(loops=hep.diagram.Loops.forward(1),
+        >>> explicit = process.cross_section_request(loops=hep.diagram.Loops.forward(1),
         ...     cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)))
         >>> assert repr(forward.loops) == repr(explicit.loops)
+        >>> photons = process.cross_section_request(loops=1, only_particles=["e-", "a"], snails="all")
+        >>> assert photons.topology().snails.enabled()
 
         Parameters
         ----------
@@ -4999,9 +7290,47 @@ class Process:
             Plain, squared, and perturbative coupling-order constraints. A mapping such as
             ``{"QED": 2}`` constrains plain orders, exactly as ``Orders(plain=...)``.
         restrict : Restrict or None, optional
-            Allowed or excluded particles and vertices, checked against the model.
+            Allowed or excluded particles and vertices, checked against the model. Mutually
+            exclusive with the four restriction keywords below.
+        only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline Restrict clause: allowed internal particle species.
+        exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline Restrict clause: excluded internal particle species.
+        only_vertices : sequence[VertexRule | str] or None, optional
+            Inline Restrict clause: allowed vertex rules.
+        exclude_vertices : sequence[VertexRule | str] or None, optional
+            Inline Restrict clause: excluded vertex rules.
         topology : TopologyRules or None, optional
-            Topology rules for the forward graphs; None keeps every topology.
+            Topology rules for the forward graphs; None keeps every topology. Mutually
+            exclusive with the topology keywords below.
+        amputated : bool or None, optional
+            Inline topology preset: True starts from ``TopologyRules.amputated()``.
+        qgraf : str | sequence[str] or None, optional
+            Inline topology preset: QGRAF options, as in ``TopologyRules.qgraf``. Mutually
+            exclusive with amputated and bridges.
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
+            Inline topology field: bridge policy of the forward graphs; an int ``n`` means
+            ``Bridges.at_most(n)``.
+        self_loops : bool or None, optional
+            Inline topology field: allow graph edges joining a vertex to itself.
+        zero_flow_edges : bool or None, optional
+            Inline topology field: allow edges carrying identically zero momentum.
+        max_vertices : int or None, optional
+            Inline topology field: upper bound on the number of internal vertices.
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of self-energy insertions on external legs whose loop
+            carries the leg momentum, as GammaLoop's ``--filter-selfenergies``.
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of every loop insertion on an external leg, snails and
+            tadpoles cut off with the leg included, as QGRAF's ``onshell``.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: tadpole veto.
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: snail veto.
+        fermion_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: allowed number of closed fermion loops.
+        factorized_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: allowed number of factorized loops.
         cuts : Cuts or None, optional
             Which physical cuts to keep; blobs and spectators are unrestricted by default.
         symmetrize : Symmetrize or None, optional
@@ -5009,13 +7338,275 @@ class Process:
         prune_skeletons : Callable[[SkeletonView], bool] or None, optional
             Called on partial particle-agnostic topologies while they grow; return False to
             prune the topology and every diagram grown from it. Same as
-            ``Request.prune_skeletons``.
+            ``CrossSectionRequest.prune_skeletons``.
         prune_dressings : Callable[[DressingView], bool] or None, optional
             Called on partial particle assignments; return False to prune the assignment and
-            every refinement. Same as ``Request.prune_dressings``.
+            every refinement. Same as ``CrossSectionRequest.prune_dressings``.
         select : Callable[[GenerationDiagramView], bool] or None, optional
             Called once on every complete diagram; return False to drop it. Same as
-            ``Request.select``.
+            ``CrossSectionRequest.select``.
+
+        Raises
+        ------
+        TypeError
+            If restrict or topology is combined with any non-None keyword of its group
+            (including ``amputated=False``), or if qgraf is combined with amputated or bridges.
+        ValueError
+            If qgraf names a QGRAF option without a topology-rule equivalent.
+        """
+    @overload
+    def generate_diagrams(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[True] = True, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Generate this process's amplitude diagrams and apply the Feynman rules: the usual way
+        to obtain diagrams.
+
+        Returns a ``FeynmanDiagramSet`` of ``FeynmanDiagram`` objects with numerators; pass
+        ``name_prefix="D"`` to name them ``D0``, ``D1``, ... With ``numerators=False`` it returns
+        the compact ``DiagramSet`` instead, to inspect or select before
+        ``DiagramSet.apply_feynman_rules()``. The keywords describing what to generate are those of
+        ``amplitude_request``: ``process.generate_diagrams(loops=1, one_pi=True)`` equals
+        ``process.amplitude_request(loops=1, one_pi=True).generate_diagrams()``.
+
+        Examples
+        --------
+        Using the setup in the ``Process`` class example:
+
+        >>> diagrams = process.generate_diagrams(loops=0, name_prefix="D")
+        >>> assert all(diagram.name.startswith("D") for diagram in diagrams)
+        >>> compact = process.generate_diagrams(loops=0, numerators=False, threads=1)
+        >>> assert len(compact.apply_feynman_rules()) == len(diagrams)
+
+        Parameters
+        ----------
+        loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
+            Loop order, coupling orders, restrictions and external-leg symmetrization.
+        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
+            Inline Restrict clauses.
+        topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
+            Topology rules, or their inline presets and fields.
+        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
+            Further inline topology fields.
+        prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
+            Generation hooks.
+        numerators : bool
+            True (the default) to apply the Feynman rules, False for compact diagrams.
+        options : NumeratorOptions | None
+            Complete numerator settings; requires numerators=True and is mutually exclusive with
+            the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            For conflicting request keywords as in ``amplitude_request``, if a numerator setting is
+            given with numerators=False, if options is combined with an inline field, or run with
+            threads.
+        ValueError
+            If qgraf names a QGRAF option without a topology-rule equivalent.
+        """
+    @overload
+    def generate_diagrams(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[False], options: None = None, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: None = None, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
+        r"""
+        Generate this process's amplitude diagrams and apply the Feynman rules: the usual way
+        to obtain diagrams.
+
+        Returns a ``FeynmanDiagramSet`` of ``FeynmanDiagram`` objects with numerators; pass
+        ``name_prefix="D"`` to name them ``D0``, ``D1``, ... With ``numerators=False`` it returns
+        the compact ``DiagramSet`` instead, to inspect or select before
+        ``DiagramSet.apply_feynman_rules()``. The keywords describing what to generate are those of
+        ``amplitude_request``: ``process.generate_diagrams(loops=1, one_pi=True)`` equals
+        ``process.amplitude_request(loops=1, one_pi=True).generate_diagrams()``.
+
+        Examples
+        --------
+        Using the setup in the ``Process`` class example:
+
+        >>> diagrams = process.generate_diagrams(loops=0, name_prefix="D")
+        >>> assert all(diagram.name.startswith("D") for diagram in diagrams)
+        >>> compact = process.generate_diagrams(loops=0, numerators=False, threads=1)
+        >>> assert len(compact.apply_feynman_rules()) == len(diagrams)
+
+        Parameters
+        ----------
+        loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
+            Loop order, coupling orders, restrictions and external-leg symmetrization.
+        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
+            Inline Restrict clauses.
+        topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
+            Topology rules, or their inline presets and fields.
+        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
+            Further inline topology fields.
+        prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
+            Generation hooks.
+        numerators : bool
+            True (the default) to apply the Feynman rules, False for compact diagrams.
+        options : NumeratorOptions | None
+            Complete numerator settings; requires numerators=True and is mutually exclusive with
+            the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            For conflicting request keywords as in ``amplitude_request``, if a numerator setting is
+            given with numerators=False, if options is combined with an inline field, or run with
+            threads.
+        ValueError
+            If qgraf names a QGRAF option without a topology-rule equivalent.
+        """
+    @overload
+    def cross_section(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[True] = True, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Generate this process's cross-section graphs and apply the Feynman rules.
+
+        Returns a ``FeynmanDiagramSet`` of forward-scattering graphs with their physical cuts and
+        numerators; with ``numerators=False`` it returns the compact ``DiagramSet`` instead. The
+        keywords describing what to generate are those of ``cross_section_request``:
+        ``process.cross_section(loops=1, cuts=...)`` equals
+        ``process.cross_section_request(loops=1, cuts=...).generate_diagrams()``.
+
+        Examples
+        --------
+        Using the setup in the ``Process`` class example:
+
+        >>> one_cut = hep.diagram.Cuts(blobs=1, spectators=0)
+        >>> graphs = process.cross_section(loops=1, cuts=one_cut, snails="all", name_prefix="S")
+        >>> compact = process.cross_section(loops=1, cuts=one_cut, snails="all", numerators=False)
+        >>> assert len(graphs) == len(compact)
+
+        Parameters
+        ----------
+        loops, orders, restrict, cuts, symmetrize : see ``Process.cross_section_request``
+            Forward loop order, coupling orders, restrictions, physical cuts and external-leg
+            symmetrization.
+        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.cross_section_request``
+            Inline Restrict clauses.
+        topology, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.cross_section_request``
+            Topology rules, or their inline presets and fields.
+        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.cross_section_request``
+            Further inline topology fields.
+        prune_skeletons, prune_dressings, select : see ``Process.cross_section_request``
+            Generation hooks.
+        numerators : bool
+            True (the default) to apply the Feynman rules, False for compact graphs.
+        options : NumeratorOptions | None
+            Complete numerator settings; requires numerators=True and is mutually exclusive with
+            the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: graph-name prefix such as ``"S"``, or a naming policy;
+            None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove graphs whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            For conflicting request keywords as in ``cross_section_request``, if a numerator
+            setting is given with numerators=False, if options is combined with an inline field, or
+            run with threads.
+        ValueError
+            If qgraf names a QGRAF option without a topology-rule equivalent.
+        """
+    @overload
+    def cross_section(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[False], options: None = None, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: None = None, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
+        r"""
+        Generate this process's cross-section graphs and apply the Feynman rules.
+
+        Returns a ``FeynmanDiagramSet`` of forward-scattering graphs with their physical cuts and
+        numerators; with ``numerators=False`` it returns the compact ``DiagramSet`` instead. The
+        keywords describing what to generate are those of ``cross_section_request``:
+        ``process.cross_section(loops=1, cuts=...)`` equals
+        ``process.cross_section_request(loops=1, cuts=...).generate_diagrams()``.
+
+        Examples
+        --------
+        Using the setup in the ``Process`` class example:
+
+        >>> one_cut = hep.diagram.Cuts(blobs=1, spectators=0)
+        >>> graphs = process.cross_section(loops=1, cuts=one_cut, snails="all", name_prefix="S")
+        >>> compact = process.cross_section(loops=1, cuts=one_cut, snails="all", numerators=False)
+        >>> assert len(graphs) == len(compact)
+
+        Parameters
+        ----------
+        loops, orders, restrict, cuts, symmetrize : see ``Process.cross_section_request``
+            Forward loop order, coupling orders, restrictions, physical cuts and external-leg
+            symmetrization.
+        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.cross_section_request``
+            Inline Restrict clauses.
+        topology, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.cross_section_request``
+            Topology rules, or their inline presets and fields.
+        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.cross_section_request``
+            Further inline topology fields.
+        prune_skeletons, prune_dressings, select : see ``Process.cross_section_request``
+            Generation hooks.
+        numerators : bool
+            True (the default) to apply the Feynman rules, False for compact graphs.
+        options : NumeratorOptions | None
+            Complete numerator settings; requires numerators=True and is mutually exclusive with
+            the inline fields below.
+        prefactor : Expression | None
+            Inline NumeratorOptions field: global numerator prefactor.
+        projector : Expression | None
+            Inline NumeratorOptions field: optional numerator projector.
+        name_prefix : Naming | str | None
+            Inline NumeratorOptions field: graph-name prefix such as ``"S"``, or a naming policy;
+            None requests no names.
+        filter_zero_color : bool | None
+            Inline NumeratorOptions field: remove graphs whose color numerator vanishes.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            Inline NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name.
+        run : Run | None
+            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            For conflicting request keywords as in ``cross_section_request``, if a numerator
+            setting is given with numerators=False, if options is combined with an inline field, or
+            run with threads.
+        ValueError
+            If qgraf names a QGRAF option without a topology-rule equivalent.
         """
 
 @typing.final
@@ -5165,486 +7756,51 @@ class Range:
         """
 
 @typing.final
-class Request:
-    r"""
-    What to generate for a process: loop order, coupling orders, restrictions and topology.
-
-    Obtain a request from ``Process.amplitude`` or ``Process.cross_section``; creating it does
-    no work. Then call one of
-
-    - ``build()``: generate the diagrams and construct their numerators, giving a
-      ``BuiltDiagramSet`` of ``FeynmanDiagram`` objects (``into_amplitude()`` sums them);
-    - ``count()``: exact diagram counts without constructing anything;
-    - ``generate()``: compact diagrams without numerators, to inspect or filter before
-      ``route()`` or ``build()``.
-
-    Pipeline: ``Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram /
-    Amplitude``; ``generate()`` and ``route()`` are optional intermediate stages.
-
-    The physics criteria are fixed when the request is created. Python predicates prune or
-    select diagrams while they are generated: pass them to ``Process.amplitude`` or register
-    them with the ``prune_skeletons``, ``prune_dressings`` and ``select`` decorators.
-    Registering a hook again replaces the previous one; the decorated function is returned
-    unchanged.
-
-    Examples
-    --------
-    >>> from symbolica.community import hepkit as hep
-    >>> model = hep.Model.standard_model()
-    >>> process = model.process(["e-", "e+"], ["a", "a"])
-    >>> request = process.amplitude(loops=hep.diagram.Loops.total(0))
-    >>> generated = request.generate(run=hep.diagram.Run(threads=1))
-    >>> assert generated.report.completed and len(generated) > 0
-    """
-    @property
-    def check_heredity(self) -> builtins.bool:
-        r"""
-        Enable native hereditary-pruning checks for this Python request.
-        Either this preference or ``Run(check_heredity=True)`` enables checking; False
-        never disables an explicitly enabled Run. This preference is not persisted.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> request.check_heredity = True
-        >>> assert request.check_heredity and request.count().complete
-        """
-    @check_heredity.setter
-    def check_heredity(self, value: builtins.bool) -> None:
-        r"""
-        Set the request-local preference for native hereditary-pruning checks.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> request.check_heredity = True
-        >>> checked = request.count(run=hep.diagram.Run(threads=1))
-        >>> assert checked.complete
-
-        Parameters
-        ----------
-        value : bool
-            Enable checking for this request; False does not override an enabled Run.
-        """
-    @property
-    def class_dressings(self) -> builtins.bool:
-        r"""
-        Permit dressing hooks to inspect unresolved flavour classes (default False).
-        Rejection must hold for every refinement. By default these states are skipped
-        for both calling-thread and worker hooks, delaying particle-only pruning safely.
-        This preference is not persisted.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> request.class_dressings = True
-        >>> assert request.class_dressings
-        """
-    @class_dressings.setter
-    def class_dressings(self, value: builtins.bool) -> None:
-        r"""
-        Opt dressing hooks into class states.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> request.class_dressings = True
-        >>> assert request.class_dressings
-
-        Parameters
-        ----------
-        value : bool
-            Whether the hook understands all refinements of a class.
-        """
-    @property
-    def process(self) -> Process:
-        r"""
-        Validated external-state definition.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> assert request.process.incoming == process.incoming
-        """
-    @property
-    def loops(self) -> Loops:
-        r"""
-        Required loop domain and inclusive limits.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> bounds = request.loops
-        """
-    @property
-    def orders(self) -> Orders:
-        r"""
-        Coupling-order constraints.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> criteria = request.orders
-        """
-    @property
-    def restrict(self) -> Restrict:
-        r"""
-        Particle and interaction restrictions.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> species = request.restrict
-        """
-    @property
-    def topology(self) -> TopologyRules:
-        r"""
-        Topology criteria.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> assert request.topology.self_loops
-        """
-    @property
-    def cuts(self) -> Cuts:
-        r"""
-        Physical cut criteria.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> assert request.cuts.blobs.maximum is None
-        """
-    @property
-    def symmetrize(self) -> Symmetrize:
-        r"""
-        External-state symmetry choices.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> symmetry = request.symmetrize
-        """
-    def generate(self, *, run: typing.Optional[Run] = None) -> DiagramSet:
-        r"""
-        Generate compact diagrams without constructing their numerators.
-
-        The result is a ``DiagramSet`` that is cheap to count, iterate and render. Call
-        ``build()`` on it to construct Feynman diagrams, or use ``Request.build()`` directly
-        when no inspection is needed.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> compact = request.generate(run=hep.diagram.Run(threads=1))
-        >>> assert len(compact) == request.count().diagrams
-
-        Parameters
-        ----------
-        run : Run or None, optional
-            Execution controls; None uses Run defaults.
-        """
-    def build(self, options: typing.Optional[NumeratorOptions] = None, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, naming: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
-        r"""
-        Generate the diagrams and construct their Feynman rules and numerators.
-
-        This is the usual way to obtain diagrams: it equals ``generate().build(...)`` under
-        one Run. Pass ``naming="D"`` to name the diagrams ``D0``, ``D1``, ... and call
-        ``into_amplitude()`` on the result to sum them into an ``Amplitude``.
-
-        Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings
-        apply to generation exactly as in :meth:`generate`. When this call returns normally
-        (including an incomplete result after cancellation), progress receives one terminal
-        ``Stage.Done`` after numerator construction; errors raise before emitting ``Stage.Done``.
-        The result is a BuiltDiagramSet, not an amplitude: call ``into_amplitude()`` to check
-        completion and keep squared-order pairs.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> built = request.build(naming="D", run=hep.diagram.Run(threads=1))
-        >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
-        >>> amplitude = built.into_amplitude()
-
-        Parameters
-        ----------
-        options : NumeratorOptions | None
-            Complete numerator options; mutually exclusive with any non-None keyword field below.
-        prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
-        projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
-        naming : Naming | str | None
-            Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
-        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
-        run : Run | None
-            Execution settings, cancellation, and progress for generation and construction.
-
-        Raises
-        ------
-        TypeError
-            If options is combined with any non-None inline NumeratorOptions field (including
-            filter_zero_color=False).
-        """
-    def count(self, *, run: typing.Optional[Run] = None) -> Counts:
-        r"""
-        Count physical assignments and exact weights without constructing diagrams.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> counts = request.count(run=hep.diagram.Run(threads=1))
-        >>> exact_weight = counts.sum_inv_aut
-
-        Parameters
-        ----------
-        run : Run or None, optional
-            Execution controls; no FeynmanDiagram or numerator is constructed.
-        """
-    def explain(self) -> PlanReport:
-        r"""
-        Explain active criteria without searching.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> report = request.explain()
-        >>> criteria = report.criteria
-        """
-    def _repr_html_(self) -> builtins.str:
-        r"""
-        Render this request's physics criteria and active hooks as an HTML summary card.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> html = request._repr_html_()
-        >>> assert "Generation request" in html
-        """
-    def __repr__(self) -> builtins.str:
-        r"""
-        Describe the current value.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> print(request)
-        """
-    @overload
-    def prune_skeletons(self, callback: collections.abc.Callable[[SkeletonView], builtins.bool], *, thread_safe: bool = False) -> collections.abc.Callable[[SkeletonView], builtins.bool]:
-        r"""
-        Register a hereditary topology predicate and return the original callable.
-
-        Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
-        The predicate receives a scoped ``symbolica.community.graph.SkeletonView`` of each
-        partial topology and returns ``False`` to prune it and every extension. Registration
-        replaces the previous topology hook. Worker permission applies only to this hook;
-        unmarked hooks and progress stay on the invoking thread.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> @request.prune_skeletons
-        ... def no_self_edges(view):
-        ...     return all(view.self_loops(v) == 0 for v in range(view.n_vertices))
-        >>> assert request.count().complete
-
-        Parameters
-        ----------
-        callback : Callable[[SkeletonView], bool] or None
-            Topology predicate. None returns a parameterized decorator.
-        thread_safe : bool
-            Permit the existing predicate worker; mutable graph snapshots require False.
-        """
-    @overload
-    def prune_skeletons(self, callback: None = None, *, thread_safe: bool = False) -> collections.abc.Callable[[collections.abc.Callable[[SkeletonView], builtins.bool]], collections.abc.Callable[[SkeletonView], builtins.bool]]:
-        r"""
-        Register a hereditary topology predicate and return the original callable.
-
-        Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
-        The predicate receives a scoped ``symbolica.community.graph.SkeletonView`` of each
-        partial topology and returns ``False`` to prune it and every extension. Registration
-        replaces the previous topology hook. Worker permission applies only to this hook;
-        unmarked hooks and progress stay on the invoking thread.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> @request.prune_skeletons
-        ... def no_self_edges(view):
-        ...     return all(view.self_loops(v) == 0 for v in range(view.n_vertices))
-        >>> assert request.count().complete
-
-        Parameters
-        ----------
-        callback : Callable[[SkeletonView], bool] or None
-            Topology predicate. None returns a parameterized decorator.
-        thread_safe : bool
-            Permit the existing predicate worker; mutable graph snapshots require False.
-        """
-    @overload
-    def prune_dressings(self, callback: collections.abc.Callable[[DressingView], builtins.bool], *, thread_safe: bool = False) -> collections.abc.Callable[[DressingView], builtins.bool]:
-        r"""
-        Register a hereditary field-assignment predicate and return the original callable.
-
-        Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
-        The predicate receives a scoped ``symbolica.community.graph.DressingView`` of each
-        partial particle assignment and returns ``False`` to prune it and every refinement.
-        Registration replaces the previous dressing hook. States with unresolved flavour
-        classes are skipped unless ``request.class_dressings = True`` opts in. An opted-in
-        rejection must hold for every refinement. The scoped view expires after each call;
-        retain an explicit graph snapshot only on the invoking thread.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> @request.prune_dressings(thread_safe=True)
-        ... def no_gluon_ghosts(view):
-        ...     return all(abs(getattr(stub.data, "pdg_code", 0)) != 9000005
-        ...                for _, _, stub in view.edges() if stub is not None)
-        >>> assert request.count(run=hep.diagram.Run(threads=1)).complete
-
-        Parameters
-        ----------
-        callback : Callable[[DressingView], bool] or None
-            Field-assignment predicate. None returns a parameterized decorator.
-        thread_safe : bool
-            Permit this hook to run on the existing predicate worker.
-        """
-    @overload
-    def prune_dressings(self, callback: None = None, *, thread_safe: bool = False) -> collections.abc.Callable[[collections.abc.Callable[[DressingView], builtins.bool]], collections.abc.Callable[[DressingView], builtins.bool]]:
-        r"""
-        Register a hereditary field-assignment predicate and return the original callable.
-
-        Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
-        The predicate receives a scoped ``symbolica.community.graph.DressingView`` of each
-        partial particle assignment and returns ``False`` to prune it and every refinement.
-        Registration replaces the previous dressing hook. States with unresolved flavour
-        classes are skipped unless ``request.class_dressings = True`` opts in. An opted-in
-        rejection must hold for every refinement. The scoped view expires after each call;
-        retain an explicit graph snapshot only on the invoking thread.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> @request.prune_dressings(thread_safe=True)
-        ... def no_gluon_ghosts(view):
-        ...     return all(abs(getattr(stub.data, "pdg_code", 0)) != 9000005
-        ...                for _, _, stub in view.edges() if stub is not None)
-        >>> assert request.count(run=hep.diagram.Run(threads=1)).complete
-
-        Parameters
-        ----------
-        callback : Callable[[DressingView], bool] or None
-            Field-assignment predicate. None returns a parameterized decorator.
-        thread_safe : bool
-            Permit this hook to run on the existing predicate worker.
-        """
-    @overload
-    def select(self, callback: collections.abc.Callable[[GenerationDiagramView], builtins.bool], *, thread_safe: bool = False) -> collections.abc.Callable[[GenerationDiagramView], builtins.bool]:
-        r"""
-        Register a complete-diagram predicate and return the original callable.
-
-        Use ``@request.select`` or ``@request.select(thread_safe=True)``. The predicate
-        receives a scoped ``symbolica.community.graph.GenerationDiagramView`` of each complete
-        diagram and returns ``False`` to drop it. Registration replaces the previous selection
-        hook. This terminal predicate need not be hereditary.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> @request.select
-        ... def two_vertices(view):
-        ...     return view.n_vertices == 2
-        >>> selected = request.generate()
-        >>> assert all(len(diagram.rules) == 2 for diagram in selected)
-
-        Parameters
-        ----------
-        callback : Callable[[GenerationDiagramView], bool] or None
-            Complete-diagram predicate. None returns a parameterized decorator.
-        thread_safe : bool
-            Permit this hook to run on the existing predicate worker.
-        """
-    @overload
-    def select(self, callback: None = None, *, thread_safe: bool = False) -> collections.abc.Callable[[collections.abc.Callable[[GenerationDiagramView], builtins.bool]], collections.abc.Callable[[GenerationDiagramView], builtins.bool]]:
-        r"""
-        Register a complete-diagram predicate and return the original callable.
-
-        Use ``@request.select`` or ``@request.select(thread_safe=True)``. The predicate
-        receives a scoped ``symbolica.community.graph.GenerationDiagramView`` of each complete
-        diagram and returns ``False`` to drop it. Registration replaces the previous selection
-        hook. This terminal predicate need not be hereditary.
-
-        Examples
-        --------
-        Using the setup in the ``Request`` class example:
-
-        >>> @request.select
-        ... def two_vertices(view):
-        ...     return view.n_vertices == 2
-        >>> selected = request.generate()
-        >>> assert all(len(diagram.rules) == 2 for diagram in selected)
-
-        Parameters
-        ----------
-        callback : Callable[[GenerationDiagramView], bool] or None
-            Complete-diagram predicate. None returns a parameterized decorator.
-        thread_safe : bool
-            Permit this hook to run on the existing predicate worker.
-        """
-
-@typing.final
 class Restrict:
     r"""
     Restrict which particles and vertices may appear inside generated diagrams.
 
-    Chain ``only_*`` (allow lists) and ``exclude_*`` (deny lists) methods and pass the result
-    as ``restrict=`` to ``Process.amplitude`` or ``Process.cross_section``; names are checked
-    against the request's model. Several allow lists intersect, exclusions accumulate, and an
-    explicit empty allow list selects nothing.
+    Construct a restriction from keyword clauses, such as
+    ``hep.diagram.Restrict(exclude_particles=["H"])``, and pass it as ``restrict=`` to a
+    ``Process`` generation method such as ``Process.generate_diagrams`` or
+    ``Process.amplitude_request``; they also accept the same clauses directly as keywords, and
+    requests extend theirs with ``restrict()`` or ``exclude_particles()``. Names are checked against the request's model. The ``only_*`` and
+    ``exclude_*`` methods return extended restrictions: several allow lists intersect,
+    exclusions accumulate, and an explicit empty allow list selects nothing.
 
     Examples
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> restriction = hep.diagram.Restrict().only_particles([11, 22])
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
+    >>> restriction = hep.diagram.Restrict(only_particles=[11, 22])
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
+    >>> inline = model.process([11, -11], [22, 22]).amplitude_request(loops=0, only_particles=[11, 22])
+    >>> assert repr(inline.restrict()) == repr(request.restrict())
     """
-    def __new__(cls) -> Restrict:
+    def __new__(cls, *, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None) -> Restrict:
         r"""
-        Start with unrestricted particles and vertices.
+        Restrict the particles and vertices allowed inside generated diagrams.
+
+        Each keyword adds one clause; omitted or None clauses leave particles and vertices
+        unrestricted, so ``Restrict()`` allows everything.
 
         Examples
         --------
-        >>> restriction = hep.diagram.Restrict()
-        >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
+        >>> restriction = hep.diagram.Restrict(exclude_particles=["Z"], only_vertices=[])
+        >>> chained = hep.diagram.Restrict().exclude_particles(["Z"]).only_vertices([])
+        >>> assert repr(restriction) == repr(chained)
+        >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=hep.diagram.Restrict())
+
+        Parameters
+        ----------
+        only_particles : sequence[Particle | ParticleSelector | str | int] | None
+            Allowed internal particle species; an empty list allows none.
+        exclude_particles : sequence[Particle | ParticleSelector | str | int] | None
+            Excluded internal particle species.
+        only_vertices : sequence[VertexRule | str] | None
+            Allowed vertex rules; an empty list allows none.
+        exclude_vertices : sequence[VertexRule | str] | None
+            Excluded vertex rules.
         """
     def only_particles(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> Restrict:
         r"""
@@ -5653,7 +7809,7 @@ class Restrict:
         Examples
         --------
         >>> restriction = hep.diagram.Restrict().only_particles([11, 22])
-        >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
+        >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
 
         Parameters
         ----------
@@ -5667,7 +7823,7 @@ class Restrict:
         Examples
         --------
         >>> restriction = hep.diagram.Restrict().exclude_particles([11, 22])
-        >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
+        >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
 
         Parameters
         ----------
@@ -5681,7 +7837,7 @@ class Restrict:
         Examples
         --------
         >>> restriction = hep.diagram.Restrict().only_vertices([])
-        >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
+        >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
 
         Parameters
         ----------
@@ -5695,7 +7851,7 @@ class Restrict:
         Examples
         --------
         >>> restriction = hep.diagram.Restrict().exclude_vertices([])
-        >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
+        >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
 
         Parameters
         ----------
@@ -5709,7 +7865,7 @@ class Restrict:
         Examples
         --------
         >>> restriction = hep.diagram.Restrict().only_particles([11, 22]).merge(hep.diagram.Restrict().exclude_particles([13]))
-        >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
+        >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
 
         Parameters
         ----------
@@ -5734,9 +7890,9 @@ class RoutedSet:
     --------
     Using the setup in the ``DiagramSet`` class example:
 
-    >>> routed = generated.route(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named()))
+    >>> routed = generated.route(name_prefix="D")
     >>> selected = routed.select(hep.diagram.Selection(select=[routed[0].id]))
-    >>> built = selected.numerators()
+    >>> built = selected.apply_feynman_rules()
     """
     @property
     def report(self) -> GenerationReport:
@@ -5774,7 +7930,7 @@ class RoutedSet:
         index : int
             Retained position, allowing Python negative indices.
         """
-    def select(self, selection: Selection, *, run: typing.Optional[Run] = None) -> RoutedSet:
+    def select(self, selection: Selection, *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> RoutedSet:
         r"""
         Select IDs, names, pins or cuts before numerator construction; see the class example.
 
@@ -5783,29 +7939,47 @@ class RoutedSet:
         Using the class example:
 
         >>> selected = routed.select(hep.diagram.Selection(select=[routed[0].id]))
+        >>> assert len(routed.select(hep.diagram.Selection(), threads=1)) == len(routed)
 
         Parameters
         ----------
         selection : Selection
             Stable IDs, names, pins, vetoes and cuts to retain.
         run : Run | None
-            Scheduling, cancellation and progress for selection.
+            Scheduling, cancellation and progress for selection. Mutually exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If run and threads are both given.
         """
-    def numerators(self, *, run: typing.Optional[Run] = None) -> BuiltDiagramSet:
+    def apply_feynman_rules(self, *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
         r"""
-        Construct the retained geometries' numerators using the settings passed to route().
-        The Python result remains reusable; the independent construction consumes its copy.
+        Apply the model's Feynman rules to the retained geometries: construct each Feynman
+        diagram with its numerator, using the settings passed to route(). The routed set remains
+        reusable; the construction consumes an independent copy.
 
         Examples
         --------
         Using the class example:
 
-        >>> built = routed.numerators()
+        >>> built = routed.apply_feynman_rules()
+        >>> assert len(routed.apply_feynman_rules(threads=1)) == len(built)
 
         Parameters
         ----------
         run : Run | None
-            Scheduling, cancellation and progress for numerator construction.
+            Scheduling, cancellation and progress for numerator construction. Mutually
+            exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+        Raises
+        ------
+        TypeError
+            If run and threads are both given.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -5916,7 +8090,7 @@ class Run:
     >>> from symbolica.community import hepkit as hep
     >>> run = hep.diagram.Run(threads=1)
     >>> process = hep.Model.standard_model().process(["e-", "e+"], ["a", "a"])
-    >>> counts = process.amplitude(loops=hep.diagram.Loops.total(0)).count(run=run)
+    >>> counts = process.amplitude_request(loops=hep.diagram.Loops.total(0)).count(run=run)
     """
     @property
     def cancellation(self) -> CancellationToken:
@@ -6018,7 +8192,7 @@ class SignedRoutedDiagram:
     --------
     Using the setup in the ``DiagramSet`` class example:
 
-    >>> routed = generated.route(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named()))
+    >>> routed = generated.route(name_prefix="D")
     >>> first = routed[0]
     >>> assert first.sign in (-1, 1)
     >>> assert len(first.id) == 32
@@ -6175,7 +8349,7 @@ class Skeleton:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> generated = request.generate()
     >>> diagram = generated[0]
     >>> skeleton = diagram.skeleton
@@ -6305,7 +8479,7 @@ class SkeletonIterator:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> generated = request.generate()
     >>> skeletons = generated.skeletons
     >>> iterator = iter(skeletons)
@@ -6342,7 +8516,7 @@ class Skeletons:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> generated = request.generate()
     >>> skeletons = generated.skeletons
     >>> assert len(skeletons) > 0
@@ -6400,7 +8574,7 @@ class Subgraph(FeynmanDiagram):
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> region = diagram.filter(edge=lambda edge: not edge.is_external)
     >>> left = diagram.subgraph(nodes=[0])
@@ -6696,23 +8870,65 @@ class TopologyRules:
       self-energy insertions on external legs and tadpoles hanging off a propagator are
       removed as well.
     - ``TopologyRules.amputated()`` keeps one-particle reducible diagrams but vetoes
-      self-energy insertions on external legs, tadpoles and snails.
+      self-energy insertions on external legs, tadpoles and snails, as GammaLoop's
+      ``--filter-selfenergies --filter-tadpoles --filter-snails`` do.
 
     Strict 1PI also removes tree-level exchanges. For amplitude loop ranges that include tree
-    level, pass ``bridges=hep.diagram.Bridges.one_pi_in_loops()`` instead. Forward
+    level, pass ``one_pi="loops"`` (``Bridges.one_pi_in_loops()``) instead. Forward
     cross-section graphs for a two-particle final state already contain a loop at tree level,
     so any 1PI restriction can remove their physical s-channel bridges; keep
     ``hep.diagram.Bridges.any()`` (the default) or an explicit ``Bridges.at_most(...)`` for
     cross sections.
 
+    Strings abbreviate the common field values. ``bridges`` accepts ``"any"``, ``"one_pi"``
+    and ``"one_pi_in_loops"``, or a count ``n`` for ``Bridges.at_most(n)``. The
+    ``self_energies``, ``leg_insertions``, ``tadpoles`` and ``snails`` vetoes accept
+    ``"all"``, ``"massless"``, ``"massive"`` and ``"none"`` for ``Veto.all()``,
+    ``Veto.massless()``, ``Veto.massive()`` and ``Veto()``; a bool does not say which masses
+    to veto and is rejected.
+
+    Two vetoes remove insertions on external legs: an internal propagator that cuts off one
+    external leg together with a loop. ``self_energies`` follows GammaLoop's
+    ``--filter-selfenergies`` and vetoes only the insertions whose loop carries the leg
+    momentum. ``leg_insertions`` follows QGRAF's ``onshell`` and vetoes every such
+    insertion, including snails and tadpoles cut off with the leg; a snail at a vertex
+    holding two legs, or a tadpole on a propagator between legs, is not one.
+
+    ``TopologyRules.qgraf(...)`` translates QGRAF ``options`` keywords:
+
+    - ``"onepi"``: ``bridges=Bridges.one_pi()``.
+    - ``"onshell"``: ``leg_insertions=Veto.all()``, no insertions on external legs.
+    - ``"notadpole"``: ``tadpoles=Veto.all()``.
+    - ``"nosnail"``: ``snails=Veto.all()`` and ``tadpoles=Veto.all()``, since QGRAF counts
+      a tadpole as a snail at the end of its stem.
+
+    QGRAF keeps the zero-momentum stems of tadpoles, so compare its counts with
+    ``zero_flow_edges=True``. In one-point functions the external momentum flows through
+    every propagator, so FeynKit finds no tadpoles there and classifies snails differently
+    from QGRAF; ``"onshell"`` and ``"onepi"`` still agree.
+
+    Other QGRAF options raise ValueError naming an alternative. In particular ``"nosigma"``
+    also vetoes self-energy insertions on internal propagators, which no veto covers;
+    express it with a custom ``prune_skeletons``, ``prune_dressings`` or ``select`` hook.
+    QGRAF's ``"floop"`` vetoes fermion loops with an odd number of vertices (Furry's
+    theorem), which a bound on the total ``fermion_loops`` cannot express; use a custom
+    ``prune_dressings`` or ``select`` hook, or ``fermion_loops=0`` to forbid every fermion
+    loop.
+
     Examples
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi4().process(["phi", "phi"], ["phi", "phi"])
-    >>> one_loop = process.amplitude(loops=1, topology=hep.diagram.TopologyRules.one_pi())
-    >>> mixed = hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops())
-    >>> rules = hep.diagram.TopologyRules(self_loops=False, tadpoles=hep.diagram.Veto.all())
+    >>> one_loop = process.amplitude_request(loops=1, topology=hep.diagram.TopologyRules.one_pi())
+    >>> mixed = hep.diagram.TopologyRules(one_pi="loops")
+    >>> assert repr(mixed.bridges) == repr(hep.diagram.Bridges.one_pi_in_loops())
+    >>> rules = hep.diagram.TopologyRules(self_loops=False, tadpoles="all")
     >>> assert not rules.self_loops and rules.tadpoles.enabled()
+    >>> qgraf = hep.diagram.TopologyRules.qgraf(["onshell", "nosnail"])
+    >>> assert repr(qgraf) == repr(hep.diagram.TopologyRules(leg_insertions="all", tadpoles="all", snails="all"))
+    >>> legs = hep.Model.phi4().process(["phi"], ["phi"] * 3)
+    >>> assert len(legs.generate_diagrams(loops=1, numerators=False)) == 7
+    >>> assert len(legs.generate_diagrams(loops=1, qgraf="onshell", numerators=False)) == 3
     """
     @property
     def bridges(self) -> Bridges:
@@ -6760,16 +8976,37 @@ class TopologyRules:
     @property
     def self_energies(self) -> Veto:
         r"""
-        Mass-qualified veto of self-energy insertions on external legs.
+        Mass-qualified veto of self-energy insertions on external legs, as GammaLoop's
+        ``--filter-selfenergies``.
 
         Only bridge-attached insertions count: a loop correction joined to one external leg by
-        a propagator that disconnects it when cut. Strict 1PI (``Bridges.one_pi()``) already
-        excludes them; the veto matters for one-particle reducible requests.
+        a propagator that disconnects it when cut, whose loop carries the leg momentum. Snails
+        and tadpoles cut off with the leg are left to ``snails`` and ``tadpoles``;
+        ``leg_insertions`` vetoes them too. Strict 1PI (``Bridges.one_pi()``) already excludes
+        them; the veto matters for one-particle reducible requests.
 
         Examples
         --------
         >>> assert not hep.diagram.TopologyRules().self_energies.enabled()
         >>> assert hep.diagram.TopologyRules.amputated().self_energies.enabled()
+        """
+    @property
+    def leg_insertions(self) -> Veto:
+        r"""
+        Mass-qualified veto of every loop insertion on an external leg, as QGRAF's ``onshell``.
+
+        An insertion is an internal propagator that cuts off one external leg together with a
+        loop of any kind: the self-energy insertions of ``self_energies`` and also the snails
+        and tadpoles cut off with the leg. A snail at a vertex holding two legs, or a tadpole
+        on a propagator between legs, is not one. The insertion has the mass of its leg; with
+        two external legs, both must have a vetoed mass.
+
+        Examples
+        --------
+        >>> assert not hep.diagram.TopologyRules().leg_insertions.enabled()
+        >>> assert hep.diagram.TopologyRules.qgraf("onshell").leg_insertions.enabled()
+        >>> massive = hep.diagram.TopologyRules(leg_insertions="massive").leg_insertions
+        >>> assert repr(massive) == repr(hep.diagram.Veto.massive())
         """
     @property
     def tadpoles(self) -> Veto:
@@ -6807,7 +9044,7 @@ class TopologyRules:
         --------
         >>> assert 1 not in hep.diagram.TopologyRules(factorized_loops=hep.diagram.Range.exact(0)).factorized_loops
         """
-    def __new__(cls, *, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto] = None, tadpoles: typing.Optional[Veto] = None, snails: typing.Optional[Veto] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
+    def __new__(cls, *, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
         r"""
         Set independent topology constraints for diagram generation.
 
@@ -6816,33 +9053,49 @@ class TopologyRules:
         >>> rules = hep.diagram.TopologyRules(max_vertices=4, fermion_loops=0, factorized_loops=(0, 1))
         >>> assert rules.max_vertices == 4 and 1 not in rules.fermion_loops
         >>> assert 1 in rules.factorized_loops and 2 not in rules.factorized_loops
+        >>> strict = hep.diagram.TopologyRules(one_pi=True, snails="massless")
+        >>> assert repr(strict) == repr(hep.diagram.TopologyRules.one_pi(snails=hep.diagram.Veto.massless()))
 
         Parameters
         ----------
-        bridges : Bridges | None
-            One-particle irreducibility (1PI) policy, such as ``Bridges.one_pi()``; None
-            allows any number of bridges.
+        one_pi : bool | 'loops' | None
+            One-particle irreducibility (1PI) shorthand: True means ``Bridges.one_pi()``,
+            ``"loops"`` means ``Bridges.one_pi_in_loops()``, and False or None allows any
+            number of bridges. Mutually exclusive with bridges.
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int | None
+            One-particle irreducibility (1PI) policy, such as ``Bridges.one_pi()`` or its
+            string name; an int ``n`` means ``Bridges.at_most(n)``, and None allows any number
+            of bridges.
         self_loops : bool
             Allow graph edges joining a vertex to itself.
         zero_flow_edges : bool
             Allow edges carrying identically zero momentum.
         max_vertices : int | None
             Optional upper bound on the number of internal vertices.
-        self_energies : Veto | None
-            Mass-qualified veto of bridge-attached self-energy insertions on external legs;
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+            Mass-qualified veto of bridge-attached self-energy insertions on external legs
+            whose loop carries the leg momentum, as GammaLoop's ``--filter-selfenergies``;
             None disables it.
-        tadpoles : Veto | None
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+            Mass-qualified veto of every loop insertion on an external leg, snails and tadpoles
+            cut off with the leg included, as QGRAF's ``onshell``; None disables it.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Mass-qualified tadpole veto; None disables it.
-        snails : Veto | None
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Mass-qualified snail veto; None disables it.
         fermion_loops : Range | int | tuple[int, int | None] | None
             Allowed number of closed fermion loops; an int is exact, a pair matches
             Range.between (Range.at_least for a None maximum), and None is unrestricted.
         factorized_loops : Range | int | tuple[int, int | None] | None
             Allowed number of factorized loops, with the same shorthands; None is unrestricted.
+
+        Raises
+        ------
+        TypeError
+            If one_pi and bridges are both given, or a veto is a bool.
         """
     @staticmethod
-    def amputated(*, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto] = None, tadpoles: typing.Optional[Veto] = None, snails: typing.Optional[Veto] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
+    def amputated(*, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
         r"""
         Amputated-amplitude preset shared with Rust's ``TopologyRules::amputated()``.
 
@@ -6852,32 +9105,36 @@ class TopologyRules:
         ``TopologyRules.one_pi()`` for one-particle irreducible (1PI) diagrams instead.
 
         The keywords match the constructor. Omitted or None self_energies, tadpoles and snails
-        keep the preset's ``Veto.all()``; an explicit Veto, such as ``Veto()`` or
-        ``Veto.massless()``, replaces it.
+        keep the preset's ``Veto.all()``; an explicit veto, such as ``"none"``, ``Veto()`` or
+        ``"massless"``, replaces it. The preset leaves ``leg_insertions``, QGRAF's ``onshell``,
+        disabled.
 
         Examples
         --------
-        >>> rules = hep.diagram.TopologyRules.amputated(snails=hep.diagram.Veto.massless())
+        >>> rules = hep.diagram.TopologyRules.amputated(snails="massless")
         >>> assert rules.self_energies.enabled() and rules.tadpoles.enabled()
         >>> assert repr(rules.snails) == repr(hep.diagram.Veto.massless())
-        >>> assert not hep.diagram.TopologyRules.amputated(tadpoles=hep.diagram.Veto()).tadpoles.enabled()
+        >>> assert not hep.diagram.TopologyRules.amputated(tadpoles="none").tadpoles.enabled()
 
         Parameters
         ----------
-        bridges : Bridges | None
-            One-particle irreducibility (1PI) policy, such as ``Bridges.one_pi()``; None
-            allows any number of bridges.
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int | None
+            One-particle irreducibility (1PI) policy, such as ``Bridges.one_pi()`` or its
+            string name; an int ``n`` means ``Bridges.at_most(n)``, and None allows any number
+            of bridges.
         self_loops : bool
             Allow graph edges joining a vertex to itself.
         zero_flow_edges : bool
             Allow edges carrying identically zero momentum.
         max_vertices : int | None
             Optional upper bound on the number of internal vertices.
-        self_energies : Veto | None
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Mass-qualified self-energy veto; None keeps Veto.all().
-        tadpoles : Veto | None
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+            Mass-qualified veto of every loop insertion on an external leg; None disables it.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Mass-qualified tadpole veto; None keeps Veto.all().
-        snails : Veto | None
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Mass-qualified snail veto; None keeps Veto.all().
         fermion_loops : Range | int | tuple[int, int | None] | None
             Allowed number of closed fermion loops, with the constructor's shorthands; None is
@@ -6887,7 +9144,7 @@ class TopologyRules:
             unrestricted.
         """
     @staticmethod
-    def one_pi(*, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto] = None, tadpoles: typing.Optional[Veto] = None, snails: typing.Optional[Veto] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
+    def one_pi(*, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
         r"""
         One-particle irreducible (1PI) preset shared with Rust's ``TopologyRules::one_pi()``.
 
@@ -6898,17 +9155,17 @@ class TopologyRules:
         fields keep their ``TopologyRules()`` defaults.
 
         Strict 1PI also removes tree-level exchanges and the forward s-channel bridges of
-        cross-section graphs. Use ``TopologyRules(bridges=Bridges.one_pi_in_loops())`` to keep
-        tree diagrams in amplitude loop ranges such as ``loops=(0, 1)``. Cross sections need
-        ``Bridges.any()`` (the default) or an explicit ``Bridges.at_most(...)``, because
+        cross-section graphs. Use ``TopologyRules(one_pi="loops")`` to keep tree diagrams in
+        amplitude loop ranges such as ``loops=(0, 1)``. Cross sections need ``Bridges.any()``
+        (the default) or an explicit ``Bridges.at_most(...)``, because
         ``one_pi_in_loops()`` also restricts their tree-level forward loop.
 
         Examples
         --------
-        >>> rules = hep.diagram.TopologyRules.one_pi(snails=hep.diagram.Veto.massless())
+        >>> rules = hep.diagram.TopologyRules.one_pi(snails="massless")
         >>> assert repr(rules.bridges) == repr(hep.diagram.Bridges.one_pi())
         >>> process = hep.Model.phi4().process(["phi", "phi"], ["phi", "phi"])
-        >>> bubbles = process.amplitude(loops=1, topology=hep.diagram.TopologyRules.one_pi()).build()
+        >>> bubbles = process.generate_diagrams(loops=1, topology=hep.diagram.TopologyRules.one_pi())
         >>> assert len(bubbles) == 3
 
         Parameters
@@ -6919,11 +9176,14 @@ class TopologyRules:
             Allow edges carrying identically zero momentum.
         max_vertices : int | None
             Optional upper bound on the number of internal vertices.
-        self_energies : Veto | None
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Mass-qualified self-energy veto; strict 1PI already excludes these insertions.
-        tadpoles : Veto | None
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+            Mass-qualified veto of every loop insertion on an external leg; strict 1PI already
+            excludes these insertions.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Mass-qualified tadpole veto; strict 1PI already excludes bridge-attached tadpoles.
-        snails : Veto | None
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Mass-qualified snail veto; None keeps snails.
         fermion_loops : Range | int | tuple[int, int | None] | None
             Allowed number of closed fermion loops, with the constructor's shorthands; None is
@@ -6931,6 +9191,69 @@ class TopologyRules:
         factorized_loops : Range | int | tuple[int, int | None] | None
             Allowed number of factorized loops, with the constructor's shorthands; None is
             unrestricted.
+        """
+    @staticmethod
+    def qgraf(options: typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']], *, self_loops: builtins.bool = True, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None) -> TopologyRules:
+        r"""
+        Translate QGRAF ``options`` keywords, shared with Rust's ``TopologyRules::from_qgraf``.
+
+        ``"onepi"`` forbids bridges; ``"onshell"`` vetoes every loop insertion on an external
+        leg (``leg_insertions``), snails and tadpoles cut off with the leg included;
+        ``"notadpole"`` vetoes tadpoles; and ``"nosnail"`` vetoes snails and tadpoles, which
+        QGRAF counts as snails at the end of a stem. Each veto applies to every mass. Keywords
+        commute and repeats have no further effect. The keyword fields then override the
+        translated rules; None keeps the field the options set.
+
+        ``"onshell"`` differs from ``self_energies``, GammaLoop's veto, which keeps the snails
+        and tadpoles on external legs. Compare QGRAF's counts with ``zero_flow_edges=True``,
+        since QGRAF keeps the zero-momentum stems of tadpoles.
+
+        Examples
+        --------
+        >>> rules = hep.diagram.TopologyRules.qgraf(["onepi", "nosnail"], snails="massless")
+        >>> assert repr(rules.bridges) == repr(hep.diagram.Bridges.one_pi())
+        >>> assert repr(rules.snails) == repr(hep.diagram.Veto.massless())
+        >>> assert rules.tadpoles.enabled()
+        >>> onshell = hep.diagram.TopologyRules.qgraf("onshell")
+        >>> assert onshell.leg_insertions.enabled() and not onshell.self_energies.enabled()
+        >>> phi3 = hep.Model.phi3().process(["phi"], ["phi"])
+        >>> unrestricted = phi3.generate_diagrams(loops=1, zero_flow_edges=True, numerators=False)
+        >>> no_snails = phi3.generate_diagrams(loops=1, qgraf="nosnail", zero_flow_edges=True, numerators=False)
+        >>> assert (len(unrestricted), len(no_snails)) == (2, 1)
+
+        Parameters
+        ----------
+        options : str | sequence[str]
+            One QGRAF option keyword or a sequence of them: ``"onepi"``, ``"onshell"``,
+            ``"notadpole"`` or ``"nosnail"``.
+        self_loops : bool
+            Allow graph edges joining a vertex to itself.
+        zero_flow_edges : bool
+            Allow edges carrying identically zero momentum.
+        max_vertices : int | None
+            Optional upper bound on the number of internal vertices.
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+            Mass-qualified self-energy veto, which no QGRAF option sets; None disables it.
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+            Mass-qualified veto of every loop insertion on an external leg; None keeps the veto
+            ``"onshell"`` sets.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+            Mass-qualified tadpole veto; None keeps the veto ``"notadpole"`` or ``"nosnail"``
+            sets.
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+            Mass-qualified snail veto; None keeps the veto ``"nosnail"`` sets.
+        fermion_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of closed fermion loops, with the constructor's shorthands; None is
+            unrestricted.
+        factorized_loops : Range | int | tuple[int, int | None] | None
+            Allowed number of factorized loops, with the constructor's shorthands; None is
+            unrestricted.
+
+        Raises
+        ------
+        ValueError
+            If an option has no topology-rule equivalent, such as ``"nosigma"`` or ``"floop"``,
+            or is unknown; the message names the alternative.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -6951,7 +9274,7 @@ class TraversalTree:
     >>> from symbolica import S, E
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.phi4()
-    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
+    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D").diagrams[0]
 
     >>> tree = diagram.depth_first_traverse(0)
     >>> traversal_order = [vertex.id for vertex in tree.nodes]
@@ -7124,7 +9447,7 @@ class Stage(enum.Enum):
     --------
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.standard_model()
-    >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0))
+    >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
     >>> events = []
     >>> run = hep.diagram.Run(progress=lambda event: events.append(event) or True)
     >>> counts = request.count(run=run)

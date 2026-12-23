@@ -33,17 +33,20 @@ The package re-exports the main entry points; every other class lives in a domai
 submodule: ``model``, ``ufo``, ``diagram``, ``amplitude``, ``kinematics``,
 ``observables``, ``energy``, ``integrals`` and ``tensor``.
 
-Typical pipeline: ``Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram /
-Amplitude``. ``Request.build()`` generates complete diagrams; ``generate()`` and
-``route()`` are optional staged entry points.
+Typical pipeline: ``Model -> Process -> FeynmanDiagramSet -> FeynmanDiagram / Amplitude``.
+Each ``Process`` method is named after what it returns: ``generate_diagrams()`` gives
+Feynman diagrams with numerators, ``amplitude()`` their sum and ``cross_section()``
+forward-scattering graphs. ``amplitude_request()`` and ``cross_section_request()`` give
+reusable requests to refine, count or generate in stages.
 
 Examples
 --------
 >>> from symbolica.community import hepkit as hep
->>> model = hep.Model.phi4()
->>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])
->>> diagrams = process.amplitude(loops=1, topology=hep.diagram.TopologyRules.one_pi()).build()
->>> amplitude = diagrams.into_amplitude()";
+>>> model = hep.Model.qcd(quarks=[\"d\"], massless=[\"d\"])
+>>> process = model.process([\"d\", \"d~\"], [\"g\", \"g\"])
+>>> diagrams = process.generate_diagrams(loops=0, name_prefix=\"D\")
+>>> amplitude = process.amplitude(loops=0)
+>>> loop = process.amplitude_request(loops=1).one_pi().snails()";
 
 /// One domain submodule of `symbolica.community.hepkit`.
 ///
@@ -107,16 +110,19 @@ Examples
         doc: "\
 Feynman-diagram generation, inspection and display.
 
-``Model.process`` creates a ``Process``; ``Process.amplitude`` and
-``Process.cross_section`` create a ``Request`` whose ``build()`` returns a
-``BuiltDiagramSet`` of ``FeynmanDiagram`` objects.
+``Model.process`` creates a ``Process``. ``Process.generate_diagrams`` returns a
+``FeynmanDiagramSet`` of ``FeynmanDiagram`` objects with numerators;
+``Process.amplitude_request`` and ``Process.cross_section_request`` return an
+``AmplitudeRequest`` or ``CrossSectionRequest`` to refine with chained methods, count, or
+generate in stages before ``DiagramSet.apply_feynman_rules()``.
 
 Examples
 --------
 >>> from symbolica.community import hepkit as hep
 >>> process = hep.Model.phi4().process([\"phi\", \"phi\"], [\"phi\", \"phi\"])
->>> request = process.amplitude(loops=1, topology=hep.diagram.TopologyRules.one_pi())
->>> diagrams = request.build(naming=\"D\")",
+>>> diagrams = process.generate_diagrams(loops=1, one_pi=True, name_prefix=\"D\")
+>>> request = process.amplitude_request(loops=1).one_pi()
+>>> assert len(request.generate_diagrams(name_prefix=\"D\")) == len(diagrams)",
         entry_points: &["Process", "FeynmanDiagram"],
         register: register_diagram,
     },
@@ -129,7 +135,7 @@ Examples
 --------
 >>> from symbolica.community import hepkit as hep
 >>> process = hep.Model.phi4().process([\"phi\", \"phi\"], [\"phi\", \"phi\"])
->>> amplitude = process.amplitude(loops=0).build().into_amplitude()",
+>>> amplitude = process.amplitude(loops=0)",
         entry_points: &["Amplitude", "SquaredAmplitude"],
         register: register_amplitude,
     },
@@ -172,7 +178,7 @@ Examples
 --------
 >>> from symbolica.community import hepkit as hep
 >>> process = hep.Model.phi4().process([\"phi\", \"phi\"], [\"phi\", \"phi\"])
->>> diagram = process.amplitude(loops=1, topology=hep.diagram.TopologyRules.one_pi()).build()[0]
+>>> diagram = process.generate_diagrams(loops=1, one_pi=True)[0]
 >>> cff = diagram.integrate_energy(method=\"cff\")
 >>> assert isinstance(cff, hep.energy.CffRepresentation)",
         entry_points: &[],

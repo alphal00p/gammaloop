@@ -3,11 +3,7 @@ import time
 
 fk = globals()["fk"]  # Supplied by the native test or standalone probe.
 
-request = (
-    fk.Model.qcd()
-    .process(["u", "u~"], ["g", "g"])
-    .amplitude(loops=fk.diagram.Loops.total(2))
-)
+request = fk.Model.qcd().process(["u", "u~"], ["g", "g"]).amplitude_request(loops=2)
 caller = threading.get_ident()
 seen = []
 stopped = False

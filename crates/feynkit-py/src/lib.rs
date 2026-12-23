@@ -40,11 +40,12 @@ pub use cff::{
 };
 pub use energy::{PyEnergySurface, PyOnShellEnergy, PySurfaceFactor};
 pub use generation::{
-    PyAmplitudeOptions, PyBuiltDiagramSet, PyCancellationToken, PyCounts, PyCutAmplitude, PyCuts,
-    PyDiagramGroup, PyDiagramSet, PyGenerationProgress, PyGenerationReport, PyGroupMember,
-    PyGrouping, PyLoopCounts, PyLoops, PyNaming, PyNumeratorOptions, PyOrders, PyParticleSelector,
-    PyPreparedDiagram, PyProcess, PyRange, PyRequest, PyRestrict, PyRun, PySelection, PySkeleton,
-    PyStage, PySymmetrize, PyTopologyRules, PyVeto,
+    PyAmplitudeOptions, PyAmplitudeRequest, PyCancellationToken, PyCounts, PyCrossSectionRequest,
+    PyCutAmplitude, PyCuts, PyDiagramGroup, PyDiagramSet, PyFeynmanDiagramSet,
+    PyGenerationProgress, PyGenerationReport, PyGroupMember, PyGrouping, PyLoopCounts, PyLoops,
+    PyNaming, PyNumeratorOptions, PyOrders, PyParticleSelector, PyPreparedDiagram, PyProcess,
+    PyRange, PyRestrict, PyRun, PySelection, PySkeleton, PyStage, PySymmetrize, PyTopologyRules,
+    PyVeto,
 };
 pub use graph::{
     PyDiagramCut, PyDiagramCutSide, PyDiagramEdge, PyDiagramThresholdCandidate, PyDiagramVertex,
@@ -288,12 +289,12 @@ SURFACE = {
     },
     "ufo": {"UfoLoader", "LoadedModel", "UfoLoadDiagnostics", "UfoLoadError"},
     "diagram": {
-        "Process", "Request", "Restrict", "TopologyRules", "Bridges", "Classes", "Veto",
+        "Process", "AmplitudeRequest", "CrossSectionRequest", "Restrict", "TopologyRules", "Bridges", "Classes", "Veto",
         "Orders", "Loops", "Range", "Cuts", "CutAmplitude", "CutPartition", "Symmetrize",
         "ParticleSelector", "Naming", "NumeratorOptions", "Selection", "Grouping", "Run",
         "CancellationToken", "Stage", "GenerationProgress", "GenerationReport", "Counts",
         "LoopCounts", "DiagramSet", "DiagramIterator", "RoutedSet", "SignedRoutedDiagram",
-        "BuiltDiagramSet", "BuiltDiagramIterator", "PreparedDiagram", "PreparedEdge",
+        "FeynmanDiagramSet", "FeynmanDiagramIterator", "PreparedDiagram", "PreparedEdge",
         "PreparedLeg", "Skeleton", "Skeletons", "SkeletonIterator", "DiagramGroup",
         "GroupMember", "GenerationError", "FeynmanDiagram", "Subgraph", "DiagramVertex",
         "DiagramEdge", "DiagramHalfEdge", "DiagramCut", "DiagramCutSide",
@@ -521,8 +522,8 @@ restriction = fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]).exclude_pa
 topology = fk.diagram.TopologyRules(max_vertices=3, bridges=graph.Bridges.one_pi_in_loops(), self_loops=True,
     self_energies=fk.diagram.Veto.all(), tadpoles=fk.diagram.Veto.all(), snails=fk.diagram.Veto.massless(),
     fermion_loops=fk.diagram.Range.exact(0), factorized_loops=fk.diagram.Range.between(0,1))
-request = process.amplitude(loops=fk.diagram.Loops.total((0,1)), restrict=restriction, orders=fk.diagram.Orders().min("QCD",0), topology=topology)
-generated = request.generate().build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
+request = process.amplitude_request(loops=fk.diagram.Loops.total((0,1)), restrict=restriction, orders=fk.diagram.Orders().min("QCD",0), topology=topology)
+generated = request.generate_diagrams(name_prefix="D")
 assert len(generated) > 0
 assert generated[0].name == next(iter(generated)).name
 assert generated.report.completed
@@ -685,16 +686,16 @@ assert not hasattr(fk, "GenerationOptions")
 assert not hasattr(fk, "GenerationSettings")
 amplitude = model.process(["scalar_0"],["scalar_0","scalar_0"])
 restriction = fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"])
-request = amplitude.amplitude(loops=fk.diagram.Loops.total(0), restrict=restriction, topology=topology, orders=fk.diagram.Orders().min("QCD",0))
+request = amplitude.amplitude_request(loops=0, restrict=restriction, topology=topology, orders=fk.diagram.Orders().min("QCD",0))
 assert request.generate().report.completed
 for mode in ("none","identical","up_to_sign","up_to_scalar"):
-    assert request.generate().build().group(fk.diagram.Grouping(mode,**grouping_arguments)).report.completed
+    assert request.generate_diagrams().group(fk.diagram.Grouping(mode,**grouping_arguments)).report.completed
 # Contradictory constraints remain explicit empty requests, rather than clearing filters.
 for empty_topology in (
     fk.diagram.TopologyRules(max_vertices=3, fermion_loops=fk.diagram.Range.between(2,1)),
     fk.diagram.TopologyRules(max_vertices=3, factorized_loops=fk.diagram.Range.between(2,1)),
 ):
-    assert len(amplitude.amplitude(loops=fk.diagram.Loops.total(0),restrict=restriction,topology=empty_topology).generate()) == 0
+    assert len(amplitude.amplitude_request(loops=0,restrict=restriction,topology=empty_topology).generate()) == 0
 for cuts in (
     fk.diagram.Cuts(blobs=fk.diagram.Range.between(0,1)), fk.diagram.Cuts(spectators=fk.diagram.Range.between(0,1)),
     fk.diagram.Cuts(amplitude=fk.diagram.CutAmplitude(orders=fk.diagram.Orders().min("QCD",0))),
@@ -702,7 +703,7 @@ for cuts in (
 ):
     # Amplitude Process has no cuts argument; the typed request prevents this misuse.
     try:
-        amplitude.amplitude(loops=fk.diagram.Loops.total(0),cuts=cuts)
+        amplitude.amplitude_request(loops=0,cuts=cuts)
     except TypeError:
         pass
     else:
@@ -715,19 +716,19 @@ for loop_range in ((2,1),(0,None)):
     else:
         raise AssertionError("invalid loop range was accepted")
 exact_orders = fk.diagram.Orders().exact("QCD",1)
-exact = amplitude.amplitude(loops=fk.diagram.Loops.total(0),restrict=restriction,orders=exact_orders).generate().build()
-ranged = amplitude.amplitude(loops=fk.diagram.Loops.total(0),restrict=restriction,orders=fk.diagram.Orders(plain={"QCD":fk.diagram.Range.between(1,1)})).generate().build()
+exact = amplitude.generate_diagrams(loops=0,restrict=restriction,orders=exact_orders)
+ranged = amplitude.generate_diagrams(loops=0,restrict=restriction,orders=fk.diagram.Orders(plain={"QCD":fk.diagram.Range.between(1,1)}))
 assert len(exact) > 0
 assert [d.id for d in exact] == [d.id for d in ranged]
-assert [d.id for d in amplitude.amplitude(loops=fk.diagram.Loops.total(0),restrict=restriction,orders=exact_orders).generate().build()] == [d.id for d in exact]
-assert len(amplitude.amplitude(loops=fk.diagram.Loops.total(0),restrict=restriction,orders=fk.diagram.Orders().exact("QCD",0)).generate()) == 0
-assert len(amplitude.amplitude(loops=fk.diagram.Loops.total(0),restrict=restriction.exclude_particles(["scalar_0"])).generate()) == 0
-assert len(amplitude.amplitude(loops=fk.diagram.Loops.total(0),restrict=restriction.exclude_vertices(["V_3_SCALAR_000"])).generate()) == 0
+assert [d.id for d in amplitude.generate_diagrams(loops=0,restrict=restriction,orders=exact_orders)] == [d.id for d in exact]
+assert len(amplitude.amplitude_request(loops=0,restrict=restriction,orders=fk.diagram.Orders().exact("QCD",0)).generate()) == 0
+assert len(amplitude.amplitude_request(loops=0,restrict=restriction.exclude_particles(["scalar_0"])).generate()) == 0
+assert len(amplitude.amplitude_request(loops=0,restrict=restriction.exclude_vertices(["V_3_SCALAR_000"])).generate()) == 0
 assert len(exact.select(fk.diagram.Selection(select=[exact[0]]))) == 1
 assert len(exact.select(fk.diagram.Selection(veto=[d.id for d in exact]))) == 0
 for make in (
-    lambda: amplitude.amplitude(loops=fk.diagram.Loops.total(0),options=None),
-    lambda: amplitude.amplitude(loops=fk.diagram.Loops.total(0),coupling_order={"QCD":0}),
+    lambda: amplitude.amplitude_request(loops=0,options=None),
+    lambda: amplitude.amplitude_request(loops=0,coupling_order={"QCD":0}),
     lambda: fk.diagram.Orders().exact("QCD",True),
     lambda: fk.diagram.Range.exact(True),
 ):
@@ -737,12 +738,12 @@ for make in (
         pass
     else:
         raise AssertionError("invalid generation keyword/type was accepted")
-assert_feynkit_error(fk.diagram.GenerationError,lambda: amplitude.amplitude(loops=fk.diagram.Loops.total(0),orders=fk.diagram.Orders().perturbative("QCD",1)))
+assert_feynkit_error(fk.diagram.GenerationError,lambda: amplitude.amplitude_request(loops=0,orders=fk.diagram.Orders().perturbative("QCD",1)))
 token = fk.diagram.CancellationToken()
 token.cancel()
 assert not request.generate(run=fk.diagram.Run(cancellation=token)).report.completed
 loop_topology=fk.diagram.TopologyRules(max_vertices=3,bridges=graph.Bridges.one_pi_in_loops(),self_energies=fk.diagram.Veto.all(),tadpoles=fk.diagram.Veto.all(),snails=fk.diagram.Veto.massless())
-diagram = amplitude.amplitude(loops=fk.diagram.Loops.total(1),restrict=restriction,topology=loop_topology).generate().build()[0]
+diagram = amplitude.generate_diagrams(loops=1,restrict=restriction,topology=loop_topology)[0]
 assert_feynkit_error(fk.energy.CffError,lambda:diagram.integrate_energy(method="cff",max_orientations=0))
 
 assert "_gammaloop" not in sys.modules

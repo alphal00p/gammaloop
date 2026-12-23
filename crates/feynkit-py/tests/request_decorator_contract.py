@@ -1,4 +1,4 @@
-"""Shared native/installed contract for Request hook registration."""
+"""Shared native/installed contract for AmplitudeRequest hook registration."""
 
 import gc
 import json
@@ -36,12 +36,12 @@ def _check_request_decorators(fk, model_json):
     }
 
     def request():
-        return process.amplitude(**criteria)
+        return process.amplitude_request(**criteria)
 
     def effective(spec):
         text = repr(spec)
-        assert text.startswith("Request(") and text.endswith(")")
-        return json.loads(text[8:-1])
+        assert text.startswith("AmplitudeRequest(") and text.endswith(")")
+        return json.loads(text[len("AmplitudeRequest(") : -1])
 
     caller = threading.get_ident()
     baseline = request().count().diagrams
@@ -190,7 +190,7 @@ def _check_request_decorators(fk, model_json):
     current.prune_skeletons(lambda view: True)
     assert current.count().diagrams == baseline
 
-    # functools.partial owns parameterized registration and is collected with existing Request GC.
+    # functools.partial owns parameterized registration and is collected with existing request GC.
     def cycle():
         current = request()
         decorator = current.prune_dressings(thread_safe=True)
@@ -214,7 +214,7 @@ def _check_request_decorators(fk, model_json):
     ):
         # Two possible internal fields create actual partial assignments. A singleton
         # rule has only complete decisions and cannot witness non-hereditary pruning.
-        current = process.amplitude(
+        current = process.amplitude_request(
             **(
                 criteria
                 | {
@@ -270,7 +270,7 @@ def _check_keyword_hooks(process, criteria, baseline, effective):
             seen.append((type(view).__name__, threading.get_ident()))
             return True
 
-        current = process.amplitude(**criteria, **{hook: keep})
+        current = process.amplitude_request(**criteria, **{hook: keep})
         state = effective(current)
         assert state[hook], state
         assert not any(state[other] for other in HOOK_VIEWS if other != hook), state
@@ -279,7 +279,7 @@ def _check_keyword_hooks(process, criteria, baseline, effective):
         # Keyword hooks are unmarked: they see only their own scoped view, on the caller.
         assert seen and set(seen) == {(view_type, caller)}, seen
 
-        rejecting = process.amplitude(**criteria, **{hook: lambda view: False})
+        rejecting = process.amplitude_request(**criteria, **{hook: lambda view: False})
         assert rejecting.count().diagrams == 0
         # A later decorator registration replaces the keyword hook.
         assert getattr(rejecting, hook)(keep) is keep
@@ -288,7 +288,7 @@ def _check_keyword_hooks(process, criteria, baseline, effective):
         # Non-callables fail at the argument boundary and name the offending parameter.
         for bad in (object(), 42, "keep"):
             try:
-                process.amplitude(**criteria, **{hook: bad})
+                process.amplitude_request(**criteria, **{hook: bad})
             except TypeError as error:
                 message = str(error)
                 assert message.startswith(f"argument '{hook}': "), message
@@ -296,7 +296,7 @@ def _check_keyword_hooks(process, criteria, baseline, effective):
             else:
                 raise AssertionError(f"non-callable {hook}= keyword accepted")
             try:
-                getattr(process.amplitude(**criteria), hook)(bad)
+                getattr(process.amplitude_request(**criteria), hook)(bad)
             except TypeError as error:
                 message = str(error)
                 assert message.startswith("argument 'callback': "), message
@@ -311,14 +311,14 @@ def _check_keyword_hooks(process, criteria, baseline, effective):
         stages.append(type(view).__name__)
         return True
 
-    combined = process.amplitude(
+    combined = process.amplitude_request(
         **criteria, prune_skeletons=stage, prune_dressings=stage, select=stage
     )
     assert all(effective(combined)[hook] for hook in HOOK_VIEWS)
     assert combined.count().diagrams == baseline
     assert set(stages) == set(HOOK_VIEWS.values()), stages
     # Explicit None keeps the request unfiltered.
-    unfiltered = process.amplitude(
+    unfiltered = process.amplitude_request(
         **criteria, prune_skeletons=None, prune_dressings=None, select=None
     )
     assert not any(effective(unfiltered)[hook] for hook in HOOK_VIEWS)

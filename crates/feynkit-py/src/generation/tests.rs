@@ -136,9 +136,9 @@ marimo = SimpleNamespace(
 for via_model in (True, False):
     def generate(progress='auto', cancellation_token=None, **hooks):
         current = model.process([1000], [1000, 1000]) if via_model else process
-        request = current.amplitude(loops=fk.diagram.Loops.total(1), restrict=restriction, topology=topology, **hooks)
+        request = current.amplitude_request(loops=1, restrict=restriction, topology=topology, **hooks)
         run = fk.diagram.Run(threads=2, progress=progress, cancellation=cancellation_token)
-        return request.generate(run=run).build(run=run).group(fk.diagram.Grouping("up_to_scalar"), run=run)
+        return request.generate(run=run).apply_feynman_rules(run=run).group(fk.diagram.Grouping("up_to_scalar"), run=run)
 
     assert inspect.signature(fk.diagram.Run).parameters["progress"].default == "auto"
     with patch.dict(sys.modules, {"marimo": None}):
@@ -160,7 +160,7 @@ for via_model in (True, False):
         marimo.status.progress_bar.assert_not_called()
 
         # Omitting run= defaults to automatic notebook progress, while explain() stays silent.
-        default_req = process.amplitude(loops=fk.diagram.Loops.total(1), restrict=restriction, topology=topology)
+        default_req = process.amplitude_request(loops=1, restrict=restriction, topology=topology)
         default_req.explain()
         marimo.status.spinner.assert_not_called()
         marimo.status.progress_bar.assert_not_called()
@@ -292,13 +292,13 @@ import inspect
 import json
 model = fk.Model.from_json(MODEL_JSON)
 process = model.process([1000, 1000], [1000, 1000])
-request = process.amplitude(loops=fk.diagram.Loops.total(0), restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]))
+request = process.amplitude_request(loops=0, restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]))
 run = fk.diagram.Run(threads=1)
 compact = request.generate(run=run)
 assert len(compact) == request.count(run=run).diagrams
 assert all(isinstance(d, fk.diagram.PreparedDiagram) for d in compact)
-naming = fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D"))
-named = compact.build(naming, run=run)
+naming = fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D"))
+named = compact.apply_feynman_rules(naming, run=run)
 updates = []
 def track(update):
     updates.append(update.stage)
@@ -318,12 +318,12 @@ for key in (first_routed.id, first_routed.name, first_routed.name + "@" + first_
     selected_route = routed_stage.select(fk.diagram.Selection(select=[key]), run=route_run)
     assert len(selected_route) == 1
     assert fk.diagram.Stage.Numerators not in updates
-    explicit = selected_route.numerators(run=run)
+    explicit = selected_route.apply_feynman_rules(run=run)
     direct = named.select(fk.diagram.Selection(select=[key]), run=run)
     assert [d.to_json() for d in explicit] == [d.to_json() for d in direct]
-assert len(routed_stage.select(fk.diagram.Selection(select=[])).numerators()) == 0
+assert len(routed_stage.select(fk.diagram.Selection(select=[])).apply_feynman_rules()) == 0
 
-minimal = compact.build(run=run)
+minimal = compact.apply_feynman_rules(run=run)
 assert len(named) == len(minimal) > 0
 for built in (named, minimal):
     assert len(built.select(fk.diagram.Selection(select=[]))) == 0
@@ -347,10 +347,10 @@ for left, right in zip(named.groups, minimal.groups):
 named_choice = named[0]
 assert [d.id for d in named.select(fk.diagram.Selection(select=[named_choice.name]))] == [named_choice.id]
 assert {d.id for d in named.select(fk.diagram.Selection(veto=[named_choice.name]))} == {d.id for d in named} - {named_choice.id}
-routed = compact.build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D"), loop_momentum_bases=[(named_choice.name, [])]), run=run)
+routed = compact.apply_feynman_rules(fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D"), loop_momentum_bases=[(named_choice.name, [])]), run=run)
 assert [d.id for d in routed] == [d.id for d in named]
 try:
-    compact.build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D"), loop_momentum_bases=[(named_choice.name, [0])]), run=run)
+    compact.apply_feynman_rules(fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D"), loop_momentum_bases=[(named_choice.name, [0])]), run=run)
 except fk.diagram.GenerationError as error:
     assert "loop-momentum" in str(error)
 else:
@@ -361,12 +361,12 @@ for selector in (chosen, chosen.id):
     selected = minimal.select(fk.diagram.Selection(select=[selector]))
     assert [d.id for d in selected] == [chosen.id] and selected[0].name is None
     assert chosen.id not in [d.id for d in minimal.select(fk.diagram.Selection(veto=[selector]))]
-    routed = compact.build(fk.diagram.NumeratorOptions(loop_momentum_bases=[(selector, [])]), run=run)
+    routed = compact.apply_feynman_rules(fk.diagram.NumeratorOptions(loop_momentum_bases=[(selector, [])]), run=run)
     assert len(routed) == len(minimal)
 for operation in (
     lambda: minimal.select(fk.diagram.Selection(select=[named_choice.name])),
     lambda: minimal.select(fk.diagram.Selection(veto=[named_choice.name])),
-    lambda: compact.build(fk.diagram.NumeratorOptions(loop_momentum_bases=[(named_choice.name, [])])),
+    lambda: compact.apply_feynman_rules(fk.diagram.NumeratorOptions(loop_momentum_bases=[(named_choice.name, [])])),
 ):
     try:
         operation()
@@ -374,7 +374,7 @@ for operation in (
         assert "named" in str(error)
     else:
         raise AssertionError("unnamed build accepted a name requirement")
-assert not hasattr(fk.Process, "generate_diagrams")
+assert callable(fk.Process.generate_diagrams) and callable(fk.Process.amplitude_request)
 assert not hasattr(fk.Process, "generate_amplitude")
 assert not hasattr(fk.Process, "generate_cross_section")
 assert inspect.signature(fk.Process.amplitude).parameters["loops"].default is inspect.Parameter.empty
@@ -383,9 +383,9 @@ assert inspect.signature(fk.Process.cross_section).parameters["loops"].default i
 iterator = iter(compact)
 first = next(iterator)
 skeleton = first.skeleton
-before = [d.to_json() for d in compact.build()]
+before = [d.to_json() for d in compact.apply_feynman_rules()]
 first.graph.add_node(graph.node(data="independent copy"))
-assert [d.to_json() for d in compact.build()] == before
+assert [d.to_json() for d in compact.apply_feynman_rules()] == before
 assert skeleton.automorphisms > 0
 assert len(first.rules) > 0 and all(isinstance(rule, fk.model.VertexRule) for rule in first.rules)
 del compact
@@ -419,7 +419,7 @@ for lorentz in definition["lorentz_structures"]:
     if lorentz["name"] == "SCALAR_3_LORENTZ_STRUCTURE":
         lorentz["structure"] = "P(1,99)"
 model = fk.Model.from_json(json.dumps(definition))
-request = model.process([1000, 1000], [1000, 1000]).amplitude(
+request = model.process([1000, 1000], [1000, 1000]).amplitude_request(
     loops=fk.diagram.Loops.total(0),
     restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
 )
@@ -428,7 +428,7 @@ assert len(compact) == 3 and compact.report.completed
 html = compact._repr_html_()
 assert "retained diagrams" in html and str(len(compact)) in html and "completed" in html
 try:
-    compact.build(run=fk.diagram.Run(threads=1))
+    compact.apply_feynman_rules(run=fk.diagram.Run(threads=1))
 except fk.diagram.GenerationError as error:
     assert "references UFO leg 99" in str(error)
 else:
@@ -470,10 +470,10 @@ model = fk.Model.from_json(MODEL_JSON)
 restriction = fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"])
 run = fk.diagram.Run(threads=1)
 process = model.process([1000], [1000, 1000])
-request = process.amplitude(loops=fk.diagram.Loops.total(1), restrict=restriction, topology=fk.diagram.TopologyRules(max_vertices=3))
+request = process.amplitude_request(loops=1, restrict=restriction, max_vertices=3)
 stages = []
-implicit = request.generate().build(run=fk.diagram.Run(progress=lambda p: stages.append(p.stage)))
-explicit = process.amplitude(loops=fk.diagram.Loops.total(1), restrict=restriction, topology=fk.diagram.TopologyRules(max_vertices=3, bridges=graph.Bridges.any(), self_loops=True, zero_flow_edges=False, self_energies=fk.diagram.Veto(), tadpoles=fk.diagram.Veto(), snails=fk.diagram.Veto(), fermion_loops=fk.diagram.Range.unrestricted(), factorized_loops=fk.diagram.Range.unrestricted())).generate().build()
+implicit = request.generate_diagrams(run=fk.diagram.Run(progress=lambda p: stages.append(p.stage)))
+explicit = process.generate_diagrams(loops=1, restrict=restriction, topology=fk.diagram.TopologyRules(max_vertices=3, bridges=graph.Bridges.any(), self_loops=True, zero_flow_edges=False, self_energies=fk.diagram.Veto(), tadpoles=fk.diagram.Veto(), snails=fk.diagram.Veto(), fermion_loops=fk.diagram.Range.unrestricted(), factorized_loops=fk.diagram.Range.unrestricted()))
 assert implicit.report.completed and len(implicit) > 0
 assert [d.to_json() for d in implicit] == [d.to_json() for d in explicit]
 assert all(d.name is None for d in implicit)
@@ -486,10 +486,10 @@ assert fk.diagram.Stage.GroupingPreparation in stages
 # Bridge restrictions are explicit for both trees and loops.
 process = model.process([1000, 1000], [1000, 1000])
 base = dict(loops=fk.diagram.Loops.total(0), restrict=restriction)
-tree = process.amplitude(**base).generate()
+tree = process.amplitude_request(**base).generate()
 assert len(tree) > 0
-assert len(process.amplitude(**base, topology=fk.diagram.TopologyRules(bridges=graph.Bridges.at_most(0))).generate()) == 0
-assert len(process.amplitude(**base, topology=fk.diagram.TopologyRules(bridges=graph.Bridges.one_pi_in_loops())).generate()) == len(tree)
+assert len(process.amplitude_request(**base, topology=fk.diagram.TopologyRules(bridges=graph.Bridges.at_most(0))).generate()) == 0
+assert len(process.amplitude_request(**base, topology=fk.diagram.TopologyRules(bridges=graph.Bridges.one_pi_in_loops())).generate()) == len(tree)
 # Vacuum requests also require loops and receive the same minimal topology defaults.
 vacuum = model.process([], [])
 try:
@@ -498,17 +498,17 @@ except TypeError:
     pass
 else:
     raise AssertionError("vacuum request omitted loops")
-a = vacuum.amplitude(loops=fk.diagram.Loops.total(2), restrict=restriction).generate().build()
-b = vacuum.amplitude(loops=fk.diagram.Loops.total(2), restrict=restriction, topology=fk.diagram.TopologyRules()).generate().build()
+a = vacuum.generate_diagrams(loops=2, restrict=restriction)
+b = vacuum.generate_diagrams(loops=2, restrict=restriction, topology=fk.diagram.TopologyRules())
 assert [d.to_json() for d in a] == [d.to_json() for d in b]
 # Cross-section blob and spectator bounds are explicit; None never installs finite defaults.
-forward = process.cross_section(loops=fk.diagram.Loops.forward(1), restrict=restriction, topology=fk.diagram.TopologyRules(max_vertices=4)).generate().build()
-unrestricted = process.cross_section(loops=fk.diagram.Loops.forward(1), restrict=restriction, topology=fk.diagram.TopologyRules(max_vertices=4), cuts=fk.diagram.Cuts(blobs=fk.diagram.Range.unrestricted(), spectators=fk.diagram.Range.unrestricted())).generate().build()
+forward = process.cross_section(loops=1, restrict=restriction, max_vertices=4)
+unrestricted = process.cross_section(loops=1, restrict=restriction, max_vertices=4, cuts=fk.diagram.Cuts(blobs=fk.diagram.Range.unrestricted(), spectators=fk.diagram.Range.unrestricted()))
 assert [d.to_json() for d in forward] == [d.to_json() for d in unrestricted]
 assert fk.diagram.Cuts().blobs.maximum is None and fk.diagram.Cuts().spectators.maximum is None
 for method in (fk.Process.amplitude, fk.Process.cross_section):
     assert inspect.signature(method).parameters["loops"].default is inspect.Parameter.empty
-for make in (lambda: process.amplitude(loops=fk.diagram.Loops.forward(0)), lambda: process.cross_section(loops=fk.diagram.Loops.total(1))):
+for make in (lambda: process.amplitude_request(loops=fk.diagram.Loops.forward(0)), lambda: process.cross_section_request(loops=fk.diagram.Loops.total(1))):
     try:
         make()
     except fk.diagram.GenerationError:
@@ -550,7 +550,7 @@ def report(progress):
     updates.append(progress)
 
 def request(**hooks):
-    return process.amplitude(
+    return process.amplitude_request(
         loops=fk.diagram.Loops.total(0),
         restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
         topology=fk.diagram.TopologyRules(max_vertices=1),
@@ -558,7 +558,7 @@ def request(**hooks):
     )
 
 run = fk.diagram.Run(progress=report)
-result = request().generate(run=run).build(run=run)
+result = request().generate_diagrams(run=run)
 assert result.report.completed and len(result) > 0
 assert updates and updates[-1].stage == fk.diagram.Stage.Done
 diagram = result.diagrams[0]
@@ -568,7 +568,7 @@ region = diagram.subgraph(edges=[diagram.edges[0].id])
 assert region.n_half_edges > 0
 assert region.original.id == diagram.id
 assert diagram.subgraph(region).n_half_edges == region.n_half_edges
-filtered = request(select=lambda view: True).generate().build()
+filtered = request(select=lambda view: True).generate_diagrams()
 assert filtered.report.completed and len(filtered) == len(result)
 "#,
         )
@@ -589,7 +589,7 @@ fn streaming_progress_reaches_python_once_per_stage_and_interval() {
             r#"
 import time
 
-request = fk.Model.qcd().process(["u", "u~"], ["g", "g"]).amplitude(loops=fk.diagram.Loops.total(2))
+request = fk.Model.qcd().process(["u", "u~"], ["g", "g"]).amplitude_request(loops=2)
 updates = []
 start = time.monotonic()
 compact = request.generate(run=fk.diagram.Run(threads=1, progress=updates.append))
@@ -621,8 +621,8 @@ fn progress_cancellation_delivers_terminal_once_on_the_calling_thread() {
 import threading
 import time
 
-request = fk.Model.qed().process(['e-', 'e+'], ['a', 'a']).amplitude(loops=fk.diagram.Loops.total(0))
-built = request.generate().build()
+request = fk.Model.qed().process(['e-', 'e+'], ['a', 'a']).amplitude_request(loops=0)
+built = request.generate_diagrams()
 caller = threading.get_ident()
 
 for stop_stage in (fk.diagram.Stage.Selection, fk.diagram.Stage.Prepare, fk.diagram.Stage.Routing, fk.diagram.Stage.Numerators):
@@ -650,7 +650,7 @@ for stop_stage in (fk.diagram.Stage.Selection, fk.diagram.Stage.Prepare, fk.diag
             if stop_stage == fk.diagram.Stage.Routing:
                 result = prepared.route(run=run)
             else:
-                result = prepared.route().numerators(run=run)
+                result = prepared.route().apply_feynman_rules(run=run)
             assert observed == [(stop_stage, 0), (fk.diagram.Stage.Done, 0)], observed
         else:
             result = request.generate(run=run)
@@ -767,9 +767,9 @@ caller = threading.get_ident()
 for via_model in (True, False):
     def generate(progress=None, cancellation_token=None, **hooks):
         current = model.process([1000], [1000, 1000]) if via_model else process
-        request = current.amplitude(loops=fk.diagram.Loops.total(1), restrict=restriction, topology=topology, **hooks)
+        request = current.amplitude_request(loops=1, restrict=restriction, topology=topology, **hooks)
         run = fk.diagram.Run(threads=2, progress=progress, cancellation=cancellation_token)
-        return request.generate(run=run).build(run=run).group(fk.diagram.Grouping("up_to_scalar"), run=run)
+        return request.generate(run=run).apply_feynman_rules(run=run).group(fk.diagram.Grouping("up_to_scalar"), run=run)
 
     baseline = generate()
     assert baseline.report.completed and len(baseline) > 0
@@ -876,7 +876,7 @@ def flows(view):
             legs.add(("source", edge.source.data))
     return True
 annihilation = sm_model.process(["e-", "e+"], ["a", "a"])
-assert len(annihilation.amplitude(loops=fk.diagram.Loops.total(0), restrict=fk.diagram.Restrict().only_particles(["e-",22]), prune_dressings=flows).generate()) == 2
+assert len(annihilation.amplitude_request(loops=0, restrict=fk.diagram.Restrict().only_particles(["e-",22]), prune_dressings=flows).generate()) == 2
 assert legs == {("sink", ("incoming", 0)), ("source", ("incoming", 1))}
 "#).unwrap();
         py.run(&code, Some(&locals), Some(&locals)).unwrap();
@@ -909,7 +909,7 @@ import threading
 model = fk.Model.from_json(MODEL_JSON)
 process = model.process([1000], [1000, 1000])
 restriction = fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"])
-request = process.amplitude(loops=fk.diagram.Loops.total(6), restrict=restriction, topology=fk.diagram.TopologyRules(max_vertices=13))
+request = process.amplitude_request(loops=6, restrict=restriction, max_vertices=13)
 
 def interrupt(signum, frame):
     raise expected_error("generation interrupted")
@@ -941,7 +941,7 @@ try:
         assert released.wait(2), "calling thread did not service the signal"
         return True
     try:
-        process.amplitude(loops=fk.diagram.Loops.total(1), restrict=restriction,
+        process.amplitude_request(loops=fk.diagram.Loops.total(1), restrict=restriction,
             topology=fk.diagram.TopologyRules(max_vertices=3), prune_skeletons=slow).generate(
                 run=fk.diagram.Run(threads=2, thread_safe=True))
     except KeyboardInterrupt as error:
@@ -955,7 +955,7 @@ finally:
     signal.signal(signal.SIGALRM, previous_handler)
 
 # Interruption belongs to one call; subsequent generation must still complete.
-result = process.amplitude(loops=fk.diagram.Loops.total(0), restrict=restriction).generate(run=fk.diagram.Run(threads=2))
+result = process.amplitude_request(loops=0, restrict=restriction).generate(run=fk.diagram.Run(threads=2))
 assert result.report.completed
 assert len(result) == 1
 "#,
@@ -1055,18 +1055,18 @@ assert not hasattr(process, "loop_count")
 
 selected = sm_model.process(["e-", "e+"], ["a", "a"])
 restriction = fk.diagram.Restrict().only_particles([sm_model.particle("e-"), 22])
-request = selected.amplitude(loops=fk.diagram.Loops.total(0), restrict=restriction)
+request = selected.amplitude_request(loops=0, restrict=restriction)
 assert len(request.generate()) == 2
-assert len(request.generate().build().into_amplitude().diagrams) == 2
-assert len(selected.cross_section(loops=fk.diagram.Loops.forward(1), restrict=restriction, topology=fk.diagram.TopologyRules(max_vertices=4), cuts=fk.diagram.Cuts(blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0))).generate()) > 0
-assert len(selected.amplitude(loops=fk.diagram.Loops.total(0), restrict=fk.diagram.Restrict().only_particles([])).generate()) == 0
-assert len(selected.amplitude(loops=fk.diagram.Loops.total(0)).generate()) == 2
-assert len(selected.amplitude(loops=fk.diagram.Loops.total(0), restrict=restriction.exclude_particles(["e-"])).generate()) == 0
+assert len(request.generate_diagrams().to_amplitude().diagrams) == 2
+assert len(selected.cross_section_request(loops=1, restrict=restriction, max_vertices=4, cuts=fk.diagram.Cuts(blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0))).generate()) > 0
+assert len(selected.amplitude_request(loops=0, restrict=fk.diagram.Restrict().only_particles([])).generate()) == 0
+assert len(selected.amplitude_request(loops=0).generate()) == 2
+assert len(selected.amplitude_request(loops=0, restrict=restriction.exclude_particles(["e-"])).generate()) == 0
 # Resolved aliases share identity; repeated allow clauses intersect after resolution.
-assert len(selected.amplitude(loops=fk.diagram.Loops.total(0), restrict=restriction.only_particles([11,"a"])).generate()) == 2
-assert len(selected.amplitude(loops=fk.diagram.Loops.total(0), restrict=restriction.only_particles(["a"])).generate()) == 0
+assert len(selected.amplitude_request(loops=0, restrict=restriction.only_particles([11,"a"])).generate()) == 2
+assert len(selected.amplitude_request(loops=0, restrict=restriction.only_particles(["a"])).generate()) == 0
 try:
-    selected.amplitude(loops=fk.diagram.Loops.total(0), restrict=fk.diagram.Restrict().only_particles(["missing_particle"]))
+    selected.amplitude_request(loops=0, restrict=fk.diagram.Restrict().only_particles(["missing_particle"]))
 except fk.diagram.GenerationError:
     pass
 else:
@@ -1086,14 +1086,14 @@ assert cross_section.outgoing_alternatives[1:] == [
 ]
 
 for particle_veto in ([particle, 1001], ["scalar_0"]):
-    assert len(model.process([particle], [particle, particle]).amplitude(loops=fk.diagram.Loops.total(0), restrict=fk.diagram.Restrict().exclude_particles(particle_veto)).generate()) == 0
+    assert len(model.process([particle], [particle, particle]).amplitude_request(loops=0, restrict=fk.diagram.Restrict().exclude_particles(particle_veto)).generate()) == 0
 
 foreign_model = fk.Model.from_json(MODEL_JSON.replace("scalar_0", "foreign_scalar_0"))
 foreign_particle = foreign_model.particle("foreign_scalar_0")
 for make in (
     lambda: model.process([foreign_particle], [foreign_particle.antiparticle]),
-    lambda: model.process([particle], [particle,particle]).amplitude(loops=fk.diagram.Loops.total(0), restrict=fk.diagram.Restrict().only_particles([foreign_particle])),
-    lambda: model.process([particle], [particle,particle]).amplitude(loops=fk.diagram.Loops.total(0), restrict=fk.diagram.Restrict().only_vertices([foreign_model.vertex_rules[0]])),
+    lambda: model.process([particle], [particle,particle]).amplitude_request(loops=0, restrict=fk.diagram.Restrict().only_particles([foreign_particle])),
+    lambda: model.process([particle], [particle,particle]).amplitude_request(loops=0, restrict=fk.diagram.Restrict().only_vertices([foreign_model.vertex_rules[0]])),
 ):
     try:
         make()
@@ -1132,7 +1132,7 @@ criteria = dict(
     topology=fk.diagram.TopologyRules(max_vertices=1),
 )
 run = fk.diagram.Run(threads=2)
-baseline = process.amplitude(**criteria).generate(run=run)
+baseline = process.amplitude_request(**criteria).generate(run=run)
 assert baseline.report.completed and len(baseline) > 0
 visited = [False, False]
 
@@ -1146,7 +1146,7 @@ def generate(depth):
         return True
 
     hooks = {"prune_skeletons": keep} if depth < len(visited) else {}
-    return process.amplitude(**criteria, **hooks).generate(run=run)
+    return process.amplitude_request(**criteria, **hooks).generate(run=run)
 
 
 # Two waiting callback coordinators must not exhaust the shared two-worker pool.
@@ -1222,7 +1222,7 @@ fn python_typed_hooks_prune_like_rust_hooks() {
                 .unwrap()
                 .build(&naming, &run)
                 .unwrap();
-            let python_request = PyRequest {
+            let python_request = RequestCore {
                 inner: request.clone(),
                 model: model.clone(),
                 prune_skeletons: None,
@@ -1236,7 +1236,7 @@ fn python_typed_hooks_prune_like_rust_hooks() {
                 progress: None,
                 thread_safe: false,
             };
-            let compact = python_request.generate(py, Some(&controls)).unwrap();
+            let compact = python_request.compact(py, Some(&controls), None).unwrap();
             let python = compact.inner.build(&naming, &run).unwrap();
             assert_eq!(summary(&python), summary(&rust), "{threads} threads");
             let sequential = sequential.get_or_insert_with(|| summary(&rust));
@@ -1275,7 +1275,7 @@ def keep(view):
     workers.add(threading.get_ident())
     return True
 run = fk.diagram.Run(threads=2, thread_safe=True, progress=lambda p: progress_threads.add(threading.get_ident()))
-result = process.amplitude(**criteria, prune_skeletons=keep, prune_dressings=keep, select=keep).generate(run=run)
+result = process.amplitude_request(**criteria, prune_skeletons=keep, prune_dressings=keep, select=keep).generate(run=run)
 assert result.report.completed and len(result) > 0
 assert progress_threads == {caller}
 assert len(workers) == 1
@@ -1299,7 +1299,7 @@ def inspect_snapshot(view):
             else:
                 raise AssertionError("a worker created an unsendable Graph")
     return True
-snapshot_result = process.amplitude(**criteria, prune_skeletons=inspect_snapshot,
+snapshot_result = process.amplitude_request(**criteria, prune_skeletons=inspect_snapshot,
     prune_dressings=inspect_snapshot, select=inspect_snapshot).generate(run=run)
 assert snapshot_result.report.completed and len(snapshot_result) == len(result)
 for view in retained:
@@ -1327,7 +1327,7 @@ if sys.platform not in ("emscripten", "wasi"):
         worker.join()
         assert "Graph snapshots require thread_safe=False on FeynKit Run and hooks" in nested_errors[-1]
         return False
-    assert len(process.amplitude(**criteria, prune_skeletons=inspect_on_nested_worker).generate()) == 0
+    assert len(process.amplitude_request(**criteria, prune_skeletons=inspect_on_nested_worker).generate()) == 0
     assert nested_errors
 for hook in ("prune_skeletons","prune_dressings","select"):
     expected = RuntimeError("worker callback failed")
@@ -1336,7 +1336,7 @@ for hook in ("prune_skeletons","prune_dressings","select"):
         calls.append(1)
         raise expected
     try:
-        process.amplitude(**criteria, **{hook: fail}).generate(run=fk.diagram.Run(thread_safe=True))
+        process.amplitude_request(**criteria, **{hook: fail}).generate(run=fk.diagram.Run(thread_safe=True))
     except RuntimeError as error:
         assert error is expected
     else:
@@ -1348,26 +1348,26 @@ for hook in ("prune_skeletons","prune_dressings","select"):
         calls.append(1)
         token.cancel()
         return True
-    cancelled = process.amplitude(**criteria, **{hook: cancel}).generate(run=fk.diagram.Run(thread_safe=True,cancellation=token))
+    cancelled = process.amplitude_request(**criteria, **{hook: cancel}).generate(run=fk.diagram.Run(thread_safe=True,cancellation=token))
     assert calls == [1] and not cancelled.report.completed
 # None continues; explicit False cancels; truthy unrelated values never coerce.
-assert process.amplitude(**criteria).generate(run=fk.diagram.Run(progress=lambda p: None)).report.completed
-assert not process.amplitude(**criteria).generate(run=fk.diagram.Run(progress=lambda p: False)).report.completed
+assert process.amplitude_request(**criteria).generate(run=fk.diagram.Run(progress=lambda p: None)).report.completed
+assert not process.amplitude_request(**criteria).generate(run=fk.diagram.Run(progress=lambda p: False)).report.completed
 # Final progress runs before each native owner seals its completion status.
 def stop_at_done(update):
     return update.stage != fk.diagram.Stage.Done
-request = process.amplitude(**criteria)
+request = process.amplitude_request(**criteria)
 assert not request.generate(run=fk.diagram.Run(progress=stop_at_done)).report.completed
 assert not request.count(run=fk.diagram.Run(progress=stop_at_done)).complete
-assert not result.build(run=fk.diagram.Run(progress=stop_at_done)).report.completed
-built = result.build()
+assert not result.apply_feynman_rules(run=fk.diagram.Run(progress=stop_at_done)).report.completed
+built = result.apply_feynman_rules()
 assert not built.group(fk.diagram.Grouping(), run=fk.diagram.Run(progress=stop_at_done)).report.completed
 build_updates = []
-result.build(run=fk.diagram.Run(progress=lambda p: build_updates.append((p.stage, p.completed))))
+result.apply_feynman_rules(run=fk.diagram.Run(progress=lambda p: build_updates.append((p.stage, p.completed))))
 assert [count for stage, count in build_updates if stage == fk.diagram.Stage.Numerators][0] == 0
 for invalid in (1,"yes",object()):
     try:
-        process.amplitude(**criteria).generate(run=fk.diagram.Run(progress=lambda p: invalid))
+        process.amplitude_request(**criteria).generate(run=fk.diagram.Run(progress=lambda p: invalid))
     except TypeError as error:
         assert "None or bool" in str(error)
     else:
@@ -1377,7 +1377,7 @@ def cycle():
     def predicate(view):
         assert owner["request"] is not None
         return True
-    request = process.amplitude(**criteria, prune_skeletons=predicate)
+    request = process.amplitude_request(**criteria, prune_skeletons=predicate)
     owner["request"] = request
     compact = request.generate()
     return weakref.ref(predicate), compact
@@ -1417,20 +1417,20 @@ coupling["name"] = "HIGH"
 coupling["orders"] = [["QCD",2]]
 definition["couplings"].append(coupling)
 model = fk.Model.from_json(json.dumps(definition))
-request = model.process(["scalar_0"],["scalar_0","scalar_0"]).amplitude(loops=fk.diagram.Loops.total(0), orders=fk.diagram.Orders().squared_exact("QCD",3))
+request = model.process(["scalar_0"],["scalar_0","scalar_0"]).amplitude_request(loops=0, orders=fk.diagram.Orders().squared_exact("QCD",3))
 compact = request.generate()
 assert len(compact) == request.count().diagrams == 2
-built = compact.build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named()))
+built = compact.apply_feynman_rules(fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named()))
 grouping = fk.diagram.Grouping("identical",check_canonical_numerator=True)
 grouped = built.group(grouping)
 assert len(grouped) == 2
-restricted = grouped.into_amplitude().squared().expression().to_expression()
+restricted = grouped.to_amplitude().squared().expression().to_expression()
 unrestricted = fk.Amplitude(list(grouped)).squared().expression().to_expression()
 assert restricted * 2 == unrestricted
 for diagram in built:
     selected = built.select(fk.diagram.Selection(select=[diagram.name])).group(grouping)
     assert len(selected) == 1
-    assert selected.into_amplitude().squared().expression().to_expression() == 0
+    assert selected.to_amplitude().squared().expression().to_expression() == 0
 "#).unwrap();
         py.run(&code, Some(&locals), Some(&locals)).unwrap();
     });
@@ -1447,7 +1447,7 @@ fn staged_python_selection_uses_run_progress_cancellation_and_errors() {
         let code = CString::new(r#"
 import threading
 model = fk.Model.qed()
-built = model.process(["e-","e+"],["a","a"]).amplitude(loops=fk.diagram.Loops.total(0)).generate().build()
+built = model.process(["e-","e+"],["a","a"]).generate_diagrams(loops=0)
 assert len(built) == 2
 calling_thread = threading.get_ident()
 updates = []
@@ -1575,7 +1575,7 @@ reference = None
 for mode in (fk.diagram.Classes.none(), graph.Classes.auto(), None):
     options = {} if mode is None else {"classes": mode}
     run = fk.diagram.Run(threads=1, **options)
-    request = process.amplitude(**criteria)
+    request = process.amplitude_request(**criteria)
     assert not hasattr(request, "classes")
     counts = request.count(run=run)
     diagrams = request.generate(run=run)
@@ -1588,7 +1588,7 @@ for mode in (fk.diagram.Classes.none(), graph.Classes.auto(), None):
         reference = actual
     else:
         assert actual == reference
-    sewn = model.process([11, -11], [22, 22]).cross_section(loops=fk.diagram.Loops.forward(1))
+    sewn = model.process([11, -11], [22, 22]).cross_section_request(loops=1)
     assert not hasattr(sewn, "classes")
 
 retained, classes, particles, terminal_checks = [], [], [], []
@@ -1631,7 +1631,7 @@ def select(view):
 
 
 # Model particle IDs have gaps here; the callback's rank table must restore actual records.
-request = process.amplitude(**criteria, prune_dressings=inspect, select=select)
+request = process.amplitude_request(**criteria, prune_dressings=inspect, select=select)
 assert not request.class_dressings
 observed = request.generate(run=fk.diagram.Run(threads=2))
 assert observed.report.completed and exact(observed) == reference
@@ -1662,14 +1662,14 @@ for view in retained:
 # A particle-only veto must reject a complete flavour in both callback modes.
 electron_criteria = dict(criteria, restrict=fk.diagram.Restrict().only_particles([11, 22]))
 electron_reference = exact(
-    process.amplitude(**electron_criteria).generate(
+    process.amplitude_request(**electron_criteria).generate(
         run=fk.diagram.Run(threads=1, classes=fk.diagram.Classes.none())
     )
 )
 assert len(electron_reference) == 1 and electron_reference != reference
 for worker in (False, True):
     for opt_in in (False, True):
-        request = process.amplitude(**criteria)
+        request = process.amplitude_request(**criteria)
         request.class_dressings = opt_in
 
         @request.prune_dressings(thread_safe=worker)
@@ -1692,10 +1692,10 @@ import doctest
 
 request.class_dressings = False
 example = doctest.DocTestParser().get_doctest(
-    fk.diagram.Request.class_dressings.__doc__,
+    fk.diagram.AmplitudeRequest.class_dressings.__doc__,
     dict(request=request),
-    "Request.class_dressings",
-    "Request.class_dressings",
+    "AmplitudeRequest.class_dressings",
+    "AmplitudeRequest.class_dressings",
     0,
 )
 result = doctest.DocTestRunner().run(example)
@@ -1767,8 +1767,28 @@ fn amputated_topology_preset_matches_rust_and_accepts_overrides() {
 }
 
 #[test]
-fn naming_shorthand_keeps_names_opt_in() {
-    check_staged_shorthands("check_naming_shorthand", false);
+fn name_prefix_shorthand_keeps_names_opt_in() {
+    check_staged_shorthands("check_name_prefix_shorthand", false);
+}
+
+#[test]
+fn sector_models_keep_requested_flavors_and_masses() {
+    check_staged_shorthands("check_sector_models", false);
+}
+
+#[test]
+fn eager_process_methods_return_what_they_name() {
+    check_staged_shorthands("check_eager_process_methods", false);
+}
+
+#[test]
+fn fluent_requests_refine_immutably_and_keep_hooks() {
+    check_staged_shorthands("check_fluent_requests", false);
+}
+
+#[test]
+fn feynman_rules_apply_to_compact_and_routed_diagrams() {
+    check_staged_shorthands("check_feynman_rule_stages", false);
 }
 
 #[test]
@@ -1789,4 +1809,29 @@ fn request_build_preserves_hooks_progress_and_cancellation() {
 #[test]
 fn concise_standard_model_amplitude_matches_typed_form() {
     check_staged_shorthands("check_standard_model_snippet", false);
+}
+
+#[test]
+fn restrict_keywords_match_chained_clauses_and_exclude_restrict() {
+    check_staged_shorthands("check_restrict_keywords", true);
+}
+
+#[test]
+fn topology_string_shorthands_match_typed_vetoes_and_bridges() {
+    check_staged_shorthands("check_topology_shorthands", false);
+}
+
+#[test]
+fn qgraf_topology_rules_translate_supported_options_and_explain_the_rest() {
+    check_staged_shorthands("check_qgraf_topology_rules", false);
+}
+
+#[test]
+fn inline_topology_keywords_build_presets_and_exclude_topology() {
+    check_staged_shorthands("check_inline_topology_keywords", false);
+}
+
+#[test]
+fn inline_threads_match_run_and_exclude_explicit_run() {
+    check_staged_shorthands("check_inline_threads", false);
 }

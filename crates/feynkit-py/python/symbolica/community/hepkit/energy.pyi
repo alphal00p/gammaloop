@@ -11,7 +11,7 @@ Examples
 --------
 >>> from symbolica.community import hepkit as hep
 >>> process = hep.Model.phi4().process(["phi", "phi"], ["phi", "phi"])
->>> diagram = process.amplitude(loops=1, topology=hep.diagram.TopologyRules.one_pi()).build()[0]
+>>> diagram = process.generate_diagrams(loops=1, one_pi=True)[0]
 >>> cff = diagram.integrate_energy(method="cff")
 >>> assert isinstance(cff, hep.energy.CffRepresentation)
 """
@@ -37,7 +37,7 @@ class CffError(FeynkitError):
     >>> from symbolica.community import hepkit as hep
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> try:
     ...     diagram.integrate_energy(method="cff", contracted_edges=[999999])
@@ -60,7 +60,7 @@ class CffOrientation:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> result = diagram.integrate_energy(method="cff")
     >>> orientation = result.orientations[0]
@@ -211,7 +211,7 @@ class CffReport:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> result = diagram.integrate_energy(method="cff")
     >>> report = result.report
@@ -337,7 +337,7 @@ class CffRepresentation:
     --------
     >>> from symbolica.community import graph, hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> result = diagram.integrate_energy(method="cff")
     >>> expression = result.to_expression()
@@ -615,7 +615,7 @@ class CffSurfaceGroup:
     >>> from symbolica.community import hepkit as hep, graph
     >>> model = hep.Model.phi4()
     >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = result.diagrams[0]
     >>> result = diagram.integrate_energy(method="cff")
     >>> group = result.raised_surface_groups()[0]
@@ -676,7 +676,7 @@ class CrossFreeFamily:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> result = diagram.integrate_energy(method="cff")
     >>> family = result.orientations[0].families[0]
@@ -905,7 +905,7 @@ class EnergySurface:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> rep = diagram.integrate_energy(method="cff")
     >>> surface = rep.surfaces[0]
@@ -1040,7 +1040,7 @@ class LtdReport:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> ltd = diagram.integrate_energy(method="ltd")
     >>> report = ltd.report
@@ -1129,7 +1129,7 @@ class LtdRepresentation:
     --------
     >>> from symbolica.community import graph, hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> ltd = diagram.integrate_energy(method="ltd")
     >>> expression = ltd.to_expression()
@@ -1301,7 +1301,7 @@ class LtdResidue:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> ltd = diagram.integrate_energy(method="ltd")
     >>> residue = ltd.residues[0]
@@ -1481,7 +1481,7 @@ class OnShellEnergy:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> rep = diagram.integrate_energy(method="cff")
     >>> energy = next(iter(rep.on_shell_energies.values()))
@@ -1550,7 +1550,7 @@ class SurfaceFactor:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> rep = diagram.integrate_energy(method="cff")
     >>> factor = rep.orientations[0].families[0].factors[0]
@@ -1636,7 +1636,7 @@ class SurfacePair:
     --------
     >>> from symbolica.community import hepkit as hep
     >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
     >>> diagram = diagrams.diagrams[0]
     >>> ltd = diagram.integrate_energy(method="ltd")
     >>> residue = ltd.residues[0]

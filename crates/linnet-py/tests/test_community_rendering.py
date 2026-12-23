@@ -29,9 +29,7 @@ class CommunityRenderingTests(unittest.TestCase):
         diagram = (
             hepkit.Model.phi3()
             .process(["phi"], ["phi", "phi"])
-            .amplitude(loops=hepkit.diagram.Loops.total(0))
-            .generate()
-            .build()
+            .generate_diagrams(loops=0)
             .diagrams[0]
         )
         network = tensor.TensorNetwork(E("x+2"))
@@ -77,9 +75,7 @@ class CommunityRenderingTests(unittest.TestCase):
         diagrams = (
             hepkit.Model.phi3()
             .process(["phi", "phi"], ["phi", "phi"])
-            .amplitude(loops=hepkit.diagram.Loops.total(0))
-            .generate()
-            .build()
+            .generate_diagrams(loops=0)
             .diagrams
         )
         diagram = diagrams[0]
@@ -146,9 +142,7 @@ class CommunityRenderingTests(unittest.TestCase):
         diagram = (
             hepkit.Model.phi3()
             .process(["phi"], ["phi", "phi"])
-            .amplitude(loops=hepkit.diagram.Loops.total(0))
-            .generate()
-            .build()
+            .generate_diagrams(loops=0)
             .diagrams[0]
         )
         seen = []

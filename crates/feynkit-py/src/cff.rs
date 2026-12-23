@@ -38,7 +38,7 @@ use crate::graph::PyFeynmanDiagram;
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> orientation = result.orientations[0]
@@ -273,7 +273,7 @@ impl PyCffOrientation {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> family = result.orientations[0].families[0]
@@ -488,7 +488,7 @@ impl PyCrossFreeFamily {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> report = result.report
@@ -667,7 +667,7 @@ impl PyCffReport {
 /// --------
 /// >>> from symbolica.community import graph, hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> expression = result.to_expression()
@@ -1317,7 +1317,7 @@ impl PyCffRepresentation {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+/// >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> group = result.raised_surface_groups()[0]
