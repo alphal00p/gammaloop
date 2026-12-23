@@ -111,8 +111,8 @@ def _(mo):
 
 
 @app.cell
-def _(mo, p):
-    mo.hstack([p, p("mu")], justify="start", gap=3)
+def _(p):
+    (p, p("mu"))
     return
 
 
@@ -127,13 +127,11 @@ def _(mo):
 
 
 @app.cell
-def _(TensorName, lorentz, mo, p, q):
+def _(TensorName, lorentz, p, q):
     P = TensorName.vector("notation::P")
     assert P(7, lorentz("mu")) == P(7, lorentz)("mu")
     assert (p + q)("mu").rank == 1
-    mo.hstack(
-        [P(7, lorentz), P(7, lorentz("mu")), (p + q)("mu")], justify="start", gap=3
-    )
+    (P(7, lorentz), P(7, lorentz("mu")), (p + q)("mu"))
     return (P,)
 
 
@@ -150,8 +148,8 @@ def _(mo):
 
 
 @app.cell
-def _(A, AUTO, mo):
-    mo.hstack([A, A("a", "b", "mu"), A("a", AUTO, "mu")], justify="start", gap=3)
+def _(A, AUTO):
+    (A, A("a", "b", "mu"), A("a", AUTO, "mu"))
     return
 
 
@@ -167,7 +165,7 @@ def _(mo):
 
 
 @app.cell
-def _(AUTO, Representation, TensorName, mo):
+def _(AUTO, Representation, TensorName):
     V = Representation("notation::V", 3, is_self_dual=False)
     M = TensorName("notation::M")(V.dual(), V)
     v = TensorName.vector("notation::v")(V)
@@ -175,7 +173,7 @@ def _(AUTO, Representation, TensorName, mo):
     ket = (M(AUTO, "i") * w("i")).contract()
     bra = (v("i") * M("i", AUTO)).contract()
     assert ket.rank == bra.rank == 1
-    mo.hstack([M, M("i", "j"), ket, bra], justify="start", gap=3)
+    (M, M("i", "j"), ket, bra)
     return
 
 
@@ -203,15 +201,11 @@ def _(S, gamma):
 
 
 @app.cell
-def _(DisplaySettings, graph_gamma, mo):
-    mo.hstack(
-        [
-            graph_gamma.formatted(settings=DisplaySettings(index_style="graph")),
-            graph_gamma.formatted(settings=DisplaySettings(index_style="raw")),
-            graph_gamma.formatted(settings=DisplaySettings(show_dimensions=True)),
-        ],
-        justify="start",
-        gap=3,
+def _(DisplaySettings, graph_gamma):
+    (
+        graph_gamma.formatted(settings=DisplaySettings(index_style="graph")),
+        graph_gamma.formatted(settings=DisplaySettings(index_style="raw")),
+        graph_gamma.formatted(settings=DisplaySettings(show_dimensions=True)),
     )
     return
 
@@ -249,12 +243,12 @@ def _(mo):
 
 
 @app.cell
-def _(TensorExpression, dot, lorentz, mo, p, q):
+def _(TensorExpression, dot, lorentz, p, q):
     metric_source = TensorExpression.g(lorentz("mu"), lorentz("nu")) * p("mu") * q("nu")
     metric_product = metric_source.contract(metrics=False)
     dotted = metric_product.to_dots()
     assert dotted == p * q == dot(p, q)
-    mo.hstack([metric_source, metric_product, dotted], justify="start", gap=3)
+    (metric_source, metric_product, dotted)
     return
 
 
@@ -267,10 +261,10 @@ def _(mo):
 
 
 @app.cell
-def _(TensorExpression, lorentz, mo, p):
+def _(TensorExpression, lorentz, p):
     relabel_source = TensorExpression.g(lorentz("mu"), lorentz("nu")) * p("nu")
     assert relabel_source.contract() == p("mu")
-    mo.hstack([relabel_source, relabel_source.contract()], justify="start", gap=3)
+    (relabel_source, relabel_source.contract())
     return
 
 
@@ -287,11 +281,11 @@ def _(mo):
 
 
 @app.cell
-def _(A, AUTO, Q, Symbol, mo, p):
+def _(A, AUTO, Q, Symbol, p):
     generic_source = A(1, AUTO, 1) * Q(1) * p(1) * Symbol.I
     generic_compact = generic_source.contract()
     assert generic_compact.rank == 1
-    mo.hstack([generic_source, generic_compact], justify="start", gap=3)
+    (generic_source, generic_compact)
     return generic_compact, generic_source
 
 
@@ -307,15 +301,11 @@ def _(mo):
 
 
 @app.cell
-def _(DisplaySettings, generic_compact, mo):
-    mo.hstack(
-        [
-            generic_compact,
-            generic_compact.formatted(settings=DisplaySettings.schoonschip()),
-            generic_compact.formatted(settings=DisplaySettings.call()),
-        ],
-        justify="start",
-        gap=3,
+def _(DisplaySettings, generic_compact):
+    (
+        generic_compact,
+        generic_compact.formatted(settings=DisplaySettings.schoonschip()),
+        generic_compact.formatted(settings=DisplaySettings.call()),
     )
     return
 
@@ -333,13 +323,11 @@ def _(mo):
 
 
 @app.cell
-def _(AUTO, Q, Symbol, gamma, mo, p):
+def _(AUTO, Q, Symbol, gamma, p):
     slash = (gamma(AUTO, AUTO, "mu") * p("mu")).contract()
     joined = (gamma(1, AUTO, 1) * Q(1) * p(1) * Symbol.I).contract()
     assert slash.rank == 2 and joined.rank == 1
-    mo.hstack(
-        [gamma(AUTO, AUTO, "mu") * p("mu"), slash, joined], justify="start", gap=3
-    )
+    (gamma(AUTO, AUTO, "mu") * p("mu"), slash, joined)
     return
 
 
@@ -353,13 +341,13 @@ def _(mo):
 
 
 @app.cell
-def _(AUTO, Q, gamma, mo, p, q):
+def _(AUTO, Q, gamma, p, q):
     chain_source = (
         Q("a") * gamma("a", "b", "mu") * p("mu") * gamma("b", AUTO, "nu") * q("nu")
     )
     chain_compact = chain_source.contract()
     assert chain_compact.rank == 1
-    mo.hstack([chain_source, chain_compact], justify="start", gap=3)
+    (chain_source, chain_compact)
     return chain_compact, chain_source
 
 
@@ -374,11 +362,11 @@ def _(mo):
 
 
 @app.cell
-def _(gamma, mo):
+def _(gamma):
     closed = (gamma("a", "b", "mu") * gamma("b", "a", "nu")).contract()
     evaluated = closed.simplify_algebra(color=False)
     assert closed.rank == evaluated.rank == 2
-    mo.hstack([closed, evaluated], justify="start", gap=3)
+    (closed, evaluated)
     return
 
 
@@ -486,14 +474,14 @@ def _(mo):
 
 
 @app.cell
-def _(TensorName, lorentz, mo, spinor):
+def _(TensorName, lorentz, spinor):
     v_arrow = TensorName.vector(
         "notation::v_arrow", print={"latex": r"\vec{v}", "typst": "arrow(v)"}
     )(lorentz)
     J_bar = TensorName(
         "notation::J_bar", print={"latex": r"\bar{J}", "typst": "macron(J)"}
     )(spinor)
-    mo.hstack([v_arrow("mu"), J_bar("a")], justify="start", gap=3)
+    (v_arrow("mu"), J_bar("a"))
     return J_bar, v_arrow
 
 
@@ -507,7 +495,7 @@ def _(mo):
 
 
 @app.cell
-def _(Print, S, mo):
+def _(Print, S):
     x, y, z = S("notation::x", "notation::y", "notation::z")
     W = S(
         "notation::W",
@@ -518,7 +506,7 @@ def _(Print, S, mo):
         "notation::braket",
         print=Print.fenced("⟨", Print.sequence([Print.arg(0), "|", Print.arg(1)]), "⟩"),
     )
-    mo.hstack([W(3), star(x, y + z) ** 2, braket(x, y)], justify="start", gap=3)
+    (W(3), star(x, y + z) ** 2, braket(x, y))
     return x, y
 
 
@@ -566,13 +554,13 @@ def _(ModuleType, Print, PrintMode, TensorName, spinor, sys):
 
 
 @app.cell
-def _(AUTO, chain, mo, operator_M, spinor, trace):
+def _(AUTO, chain, operator_M, spinor, trace):
     alone = operator_M("a", "b")
     in_chain = chain(
         spinor("a"), spinor("b"), operator_M(AUTO, AUTO), operator_M(AUTO, AUTO)
     )
     in_trace = trace(spinor, operator_M(AUTO, AUTO), operator_M(AUTO, AUTO))
-    mo.hstack([alone, in_chain, in_trace], justify="start", gap=3)
+    (alone, in_chain, in_trace)
     return alone, in_chain, in_trace
 
 
