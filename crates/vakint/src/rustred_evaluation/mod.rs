@@ -12,8 +12,11 @@ mod artifact;
 pub(crate) mod cache;
 pub(crate) mod canonical_ibp_cache;
 pub(crate) mod data;
+mod factor_projection;
+mod factor_provider;
 pub mod fast_laurent;
 mod fast_path;
+pub(crate) mod five_loop;
 mod four_loop;
 mod mass_channels;
 mod master_transport;
@@ -40,6 +43,7 @@ pub use cache::{
     RustRedOrderedStepCacheStatistics,
 };
 pub(crate) use experimental::timing::MathSpan;
+pub(crate) use master_transport::rustred_evaluates_loop;
 pub(crate) use masters::{combine_exact, combine_per_master};
 pub(crate) use parallel::map_ordered;
 pub use shipped_cache::{
@@ -146,6 +150,8 @@ pub enum RustRedEvaluationError {
         "RustRed has no shipped scalar artifact for the {loop_count}-loop family yet: {detail}"
     )]
     FourLoopArtifactUnavailable { loop_count: usize, detail: String },
+    #[error("five-loop RustRed evaluation requires a loaded saved application package")]
+    SavedApplicationUnavailable,
     #[error("RustRed could not read propagator {propagator} power as an integer: {power}")]
     InvalidPower { propagator: usize, power: String },
     #[error("RustRed rejected the matched single-scale vacuum family: {detail}")]
@@ -253,41 +259,69 @@ pub(crate) fn supports(
     options: &RustRedEvaluationOptions,
 ) -> bool {
     let _ = (settings, options);
-    MatchedScalarFamily::try_from_topology(topology).is_ok() || four_loop::supports(topology)
+    MatchedScalarFamily::try_from_topology(topology).is_ok()
+        || four_loop::supports(topology)
+        || five_loop::supports(topology)
+}
+
+/// Native application options of one request. Vakint always reduces with
+/// RustRed's ordered scheduler and preserves exact uncovered leaves; the
+/// `reduction_strategy` of [`VakintSettings::rustred_application_options`] is
+/// ignored. The Ordered weight arithmetic comes from
+/// [`VakintSettings::ordered_weight_arithmetic`]; the scheduler threads and
+/// the five-loop route-verification workers follow [`VakintSettings::n_cores`].
+pub(crate) fn application_options(
+    settings: &VakintSettings,
+) -> rustred_app::SavedApplicationOptions {
+    rustred_app::SavedApplicationOptions {
+        reduction_strategy: rustred::reduction::ReductionStrategy::Ordered,
+        unresolved_policy: rustred::solver::UnresolvedPolicy::Preserve,
+        ordered_weight_arithmetic: five_loop_ordered_weight_arithmetic(settings),
+        ordered_scheduler: ordered_scheduler(settings),
+        preparation_workers: settings.n_cores,
+        ..settings.rustred_application_options
+    }
+}
+
+/// Ordered weight arithmetic of five-loop saved-application requests.
+///
+/// RustRed composes the raw terminals of a modular request with the package's
+/// published terminal rows modulo every prime, before the rational
+/// reconstruction (compose before lift), so only the coefficients on the
+/// masters are reconstructed. Their degree in `d` is far below the degree of
+/// the raw terminal coefficients: `modular_sampled` replays the recorded walk
+/// at as many points as that degree needs, while `modular_polynomial` carries
+/// weights of the raw-terminal size through every replay. With the default
+/// selection ([`crate::OrderedWeightArithmetic::is_default_selection`]),
+/// five-loop requests therefore use `modular_sampled` on the same workers; an
+/// explicit selection, including an explicit `modular_polynomial`, is kept.
+/// Every arithmetic returns the same exact result.
+pub(crate) fn five_loop_ordered_weight_arithmetic(
+    settings: &VakintSettings,
+) -> crate::RustRedOrderedWeightArithmetic {
+    let selection = settings.ordered_weight_arithmetic;
+    if !selection.is_default_selection() {
+        return settings.rustred_ordered_weight_arithmetic();
+    }
+    let sampled = crate::OrderedWeightArithmetic::modular_sampled();
+    match selection.threads() {
+        Some(threads) => sampled.with_threads(threads),
+        None => sampled,
+    }
+    .resolve(settings.n_cores)
 }
 
 /// Whether the data needed to reduce a supported topology is loaded. One to
-/// three loops use the vendored artifacts; four loops need external data.
-pub(crate) fn has_data(vakint: &Vakint, _settings: &VakintSettings, topology: &Topology) -> bool {
+/// three loops use the vendored artifacts; four and five loops need external
+/// data or, at five loops, a configured application package.
+pub(crate) fn has_data(vakint: &Vakint, settings: &VakintSettings, topology: &Topology) -> bool {
     match topology.get_integral().n_loops {
         4 => vakint
             .rustred_data
             .as_ref()
             .is_some_and(|data| data.four_loop.is_some()),
+        5 => settings.rustred_artifact_path.is_some() || vakint.has_rustred_loop(5),
         _ => true,
-    }
-}
-
-impl Vakint {
-    /// Masters that a loaded application package declares without numerical
-    /// data. The one- to four-loop evaluation loads no application package.
-    pub(crate) fn announced_bare_masters(
-        &self,
-    ) -> Result<masters::BareMasterDeclarations, VakintError> {
-        Ok(masters::BareMasterDeclarations::new())
-    }
-
-    pub(crate) fn require_bare_master_coefficients(
-        &self,
-        expression: &Atom,
-    ) -> Result<(), VakintError> {
-        let announced = self.announced_bare_masters()?;
-        if !announced.is_empty() {
-            self.rustred_data()?
-                .masters
-                .require_coefficients(&combine_exact(expression.clone()), &announced)?;
-        }
-        Ok(())
     }
 }
 
@@ -468,5 +502,54 @@ mod selection_tests {
             bare.evaluation_method(&with_matad, &three_loop),
             Some(EvaluationMethod::RustRed(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod five_loop_arithmetic_tests {
+    use super::five_loop_ordered_weight_arithmetic;
+    use crate::{OrderedWeightArithmetic, VakintSettings};
+
+    /// Only the default selection switches five-loop requests to
+    /// `modular_sampled` (on `n_cores` workers, or on the workers it fixes);
+    /// an explicit selection is kept, also an explicit `modular_polynomial`.
+    #[test]
+    fn five_loop_requests_use_modular_sampled_only_for_the_default_selection() {
+        let base = VakintSettings {
+            n_cores: 3,
+            ..Default::default()
+        };
+        let resolved = five_loop_ordered_weight_arithmetic(&base);
+        assert_eq!(
+            (resolved.name(), resolved.threads()),
+            ("modular_sampled", 3)
+        );
+        let fixed = VakintSettings {
+            ordered_weight_arithmetic: OrderedWeightArithmetic::default().with_threads(2),
+            ..base.clone()
+        };
+        let resolved = five_loop_ordered_weight_arithmetic(&fixed);
+        assert_eq!(
+            (resolved.name(), resolved.threads()),
+            ("modular_sampled", 2)
+        );
+        for explicit in [
+            OrderedWeightArithmetic::modular_polynomial(),
+            "modular_polynomial".parse().unwrap(),
+            OrderedWeightArithmetic::exact(),
+        ] {
+            let settings = VakintSettings {
+                ordered_weight_arithmetic: explicit,
+                ..base.clone()
+            };
+            assert_eq!(
+                five_loop_ordered_weight_arithmetic(&settings),
+                settings.rustred_ordered_weight_arithmetic()
+            );
+            assert_ne!(
+                five_loop_ordered_weight_arithmetic(&settings).name(),
+                "modular_sampled"
+            );
+        }
     }
 }

@@ -57,6 +57,20 @@ impl Vakint {
                 observation,
                 progress,
             ),
+            5 => {
+                let application = self.saved_application(&scalar_settings)?;
+                let step_cache =
+                    self.ordered_step_cache(&scalar_settings, application.ordered_cache_program())?;
+                application
+                    .evaluate_ordered_batch(
+                        &scalar_settings,
+                        &contributions,
+                        step_cache,
+                        observation,
+                        progress,
+                    )
+                    .map(|result| result.value)
+            }
             _ => Err(RustRedEvaluationError::UnsupportedMatchedFamily {
                 detail: format!("no loaded adapter for {loop_count} loops"),
             }

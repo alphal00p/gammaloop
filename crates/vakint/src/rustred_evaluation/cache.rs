@@ -46,7 +46,8 @@
 //! grouping and cancellation below it.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{self, Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -61,6 +62,7 @@ use super::{
     data::RustRedData,
     shipped_cache::{self, ShippedOrderedCache, ShippedOrderedCacheStatus, ShippedOrderedCacheUse},
 };
+use crate::execution;
 use crate::{EvaluationMethod, EvaluationOrder, Vakint, VakintError, VakintSettings};
 
 pub use rustred::reduction::{
@@ -1100,7 +1102,8 @@ impl Vakint {
 
     /// Detach the caches of programs this engine no longer has, after its
     /// data were replaced. Nothing is detached if the programs cannot be
-    /// listed.
+    /// listed; a poisoned application lock is reported as a warning (the
+    /// data are already active, and keeping caches attached is safe).
     ///
     /// Lower-loop programs that were not decoded yet are kept by their
     /// declared rule tables rather than decoded here.
@@ -1108,7 +1111,15 @@ impl Vakint {
         let Ok(data) = self.rustred_data() else {
             return;
         };
-        let programs = data.decoded_ordered_cache_programs();
+        let mut programs = data.decoded_ordered_cache_programs();
+        match self.loaded_application_if_any() {
+            Ok(Some(application)) => programs.push(application.ordered_cache_program().clone()),
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!("vakint: Ordered step caches not detached: {error}");
+                return;
+            }
+        }
         self.ordered_cache
             .detach_except(&programs, &data.undecoded_lower_programs());
     }
@@ -1116,7 +1127,137 @@ impl Vakint {
     /// Every program currently loaded in this engine.
     pub(super) fn ordered_cache_programs(&self) -> Result<Vec<OrderedCacheProgram>, VakintError> {
         let data = self.rustred_data()?;
-        let programs = data.ordered_cache_programs()?;
+        let mut programs = data.ordered_cache_programs()?;
+        if let Some(application) = self.loaded_application_if_any()? {
+            programs.push(application.ordered_cache_program().clone());
+        }
         Ok(programs)
     }
+}
+
+pub(super) fn operation(error: rustred_app::AppError) -> RustRedEvaluationError {
+    RustRedEvaluationError::CacheOperation { source: error }
+}
+
+fn failure(error: impl std::fmt::Display) -> VakintError {
+    operation(rustred_app::AppError::new(
+        rustred_app::AppErrorKind::Input,
+        error.to_string(),
+    ))
+    .into()
+}
+
+/// Largest saved-application manifest read, RustRed's own metadata bound.
+pub(super) const MAX_APPLICATION_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Read an `application.json` of at most [`MAX_APPLICATION_MANIFEST_BYTES`],
+/// checking for cancellation and limits between chunks.
+fn read_application_manifest(path: &Path) -> Result<Vec<u8>, VakintError> {
+    const CHUNK: usize = 1 << 20;
+    execution::checkpoint()?;
+    let mut reader = File::open(path)
+        .map_err(failure)?
+        .take(MAX_APPLICATION_MANIFEST_BYTES + 1);
+    let mut bytes = Vec::new();
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        let read = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(failure(error)),
+        };
+        bytes.extend_from_slice(&chunk[..read]);
+        if bytes.len() as u64 > MAX_APPLICATION_MANIFEST_BYTES {
+            return Err(failure(format!(
+                "saved-application manifest {} exceeds {MAX_APPLICATION_MANIFEST_BYTES} bytes",
+                path.display()
+            )));
+        }
+        execution::checkpoint()?;
+    }
+    Ok(bytes)
+}
+
+/// An application identity deliberately excludes cache inventory, release names
+/// and numerical master coefficients: none changes a raw Route/Apply record.
+///
+/// `path` is a package directory or its `application.json`, of at most
+/// [`MAX_APPLICATION_MANIFEST_BYTES`]. The official 5L pack's
+/// `application.json` is read through the pack, so it must still have the
+/// size and sha256 that the active release recorded: a replaced manifest is
+/// an error (one of another size is refused before it is read), never
+/// unverified rules evaluated with that release's master catalog. A bare
+/// package is identified by its current manifest, so replacing it at the
+/// same path yields another identity.
+pub(super) fn saved_application_digest(
+    data: &RustRedData,
+    path: &Path,
+) -> Result<[u8; 32], VakintError> {
+    let directory = RustRedData::application_directory(path);
+    let application = match data.loops.get(&5) {
+        Some(pack) if data.directory_root_for_ibps(5, directory).is_some() => {
+            pack.read("ibps/application.json")?
+        }
+        _ if directory.is_dir() => read_application_manifest(&directory.join("application.json"))?,
+        _ => read_application_manifest(path)?,
+    };
+    let mut digest = Sha256::new();
+    digest.update(b"vakint-saved-application-cache-v1\0");
+    digest.update((application.len() as u64).to_le_bytes());
+    digest.update(application);
+    if let Some(pack) = data.loops.get(&5) {
+        fn field(digest: &mut Sha256, bytes: &[u8]) {
+            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(bytes);
+        }
+        field(&mut digest, pack.manifest.dimension.as_bytes());
+        field(&mut digest, pack.manifest.normalization.as_bytes());
+        let mut families = pack
+            .manifest
+            .families
+            .iter()
+            .map(|family| {
+                family["fingerprint"]
+                    .as_str()
+                    .ok_or_else(|| failure("family fingerprint is absent"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        families.sort_unstable();
+        digest.update((families.len() as u64).to_le_bytes());
+        for family in families {
+            field(&mut digest, family.as_bytes());
+        }
+        let mut masters = pack
+            .manifest
+            .masters
+            .iter()
+            .map(|master| {
+                let family = master["family_sha256"]
+                    .as_str()
+                    .ok_or_else(|| failure("master family identity is absent"))?;
+                let powers = master["powers"]
+                    .as_array()
+                    .ok_or_else(|| failure("master powers are absent"))?
+                    .iter()
+                    .map(|power| {
+                        power
+                            .as_i64()
+                            .ok_or_else(|| failure("invalid master power"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((family, powers))
+            })
+            .collect::<Result<Vec<_>, VakintError>>()?;
+        masters.sort_unstable();
+        digest.update((masters.len() as u64).to_le_bytes());
+        for (family, powers) in masters {
+            field(&mut digest, family.as_bytes());
+            digest.update((powers.len() as u64).to_le_bytes());
+            for power in powers {
+                digest.update(power.to_le_bytes());
+            }
+        }
+    }
+    Ok(digest.finalize().into())
 }

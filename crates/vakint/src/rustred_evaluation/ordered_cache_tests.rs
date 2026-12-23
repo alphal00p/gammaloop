@@ -1,13 +1,19 @@
 //! Ordered step cache: cold and warm evaluations are identical, persisted
 //! caches replay every step, foreign caches are rejected.
 use std::collections::BTreeSet;
-use std::fs;
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::fs::{self, File};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::slice;
 use std::sync::Arc;
 
 use symbolica::atom::Atom;
 
+use super::{MAX_APPLICATION_MANIFEST_BYTES, RustRedData};
+use crate::rustred_evaluation::cache;
 use crate::{
     EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, OrderedCacheAutosave,
     OrderedCacheMode, OrderedCacheSettings, RustRedEvaluationOptions, RustRedMasterMode, Vakint,
@@ -518,6 +524,29 @@ fn rule_tables_are_the_verified_data_digests() {
     assert_eq!(after.inserts, before.inserts);
     assert!(after.hits > before.hits);
     assert_eq!(after.programs[0].data_version, overridden.version);
+    // Five-loop packages: application.json pins every payload; bare paths
+    // and package directories are identified by it alone here.
+    let packages = tempfile::tempdir().unwrap();
+    let identity = |name: &str, contents: &str| {
+        let package = packages.path().join(name);
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join("application.json"), contents).unwrap();
+        let identity = super::saved_application_digest(&data, &package).unwrap();
+        assert_eq!(
+            identity,
+            super::saved_application_digest(&data, &package.join("application.json")).unwrap()
+        );
+        identity
+    };
+    let official = identity("official", r#"{"payloads":[{"blake3":"aa"}]}"#);
+    assert_eq!(
+        official,
+        identity("copy", r#"{"payloads":[{"blake3":"aa"}]}"#)
+    );
+    assert_ne!(
+        official,
+        identity("bare", r#"{"payloads":[{"blake3":"bb"}]}"#)
+    );
 }
 
 /// Each four-loop program is keyed by the declared (load-verified) sha256 of
@@ -623,4 +652,135 @@ fn a_replaced_cache_handle_never_saves_over_its_successor() {
     assert_eq!(manifests(), 1);
     assert!(stale.has_unsaved_records());
     assert!(!successor.has_unsaved_records());
+}
+
+/// An `application.json` above RustRed's metadata bound is refused without
+/// being read whole; one at the bound is read.
+#[test]
+fn oversized_saved_application_manifest_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = File::create(directory.path().join("application.json")).unwrap();
+    file.set_len(MAX_APPLICATION_MANIFEST_BYTES + 1).unwrap();
+    let data = RustRedData::vendored().unwrap();
+    let error = super::saved_application_digest(&data, directory.path()).unwrap_err();
+    assert!(error.to_string().contains("exceeds"), "{error}");
+    file.set_len(MAX_APPLICATION_MANIFEST_BYTES).unwrap();
+    super::saved_application_digest(&data, directory.path()).unwrap();
+}
+
+/// The active official 5L pack's `application.json` is the one its release
+/// recorded: replaced (larger, or of the same size) it fails both by its
+/// `5L/ibps` directory and by its own path, and restored it has its identity
+/// again. A bare package replaced at its own path is another package.
+#[test]
+fn official_saved_application_manifest_is_authenticated() {
+    let release = tempfile::tempdir().unwrap();
+    let ibps = release.path().join("5L/ibps");
+    fs::create_dir_all(&ibps).unwrap();
+    let manifest = ibps.join("application.json");
+    let recorded = br#"{"payloads":[{"blake3":"aa"}]}"#;
+    fs::write(&manifest, recorded).unwrap();
+    let data = RustRedData::vendored()
+        .unwrap()
+        .with_five_loop_manifest_pack(release.path());
+    let official = cache::saved_application_digest(&data, &ibps).unwrap();
+    assert_eq!(
+        cache::saved_application_digest(&data, &manifest).unwrap(),
+        official
+    );
+
+    let mut appended = recorded.to_vec();
+    appended.push(b'\n');
+    fs::write(&manifest, &appended).unwrap();
+    for path in [&ibps, &manifest] {
+        let error = cache::saved_application_digest(&data, path)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("incorrect size of 5L/ibps/application.json"),
+            "{error}"
+        );
+    }
+    fs::write(&manifest, br#"{"payloads":[{"blake3":"bb"}]}"#).unwrap();
+    for path in [&ibps, &manifest] {
+        let error = cache::saved_application_digest(&data, path)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("SHA256 mismatch"), "{error}");
+    }
+    fs::write(&manifest, recorded).unwrap();
+    assert_eq!(
+        cache::saved_application_digest(&data, &ibps).unwrap(),
+        official
+    );
+
+    // A bare copy has the official identity; replaced, it has another one.
+    let package = tempfile::tempdir().unwrap();
+    let bare = package.path().join("application.json");
+    fs::write(&bare, recorded).unwrap();
+    assert_eq!(
+        cache::saved_application_digest(&data, package.path()).unwrap(),
+        official
+    );
+    fs::write(&bare, &appended).unwrap();
+    let replaced = cache::saved_application_digest(&data, package.path()).unwrap();
+    assert_ne!(replaced, official);
+    assert_eq!(
+        cache::saved_application_digest(&data, &bare).unwrap(),
+        replaced
+    );
+}
+
+/// The active official 5L pack's `application.json` is checked against its
+/// recorded size before it is opened: replaced by a far larger (sparse,
+/// here unreadable) file, it is refused from its metadata, without being
+/// read. A pack that records a manifest above RustRed's metadata bound is
+/// refused before reading as well, like a bare package.
+#[cfg(unix)]
+#[test]
+fn oversized_official_saved_application_manifest_is_refused_before_reading() {
+    let release = tempfile::tempdir().unwrap();
+    let ibps = release.path().join("5L/ibps");
+    fs::create_dir_all(&ibps).unwrap();
+    let manifest = ibps.join("application.json");
+    fs::write(&manifest, br#"{"payloads":[{"blake3":"aa"}]}"#).unwrap();
+    let refused = |data: &RustRedData, expected: &str| {
+        for path in [&ibps, &manifest] {
+            let error = cache::saved_application_digest(data, path)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+    };
+    let data = RustRedData::vendored()
+        .unwrap()
+        .with_five_loop_manifest_pack(release.path());
+    let replaced = File::create(&manifest).unwrap();
+    replaced
+        .set_len(4 * MAX_APPLICATION_MANIFEST_BYTES)
+        .unwrap();
+    replaced
+        .set_permissions(Permissions::from_mode(0o000))
+        .unwrap();
+    refused(&data, "incorrect size of 5L/ibps/application.json");
+
+    replaced
+        .set_permissions(Permissions::from_mode(0o644))
+        .unwrap();
+    replaced
+        .set_len(MAX_APPLICATION_MANIFEST_BYTES + 1)
+        .unwrap();
+    let data = RustRedData::vendored()
+        .unwrap()
+        .with_five_loop_manifest_pack(release.path());
+    replaced
+        .set_permissions(Permissions::from_mode(0o000))
+        .unwrap();
+    refused(
+        &data,
+        &format!(
+            "5L/ibps/application.json of {} bytes exceeds {MAX_APPLICATION_MANIFEST_BYTES} bytes",
+            MAX_APPLICATION_MANIFEST_BYTES + 1
+        ),
+    );
 }

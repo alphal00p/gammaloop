@@ -81,6 +81,7 @@ pub fn parse_rustred_ordered_weight_arithmetic(
 pub use rustred::scalar_numerator::ScalarNumeratorLimits as RustRedScalarNumeratorLimits;
 use rustred::solver::CandidateRoutedApplicationObserver;
 use rustred_evaluation::MathSpan;
+pub use rustred_evaluation::five_loop::{RustRedSymbolicEvaluation, RustRedWitnessCacheStatistics};
 use rustred_evaluation::progress::CallerProgress;
 pub use rustred_evaluation::{
     DEFAULT_ORDERED_CACHE_MAX_RESIDENT_BYTES, OrderedCacheAutosave, OrderedCacheMode,
@@ -2911,17 +2912,21 @@ pub struct VakintSettings {
     pub clean_tmp_dir: bool,
     /// Ordered analytic and numerical backends considered for each integral.
     /// The first backend supporting a matched topology evaluates it; a RustRed
-    /// entry whose four-loop data is not loaded yields to a later
+    /// entry whose four- or five-loop data is not loaded yields to a later
     /// supporting backend. Defaults to [`EvaluationOrder::available`]: RustRed
     /// first, then the FORM-based backends usable on this system.
     pub evaluation_order: EvaluationOrder,
+    /// Optional externally supplied application package for symbolic five-loop RustRed.
+    /// No package is downloaded or embedded; lower-loop artifacts are unchanged.
+    pub rustred_artifact_path: Option<PathBuf>,
     /// Cooperative process-RSS and elapsed-time limits shared by one request.
     /// Absent ceilings impose no restriction. Opaque external calls can only
     /// be checked at their boundaries; hard deadlines require a supervisor.
     pub rustred_resources: ResourceLimits,
     /// Worker threads of one call: the single source of every Vakint and
-    /// RustRed worker count (Ordered scheduler threads at four loops, modular
-    /// weight arithmetic and retained post-processing). `1` runs every
+    /// RustRed worker count (Ordered scheduler threads at four and five loops,
+    /// modular weight arithmetic, five-loop frontend, retained
+    /// post-processing and five-loop route verification). `1` runs every
     /// computation on the calling thread, with
     /// no thread pool and no spawned thread; only an enabled progress monitor
     /// adds its presentation thread. Defaults to [`default_n_cores`]; zero, more
@@ -2947,9 +2952,16 @@ pub struct VakintSettings {
     /// lifetime of the engine. Replayed steps are identical to checked ones,
     /// so results never depend on this setting.
     pub ordered_cache: OrderedCacheSettings,
-    /// Per-call allowances of RustRed's scalar numerator lowering. They do
-    /// not change entry admission or the shipped lower-loop programs.
+    /// Per-call numerator lowering allowances for the saved five-loop lane.
+    /// These do not change entry admission, legacy lower-loop programs, or
+    /// the independent lower-factor product policy.
     pub rustred_scalar_numerator_limits: RustRedScalarNumeratorLimits,
+    /// Separate lower-factor product application/cache allowance, not an
+    /// aggregate with `rustred_application_options`.
+    pub rustred_product_limits:
+        rustred::reduction::terminal_normalization::VacuumProductReductionLimits,
+    /// Bounded exact alternatives used to obtain an admitted five-loop routing.
+    pub rustred_momentum_match_limits: topologies::MomentumMatchLimits,
     /// Whether a result may keep expected but not yet known master
     /// coefficients `UNKNOWN(master, k)` (the orders a master catalogue of
     /// schema version 2 declares between a master's last known order and its
@@ -3003,6 +3015,14 @@ impl VakintSettings {
     /// the selection fixes them.
     pub fn rustred_ordered_weight_arithmetic(&self) -> RustRedOrderedWeightArithmetic {
         self.ordered_weight_arithmetic.resolve(self.n_cores)
+    }
+
+    /// RustRed's Ordered weight arithmetic of a five-loop saved-application
+    /// request: [`Self::rustred_ordered_weight_arithmetic`], except that the
+    /// default selection runs `modular_sampled` on the same workers (see
+    /// [`OrderedWeightArithmetic::is_default_selection`]).
+    pub fn rustred_five_loop_ordered_weight_arithmetic(&self) -> RustRedOrderedWeightArithmetic {
+        rustred_evaluation::five_loop_ordered_weight_arithmetic(self)
     }
 
     /// Check the worker count, the Ordered weight arithmetic and the native
@@ -3411,6 +3431,7 @@ impl Default for VakintSettings {
             integral_normalization_factor: LoopNormalizationFactor::pySecDec,
             allow_unknown_integrals: true,
             clean_tmp_dir: env::var("VAKINT_NO_CLEAN_TMP_DIR").is_err(),
+            rustred_artifact_path: None,
             rustred_resources: ResourceLimits::default(),
             n_cores: default_n_cores(),
             ordered_weight_arithmetic: OrderedWeightArithmetic::default(),
@@ -3420,6 +3441,8 @@ impl Default for VakintSettings {
             },
             ordered_cache: OrderedCacheSettings::default(),
             rustred_scalar_numerator_limits: Default::default(),
+            rustred_product_limits: Default::default(),
+            rustred_momentum_match_limits: Default::default(),
             allow_unknown_master_coefficients: allow_unknown_master_coefficients_default(),
             tensor_reduction_method: TensorReductionMethod::FeynKit,
             // Default to a three-loop UV subtraction problem, for which alphaLoop implementation can be used.
@@ -3452,8 +3475,14 @@ impl From<Pattern> for FullPattern {
 
 #[derive(Debug, Clone)]
 pub struct Vakint {
-    /// Base/custom matching registry.
+    /// Base/custom matching registry. Successful saved-artifact loading adds a
+    /// shared immutable five-loop catalogue without replacing the base entries.
     pub topologies: Topologies,
+    rustred_application:
+        Arc<std::sync::Mutex<Option<rustred_evaluation::five_loop::LoadedApplication>>>,
+    /// Serializes loading of the five-loop package across clones; the
+    /// package slot itself is locked only to read or install it.
+    rustred_application_loader: Arc<Mutex<()>>,
     rustred_data: Option<Arc<rustred_evaluation::data::RustRedData>>,
     /// Ordered step caches of the loaded programs, shared by clones.
     ordered_cache: Arc<rustred_evaluation::cache::OrderedCacheRegistry>,
@@ -3660,6 +3689,47 @@ impl VakintTerm {
             .checked_sub(loop_shift)
             .and(requested.checked_add(loop_shift))
             .ok_or_else(|| VakintError::InvalidNumerator("epsilon order overflow".into()))?;
+        // Choose the witness before transporting the scalar numerator. A
+        // finite saved union may admit only some exact family presentations;
+        // ordinary/default backends keep their original matching path. A
+        // five-loop term without a method is no RustRed term: the reduction
+        // reports the missing method.
+        let scalar_five_loop = matches!(integral_specs.canonical_topology, Topology::FiveLoop(_))
+            && matches!(
+                vakint.select_method(
+                    settings,
+                    &integral_specs.canonical_topology,
+                    &mut None,
+                    || {
+                        projection::AnalyticKernel::new(
+                            settings,
+                            self.numerator.as_view(),
+                            integral_specs.canonical_topology.get_integral().n_loops,
+                            &[],
+                        )
+                    },
+                )?,
+                Some(EvaluationMethod::RustRed(_))
+            );
+        if scalar_five_loop {
+            // A term equal to a package master is rewritten as the master's own
+            // representation and keeps its identity witness (no walk).
+            integral_specs = match vakint.transport_rustred_master_term(
+                settings,
+                &mut self.integral,
+                &mut self.numerator,
+            )? {
+                Some(witness) => witness,
+                None => vakint
+                    .match_rustred_input(
+                        settings,
+                        self.integral.as_view(),
+                        self.numerator.as_view(),
+                    )?
+                    .unwrap_or(integral_specs),
+            };
+        }
+
         integral_specs.apply_replacement_rules()?;
         let n_loops = integral_specs.canonical_topology.get_integral().n_loops;
         let reserved = Vakint::integral_symbols(&integral_specs);
@@ -4273,7 +4343,31 @@ impl VakintTerm {
         settings: &VakintSettings,
     ) -> Result<(), VakintError> {
         self.stage_numerical_inputs(vakint, settings)?;
-        self.tensor_reduce(vakint, settings)
+        let compact = (settings.rustred_artifact_path.is_some() || vakint.has_rustred_loop(5))
+            && matches!(
+                settings.tensor_reduction_method,
+                TensorReductionMethod::FeynKit
+            )
+            && vakint
+                .topologies
+                .match_topologies_to_user_input(
+                    self.integral.as_view(),
+                    settings.allow_unknown_integrals,
+                )?
+                .is_some_and(|matched| {
+                    matches!(matched.canonical_topology, Topology::FiveLoop(_))
+                        && matches!(
+                            vakint.evaluation_method(settings, &matched.canonical_topology),
+                            Some(EvaluationMethod::RustRed(_))
+                        )
+                });
+        if compact {
+            let mut scalar_settings = settings.clone();
+            scalar_settings.use_dot_product_notation = true;
+            self.tensor_reduce(vakint, &scalar_settings)
+        } else {
+            self.tensor_reduce(vakint, settings)
+        }
     }
 
     /// Restore closed scalar products through the native index-scope boundary.
@@ -5525,10 +5619,29 @@ impl fmt::Display for VakintExpression {
 }
 
 impl VakintExpression {
+    /// [`Self::prepare_evaluation_with`], tracking the literals of a term whose
+    /// every selectable evaluation method stages input coefficients.
     pub(crate) fn prepare_evaluation(
         input: AtomView,
         vakint: &Vakint,
         settings: &VakintSettings,
+    ) -> Result<Self, VakintError> {
+        Self::prepare_evaluation_with(input, settings, |term| {
+            term.tracks_input_coefficients(vakint, settings)
+        })
+    }
+
+    /// Split `input` into its integral terms. Each finite-precision literal
+    /// outside a topology is first lifted to a placeholder, so that collecting
+    /// equal topologies never combines (or cancels) independent literals;
+    /// in a term for which `tracks` holds, each literal then becomes an
+    /// independently tracked source of this request; otherwise it is restored
+    /// to its value (and may then combine with the term's other literals).
+    /// `tracks` is asked only for terms holding a literal.
+    pub(crate) fn prepare_evaluation_with(
+        input: AtomView,
+        settings: &VakintSettings,
+        mut tracks: impl FnMut(&VakintTerm) -> Result<bool, VakintError>,
     ) -> Result<Self, VakintError> {
         let topo = S.topo;
         let mut has_float = false;
@@ -5547,9 +5660,10 @@ impl VakintExpression {
         let request_id = Vakint::next_input_request_id()?;
 
         // Collection already combines coefficients of equal topologies. Lift
-        // each finite occurrence before that algebra, then select its backend
-        // using the concrete matched topology. PySecDec receives its original
-        // numeric input, never these placeholders or private source leaves.
+        // each finite occurrence before that algebra, then decide its tracking
+        // per term (by default from the concrete matched topology's backends).
+        // PySecDec receives its original numeric input, never these
+        // placeholders or private source leaves.
         let placeholder = (0..)
             .map(|index| vk_symbol!(format!("input_coefficient_placeholder_{index}")))
             .find(|symbol| !input.contains_symbol(*symbol))
@@ -5583,7 +5697,7 @@ impl VakintExpression {
                 }
                 let track = match track {
                     Some(track) => track,
-                    None => *track.insert(term.tracks_input_coefficients(vakint, settings)?),
+                    None => *track.insert(tracks(term)?),
                 };
                 let value = if track {
                     precision::legacy::stage_table(
@@ -6130,9 +6244,27 @@ impl Vakint {
         symbol: &MasterSymbol,
         prec: u32,
     ) -> Result<VakintMaster, VakintError> {
-        self.rustred_data()?
+        let result = self
+            .rustred_data()?
             .masters
-            .get_master(symbol.clone(), prec)
+            .get_master(symbol.clone(), prec);
+        if matches!(
+            &result,
+            Err(VakintError::Inspection(
+                inspection::InspectionError::UnknownMaster { .. }
+            ))
+        ) && let Some(declaration) = self.announced_bare_masters()?.get(symbol.as_atom())
+        {
+            return Err(inspection::InspectionError::UnavailableGraph {
+                master: symbol.to_string(),
+                detail: format!(
+                    "declared by native application {}; load its matching external-data pack to inspect authenticated master graphs and coefficients",
+                    declaration.application_path.display(),
+                ),
+            }
+            .into());
+        }
+        result
     }
 
     /// Registered constants used by the built-in or explicitly loaded RustRed data.
@@ -6140,9 +6272,12 @@ impl Vakint {
         self.rustred_data()?.masters.constant_symbols()
     }
 
-    /// Family-qualified identities of the loaded masters.
+    /// Family-qualified identities, including declared but uncomputed terminals.
     pub fn master_symbols(&self) -> Result<Vec<MasterSymbol>, VakintError> {
         let mut symbols = self.rustred_data()?.masters.master_symbols();
+        for symbol in self.announced_bare_masters()?.into_keys() {
+            symbols.push(MasterSymbol::try_from(symbol)?);
+        }
         symbols.sort();
         symbols.dedup();
         Ok(symbols)
@@ -6207,12 +6342,17 @@ impl Vakint {
 
         Ok(Vakint {
             topologies,
+            rustred_application: Arc::default(),
+            rustred_application_loader: Arc::default(),
             rustred_data: None,
             ordered_cache: Arc::default(),
         })
     }
 
-    /// Match the base/custom registry, then the unknown fallback if allowed.
+    /// Match existing lower/custom data first. Only a five-loop candidate miss
+    /// with an explicitly configured artifact enters the saved loader, before
+    /// the unknown fallback. Unrelated unknown lower loops do not open it.
+    /// Registry-only public APIs intentionally have no implicit loader authority.
     pub(crate) fn match_topologies_for_settings(
         &self,
         settings: &VakintSettings,
@@ -6224,6 +6364,39 @@ impl Vakint {
         {
             return Ok(Some(matched));
         }
+        let needs_five_loop = Topologies::needs_five_loop_catalogue(input)?;
+        if (settings.rustred_artifact_path.is_some() || self.has_rustred_loop(5)) && needs_five_loop
+        {
+            self.saved_application(settings)?;
+            if let Some(matched) = self
+                .topologies
+                .match_topologies_to_user_input(input, false)?
+            {
+                return Ok(Some(matched));
+            }
+        }
+        // Without five-loop data, RustRed yields to a configured pySecDec
+        // fallback for the unknown-integral topology, as at four loops.
+        let unknown_fallback = settings.allow_unknown_integrals
+            && settings
+                .evaluation_order
+                .0
+                .iter()
+                .any(|method| matches!(method, EvaluationMethod::PySecDec(_)));
+        if needs_five_loop
+            && settings.rustred_artifact_path.is_none()
+            && !self.has_rustred_loop(5)
+            && !unknown_fallback
+            && settings
+                .evaluation_order
+                .0
+                .iter()
+                .any(|method| matches!(method, EvaluationMethod::RustRed(_)))
+        {
+            return Err(RustRedEvaluationError::ExternalData {
+                detail: "5L RustRed data is not loaded; call load_external_data(path, 5) or provide a local application package".into(),
+            }.into());
+        }
         if settings.allow_unknown_integrals {
             self.topologies.match_topologies_to_user_input(input, true)
         } else {
@@ -6232,7 +6405,6 @@ impl Vakint {
     }
 
     /// [`Self::select_method`] for a unit numerator of a matched topology.
-    #[cfg(test)]
     pub(crate) fn evaluation_method<'s>(
         &self,
         settings: &'s VakintSettings,
@@ -8745,14 +8917,25 @@ Evaluated (n_loops=1, mu_r=1) :
             let mut vakint_expr = VakintExpression::prepare_evaluation(input, self, settings)?;
             // A four-loop scalar integral equal to a shipped four-loop master is
             // written in its program's slot order before the legacy matcher,
-            // whose cost depends on the input's propagator order; only when
-            // RustRed evaluates four-loop integrals.
+            // whose cost depends on the input's propagator order; a five-loop
+            // term equal to a package master is written as the master's own
+            // parent form before canonicalization can move it onto another
+            // (possibly 2-isomorphic) census embedding. Both only when RustRed
+            // evaluates that loop count.
+            let five_loop = rustred_evaluation::rustred_evaluates_loop(settings, 5);
             for term in &mut vakint_expr.0 {
                 self.transport_four_loop_master(
                     settings,
                     &mut term.integral,
                     term.numerator.as_view(),
                 )?;
+                if five_loop {
+                    self.transport_rustred_master_term(
+                        settings,
+                        &mut term.integral,
+                        &mut term.numerator,
+                    )?;
+                }
             }
             vakint_expr.canonicalize_with(settings, false, |input| {
                 self.match_topologies_for_settings(settings, input)
@@ -10944,6 +11127,7 @@ mod tests {
             allow_unknown_integrals: _,
             clean_tmp_dir: _,
             evaluation_order: _,
+            rustred_artifact_path: _,
             n_cores: _,
             allow_unknown_master_coefficients: _,
             tensor_reduction_method: _,
@@ -10958,6 +11142,8 @@ mod tests {
             rustred_application_options: _,
             ordered_cache: _,
             rustred_scalar_numerator_limits: _,
+            rustred_product_limits: _,
+            rustred_momentum_match_limits: _,
         } = &base;
         let reference = whole(&base);
         let memo = NormalizationCheck::of(&base).unwrap();
@@ -10972,6 +11158,7 @@ mod tests {
             allow_unknown_integrals: !base.allow_unknown_integrals,
             clean_tmp_dir: !base.clean_tmp_dir,
             evaluation_order: EvaluationOrder::matad_only(None),
+            rustred_artifact_path: Some("/the-normalization-key-test/artifact".into()),
             n_cores: base.n_cores + 7,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,
             tensor_reduction_method: TensorReductionMethod::AlphaLoop,

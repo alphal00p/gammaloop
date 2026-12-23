@@ -209,6 +209,46 @@ fn a_bounded_lower_program_preserves_outside_total_excess_roots() {
 }
 
 #[test]
+fn transported_closed_factor_endpoints_keep_typed_scope_refusals() {
+    use super::super::factor_provider::{FactorProviderError, ShippedFactorProvider};
+    use rustred::reduction::terminal_normalization::{
+        VacuumFactorProvider, VacuumProductReductionError,
+    };
+    let (engine, family) = bounded_sunset();
+    let data = engine.rustred_data().unwrap();
+    let snapshot = data
+        .artifact(super::super::artifact::ArtifactFamily::UnitMassVacuumK3)
+        .unwrap();
+    snapshot
+        .program()
+        .validate_entry(&IntegralKey::try_new([1, 1, 0]).unwrap())
+        .unwrap();
+    let mut provider = ShippedFactorProvider::with_data(data);
+    let target = IntegralKey::try_new([1, 1, -1]).unwrap();
+    let error = provider
+        .reduce(family.clone(), &target, Default::default())
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            FactorProviderError::Native(VacuumProductReductionError::UnresolvedFactor { .. })
+        ),
+        "{error}"
+    );
+    assert!(ShippedFactorProvider::error_is_missing_coverage(&error));
+    let unsafe_error = provider
+        .reduce(
+            family,
+            &IntegralKey::try_new([1]).unwrap(),
+            Default::default(),
+        )
+        .unwrap_err();
+    assert!(!ShippedFactorProvider::error_is_missing_coverage(
+        &unsafe_error
+    ));
+}
+
+#[test]
 fn cross_integral_cancellation_precedes_master_coefficient_availability() {
     let engine = Vakint::new().unwrap();
     // The last Laurent order of the vendored tadpole (ep^4 up to data v0.2.0,
@@ -334,4 +374,65 @@ fn cross_integral_cancellation_removes_uncomputed_residuals_before_numeric_check
             .unwrap()
             .is_zero()
     );
+}
+
+#[test]
+fn missing_optional_four_loop_factor_data_is_typed_coverage_but_bad_input_is_not() {
+    use super::super::factor_provider::{FactorProviderError, ShippedFactorProvider};
+    use rustred::input::{Compiler, Limits, LoweringLimits, TextProject, TextPropagator};
+    use rustred::reduction::terminal_normalization::{
+        VacuumFactorProvider, VacuumProductReductionError,
+    };
+    let engine = Vakint::new().unwrap();
+    let family = Arc::new(
+        Compiler::new(Limits::default())
+            .unwrap()
+            .compile_text(TextProject {
+                name: Some("unloaded_four_loop_factor".into()),
+                parameters: None,
+                loop_momenta: (1..=4).map(|n| format!("k{n}")).collect(),
+                external_momenta: vec![],
+                dimension: "d".into(),
+                propagators: [
+                    "k1", "k2", "k3", "k4", "k1-k2", "k1-k3", "k1-k4", "k2-k3", "k2-k4", "k3-k4",
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(n, q)| TextPropagator {
+                    id: format!("D{n}"),
+                    expression: format!("({q})^2-1"),
+                    target_power: 1,
+                    power_shift: None,
+                })
+                .collect(),
+                external_gram: vec![],
+                numerator: None,
+            })
+            .unwrap()
+            .into_lowered(LoweringLimits::default())
+            .unwrap()
+            .into_family(),
+    );
+    let mut provider = ShippedFactorProvider::with_data(engine.rustred_data().unwrap());
+    let missing = provider
+        .reduce(
+            family.clone(),
+            &IntegralKey::try_new([1; 10]).unwrap(),
+            Default::default(),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        missing,
+        FactorProviderError::Native(VacuumProductReductionError::UnresolvedFactor { .. })
+    ));
+    let malformed = provider
+        .reduce(
+            family,
+            &IntegralKey::try_new([1]).unwrap(),
+            Default::default(),
+        )
+        .unwrap_err();
+    assert!(!ShippedFactorProvider::error_is_missing_coverage(
+        &malformed
+    ));
 }

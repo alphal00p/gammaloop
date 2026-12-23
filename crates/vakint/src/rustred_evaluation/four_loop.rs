@@ -155,6 +155,15 @@ impl FourLoopPrograms {
         })
     }
 
+    pub(super) fn native_program(&self, index: usize) -> Option<(Arc<NativeCandidate<10>>, usize)> {
+        self.programs.get(index).map(|program| {
+            (
+                Arc::clone(&program.native),
+                self.descriptors[index].physical_momenta.len(),
+            )
+        })
+    }
+
     /// Ordered step-cache identities of the four programs.
     pub(super) fn ordered_cache_programs(&self) -> Vec<super::cache::OrderedCacheProgram> {
         self.programs

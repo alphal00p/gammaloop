@@ -1,5 +1,8 @@
 //! Validated immutable data snapshots shared by one Vakint engine.
 
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{Error as IoError, Read};
 use std::{
     collections::BTreeMap,
     fs,
@@ -13,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use symbolica::atom::AtomCore;
 
+use super::cache::MAX_APPLICATION_MANIFEST_BYTES;
 use super::{
     RustRedEvaluationError,
     artifact::{ArtifactFamily, ArtifactSnapshot},
@@ -50,6 +54,59 @@ pub(super) fn vendored_files() -> Result<&'static [VendoredFile], RustRedEvaluat
 
 pub(super) const RELEASE_SCHEMA: &str = "vakint.external-data.v1";
 const LOOP_SCHEMA: &str = "vakint.external-data.loop.v1";
+
+/// Largest release or loop manifest read: no verified manifest records their
+/// sizes. RustRed's metadata bound, as for a saved-application manifest.
+const MAX_MANIFEST_BYTES: u64 = MAX_APPLICATION_MANIFEST_BYTES;
+
+/// The size a read of a data file accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileSize {
+    /// Exactly the size a verified manifest records.
+    Exact(u64),
+    /// At most this many bytes, for a file no verified manifest records.
+    AtMost(u64),
+}
+
+impl FileSize {
+    /// Whether a file of `bytes` bytes has an accepted size; `shown` names
+    /// the file in the error.
+    fn check(self, shown: &str, bytes: u64) -> Result<(), RustRedEvaluationError> {
+        match self {
+            Self::Exact(expected) if bytes != expected => {
+                Err(failure(format!("incorrect size of {shown}")))
+            }
+            Self::AtMost(limit) if bytes > limit => Err(failure(format!(
+                "{shown} of {bytes} bytes exceeds {limit} bytes"
+            ))),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The bytes of the file at `path` (`shown` names it in errors), of an
+/// accepted `size`. The size is checked from the file's metadata before the
+/// file is opened, so a replaced file of another size is refused without
+/// being read. The read itself stops one byte beyond the metadata size: a
+/// file that grows meanwhile, or a special file whose content exceeds its
+/// metadata size, never allocates more than that and is refused.
+fn read_file(path: &Path, shown: &str, size: FileSize) -> Result<Vec<u8>, RustRedEvaluationError> {
+    let io_failure = |error: IoError| failure(format!("{}: {error}", path.display()));
+    let bytes = fs::metadata(path).map_err(io_failure)?.len();
+    size.check(shown, bytes)?;
+    resources::check_allocation(bytes)?;
+    let capacity = usize::try_from(bytes.saturating_add(1)).map_err(failure)?;
+    let mut contents = Vec::with_capacity(capacity);
+    File::open(path)
+        .map_err(io_failure)?
+        .take(bytes.saturating_add(1))
+        .read_to_end(&mut contents)
+        .map_err(io_failure)?;
+    if contents.len() as u64 != bytes {
+        return Err(failure(format!("{shown} changed while it was read")));
+    }
+    Ok(contents)
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct ReleaseManifest {
@@ -132,6 +189,18 @@ pub(crate) struct CacheManifest {
 }
 
 impl LoopManifest {
+    /// The largest recorded size that a read of the listed file `path`
+    /// accepts: [`MAX_MANIFEST_BYTES`] for the JSON documents that are parsed
+    /// whole (the coverage manifest and `ibps/application.json`, RustRed's
+    /// saved-application manifest), unbounded for every other file.
+    fn size_limit(&self, path: &str) -> u64 {
+        if path == self.coverage || path == "ibps/application.json" {
+            MAX_MANIFEST_BYTES
+        } else {
+            u64::MAX
+        }
+    }
+
     /// Files that Vakint does not read when loading: the prepared
     /// depth-first cache with its metadata (releases up to v0.1.2), the
     /// benchmark inputs, and the optional derived files that only speed up
@@ -181,10 +250,18 @@ pub(super) fn failure(detail: impl std::fmt::Display) -> RustRedEvaluationError 
     }
 }
 
+/// `path` as a canonical package-relative POSIX path: `/`-separated normal
+/// components, without an empty component (an empty path, or a leading,
+/// trailing or doubled `/`), a `.` or `..` component, or a backslash.
+/// Manifest keys are compared as strings (the size limit of
+/// `ibps/application.json` and of the coverage manifest, the files that
+/// loading skips), so each file has exactly one accepted spelling:
+/// `ibps//application.json` or `ibps/./application.json` would name the same
+/// file under another key.
 pub(super) fn relative_path(path: &str) -> Result<&Path, RustRedEvaluationError> {
     let value = Path::new(path);
-    if path.is_empty()
-        || path.contains('\\')
+    if path.contains('\\')
+        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
         || !value
             .components()
             .all(|p| matches!(p, Component::Normal(_)))
@@ -229,9 +306,17 @@ pub(super) fn checked_bytes(bytes: &[u8], expected: &str) -> Result<(), RustRedE
 }
 
 impl Source {
-    fn read(&self, path: &str) -> Result<Vec<u8>, RustRedEvaluationError> {
+    /// The bytes of the release-relative `path`, of an accepted `size`
+    /// ([`read_file`] for a directory).
+    fn read(&self, path: &str, size: FileSize) -> Result<Vec<u8>, RustRedEvaluationError> {
         crate::execution::checkpoint()?;
         let relative = relative_path(path)?;
+        let copy = |bytes: &[u8]| {
+            let length = bytes.len().try_into().map_err(failure)?;
+            size.check(path, length)?;
+            resources::check_allocation(length)?;
+            Ok(bytes.to_vec())
+        };
         match self {
             Self::Override {
                 original,
@@ -239,10 +324,9 @@ impl Source {
                 bytes,
             } => {
                 if path == overridden {
-                    resources::check_allocation(bytes.len().try_into().map_err(failure)?)?;
-                    Ok(bytes.to_vec())
+                    copy(bytes)
                 } else {
-                    original.read(path)
+                    original.read(path, size)
                 }
             }
             Self::Vendored => {
@@ -250,22 +334,19 @@ impl Source {
                     .iter()
                     .find(|(name, _)| *name == path)
                     .ok_or_else(|| failure(format!("missing vendored data file {path}")))?;
-                resources::check_allocation(bytes.len().try_into().map_err(failure)?)?;
-                Ok(bytes.to_vec())
+                copy(bytes)
             }
             Self::Directory(root) => {
                 // Symlinks would allow a developer checkout to escape the same
                 // file boundary that the release extractor enforces.
-                let current = path_without_symlinks(root, relative)?;
-                resources::check_allocation(
-                    fs::metadata(&current)
-                        .map_err(|error| failure(format!("{}: {error}", current.display())))?
-                        .len(),
-                )?;
-                fs::read(&current)
-                    .map_err(|error| failure(format!("{}: {error}", current.display())))
+                read_file(&path_without_symlinks(root, relative)?, path, size)
             }
         }
+    }
+
+    /// A release or loop manifest, of at most [`MAX_MANIFEST_BYTES`].
+    fn read_manifest(&self, path: &str) -> Result<Vec<u8>, RustRedEvaluationError> {
+        self.read(path, FileSize::AtMost(MAX_MANIFEST_BYTES))
     }
 }
 
@@ -275,7 +356,7 @@ impl LoopData {
         pack: &LoopPack,
         version: &str,
     ) -> Result<Self, RustRedEvaluationError> {
-        let bytes = source.read(&pack.manifest)?;
+        let bytes = source.read_manifest(&pack.manifest)?;
         checked_bytes(&bytes, &pack.manifest_sha256)?;
         let manifest: LoopManifest = serde_json::from_slice(&bytes).map_err(failure)?;
         if manifest.schema != LOOP_SCHEMA
@@ -297,6 +378,16 @@ impl LoopData {
             source,
             manifest_sha256: pack.manifest_sha256.clone(),
         };
+        // Every key is canonical before any file is read: the size limits
+        // and the skipped files match keys by string.
+        for path in data
+            .manifest
+            .files
+            .keys()
+            .chain(std::iter::once(&data.manifest.coverage))
+        {
+            relative_path(path)?;
+        }
         for path in data.manifest.files.keys() {
             if data.manifest.is_unused_at_runtime(path) {
                 continue;
@@ -314,6 +405,11 @@ impl LoopData {
         Ok(data)
     }
 
+    /// The verified bytes of the listed pack file `path`: it must have the
+    /// size and sha256 that the manifest records. A file of another size is
+    /// refused before it is read ([`read_file`]), and so is a record above
+    /// the file's size limit ([`LoopManifest::size_limit`]): pack loading and
+    /// every later read of such a manifest share that bound.
     pub(crate) fn read(&self, path: &str) -> Result<Vec<u8>, RustRedEvaluationError> {
         relative_path(path)?;
         let digest = self.manifest.files.get(path).ok_or_else(|| {
@@ -322,16 +418,10 @@ impl LoopData {
                 self.manifest.loop_count
             ))
         })?;
+        let shown = format!("{}L/{path}", self.manifest.loop_count);
+        FileSize::AtMost(self.manifest.size_limit(path)).check(&shown, digest.bytes)?;
         resources::check_allocation(digest.bytes)?;
-        let bytes = self
-            .source
-            .read(&format!("{}L/{path}", self.manifest.loop_count))?;
-        if bytes.len() as u64 != digest.bytes {
-            return Err(failure(format!(
-                "incorrect size of {}L/{path}",
-                self.manifest.loop_count
-            )));
-        }
+        let bytes = self.source.read(&shown, FileSize::Exact(digest.bytes))?;
         checked_bytes(&bytes, &digest.sha256)?;
         Ok(bytes)
     }
@@ -446,11 +536,13 @@ impl std::fmt::Debug for RustRedData {
 
 impl RustRedData {
     /// Recognize a checkout or an installed pack before considering a bare IBP path.
+    /// A candidate release manifest is read only up to [`MAX_MANIFEST_BYTES`].
     pub(super) fn release_root(path: &Path) -> Result<Option<PathBuf>, RustRedEvaluationError> {
         for root in path.ancestors().take(4) {
             let manifest = root.join("manifest.json");
             if manifest.is_file() {
-                let bytes = fs::read(manifest).map_err(failure)?;
+                let shown = manifest.display().to_string();
+                let bytes = read_file(&manifest, &shown, FileSize::AtMost(MAX_MANIFEST_BYTES))?;
                 if serde_json::from_slice::<ReleaseManifest>(&bytes).is_ok() {
                     return Ok(Some(root.to_owned()));
                 }
@@ -559,7 +651,7 @@ impl RustRedData {
     ) -> Result<Arc<Self>, RustRedEvaluationError> {
         let source = Source::Directory(path.canonicalize().map_err(failure)?);
         let manifest: ReleaseManifest =
-            serde_json::from_slice(&source.read("manifest.json")?).map_err(failure)?;
+            serde_json::from_slice(&source.read_manifest("manifest.json")?).map_err(failure)?;
         if version != "latest" && manifest.version != version {
             return Err(failure(format!(
                 "requested version {version}, but local data declares {}",
@@ -567,6 +659,78 @@ impl RustRedData {
             )));
         }
         Self::load(source, manifest, max_loop_count)
+    }
+
+    /// The saved-application directory that `path` names: a package directory
+    /// or its `application.json`. This is a rule on names alone: a replaced
+    /// `application.json` symlink still names the package it lies in.
+    pub(super) fn application_directory(path: &Path) -> &Path {
+        match path.parent() {
+            Some(parent) if path.file_name() == Some(OsStr::new("application.json")) => {
+                if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                }
+            }
+            _ => path,
+        }
+    }
+
+    /// Recognize only the already authenticated pack's exact IBP path.
+    pub(super) fn directory_root_for_ibps(
+        &self,
+        loop_count: usize,
+        path: &Path,
+    ) -> Option<PathBuf> {
+        let pack = self.loops.get(&loop_count)?;
+        let Source::Directory(root) = &pack.source else {
+            return None;
+        };
+        let expected = root.join(format!("{loop_count}L/ibps"));
+        if path == expected {
+            return Some(root.clone());
+        }
+        // Resolve parent aliases without following a replaced terminal symlink.
+        // The ordinary pack validator must reject that symlink, not classify
+        // its target as an unrelated bare application.
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        let candidate = parent
+            .unwrap_or_else(|| Path::new("."))
+            .canonicalize()
+            .ok()?
+            .join(path.file_name()?);
+        (candidate == expected).then(|| root.clone())
+    }
+
+    /// Authenticate a mutable checkout before preserving this snapshot's native owners.
+    pub(super) fn matches_directory(
+        &self,
+        path: &Path,
+        max_loop_count: usize,
+    ) -> Result<bool, RustRedEvaluationError> {
+        let root = path.canonicalize().map_err(failure)?;
+        if self.loops.len() != max_loop_count
+            || self.loops.values().any(
+                |pack| !matches!(&pack.source, Source::Directory(directory) if directory == &root),
+            )
+        {
+            return Ok(false);
+        }
+        let source = Source::Directory(root);
+        let manifest: ReleaseManifest =
+            serde_json::from_slice(&source.read_manifest("manifest.json")?).map_err(failure)?;
+        // This is the same complete schema/checksum/coverage validation used by
+        // ordinary loading. It deliberately precedes an identity reuse decision.
+        let loops = Self::load_loops(&source, &manifest, max_loop_count)?;
+        Ok(self.version == manifest.version
+            && loops.iter().all(|(count, pack)| {
+                self.loops
+                    .get(count)
+                    .is_some_and(|current| current.manifest_sha256 == pack.manifest_sha256)
+            }))
     }
 
     pub(super) fn vendored() -> Result<Arc<Self>, RustRedEvaluationError> {
@@ -583,7 +747,7 @@ impl RustRedData {
         let data = cell.get_or_try_init(|| {
             let source = Source::Vendored;
             let manifest =
-                serde_json::from_slice(&source.read("manifest.json")?).map_err(failure)?;
+                serde_json::from_slice(&source.read_manifest("manifest.json")?).map_err(failure)?;
             Self::load(source, manifest, 3)
         })?;
         crate::execution::checkpoint()?;
@@ -694,6 +858,8 @@ impl Vakint {
     /// engine reads: the loaded external data, otherwise the shipped data;
     /// four loops count only with their programs (as the reduction requires
     /// them). `None` when this engine forbids vacuum data or cannot read them.
+    /// A configured application package (`rustred_artifact_path`) adds five
+    /// loops at evaluation and is not counted here.
     ///
     /// ```no_run
     /// let vakint = vakint::Vakint::new()?;
@@ -720,6 +886,18 @@ impl Vakint {
     /// and RustRed reduction policy. Validates admission first via the active
     /// RustRed data loader, so an engine with forbidden vacuum data fails
     /// immediately before any outer process-wide scalar memo lookup.
+    ///
+    /// A request with a five-loop application (a configured
+    /// `rustred_artifact_path`, or loaded five-loop data) also identifies the
+    /// package it evaluates with, loaded or not: its authenticated content
+    /// digest, prepared options and frontend limits. The identity does not
+    /// depend on [`VakintSettings::n_cores`] or on whether the package is
+    /// already loaded.
+    ///
+    /// # Errors
+    ///
+    /// Forbidden or unreadable vacuum data, an unavailable or unreadable
+    /// five-loop application, or a poisoned application lock.
     pub fn scalar_memo_identity(&self, settings: &VakintSettings) -> Result<String, VakintError> {
         let data = self.rustred_data()?;
         let mut hasher = Sha256::new();
@@ -748,10 +926,15 @@ impl Vakint {
             format!(
                 "{:?}|{:?}",
                 settings.rustred_application_options.reduction_limits,
-                settings.rustred_ordered_weight_arithmetic()
+                // The selection, not its resolution on `n_cores` workers.
+                settings.ordered_weight_arithmetic
             )
             .as_bytes(),
         );
+        if let Some(application) = self.five_loop_application_identity(&data, settings)? {
+            hasher.update(b"|5L:");
+            hasher.update(application);
+        }
         Ok(format!("{:x}", hasher.finalize()))
     }
 
@@ -762,19 +945,19 @@ impl Vakint {
         path: impl AsRef<Path>,
         max_loop_count: usize,
     ) -> Result<(), VakintError> {
-        self.load_external_data_on(path, max_loop_count, crate::default_n_cores())
+        self.load_external_data_on(path, max_loop_count, &default_activation())
     }
 
-    /// [`Self::load_external_data`] with the five-loop routes verified on
-    /// `n_cores` workers.
+    /// [`Self::load_external_data`] with a five-loop application prepared as
+    /// a request under `settings` would use it.
     pub(crate) fn load_external_data_on(
         &mut self,
         path: impl AsRef<Path>,
         max_loop_count: usize,
-        n_cores: usize,
+        settings: &VakintSettings,
     ) -> Result<(), VakintError> {
         let data = RustRedData::from_directory(path.as_ref(), "latest", max_loop_count)?;
-        self.activate_external_data(data, n_cores)
+        self.activate_external_data(data, settings)
     }
 
     /// Load native IBPs from a local pack or a sealed 1L–3L rules file. A bare
@@ -784,23 +967,23 @@ impl Vakint {
         loop_count: usize,
         path: impl AsRef<Path>,
     ) -> Result<(), VakintError> {
-        self.load_rustred_artifacts_on(loop_count, path, crate::default_n_cores())
+        self.load_rustred_artifacts_on(loop_count, path, &default_activation())
     }
 
-    /// [`Self::load_rustred_artifacts`] with the five-loop routes verified on
-    /// `n_cores` workers.
+    /// [`Self::load_rustred_artifacts`] with a five-loop application prepared
+    /// as a request under `settings` would use it.
     pub(crate) fn load_rustred_artifacts_on(
         &mut self,
         loop_count: usize,
         path: impl AsRef<Path>,
-        n_cores: usize,
+        settings: &VakintSettings,
     ) -> Result<(), VakintError> {
         let path = path.as_ref();
         if let Some(root) = RustRedData::release_root(path)? {
-            return self.load_external_data_on(root, loop_count, n_cores);
+            return self.load_external_data_on(root, loop_count, settings);
         }
         let family = super::artifact::shipped_family_for_loop_count(loop_count)
-            .ok_or_else(|| failure("4L/5L IBPs require a local external-data pack"))?;
+            .ok_or_else(|| failure("4L/5L IBPs require a local external-data pack; the explicit saved-application API also accepts a bare 5L application"))?;
         let path = if path.is_dir() {
             path.join("rules.rrbin")
         } else {
@@ -832,17 +1015,25 @@ impl Vakint {
         data.lower
             .insert(loop_count, LowerProgram::loaded(family, pack, snapshot));
         data.version = format!("local-{}", &digest[..16]);
-        self.activate_external_data(Arc::new(data), n_cores)
+        self.activate_external_data(Arc::new(data), settings)
     }
 
-    /// Validate and activate loaded packs.
+    /// Validate and activate loaded packs. A five-loop application is
+    /// prepared as a request under `settings` would use it (the caller runs
+    /// this under their resource budget), so that request does not load it
+    /// again.
     pub(super) fn activate_external_data(
         &mut self,
         data: Arc<RustRedData>,
-        _n_cores: usize,
+        settings: &VakintSettings,
     ) -> Result<(), VakintError> {
         let mut staged = self.clone();
         staged.rustred_data = Some(Arc::clone(&data));
+        staged.rustred_application = Arc::default();
+        staged.rustred_application_loader = Arc::default();
+        if data.loops.contains_key(&5) {
+            staged.saved_application(settings)?;
+        }
         crate::execution::checkpoint()?;
         *self = staged;
         // Programs whose rule tables changed are no longer reachable.
@@ -851,18 +1042,153 @@ impl Vakint {
     }
 }
 
+/// The settings the public loaders prepare a five-loop application with:
+/// the defaults, with routes verified on the default worker count.
+fn default_activation() -> VakintSettings {
+    VakintSettings {
+        n_cores: crate::default_n_cores(),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::vakint_parse;
+    use std::collections::BTreeSet;
+    #[cfg(unix)]
+    use std::fs::Permissions;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn vendored_directory() -> tempfile::TempDir {
-        let directory = tempfile::tempdir().unwrap();
+    use resources::{ResourceBudget, ResourceLimitError, ResourceLimits};
+    use serde_json::json;
+
+    use super::*;
+    use crate::{RustRedMasterMode, VakintSettings, vakint_parse};
+
+    impl RustRedData {
+        /// These data with an official 5L pack at `root` that records only the
+        /// current `5L/ibps/application.json`; the pack has no masters or
+        /// native payloads and is not validated as a release.
+        pub(crate) fn with_five_loop_manifest_pack(&self, root: &Path) -> Self {
+            let root = root.canonicalize().unwrap();
+            let manifest = loop_manifest(&root, &self.version, 5, &["ibps/application.json"]);
+            let manifest = serde_json::from_value(manifest).unwrap();
+            let mut data = self.clone();
+            data.loops.insert(
+                5,
+                Arc::new(LoopData {
+                    manifest,
+                    source: Source::Directory(root),
+                    manifest_sha256: String::new(),
+                }),
+            );
+            data
+        }
+
+        /// These data with the loop packs of a 1L-5L release written to
+        /// `root` ([`write_synthetic_five_loop_release`]), whose manifests,
+        /// checksums and coverage validate.
+        #[cfg(unix)]
+        pub(crate) fn with_synthetic_five_loop_release(&self, root: &Path) -> Self {
+            let release = write_synthetic_five_loop_release(root, |application| {
+                fs::write(application, "{}").unwrap();
+            });
+            let source = Source::Directory(root.canonicalize().unwrap());
+            let mut data = self.clone();
+            data.loops = Self::load_loops(&source, &release, 5).unwrap();
+            data.version = release.version;
+            data
+        }
+    }
+
+    /// Write a 1L-5L release to `root`: the vendored 1L-3L packs, and 4L and
+    /// 5L packs without native payloads whose `ibps` holds only
+    /// `application.json` (the 5L one written by `application`, and recorded
+    /// with its content then). Returns the release manifest.
+    #[cfg(unix)]
+    fn write_synthetic_five_loop_release(
+        root: &Path,
+        application: impl Fn(&Path),
+    ) -> ReleaseManifest {
+        write_vendored_files(root);
+        let release_path = root.join("manifest.json");
+        let mut release: ReleaseManifest =
+            serde_json::from_slice(&fs::read(&release_path).unwrap()).unwrap();
+        for (loop_count, files) in [
+            (4, &["coverage.json"][..]),
+            (5, &["coverage.json", "ibps/application.json"][..]),
+        ] {
+            let pack = root.join(format!("{loop_count}L"));
+            fs::create_dir_all(pack.join("ibps")).unwrap();
+            let coverage = json!({
+                "schema": "vakint.external-data.coverage.v1",
+                "loop_count": loop_count,
+            });
+            fs::write(pack.join("coverage.json"), coverage.to_string()).unwrap();
+            if loop_count == 5 {
+                application(&pack.join("ibps/application.json"));
+            } else {
+                fs::write(pack.join("ibps/application.json"), "{}").unwrap();
+            }
+            let manifest = loop_manifest(root, &release.version, loop_count, files).to_string();
+            fs::write(pack.join("manifest.json"), &manifest).unwrap();
+            release.loop_packs.push(LoopPack {
+                loop_count,
+                manifest: format!("{loop_count}L/manifest.json"),
+                manifest_sha256: format!("{:x}", Sha256::digest(&manifest)),
+                archive: String::new(),
+                archive_sha256: None,
+                archive_bytes: None,
+            });
+        }
+        fs::write(&release_path, serde_json::to_vec(&release).unwrap()).unwrap();
+        release
+    }
+
+    /// The manifest of a pack at `root` without families or masters that
+    /// records the current content of `files`.
+    fn loop_manifest(
+        root: &Path,
+        version: &str,
+        loop_count: usize,
+        files: &[&str],
+    ) -> serde_json::Value {
+        let files: BTreeMap<_, _> = files
+            .iter()
+            .map(|&file| {
+                let recorded = fs::read(root.join(format!("{loop_count}L/{file}"))).unwrap();
+                let digest = FileDigest {
+                    sha256: format!("{:x}", Sha256::digest(&recorded)),
+                    bytes: recorded.len() as u64,
+                };
+                (file, digest)
+            })
+            .collect();
+        json!({
+            "schema": LOOP_SCHEMA,
+            "version": version,
+            "loop_count": loop_count,
+            "normalization": "FMFTandMATAD",
+            "dimension": "4-2*epsilon",
+            "families": [],
+            "masters": [],
+            "coverage": "coverage.json",
+            "files": files,
+        })
+    }
+
+    fn write_vendored_files(root: &Path) {
         for (relative, bytes) in vendored_files().unwrap() {
-            let path = directory.path().join(relative);
+            let path = root.join(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, bytes).unwrap();
         }
+    }
+
+    fn vendored_directory() -> tempfile::TempDir {
+        let directory = tempfile::tempdir().unwrap();
+        write_vendored_files(directory.path());
         directory
     }
 
@@ -898,6 +1224,149 @@ mod tests {
         );
         // the first missing path component is named (here the pack directory)
         assert!(error.contains(&format!("/{}L: ", top + 1)), "{error}");
+    }
+
+    /// A release manifest above [`MAX_MANIFEST_BYTES`] is refused from its
+    /// metadata, before it is opened (here it is unreadable), both when the
+    /// release is loaded and when one is recognized.
+    #[cfg(unix)]
+    #[test]
+    fn oversized_release_manifest_is_refused_before_reading() {
+        let directory = vendored_directory();
+        let manifest = File::create(directory.path().join("manifest.json")).unwrap();
+        manifest.set_len(MAX_MANIFEST_BYTES + 1).unwrap();
+        manifest
+            .set_permissions(Permissions::from_mode(0o000))
+            .unwrap();
+        let expected = format!(
+            "manifest.json of {} bytes exceeds {MAX_MANIFEST_BYTES} bytes",
+            MAX_MANIFEST_BYTES + 1
+        );
+        let error = RustRedData::from_directory(directory.path(), "latest", 3)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&expected), "{error}");
+        let error = RustRedData::release_root(directory.path())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&expected), "{error}");
+    }
+
+    /// Initial pack validation bounds the JSON manifests it parses whole: a
+    /// 5L pack whose manifest records an `ibps/application.json` above
+    /// [`MAX_MANIFEST_BYTES`] is refused from that record, before the file
+    /// (here sparse and unreadable) is opened, exactly as a later
+    /// saved-application read refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn oversized_recorded_application_manifest_is_refused_when_a_pack_loads() {
+        let directory = tempfile::tempdir().unwrap();
+        write_synthetic_five_loop_release(directory.path(), |application| {
+            File::create(application)
+                .unwrap()
+                .set_len(MAX_MANIFEST_BYTES + 1)
+                .unwrap();
+        });
+        let application = directory.path().join("5L/ibps/application.json");
+        fs::set_permissions(&application, Permissions::from_mode(0o000)).unwrap();
+        let error = RustRedData::from_directory(directory.path(), "latest", 5)
+            .unwrap_err()
+            .to_string();
+        let expected = format!(
+            "5L/ibps/application.json of {} bytes exceeds {MAX_MANIFEST_BYTES} bytes",
+            MAX_MANIFEST_BYTES + 1
+        );
+        assert!(
+            error.contains("the 5L pack") && error.contains(&expected),
+            "{error}"
+        );
+    }
+
+    /// A non-canonical spelling of a manifest key (`ibps//application.json`,
+    /// `./ibps/application.json`, ...) that names `ibps/application.json`
+    /// on disk cannot escape its size limit: the pack is refused for the key
+    /// before the recorded file (here above [`MAX_MANIFEST_BYTES`], sparse
+    /// and unreadable) is opened. The coverage manifest is checked alike.
+    #[cfg(unix)]
+    #[test]
+    fn non_canonical_manifest_keys_are_refused_when_a_pack_loads() {
+        for (field, spelling) in [
+            ("files", "ibps//application.json"),
+            ("files", "./ibps/application.json"),
+            ("files", "ibps/./application.json"),
+            ("files", "ibps/application.json/"),
+            ("coverage", "./coverage.json"),
+            ("coverage", "coverage.json/"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut release = write_synthetic_five_loop_release(directory.path(), |application| {
+                File::create(application)
+                    .unwrap()
+                    .set_len(MAX_MANIFEST_BYTES + 1)
+                    .unwrap();
+            });
+            let pack = directory.path().join("5L");
+            fs::set_permissions(
+                pack.join("ibps/application.json"),
+                Permissions::from_mode(0o000),
+            )
+            .unwrap();
+            let manifest_path = pack.join("manifest.json");
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+            if field == "files" {
+                let files = manifest["files"].as_object_mut().unwrap();
+                let digest = files.remove("ibps/application.json").unwrap();
+                files.insert(spelling.to_owned(), digest);
+            } else {
+                manifest["coverage"] = json!(spelling);
+            }
+            let manifest = manifest.to_string();
+            fs::write(&manifest_path, &manifest).unwrap();
+            let entry = release
+                .loop_packs
+                .iter_mut()
+                .find(|pack| pack.loop_count == 5)
+                .unwrap();
+            entry.manifest_sha256 = format!("{:x}", Sha256::digest(&manifest));
+            fs::write(
+                directory.path().join("manifest.json"),
+                serde_json::to_vec(&release).unwrap(),
+            )
+            .unwrap();
+            let error = RustRedData::from_directory(directory.path(), "latest", 5)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("the 5L pack")
+                    && error.contains(&format!("invalid package-relative path {spelling:?}")),
+                "{spelling}: {error}"
+            );
+        }
+    }
+
+    /// A read stops one byte beyond the size it accepts, and fails when the
+    /// file yields more than its metadata size: here a special file whose
+    /// metadata size is zero.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_longer_than_its_metadata_size_is_refused() {
+        let status = Path::new("/proc/self/status");
+        // Without a mounted procfs (some sandboxes) there is no such file.
+        if !fs::metadata(status).is_ok_and(|metadata| metadata.len() == 0) {
+            return;
+        }
+        let error = read_file(status, "status", FileSize::AtMost(MAX_MANIFEST_BYTES))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("status changed while it was read"),
+            "{error}"
+        );
+        let error = read_file(status, "status", FileSize::Exact(1))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("incorrect size of status"), "{error}");
     }
 
     #[test]
@@ -969,11 +1438,141 @@ mod tests {
     }
 
     #[test]
+    fn known_directory_ibps_path_still_requires_valid_root_manifest() {
+        let directory = vendored_directory();
+        let data = RustRedData::from_directory(directory.path(), "latest", 3).unwrap();
+        let ibps = directory.path().join("3L/ibps").canonicalize().unwrap();
+        let root = data.directory_root_for_ibps(3, &ibps).unwrap();
+        #[cfg(unix)]
+        let root_manifest = fs::read(root.join("manifest.json")).unwrap();
+        assert_eq!(root, directory.path().canonicalize().unwrap());
+        assert!(
+            data.directory_root_for_ibps(3, &directory.path().join("1L/masters"))
+                .is_none()
+        );
+        assert!(
+            RustRedData::vendored()
+                .unwrap()
+                .directory_root_for_ibps(3, &ibps)
+                .is_none()
+        );
+        fs::remove_file(root.join("manifest.json")).unwrap();
+        assert_eq!(data.directory_root_for_ibps(3, &ibps), Some(root.clone()));
+        assert!(data.matches_directory(&root, 3).is_err());
+        #[cfg(unix)]
+        {
+            fs::write(root.join("manifest.json"), &root_manifest).unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            fs::rename(&ibps, directory.path().join("3L/original-ibps")).unwrap();
+            std::os::unix::fs::symlink(outside.path(), &ibps).unwrap();
+            assert_eq!(
+                RustRedData::release_root(&ibps).unwrap(),
+                Some(root.clone())
+            );
+            assert_eq!(data.directory_root_for_ibps(3, &ibps), Some(root.clone()));
+            let parent_alias = directory.path().join("three-loop-alias");
+            std::os::unix::fs::symlink(ibps.parent().unwrap(), &parent_alias).unwrap();
+            let relative_terminal = parent_alias.join("ibps");
+            assert_eq!(
+                data.directory_root_for_ibps(3, &relative_terminal),
+                Some(root.clone())
+            );
+            assert!(
+                data.directory_root_for_ibps(3, &ibps.canonicalize().unwrap())
+                    .is_none()
+            );
+            assert!(
+                data.matches_directory(&root, 3)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("symlink")
+            );
+            fs::remove_file(root.join("manifest.json")).unwrap();
+            assert!(RustRedData::release_root(&ibps).unwrap().is_none());
+            assert_eq!(data.directory_root_for_ibps(3, &ibps), Some(root.clone()));
+            assert!(data.matches_directory(&root, 3).is_err());
+        }
+        fs::write(root.join("manifest.json"), b"{broken-json").unwrap();
+        assert_eq!(data.directory_root_for_ibps(3, &ibps), Some(root.clone()));
+        assert!(data.matches_directory(&root, 3).is_err());
+    }
+
+    #[test]
+    fn directory_reuse_checks_content_identity_and_rejects_corruption() {
+        let directory = vendored_directory();
+        let data = RustRedData::from_directory(directory.path(), "latest", 3).unwrap();
+        let mut engine = Vakint::new().unwrap();
+        engine.rustred_data = Some(Arc::clone(&data));
+        let application = Arc::clone(&engine.rustred_application);
+        assert!(data.matches_directory(directory.path(), 3).unwrap());
+        assert!(
+            !RustRedData::vendored()
+                .unwrap()
+                .matches_directory(directory.path(), 3)
+                .unwrap()
+        );
+        let different_directory = tempfile::tempdir().unwrap();
+        assert!(
+            !data
+                .matches_directory(different_directory.path(), 3)
+                .unwrap()
+        );
+
+        let coverage_path = directory
+            .path()
+            .join("1L")
+            .join(&data.loops[&1].manifest.coverage);
+        let coverage = fs::read(&coverage_path).unwrap();
+        fs::write(&coverage_path, b"corrupt payload").unwrap();
+        assert!(data.matches_directory(directory.path(), 3).is_err());
+        assert!(engine.load_external_data(directory.path(), 3).is_err());
+        assert!(Arc::ptr_eq(&data, &engine.rustred_data().unwrap()));
+        assert!(Arc::ptr_eq(&application, &engine.rustred_application));
+        fs::write(&coverage_path, &coverage).unwrap();
+        assert!(data.matches_directory(directory.path(), 3).unwrap());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let outside_path = outside.path().join("coverage.json");
+            fs::write(&outside_path, &coverage).unwrap();
+            fs::remove_file(&coverage_path).unwrap();
+            std::os::unix::fs::symlink(&outside_path, &coverage_path).unwrap();
+            assert!(data.matches_directory(directory.path(), 3).is_err());
+            fs::remove_file(&coverage_path).unwrap();
+            fs::write(&coverage_path, &coverage).unwrap();
+        }
+
+        let manifest_path = directory.path().join("1L/manifest.json");
+        let mut manifest = fs::read(&manifest_path).unwrap();
+        manifest.push(b'\n');
+        fs::write(&manifest_path, &manifest).unwrap();
+        let release_path = directory.path().join("manifest.json");
+        let mut release: ReleaseManifest =
+            serde_json::from_slice(&fs::read(&release_path).unwrap()).unwrap();
+        release
+            .loop_packs
+            .iter_mut()
+            .find(|pack| pack.loop_count == 1)
+            .unwrap()
+            .manifest_sha256 = format!("{:x}", Sha256::digest(&manifest));
+        fs::write(&release_path, serde_json::to_vec(&release).unwrap()).unwrap();
+        // A valid new raw manifest is a different snapshot even when its parsed
+        // mathematical payload happens to be unchanged.
+        assert!(!data.matches_directory(directory.path(), 3).unwrap());
+
+        let mut overridden = (*data).clone();
+        let mut pack = (*overridden.loops[&1]).clone();
+        pack.source = Source::Override {
+            original: Arc::new(pack.source),
+            path: format!("1L/{}", pack.manifest.coverage),
+            bytes: coverage.into(),
+        };
+        overridden.loops.insert(1, Arc::new(pack));
+        assert!(!overridden.matches_directory(directory.path(), 3).unwrap());
+    }
+
+    #[test]
     fn failed_vendored_initialization_remains_retryable_and_warm_hits_check_resources() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        use resources::{ResourceBudget, ResourceLimitError, ResourceLimits};
-
         let cell = OnceCell::new();
         let calls = AtomicUsize::new(0);
         let budget = ResourceBudget::with_memory_monitor(
@@ -1017,7 +1616,6 @@ mod tests {
 
     #[test]
     fn finite_constant_payloads_are_validated_and_participate_in_snapshot_identity() {
-        use symbolica::atom::AtomCore;
         let original = RustRedData::vendored().unwrap();
         let valid = serde_json::json!({
             "symbol": "vakint::K5Moment(1)", "value": "1.25",
@@ -1095,7 +1693,6 @@ mod tests {
 
     #[test]
     fn finite_constant_symbolic_definitions_are_validated_and_checked_against_metadata() {
-        use symbolica::atom::AtomCore;
         let original = RustRedData::vendored().unwrap();
         let load = |rows: Vec<serde_json::Value>| {
             let bytes = serde_json::to_vec(&rows).unwrap();
@@ -1348,7 +1945,7 @@ mod tests {
         Vakint::initialize_vakint_symbols();
         let source = Source::Directory(super::super::test_data::external_path_through(5));
         let release: ReleaseManifest =
-            serde_json::from_slice(&source.read("manifest.json").unwrap()).unwrap();
+            serde_json::from_slice(&source.read_manifest("manifest.json").unwrap()).unwrap();
         // Graph lookup does not need to construct a reduction application or
         // attach its caches. Authenticate the same pack boundary directly.
         for (loop_count, name) in [(4, "P9"), (5, "P1")] {
@@ -1400,8 +1997,6 @@ mod tests {
                 );
                 #[cfg(feature = "feynkit-ingress")]
                 {
-                    use symbolica::atom::AtomCore;
-
                     let dimension = symbolica::atom::Atom::var(feynkit_graph::symbols::dimension());
                     let kinematics =
                         feynkit_kinematics::Kinematics::in_dimension(&dimension).unwrap();
@@ -1423,5 +2018,272 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires an authenticated 5L external-data pack; no IBP application is loaded"]
+    fn authentic_five_loop_declared_terminals_remain_uncomputed() {
+        Vakint::initialize_vakint_symbols();
+        let source = Source::Directory(
+            super::super::test_data::external_path_through(5)
+                .canonicalize()
+                .unwrap(),
+        );
+        let release: ReleaseManifest =
+            serde_json::from_slice(&source.read_manifest("manifest.json").unwrap()).unwrap();
+        assert_eq!(release.schema, RELEASE_SCHEMA);
+        let pack = release
+            .loop_packs
+            .iter()
+            .find(|pack| pack.loop_count == 5)
+            .unwrap();
+        // Authenticate the real 5L pack and its payloads without constructing
+        // an IBP application, attaching caches, or loading lower-loop packs.
+        let data = Arc::new(LoopData::load(source, pack, &release.version).unwrap());
+        // Every declared terminal is either uncomputed (the 640 terminals of
+        // the v0.2.0 release) or a known master with published coefficients.
+        assert!(!data.manifest.masters.is_empty());
+        for terminal in &data.manifest.masters {
+            let uncomputed = terminal["status"] == "not_computed";
+            if uncomputed {
+                assert_eq!(terminal["kind"], "uncomputed-terminal");
+            } else {
+                assert_eq!(terminal["status"], "accepted");
+                assert_eq!(terminal["kind"], "known-master");
+            }
+            assert_eq!(
+                terminal["coefficients"].as_array().unwrap().is_empty(),
+                uncomputed
+            );
+            assert_eq!(
+                terminal["available_epsilon_powers"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty(),
+                uncomputed
+            );
+        }
+        // The first uncomputed terminal, else the first declared one; the
+        // declared-terminal errors below need an uncomputed terminal.
+        let uncomputed = data
+            .manifest
+            .masters
+            .iter()
+            .find(|terminal| terminal["status"] == "not_computed");
+        let terminal = uncomputed.unwrap_or(&data.manifest.masters[0]);
+        let identity = terminal["master_id"].as_str().unwrap();
+        let powers: Vec<i64> = serde_json::from_value(terminal["powers"].clone()).unwrap();
+        // The signed-index identity encodes the indices (m = minus, p = plus).
+        let indices = powers
+            .iter()
+            .map(|power| {
+                if *power < 0 {
+                    format!("m{}", -power)
+                } else {
+                    format!("p{power}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("_");
+        assert!(identity.starts_with("L5_"), "{identity}");
+        assert!(identity.ends_with(&format!("_{indices}")), "{identity}");
+        let family = data
+            .manifest
+            .families
+            .iter()
+            .find(|family| family["sha256"] == terminal["family_sha256"])
+            .unwrap();
+        let graph = data
+            .path(terminal["parent_graph"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(graph.is_file());
+        assert_eq!(graph.extension().unwrap(), "dot");
+        let loops = BTreeMap::from([(5, Arc::clone(&data))]);
+        let catalog = super::super::masters::MasterCatalog::load(&loops, &release.version).unwrap();
+        let master = catalog.symbol(family["fingerprint"].as_str().unwrap(), &powers);
+        let settings = VakintSettings {
+            epsilon_symbol: "ep".into(),
+            number_of_terms_in_epsilon_expansion: 6,
+            run_time_decimal_precision: 32,
+            ..Default::default()
+        };
+        let retained = catalog
+            .finalize(master.clone(), &settings, 5, RustRedMasterMode::Retain)
+            .unwrap();
+        assert_eq!(retained, master);
+        let mut direct_error = String::new();
+        let mut retained_error = String::new();
+        if uncomputed.is_some() {
+            direct_error = catalog
+                .finalize(master.clone(), &settings, 5, RustRedMasterMode::Numerical)
+                .unwrap_err()
+                .to_string();
+            let symbolic_error = catalog
+                .finalize(master.clone(), &settings, 5, RustRedMasterMode::Symbolic)
+                .unwrap_err()
+                .to_string();
+            retained_error = catalog
+                .resolve_numerical(retained, &settings)
+                .unwrap_err()
+                .to_string();
+            for error in [&direct_error, &symbolic_error, &retained_error] {
+                assert!(error.contains(identity), "{error}");
+                assert!(
+                    error.contains("declared terminal has no computed coefficients"),
+                    "{error}"
+                );
+                assert!(error.contains(&release.version), "{error}");
+                assert!(error.contains(graph.to_str().unwrap()), "{error}");
+                assert!(!error.contains("undeclared residual master"), "{error}");
+            }
+        }
+        // The common-family graph is a powered representative (P640 of the
+        // v0.2.0 release), not a certified parent for an arbitrary residual
+        // in that family. Reuse the
+        // authenticated metadata's maximal-parent references without inferring
+        // another routing from positive slots alone.
+        let parent_references = data
+            .manifest
+            .masters
+            .iter()
+            .map(|master| {
+                let relative = master["parent_graph"].as_str().unwrap();
+                data.read(relative).unwrap();
+                data.path(relative).unwrap().unwrap()
+            })
+            .collect::<BTreeSet<_>>();
+        let expected_parents = [30527, 30699, 31740, 32745]
+            .map(|sector| {
+                data.path(&format!("graphs/parent-{sector}.dot"))
+                    .unwrap()
+                    .unwrap()
+            })
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        assert_eq!(parent_references, expected_parents);
+        let family_graph = data
+            .path(family["graph"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        let family_bytes = fs::read(&family_graph).unwrap();
+        assert!(data.manifest.masters.iter().any(|declared| {
+            data.read(&format!(
+                "{}/graph.dot",
+                declared["directory"].as_str().unwrap()
+            ))
+            .unwrap()
+                == family_bytes
+        }));
+        let mut dotted_powers = powers.clone();
+        dotted_powers[1] += 1;
+        let unknown = catalog.symbol(family["fingerprint"].as_str().unwrap(), &dotted_powers);
+        assert!(!catalog.masters.contains_key(&unknown));
+        for mode in [RustRedMasterMode::Symbolic, RustRedMasterMode::Numerical] {
+            let error = catalog
+                .finalize(unknown.clone(), &settings, 5, mode)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("undeclared residual master"), "{error}");
+            assert!(error.contains("no unique parent inferred"), "{error}");
+            for parent in &parent_references {
+                assert_eq!(
+                    error.matches(parent.to_str().unwrap()).count(),
+                    1,
+                    "{error}"
+                );
+            }
+            let positions = parent_references
+                .iter()
+                .map(|parent| error.find(parent.to_str().unwrap()).unwrap())
+                .collect::<Vec<_>>();
+            assert!(
+                positions.windows(2).all(|pair| pair[0] < pair[1]),
+                "{error}"
+            );
+            assert!(!error.contains(family_graph.to_str().unwrap()), "{error}");
+            let cancel_unknown =
+                vakint_parse!("ep^-2*((1-ep)^-1-1-ep)-(1-ep)^-1").unwrap() * &unknown;
+            assert!(
+                catalog
+                    .finalize(cancel_unknown, &settings, 5, mode)
+                    .unwrap()
+                    .is_zero()
+            );
+        }
+        // The cancellation is meromorphic and requires exact combination of
+        // rational epsilon coefficients before inspecting the unavailable data.
+        let prefactor = vakint_parse!("ep^-2*((1-ep)^-1-1-ep)-(1-ep)^-1").unwrap();
+        let cancelling = prefactor * master;
+        assert!(!cancelling.is_zero());
+        assert!(
+            catalog
+                .finalize(
+                    cancelling.clone(),
+                    &settings,
+                    5,
+                    RustRedMasterMode::Numerical
+                )
+                .unwrap()
+                .is_zero()
+        );
+        assert!(
+            catalog
+                .resolve_numerical(cancelling, &settings)
+                .unwrap()
+                .is_zero()
+        );
+        eprintln!(
+            "Authenticated {} declared/uncomputed terminals in {}; selected {identity}, powers {powers:?}, graph {}; Retain and both exact-cancellation routes passed. Direct error: {direct_error}; retained-catalog error: {retained_error}",
+            data.manifest.masters.len(),
+            release.version,
+            graph.display(),
+        );
+    }
+
+    /// The five-loop part of the scalar memo identity names the package a
+    /// request evaluates with before it is loaded: two packages never share
+    /// it, switching between them is stable, replacing a package's content
+    /// changes it, the worker count does not, and an absent package is an
+    /// error rather than an identity without one.
+    #[test]
+    fn scalar_memo_identity_names_the_requested_unloaded_five_loop_application() {
+        let engine = Vakint::new().unwrap();
+        let package = |content: &str| {
+            let directory = tempfile::tempdir().unwrap();
+            fs::write(directory.path().join("application.json"), content).unwrap();
+            directory
+        };
+        let (a, b) = (package(r#"{"package":"a"}"#), package(r#"{"package":"b"}"#));
+        let request = |path: &Path, n_cores: usize| VakintSettings {
+            rustred_artifact_path: Some(path.to_owned()),
+            n_cores,
+            ..Default::default()
+        };
+        let identity = |settings: &VakintSettings| engine.scalar_memo_identity(settings).unwrap();
+        let without = identity(&VakintSettings::default());
+        let first = identity(&request(a.path(), 1));
+        assert_ne!(first, without);
+        let second = identity(&request(b.path(), 1));
+        assert_ne!(first, second);
+        assert_eq!(identity(&request(a.path(), 1)), first);
+        assert_eq!(identity(&request(b.path(), 1)), second);
+        assert_eq!(identity(&request(a.path(), 4)), first);
+        assert_eq!(
+            identity(&VakintSettings {
+                n_cores: 4,
+                ..Default::default()
+            }),
+            without
+        );
+        fs::write(a.path().join("application.json"), r#"{"package":"a2"}"#).unwrap();
+        let replaced = identity(&request(a.path(), 1));
+        assert_ne!(replaced, first);
+        assert_ne!(replaced, second);
+        assert!(
+            engine
+                .scalar_memo_identity(&request(&a.path().join("missing"), 1))
+                .is_err()
+        );
     }
 }

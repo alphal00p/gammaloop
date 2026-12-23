@@ -3013,6 +3013,97 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "five-loop q0 proxy: complete retained combination against the previous canonicalization"]
+    fn retained_q0_proxy_matches_whole_term_canonicalization() {
+        // Two complete master products keep this explicit check below a minute.
+        let raw = crate::utils::simplify_real(proxy_tests::five_loop_proxy_raw(2).as_view());
+        assert_eq!(
+            MasterCatalog::combine_master_coefficients(raw.clone(), 1),
+            proxy_tests::reference_combine_master_coefficients(raw)
+        );
+    }
+
+    #[test]
+    #[ignore = "complete saved q0 exact-coefficient fixture; run explicitly without reductions"]
+    fn retained_saved_q0_preserves_every_complete_master_product_coefficient() {
+        crate::Vakint::initialize_vakint_symbols();
+        let provenance = proxy_tests::q0_fixture("examples/data/five_loop_q0/provenance.json");
+        checked_bytes(
+            provenance,
+            "941d5a2e888557e8cabd8e8ab118935e95631be0a16110bd28a41e49436db36a",
+        )
+        .unwrap();
+        let provenance: serde_json::Value = serde_json::from_slice(provenance).unwrap();
+        let archive = proxy_tests::q0_fixture("examples/data/five_loop_q0/q0-retained.atom");
+        let identity = &provenance["artifacts"]["q0-retained.atom"];
+        assert_eq!(archive.len() as u64, identity["bytes"].as_u64().unwrap());
+        checked_bytes(archive, identity["sha256"].as_str().unwrap()).unwrap();
+        // Expression.save wraps Atom::export in Brotli. The development-only
+        // decoded companion keeps this test independent of codec dependencies.
+        let raw_provenance =
+            proxy_tests::q0_fixture("tests/resources/rustred/q0-retained.raw.provenance.json");
+        checked_bytes(
+            raw_provenance,
+            "c24527713afb4035f2223743aec4b7700b897fd17793dce00b5260bb259ed144",
+        )
+        .unwrap();
+        let raw_provenance: serde_json::Value = serde_json::from_slice(raw_provenance).unwrap();
+        assert_eq!(&raw_provenance["source_archive_identity"], identity);
+        assert_eq!(
+            raw_provenance["source_provenance_sha256"].as_str(),
+            Some("941d5a2e888557e8cabd8e8ab118935e95631be0a16110bd28a41e49436db36a")
+        );
+        let bytes = proxy_tests::q0_fixture("tests/resources/rustred/q0-retained.raw.atom");
+        let raw_identity = &raw_provenance["output"];
+        assert_eq!(bytes.len() as u64, raw_identity["bytes"].as_u64().unwrap());
+        checked_bytes(bytes, raw_identity["sha256"].as_str().unwrap()).unwrap();
+        let mut stream = bytes;
+        let original = Atom::import(&mut stream, None).unwrap();
+        assert!(stream.is_empty());
+        assert!(!MasterCatalog::has_floating_coefficients(&original));
+        let symbols: Vec<_> = MasterCatalog::referenced_masters(&original)
+            .into_iter()
+            .collect();
+        assert_eq!(symbols.len(), 55);
+        let before: BTreeMap<_, _> = original
+            .coefficient_list::<i32>(&symbols)
+            .into_iter()
+            .collect();
+        assert_eq!(before.len(), 58);
+        assert!(
+            before
+                .values()
+                .all(|coefficient| { MasterCatalog::referenced_masters(coefficient).is_empty() })
+        );
+        // This fixture is already globally combined. Do not run the previous
+        // whole-expression rationalization or infer pre-merge speed from it.
+        let combined = MasterCatalog::combine_master_coefficients(original, 1);
+        assert_eq!(
+            MasterCatalog::referenced_masters(&combined),
+            symbols.iter().cloned().collect::<BTreeSet<_>>()
+        );
+        let after: BTreeMap<_, _> = combined
+            .coefficient_list::<i32>(&symbols)
+            .into_iter()
+            .collect();
+        assert!(
+            after
+                .values()
+                .all(|coefficient| { MasterCatalog::referenced_masters(coefficient).is_empty() })
+        );
+        let products: BTreeSet<_> = before.keys().chain(after.keys()).cloned().collect();
+        assert_eq!(products.len(), 58);
+        for product in products {
+            let before = before.get(&product).cloned().unwrap_or(Atom::Zero);
+            let after = after.get(&product).cloned().unwrap_or(Atom::Zero);
+            assert!(
+                combine_exact(before - after).is_zero(),
+                "complete scalar coefficient differs for {product}"
+            );
+        }
+    }
+
+    #[test]
     fn retained_catalogue_terminals_are_not_unknown_but_substitution_needs_coefficients() {
         let (mut catalog, terminal) = catalog(None, 30);
         catalog
