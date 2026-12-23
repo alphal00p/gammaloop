@@ -7,6 +7,8 @@
 # ]
 # ///
 
+# ruff: noqa: B018, PLR1711 -- marimo uses final expressions and explicit cell returns.
+
 import marimo
 
 __generated_with = "0.24.0"
@@ -16,17 +18,9 @@ app = marimo.App(width="medium", app_title="FeynKit: Vacuum tensor reduction")
 @app.cell(hide_code=True)
 def _():
     # documentation: setup-only
-    from functools import partial
-
     import marimo as mo
 
-    table = partial(
-        mo.ui.table,
-        pagination=False,
-        selection=None,
-        show_download=False,
-    )
-    return mo, table
+    return (mo,)
 
 
 @app.cell
@@ -134,25 +128,14 @@ def _(D, S, TensorReducer, external, mink, momentum):
         * external(0, mink(D, _mu))
         * external(0, mink(D, _nu))
     )
-    rank_two_output = rank_two_reducer.reduce(rank_two_input)
-    return rank_two_input, rank_two_output, rank_two_reducer
+    rank_two_input
+    return rank_two_input, rank_two_reducer
 
 
 @app.cell
-def _(mo, rank_two_input, rank_two_output, table):
-    table(
-        [
-            {
-                "stage": "tensor numerator",
-                "expression": mo.as_html(rank_two_input.formatted()),
-            },
-            {
-                "stage": "scalar numerator",
-                "expression": mo.as_html(rank_two_output.formatted()),
-            },
-        ],
-        column_widths={"stage": 160, "expression": 620},
-    )
+def _(rank_two_input, rank_two_reducer):
+    rank_two_output = rank_two_reducer.reduce(rank_two_input)
+    rank_two_output
     return
 
 
@@ -194,22 +177,7 @@ def _(D, S, TensorReducer, external, mink, momentum):
 
     rank_six_reducer = TensorReducer(D, integrated=[_k, _q])
     rank_six_output = rank_six_reducer.reduce(rank_six_input)
-    return rank_six_input, rank_six_output
-
-
-@app.cell
-def _(mo, rank_six_output, table):
-    table(
-        [
-            {
-                "rank": 6,
-                "labeled pairings": 15,
-                "internal orbits": 2,
-                "reduced numerator": mo.as_html(rank_six_output.formatted()),
-            }
-        ],
-        column_widths={"reduced numerator": 680},
-    )
+    rank_six_output
     return
 
 
@@ -237,7 +205,7 @@ def _(mo):
 
 
 @app.cell
-def _(D, S, TensorReducer, external, math, mink, momentum, time):
+def _(D, S, TensorReducer, external, mink, momentum, time):
     _indices = [S(f"tr_rank20_mu_{position}") for position in range(20)]
     _compact_loop_momentum = momentum(30, mink(D))
     _rank_twenty_factors = []
@@ -256,31 +224,16 @@ def _(D, S, TensorReducer, external, math, mink, momentum, time):
     _started = time.perf_counter()
     rank_twenty_output = _reducer.reduce(_rank_twenty_input)
     rank_twenty_seconds = time.perf_counter() - _started
-    rank_twenty_pairings = math.prod(range(1, 20, 2))
-    return rank_twenty_output, rank_twenty_pairings, rank_twenty_seconds
+    rank_twenty_output
+    return (rank_twenty_output, rank_twenty_seconds)
 
 
 @app.cell
-def _(
-    mo,
-    rank_twenty_output,
-    rank_twenty_pairings,
-    rank_twenty_seconds,
-    table,
-):
-    table(
-        [
-            {
-                "rank": 20,
-                "naive metric terms": f"{rank_twenty_pairings:,}",
-                "coefficient classes": 42,
-                "output orbits": 1,
-                "wall time (s)": round(rank_twenty_seconds, 6),
-                "reduced numerator": mo.as_html(rank_twenty_output.formatted()),
-            }
-        ],
-        column_widths={"reduced numerator": 680},
-    )
+def _(math, rank_twenty_seconds):
+    {
+        "naive metric pairings": math.prod(range(1, 20, 2)),
+        "wall time (s)": round(rank_twenty_seconds, 6),
+    }
     return
 
 
@@ -324,16 +277,7 @@ def _(mo):
 
 
 @app.cell
-def _(
-    Bridges,
-    E,
-    Model,
-    Restrict,
-    TensorReducer,
-    TopologyRules,
-    mo,
-    table,
-):
+def _(Bridges, Model, Restrict, TopologyRules):
     _vacuum_model = Model.yang_mills()
 
     _request = _vacuum_model.process([], []).amplitude(
@@ -357,38 +301,23 @@ def _(
         raise RuntimeError("expected one pure-gluon theta vacuum graph")
 
     vacuum_diagram = _vacuum_result.diagrams[0]
+    vacuum_diagram
+    return (vacuum_diagram,)
+
+
+@app.cell
+def _(E, TensorReducer, vacuum_diagram):
     vacuum_reducer = TensorReducer.feynkit(E("4"))
     reduced_diagram_numerator = vacuum_diagram.reduce_tensor_numerator(vacuum_reducer)
-    scalar_vacuum_graphs = vacuum_diagram.reduce_tensor_graphs(vacuum_reducer)
+    reduced_diagram_numerator
+    return (vacuum_reducer,)
 
-    table(
-        [
-            {
-                "vacuum graph": mo.as_html(vacuum_diagram),
-                "tensor rank": 2,
-                "scalar graph terms": len(scalar_vacuum_graphs),
-                "Lorentz-scalar numerator": mo.as_html(
-                    reduced_diagram_numerator.formatted()
-                ),
-                "first scalar-graph numerator": mo.as_html(
-                    scalar_vacuum_graphs[0].numerator_expression().formatted()
-                ),
-            }
-        ],
-        column_widths={
-            "vacuum graph": 390,
-            "tensor rank": 100,
-            "scalar graph terms": 130,
-            "Lorentz-scalar numerator": 650,
-            "first scalar-graph numerator": 650,
-        },
-    )
-    return (
-        reduced_diagram_numerator,
-        scalar_vacuum_graphs,
-        vacuum_diagram,
-        vacuum_reducer,
-    )
+
+@app.cell
+def _(vacuum_diagram, vacuum_reducer):
+    scalar_vacuum_graphs = vacuum_diagram.reduce_tensor_graphs(vacuum_reducer)
+    scalar_vacuum_graphs[0].numerator_expression()
+    return (scalar_vacuum_graphs,)
 
 
 @app.cell(hide_code=True)

@@ -89,7 +89,8 @@ def _():
 
     The generator supplies the Feynman rules, fermion and ghost arrows,
     symmetry factors, and momentum routing. Generate the diagrams once, then
-    select a topology to inspect its numerator and displayed graph.
+    select a topology to inspect its numerator and displayed graph. The
+    explorer's `value` is the selected `FeynmanDiagram`, used as `diagram` below.
     """)
     return
 
@@ -116,7 +117,7 @@ def _(generation_result):
     return (explorer,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(explorer):
     diagram = explorer.value
     mo.stop(

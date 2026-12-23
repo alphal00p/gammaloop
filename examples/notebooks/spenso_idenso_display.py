@@ -180,8 +180,9 @@ def _(AUTO, Representation, TensorExpression, TensorName, dot, trace):
     return amplitude, mu, p, q
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
+    # documentation: setup-only
     def source_block(source, language=""):
         return mo.md(f"```{language}\n{source}\n```")
 
@@ -549,13 +550,13 @@ def _(
 
 
 @app.cell
-def _(Representation, Tensor, TensorName, display_settings, lp):
+def _(Representation, Tensor, TensorName, lp):
     euc = Representation.euc(2)
     u = Tensor.dense(TensorName.vector("u")(euc), [1.0, 2.0])
     v = Tensor.dense(TensorName.vector("v")(euc), [3.0, 4.0])
 
     contraction = u * v
-    contraction_math = contraction.expression().to_html(settings=display_settings)
+    contraction_expression = contraction.expression()
     contraction_dot = contraction.to_dot()
     graph = lp.Graph.from_dot(contraction_dot, lp.DotCodec.topology())
     contraction_graph = graph.render()
@@ -563,8 +564,8 @@ def _(Representation, Tensor, TensorName, display_settings, lp):
     contraction_result = contraction.result_scalar()
     return (
         contraction_dot,
+        contraction_expression,
         contraction_graph,
-        contraction_math,
         contraction_result,
     )
 
@@ -572,9 +573,10 @@ def _(Representation, Tensor, TensorName, display_settings, lp):
 @app.cell(hide_code=True)
 def _(
     contraction_dot,
+    contraction_expression,
     contraction_graph,
-    contraction_math,
     contraction_result,
+    display_settings,
     mo,
     source_block,
 ):
@@ -588,7 +590,9 @@ def _(
             ),
             mo.ui.tabs(
                 {
-                    "Tensor view": mo.Html(contraction_math),
+                    "Tensor view": mo.Html(
+                        contraction_expression.to_html(settings=display_settings)
+                    ),
                     "Network graph": contraction_graph,
                     "DOT source": source_block(contraction_dot, "dot"),
                 }

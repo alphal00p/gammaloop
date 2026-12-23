@@ -7,7 +7,7 @@
 # ]
 # ///
 
-# ruff: noqa: PLR1711 -- marimo uses explicit cell returns.
+# ruff: noqa: B018, PLR1711 -- marimo uses final expressions and explicit cell returns.
 
 import marimo
 
@@ -18,17 +18,9 @@ app = marimo.App(width="medium", app_title="FeynKit: Models, generation, and gra
 @app.cell(hide_code=True)
 def _():
     # documentation: setup-only
-    from functools import partial
-
     import marimo as mo
 
-    table = partial(
-        mo.ui.table,
-        pagination=False,
-        selection=None,
-        show_download=False,
-    )
-    return mo, table
+    return (mo,)
 
 
 @app.cell(hide_code=True)
@@ -52,20 +44,11 @@ def _():
         FeynmanDiagram,
         Model,
         ModelError,
-        Run,
         TopologyRules,
     )
 
     model = Model.phi_3_4()
-    return (
-        Bridges,
-        FeynmanDiagram,
-        Model,
-        ModelError,
-        Run,
-        TopologyRules,
-        model,
-    )
+    return Bridges, FeynmanDiagram, ModelError, TopologyRules, model
 
 
 @app.cell(hide_code=True)
@@ -80,20 +63,11 @@ def _(mo):
 
 
 @app.cell
-def _(mo, model, table):
-    _particle_rows = [
-        {
-            "name": particle.name,
-            "pdg": particle.pdg_code,
-            "spin (2s+1)": particle.spin,
-            "color rep": particle.color,
-            "mass parameter": mo.as_html(particle.mass.formatted()),
-            "massless": particle.is_massless,
-        }
-        for particle in model.particles
-    ]
-
-    table(_particle_rows)
+def _(model):
+    _phi = model.particle("phi")
+    assert _phi.spin == 1
+    assert model.particle_by_pdg(9000001).name == _phi.name
+    _phi
     return
 
 
@@ -111,7 +85,7 @@ def _(mo):
 
 
 @app.cell
-def _(ModelError, model, table):
+def _(ModelError, model):
     _card = model.default_parameter_card()
     _card.set("lam", 2.5)
     _updated = model.with_parameter_card(_card)
@@ -121,15 +95,11 @@ def _(ModelError, model, table):
     except ModelError:
         _dependent_coupling = "not evaluated after the parameter update"
 
-    table(
-        [
-            {
-                "original lambda": model.parameter("lam").value,
-                "updated lambda": _updated.parameter("lam").value,
-                "dependent coupling after invalidation": _dependent_coupling,
-            }
-        ]
-    )
+    {
+        "original lambda": model.parameter("lam").value,
+        "updated lambda": _updated.parameter("lam").value,
+        "dependent coupling": _dependent_coupling,
+    }
     return
 
 
@@ -151,82 +121,41 @@ def _(mo):
 
 
 @app.cell
-def _(model, table):
+def _(model):
     incoming_particles = [model.particle("phi")]
     outgoing_particles = [
         model.particle_by_pdg(9000001),
         incoming_particles[0].antiparticle,
     ]
 
-    table(
-        [
-            {
-                "kind": "amplitude",
-                "incoming": ", ".join(particle.name for particle in incoming_particles),
-                "outgoing": ", ".join(particle.name for particle in outgoing_particles),
-                "loop orders": "0 and 1",
-            }
-        ]
-    )
-    return incoming_particles, outgoing_particles
+    process = model.process(incoming_particles, outgoing_particles)
+    process
+    return (process,)
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     Reuse immutable `TopologyRules`, `Loops`, and `Orders` specifications.
-    Execution settings and progress belong to `Run` (which defaults to automatic
-    Marimo progress bars in notebooks and also accepts a custom callback as
-    shown below). This example combines `TopologyRules.amputated(...)` with a
-    loop-only bridge policy, and requests diagram naming inline via `naming="D"`.
+    Execution settings and progress belong to `Run`, which shows progress bars
+    automatically in notebooks and also accepts a custom progress callback.
+    This example combines `TopologyRules.amputated(...)` with a loop-only
+    bridge policy, and requests diagram naming inline via `naming="D"`.
     """)
     return
 
 
 @app.cell
-def _(
-    Bridges,
-    Run,
-    TopologyRules,
-    incoming_particles,
-    mo,
-    model,
-    outgoing_particles,
-    table,
-):
-    with mo.status.spinner(title="Generating diagrams") as _status:
-
-        def _report(progress):
-            _count = f"{progress.completed:,} processed"
-            if progress.total is not None:
-                _count += f" / {progress.total:,}"
-            _status.update(
-                title=str(progress.stage).removeprefix("Stage."), subtitle=_count
-            )
-            return True
-
-        _request = model.process(incoming_particles, outgoing_particles).amplitude(
-            loops=(0, 1),
-            topology=TopologyRules.amputated(
-                max_vertices=3,
-                bridges=Bridges.one_pi_in_loops(),
-            ),
-        )
-        generated = _request.build(naming="D", run=Run(progress=_report))
-
-    table(
-        [
-            {
-                "retained": generated.report.retained_count,
-                "loop orders": ", ".join(
-                    str(order)
-                    for order in sorted(
-                        {diagram.loop_count for diagram in generated.diagrams}
-                    )
-                ),
-            }
-        ]
+def _(Bridges, TopologyRules, process):
+    _request = process.amplitude(
+        loops=(0, 1),
+        topology=TopologyRules.amputated(
+            max_vertices=3,
+            bridges=Bridges.one_pi_in_loops(),
+        ),
     )
+    generated = _request.build(naming="D")
+    generated
     return (generated,)
 
 
@@ -243,7 +172,7 @@ def _(mo):
 
 
 @app.cell
-def _(FeynmanDiagram, generated, mo, model, table):
+def _(FeynmanDiagram, generated, model):
     _loop_diagram = next(
         diagram
         for diagram in generated.diagrams
@@ -255,18 +184,7 @@ def _(FeynmanDiagram, generated, mo, model, table):
     _from_dot = FeynmanDiagram.from_dot(model, _loop_diagram.to_dot())
     from_json.validate()
     _from_dot.validate()
-
-    table(
-        [
-            {
-                "diagram": mo.as_html(from_json),
-                "loops": from_json.loop_count,
-                "vertices": len(from_json.vertices),
-                "edges": len(from_json.edges),
-            }
-        ],
-        column_widths={"diagram": 440},
-    )
+    from_json
     return (from_json,)
 
 
@@ -285,31 +203,27 @@ def _(mo):
 
 
 @app.cell
-def _(from_json, mo, model, table):
+def _(from_json):
     selected_region = from_json.filter(edge=lambda edge: not edge.is_external)
+    selected_region
+    return (selected_region,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    Routing the selected region's numerator through its own momentum basis
+    expresses it in loop and external momenta.
+    """)
+    return
+
+
+@app.cell
+def _(model, selected_region):
     _basis = selected_region.momentum_basis()
     _numerator = model.expand_couplings(selected_region.numerator_expression())
-    mo.vstack(
-        [
-            selected_region,
-            table(
-                [
-                    {
-                        "interaction vertices": len(from_json.vertices),
-                        "external momentum carriers": len(from_json.external_edges),
-                        "selected components": len(
-                            selected_region.connected_components()
-                        ),
-                        "selected loops": selected_region.loop_count,
-                        "selected bridge half-edges": len(selected_region.bridges()),
-                    }
-                ]
-            ),
-            mo.md("**Selected numerator in loop and external momenta**"),
-            _basis.route_expression(_numerator),
-        ]
-    )
-    return (selected_region,)
+    _basis.route_expression(_numerator)
+    return
 
 
 @app.cell(hide_code=True)
@@ -324,31 +238,9 @@ def _(mo):
 
 
 @app.cell
-def _(from_json, mo, table):
+def _(from_json):
     _bases = from_json.loop_momentum_bases(limit=8)
-    _basis = _bases[0]
-
-    _momentum_rows = [
-        {"edge": edge.id, "momentum": mo.as_html(edge.momentum_expression(lmb=_basis))}
-        for edge in from_json.edges
-    ]
-
-    mo.vstack(
-        [
-            table(
-                [
-                    {
-                        "number of bases returned": len(_bases),
-                        "loop edges": _basis.loop_edges,
-                        "tree edges": _basis.tree_edges,
-                        "external edges": _basis.external_edges,
-                    }
-                ]
-            ),
-            mo.md("**Momentum carried by each edge**"),
-            table(_momentum_rows),
-        ]
-    )
+    _bases[0]
     return
 
 

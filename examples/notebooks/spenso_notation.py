@@ -116,12 +116,6 @@ def _(mo, p):
     return
 
 
-@app.cell
-def _(p):
-    p, p("mu")
-    return
-
-
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
@@ -421,14 +415,10 @@ def _(mo):
 
 
 @app.cell
-def _(DisplaySettings, color_factor, formatted, mo):
-    mo.vstack(
-        [
-            formatted(
-                color_factor, settings=DisplaySettings(invariant_style="explicit")
-            ),
-            formatted(color_factor, settings=DisplaySettings(show_dimensions=True)),
-        ]
+def _(DisplaySettings, color_factor, formatted):
+    (
+        formatted(color_factor, settings=DisplaySettings(invariant_style="explicit")),
+        formatted(color_factor, settings=DisplaySettings(show_dimensions=True)),
     )
     return
 
@@ -447,19 +437,15 @@ def _(mo):
 
 
 @app.cell
-def _(DisplaySettings, Expression, Representation, S, TensorName, formatted, mo):
+def _(DisplaySettings, Expression, Representation, S, TensorName, formatted):
     component_tensor = TensorName("notation::C")(
         S("notation::x"), 7, Representation.euc(2), Representation.euc(3)
     ).to_tensor()
     component = component_tensor[0, 1]
     assert isinstance(component, Expression)
-    mo.hstack(
-        [
-            formatted(component),
-            formatted(component, settings=DisplaySettings(component_style="array")),
-        ],
-        justify="start",
-        gap=3,
+    (
+        formatted(component),
+        formatted(component, settings=DisplaySettings(component_style="array")),
     )
     return component, component_tensor
 
@@ -507,9 +493,8 @@ def _(TensorName, lorentz, mo, spinor):
     J_bar = TensorName(
         "notation::J_bar", print={"latex": r"\bar{J}", "typst": "macron(J)"}
     )(spinor)
-    assert "<mover" in v_arrow("mu").to_html() and "<mover" in J_bar("a").to_html()
     mo.hstack([v_arrow("mu"), J_bar("a")], justify="start", gap=3)
-    return
+    return J_bar, v_arrow
 
 
 @app.cell(hide_code=True)
@@ -642,7 +627,7 @@ def _(mo):
     return
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(
     as_tensor,
     chain_compact,
@@ -734,13 +719,15 @@ def _(
 
 
 @app.cell
-def _(example, examples, mo, settings, source_settings):
+def _(example, examples, settings):
     selected = examples[example.value]
-    mo.vstack(
-        [
-            selected.formatted(settings=settings),
-            mo.md(
-                f"""
+    selected.formatted(settings=settings)
+    return (selected,)
+
+
+@app.cell(hide_code=True)
+def _(mo, selected, source_settings):
+    mo.md(f"""
     ```latex
     {selected.to_latex(settings=source_settings)}
     ```
@@ -751,10 +738,7 @@ def _(example, examples, mo, settings, source_settings):
     {selected.format_tensor(settings=source_settings)}
     {selected.format_plain()}
     ```
-    """
-            ),
-        ]
-    )
+    """)
     return
 
 
@@ -770,7 +754,7 @@ def _(mo):
 
 
 @app.cell
-def _(importlib, mo):
+def _(importlib):
     # The combined Symbolica host installs FeynKit as `hepkit`.
     feynkit = None
     for _name in ("symbolica.community.hepkit", "symbolica.community.feynkit"):
@@ -781,28 +765,34 @@ def _(importlib, mo):
             # An installed FeynKit that fails to import is an error, not an absence.
             if _error.name != _name:
                 raise
+    return (feynkit,)
+
+
+@app.cell(hide_code=True)
+def _(feynkit, mo):
     mo.md(
         f"Using `{feynkit.__name__}`."
         if feynkit
         else "*FeynKit is not installed here, so this section is skipped.*"
     )
-    return (feynkit,)
+    return
 
 
 @app.cell
-def _(feynkit, mo):
+def _(feynkit):
     if feynkit:
-        sm = feynkit.Model.standard_model()
-        aS, MZ = sm.parameter("aS"), sm.parameter("MZ")
-        _view = mo.vstack(
-            [
-                mo.hstack([aS, MZ], justify="start", gap=3, wrap=True),
-                aS.symbol * MZ.symbol**2,
-            ]
-        )
+        _sm = feynkit.Model.standard_model()
+        aS, MZ = _sm.parameter("aS"), _sm.parameter("MZ")
+        _view = (aS, MZ)
     else:
-        _view = None
+        aS = MZ = _view = None
     _view
+    return MZ, aS
+
+
+@app.cell
+def _(MZ, aS, feynkit):
+    aS.symbol * MZ.symbol**2 if feynkit else None
     return
 
 
@@ -814,7 +804,8 @@ def _(mo):
     The final check evaluates the generic tensor and the Dirac chain before and
     after `contract()`: every component agrees. It also confirms that scalar
     multiplication keeps the `TensorExpression` type in both orders, that native
-    text round-trips through the parser, and where the custom printer draws hats.
+    text round-trips through the parser, where the custom printer draws hats,
+    and that the custom accents of section 8 render as MathML overscripts.
     """)
     return
 
@@ -822,6 +813,7 @@ def _(mo):
 @app.cell
 def _(
     Expression,
+    J_bar,
     Symbol,
     TensorExpression,
     TensorLibrary,
@@ -833,7 +825,7 @@ def _(
     generic_source,
     in_chain,
     in_trace,
-    mo,
+    v_arrow,
     x,
     y,
 ):
@@ -858,10 +850,8 @@ def _(
     assert Expression.parse(alone.format_plain()) == alone.to_expression()
     for _value, _hats in ((alone, 1), (in_chain, 2), (in_trace, 0)):
         assert _value.to_latex().count(r"\hat{M}") == _hats
+    assert "<mover" in v_arrow("mu").to_html() and "<mover" in J_bar("a").to_html()
     notation_verified = True
-    mo.md(
-        "**Verified:** matching components, tensor types, round-trips and printer roles."
-    )
     return (notation_verified,)
 
 

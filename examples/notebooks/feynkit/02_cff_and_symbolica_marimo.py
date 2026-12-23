@@ -18,17 +18,9 @@ app = marimo.App(width="medium", app_title="FeynKit: Cross-Free Families")
 @app.cell(hide_code=True)
 def _():
     # documentation: setup-only
-    from functools import partial
-
     import marimo as mo
 
-    table = partial(
-        mo.ui.table,
-        pagination=False,
-        selection=None,
-        show_download=False,
-    )
-    return mo, table
+    return (mo,)
 
 
 @app.cell(hide_code=True)
@@ -46,17 +38,15 @@ def _(mo):
 
 @app.cell
 def _():
-    from math import prod
-
     from symbolica.community.graph import Bridges
     from symbolica.community.hepkit import Model, TopologyRules
 
     model = Model.phi3()
-    return Bridges, Model, TopologyRules, model, prod
+    return Bridges, TopologyRules, model
 
 
 @app.cell
-def _(Bridges, TopologyRules, mo, model, table):
+def _(Bridges, TopologyRules, model):
     _request = model.process(["phi"], [9000001, "phi"]).amplitude(
         loops=(0, 1),
         topology=TopologyRules.amputated(
@@ -73,17 +63,7 @@ def _(Bridges, TopologyRules, mo, model, table):
         and all(edge.source != edge.target for edge in item.edges)
     )
     diagram.validate()
-    table(
-        [
-            {
-                "diagram": mo.as_html(diagram),
-                "loops": diagram.loop_count,
-                "vertices": len(diagram.vertices),
-                "edges": len(diagram.edges),
-            }
-        ],
-        column_widths={"diagram": 440},
-    )
+    diagram
     return (diagram,)
 
 
@@ -99,17 +79,8 @@ def _(mo):
 
 
 @app.cell
-def _(diagram, table):
-    _edge_rows = [
-        {
-            "id": edge.id,
-            "from": edge.source,
-            "to": edge.target,
-            "particle": edge.particle_name,
-        }
-        for edge in diagram.edges
-    ]
-    table(_edge_rows)
+def _(diagram):
+    diagram.edges
     return
 
 
@@ -148,56 +119,23 @@ def _(mo):
 
 
 @app.cell
-def _(cff, mo, table):
-    _surface_rows = [
-        {
-            "symbol": mo.as_html(surface.symbol.formatted()),
-            "kind": surface.kind,
-            "energy coefficients": {
-                edge: str(c) for edge, c in surface.energy_coefficients.items()
-            },
-            "external shift": {
-                edge: str(c) for edge, c in surface.external_shift.items()
-            },
-            "vertices": surface.vertices,
-        }
-        for surface in cff.surfaces
-    ]
-    table(_surface_rows)
+def _(cff):
+    cff.surfaces
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    Each orientation fixes the energy flow on every edge and lists the
+    denominator products of its families.
+    """)
     return
 
 
 @app.cell
-def _(cff, mo, prod, table):
-    _orientation = cff.orientations[0]
-    _product_rows = [
-        {
-            "product": index,
-            "surfaces": mo.as_html(
-                prod(
-                    factor.to_expression(expand_surfaces=False)
-                    for factor in family.factors
-                )
-            ),
-        }
-        for index, family in enumerate(_orientation.families)
-    ]
-    mo.vstack(
-        [
-            mo.md(f"**Orientation {_orientation.id}**"),
-            table(
-                [
-                    {
-                        "edge": edge,
-                        "orientation": orientation,
-                    }
-                    for edge, orientation in _orientation.edge_orientations
-                ]
-            ),
-            mo.md("**Denominator products**"),
-            table(_product_rows),
-        ]
-    )
+def _(cff):
+    cff.orientations[0]
     return
 
 
@@ -215,18 +153,16 @@ def _(mo):
 
 
 @app.cell
-def _(cff, mo, model, table):
-    _expression = cff.to_expression()
-    _weighted = model.parameter("g").symbol ** 2 * _expression
+def _(cff):
+    expression = cff.to_expression()
+    expression
+    return (expression,)
 
-    table(
-        [
-            {
-                "expression": mo.as_html(_expression.formatted()),
-                "weighted expression": mo.as_html(_weighted.formatted()),
-            }
-        ]
-    )
+
+@app.cell
+def _(expression, model):
+    _weighted = model.parameter("g").symbol ** 2 * expression
+    _weighted
     return
 
 

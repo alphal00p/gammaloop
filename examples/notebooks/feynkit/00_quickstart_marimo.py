@@ -18,17 +18,9 @@ app = marimo.App(width="medium", app_title="FeynKit: A first diagram")
 @app.cell(hide_code=True)
 def _():
     # documentation: setup-only
-    from functools import partial
-
     import marimo as mo
 
-    table = partial(
-        mo.ui.table,
-        pagination=False,
-        selection=None,
-        show_download=False,
-    )
-    return mo, table
+    return (mo,)
 
 
 @app.cell(hide_code=True)
@@ -78,19 +70,9 @@ def _(mo):
 
 
 @app.cell
-def _(Model, table):
+def _(Model):
     model = Model.phi3()
-
-    table(
-        [
-            {
-                "model": model.name,
-                "particles": len(model.particles),
-                "parameters": len(model.parameters),
-                "vertices": len(model.vertex_rules),
-            }
-        ]
-    )
+    model
     return (model,)
 
 
@@ -112,7 +94,7 @@ def _(mo):
 
 
 @app.cell
-def _(Bridges, TopologyRules, model, table):
+def _(Bridges, TopologyRules, model):
     request = model.process(["phi"], ["phi", "phi"]).amplitude(
         loops=1,
         topology=TopologyRules.amputated(
@@ -121,19 +103,14 @@ def _(Bridges, TopologyRules, model, table):
         ),
     )
     generated = request.build(naming="D")
-
-    table(
-        [
-            {
-                "diagrams": len(generated),
-                "topologies considered": generated.report.topology_count,
-                "interaction assignments": (
-                    generated.report.interaction_assignment_count
-                ),
-            }
-        ]
-    )
+    generated
     return (generated,)
+
+
+@app.cell
+def _(generated):
+    generated.report
+    return
 
 
 @app.cell(hide_code=True)
@@ -143,70 +120,33 @@ def _(mo):
 
     Vertices and edges retain physics metadata. Methods ending in
     `_expression` return native `symbolica.core.Expression` objects, ready for
-    symbolic manipulation. Both types implement notebook rich display; Marimo
-    table cells use `mo.as_html(...)` to preserve it.
+    symbolic manipulation. Diagrams, edges, and expressions all implement
+    notebook rich display, so ending a cell with them is enough.
     """)
     return
 
 
 @app.cell
-def _(generated, mo, table):
+def _(generated):
     diagram = next(
         item
         for item in generated.diagrams
         if all(edge.source != edge.target for edge in item.edges)
     )
     diagram.validate()
-    _factor = diagram.overall_factor_expression(evaluate=True)
-
-    mo.vstack(
-        [
-            table(
-                [
-                    {
-                        "diagram": mo.as_html(diagram),
-                        "loops": diagram.loop_count,
-                        "vertices": len(diagram.vertices),
-                        "edges": len(diagram.edges),
-                    }
-                ],
-                column_widths={
-                    "diagram": 300,
-                    "loops": 64,
-                    "vertices": 76,
-                    "edges": 64,
-                },
-            ),
-            mo.md("### Overall factor"),
-            mo.Html(
-                '<div class="notebook-factor-scroll" role="region" '
-                'aria-label="Overall factor" tabindex="0">'
-                f"{mo.as_html(_factor.formatted()).text}</div>"
-            ),
-        ]
-    )
+    diagram
     return (diagram,)
 
 
 @app.cell
 def _(diagram):
-    diagram
+    diagram.overall_factor_expression(evaluate=True)
     return
 
 
 @app.cell
-def _(diagram, table):
-    _edge_rows = [
-        {
-            "id": edge.id,
-            "from": edge.source,
-            "to": edge.target,
-            "particle": edge.particle_name,
-            "pdg": edge.particle_pdg,
-        }
-        for edge in diagram.edges
-    ]
-    table(_edge_rows)
+def _(diagram):
+    diagram.edges
     return
 
 

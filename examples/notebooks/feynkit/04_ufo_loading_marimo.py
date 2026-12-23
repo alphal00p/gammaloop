@@ -19,17 +19,9 @@ app = marimo.App(width="medium", app_title="FeynKit: Loading UFO models")
 @app.cell(hide_code=True)
 def _():
     # documentation: setup-only
-    from functools import partial
-
     import marimo as mo
 
-    table = partial(
-        mo.ui.table,
-        pagination=False,
-        selection=None,
-        show_download=False,
-    )
-    return mo, table
+    return (mo,)
 
 
 @app.cell(hide_code=True)
@@ -58,37 +50,11 @@ def _(mo):
     return
 
 
-@app.cell
-def _():
-    import os
-    from pathlib import Path
-
-    from symbolica.community.hepkit import (
-        Restrict,
-        TopologyRules,
-        UfoLoader,
-    )
-
-    UFO_MODEL = Path(__file__).resolve().parents[3] / "assets/models/ufo/scalars"
-    return Restrict, TopologyRules, UFO_MODEL, UfoLoader, os
-
-
 @app.cell(hide_code=True)
 def _(mo):
-    mo.md(r"""
-    ## Normalize the UFO package
-
-    `UfoLoader.load` returns three typed results together: `model` for physics operations, `parameters` for the applied numerical inputs, and `diagnostics` recording exactly how normalization was requested. `restriction_name="default"` applies `restrict_default.dat`.
-
-    The environment variable below belongs to this teaching fixture—not to FeynKit generally. It limits this generated scalar model to two- and three-point interactions, keeping the tutorial fast and deterministic.
-    """)
-    return
-
-
-@app.cell
-def _(UFO_MODEL, UfoLoader, mo, os):
     import importlib.util
     import sys
+    from pathlib import Path
 
     _requirements_met = (
         sys.version_info >= (3, 11)
@@ -106,7 +72,37 @@ def _(UFO_MODEL, UfoLoader, mo, os):
             title="UFO loader unavailable",
         ),
     )
+    UFO_MODEL = Path(__file__).resolve().parents[3] / "assets/models/ufo/scalars"
+    return (UFO_MODEL,)
 
+
+@app.cell
+def _():
+    import os
+
+    from symbolica.community.hepkit import (
+        Restrict,
+        TopologyRules,
+        UfoLoader,
+    )
+
+    return Restrict, TopologyRules, UfoLoader, os
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Normalize the UFO package
+
+    `UfoLoader.load` returns three typed results together: `model` for physics operations, `parameters` for the applied numerical inputs, and `diagnostics` recording exactly how normalization was requested. `restriction_name="default"` applies `restrict_default.dat`. Here `UFO_MODEL` is the path of the small scalar UFO package shipped in the repository's `assets/models/ufo/scalars`.
+
+    The environment variable below belongs to this teaching fixture—not to FeynKit generally. It limits this generated scalar model to two- and three-point interactions, keeping the tutorial fast and deterministic.
+    """)
+    return
+
+
+@app.cell
+def _(UFO_MODEL, UfoLoader, os):
     _interaction_key = "UFO_SCALARS_MODEL_N_POINT_INTERACTIONS"
     _previous_interactions = os.environ.get(_interaction_key)
     os.environ[_interaction_key] = "2,3"
@@ -121,6 +117,7 @@ def _(UFO_MODEL, UfoLoader, mo, os):
     model = loaded.model
     parameters = loaded.parameters
     diagnostics = loaded.diagnostics
+    loaded
     return diagnostics, model, parameters
 
 
@@ -136,25 +133,7 @@ def _(mo):
 
 @app.cell
 def _(diagnostics):
-    counts = {
-        "orders": diagnostics.order_count,
-        "model_parameters": diagnostics.model_parameter_count,
-        "particles": diagnostics.particle_count,
-        "propagators": diagnostics.propagator_count,
-        "lorentz_structures": diagnostics.lorentz_structure_count,
-        "couplings": diagnostics.coupling_count,
-        "vertices": diagnostics.vertex_rule_count,
-        "functions": diagnostics.function_count,
-        "form_factors": diagnostics.form_factor_count,
-        "parameter_values": diagnostics.parameter_value_count,
-    }
-    {
-        "counts": counts,
-        "source": diagnostics.source,
-        "restriction": diagnostics.restriction_name,
-        "simplified": diagnostics.simplify_model,
-        "wrapped Lorentz indices": (diagnostics.wrap_indices_in_lorentz_structures),
-    }
+    diagnostics
     return
 
 
@@ -165,51 +144,26 @@ def _(mo):
 
     The loader has now left the Python UFO object model behind. Particle, parameter, coupling, and vertex lookups use FeynKit's typed API. Zero widths in the restriction card become internal zero parameters during simplification, while the scalar coupling, masses, and compatibility inputs remain inspectable in the parameter card.
 
-    Model parameters are symbols as well as numbers. This UFO package supplies a LaTeX `texname` for each one, from which FeynKit derives the MathML shown in the tables and in the numerator below.
+    Model parameters are symbols as well as numbers. This UFO package supplies a LaTeX `texname` for each one, from which FeynKit derives the MathML shown in the cards and in the numerator below.
     """)
     return
 
 
 @app.cell
-def _(mo, model, table):
-    particle_rows = [
-        {
-            "name": particle.name,
-            "pdg": particle.pdg_code,
-            "mass": mo.Html(particle.mass._repr_html_()),
-            "massless": particle.is_massless,
-        }
-        for particle in model.particles
-    ]
-    table(particle_rows)
+def _(model):
+    model.particles
     return
 
 
 @app.cell
-def _(mo, model, parameters, table):
-    parameter_rows = [
-        {
-            "name": name,
-            "symbol": mo.Html(model.parameter(name).symbol._repr_html_()),
-            "value": value,
-        }
-        for name, value in parameters.items()
-    ]
-    table(parameter_rows)
+def _(parameters):
+    parameters
     return
 
 
 @app.cell
-def _(mo, model, table):
-    coupling_rows = [
-        {
-            "coupling": coupling.name,
-            "expression": mo.Html(coupling.expression._repr_html_()),
-            "orders": coupling.orders,
-        }
-        for coupling in model.couplings
-    ]
-    table(coupling_rows)
+def _(model):
+    model.couplings
     return
 
 
@@ -233,25 +187,29 @@ def _(Restrict, TopologyRules, model):
         topology=TopologyRules(max_vertices=3),
     )
     generated = _request.build(naming="D")
-    {
-        "diagrams": len(generated.diagrams),
-        "topologies_considered": generated.report.topology_count,
-        "first_diagram": generated.diagrams[0].name,
-    }
+    generated
     return (generated,)
 
 
 @app.cell
-def _(generated, mo, model):
-    _diagram = generated.diagrams[0]
-    _numerator = model.expand_couplings(_diagram.numerator_expression())
-    mo.vstack(
-        [
-            mo.as_html(_diagram),
-            mo.md("**Numerator of the first diagram**"),
-            mo.Html(_numerator._repr_html_()),
-        ]
-    )
+def _(generated):
+    diagram = generated.diagrams[0]
+    diagram
+    return (diagram,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    Expanding the couplings writes the numerator of this first diagram in
+    terms of the model parameters.
+    """)
+    return
+
+
+@app.cell
+def _(diagram, model):
+    model.expand_couplings(diagram.numerator_expression())
     return
 
 
