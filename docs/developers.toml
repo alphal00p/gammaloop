@@ -1130,7 +1130,19 @@ end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # raw-backend wrapper of the former name. Both restore backend dummies with the
 # fallible, topology-free numbering before the retained source tensor
 # materializes the projected numerator.
-digest = "321310e204f29b759044a2ac528b28d4d72aecd3"
+# Reviewed 2026-12-15: the projected algebra runs in the resolved Lorentz scheme.
+# The conventional context passes the retained tensor through unchanged; the BMHV
+# context identifies its barred ports before the residual guard. The UV note
+# records both schemes.
+# Reviewed 2026-12-16: the residual guard also exempts the loop-independent
+# Levi-Civita spectator tensor left on an open fermion line by an NDR-Larin
+# closed-loop trace. The UV note records the NDR-Larin scheme.
+# Reviewed 2026-12-21: project_physical_ports takes the numerator by value to
+# avoid a no-op clone outside BMHV, and to_vakint_numerator/restore_numerator
+# carry Spenso's ETS.proj slice embeddings across Vakint's single-dimension
+# tensor reducer under the inert GS.vakint_proj head; behavior and contracts are
+# unchanged.
+digest = "96609b835344aea868546ca1d9e66f1c97c35a22"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"

@@ -16,11 +16,10 @@ use crate::{
     },
 };
 use color_eyre::eyre::ensure;
-use idenso::dirac::AGS;
 use idenso::tensor::{SymbolicNetExt, SymbolicNetParse};
 use idenso::{
     color::{CS, ColorSimplifySettings},
-    dirac::GammaSimplifySettings,
+    dirac::{AGS, GammaSimplifySettings},
     representations::Bispinor,
 };
 use linnet::half_edge::involution::Flow;
@@ -382,7 +381,7 @@ impl QcdMassReference {
             file.difference = %cooking.uncook(difference.expression().as_view()).to_canonical_string(),
             "Retained factorized input to the parent proof certificate"
         );
-        let reduced = integrated::simplify(difference)
+        let reduced = integrated::simplify(difference, &LorentzCtx::Conventional)
             .wrap_err_with(|| format!("{label}: parent proof algebra"))?;
         let value = reduced.simplify_algebra(&idenso::tensor::AlgebraSettings {
             // The source has native SU(3) ports and the independent
@@ -2712,14 +2711,15 @@ impl QcdMassReference {
                             // Dirac/color owner before finite materialization.
                             // This preserves the graph's factorization instead
                             // of multiplying explicit gamma components first.
-                            let projected = integrated::simplify(&projected_raw)?
-                                .simplify_algebra(&idenso::tensor::AlgebraSettings {
-                                    color: Some(
-                                        ColorSimplifySettings::default()
-                                            .with_cof_dimension_invariants(),
-                                    ),
-                                    ..Default::default()
-                                })?;
+                            let projected =
+                                integrated::simplify(&projected_raw, &LorentzCtx::Conventional)?
+                                    .simplify_algebra(&idenso::tensor::AlgebraSettings {
+                                        color: Some(
+                                            ColorSimplifySettings::default()
+                                                .with_cof_dimension_invariants(),
+                                        ),
+                                        ..Default::default()
+                                    })?;
                             let scalar = emitted_point(&on_shell_tests::scalar_component(
                                 projected.expression(),
                             )?)?;
@@ -5192,7 +5192,10 @@ impl QcdMassReference {
                 source.structure().canonical().external_structure()
                     == actual_open.structure().canonical().external_structure()
             );
-            let source_trace = integrated::simplify(&frame.closing_duals[0].try_mul(&source)?)?;
+            let source_trace = integrated::simplify(
+                &frame.closing_duals[0].try_mul(&source)?,
+                &LorentzCtx::Conventional,
+            )?;
             let source_trace = source_trace
                 .with_checked_expression(graph.model.expand_couplings(source_trace.expression()))?;
             let expected_phase =
@@ -5332,13 +5335,14 @@ impl QcdMassReference {
                 let expected = prepare_numerator(&expected_core, physical_four)?;
                 let expected = expected
                     .with_checked_expression((&d - Atom::num(2)).pow(2) * expected.expression())?;
-                let difference = integrated::simplify(&source_cubic.try_sub(&expected)?)?
-                    .simplify_algebra(&idenso::tensor::AlgebraSettings {
-                        color: Some(
-                            ColorSimplifySettings::default().with_cof_dimension_invariants(),
-                        ),
-                        ..Default::default()
-                    })?;
+                let difference = integrated::simplify(
+                    &source_cubic.try_sub(&expected)?,
+                    &LorentzCtx::Conventional,
+                )?
+                .simplify_algebra(&idenso::tensor::AlgebraSettings {
+                    color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+                    ..Default::default()
+                })?;
                 let difference = Self::reduce_parent_external_frame(
                     "independent D09 bare cubic word retains positive odd k,l,l carrier signs",
                     &difference,
@@ -5590,7 +5594,10 @@ impl QcdMassReference {
             for (integral, coefficient) in classes {
                 let mut reconstruction = coefficient.with_checked_expression(Atom::Zero)?;
                 for (dual, basis) in frame.closing_duals.iter().zip(&frame.open_basis) {
-                    let trace = integrated::simplify(&dual.try_mul(&coefficient)?)?;
+                    let trace = integrated::simplify(
+                        &dual.try_mul(&coefficient)?,
+                        &LorentzCtx::Conventional,
+                    )?;
                     eyre::ensure!(trace.is_scalar());
                     reconstruction =
                         reconstruction
@@ -5634,7 +5641,10 @@ impl QcdMassReference {
                         term.numerator.clone()
                     };
                     let numerator = prepare_numerator(&numerator, physical_four)?;
-                    let closed = integrated::simplify(&dual.try_mul(&numerator)?)?;
+                    let closed = integrated::simplify(
+                        &dual.try_mul(&numerator)?,
+                        &LorentzCtx::Conventional,
+                    )?;
                     eyre::ensure!(closed.is_scalar());
                     let closed = if physical_four {
                         // Only this declared finite numerator enters the existing

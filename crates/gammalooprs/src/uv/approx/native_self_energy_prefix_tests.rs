@@ -5,6 +5,7 @@ use super::*;
 use crate::momentum::SignOrZero;
 use crate::utils::{FUN_LIB, TENSORLIB};
 use crate::uv::ComponentTopology;
+use crate::uv::lorentz::LorentzCtx;
 use crate::{
     graph::Graph,
     numerator::{AppliedFeynmanRule, aind::Aind},
@@ -286,7 +287,7 @@ impl QcdMassReference {
          -> Result<SymbolicTensor<IndexedStructure>> {
             let tensor = super::super::simplify(&tensor.with_checked_expression(
                 GS.erase_uv_momentum_provenance(tensor.expression()),
-            )?)?;
+            )?, &LorentzCtx::Conventional)?;
             let expanded = cooking.uncook(tensor.expression().as_view())
                 .parse_to_symbolic_net::<Aind>(&ParseSettings {
                     shorthand_parsing: ShorthandParsing::Expand {
@@ -447,11 +448,14 @@ impl QcdMassReference {
                             .try_sub(active.integration_atom())?
                             .try_add(&branches[0])?
                             .try_add(&branches[1])?,
+                        &LorentzCtx::Conventional,
                     )?,
                 )?;
                 let zero = evaluate_vector(&source_numerator, EdgeIndex(2), &Atom::Zero)?;
-                let mass_matrix =
-                    super::super::simplify(&zero.with_checked_expression(zero.expression() / &d)?)?;
+                let mass_matrix = super::super::simplify(
+                    &zero.with_checked_expression(zero.expression() / &d)?,
+                    &LorentzCtx::Conventional,
+                )?;
                 let field_matrix = super::super::simplify(
                     &(evaluate_vector(
                         &source_numerator.with_checked_expression(
@@ -462,6 +466,7 @@ impl QcdMassReference {
                         &parent_vector,
                     )?
                     .try_sub(&mass_matrix)?),
+                    &LorentzCtx::Conventional,
                 )?;
                 // Admit the independent one-loop J0/J1 parameter reference on
                 // this actual native source. M and K retain its original phase;
@@ -476,6 +481,7 @@ impl QcdMassReference {
                     super::super::simplify(
                         &evaluate_vector(&source_numerator, EdgeIndex(2), &parent_vector)?
                             .try_sub(&complete_reference)?,
+                        &LorentzCtx::Conventional,
                     )?,
                 )?;
                 ensure!(!mass_matrix.is_zero() && !kinetic_matrix.is_zero());
@@ -500,7 +506,10 @@ impl QcdMassReference {
                 )?;
                 Self::certify_finite_tagged_rows_zero(
                     "native numerator loop shift leaves only the linear odd child moment",
-                    super::super::simplify(&shifted.try_sub(&shifted_reference)?)?,
+                    super::super::simplify(
+                        &shifted.try_sub(&shifted_reference)?,
+                        &LorentzCtx::Conventional,
+                    )?,
                 )?;
 
                 // This positive scalar regulator is local to the original
@@ -816,7 +825,10 @@ impl QcdMassReference {
                             // fixed point has four-component support in that frame.
                             Self::certify_finite_tagged_rows_zero(
                                 "actual O denominator polynomial and prescription",
-                                super::super::simplify(&AppliedFeynmanRule::new(difference)?.expr)?,
+                                super::super::simplify(
+                                    &AppliedFeynmanRule::new(difference)?.expr,
+                                    &LorentzCtx::Conventional,
+                                )?,
                             )?;
                         }
                         // Expose only compact vector arguments before the scalar
@@ -846,6 +858,7 @@ impl QcdMassReference {
                                             * (numerator.expression() - at_gluon_zero.expression()),
                                     )?,
                                 )?,
+                                &LorentzCtx::Conventional,
                             )?,
                         )?;
                         let at_quark_zero = evaluate_vector(
@@ -860,18 +873,19 @@ impl QcdMassReference {
                     }
                 }
                 let regulate = |tensor: &SymbolicTensor<IndexedStructure>| -> Result<SymbolicTensor<IndexedStructure>> {
-                    let reduced = super::super::simplify(tensor)?;
+                    let reduced = super::super::simplify(tensor, &LorentzCtx::Conventional)?;
                     Ok(reduced.with_checked_expression(super::super::Integrated::dimensionally_regularized(reduced.expression()))?)
                 };
                 Self::certify_finite_tagged_rows_zero(
                     "actual O moment is the independent scalar mass anchor",
-                    super::super::simplify(&regulate(&moment.try_sub(
-                        &mass_matrix.with_checked_expression(
+                    super::super::simplify(
+                        &regulate(&moment.try_sub(&mass_matrix.with_checked_expression(
                             mass_matrix.expression()
                                 * (Atom::num(3) - Atom::num(2) * &epsilon)
                                 * &j0,
-                        )?,
-                    )?)?)?,
+                        )?)?)?,
+                        &LorentzCtx::Conventional,
+                    )?,
                 )?;
                 let backend = vakint::VakintSettings {
                     number_of_terms_in_epsilon_expansion: 3,
@@ -910,6 +924,7 @@ impl QcdMassReference {
                                         * Atom::var(GS.integrated_loop_scale).pow(4),
                                 )?,
                         )?,
+                        &LorentzCtx::Conventional,
                     )?,
                 )?;
                 let specialize = |tensor: &SymbolicTensor<IndexedStructure>| -> Result<SymbolicTensor<IndexedStructure>> {
@@ -947,9 +962,12 @@ impl QcdMassReference {
                 let difference = actual.try_sub(&expected)?;
                 Self::certify_finite_tagged_rows_zero(
                     "completed actual OS child, including mass and MS field through epsilon one",
-                    super::super::simplify(&difference.with_checked_expression(
-                        super::super::series(difference.expression(), 1)?.to_atom(),
-                    )?)?,
+                    super::super::simplify(
+                        &difference.with_checked_expression(
+                            super::super::series(difference.expression(), 1)?.to_atom(),
+                        )?,
+                        &LorentzCtx::Conventional,
+                    )?,
                 )?;
                 let expected_finite =
                     specialize(&regulate(&field_matrix.with_checked_expression(
@@ -960,9 +978,12 @@ impl QcdMassReference {
                 let difference = finite.try_sub(&expected_finite)?;
                 Self::certify_finite_tagged_rows_zero(
                     "actual finite completion is independently nontrivial",
-                    super::super::simplify(&difference.with_checked_expression(
-                        super::super::series(difference.expression(), 1)?.to_atom(),
-                    )?)?,
+                    super::super::simplify(
+                        &difference.with_checked_expression(
+                            super::super::series(difference.expression(), 1)?.to_atom(),
+                        )?,
+                        &LorentzCtx::Conventional,
+                    )?,
                 )?;
                 ensure!(!expected_finite.is_zero());
                 let difference = actual
@@ -971,9 +992,12 @@ impl QcdMassReference {
                     .try_add(&expected_finite)?;
                 Self::certify_finite_tagged_rows_zero(
                     "omitting the actual completion leaves the known finite field remainder",
-                    super::super::simplify(&difference.with_checked_expression(
-                        super::super::series(difference.expression(), 1)?.to_atom(),
-                    )?)?,
+                    super::super::simplify(
+                        &difference.with_checked_expression(
+                            super::super::series(difference.expression(), 1)?.to_atom(),
+                        )?,
+                        &LorentzCtx::Conventional,
+                    )?,
                 )?;
 
                 let parent = graph
@@ -1052,6 +1076,7 @@ impl QcdMassReference {
                                     - quadratic(&native_momentum, &mass_squared),
                             )?
                             .expr,
+                            &LorentzCtx::Conventional,
                         )?,
                     )?;
                 }
@@ -1097,7 +1122,10 @@ impl QcdMassReference {
                 // The normalized mass trace calibrates both independently
                 // constructed matrices, but is not used to infer their equality.
                 for matrix in [&open_identity, &open_kinetic] {
-                    let trace = super::super::simplify(&projector.try_mul(matrix)?)?;
+                    let trace = super::super::simplify(
+                        &projector.try_mul(matrix)?,
+                        &LorentzCtx::Conventional,
+                    )?;
                     ensure!(trace.is_scalar());
                     let trace = Kinematics::in_dimension(&d)?
                         .with_mass_squared(&external, Atom::one())?
@@ -1499,7 +1527,10 @@ impl QcdMassReference {
                     let reference = truncate_open(&reference, spin_dimension)?;
                     Self::certify_finite_tagged_rows_zero(
                         "actual complete D09 open density has independent mass and kinetic coefficients",
-                        super::super::simplify(&actual_open.try_sub(&reference)?)?,
+                        super::super::simplify(
+                            &actual_open.try_sub(&reference)?,
+                            &LorentzCtx::Conventional,
+                        )?,
                     )?;
                 }
                 // The same native D09 child/cograph/source and complete pole
@@ -1712,8 +1743,10 @@ impl QcdMassReference {
                         .together()
                         .is_zero()
                 );
-                let invisible_control =
-                    super::super::simplify(&open_kinetic.try_sub(&open_identity)?)?;
+                let invisible_control = super::super::simplify(
+                    &open_kinetic.try_sub(&open_identity)?,
+                    &LorentzCtx::Conventional,
+                )?;
                 ensure!(!invisible_control.is_zero());
                 ensure!(Self::certify_finite_tagged_rows_zero(
                     "open kinetic-minus-mass control must be rejected independently of its zero mass trace",
@@ -1723,8 +1756,10 @@ impl QcdMassReference {
                 // This independently constructed closing dual sees the field-like
                 // direction even though the normalized mass projector cannot.
                 let control_dual = closing_identity.try_sub(&closing_kinetic)?;
-                let dual_trace =
-                    super::super::simplify(&control_dual.try_mul(&invisible_control)?)?;
+                let dual_trace = super::super::simplify(
+                    &control_dual.try_mul(&invisible_control)?,
+                    &LorentzCtx::Conventional,
+                )?;
                 ensure!(dual_trace.is_scalar());
                 let dual_trace = Kinematics::in_dimension(&d)?
                     .with_mass_squared(&external, Atom::one())?
@@ -1739,8 +1774,10 @@ impl QcdMassReference {
                         .is_zero(),
                     "the normalized independent open-control dual trace must equal -2"
                 );
-                let invisible_trace =
-                    super::super::simplify(&projector.try_mul(&invisible_control)?)?;
+                let invisible_trace = super::super::simplify(
+                    &projector.try_mul(&invisible_control)?,
+                    &LorentzCtx::Conventional,
+                )?;
                 let invisible_trace = Kinematics::in_dimension(&d)?
                     .with_mass_squared(&external, Atom::one())?
                     .apply(&cooking.uncook(invisible_trace.expression().as_view()));
@@ -1853,7 +1890,7 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
         .with_mode(CookMode::ReversibleEncoding)
         .with_representation_payloads(true, true);
     let exact_zero = |label: &str, difference: &SymbolicTensor<IndexedStructure>| -> Result<()> {
-        let tensor = super::super::simplify(difference)?;
+        let tensor = super::super::simplify(difference, &LorentzCtx::Conventional)?;
         ensure!(
             tensor
                 .coefficients_are_zero(spenso::shadowing::TensorCollectFilter::<0>::Tensors)?

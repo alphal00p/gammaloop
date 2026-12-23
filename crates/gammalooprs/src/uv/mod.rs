@@ -658,6 +658,7 @@ pub use classification::{
     SpinneyClass,
 };
 pub mod hedge_poset;
+pub mod lorentz;
 mod marker;
 mod orchestrator;
 pub use orchestrator::ParametricIntegrands;
