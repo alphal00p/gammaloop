@@ -5231,6 +5231,13 @@
     "text": "Construct local counterterms by Taylor-expanding 4D integrands before CFF projection.\nRequires an explicit sum over all generated orientations. boolean  false"
   },
   {
+    "title": "cli.global.generation.uv.lorentz_scheme",
+    "summary": "Dirac scheme of analytically integrated UV subgraphs: conventional",
+    "href": "reference/cli/settings/cli/global/generation/uv/#setting-cli-global-generation-uv-lorentz-scheme-b18637d432347d65",
+    "kind": "setting",
+    "text": "Dirac scheme of analytically integrated UV subgraphs: `conventional`\nrefuses gamma5 inside them, `ndr` admits gamma5 on open fermion lines of\none- to three-loop subgraphs, `ndr_larin` also admits closed-loop\naxial-vector currents of one- and two-loop singlet subgraphs as Larin\ncurrents, and `bmhv` admits one-loop non-singlet axial-vector insertions. string bmhv conventional ndr ndr_larin \"conventional\""
+  },
+  {
     "title": "cli.global.generation.uv.on_shell_subtraction_velocity",
     "summary": "Fixed future-directed unit four-velocity of the OS subtraction point,",
     "href": "reference/cli/settings/cli/global/generation/uv/#setting-cli-global-generation-uv-on-shell-subtraction-velocity-22a03a7684a02a8c",

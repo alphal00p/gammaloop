@@ -6512,7 +6512,7 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[351.44293 322.27307 396.37244 336.1121]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/rust/vakint/struct.VakintExpression.html#method.evaluate_integral)>>/F 4/StructParent 31/Contents(reference/rust/vakint/struct.VakintExpression.html#method.evaluate_integral)>>
 endobj
 2171 0 obj
-<</Type/Annot/Subtype/Link/Rect[254.48141 579.19617 364.22742 593.03516]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/crates/vakint/src/topologies.rs)>>/F 4/StructParent 33/Contents(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/crates/vakint/src/topologies.rs)>>
+<</Type/Annot/Subtype/Link/Rect[254.48141 579.19617 364.22742 593.03516]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/crates/vakint/src/topologies.rs)>>/F 4/StructParent 33/Contents(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/crates/vakint/src/topologies.rs)>>
 endobj
 2172 0 obj
 <</Type/Annot/Subtype/Link/Rect[65.62841 434.79114 93.06491 448.63016]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://arxiv.org/abs/1203.6543)>>/F 4/StructParent 34/Contents(https://arxiv.org/abs/1203.6543)>>
@@ -6545,13 +6545,13 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[138.99437 780.4921 220.6436 794.3312]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/)>>/F 4/StructParent 45/Contents(reference/python/)>>
 endobj
 2182 0 obj
-<</Type/Annot/Subtype/Link/Rect[169.4629 494.61484 223.62192 508.45383]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/crates/vakint/src/lib.rs)>>/F 4/StructParent 46/Contents(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/crates/vakint/src/lib.rs)>>
+<</Type/Annot/Subtype/Link/Rect[169.4629 494.61484 223.62192 508.45383]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/crates/vakint/src/lib.rs)>>/F 4/StructParent 46/Contents(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/crates/vakint/src/lib.rs)>>
 endobj
 2183 0 obj
-<</Type/Annot/Subtype/Link/Rect[244.67441 494.61484 326.63742 508.45383]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/crates/vakint/src/symbolica_community_module/mod.rs)>>/F 4/StructParent 47/Contents(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/crates/vakint/src/symbolica_community_module/mod.rs)>>
+<</Type/Annot/Subtype/Link/Rect[244.67441 494.61484 326.63742 508.45383]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/crates/vakint/src/symbolica_community_module/mod.rs)>>/F 4/StructParent 47/Contents(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/crates/vakint/src/symbolica_community_module/mod.rs)>>
 endobj
 2184 0 obj
-<</Type/Annot/Subtype/Link/Rect[127.368416 345.87683 234.05891 359.71585]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/crates/vakint/Cargo.toml)>>/F 4/StructParent 48/Contents(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/crates/vakint/Cargo.toml)>>
+<</Type/Annot/Subtype/Link/Rect[127.368416 345.87683 234.05891 359.71585]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/crates/vakint/Cargo.toml)>>/F 4/StructParent 48/Contents(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/crates/vakint/Cargo.toml)>>
 endobj
 2185 0 obj
 <</Type/Annot/Subtype/Link/Rect[132.77591 332.03784 228.08441 345.87683]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/vakint/tags)>>/F 4/StructParent 49/Contents(https://github.com/alphal00p/vakint/tags)>>
@@ -6563,25 +6563,25 @@ endobj
 <</Type/Annot/Subtype/Link/Rect[70.86614 342.6245 164.71814 357.0125]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/vakint-community/Vakint/)>>/F 4/StructParent 60/Contents(reference/python/vakint-community/Vakint/)>>
 endobj
 2188 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 342.6245 203.31714 357.0125]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/docs/api/python/vakint-community.pyi#L9)>>/F 4/StructParent 61/Contents(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/docs/api/python/vakint-community.pyi#L9)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 342.6245 203.31714 357.0125]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/docs/api/python/vakint-community.pyi#L9)>>/F 4/StructParent 61/Contents(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/docs/api/python/vakint-community.pyi#L9)>>
 endobj
 2189 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 478.74124 164.71814 493.12924]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/vakint-community/VakintEvaluationMethod/)>>/F 4/StructParent 67/Contents(reference/python/vakint-community/VakintEvaluationMethod/)>>
 endobj
 2190 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 478.74124 203.31714 493.12924]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/docs/api/python/vakint-community.pyi#L249)>>/F 4/StructParent 68/Contents(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/docs/api/python/vakint-community.pyi#L249)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 478.74124 203.31714 493.12924]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/docs/api/python/vakint-community.pyi#L249)>>/F 4/StructParent 68/Contents(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/docs/api/python/vakint-community.pyi#L249)>>
 endobj
 2191 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 193.04309 164.71814 207.43109]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/vakint-community/VakintExpression/)>>/F 4/StructParent 70/Contents(reference/python/vakint-community/VakintExpression/)>>
 endobj
 2192 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 193.04309 203.31714 207.43109]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/docs/api/python/vakint-community.pyi#L384)>>/F 4/StructParent 71/Contents(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/docs/api/python/vakint-community.pyi#L384)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 193.04309 203.31714 207.43109]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/docs/api/python/vakint-community.pyi#L384)>>/F 4/StructParent 71/Contents(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/docs/api/python/vakint-community.pyi#L384)>>
 endobj
 2193 0 obj
 <</Type/Annot/Subtype/Link/Rect[70.86614 331.55576 164.71814 345.94376]/Border[0 0 0]/A<</Type/Action/S/URI/URI(reference/python/vakint-community/VakintNumericalResult/)>>/F 4/StructParent 75/Contents(reference/python/vakint-community/VakintNumericalResult/)>>
 endobj
 2194 0 obj
-<</Type/Annot/Subtype/Link/Rect[172.96814 331.55576 203.31714 345.94376]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/docs/api/python/vakint-community.pyi#L445)>>/F 4/StructParent 76/Contents(https://github.com/alphal00p/gammaloop/blob/8e703406f3780138247c878e6bb855696e88be79/docs/api/python/vakint-community.pyi#L445)>>
+<</Type/Annot/Subtype/Link/Rect[172.96814 331.55576 203.31714 345.94376]/Border[0 0 0]/A<</Type/Action/S/URI/URI(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/docs/api/python/vakint-community.pyi#L445)>>/F 4/StructParent 76/Contents(https://github.com/alphal00p/gammaloop/blob/99475cbab157f883f0ea6ccced09adea501b0d93/docs/api/python/vakint-community.pyi#L445)>>
 endobj
 2195 0 obj
 [/ICCBased 2420 0 R]
@@ -7888,22 +7888,25 @@ xœÍ[ÛnG}×WÌ&ØE¸‰‹uë¬QÙH,ìËz!Zì"VÇû¿_É!§iu™TwÛ|Ñhx™S}N_ªN7—/~{uw~¾|~
 endstream
 endobj
 2419 0 obj
-<</Length 3102/Filter/FlateDecode>>
+<</Length 3096/Filter/FlateDecode>>
 stream
-xœÕKo$¹€ïó+:È0-Rï¬ã×"›İCß29¬™ ¶‘xıÿTw×CU,V•$»{cOw=¨"©O¥¢oşşß_ö··7?¿ûËûº»{ûşİ«ÿíp§vjw;¯ 8‡fç‚ŠÊ™İç_o>«İçßvj÷Ûçı«·÷;µ»¼ù¢vhÁìî¿ôW7¿îıÇëOJ©OJáUPÇÿïß >ş&<aNŸ›ÿ7ÿìé3¥Çß“|¼ÙNg´W¸¹;_ıóşÇWî_ıíÕ‡Ÿßİµ€‚Œ§È¹Y-àQÔÁàù¿\…×i3[… )æxü?»}X?ôènÇóTzÒI#é-u+˜øuç?ºÔn§«Æsuí_§Mî<Auò0ĞŞøÔœ´Ñûô©Ç·î\âøù)¹ã#¯Á{(œ±D§ùôûæ‰Ü’”¦¾ºÓE´úÖâCìÓo1QK{mgI;¼†ÜÕ5*hœI+Ë7mtûÑÑ®Áóİ„n¨Mn/|âÜE4Àäé«k1Æèb§€a_xÚèHCËµªsÂ9'…Ş%İu?û#¦hø2ÈğGêq2[´ T-Xx¿§‡Vşñêş?¼DsóÓ/û¿ş×şj":( òkD+É‰~ßi¬ë›úÔW´é¢ı¨¹µÃSÊ£öÖ)ÉçºçÑş4o;Ñ
-)fZ$‹zôœQ#ÕúURi Ìwé}Òé0ídÕq^%~ŞG]t C¨í£a….Š¾ EİÃC¥t·Ø/¸eœ(£TÅFİ§Q/F‚`W‰•ıÒJØ8tÄO‰ãÚöO®Õ ßÃ‹ì–îp¸@„…HØjÆÿÚiM¯X’-öŠ[ŞGî{ê$û9ÿŞ_ºÓÓ¨gˆÓÁñq:B¢ ­*Õ´ìùf*Ö Z%VöüÛ¡JQÊ›æÇÇæÇ‡îãÍĞ¸ë®<ı¶;pøîûîÚ»aw¹M¯lenıI‘ş>œñ¾ûq8ç»áÙØu;º¾ïCZ¡ÇXÎÈñ†šãÚn´p9~ÿ;ÆuŸ:Çİ8ícutq1±ãHÛN—Æ¨ƒÁ(¹ş›ä&£ÁgÚKÛGÆtt‚5Úêƒ:z[K"åu=D™äw:£›ë`n[áƒù	jÌ€Š`‚C­÷6rôİ;o˜oÅ4š eMXÓ
-Ùo†şqøáƒ0ŸÆ¤œÚWRË_éÓ±œ´çÜéÑ÷câ,#Nu|BfÊù8q½×İĞhÇÌÍ¥%Ÿ¤i6A|¾KZúÓ,
-H˜ö:òà}õè‰Œ@Ÿ%‘O•8Ã)!˜œ›å¨@„ÙØŒ!bf½hÁCTj“Cß?¼4¡È6ÆVR‹„¡éØ@& 9Z#]VG&4šßGlg¯ƒÙªè`ÓF£Ô^åkr*ZX¢q¨AªT–D^4T„Œåt¸À  D¥t¶7³C3ÓÂhÀZZÓŠgaôt|!BP†ÈWR‹ÀÍ <(¯ÖHvt‹OiĞ£ÈOÃ?.lı×ö1ÒÇñ9›n®¸\Ï`ê×%ï}O‡.ƒ|³èQoBÖÆ 1šê|ó|[¹*-=LÓ=¦Ş“¤x²`,&yj" Bo³5·™X†É¥:ïôšVlvîV†<ÖÑ€-3KH)°¡K
-uR	[é’åp–,İ'0jÉÒíh¥¨ùKt›l åËÓ5ïCsßïx=ßP=ŠÒ<Õ°÷µ­z¬:›w |0®ŒTóp4F€c0àTı…T+ÀqIäÃq0ìõ#¥`Áéğ†Î@Œ6fks;0§ãú Îúx†Ù¡	BÖ¬V$T29;D@ßdÕqFT¾pÜf§ƒ°ö
-½¥2NÌ£É
-K…Ö+ ¬j·$ iIäšzı§K%ãmbƒõÙÕ—†ÓR—©ÅÍH²FŠáÊ›0é‡•L²Ó1C²:†Jj˜d™a"Z €k¤_,“'*²ÓáLë š"å{ğz‚€k!èêyvô,‰<#z†Ì0CÖEá“*­3×0²¿™V›ÛEV­iEnì{¡AÌth£4UR‹@+7BHhÖHÿê—ùœ‘øSƒyş8aÏ‡5ÆTOÉ;'ğgIä…ğg¼z°Ä—:Â5ç…¹ºß qÎTfùIÜĞ (ì4¨£A^	;
-Õñr“ğ|ÓGÑ©¬ÃÏ3Æ/CØfÄVO‹{-0fIäK0FÏ_òQ°3»±tl¢ùLMn&†gf4.€r¸¢¹Àbï¤y­HÀğR‚¼LçX×«ÂñAØZPÔáÆD1HÀ«¿¡Æ,‰\`Ìn=A"ÌÊæPJßdjp3[Ié›2¥ÎOˆ„ôMĞRú¦ŠZ¸#¥oÊÔqÆôMz×´!c‘£•¶ã·*Mé¤^¾fª¬”e.áÅ<¢‚°¡ÛÄ äƒÓµ%ìè^–YRµÂ æÃ lMngUœƒJu›E%B•ô"À*¢	•*ä+…"	¡PY§ŸMön› ›€*ƒ&
-›·—e.€fÓÛƒ+Nìe…(([w›Ñ•ª3-^ˆƒ*)FbK¡bÿºüÔpdvk+2©°OÏs•°_Û¸VQu vl/½’ "	%¹ÚÛş&™ÒK
-šÅTF‚IÕ0Ae%šªäÜ›±_:ÄA5¬´5@¤K)!¡IØjm¬Dóh6[/İâ6£™QŸ!£6]%Ù™ËØ.ú`óõ¹V\9¯AÛ¸ªÏ°§QZ£¯¤	VÈíÀ¶|³S¡®×eÃjôÓ‰@ÉJè-ÂVi×5-Œ^³©†4s4zŠ´Üô^£«ÚæÏæ#€N%É†”4TìRW4¸¥dpaíÊ\~ ÔÛˆİ²~´Y:œ´'r8#­'ÁÒéÜ®Ê£€ÑØ$äÓµn–óÚÈÔ	!cÀ4	¾eufOR)Ól¨Ñ¡şğÄTŒègQèÙ‡§éş®Y'•Ì-íªÈV}ÆH&í«(µFæH&í¬¨¤i$#ioE]=Ïæ
-$iwEY¿`Ã”‡èaƒÑÖÏ÷!S ¢‡Í¢ĞK‚Íú¡„©PÑ¿X­éílaŠCı…ÊÏcW)¢{¹º’jD¶xáõêºşx.¶p»*‚Š
-»¹Äa_…¬{† S'¢cË²ĞKbKùœAª»Ç,¸¡‡èvùÆÙ#¦ŞDW”Ú+GLñ	²B5ÍH4âJM8hİñ_Œ˜jÚˆdµ-ä‚ #¦¦C£ ı3$ı˜¢=Œ…^ŒjÎä%ß`f>¤¼1˜o¦,qÓQ»rÃåQ‰)0A®)]íV5©KL)	rŒ5ÎVöå3q‰)WÑ­E”BÀSM¡Ç’àƒ«%¦œB¥E¡—ƒ¥…,¬dk+dz²õ¾3L)†>ÓSjŠLĞx)"«£4AÈôÔõÎs&
-™²N/†)Ğ“æ°òÒÊLu„4‹B/‡4e«TRÙlfşÓl!öAc¾Y¶ƒˆ©ÀĞ¿¼[j©<1åÈRó"«µµT#ˆ©¾ĞÌƒ«ä b*<tµË qHØ}¡…ÏqfJ%ôZz9*ZÃ–<!JÊµÊv1¥*4T†˜:ÕQ„!®¬B¡ª¾{&1¥zAÀS0¡ÇYpôÉi¦bB¡E¡—ƒ¡tŸdZ'¬ze«9ƒ+^Xõ*Õ|&W‚°êUI5"W¢°êU×ÏÄ¦C¿êUÖÇ°0Uz° 6õæëƒ…)“ĞƒeQè%eí®.Éî\õp>ù&Ø¦â¡cúb«äA‡©¿ĞçµëhFbSn¡ùÑ™Únz.ä0eàš¿‡ 5ÚÂŞ/!G(GÑA0ÏDfª&tÈYzQÈYQ3™Šè-ØØ¼÷‘­äíPáj-tï¿”ê=*Lá…ş/½TRD¦ÎBIyO«ä_
-V–ö):÷Ë:LE	£<ÒÁr&Ûÿì­—6
+xœÕİoä¸ÀßóWLÑ+#Rßİmºİ¯C¯wEóÖíÃeÑ(pƒ6—ÿ…çÃ¶lš¶%Mföa7›[”Iê'Š’¹wÿïÏÛ·oï~úğ—uÿşã‡«ÿmp£6js‹¯ 8‡fã‚ŠÊ™Í×_î¾ªÍ×_7jóë×íÕû‡Ú<<ß=©Z0›‡§îîæÇÃ/ÿ¸ş¢”ú¢Şµÿ÷vÿ	êıOÂÃæğ{óïæ=üNé÷ûÏ¿K/Ş7ö»ÃÇ;ÜTË7ÿ|øáêÓÃÕß®>ıôá®¯´`,8EÎMj7ˆ¢zÏÿt®Ón‚~ ˜ı÷üÕÇ‡¥áCZÛ_§Ò‹yL›ÔGÁÄw¨½nÿıóá[—Úíp÷ãğannıuÚåÖÔP'}Ç†İI;½MŸzØtëûß_’ŸyÎØCá„%ZÍ§Ÿ?2Oäæ 4õôÕ^&(â¨o->Ä6ıµïm-iû÷»¹E3ieù®š|Ûvxz’05¡É…/œ»ˆ}EúæÖAŒ1ºØ* ?^V:RßrGÕ9ášƒBï“áº|„ÖS4< ÒÀzœÌ- U–DŞ¯çé®—¿¿yø/ÑÜıøóöß×ÿÚŞŒDD~‰h%9Ño[µcSÆŠ6İD´#·tzJytl:%ùÔğÜ{Ã¦bGZ!¥Á,S‹d‘İˆ2Šc¤:@¿H*m„é!½M¦ƒ¬¥:N«ÄOû¨‹tµ}4,ğÑYÑä£¨;x¨¾”¶‰íŒ[Æ‘"0*@UlÑ-qõb$v‘XÙ/­ˆC×^ü”8®íaÿàáZõğıÜ¿É®»„@Xˆ„] fş¯=(–ŒŠ9Ùâ¨xËûhÏ}ƒd;åßÛ›ÃpzŒq#8>gH´´U¥š–=ßŒÅ:T‹ÄÊÿ§ö¯Omœò1õr²IÄ¹ûíM{İîĞl÷×çö³w‰ÆwM|?h}øûFy×v¯•¯ÆM~l/}Óïä»ş»F>¶µÂ ²œ‘C4=í£¼A˜päÍşóß0ŞüÒúòÊ•ø!ƒ@¤•‰ZıtiØÚ›Ÿ’û¿KÌGã{|DašG'XÃ ­>Ï£H6'Rd·‰›ägºÈškgn[¡Ş’†µfE0Á¡ÎÖû1§²÷İZo˜îÅ8À eMXÒÙ&ìuú¹ÿË'a‰;=H#8´¯¤–¿
+ÒÇÓ;iÎ¹%ÒgòçÄYœjù„Ì*ôyäz×-öS<w¡ÍÔòZòI'´ÑàÈç»ä®§?N¢€„•°#ŞW¨Èô™yñôQ‰3r‚É¹…/
+D˜m€Õ"f!Œ¼1D¥6I0ô¦ÿË;¡CãŠicl%µHÏd£%ÒeudB£ù¹÷Áã‚¶·€l<Ãhô€Ú«|MÎ@E»65è@µ¡¢Q€ÊœÈ‹†ŠÄO„¨”ÎÖójvhf¥XKKzq‚Fç"eˆ|%µìĞĞÉƒòj‰ô×aG»•=Šü8ìùcïÆd]¼‘>¯YÕ¸âÒ?½¥_›Ïô=ºzğÍ>Hl¾	©YÄhªó-LómVä¢Lu?s÷<XzòxâÅ‚±˜|ª‰€
+½ÍÖÜjb&½ê¼ÓKz±6Ú¹_ò8ZG7¶Ìx.!¥À†f.)ÔI%l¥»˜ıuZ²›ŸÀèH–ö€çRké-=ºNĞüíé6ø®»ï‡-ŞNwTb„4OÕ}Ç^½VÏÍÆ;P>WFªi8#À1pªşŞªà8'ò•áØ›öº™R°àxzCg F³µ¹˜ãù} gı‚Nœ`uh‚5«£	•LÎĞ7™ÃBuœ•¯·Ùñ$¬½Do©ŒÓh²Âî¡õ
+«§Ú-	hš9ƒ¦NÿéVÉğäXoËvñ-‚á´Ãejq5’¬‘b¸2Å&Lú~!“ìxÂ¬¡’Z&Yfšˆ(àéË¤ÓDEv<i@S¤|COĞc-]=Ïn£€9‘gDO‚égÈÚ(|tfE •cÖzÁ† B¶âWÓÊqk»Áª%½ÈÍ‘ıYè³Ü#Ú(M•Ô"ĞÊ§ÒÚ…%Ò¿ùm>g$ş”À`š?N8óa‚1ÕSòÎ	ü™y!üîmñ¥“pfÍyá¤A®î×#H\3•™czw/t(
+'ê¨E@WÂIƒBu¼^À$<ßxÆÑD`´E*ğÓŒñÂû¶Ù±ÕÓâ^Œ™ùŒÑÓ·'ô<³º±tl¢ùLM®&†gV4.€r¸ ¹Àbï¤y­HÀğR‚¼LçØ×«ÂñA8ZP4àÆD1HÀ«¿¡ÆÌ‰œaÌ{ÒW ÌÂ¦PJßdjp5[Ié›2¥N/ˆ„ôMĞRú¦ŠZ¸#¥oÊÔqÆôMÚjÚ‘¡ÈÁNÛşS•¦tR/_²Ô
+VÊ2—ğbQA8Ğmb òÁéÚŒNtÏË¬©ZaPÓaP¶&×³*NÇA¥ºÍ
+„¢¡Jz`Qˆ„Jò†B‘„P¨lĞOƒ&
+g·MĞÍA@G•A…ÃÛó2g@³ê…Âö²B”­»Õh‰NƒJÕ™Ç/ÄA•#±%P±]~j82§µŠT8¦§9‚J8¯m\«¨:HP	'¶ç…^IP‘„’\í­“Li‰%…
+Íb	*#Á¤j˜ ²M
+UrîÃØ¯â OVÚ Ò¥”Ğ$µ6Ö¢9š„ÃÖóB×¸Í`e”À§Ï¨UwI6dÖ26‚‹>Ø|}®‡WáÂkĞ6.êÇ	Î"J{ô•T#Á
+¹Ø‚oN*ÔõºlX^`:(Ù	¡E8*íÚ®…Á—·lª!Í"­7nkp×±{Ã«ù UIr %ÛÔõš”.ì]£À“Ë€:±GÖ÷6K§“ã…ƒÎ@ëI°t¸¶­rÀ(`07	¹#ÆtG7
+óymdJ‡1`šß¼:3§'©”†iÔèPzb*Ft3+ôìÓÓø|×¤“Jæ–NUd«>c&“ÎU”Z#s&“NVTR4“‘t¶¢®ƒçp’tº¢lÜ°aÊCt°A„hëçû)ÑÁfVè%ÁfùTÂT¨è^¬ÎÖôz¶0Å!z‰şBåç±…«Ñ¾\]I5"[¼ğzu]<[¸SAGE…Ã\b‹p®BGÖ ÈÔ‰hÙ2/ô’ØR¾fJñ1nè!z§]¾qÖãˆ©7ÑÅ¥öÊÃS|‚l ¤PM3¸RÎ Z·Dü7 #¦š…6"Ym¹ Àˆ©éĞÁ(h@‚¤SÔ¡ƒÑ¬ĞK‚QÍ•¼äÌÊ‡47óÍ”%n¹ã jWn¸<*1&È5Õ¬İ¢.c‰)%A.‚±ÆÙÊ¾|&.1å*Ú½ˆ2BXbª)tXr|põ±Ä”Sè°4+ôr°4“…•lm…LO¶Ş×s†)ÅĞezJM‘	/EduT#‚&™ºŞy.ĞD!ÓS6èÒ0Å:ÒìN@ ­ÌTGèH3+ôrHS¶K%•ÍfÖ?Íb4æ›e=ˆ˜
+İË»¥–ÊS,5/²Z[K5ˆ˜êÍ:0Ø°Hş7 "¦ÂC[¸	‡„ÓÚ(Px‚Œ3S*¡ãĞ¬ĞËáPÑ¶ä	QÂP®UÖcˆ)­ĞÃP¡¡ò0ÄÔYèa¨j$qe:Uõİ3aˆ)İĞa¨ˆ†˜‚	†È‚£$§™Š	†f…^†Òs6’i°ë•­æ®xa×«Tó™\	Â®W%Õˆ\‰Â®W]g<W˜zİ®WÙÀÂTIèÀ‚ØÔ›¯¦LB–Y¡—–¥§º$»sÕÃø`0ä›`=t˜Š„
+Œqè‹­’¦şB—×®£‰9L¹…æ¿`ˆÎÔvÓs!‡)×üZ£-ır„Bps‚$2S5¡EÎ¼Ğ‹BÎ‚š¹ÈTl@oÁÆæ½l%¯‡
+Wk¡}ÿ¥TïyPa
+/tÿÓK%ÕHTaê,4‘”÷´Hş¥`eîœò—s¿¬ÃT”0Ê)\!g¸ı[Õœß
 endstream
 endobj
 2420 0 obj
@@ -7924,12 +7927,12 @@ F§ëMkŠIˆ¹‘RŸB|êê&Ø¥n‚à¤‹¸º(¸H¹rëTÅ³üË9ğ`ùÕ¨a”&åÊº»ãî:Ùl
 endstream
 endobj
 2422 0 obj
-<</Title(Vakint)/Creator(Typst 0.15.1)/ModDate(D:20261222212506Z)/CreationDate(D:20261222212506Z)>>
+<</Title(Vakint)/Creator(Typst 0.15.1)/ModDate(D:20261223072530Z)/CreationDate(D:20261223072530Z)>>
 endobj
 2423 0 obj
 <</Length 1081/Type/Metadata/Subtype/XML>>
 stream
-<?xpacket begin="ï»¿" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="xmp-writer"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"  xmlns:xmp="http://ns.adobe.com/xap/1.0/"  xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"  xmlns:xmpTPg="http://ns.adobe.com/xap/1.0/t/pg/"  xmlns:pdf="http://ns.adobe.com/pdf/1.3/" ><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Vakint</rdf:li></rdf:Alt></dc:title><xmp:CreatorTool>Typst 0.15.1</xmp:CreatorTool><dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language><xmp:ModifyDate>2026-12-22T21:25:06+00:00</xmp:ModifyDate><xmp:CreateDate>2026-12-22T21:25:06+00:00</xmp:CreateDate><xmpTPg:NPages>31</xmpTPg:NPages><dc:format>application/pdf</dc:format><xmpMM:InstanceID>Zxoh55lJD9hLeriNxfvNcQ==</xmpMM:InstanceID><xmpMM:DocumentID>Zxoh55lJD9hLeriNxfvNcQ==</xmpMM:DocumentID><xmpMM:RenditionClass>proof</xmpMM:RenditionClass><pdf:PDFVersion>1.7</pdf:PDFVersion></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="r"?>
+<?xpacket begin="ï»¿" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="xmp-writer"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"  xmlns:xmp="http://ns.adobe.com/xap/1.0/"  xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"  xmlns:xmpTPg="http://ns.adobe.com/xap/1.0/t/pg/"  xmlns:pdf="http://ns.adobe.com/pdf/1.3/" ><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Vakint</rdf:li></rdf:Alt></dc:title><xmp:CreatorTool>Typst 0.15.1</xmp:CreatorTool><dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language><xmp:ModifyDate>2026-12-23T07:25:30+00:00</xmp:ModifyDate><xmp:CreateDate>2026-12-23T07:25:30+00:00</xmp:CreateDate><xmpTPg:NPages>31</xmpTPg:NPages><dc:format>application/pdf</dc:format><xmpMM:InstanceID>Twvqc1u8rvKLUyhqe3C+PQ==</xmpMM:InstanceID><xmpMM:DocumentID>Twvqc1u8rvKLUyhqe3C+PQ==</xmpMM:DocumentID><xmpMM:RenditionClass>proof</xmpMM:RenditionClass><pdf:PDFVersion>1.7</pdf:PDFVersion></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="r"?>
 endstream
 endobj
 2424 0 obj
@@ -10357,13 +10360,13 @@ xref
 0000375942 00000 n
 0000377048 00000 n
 0000379061 00000 n
-0000382235 00000 n
-0000382643 00000 n
-0000382987 00000 n
-0000383105 00000 n
-0000384265 00000 n
+0000382229 00000 n
+0000382637 00000 n
+0000382981 00000 n
+0000383099 00000 n
+0000384259 00000 n
 trailer
-<</Size 2425/Root 2424 0 R/Info 2422 0 R/ID[(Zxoh55lJD9hLeriNxfvNcQ==)(Zxoh55lJD9hLeriNxfvNcQ==)]>>
+<</Size 2425/Root 2424 0 R/Info 2422 0 R/ID[(Twvqc1u8rvKLUyhqe3C+PQ==)(Twvqc1u8rvKLUyhqe3C+PQ==)]>>
 startxref
-384621
+384615
 %%EOF

@@ -659,37 +659,38 @@
 <a href=#658 id=658 data-nosnippet>658</a>    SpinneyClass,
 <a href=#659 id=659 data-nosnippet>659</a>};
 <a href=#660 id=660 data-nosnippet>660</a><span class="kw">pub mod </span>hedge_poset;
-<a href=#661 id=661 data-nosnippet>661</a><span class="kw">mod </span>marker;
-<a href=#662 id=662 data-nosnippet>662</a><span class="kw">mod </span>orchestrator;
-<a href=#663 id=663 data-nosnippet>663</a><span class="kw">pub use </span>orchestrator::ParametricIntegrands;
-<a href=#664 id=664 data-nosnippet>664</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">use </span>orchestrator::on_shell_soft_carrier_edges;
-<a href=#665 id=665 data-nosnippet>665</a><span class="attr">#[cfg(test)]
-<a href=#666 id=666 data-nosnippet>666</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>overlap_control;
-<a href=#667 id=667 data-nosnippet>667</a><span class="attr">#[cfg(test)]
-<a href=#668 id=668 data-nosnippet>668</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>overlap_numerators;
-<a href=#669 id=669 data-nosnippet>669</a><span class="kw">pub mod </span>renormalization;
-<a href=#670 id=670 data-nosnippet>670</a><span class="kw">pub use </span>renormalization::{RenormalizationPart, RenormalizationStats};
-<a href=#671 id=671 data-nosnippet>671</a><span class="kw">pub mod </span>settings;
-<a href=#672 id=672 data-nosnippet>672</a><span class="kw">pub use </span>settings::{
-<a href=#673 id=673 data-nosnippet>673</a>    ApproximationType, CTIdentifier, CTRenormalizationRule, DuplicateOverrideError,
-<a href=#674 id=674 data-nosnippet>674</a>    RenormalizationPrescriptionSettings, RenormalizationPreset, UVgenerationSettings,
-<a href=#675 id=675 data-nosnippet>675</a>};
-<a href=#676 id=676 data-nosnippet>676</a><span class="kw">pub mod </span>uv_graph;
-<a href=#677 id=677 data-nosnippet>677</a><span class="kw">pub use </span>uv_graph::UltravioletGraph;
-<a href=#678 id=678 data-nosnippet>678</a>
-<a href=#679 id=679 data-nosnippet>679</a><span class="kw">pub mod </span>spinney;
-<a href=#680 id=680 data-nosnippet>680</a><span class="kw">pub use </span>spinney::Spinney;
-<a href=#681 id=681 data-nosnippet>681</a>
-<a href=#682 id=682 data-nosnippet>682</a><span class="kw">pub mod </span>approx;
-<a href=#683 id=683 data-nosnippet>683</a>
-<a href=#684 id=684 data-nosnippet>684</a><span class="kw">pub mod </span>export;
-<a href=#685 id=685 data-nosnippet>685</a>
-<a href=#686 id=686 data-nosnippet>686</a><span class="kw">pub mod </span>profile;
-<a href=#687 id=687 data-nosnippet>687</a><span class="kw">pub use </span>profile::{UVProfile, UVProfileAnalysis, UVProfilePassFail};
-<a href=#688 id=688 data-nosnippet>688</a>
-<a href=#689 id=689 data-nosnippet>689</a><span class="attr">#[cfg(test)]
-<a href=#690 id=690 data-nosnippet>690</a></span><span class="kw">mod </span>tests;
-<a href=#691 id=691 data-nosnippet>691</a>
-<a href=#692 id=692 data-nosnippet>692</a><span class="attr">#[cfg(test)]
-<a href=#693 id=693 data-nosnippet>693</a></span><span class="kw">mod </span>phase_quench_tests;
+<a href=#661 id=661 data-nosnippet>661</a><span class="kw">pub mod </span>lorentz;
+<a href=#662 id=662 data-nosnippet>662</a><span class="kw">mod </span>marker;
+<a href=#663 id=663 data-nosnippet>663</a><span class="kw">mod </span>orchestrator;
+<a href=#664 id=664 data-nosnippet>664</a><span class="kw">pub use </span>orchestrator::ParametricIntegrands;
+<a href=#665 id=665 data-nosnippet>665</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">use </span>orchestrator::on_shell_soft_carrier_edges;
+<a href=#666 id=666 data-nosnippet>666</a><span class="attr">#[cfg(test)]
+<a href=#667 id=667 data-nosnippet>667</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>overlap_control;
+<a href=#668 id=668 data-nosnippet>668</a><span class="attr">#[cfg(test)]
+<a href=#669 id=669 data-nosnippet>669</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>overlap_numerators;
+<a href=#670 id=670 data-nosnippet>670</a><span class="kw">pub mod </span>renormalization;
+<a href=#671 id=671 data-nosnippet>671</a><span class="kw">pub use </span>renormalization::{RenormalizationPart, RenormalizationStats};
+<a href=#672 id=672 data-nosnippet>672</a><span class="kw">pub mod </span>settings;
+<a href=#673 id=673 data-nosnippet>673</a><span class="kw">pub use </span>settings::{
+<a href=#674 id=674 data-nosnippet>674</a>    ApproximationType, CTIdentifier, CTRenormalizationRule, DuplicateOverrideError,
+<a href=#675 id=675 data-nosnippet>675</a>    RenormalizationPrescriptionSettings, RenormalizationPreset, UVgenerationSettings,
+<a href=#676 id=676 data-nosnippet>676</a>};
+<a href=#677 id=677 data-nosnippet>677</a><span class="kw">pub mod </span>uv_graph;
+<a href=#678 id=678 data-nosnippet>678</a><span class="kw">pub use </span>uv_graph::UltravioletGraph;
+<a href=#679 id=679 data-nosnippet>679</a>
+<a href=#680 id=680 data-nosnippet>680</a><span class="kw">pub mod </span>spinney;
+<a href=#681 id=681 data-nosnippet>681</a><span class="kw">pub use </span>spinney::Spinney;
+<a href=#682 id=682 data-nosnippet>682</a>
+<a href=#683 id=683 data-nosnippet>683</a><span class="kw">pub mod </span>approx;
+<a href=#684 id=684 data-nosnippet>684</a>
+<a href=#685 id=685 data-nosnippet>685</a><span class="kw">pub mod </span>export;
+<a href=#686 id=686 data-nosnippet>686</a>
+<a href=#687 id=687 data-nosnippet>687</a><span class="kw">pub mod </span>profile;
+<a href=#688 id=688 data-nosnippet>688</a><span class="kw">pub use </span>profile::{UVProfile, UVProfileAnalysis, UVProfilePassFail};
+<a href=#689 id=689 data-nosnippet>689</a>
+<a href=#690 id=690 data-nosnippet>690</a><span class="attr">#[cfg(test)]
+<a href=#691 id=691 data-nosnippet>691</a></span><span class="kw">mod </span>tests;
+<a href=#692 id=692 data-nosnippet>692</a>
+<a href=#693 id=693 data-nosnippet>693</a><span class="attr">#[cfg(test)]
+<a href=#694 id=694 data-nosnippet>694</a></span><span class="kw">mod </span>phase_quench_tests;
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>
