@@ -44,7 +44,7 @@ use crate::observables::{
     AdditionalWeightKey, EventProcessingRuntime, GenericEvent, GenericEventGroup,
     GenericThresholdCountertermEventInfo,
 };
-use crate::processes::cross_section::LUThresholdHelperLayout;
+use crate::processes::cross_section::{LUThresholdHelperLayout, lu_threshold_helper_dual_shape};
 use crate::processes::{
     CrossSectionGraph, CutGroupData, CutGroupId, CutId, CutThresholdCountertermAssociations,
     GraphGenerationStats, GraphGroupSelectionPlan, IteratedCtCollection, LUCounterTermData,
@@ -1273,11 +1273,7 @@ impl CrossSectionGraphTerm {
                             })?
                         };
 
-                        let dual_shape = if lu_order > 1 {
-                            Some(simple_n_deriv_shape(lu_order - 1))
-                        } else {
-                            None
-                        };
+                        let dual_shape = lu_threshold_helper_dual_shape(lu_order);
 
                         let evaluator = graph.single_th_helper(
                             threshold_order as u8,
@@ -1318,11 +1314,7 @@ impl CrossSectionGraphTerm {
                             })?;
 
 
-                        let dual_shape = if lu_order > 1 {
-                            Some(simple_n_deriv_shape(lu_order - 1))
-                        } else {
-                            None
-                        };
+                        let dual_shape = lu_threshold_helper_dual_shape(lu_order);
                         let evaluator = graph.iterated_th_helper(
                             left_threshold_order as u8,
                             right_threshold_order as u8,

@@ -295,13 +295,15 @@ impl LUThresholdHelperLayout {
         })
     }
 
-    /// The parameters of [`Self::helper_parameters`], after checking that `helper` reads exactly
-    /// as many.
+    /// The parameters of [`Self::helper_parameters`], after checking that `helper` has the dual
+    /// shape of [`lu_threshold_helper_dual_shape`] for its LU cut order and reads exactly as many
+    /// parameters, each with every component of that shape.
     ///
     /// # Errors
     ///
-    /// Returns an error when `helper` reads any other number of parameters, including a partial
-    /// set of raised-pole inputs, or when [`Self::helper_parameters`] fails.
+    /// Returns an error when `cut_cff_index` has no LU cut order, when `helper` has another dual
+    /// shape, when it reads any other number of parameters, including a partial set of raised-pole
+    /// inputs, or when [`Self::helper_parameters`] fails.
     pub(crate) fn checked_helper_parameters(
         self,
         kind: LUThresholdHelperKind,
@@ -309,16 +311,37 @@ impl LUThresholdHelperLayout {
         helper: &GenericEvaluator,
     ) -> Result<Vec<Atom>> {
         let parameters = self.helper_parameters(kind, cut_cff_index)?;
-        if helper.parameter_count() != parameters.len() {
+        let lu_cut_order = cut_cff_index.lu_cut_order.ok_or_else(|| {
+            eyre!("the {kind:?} LU threshold helper {cut_cff_index:?} has no LU cut order")
+        })?;
+        let dual_shape = lu_threshold_helper_dual_shape(lu_cut_order);
+        if helper.dual_shape != dual_shape {
             return Err(eyre!(
-                "the {kind:?} LU threshold helper {cut_cff_index:?} reads {} parameters, but the \
-                 {self:?} helper layout has {}; regenerate the state",
+                "the {kind:?} LU threshold helper {cut_cff_index:?} has the dual shape {:?}, but \
+                 its LU cut order {lu_cut_order} needs {dual_shape:?}; regenerate the state",
+                helper.dual_shape,
+            ));
+        }
+        let components = dual_shape.as_ref().map_or(1, Vec::len);
+        if helper.input_len() != parameters.len() * components {
+            return Err(eyre!(
+                "the {kind:?} LU threshold helper {cut_cff_index:?} reads {} parameters ({} \
+                 inputs of {components} dual components each), but the {self:?} helper layout \
+                 has {}; regenerate the state",
                 helper.parameter_count(),
+                helper.input_len(),
                 parameters.len(),
             ));
         }
         Ok(parameters)
     }
+}
+
+/// The dual shape of an LU threshold helper of LU cut order `lu_cut_order`: the helper is
+/// vectorized over the Taylor coefficients of its `lu_cut_order - 1` derivatives in the LU
+/// rescaling `t`, and is scalar for a simple LU cut.
+pub(crate) fn lu_threshold_helper_dual_shape(lu_cut_order: usize) -> Option<Vec<Vec<usize>>> {
+    (lu_cut_order > 1).then(|| simple_n_deriv_shape(lu_cut_order - 1))
 }
 
 fn max_dual_size_for_cut_cff_indices<'a>(

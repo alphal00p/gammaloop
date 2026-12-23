@@ -610,15 +610,18 @@ mod tests {
     use symbolica::atom::Atom;
     use symbolica::evaluate::{FunctionMap, OptimizationSettings};
     use symbolica::symbol;
+    use typed_index_collections::{TiVec, ti_vec};
 
     use super::export_threshold_helpers;
     use crate::cff::CutCFFIndex;
     use crate::initialisation::test_initialise;
     use crate::integrands::process::GenericEvaluator;
-    use crate::processes::EvaluatorSettings;
     use crate::processes::cross_section::{
         CrossSectionGraph, LUThresholdHelperKind, LUThresholdHelperLayout,
+        lu_threshold_helper_dual_shape,
     };
+    use crate::processes::{EvaluatorSettings, IteratedCtCollection};
+    use crate::subtraction::lu_counterterm::LUThresholdHelperEvaluators;
     use crate::utils::GS;
     use crate::utils::hyperdual_utils::simple_n_deriv_shape;
 
@@ -723,7 +726,12 @@ mod tests {
             let intermediate = intermediate_parameters(&original);
             let partial = &appended[..appended.len() - 2];
 
-            for dual_shape in [None, Some(simple_n_deriv_shape(1))] {
+            for lu_cut_order in 1..=3 {
+                let cut_cff_index = CutCFFIndex {
+                    lu_cut_order: Some(lu_cut_order),
+                    ..cut_cff_index
+                };
+                let dual_shape = lu_threshold_helper_dual_shape(lu_cut_order);
                 let check = |layout: LUThresholdHelperLayout, params: &[Atom]| {
                     layout.checked_helper_parameters(
                         kind,
@@ -793,6 +801,54 @@ mod tests {
                     "{error}"
                 );
             }
+        }
+    }
+
+    /// A helper is vectorized over the `t`-Taylor coefficients of its LU cut order. Loading a
+    /// saved state and standalone export reject a helper of any other dual shape, including one
+    /// whose input count divides into exactly the parameters of the layout, and a helper index
+    /// without an LU cut order.
+    #[test]
+    fn threshold_helpers_need_the_dual_shape_of_their_lu_cut_order() {
+        test_initialise().unwrap();
+        let layout = LUThresholdHelperLayout::AppendedRaisedDampers;
+        let kind = LUThresholdHelperKind::Left;
+        let parameters = layout
+            .helper_parameters(kind, &index(Some(2), None))
+            .unwrap();
+        let mismatches = [
+            (Some(1), Some(simple_n_deriv_shape(1))),
+            (Some(2), None),
+            (Some(2), Some(simple_n_deriv_shape(2))),
+            (Some(3), Some(simple_n_deriv_shape(1))),
+            (None, None),
+        ];
+        for (lu_cut_order, dual_shape) in mismatches {
+            let cut_cff_index = CutCFFIndex {
+                lu_cut_order,
+                ..index(Some(2), None)
+            };
+            let helpers = BTreeMap::from([(cut_cff_index, helper(&parameters, dual_shape))]);
+            let expected = if lu_cut_order.is_some() {
+                "dual shape"
+            } else {
+                "no LU cut order"
+            };
+
+            let saved = LUThresholdHelperEvaluators {
+                left_thresholds: ti_vec![helpers.clone()],
+                right_thresholds: TiVec::new(),
+                iterated: IteratedCtCollection::new(Vec::new(), 1, 0),
+            };
+            let Err(error) = saved.validate_layout(layout) else {
+                panic!("a saved {cut_cff_index:?} helper loaded with another dual shape");
+            };
+            assert!(error.to_string().contains(expected), "{error}");
+
+            let Err(error) = export_threshold_helpers::<String>(&helpers, kind, layout) else {
+                panic!("a {cut_cff_index:?} helper exported with another dual shape");
+            };
+            assert!(error.to_string().contains(expected), "{error}");
         }
     }
 }

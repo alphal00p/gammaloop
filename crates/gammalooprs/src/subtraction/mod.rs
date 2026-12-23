@@ -141,6 +141,12 @@ pub(crate) trait DamperNumber<T: FloatLike>: Real {
 
     /// The constant `value`, shaped like `self`.
     fn constant(&self, value: &F<T>) -> Self;
+
+    /// `self / denominator`, dividing the value and every derivative directly by the scalar.
+    ///
+    /// Unlike a division by [`Self::constant`], it never rounds through the reciprocal
+    /// `1/denominator`, so `x / x` is exactly one.
+    fn div_scalar(self, denominator: &F<T>) -> Self;
 }
 
 impl<T: FloatLike> DamperNumber<T> for F<T> {
@@ -151,6 +157,10 @@ impl<T: FloatLike> DamperNumber<T> for F<T> {
     fn constant(&self, value: &F<T>) -> Self {
         value.clone()
     }
+
+    fn div_scalar(self, denominator: &F<T>) -> Self {
+        self / denominator
+    }
 }
 
 impl<T: FloatLike> DamperNumber<T> for HyperDual<F<T>> {
@@ -160,6 +170,13 @@ impl<T: FloatLike> DamperNumber<T> for HyperDual<F<T>> {
 
     fn constant(&self, value: &F<T>) -> Self {
         new_constant(self, value)
+    }
+
+    fn div_scalar(mut self, denominator: &F<T>) -> Self {
+        for component in &mut self.values {
+            *component /= denominator;
+        }
+        self
     }
 }
 
@@ -306,21 +323,20 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
             radius.constant(e_cm)
         };
         let sliver_setting = radius.constant(&F::from_f64(settings.sliver_width));
-        // Normalize the denominator factors into [1/4, 1) by exact powers of two before
-        // multiplying and dividing (reserving two bits of headroom for the product of two [1, 2)
-        // mantissas). Then 1/width_unit lies in (1, 4] and every representable quotient component
-        // delta_k / W scales to |delta_scaled_k| < |delta_k / W| <= f64::MAX without overflowing
-        // either the numerator scaling or HyperDual's reciprocal division.
+        // Normalize the width W = s N of the setting s and the scale N by exact powers of two
+        // before multiplying and dividing. The scale shrinks into [1/4, 1/2) and the setting into
+        // [1, 2), so the width unit lies in [1/4, 1). Shifting the dual scale rather than the
+        // scalar setting bounds every component of the scaled scale, and of the width unit after
+        // it, by |N_k / N_0|: no intermediate overflows unless the relative width derivative
+        // W_k / W_0 = N_k / N_0 does. Δ = r - r* takes the same shift, which keeps its components
+        // below |Δ_k / W_0|.
         let (width_unit, delta_scaled) = match (
             binary_exponent_f64(normalizing_scale.value().clone().into_ff64().0),
             binary_exponent_f64(settings.sliver_width),
         ) {
             (Some(norm_exp), Some(setting_exp)) => {
-                let width_unit = scale_pow2(
-                    scale_pow2(normalizing_scale, -norm_exp)
-                        * scale_pow2(sliver_setting, -setting_exp),
-                    -2,
-                );
+                let width_unit = scale_pow2(normalizing_scale, -(norm_exp + 2))
+                    * scale_pow2(sliver_setting, -setting_exp);
                 let delta_scaled =
                     scale_pow2(radius.clone() - radius_star, -(norm_exp + setting_exp + 2));
                 (width_unit, delta_scaled)
@@ -334,15 +350,15 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
         if delta_scaled.value().abs().partial_cmp(&w0) != Some(Ordering::Less) {
             return None;
         }
-        // Divide both numerator and denominator by the scalar value `w0` first so the dynamic
-        // dual denominator has exact unit scalar value `1 + (W'/W_0) eps`: subtracting `w0` before
-        // dividing avoids `w0 * (1/w0) = 1 - eps` rounding that could push an interior `|u| < 1`
-        // onto `|u| = 1`, and prevents `1/w0^2` reciprocal-derivative amplification.
-        let w0_const = radius.constant(&w0);
-        let delta_over_w0 = delta_scaled / &w0_const;
+        // Divide by the scalar value `w0` of the width unit directly, component by component: a
+        // division by a constant hyperdual multiplies by the rounded reciprocal `1/w0`, which can
+        // round an interior `|u| < 1` onto the edge `|u| = 1`. A dynamic width then divides by
+        // `W/w0 = 1 + (W - w0)/w0`, whose value is exactly one: `u` keeps the correctly rounded
+        // scalar quotient, and no `1/w0²` amplifies the derivatives of the reciprocal.
+        let delta_over_w0 = delta_scaled.div_scalar(&w0);
         let u = if settings.dynamic_width {
-            let width_normalized = radius.one() + (width_unit - &w0_const) / w0_const;
-            delta_over_w0 / width_normalized
+            let relative_width = radius.one() + (width_unit - radius.constant(&w0)).div_scalar(&w0);
+            delta_over_w0 / relative_width
         } else {
             delta_over_w0
         };
@@ -2317,6 +2333,68 @@ mod tests {
             (unit_simple.values[1].0 - expected_unit_deriv).abs() < 1.0e-12,
             "dynamic unit-scalar deriv: expected {expected_unit_deriv}, got {}",
             unit_simple.values[1].0
+        );
+    }
+
+    /// A dynamic sliver position divides by the scalar width unit directly, so an interior point
+    /// just inside the edge stays interior, and normalizes the width without overflowing a
+    /// representable width derivative. Both reproducers take a hard sliver at the first LU order,
+    /// `b̃_1 = 1 - u² + O(R²)` with `R = W/σ ≈ 2^-30`, whose derivative is `-2 u u'`.
+    #[test]
+    fn dynamic_sliver_positions_divide_exactly_and_keep_width_derivatives_finite() {
+        let shape = HyperDual::new(simple_n_deriv_shape(1));
+        let hard_dynamic = |sliver_width| UVLocalisationSettings {
+            sliver_width,
+            gaussian_width: 2.0_f64.powi(30),
+            dynamic_width: true,
+            smooth_sliver: false,
+            ..Default::default()
+        };
+        let position =
+            |radius: [f64; 2], radius_star: [f64; 2], settings: &UVLocalisationSettings| {
+                let [radius, radius_star] =
+                    [radius, radius_star].map(|values| new_from_values(&shape, &values.map(F)));
+                let position = SliverPosition::new(&radius, &radius_star, &F(1.0), settings);
+                let damper = evaluate_uv_damper_dual(&radius, &radius_star, &F(1.0), settings, 1);
+                (position.map(|position| position.u.values[0].0), damper)
+            };
+
+        // W = 105/128 r* with r* = 1 and r = r' = 23/128 + 2^-53, so u = -1 + 2^-46/105 rounds to
+        // -1 + 2^-53 and u' = r'/W ≈ 23/105. Multiplying Δ by the rounded reciprocal of the width
+        // unit 105/256 rounds u onto the edge, where the damper vanishes.
+        let settings = hard_dynamic(105.0 / 128.0);
+        let radius = 23.0 / 128.0 + 2.0_f64.powi(-53);
+        let (u, damper) = position([radius, radius], [1.0, 0.0], &settings);
+        assert_eq!(u, Some(-1.0 + 2.0_f64.powi(-53)));
+        let expected = 46.0 / 105.0;
+        assert!(
+            (damper.values[1].0 - expected).abs() < 1.0e-12 * expected,
+            "interior derivative: expected {expected}, got {}",
+            damper.values[1].0
+        );
+
+        // W = 1.5 r* with r* = 1.5 * 2^-1023, r*' = 1.5 and r = r' = 0.625 r*, so u = -1/4 and
+        // u' = (r' - r*')/W - u r*'/r* ≈ -(5/12) 2^1023. The width derivative r*'/r* = 2^1023
+        // would overflow as 2.25 * 2^1023 if the scale were normalized into [1, 2) before the
+        // setting's mantissa multiplies it.
+        let settings = hard_dynamic(1.5);
+        let radius_star = f64::from_bits(3 << 50);
+        let radius = f64::from_bits(15 << 47);
+        assert_eq!(radius_star, 1.5 * 2.0_f64.powi(-1023));
+        assert_eq!(radius, 0.625 * radius_star);
+        let (u, damper) = position([radius, radius], [radius_star, 1.5], &settings);
+        assert_eq!(u, Some(-0.25));
+        assert!(
+            (damper.values[0].0 - 0.9375).abs() < 1.0e-12,
+            "{:?}",
+            damper.values
+        );
+        let expected = -(5.0 / 24.0) * 2.0_f64.powi(1023);
+        assert!(
+            damper.values[1].0.is_finite()
+                && (damper.values[1].0 - expected).abs() <= 1.0e-12 * expected.abs(),
+            "extreme width derivative: expected {expected:e}, got {:e}",
+            damper.values[1].0
         );
     }
 
