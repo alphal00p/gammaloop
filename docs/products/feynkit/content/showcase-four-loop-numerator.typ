@@ -3,7 +3,7 @@
 #let showcase-four-loop-numerator = [
 = Four-loop gluon propagator numerators
 
-Generate all four-loop one-particle-irreducible gluon propagator graphs in QCD with one massless quark flavor, including gluon, ghost and quark loops. Select a graph and calculate its numerator.
+Generate all four-loop one-particle-irreducible gluon propagator graphs in QCD with one massless quark flavor, including gluon, ghost and quark loops. Select a graph and calculate its numerator, then classify the whole collection and reduce every two-loop graph in one batch.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -30,6 +30,8 @@ Adapted from the #link("https://symbolica.io/gallery/notebooks/four_loop_numerat
 == What to explore
 
 Search the complete graph selector by name or internal particle content. Inspect tensor reduction, graph weights, the external-state projector, color and Dirac simplification, and the expanded term count. Generation and selected-graph algebra are separate computations; changing the selector reruns the dependent numerator cells. Quark traces and tensor reduction can take substantially longer than loading Python.
+
+The request uses `hep.diagram.TopologyRules.one_pi(snails=hep.diagram.Veto.massless())`. Strict one-particle irreducibility already excludes external-leg self-energy insertions and tadpoles, which hang off a bridge, while internal self-energy insertions remain. With only massless internal particles, `Veto.massless()` equals `Veto.all()`, and at fixed loop order `Bridges.one_pi_in_loops()` equals `Bridges.one_pi()`, so `TopologyRules.amputated(bridges=Bridges.one_pi_in_loops())` gives the same set. The closing cells count the four-loop graphs by internal particle content and apply the same projection to every two-loop graph, the pattern a complete calculation follows.
 
 == Run locally
 

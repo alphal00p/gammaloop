@@ -24,7 +24,7 @@ This self-contained example integrates `k` and leaves `p` external:
 ```python
 from symbolica import S
 from symbolica.community.tensor import TensorName
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 D = S("feynkit_docs::D")
 mu = S("feynkit_docs::mu")
@@ -39,7 +39,7 @@ numerator = (
     k(mink(D, mu)) * k(mink(D, nu))
     * p(mink(D, mu)) * p(mink(D, nu))
 )
-reducer = fk.TensorReducer(D, integrated=[k_compact])
+reducer = hep.TensorReducer(D, integrated=[k_compact])
 scalar = reducer.reduce(numerator)
 expected = dot(k_compact, k_compact) * dot(p_compact, p_compact) / D
 assert scalar.rank == 0 and scalar.axes == ()
@@ -90,14 +90,14 @@ then be nonzero.
 ```python
 from symbolica import S
 from symbolica.community.tensor import TensorExpression, TensorName
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 D, mu = S("external_docs::D", "external_docs::mu")
 k = TensorName("external_docs::k", rank=1).to_expression()
 p = TensorName("external_docs::p", rank=1).to_expression()
 mink, dot = S("spenso::mink", "spenso::dot")
 kc, pc = k(mink(D)), p(mink(D))
-reducer = fk.TensorReducer(D, integrated=[kc], external=[pc])
+reducer = hep.TensorReducer(D, integrated=[kc], external=[pc])
 result = reducer.reduce(k(mink(D, mu)))
 expected = TensorExpression(dot(kc, pc) / dot(pc, pc) * p(mink(D, mu)))
 assert result.rank == 1 and result.axes == expected.axes
@@ -206,6 +206,6 @@ The pairing, pairing-product, and output-term budgets make that limit explicit.
 ])
 
 Consult the #link("reference/rust/feynkit_tensor/")[Rust tensor reference] for coefficient
-engines and error variants, and the #link("reference/python/feynkit-community/TensorReducer/")[Python
+engines and error variants, and the #link("reference/python/hepkit-tensor/TensorReducer/")[Python
 reducer reference] for selector and budget methods.
 ]

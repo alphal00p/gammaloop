@@ -45,14 +45,11 @@ with app.setup(hide_code=True):
     # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     # SOFTWARE.
+    from collections import Counter
+
     import marimo as mo
+    import symbolica.community.hepkit as hep
     from symbolica import S
-    from symbolica.community.graph import Bridges
-    from symbolica.community.hepkit import (
-        Model,
-        Restrict,
-        TopologyRules,
-    )
     from symbolica.community.tensor import TensorExpression
 
 
@@ -61,12 +58,14 @@ def _():
     mo.md(r"""
     # Four-loop gluon propagator numerators
 
-    Generate all **four-loop 1PI gluon propagator graphs** in QCD with
-    **one massless quark flavor**, represented by the down quark.
-    Include three- and four-gluon vertices, quark loops, and ghost loops.
-    Keep self-energy insertions and exclude tadpoles and reducible graphs.
+    Generate all **four-loop one-particle-irreducible (1PI) gluon propagator
+    graphs** in QCD with **one massless quark flavor**, represented by the down
+    quark. Include three- and four-gluon vertices, quark loops, and ghost loops.
+    Self-energy insertions on internal lines are 1PI subgraphs and stay;
+    reducible graphs, and with them tadpoles, are excluded.
     Select any topology and particle assignment in the interactive explorer
-    below to inspect and reduce its numerator.
+    to inspect and reduce its numerator, then survey the whole collection and
+    reduce every two-loop graph in one batch.
     """)
     return
 
@@ -76,8 +75,9 @@ def _():
     mo.md("""
     ## Setup and notebook helpers
 
-    The hidden setup cell imports the graph, tensor and notebook primitives.
-    The calculation below uses these APIs directly.
+    The hidden setup cell imports `symbolica.community.hepkit` as `hep`,
+    together with the tensor and notebook primitives. The calculation below
+    uses these APIs directly.
     """)
     return
 
@@ -91,21 +91,46 @@ def _():
     symmetry factors, and momentum routing. Generate the diagrams once, then
     select a topology to inspect its numerator and displayed graph. The
     explorer's `value` is the selected `FeynmanDiagram`, used as `diagram` below.
+
+    `TopologyRules.one_pi(snails=Veto.massless())` states the selection
+    directly. Strict 1PI forbids every bridge, an internal propagator whose cut
+    disconnects the graph. Self-energy insertions on the external gluons and
+    tadpoles both hang off such a bridge, so 1PI already removes them and needs
+    no `self_energies` or `tadpoles` veto. Snails, loops closing on a single
+    four-gluon vertex, create no bridge and are vetoed explicitly; being
+    massless, they are scaleless.
+
+    Because every internal particle is massless, `Veto.massless()` and
+    `Veto.all()` reject the same snails. At a fixed loop order,
+    `Bridges.one_pi_in_loops()` coincides with `Bridges.one_pi()`. The longer
+    spelling `TopologyRules.amputated(bridges=Bridges.one_pi_in_loops())`
+    therefore generates exactly the same graphs.
     """)
     return
 
 
 @app.cell
 def _():
-    model = Model.qcd().with_massless(["d"])
+    def gluon_self_energy(process, loops):
+        return process.amplitude(
+            loops=loops,
+            restrict=hep.diagram.Restrict().exclude_particles(
+                ["u", "c", "s", "t", "b"]
+            ),
+            topology=hep.diagram.TopologyRules.one_pi(
+                snails=hep.diagram.Veto.massless()
+            ),
+        )
+
+    return (gluon_self_energy,)
+
+
+@app.cell
+def _(gluon_self_energy):
+    model = hep.Model.qcd().with_massless(["d"])
 
     process = model.process(["g"], ["g"])
-    _request = process.amplitude(
-        loops=4,
-        restrict=Restrict().exclude_particles(["u", "c", "s", "t", "b"]),
-        topology=TopologyRules.amputated(bridges=Bridges.one_pi_in_loops()),
-    )
-    generation_result = _request.build(naming="D")
+    generation_result = gluon_self_energy(process, 4).build(naming="D")
     process
     return generation_result, model, process
 
@@ -237,9 +262,99 @@ def _(reduced):
 
 
 @app.cell(hide_code=True)
-def _(expanded_term_count, generation_result):
+def _():
+    mo.md(r"""
+    ## Survey the whole collection
+
+    The explorer inspects one graph at a time; a real calculation loops over
+    all of them. Iterating a `BuiltDiagramSet` yields `FeynmanDiagram` objects
+    without building their aggregate numerators, so classifying thousands of
+    graphs by the particles on their internal lines is cheap.
+    """)
+    return
+
+
+@app.cell
+def _(model):
+    def loop_content(diagram):
+        codes = {abs(edge.particle_pdg) for edge in diagram.internal_edges}
+        return " + ".join(sorted(model.particle_by_pdg(code).name for code in codes))
+
+    return (loop_content,)
+
+
+@app.cell
+def _(generation_result, loop_content):
+    _census = Counter(loop_content(item) for item in generation_result)
+    dict(_census.most_common())
+    return
+
+
+@app.cell(hide_code=True)
+def _():
+    mo.md(r"""
+    ## Reduce a batch of graphs
+
+    The function below bundles the steps applied to the selected graph: graph
+    weight and coupling expansion, the $g_{\mu\nu}\delta_{ab}/8$ projector,
+    and reduction to dot products. Applying it to every two-loop graph of the
+    same request shows how a multi-diagram calculation proceeds while keeping
+    the notebook fast; the four-loop set uses the same loop.
+    """)
+    return
+
+
+@app.cell
+def _(model):
+    def reduce_projected(diagram):
+        _weighted = model.expand_couplings(
+            diagram.numerator_expression(in_lmb=True)
+            * diagram.overall_factor_expression(evaluate=True)
+        )
+        _numerator = _weighted.with_lorentz_dimension(S("D")).collect_factors()
+        _slots = _numerator.structure.slots()
+        _projector = (
+            TensorExpression.g(_slots[0], _slots[1])
+            * TensorExpression.g(_slots[2], _slots[3])
+            / 8
+        )
+        return (_projector * _numerator).simplify_algebra(contract="dots")
+
+    return (reduce_projected,)
+
+
+@app.cell
+def _(gluon_self_energy, process):
+    two_loop_graphs = gluon_self_energy(process, 2).build(naming="D")
+    two_loop_graphs
+    return (two_loop_graphs,)
+
+
+@app.cell
+def _(loop_content, reduce_projected, two_loop_graphs):
+    two_loop_terms = Counter()
+    two_loop_graph_counts = Counter()
+    for _graph in two_loop_graphs:
+        _content = loop_content(_graph)
+        two_loop_graph_counts[_content] += 1
+        two_loop_terms[_content] += len(
+            reduce_projected(_graph).expand().to_expression()
+        )
+    {
+        content: {
+            "graphs": two_loop_graph_counts[content],
+            "expanded terms": two_loop_terms[content],
+        }
+        for content in sorted(two_loop_graph_counts)
+    }
+    return (two_loop_terms,)
+
+
+@app.cell(hide_code=True)
+def _(expanded_term_count, generation_result, two_loop_graphs, two_loop_terms):
     mo.Html(
-        f'<p data-notebook-ready="05_four_loop_numerator_marimo">Generated {len(generation_result):,} graphs and reduced the selected numerator ({expanded_term_count} expanded terms).</p>'
+        f'<p data-notebook-ready="05_four_loop_numerator_marimo">Generated {len(generation_result):,} graphs, reduced the selected numerator ({expanded_term_count} expanded terms) '
+        f"and reduced all {len(two_loop_graphs)} two-loop graphs ({sum(two_loop_terms.values())} expanded terms).</p>"
     )
     return
 

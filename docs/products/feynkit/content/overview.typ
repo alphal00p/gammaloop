@@ -12,7 +12,8 @@ theory: validated models, Feynman diagrams,
 deterministic generation, cross-free family (CFF) and loop-tree duality (LTD)
 energy representations, relativistic kinematics, and
 covariant tensor reduction. Rust clients use the focused crates or the `feynkit` facade. Python
-clients use `symbolica.community.hepkit` inside a shared Symbolica kernel.
+clients use `symbolica.community.hepkit` inside a shared Symbolica kernel, conventionally imported
+as `hep`.
 
 == Choose a starting point
 
@@ -38,6 +39,50 @@ clients use `symbolica.community.hepkit` inside a shared Symbolica kernel.
 The standalone `feynkit-observables` crate owns event quantities, selectors, and
 correlated histogram accumulation. It accepts caller-supplied weighted events and
 explicit sampling coefficients; it does not generate events or drive an integrator.
+
+== Python package layout
+
+Every calculation follows one pipeline:
+`Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram / Amplitude`.
+`model.process(...)` validates the external states, `process.amplitude(...)` or
+`process.cross_section(...)` describes what to generate, and `request.build()` returns the
+diagrams with their numerators. `request.generate()` and `generated.route()` are optional staged
+entry points for counting, inspecting or selecting diagrams before numerators are built.
+
+`import symbolica.community.hepkit as hep` exposes the entry points directly: `hep.Model`,
+`hep.Process`, `hep.FeynmanDiagram`, `hep.Amplitude`, `hep.SquaredAmplitude`, `hep.UfoLoader`,
+`hep.Kinematics`, `hep.FourMomentum`, `hep.TensorReducer`, `hep.IntegralFamily`, `hep.Symbols`
+and the base exception `hep.FeynkitError`. Everything else lives in one domain submodule:
+
+#table(
+  columns: (auto, 1fr),
+  table.header([Submodule], [Contents]),
+  [#link("reference/python/hepkit-model/")[`hep.model`]],
+  [Models, particles, parameters and parameter cards, couplings, vertex rules, `ModelError`],
+  [#link("reference/python/hepkit-ufo/")[`hep.ufo`]],
+  [`UfoLoader`, `LoadedModel`, `UfoLoadDiagnostics`, `UfoLoadError`],
+  [#link("reference/python/hepkit-diagram/")[`hep.diagram`]],
+  [Processes and requests; `Loops`, `Orders`, `Restrict`, `TopologyRules`, `Bridges`, `Veto`,
+   `Cuts`, `Symmetrize`; `Run`, progress and cancellation; `DiagramSet`, `RoutedSet`,
+   `BuiltDiagramSet`, `FeynmanDiagram`, `Subgraph`, edges, vertices and loop-momentum bases;
+   `GenerationError`, `DiagramError`],
+  [#link("reference/python/hepkit-amplitude/")[`hep.amplitude`]],
+  [`Amplitude`, `SquaredAmplitude`, `AmplitudeLeg`, `AmplitudeOptions`, `AmplitudeError`],
+  [#link("reference/python/hepkit-kinematics/")[`hep.kinematics`]],
+  [Momenta, helicities, rotations, boosts, wavefunctions, symbolic `Kinematics` and jet clustering],
+  [#link("reference/python/hepkit-observables/")[`hep.observables`]],
+  [Event quantities, observable accumulation, snapshots and rebinning],
+  [#link("reference/python/hepkit-energy/")[`hep.energy`]],
+  [CFF and LTD energy representations, energy surfaces and on-shell energies],
+  [#link("reference/python/hepkit-integrals/")[`hep.integrals`]],
+  [`IntegralFamily`, `IntegralMapping`, `PropagatorMapping`, `IntegralFamilyError`],
+  [#link("reference/python/hepkit-tensor/")[`hep.tensor`]],
+  [`TensorReducer`, `TensorReductionError`],
+  [`hep.oneloop`], [Optional OneLOop scalar master integrals, when the host enables them],
+)
+
+The #link("quickstart/python/")[Python quickstart] walks through the pipeline to a squared matrix
+element and a one-loop diagram.
 
 == Shared representations
 

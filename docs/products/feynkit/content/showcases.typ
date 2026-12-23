@@ -3,14 +3,17 @@
 #let showcases = [
 = FeynKit notebook showcases
 
-Eight executable Marimo notebooks cover the FeynKit components and numerical integration. Start with a small scalar
-model, then choose the physics operation you want to explore. Diagrams, tables, and symbolic
+Nine executable Marimo notebooks cover the FeynKit components, complete amplitude calculations and
+numerical integration. Start with a small scalar model, then choose the physics operation you want to
+explore. Diagrams, tables, and symbolic
 expressions are computed by the same APIs documented in the reference.
 
 == Choose a showcase
 
-- #link("guides/showcases/first-diagram/")[A first diagram] follows the facade from a normalized
-  model to generated one-loop graphs and notebook figures.
+- #link("guides/showcases/first-diagram/")[A first diagram] follows the pipeline from a built-in
+  model to a one-loop 1PI diagram, its complete integrand and a tree-level squared matrix element.
+- #link("guides/showcases/amplitudes/")[Amplitudes and squared matrix elements] carries QED
+  $e^- e^+ -> mu^- mu^+$ to its cross section and filters one-loop QCD diagrams while they are generated.
 - #link("guides/showcases/models-and-diagrams/")[Models, generation, and graphs] explores
   parameter cards, process selectors, loop ranges, serialization, and momentum bases.
 - #link("guides/showcases/cff/")[Cross-free families] inspects orientations, surfaces,
@@ -24,7 +27,7 @@ expressions are computed by the same APIs documented in the reference.
 - #link("guides/showcases/tensor-reduction/")[Vacuum tensor reduction] projects low- and
   high-rank numerators and turns a vacuum graph into scalar contributions.
 
-- #link("guides/showcases/four-loop-numerator/")[Four-loop gluon numerators] generates the complete one-flavor QCD propagator collection and contracts selected numerators.
+- #link("guides/showcases/four-loop-numerator/")[Four-loop gluon numerators] generates the complete one-flavor QCD propagator collection, contracts selected numerators and reduces a two-loop batch.
 
 == Component coverage
 
@@ -32,10 +35,11 @@ expressions are computed by the same APIs documented in the reference.
   columns: (1fr, 2fr),
   table.header([Component], [Showcase]),
   [`feynkit` facade], [#link("guides/showcases/first-diagram/")[A first diagram]],
-  [`feynkit-py`], [All eight notebooks through `symbolica.community.hepkit`],
+  [`feynkit-py`], [All nine notebooks through `symbolica.community.hepkit`],
   [`feynkit-model`], [#link("guides/showcases/models-and-diagrams/")[Models and parameter cards]],
   [`feynkit-generator`], [#link("guides/showcases/models-and-diagrams/")[Processes and generation]],
   [`feynkit-graph`], [#link("guides/showcases/models-and-diagrams/")[Serialization and momentum bases]],
+  [`feynkit-amplitude`], [#link("guides/showcases/amplitudes/")[Amplitudes and squared matrix elements]],
   [`feynkit-cff`], [#link("guides/showcases/cff/")[Cross-free families]],
   [CFF numerical evaluation and sampling], [#link("guides/showcases/numerical-integration/")[Numerical integration]],
   [`feynkit-kinematics`], [#link("guides/showcases/kinematics/")[Kinematics and jets]],
@@ -44,14 +48,15 @@ expressions are computed by the same APIs documented in the reference.
 )
 
 The Python notebooks exercise the focused Rust components through
-`symbolica.community.hepkit`. The #link("reference/interfaces/")[interface guide] links the
+`import symbolica.community.hepkit as hep` and its domain submodules. The
+#link("reference/interfaces/")[interface guide] links the
 Rust and Python references. For tensor-aware notation and algebraic identities, continue to
 #product-link("spenso", page: "guides/showcase/", label: "the Spenso + Idenso showcase").
 
 == Running a notebook locally
 
 Use a shared Symbolica host containing FeynKit, as described in the
-#link("guides/community-host/")[host guide]. Its Python environment needs `marimo==0.24.0`
+#link("guides/community-host/")[host guide]. Its Python environment needs `marimo==0.25.1`
 and `anywidget>=0.9,<1`; Python `linnet` is optional for explicit graph interoperability.
 Notebook graphs use browser-measured MathML. Install optional `typst>=0.15` for
 outlined graph labels and vector exports.

@@ -39,16 +39,10 @@ def _(mo):
 
 @app.cell
 def _():
-    from symbolica.community.graph import Bridges
-    from symbolica.community.hepkit import (
-        FeynmanDiagram,
-        Model,
-        ModelError,
-        TopologyRules,
-    )
+    import symbolica.community.hepkit as hep
 
-    model = Model.phi_3_4()
-    return Bridges, FeynmanDiagram, ModelError, TopologyRules, model
+    model = hep.Model.phi_3_4()
+    return hep, model
 
 
 @app.cell(hide_code=True)
@@ -76,23 +70,24 @@ def _(mo):
     mo.md(r"""
     ## Parameter cards and immutability
 
-    `ParameterCard` is mutable configuration, while
+    `hep.model.ParameterCard` is mutable configuration, while
     `Model.with_parameter_card` returns a new model. Without an evaluator,
     changing an external parameter intentionally invalidates dependent
-    internal parameters and couplings rather than leaving stale values.
+    internal parameters and couplings rather than leaving stale values; reading
+    one raises `hep.model.ModelError`.
     """)
     return
 
 
 @app.cell
-def _(ModelError, model):
+def _(hep, model):
     _card = model.default_parameter_card()
     _card.set("lam", 2.5)
     _updated = model.with_parameter_card(_card)
 
     try:
         _dependent_coupling = _updated.coupling("SCALAR4_COUPLING").value
-    except ModelError:
+    except hep.model.ModelError:
         _dependent_coupling = "not evaluated after the parameter update"
 
     {
@@ -109,13 +104,13 @@ def _(mo):
     ## Model-owned generation and inclusive loop ranges
 
     `Model.process(...).amplitude(loops=(0, 1))` defines the request using an
-    inclusive loop interval (equivalent to `Loops.total((0, 1))`). External
+    inclusive loop interval (equivalent to `hep.diagram.Loops.total((0, 1))`). External
     states may use `Particle` objects from that model directly. A cross-section
     request instead uses `.cross_section(loops=...)` (counting sewn forward-graph
-    loops, equivalent to `Loops.forward(...)`); it constructs sewn graphs without
-    integrating phase space. `generate()` retains compact prepared assignments;
-    `request.build(...)` runs discovery and numerator construction together in
-    one call.
+    loops, equivalent to `hep.diagram.Loops.forward(...)`); it constructs sewn
+    graphs without integrating phase space. `generate()` retains compact prepared
+    assignments; `request.build(...)` runs generation and numerator construction
+    together in one call.
     """)
     return
 
@@ -136,22 +131,29 @@ def _(model):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Reuse immutable `TopologyRules`, `Loops`, and `Orders` specifications.
-    Execution settings and progress belong to `Run`, which shows progress bars
-    automatically in notebooks and also accepts a custom progress callback.
-    This example combines `TopologyRules.amputated(...)` with a loop-only
-    bridge policy, and requests diagram naming inline via `naming="D"`.
+    Reuse immutable `hep.diagram.TopologyRules`, `Loops`, and `Orders`
+    specifications. Execution settings and progress belong to
+    `hep.diagram.Run`, which shows progress bars automatically in notebooks and
+    also accepts a custom progress callback.
+
+    The loop interval mixes tree and one-loop diagrams, so strict 1PI
+    (`TopologyRules.one_pi()`) would remove the tree-level exchanges. Instead,
+    `TopologyRules.amputated(...)` keeps reducible trees while vetoing
+    external-leg self-energies, tadpoles and snails, and
+    `bridges=hep.diagram.Bridges.one_pi_in_loops()` requires one-particle
+    irreducibility only for the loop diagrams. Diagram naming is requested
+    inline via `naming="D"`.
     """)
     return
 
 
 @app.cell
-def _(Bridges, TopologyRules, process):
+def _(hep, process):
     _request = process.amplitude(
         loops=(0, 1),
-        topology=TopologyRules.amputated(
+        topology=hep.diagram.TopologyRules.amputated(
             max_vertices=3,
-            bridges=Bridges.one_pi_in_loops(),
+            bridges=hep.diagram.Bridges.one_pi_in_loops(),
         ),
     )
     generated = _request.build(naming="D")
@@ -172,7 +174,7 @@ def _(mo):
 
 
 @app.cell
-def _(FeynmanDiagram, generated, model):
+def _(generated, hep, model):
     _loop_diagram = next(
         diagram
         for diagram in generated.diagrams
@@ -180,8 +182,8 @@ def _(FeynmanDiagram, generated, model):
         and all(edge.source != edge.target for edge in diagram.edges)
     )
 
-    from_json = FeynmanDiagram.from_json(model, _loop_diagram.to_json())
-    _from_dot = FeynmanDiagram.from_dot(model, _loop_diagram.to_dot())
+    from_json = hep.FeynmanDiagram.from_json(model, _loop_diagram.to_json())
+    _from_dot = hep.FeynmanDiagram.from_dot(model, _loop_diagram.to_dot())
     from_json.validate()
     _from_dot.validate()
     from_json
@@ -196,7 +198,7 @@ def _(mo):
     External states live on dangling edges in an amplitude. Every vertex is
     an interaction. Graph analysis calls Rust Linnet directly, and filters
     receive the diagram's physics objects. `diagram.filter(...)` returns a
-    `Subgraph` inheriting `FeynmanDiagram`, so the selected region can compute
+    `hep.diagram.Subgraph` inheriting `FeynmanDiagram`, so the selected region can compute
     its own numerator, denominator, routing, or CFF expression.
     """)
     return
@@ -253,9 +255,9 @@ def _(mo):
     `ufo-model-loader==1.0.1` release pinned in **04 — Loading UFO models**.
     That notebook installs and exercises the optional boundary explicitly.
 
-    Configure an `UfoLoader`, for example
-    `UfoLoader(restriction_name="massless").load(path)`. It returns a
-    `LoadedModel` containing the normalized `model`, its `parameters`, and
+    Configure a `hep.UfoLoader`, for example
+    `hep.UfoLoader(restriction_name="massless").load(path)`. It returns a
+    `hep.ufo.LoadedModel` containing the normalized `model`, its `parameters`, and
     detailed loader `diagnostics`. Normalized JSON remains the reproducible,
     dependency-free choice for saved analyses.
     """)

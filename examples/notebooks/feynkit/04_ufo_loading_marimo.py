@@ -80,13 +80,9 @@ def _(mo):
 def _():
     import os
 
-    from symbolica.community.hepkit import (
-        Restrict,
-        TopologyRules,
-        UfoLoader,
-    )
+    import symbolica.community.hepkit as hep
 
-    return Restrict, TopologyRules, UfoLoader, os
+    return hep, os
 
 
 @app.cell(hide_code=True)
@@ -94,7 +90,7 @@ def _(mo):
     mo.md(r"""
     ## Normalize the UFO package
 
-    `UfoLoader.load` returns three typed results together: `model` for physics operations, `parameters` for the applied numerical inputs, and `diagnostics` recording exactly how normalization was requested. `restriction_name="default"` applies `restrict_default.dat`. Here `UFO_MODEL` is the path of the small scalar UFO package shipped in the repository's `assets/models/ufo/scalars`.
+    `hep.UfoLoader.load` returns a `hep.ufo.LoadedModel` holding three typed results: `model` for physics operations, `parameters` for the applied numerical inputs, and `diagnostics` recording exactly how normalization was requested. `restriction_name="default"` applies `restrict_default.dat`. Here `UFO_MODEL` is the path of the small scalar UFO package shipped in the repository's `assets/models/ufo/scalars`.
 
     The environment variable below belongs to this teaching fixture—not to FeynKit generally. It limits this generated scalar model to two- and three-point interactions, keeping the tutorial fast and deterministic.
     """)
@@ -102,12 +98,12 @@ def _(mo):
 
 
 @app.cell
-def _(UFO_MODEL, UfoLoader, os):
+def _(UFO_MODEL, hep, os):
     _interaction_key = "UFO_SCALARS_MODEL_N_POINT_INTERACTIONS"
     _previous_interactions = os.environ.get(_interaction_key)
     os.environ[_interaction_key] = "2,3"
     try:
-        loaded = UfoLoader(restriction_name="default").load(UFO_MODEL)
+        loaded = hep.UfoLoader(restriction_name="default").load(UFO_MODEL)
     finally:
         if _previous_interactions is None:
             os.environ.pop(_interaction_key, None)
@@ -180,11 +176,11 @@ def _(mo):
 
 
 @app.cell
-def _(Restrict, TopologyRules, model):
+def _(hep, model):
     _request = model.process(["scalar_0"], ["scalar_0", "scalar_0"]).amplitude(
         loops=0,
-        restrict=Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=TopologyRules(max_vertices=3),
+        restrict=hep.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=hep.diagram.TopologyRules(max_vertices=3),
     )
     generated = _request.build(naming="D")
     generated

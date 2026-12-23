@@ -37,7 +37,7 @@ def _(mo):
 def _():
     from math import cos, cosh, sin, sinh
 
-    from symbolica.community.hepkit import (
+    from symbolica.community.hepkit.kinematics import (
         Axis,
         Boost,
         FourMomentum,

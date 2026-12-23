@@ -39,19 +39,54 @@ use `default-features = false` and `wasm` for the portable backends.
 The APIs shown here correspond to the source
 revision of this manual, so pin matching dependencies when reproducing a calculation.
 
-== Python ownership map
+== Python submodule map
 
-The #link("reference/python/feynkit-community/")[generated Python reference] covers native
-classes, properties, signatures, examples, and error types. The primary owners are `Model`,
-`Process`, `Request`, `DiagramSet`, `BuiltDiagramSet`, `TopologyRules`, `NumeratorOptions`, `Grouping`,
-`FeynmanDiagram`, `Amplitude`, `SquaredAmplitude`, `AmplitudeLeg`, `Subgraph`, `TensorReducer`,
-`CffRepresentation`, `LtdRepresentation`, `Kinematics`, `IntegralFamily`, `JetDefinition`,
-and the optional `UfoLoader`. Expressions cross the boundary as Symbolica values.
+Import the package as `import symbolica.community.hepkit as hep`. The
+#link("reference/python/feynkit-community/")[package reference] covers the entry points re-exported
+at the top level: `hep.Model`, `hep.Process`, `hep.FeynmanDiagram`, `hep.Amplitude`,
+`hep.SquaredAmplitude`, `hep.UfoLoader`, `hep.Kinematics`, `hep.FourMomentum`,
+`hep.TensorReducer`, `hep.IntegralFamily`, `hep.Symbols` and `hep.FeynkitError`. Every other class
+has one owning domain submodule, with its own generated reference page:
+
+- #link("reference/python/hepkit-model/")[`hep.model`] (`feynkit-model`): `Model`, `Particle`,
+  `Parameter`, `ParameterCard`, `Coupling`, `VertexRule`, `LorentzStructure`, `Propagator`,
+  `EvaluationRequest`, `EvaluatedValues`, `ModelError`.
+- #link("reference/python/hepkit-ufo/")[`hep.ufo`] (`feynkit-ufo`): `UfoLoader`, `LoadedModel`,
+  `UfoLoadDiagnostics`, `UfoLoadError`.
+- #link("reference/python/hepkit-diagram/")[`hep.diagram`] (`feynkit-generator`, `feynkit-graph`):
+  `Process`, `Request`, `Loops`, `Orders`, `Range`, `Restrict`, `TopologyRules`, `Bridges`,
+  `Veto`, `Cuts`, `Symmetrize`, `ParticleSelector`, `NumeratorOptions`, `Naming`, `Selection`,
+  `Grouping`, `Run`, `CancellationToken`, `Stage`, `GenerationProgress`, `GenerationReport`,
+  `Counts`, `DiagramSet`, `RoutedSet`, `BuiltDiagramSet`, `FeynmanDiagram`, `Subgraph`,
+  `DiagramVertex`, `DiagramEdge`, `LoopMomentumBasis`, `CutAmplitude`, `CutPartition`,
+  `DiagramStyle`, `GenerationError`, `DiagramError`.
+- #link("reference/python/hepkit-amplitude/")[`hep.amplitude`] (`feynkit-amplitude`): `Amplitude`,
+  `SquaredAmplitude`, `AmplitudeLeg`, `AmplitudeOptions`, `AmplitudeError`.
+- #link("reference/python/hepkit-kinematics/")[`hep.kinematics`] (`feynkit-kinematics`):
+  `Kinematics`, `FourMomentum`, `ThreeMomentum`, `Helicity`, `Axis`, `Rotation`, `Boost`,
+  `Wavefunction`, `Jet`, `JetAlgorithm`, `JetDefinition`, `ClusteringResult`, `KinematicsError`.
+- #link("reference/python/hepkit-observables/")[`hep.observables`] (`feynkit-observables`):
+  `ObservableAccumulator`, `ObservableBundle`, `ObservableEvent`, `ObservableSample`,
+  `ObservableSnapshot`, `RebinningDescriptor`, `ObservableError` and related classes.
+- #link("reference/python/hepkit-energy/")[`hep.energy`] (`feynkit-cff`): `CffRepresentation`,
+  `CrossFreeFamily`, `LtdRepresentation`, `EnergySurface`, `OnShellEnergy`, `SurfaceFactor`,
+  `CutPropagator`, `CffError` and the CFF and LTD report types.
+- #link("reference/python/hepkit-integrals/")[`hep.integrals`] (`feynkit-graph`): `IntegralFamily`,
+  `IntegralMapping`, `PropagatorMapping`, `IntegralFamilyError`.
+- #link("reference/python/hepkit-tensor/")[`hep.tensor`] (`feynkit-tensor`): `TensorReducer`,
+  `TensorReductionError`.
+- `hep.oneloop`: optional OneLOop scalar master integrals, present when the host enables the
+  native `oneloop` feature.
+
+`hep.diagram.Bridges` and `hep.diagram.Classes` re-export the shared Linnet policies from
+`symbolica.community.graph`, which also owns `RenderSettings`, `DiagramView` and the generation
+views passed to request hooks. Expressions cross the boundary as Symbolica values.
 
 Use the #link("quickstart/python/")[quickstart] for an installed host or the
 #link("guides/community-host/")[community-host guide] when packaging the module. The Python
-adapter does not publish a standalone wheel. Exception classes keep model, generation, graph,
-amplitude, CFF, kinematics, and tensor-reduction failures distinguishable.
+adapter does not publish a standalone wheel. Every exception derives from `hep.FeynkitError`;
+the submodule exception classes keep model, generation, graph, amplitude, CFF, kinematics, and
+tensor-reduction failures distinguishable.
 
 == Standalone event analysis
 
@@ -353,7 +388,7 @@ normalization, independent add/remove, snapshot serialization and binary encodin
 exclude GammaBoard conversion, compression, database work, networking and browser costs.
 
 The shared Python host exposes `ObservableEvent`, `ObservableQuantity`, `ObservableEntry`,
-`ObservableAccumulator`, and `ObservableSnapshot` through `symbolica.community.hepkit`.
+`ObservableAccumulator`, and `ObservableSnapshot` through `hep.observables`.
 These adapters use the existing double-precision Python `FourMomentum` objects and accept
 the Rust definition schemas as JSON. Raw snapshot JSON can be merged or restored without
 loading a GammaLoop process. Definition, coefficient, and snapshot failures raise `ObservableError`.
@@ -531,10 +566,10 @@ binary payloads do not contain it. JSON remains available for inspection.
 ```python
 left = worker.prepare_sample(left_complete_groups, coefficient=weight)
 right = worker.prepare_sample(right_complete_groups, coefficient=weight)
-received = hep.ObservableSample.from_bytes(right.to_bytes())
+received = hep.observables.ObservableSample.from_bytes(right.to_bytes())
 complete = worker.combine_same_draw([left, received])
 worker.accumulate_contribution(complete)
-receiver.merge_delta(hep.ObservableBatchDelta.from_bytes(worker.take_delta().to_bytes()))
+receiver.merge_delta(hep.observables.ObservableBatchDelta.from_bytes(worker.take_delta().to_bytes()))
 ```
 
 === Known limitations and future work
@@ -645,13 +680,13 @@ gives `CffRepresentation | LtdRepresentation`. Unknown methods raise
 method; supplying them for LTD raises `ValueError`.
 
 ```python
-from symbolica.community import hepkit as hep
+import symbolica.community.hepkit as hep
 
 diagram = (
     hep.Model.phi3().process(["phi"], ["phi", "phi"])
     .amplitude(
         loops=1,
-        topology=hep.TopologyRules(max_vertices=3, bridges=hep.Bridges.at_most(0)),
+        topology=hep.diagram.TopologyRules.one_pi(max_vertices=3),
     )
     .build()
     .diagrams[0]
@@ -829,6 +864,9 @@ created them; passing a group to another result is rejected. EnergySurface
 objects carry their own affine definitions and can be inspected independently.
 
 ```python
+from symbolica import Expression
+from symbolica.community.hepkit.energy import CutPropagator
+
 q0 = Expression.symbol("q0")
 cut = CutPropagator(q0, 2, power=3, normalization=1)
 assert cut.apply(q0**2, q0) == -Expression.num(1) / 128

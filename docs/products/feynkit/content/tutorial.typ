@@ -14,15 +14,18 @@ package in the interpreter used by the Symbolica host, then point the loader at 
 
 // docs-example: compile
 ```python
-from symbolica.community.hepkit import UfoLoader
+import symbolica.community.hepkit as hep
 
-loaded = UfoLoader(restriction_name="massless").load("models/sm")
+loaded = hep.UfoLoader(restriction_name="massless").load("models/sm")
 model = loaded.model
 ```
 
 The directory and restriction are model-specific inputs. Rust callers enable `feynkit/ufo`
 and call `UfoLoader` with their own attached interpreter; the adapter does not initialize Python
-or replace its logging and standard streams.
+or replace its logging and standard streams. The loader and its typed results
+(`hep.ufo.LoadedModel`, `hep.ufo.UfoLoadDiagnostics`, `hep.ufo.UfoLoadError`) live in `hep.ufo`;
+the model classes (`hep.model.Particle`, `hep.model.ParameterCard`, `hep.model.VertexRule`,
+`hep.model.ModelError` and the rest) live in `hep.model`.
 
 == Inspect and configure before generating
 
@@ -35,48 +38,63 @@ and returns `EvaluatedValues`; incomplete results raise `ModelError` without pub
 partially updated model.
 
 Create an immutable request from `model.process(...)`. Every physics request requires
-explicit finite loops: `loops=0` or `loops=(0, 1)` (equivalent to `fk.Loops.total(0)` /
-`fk.Loops.total((0, 1))`) for amplitudes, including vacuum amplitudes; `loops=...` on
-`cross_section(...)` (equivalent to `fk.Loops.forward(...)`) counts sewn forward-graph loops.
+explicit finite loops: `loops=0` or `loops=(0, 1)` (equivalent to `hep.diagram.Loops.total(0)` /
+`hep.diagram.Loops.total((0, 1))`) for amplitudes, including vacuum amplitudes; `loops=...` on
+`cross_section(...)` (equivalent to `hep.diagram.Loops.forward(...)`) counts sewn forward-graph loops.
 Use `orders={"QCD": 2}` (mapping to exact ints or `(min, max)` / `(min, None)` ranges) or
-explicit `fk.Orders().exact("QCD", 2)` / `fk.Range` values for coupling constraints.
+explicit `hep.diagram.Orders().exact("QCD", 2)` / `hep.diagram.Range` values for coupling constraints.
 Repeated bounds intersect; conflicting bounds describe an empty request.
 
-`Restrict` owns particle and vertex clauses. `TopologyRules` owns bridge and cyclic-subgraph
-constraints; `Cuts` owns physical cut content. These defaults are shared and unrestricted:
-there is no automatic non-vacuum or vacuum preset, though `fk.TopologyRules.amputated(...)`
-provides the common opt-in preset vetoing self-energies, tadpoles, and snails while leaving
-all other fields at their `TopologyRules` defaults. Self-loops are allowed, zero-flow edges
-are rejected, and all external symmetrizations are disabled. Optional count ranges default
-to unrestricted, including factorized loops, cut blobs, and spectators.
+All request options live in `hep.diagram`. `Restrict` owns particle and vertex clauses.
+`TopologyRules` owns bridge and cyclic-subgraph constraints; `Cuts` owns physical cut content.
+These defaults are shared and unrestricted: `hep.diagram.TopologyRules()` applies no preset,
+self-loops are allowed, zero-flow edges are rejected, and all external symmetrizations are
+disabled. Optional count ranges default to unrestricted, including factorized loops, cut
+blobs, and spectators. Two opt-in presets cover the common cases, and every other field keeps
+its `TopologyRules()` default:
 
-The shared `graph.Bridges` constructors distinguish `any()`, `at_most(n)`, `one_pi()`, and
-`one_pi_in_loops()`. The last retains tree exchange channels and requires one-particle
-irreducibility only for graphs with loops, even in a mixed loop interval. External legs
-do not count as bridges. A bridge limit on a cross-section request acts on the forward
-graph and can remove physical s-channel contributions, so choose it explicitly.
+- `hep.diagram.TopologyRules.one_pi(...)` keeps one-particle-irreducible (1PI) diagrams. It
+  forbids every bridge (`hep.diagram.Bridges.one_pi()`): no internal propagator may disconnect
+  the diagram when cut, at any loop order. Snails and self-loops create no bridge, so they
+  remain configurable through `snails=` and `self_loops=`.
+- `hep.diagram.TopologyRules.amputated(...)` keeps one-particle-reducible diagrams, such as
+  tree-level exchanges and propagator corrections on internal lines, but vetoes self-energy
+  insertions on external legs, tadpoles and snails with `hep.diagram.Veto.all()`.
 
-This example preserves a filtered one-loop gluon two-point search by specifying the
-cyclic vetoes and loop-only bridge policy that it needs:
+The `self_energies` veto removes only bridge-attached insertions on external legs: a loop
+correction joined to one external leg by a propagator that disconnects it when cut. It does not
+remove 1PI two-point diagrams themselves; a gluon or photon self-energy request asks for
+exactly those. The `tadpoles` veto likewise removes subdiagrams attached through a bridge.
+Under strict 1PI neither can occur, so `one_pi()` needs neither veto. `hep.diagram.Veto`
+qualifies each veto by mass: `Veto.massless()` rejects only massless instances, which is the
+same as `Veto.all()` when every internal particle is massless.
+
+`hep.diagram.Bridges` distinguishes `any()`, `at_most(n)`, `one_pi()`, and
+`one_pi_in_loops()`; pass one as `bridges=` to the constructor or to `amputated(...)`.
+`one_pi_in_loops()` retains tree exchange channels and requires one-particle irreducibility only
+for graphs with loops, even in a mixed loop interval such as `loops=(0, 1)`. At a fixed nonzero
+loop order it selects the same diagrams as `one_pi()`. External legs do not count as bridges.
+A bridge limit on a cross-section request acts on the forward graph and can remove physical
+s-channel contributions. A tree-level two-particle final state already gives the forward graph
+one loop, so `one_pi_in_loops()` imposes zero bridges there as well. Keep `Bridges.any()` (the
+default) or choose an explicit `Bridges.at_most(n)` for cross sections, and reserve
+`one_pi_in_loops()` for mixed tree-and-loop amplitude ranges.
+
+The one-loop gluon self-energy with the bottom quark as the only flavour needs only the 1PI
+preset and a coupling-order constraint:
 
 // docs-example: compile
 ```python
-from symbolica.community import graph
-import symbolica.community.hepkit as fk
-
 request = model.process(["g"], ["g"]).amplitude(
     loops=1,
-    restrict=fk.Restrict().exclude_particles(["c", "t", "s", "u", "d"]),
+    restrict=hep.diagram.Restrict().exclude_particles(["c", "t", "s", "u", "d"]),
     orders={"QCD": 2, "QED": 0},
-    topology=fk.TopologyRules.amputated(
-        bridges=graph.Bridges.one_pi_in_loops(),
-        snails=fk.Veto.massless(),
-    ),
+    topology=hep.diagram.TopologyRules.one_pi(snails=hep.diagram.Veto.massless()),
 )
-result = request.build(run=fk.Run(threads=4))
+result = request.build(run=hep.diagram.Run(threads=4))
 ```
 
-Reuse the specification objects directly. A request can explain or count its discovery
+Reuse the specification objects directly. A request can explain or count its generation
 without constructing Feynman diagrams or numerators:
 
 // docs-example: compile
@@ -84,17 +102,17 @@ without constructing Feynman diagrams or numerators:
 process = model.process(["e-", "e+"], ["mu-", "mu+"])
 request = process.amplitude(
     loops=1,
-    topology=fk.TopologyRules.amputated(
+    topology=hep.diagram.TopologyRules.amputated(
         max_vertices=6,
-        snails=fk.Veto.massless(),
+        snails=hep.diagram.Veto.massless(),
     ),
 )
 print(request.explain())
 counts = request.count()
 assert counts.complete
-compact = request.generate()
-assert len(compact) == counts.diagrams
-result = compact.build()
+generated = request.generate()
+assert len(generated) == counts.diagrams
+result = generated.build()
 ```
 
 Counts distinguish skeletons, complete dressings, and physically retained diagrams.
@@ -112,8 +130,8 @@ amplitude = process.amplitude(loops=0).build().into_amplitude()
 squared = amplitude.squared().sum_spins(average_initial=True)
 forward = process.cross_section(
     loops=1,
-    topology=fk.TopologyRules.amputated(snails=fk.Veto.massless()),
-    cuts=fk.Cuts(blobs=1, spectators=0),
+    topology=hep.diagram.TopologyRules.amputated(snails=hep.diagram.Veto.massless()),
+    cuts=hep.diagram.Cuts(blobs=1, spectators=0),
 ).build()
 ```
 
@@ -147,20 +165,20 @@ multiplicity, so the weights sum to those of the labelled diagrams.
 
 External states are validated in `Model.process`. Request restrictions resolve against the
 same model: allow clauses intersect, exclusions unite, and `.only_vertices([])` permits no
-interactions. A completed empty discovery can mean no graph satisfies the constraints;
+interactions. A completed empty generation can mean no graph satisfies the constraints;
 inspect `request.explain()` and the result report before enlarging the search. A cancelled
-count has `complete=False`; cancelled discovered or built output has `report.completed=False`.
-If discovery was interrupted, displayed names are provisional: name and pinned-name
+count has `complete=False`; cancelled generated or built output has `report.completed=False`.
+If generation was interrupted, displayed names are provisional: name and pinned-name
 selections, vetoes, and named momentum-basis requests defer, even after grouping. Diagram
 IDs remain usable. If only numerator construction was interrupted, retained names are
 canonical and a mismatching pin is still an error, even when its ID target is absent.
 
-Names are absent by default. Build with `naming="D"` (or `fk.NumeratorOptions(naming=fk.Naming.named("D"))`)
+Names are absent by default. Build with `naming="D"` (or `hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))`)
 when names are required; the no-argument `Naming.named()` constructor uses prefix `GL`. Name selection
 and named momentum-basis overrides require that build demand. Stable IDs are computed only
 when requested. Selector strings of exactly 32 hexadecimal digits denote IDs; other strings
-denote names. `built.select(fk.Selection(select=[]))` keeps no diagrams. Optional numerator
-comparison is a later `built.group(fk.Grouping("identical"))` operation, not a discovery
+denote names. `built.select(hep.diagram.Selection(select=[]))` keeps no diagrams. Optional numerator
+comparison is a later `built.group(hep.diagram.Grouping("identical"))` operation, not a generation
 setting. Grouping checks equal factored expressions first and expands only when comparison
 requires it. Graph generation and construction do not create an evaluable integrand.
 
@@ -169,14 +187,15 @@ threads, cancellation, progress, and hereditary checks. Selection reports the nu
 input diagrams scanned, including vetoed diagrams. Cancellation returns an incomplete
 subset; unmatched forced cuts are diagnosed only after a complete scan. Python signals are checked during execution: Ctrl-C raises `KeyboardInterrupt`, and
 custom signal-handler exceptions propagate. An explicit `CancellationToken` instead returns
-an incomplete result. Request criteria and stored compact discoveries can be reused with
-independent runs.
+an incomplete result. Request criteria and stored generated sets can be reused with
+independent runs. `Run`, `CancellationToken`, `GenerationProgress`, `Stage` and the
+`GenerationReport` / `Counts` results live in `hep.diagram`.
 
 == Observe progress and prune partial topologies
 
-Automatic notebook progress is enabled by default (`fk.Run(progress="auto")`), including
+Automatic notebook progress is enabled by default (`hep.diagram.Run(progress="auto")`), including
 when `run` is omitted. It checks `marimo.running_in_notebook()` and stays quiet outside a
-running notebook; pass `fk.Run(progress=None)` to disable it or `fk.Run(progress=callback)`
+running notebook; pass `hep.diagram.Run(progress=None)` to disable it or `hep.diagram.Run(progress=callback)`
 for custom reporting. In Marimo, stages with a known positive total show a progress bar and
 stages without a known total show a spinner, closing cleanly on completion, cancellation, or error.
 
@@ -200,16 +219,17 @@ cell context. Output flushing alone does not yield to the browser for painting.
 // docs-example: compile
 ```python
 events = []
-run = fk.Run(progress=lambda update: events.append(update) or True)
-compact = request.generate(run=run)
-assert compact.report.completed
+run = hep.diagram.Run(progress=lambda update: events.append(update) or True)
+generated = request.generate(run=run)
+assert generated.report.completed
 ```
 
-Both amplitude and cross-section discovery use `fk.Run(classes=fk.Classes.auto())`
+Both amplitude and cross-section generation use `hep.diagram.Run(classes=hep.diagram.Classes.auto())`
 by default for safe flavour-class
-refinement. Import `graph` from `symbolica.community` for the shared view types:
-`fk.Classes is graph.Classes`; the policy belongs to execution controls, not persisted requests.
-`graph.Classes.none()` assigns particles directly while retaining the same completed
+refinement. `hep.diagram.Classes` and `hep.diagram.Bridges` re-export the shared Linnet
+policies, so `hep.diagram.Classes is graph.Classes` after
+`from symbolica.community import graph`, which also provides the shared view types; the policy belongs to execution controls, not persisted requests.
+`hep.diagram.Classes.none()` assigns particles directly while retaining the same completed
 particle/rule assignments and automorphism weights. In dressing callbacks,
 `view.field(edge_index)` returns an owned `graph.Dressed` tagged `"class"` or `"particle"`;
 `members` contains the original model `Particle` records for a class, while `particle` holds
@@ -230,7 +250,7 @@ def no_self_edges(view):
 
 request = model.process(["e-", "e+"], ["mu-", "mu+"]).amplitude(
     loops=1,
-    topology=fk.TopologyRules.amputated(snails=fk.Veto.massless()),
+    topology=hep.diagram.TopologyRules.amputated(snails=hep.diagram.Veto.massless()),
     prune_skeletons=no_self_edges,
 )
 result = request.build()
@@ -252,7 +272,7 @@ thread after the native workers return. Every predicate must return a `bool`.
 Exceptions propagate unchanged, and cancellation stops the remaining callbacks.
 
 The hook and `Run` `thread_safe` controls below are specific to FeynKit
-(`symbolica.community.hepkit.Run`); Linnet's `symbolica.community.graph.Run` has no such parameter.
+(`symbolica.community.hepkit.diagram.Run`); Linnet's `symbolica.community.graph.Run` has no such parameter.
 
 Register or replace a hook using `@request.prune_skeletons`,
 `@request.prune_dressings` or `@request.select`; each decorator returns the original
@@ -269,14 +289,18 @@ preference.
 
 == Assemble and square amplitudes
 
-`Amplitude` owns a coherent collection of finalized diagrams, aligning external tensor
+`hep.Amplitude` owns a coherent collection of finalized diagrams, aligning external tensor
 ports by physical leg identity. It retains the source diagrams and individual weighted
 terms. The operator includes each diagram's overall factor and numerator prefactor
 exactly once; the diagnostic automorphism order is not a second symmetry factor.
+`hep.SquaredAmplitude`, `hep.amplitude.AmplitudeLeg`, `hep.amplitude.AmplitudeOptions` and
+`hep.amplitude.AmplitudeError` complete the `hep.amplitude` submodule. The
+#link("quickstart/python/")[Python quickstart] carries this pipeline to the unpolarized
+$e^- e^+ -> mu^- mu^+$ matrix element in Mandelstam invariants.
 
 // docs-example: compile
 ```python
-amplitude = result.into_amplitude(fk.AmplitudeOptions(dimension=4))
+amplitude = result.into_amplitude(hep.amplitude.AmplitudeOptions(dimension=4))
 operator = amplitude.expression()
 adjoint = amplitude.conjugate().expression()
 squared = amplitude.squared()
@@ -363,7 +387,7 @@ Nested `region.subgraph(...)` and `region.filter(...)` intersect with the curren
 Set operations `&`, `|`, `^`, `-`, and `~` preserve the original diagram owner.
 Cycles are FeynKit `Subgraph` objects. `CutPartition` exposes `source_side`,
 `target_side`, `boundary_left`, and `boundary_right` regions. `TraversalTree` returns
-physics vertices in discovery order and supports parent, child, ancestor, and
+physics vertices in traversal order and supports parent, child, ancestor, and
 fundamental-cycle queries. All result regions retain the immutable physics owner.
 Structural cycles include sewn initial-state carriers, while the physical
 `loop_count` excludes those carriers when constructing a momentum basis.
@@ -521,8 +545,8 @@ vertices = [
 photon_count = 3
 result = model.process([photon], [photon] * (photon_count - 1)).amplitude(
     loops=1,
-    restrict=fk.Restrict().only_vertices(vertices),
-    topology=fk.TopologyRules(max_vertices=photon_count, zero_flow_edges=True),
+    restrict=hep.diagram.Restrict().only_vertices(vertices),
+    topology=hep.diagram.TopologyRules(max_vertices=photon_count, zero_flow_edges=True),
 ).build()
 ```
 
@@ -585,11 +609,10 @@ allowed_particles = [
 vertices = [v for v in model.vertex_rules if sorted(v.particles) in allowed_particles]
 result = model.process([higgs], [gluon, gluon]).amplitude(
     loops=1,
-    restrict=fk.Restrict().only_vertices(vertices),
-    topology=fk.TopologyRules.amputated(
+    restrict=hep.diagram.Restrict().only_vertices(vertices),
+    topology=hep.diagram.TopologyRules.one_pi(
         max_vertices=3,
-        bridges=graph.Bridges.at_most(0),
-        snails=fk.Veto.massless(),
+        snails=hep.diagram.Veto.massless(),
     ),
 ).build()
 ```
@@ -626,9 +649,9 @@ the existing typed generation interface:
 ```python
 counterterms = ct_model.process([ct_electron], [ct_electron]).amplitude(
     loops=0,
-    restrict=fk.Restrict().only_vertices(ct_vertices),
+    restrict=hep.diagram.Restrict().only_vertices(ct_vertices),
     orders={"QED": 2, "CT": 1},
-    topology=fk.TopologyRules(max_vertices=1),
+    topology=hep.diagram.TopologyRules(max_vertices=1),
 ).build()
 ```
 
@@ -701,7 +724,7 @@ generated counterterm matching separately from scalar-integral reduction.
 
 == Use finalized output
 
-Discovery performs topology expansion, interaction assignment, pruning, and physical
+Generation performs topology expansion, interaction assignment, pruning, and physical
 preparation, including cuts, signs, and process weights. Count-only execution includes those
 same decisions. Building then constructs numerator fragments, projectors, and routing;
 zero-color removal is requested through `NumeratorOptions`. Selection and grouping are

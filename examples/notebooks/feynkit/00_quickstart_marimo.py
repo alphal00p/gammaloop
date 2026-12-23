@@ -26,11 +26,21 @@ def _():
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # FeynKit one-loop quickstart
+    # FeynKit quickstart
 
-    This ten-minute tour goes from a normalized quantum-field-theory model to
-    typed Feynman diagrams. FeynKit is part of the same `symbolica`
-    installation and shares Symbolica's expression engine.
+    This ten-minute tour goes from a quantum-field-theory model to typed
+    Feynman diagrams, a complete loop integrand and a squared matrix element.
+    FeynKit is part of the same `symbolica` installation and shares
+    Symbolica's expression engine.
+
+    Every calculation follows the same pipeline:
+
+    `Model` → `Process` → `Request` → `BuiltDiagramSet` → `FeynmanDiagram` / `Amplitude`
+
+    `model.process(...)` fixes the external states, `process.amplitude(...)`
+    describes what to generate, and `request.build()` generates the diagrams
+    with their numerators. `request.generate()` and `route()` are optional
+    staged entry points for counting or filtering before numerators are built.
     """)
     return
 
@@ -40,67 +50,48 @@ def _(mo):
     mo.md(r"""
     ## Setup
 
-    Use a Symbolica host built with the HEP community module. Import the
-    classes used in each notebook directly from `symbolica.community.hepkit`.
+    Use a Symbolica host built with the HEP community module and import it as
+    `hep`. The package root holds the main entry points; request options live
+    in `hep.diagram`, amplitudes in `hep.amplitude`, kinematics in
+    `hep.kinematics`, and so on.
 
-    Built-in constructors need no model files. This example uses a single
-    real scalar with a cubic interaction and unit mass and coupling.
+    Built-in constructors need no model files. `Model.phi3()` is a single
+    real scalar with interaction $-g\phi^3/3!$ and unit mass and coupling,
+    small enough for an interactive tutorial.
     """)
     return
 
 
 @app.cell
 def _():
-    from symbolica.community.graph import Bridges
-    from symbolica.community.hepkit import Model, TopologyRules
+    import symbolica.community.hepkit as hep
+    from symbolica import S
 
-    return Bridges, Model, TopologyRules
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## Construct a built-in model
-
-    `Model.phi3()` constructs a real scalar with interaction
-    $-g\phi^3/3!$. It is deliberately small enough for an interactive
-    tutorial and requires no Python UFO tooling.
-    """)
-    return
-
-
-@app.cell
-def _(Model):
-    model = Model.phi3()
+    model = hep.Model.phi3()
     model
-    return (model,)
+    return S, hep, model
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Describe and generate an amplitude
+    ## Generate a one-loop vertex correction
 
     Particle selectors may be names such as `"phi"`, PDG codes, or
-    explicit `ParticleSelector` objects. Here `loops=1` requests exactly
-    one loop (equivalent to `Loops.total(1)`). `TopologyRules.amputated(...)`
-    vetoes self-energies, tadpoles, and snails, while `bridges=Bridges.one_pi_in_loops()`
-    adds the loop-only one-particle-irreducible policy. These are this example's
-    criteria, not shared defaults. `request.build(naming="D")` runs discovery
-    and numerator construction in one call. Below, we select the first diagram
-    without a self-edge for a particularly clear visualization.
+    `hep.diagram.ParticleSelector` objects. `loops=1` requests exactly one
+    loop. `TopologyRules.one_pi()` keeps one-particle-irreducible (1PI)
+    diagrams: no internal propagator may disconnect the diagram when cut, so
+    corrections on the external legs are excluded. `naming="D"` gives each
+    diagram a canonical name.
     """)
     return
 
 
 @app.cell
-def _(Bridges, TopologyRules, model):
+def _(hep, model):
     request = model.process(["phi"], ["phi", "phi"]).amplitude(
         loops=1,
-        topology=TopologyRules.amputated(
-            max_vertices=3,
-            bridges=Bridges.one_pi_in_loops(),
-        ),
+        topology=hep.diagram.TopologyRules.one_pi(max_vertices=3),
     )
     generated = request.build(naming="D")
     generated
@@ -119,20 +110,16 @@ def _(mo):
     ## Inspect a typed diagram
 
     Vertices and edges retain physics metadata. Methods ending in
-    `_expression` return native `symbolica.core.Expression` objects, ready for
-    symbolic manipulation. Diagrams, edges, and expressions all implement
-    notebook rich display, so ending a cell with them is enough.
+    `_expression` return Symbolica expressions, ready for symbolic
+    manipulation. Diagrams, edges and expressions all implement notebook rich
+    display, so ending a cell with them is enough.
     """)
     return
 
 
 @app.cell
 def _(generated):
-    diagram = next(
-        item
-        for item in generated.diagrams
-        if all(edge.source != edge.target for edge in item.edges)
-    )
+    diagram = generated[0]
     diagram.validate()
     diagram
     return (diagram,)
@@ -140,13 +127,85 @@ def _(generated):
 
 @app.cell
 def _(diagram):
-    diagram.overall_factor_expression(evaluate=True)
+    diagram.edges
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Assemble the loop integrand
+
+    A diagram keeps its overall factor (symmetry factor and phases), scalar
+    numerator prefactor, numerator and denominator separately. Their product
+    is the complete integrand. `in_lmb=True` expresses every edge momentum in
+    the loop momentum $K_0$ and the external momenta $P_i$, and
+    `model.expand_couplings` replaces named couplings by their parameters.
+    """)
     return
 
 
 @app.cell
-def _(diagram):
-    diagram.edges
+def _(diagram, model):
+    integrand = model.expand_couplings(
+        diagram.overall_factor_expression(evaluate=True)
+        * diagram.numerator_prefactor_expression()
+        * diagram.numerator_expression(in_lmb=True)
+        / diagram.denominator_expression(in_lmb=True)
+    )
+    integrand
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## From diagrams to a squared matrix element
+
+    The same three calls at tree level give the $\phi\phi \to \phi\phi$
+    scattering amplitude. `into_amplitude()` sums the $s$-, $t$- and
+    $u$-channel exchanges coherently.
+    """)
+    return
+
+
+@app.cell
+def _(model):
+    tree_level = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=0)
+    amplitude = tree_level.build(naming="D").into_amplitude()
+    amplitude
+    return (amplitude,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    `amplitude.squared()` multiplies the amplitude by its conjugate. Scalars
+    have no spin or color states to sum, so contracting the result and
+    writing scalar products of the external momenta `leg.momentum` in terms of
+    the Mandelstam invariants $s$, $t$ and $u$ gives
+    $|\mathcal{M}|^2$ directly. `Kinematics.mandelstam` takes the momenta and
+    squared masses in the order incoming, incoming, outgoing, outgoing.
+    """)
+    return
+
+
+@app.cell
+def _(S, amplitude, hep):
+    s, t, u = S("s", "t", "u")
+    kinematics = hep.Kinematics.mandelstam(
+        [leg.momentum for leg in amplitude.legs],
+        [leg.particle.mass**2 for leg in amplitude.legs],
+        [s, t, u],
+    )
+    _dots = (
+        amplitude.squared()
+        .expression()
+        .contract(collect_chains=False, collect_traces=False)
+        .to_dots()
+    )
+    matrix_element = kinematics.apply(_dots.to_expression())
+    matrix_element
     return
 
 
@@ -163,6 +222,11 @@ def _(mo):
       rotations, angular distances, and generalized-$k_T$ clustering.
     - **04 — Loading UFO models** normalizes raw model files and inspects
       the applied restriction card and loader diagnostics.
+    - **05 — Four-loop numerators** generates every four-loop gluon
+      propagator graph and reduces their numerators.
+    - **06 — Amplitudes and squared matrix elements** carries QED
+      $e^-e^+ \to \mu^-\mu^+$ to its cross section and filters one-loop QCD
+      diagrams while they are generated.
     - **07 — Vacuum tensor reduction** projects symbolic tensor numerators
       and splits a vacuum graph into scalar contributions.
     """)
@@ -170,10 +234,11 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(diagram, generated, mo):
+def _(amplitude, diagram, generated, mo):
     mo.Html(
-        f'<p data-notebook-ready="00_quickstart_marimo">Generated {len(generated)} diagram{"s" if len(generated) != 1 else ""}; '
-        f"the displayed diagram has {diagram.loop_count} loop{'s' if diagram.loop_count != 1 else ''}.</p>"
+        f'<p data-notebook-ready="00_quickstart_marimo">Generated {len(generated)} one-loop diagram{"s" if len(generated) != 1 else ""} '
+        f"(the displayed diagram has {diagram.loop_count} loop{'s' if diagram.loop_count != 1 else ''}) "
+        f"and squared a {len(amplitude.diagrams)}-diagram tree amplitude.</p>"
     )
     return
 

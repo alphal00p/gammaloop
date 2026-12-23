@@ -25,9 +25,9 @@ def _():
 
 @app.cell
 def _():
-    from symbolica.community.hepkit import Symbols
+    import symbolica.community.hepkit as hep
 
-    return (Symbols,)
+    return (hep,)
 
 
 @app.cell(hide_code=True)
@@ -56,34 +56,22 @@ def _(mo):
 
 
 @app.cell
-def _(Symbols):
+def _(hep):
     import math
     import time
 
     from symbolica import E, S
-    from symbolica.community.graph import Bridges
-    from symbolica.community.hepkit import (
-        Model,
-        Restrict,
-        TensorReducer,
-        TopologyRules,
-    )
     from symbolica.community.tensor import Representation, TensorName
 
     D = S("D")
-    momentum = Symbols.edge_momentum()
+    momentum = hep.Symbols.edge_momentum()
     external = TensorName.vector("TensorTutorial::p").to_expression()
 
     mink = Representation.mink(4).to_expression().get_head()
     return (
-        Bridges,
         D,
         E,
-        Model,
-        Restrict,
         S,
-        TensorReducer,
-        TopologyRules,
         external,
         math,
         mink,
@@ -116,12 +104,12 @@ def _(mo):
 
 
 @app.cell
-def _(D, S, TensorReducer, external, mink, momentum):
+def _(D, S, external, hep, mink, momentum):
     _mu = S("tr_mu")
     _nu = S("tr_nu")
     _k = momentum(10, mink(D))
 
-    rank_two_reducer = TensorReducer(D, integrated=[_k])
+    rank_two_reducer = hep.TensorReducer(D, integrated=[_k])
     rank_two_input = (
         momentum(10, mink(D, _mu))
         * momentum(10, mink(D, _nu))
@@ -159,7 +147,7 @@ def _(mo):
 
 
 @app.cell
-def _(D, S, TensorReducer, external, mink, momentum):
+def _(D, S, external, hep, mink, momentum):
     _indices = [S(f"tr_rank6_mu_{position}") for position in range(6)]
     _k = momentum(20, mink(D))
     _q = momentum(21, mink(D))
@@ -175,7 +163,7 @@ def _(D, S, TensorReducer, external, mink, momentum):
     for _factor in _factors[1:]:
         rank_six_input *= _factor
 
-    rank_six_reducer = TensorReducer(D, integrated=[_k, _q])
+    rank_six_reducer = hep.TensorReducer(D, integrated=[_k, _q])
     rank_six_output = rank_six_reducer.reduce(rank_six_input)
     rank_six_output
     return
@@ -205,7 +193,7 @@ def _(mo):
 
 
 @app.cell
-def _(D, S, TensorReducer, external, mink, momentum, time):
+def _(D, S, external, hep, mink, momentum, time):
     _indices = [S(f"tr_rank20_mu_{position}") for position in range(20)]
     _compact_loop_momentum = momentum(30, mink(D))
     _rank_twenty_factors = []
@@ -220,7 +208,7 @@ def _(D, S, TensorReducer, external, mink, momentum, time):
     for _factor in _rank_twenty_factors[1:]:
         _rank_twenty_input *= _factor
 
-    _reducer = TensorReducer(D, integrated=[_compact_loop_momentum])
+    _reducer = hep.TensorReducer(D, integrated=[_compact_loop_momentum])
     _started = time.perf_counter()
     rank_twenty_output = _reducer.reduce(_rank_twenty_input)
     rank_twenty_seconds = time.perf_counter() - _started
@@ -244,7 +232,7 @@ def _(mo):
 
     A finalized vacuum diagram exposes the same operation directly. The cell
     below generates the two-loop pure-gluon theta vacuum graph from FeynKit's
-    built-in `Model.yang_mills()` model. Its two three-gluon vertices give a rank-two
+    built-in `hep.Model.yang_mills()` model. Its two three-gluon vertices give a rank-two
     momentum numerator. Since the graph has no external legs, every native
     `gammalooprs::Q` is an integrated vacuum momentum and the convenience
     reducer is unambiguous.
@@ -265,7 +253,7 @@ def _(mo):
     numerator. Every contribution retains the scalar numerator prefactor. The
     external-state projector has been consumed by the reduction and is reset
     to one, so it cannot be applied twice. Graph splitting requires a fully
-    contracted projection and raises `TensorReductionError` if Lorentz
+    contracted projection and raises `hep.tensor.TensorReductionError` if Lorentz
     indices remain; use `reduce_tensor_numerator` when tensor-valued output is
     intentional. The original diagram is not mutated. Its topology,
     denominators, and topology ID are preserved in every contribution, while
@@ -277,12 +265,12 @@ def _(mo):
 
 
 @app.cell
-def _(Bridges, Model, Restrict, TopologyRules):
-    _vacuum_model = Model.yang_mills()
+def _(hep):
+    _vacuum_model = hep.Model.yang_mills()
 
     _request = _vacuum_model.process([], []).amplitude(
         loops=2,
-        restrict=Restrict().exclude_particles(
+        restrict=hep.diagram.Restrict().exclude_particles(
             [
                 _particle
                 for _particle in _vacuum_model.particles
@@ -290,11 +278,7 @@ def _(Bridges, Model, Restrict, TopologyRules):
             ]
         ),
         orders={"QCD": 2},
-        topology=TopologyRules(
-            max_vertices=2,
-            bridges=Bridges.one_pi_in_loops(),
-            factorized_loops=1,
-        ),
+        topology=hep.diagram.TopologyRules.one_pi(max_vertices=2, factorized_loops=1),
     )
     _vacuum_result = _request.build(naming="D")
     if len(_vacuum_result) != 1:
@@ -306,8 +290,8 @@ def _(Bridges, Model, Restrict, TopologyRules):
 
 
 @app.cell
-def _(E, TensorReducer, vacuum_diagram):
-    vacuum_reducer = TensorReducer.feynkit(E("4"))
+def _(E, hep, vacuum_diagram):
+    vacuum_reducer = hep.TensorReducer.feynkit(E("4"))
     reduced_diagram_numerator = vacuum_diagram.reduce_tensor_numerator(vacuum_reducer)
     reduced_diagram_numerator
     return (vacuum_reducer,)

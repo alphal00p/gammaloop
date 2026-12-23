@@ -28,6 +28,7 @@ def _():
     import marimo as mo
     import matplotlib.pyplot as plt
     import numpy as np
+    import symbolica.community.hepkit as hep
     from symbolica import (
         E,
         Expression,
@@ -38,7 +39,6 @@ def _():
         S,
         Symbol,
     )
-    from symbolica.community import hepkit as hep
 
     return (
         E,
@@ -81,10 +81,7 @@ def _(hep):
         model.process(["phi"], ["phi", "phi"])
         .amplitude(
             loops=1,
-            topology=hep.TopologyRules.amputated(
-                max_vertices=3,
-                bridges=hep.Bridges.at_most(0),
-            ),
+            topology=hep.diagram.TopologyRules.one_pi(max_vertices=3),
         )
         .build(naming="D")
         .diagrams[0]

@@ -109,14 +109,15 @@ units; `Stroke.thickness` uses points and `Stroke.paint` accepts a typed `Color`
 `help(LayoutSettings)` for all options and their defaults. Invalid options and
 numeric values are rejected when constructing settings.
 
-Particle and momentum presentation uses boolean `hepkit.DiagramStyle` arguments:
+Particle and momentum presentation uses boolean `hep.diagram.DiagramStyle` arguments:
 `show_particle`, `show_momentum`, `show_edge_index`, `show_node_index`,
 `momentum_arrows`, `split_initial_state`, and `debug` (node and edge indices).
 This script example explicitly measures with Chromium before exporting:
 
 // docs-example: compile
 ```python
-from symbolica.community import graph, hepkit
+from symbolica.community import graph
+import symbolica.community.hepkit as hep
 
 settings = graph.RenderSettings(
     layouts=graph.LayoutSettings(impred_steps=100),
@@ -124,7 +125,7 @@ settings = graph.RenderSettings(
         edge_stroke=graph.Stroke(paint=graph.Color("#6f4d85"), thickness=1.2),
     ),
 )
-style = hepkit.DiagramStyle(show_particle=False)
+style = hep.diagram.DiagramStyle(show_particle=False)
 view = diagram.render(momenta=True, config=settings, style=style)
 snapshot = view.measured(browser="chromium")
 snapshot.save("momenta.svg")
@@ -206,7 +207,7 @@ The default preview shows six contributions; `max_diagrams=None` renders all.
 
 ```python
 from symbolica.community.tensor import DisplaySettings
-from symbolica.community.hepkit import RenderSettings
+from symbolica.community.graph import RenderSettings
 
 view = amplitude.render(
     config=RenderSettings(show_momentum=True),

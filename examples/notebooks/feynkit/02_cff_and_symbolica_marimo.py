@@ -38,30 +38,30 @@ def _(mo):
 
 @app.cell
 def _():
-    from symbolica.community.graph import Bridges
-    from symbolica.community.hepkit import Model, TopologyRules
+    import symbolica.community.hepkit as hep
 
-    model = Model.phi3()
-    return Bridges, TopologyRules, model
+    model = hep.Model.phi3()
+    return hep, model
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Generate a one-loop diagram
+
+    `TopologyRules.one_pi()` keeps one-particle-irreducible diagrams, so the
+    one-loop $\phi \to \phi\phi$ request yields the vertex triangle.
+    """)
+    return
 
 
 @app.cell
-def _(Bridges, TopologyRules, model):
+def _(hep, model):
     _request = model.process(["phi"], [9000001, "phi"]).amplitude(
-        loops=(0, 1),
-        topology=TopologyRules.amputated(
-            max_vertices=3,
-            bridges=Bridges.one_pi_in_loops(),
-        ),
+        loops=1,
+        topology=hep.diagram.TopologyRules.one_pi(max_vertices=3),
     )
-    _generated = _request.build(naming="D")
-
-    diagram = next(
-        item
-        for item in _generated.diagrams
-        if item.loop_count == 1
-        and all(edge.source != edge.target for edge in item.edges)
-    )
+    diagram = _request.build(naming="D")[0]
     diagram.validate()
     diagram
     return (diagram,)
@@ -91,7 +91,7 @@ def _(mo):
 
     The diagram owns this conversion. For large graphs, set
     `max_orientations` as an explicit combinatorial guard. The returned
-    `hepkit.CffRepresentation` displays its orientation and family explorer automatically.
+    `hep.energy.CffRepresentation` displays its orientation and family explorer automatically.
     Click an arrowhead to reverse the displayed energy flow, choose a family
     preview, then Shift-click surface factors to compare their graph regions.
     These selections inspect the result; they do not restrict the full sum.
