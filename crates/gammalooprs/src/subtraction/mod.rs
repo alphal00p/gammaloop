@@ -1201,9 +1201,9 @@ mod tests {
         }
     }
 
-    type Q = crate::utils::f128;
+    pub(super) type Q = crate::utils::f128;
 
-    fn q(value: f64) -> F<Q> {
+    pub(super) fn q(value: f64) -> F<Q> {
         F::<Q>::from_f64(value)
     }
 
@@ -1824,7 +1824,7 @@ mod tests {
     /// coefficient `j` of the undamped `1/(ts - r*)^k` is
     /// `(-1)^j C(k+j-1, j) Σ_i C(j, i) r*^(j-i) Δ^(i-k-j)`, whose finite part over `|Δ| < W` is
     /// `2 W^(1-m)/(1-m)` for even `m = k+j-i` and zero for odd `m`.
-    fn lu_rescaled_finite_parts(
+    pub(super) fn lu_rescaled_finite_parts(
         pole_order: u8,
         lu_derivative_order: usize,
         radius_star: F<Q>,
