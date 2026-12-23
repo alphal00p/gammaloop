@@ -131,7 +131,7 @@ anchor = "fn load_selected_at_revision("
 # it; untagged states default to the original layout, so existing original-layout states
 # load unchanged while untagged appended-layout states fail to load). State::load and
 # the version-30 manifest rejection boundary are unchanged.
-# Reviewed 2026-12-23 (pending owner confirmation): the persisted TopologyRules gain the
+# Reviewed 2026-12-23: the persisted TopologyRules gain the
 # leg_insertions veto (QGRAF's onshell), so process definitions move to layout 6 and the state
 # manifest to version 31; architecture-current documents regenerating states through
 # version 30, and version 31 keeps version 30's `integrand/format.toml` LU threshold helper
@@ -655,11 +655,11 @@ anchor = "impl Request {"
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum in a test; staged generation is unchanged.
 # Reviewed 2026-12-18: explicit loop-momentum bases are applied onto the merged group representative after grouping so grouping comparison frames and beam-exchange orbits remain unchanged; conflicting or non-master-only overrides return `GenerationError::InvalidRequest`.
 # No-impact attestation 2026-12-20 (pending owner confirmation): `Run::map_ordered` uses `.with_max_len(1)` for per-diagram Rayon job granularity; stage ownership, deterministic output order, and caller-thread execution are unchanged.
-# Reviewed 2026-12-23 (pending owner confirmation): Request::explain reports the new
+# Reviewed 2026-12-23: Request::explain reports the new
 # TopologyRules::leg_insertions veto (QGRAF onshell) beside self_energies, and a test pins
 # the QGRAF 3.6.10 counts; architecture-current records the leg_insertions distinction, the
 # Option 1 Python stage names and the native names they wrap. Stage ownership is unchanged.
-digest = "c5a82eb475ed804126c37cb3df5272a6166f1fa1"
+digest = "63a57856befbf655fffdad4ef677a647679c40e4"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -2857,7 +2857,7 @@ end_anchor = "# Exercise the embedded Typst watcher"
 # WASM with the same store timestamps used by terminal launchers.
 # Reviewed 2026-11-29: refresh the synthetic dependency lockfile before
 # dropping cached gammaloop-api and clinnet objects that embed the old WASM.
-# No-impact attestation 2026-12-23 (pending owner confirmation): derive the FeynKit
+# No-impact attestation 2026-12-23: derive the FeynKit
 # Python component ids from the live registry for terminal stub checks; registry
 # selection and reusable Cargo artifact construction are unchanged.
 digest = "2f2c2589d561ad1924ffd3e0fd8bd5d815854e46"
@@ -2900,7 +2900,7 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # No-impact attestation 2026-12-19 (pending owner confirmation): stage graph_showcase.py
 # and symbolica/community/__init__.pyi alongside existing Linnet notebook and stub inputs;
 # producer ownership and cache boundaries are unchanged.
-# No-impact attestation 2026-12-23 (pending owner confirmation): stage every generated
+# No-impact attestation 2026-12-23: stage every generated
 # HEPKit stub (package __init__.pyi and one .pyi per domain submodule) instead of the
 # single package stub; producer ownership and cache boundaries are unchanged.
 digest = "28dc709391b83ec0e3497d7298b0733e39d4356d"
@@ -3035,7 +3035,7 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-12-18 (pending owner confirmation): the gammalooprs
 # compileTimeTest roots add six UV run cards read by include_str! test fixtures;
 # production and runtime source-tier ownership are unchanged.
-# No-impact attestation 2026-12-23 (pending owner confirmation): documentation example
+# No-impact attestation 2026-12-23: documentation example
 # inputs and stub targets list every generated HEPKit stub from its directory instead of
 # the single package stub; production and runtime source-tier ownership are unchanged.
 digest = "1022d7ee22fd473695dbfaa7d4370b0ff70a2ec7"
@@ -3112,7 +3112,7 @@ end_anchor = "\nin\n{\n  inherit"
 # The reusable producer stages generated WASM. The check installs the prebuilt host wheel.
 # Static documentation launchers reject references to the Cargo vendor tree.
 # Reviewed 2026-12-07: the publication check also requires the packaged Typst manuals and examples to compile.
-# No-impact attestation 2026-12-23 (pending owner confirmation): stub drift checks,
+# No-impact attestation 2026-12-23: stub drift checks,
 # paired package/docs stub validation and the latest-route assertion cover the HEPKit
 # package and each domain submodule; producer ownership and publication are unchanged.
 digest = "ee540d4f197628d188927e10c8ca7e1559cab284"
