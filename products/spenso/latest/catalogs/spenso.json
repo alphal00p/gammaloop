@@ -758,7 +758,7 @@
             "source": {
               "identifier": "spenso::network::Network",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 1768,
+              "line": 1772,
               "column": 1
             }
           },
@@ -771,7 +771,7 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "Selects and evaluates tensor pairs inside one ready product operation.\n\nThe execution strategy owns graph scheduling. A contraction strategy sees\nthe current ready operation and mutable value store, and returns the leaf\nthat replaces that operation. Implementations may support incremental graph\nrewriting, but they do not own a persistent plan."
+              "body": "Selects and evaluates tensor pairs inside one ready product operation.\n\nThe execution strategy owns graph scheduling. A contraction strategy sees\nthe current ready operation and mutable value store, and returns the leaf\nthat replaces that operation. Implementations may support incremental graph\nrewriting. They do not own a persistent plan, but report their pair choices\nso that an [`super::ExecutionPlan`] can replay them."
             },
             "summary": "Defines how a ready network operation is contracted and whether product subgraphs can be rewritten incrementally.",
             "signature": "pub trait ContractionStrategy < E, L, K, FK, Aind > : Sized {}",
@@ -792,7 +792,7 @@
                 "kind": "associated-const",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Whether this strategy can incrementally rewrite a ready product subgraph in place."
+                  "body": "Whether this strategy can incrementally rewrite a ready product subgraph in place.\n\nExecution plans are neither recorded nor replayed with such a strategy."
                 },
                 "signature": "const SUPPORTS_PARTIAL_GRAPH_REWRITE : bool = …;",
                 "default": null,
@@ -803,9 +803,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Contracts one ready network operation into its replacement leaf."
+                  "body": "Contracts one ready network operation into its replacement leaf.\n\nWhen `replay` is `Some`, products contract those recorded pairs first\n([`ProductContraction::replay`]). When `record` is `Some`, the dense\nsequence of pairs actually contracted is written to it; otherwise no\npair log is allocated."
                 },
-                "signature": "fn\ncontract(executor : & mut E, graph : & NetworkGraph < K, FK, Aind > ,\noperation : & NetworkOperation < FK > , lib : & L,) -> Result < NetworkLeaf <\nK, Aind > , TensorNetworkError < K, FK > > where K : Display, FK : Display;",
+                "signature": "fn\ncontract(executor : & mut E, graph : & NetworkGraph < K, FK, Aind > ,\noperation : & NetworkOperation < FK > , lib : & L, replay : Option < &\nProductPairs > , record : Option < & mut ProductPairs > ,) -> Result <\nNetworkLeaf < K, Aind > , TensorNetworkError < K, FK > > where K : Display, FK\n: Display;",
                 "default": null,
                 "members": []
               },
@@ -824,7 +824,7 @@
             "source": {
               "identifier": "spenso::network::contract::ContractionStrategy",
               "file": "crates/spenso/src/network/contract.rs",
-              "line": 410,
+              "line": 414,
               "column": 1
             }
           },
@@ -837,7 +837,7 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "Schedules ready expression-graph operations during in-place execution.\n\nThis is the graph-level policy. `execute_all` repeatedly discovers\noperations whose children are values, delegates each product's pair choice\nto `C`, and replaces completed subgraphs. It does not create a durable plan:\nscheduling is recomputed from the graph as it is rewritten."
+              "body": "Schedules ready expression-graph operations during in-place execution.\n\nThis is the graph-level policy. `execute_all` repeatedly discovers\noperations whose children are values, delegates each product's pair choice\nto `C`, and replaces completed subgraphs. It does not create a durable plan:\nscheduling is recomputed from the graph as it is rewritten. To reuse the\nschedule and pair choices of a [`Sequential`] execution, record an\n[`ExecutionPlan`] with [`Network::execute_recorded`]."
             },
             "summary": "Defines how an executor repeatedly applies a selected contraction strategy until the strategy's stopping condition is reached.",
             "signature": "pub trait ExecutionStrategy < E, FL, L, K, FK, Aind > where E : ExecuteOp <\nFL, L, K, FK, Aind > , {}",
@@ -868,7 +868,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionStrategy",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 3449,
+              "line": 3476,
               "column": 1
             }
           },
@@ -945,7 +945,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionMode",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 4360,
+              "line": 4387,
               "column": 1
             }
           },
@@ -1020,7 +1020,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionResult",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2943,
+              "line": 2955,
               "column": 1
             }
           },
@@ -1302,6 +1302,28 @@
                     "members": []
                   }
                 ]
+              },
+              {
+                "name": "ExecutionPlanMismatch",
+                "kind": "variant",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "A replayed [`ExecutionPlan`] did not match the structure or connectivity\nof the target network."
+                },
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "UnsupportedPlanStrategy",
+                "kind": "variant",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Recording or replaying an [`ExecutionPlan`] was attempted with a\ncontraction strategy that performs partial in-place graph rewrites."
+                },
+                "signature": null,
+                "default": null,
+                "members": []
               },
               {
                 "name": "NonSelfDualTensorPower",
@@ -1645,7 +1667,7 @@
             "source": {
               "identifier": "spenso::network::TensorNetworkError",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2796,
+              "line": 2800,
               "column": 1
             }
           },
@@ -1792,7 +1814,7 @@
             "source": {
               "identifier": "spenso::network::parsing::NetworkParse",
               "file": "crates/spenso/src/network/parsing/mod.rs",
-              "line": 1897,
+              "line": 1893,
               "column": 1
             }
           },

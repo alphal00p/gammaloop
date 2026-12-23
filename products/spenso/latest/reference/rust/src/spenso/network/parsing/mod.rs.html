@@ -1777,366 +1777,362 @@
 <a href=#1776 id=1776 data-nosnippet>1776</a>        <span class="kw">let </span><span class="kw-2">mut </span>construction = Construction::new();
 <a href=#1777 id=1777 data-nosnippet>1777</a>        <span class="kw">let </span><span class="kw-2">mut </span>results = HashMap::new();
 <a href=#1778 id=1778 data-nosnippet>1778</a>        <span class="kw">let </span><span class="kw-2">mut </span>roots = Vec::new();
-<a href=#1779 id=1779 data-nosnippet>1779</a>        <span class="kw">let </span><span class="kw-2">mut </span>functions = SymbolLib {
-<a href=#1780 id=1780 data-nosnippet>1780</a>            functions: HashMap::new(),
-<a href=#1781 id=1781 data-nosnippet>1781</a>            scalar_functions: HashMap::new(),
-<a href=#1782 id=1782 data-nosnippet>1782</a>            _missing: ErroringLibrary::&lt;Symbol&gt;::new(),
-<a href=#1783 id=1783 data-nosnippet>1783</a>        };
-<a href=#1784 id=1784 data-nosnippet>1784</a>        <span class="kw">let </span><span class="kw-2">mut </span>result_heads = HashMap::new();
-<a href=#1785 id=1785 data-nosnippet>1785</a>        <span class="comment">// SymbolBuilder::build_group reserves all names under Symbolica's state
-<a href=#1786 id=1786 data-nosnippet>1786</a>        // lock and rejects existing symbols, including ones with user hooks.
-<a href=#1787 id=1787 data-nosnippet>1787</a>        // Plain symbol! lookup cannot provide that guarantee.
-<a href=#1788 id=1788 data-nosnippet>1788</a>        </span><span class="kw">static </span>NEXT_BATCH: AtomicU64 = AtomicU64::new(<span class="number">0</span>);
-<a href=#1789 id=1789 data-nosnippet>1789</a>        <span class="kw">let </span>heads = <span class="kw">if </span>values.len() &gt; <span class="number">1 </span>{
-<a href=#1790 id=1790 data-nosnippet>1790</a>            <span class="kw">loop </span>{
-<a href=#1791 id=1791 data-nosnippet>1791</a>                <span class="kw">let </span>batch = NEXT_BATCH.fetch_add(<span class="number">1</span>, Ordering::Relaxed);
-<a href=#1792 id=1792 data-nosnippet>1792</a>                <span class="kw">let </span>builders = (<span class="number">0</span>..values.len())
-<a href=#1793 id=1793 data-nosnippet>1793</a>                    .map(|position| {
-<a href=#1794 id=1794 data-nosnippet>1794</a>                        SymbolBuilder::new(<span class="macro">wrap_symbol!</span>(<span class="macro">format!</span>(
-<a href=#1795 id=1795 data-nosnippet>1795</a>                            <span class="string">"spenso::internal_component_result_{batch}_{position}"
-<a href=#1796 id=1796 data-nosnippet>1796</a>                        </span>)))
-<a href=#1797 id=1797 data-nosnippet>1797</a>                    })
-<a href=#1798 id=1798 data-nosnippet>1798</a>                    .collect();
-<a href=#1799 id=1799 data-nosnippet>1799</a>                <span class="kw">if let </span><span class="prelude-val">Ok</span>(heads) = SymbolBuilder::build_group(builders) {
-<a href=#1800 id=1800 data-nosnippet>1800</a>                    <span class="kw">break </span>heads;
-<a href=#1801 id=1801 data-nosnippet>1801</a>                }
-<a href=#1802 id=1802 data-nosnippet>1802</a>            }
-<a href=#1803 id=1803 data-nosnippet>1803</a>        } <span class="kw">else </span>{
-<a href=#1804 id=1804 data-nosnippet>1804</a>            Vec::new()
-<a href=#1805 id=1805 data-nosnippet>1805</a>        };
-<a href=#1806 id=1806 data-nosnippet>1806</a>        <span class="kw">for </span>(position, <span class="kw-2">&amp;</span>value) <span class="kw">in </span>values.iter().enumerate() {
-<a href=#1807 id=1807 data-nosnippet>1807</a>            <span class="kw">let </span>parsed = value
-<a href=#1808 id=1808 data-nosnippet>1808</a>                .validate_chain_like_nesting()
-<a href=#1809 id=1809 data-nosnippet>1809</a>                .map_err(Into::into)
-<a href=#1810 id=1810 data-nosnippet>1810</a>                .and_then(|()| {
-<a href=#1811 id=1811 data-nosnippet>1811</a>                    <span class="kw">let </span>state = ParseState::&lt;Aind&gt; {
-<a href=#1812 id=1812 data-nosnippet>1812</a>                        chain_scope_validated: <span class="bool-val">true</span>,
-<a href=#1813 id=1813 data-nosnippet>1813</a>                        ..Default::default()
-<a href=#1814 id=1814 data-nosnippet>1814</a>                    };
-<a href=#1815 id=1815 data-nosnippet>1815</a>                    state.reserve_indices(value);
-<a href=#1816 id=1816 data-nosnippet>1816</a>                    <span class="self">Self</span>::try_from_view_impl::&lt;ShadowedStructure&lt;Aind&gt;, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(
-<a href=#1817 id=1817 data-nosnippet>1817</a>                        <span class="kw-2">&amp;mut </span>construction,
-<a href=#1818 id=1818 data-nosnippet>1818</a>                        value,
-<a href=#1819 id=1819 data-nosnippet>1819</a>                        state,
-<a href=#1820 id=1820 data-nosnippet>1820</a>                        <span class="kw-2">&amp;</span>library,
-<a href=#1821 id=1821 data-nosnippet>1821</a>                        <span class="kw-2">&amp;</span>missing,
-<a href=#1822 id=1822 data-nosnippet>1822</a>                        settings,
-<a href=#1823 id=1823 data-nosnippet>1823</a>                        AtomOrView::View,
-<a href=#1824 id=1824 data-nosnippet>1824</a>                    )
-<a href=#1825 id=1825 data-nosnippet>1825</a>                });
-<a href=#1826 id=1826 data-nosnippet>1826</a>            <span class="kw">match </span>parsed {
-<a href=#1827 id=1827 data-nosnippet>1827</a>                <span class="prelude-val">Err</span>(error) =&gt; {
-<a href=#1828 id=1828 data-nosnippet>1828</a>                    results.insert(position, <span class="prelude-val">Err</span>(error));
-<a href=#1829 id=1829 data-nosnippet>1829</a>                }
-<a href=#1830 id=1830 data-nosnippet>1830</a>                <span class="prelude-val">Ok</span>(root) <span class="kw">if </span>values.len() == <span class="number">1 </span>=&gt; {
-<a href=#1831 id=1831 data-nosnippet>1831</a>                    <span class="comment">// In particular, execute a callback-produced open result
-<a href=#1832 id=1832 data-nosnippet>1832</a>                    // before reporting NoScalar, just like ordinary execution.
-<a href=#1833 id=1833 data-nosnippet>1833</a>                    </span><span class="kw">let </span><span class="kw-2">mut </span>network = construction.finish(root);
-<a href=#1834 id=1834 data-nosnippet>1834</a>                    network
-<a href=#1835 id=1835 data-nosnippet>1835</a>                        .execute::&lt;Sequential, MinIntermediateCost, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(<span class="kw-2">&amp;</span>library, <span class="kw-2">&amp;</span>missing)<span class="question-mark">?</span>;
-<a href=#1836 id=1836 data-nosnippet>1836</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="macro">vec!</span>[network.result_scalar().map(Atom::from)]);
-<a href=#1837 id=1837 data-nosnippet>1837</a>                }
-<a href=#1838 id=1838 data-nosnippet>1838</a>                <span class="prelude-val">Ok</span>(root) <span class="kw">if </span>!construction.state(root).is_scalar() =&gt; {
-<a href=#1839 id=1839 data-nosnippet>1839</a>                    results.insert(position, <span class="prelude-val">Err</span>(TensorNetworkError::NoScalar));
-<a href=#1840 id=1840 data-nosnippet>1840</a>                }
-<a href=#1841 id=1841 data-nosnippet>1841</a>                <span class="prelude-val">Ok</span>(root) =&gt; {
-<a href=#1842 id=1842 data-nosnippet>1842</a>                    <span class="comment">// Private operation keys keep independent results separate;
-<a href=#1843 id=1843 data-nosnippet>1843</a>                    // they never enter input syntax or escape this method.
-<a href=#1844 id=1844 data-nosnippet>1844</a>                    </span><span class="kw">let </span>head = heads[position];
-<a href=#1845 id=1845 data-nosnippet>1845</a>                    functions.insert_scalar_fallible(head, <span class="kw">move </span>|value| <span class="prelude-val">Ok</span>(<span class="macro">function!</span>(head, value)));
-<a href=#1846 id=1846 data-nosnippet>1846</a>                    result_heads.insert(head, position);
-<a href=#1847 id=1847 data-nosnippet>1847</a>                    roots.push(construction.function(root, head));
-<a href=#1848 id=1848 data-nosnippet>1848</a>                }
-<a href=#1849 id=1849 data-nosnippet>1849</a>            }
-<a href=#1850 id=1850 data-nosnippet>1850</a>        }
-<a href=#1851 id=1851 data-nosnippet>1851</a>        <span class="kw">if </span>!roots.is_empty() {
-<a href=#1852 id=1852 data-nosnippet>1852</a>            <span class="kw">let </span>root = construction.sum(roots)<span class="question-mark">?</span>;
-<a href=#1853 id=1853 data-nosnippet>1853</a>            <span class="kw">let </span><span class="kw-2">mut </span>network = construction.finish(root);
-<a href=#1854 id=1854 data-nosnippet>1854</a>            network.execute::&lt;Sequential, MinIntermediateCost, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(<span class="kw-2">&amp;</span>library, <span class="kw-2">&amp;</span>functions)<span class="question-mark">?</span>;
-<a href=#1855 id=1855 data-nosnippet>1855</a>            <span class="kw">let </span>result = Atom::from(network.result_scalar()<span class="question-mark">?</span>);
-<a href=#1856 id=1856 data-nosnippet>1856</a>            <span class="kw">let </span>terms = <span class="kw">match </span>result.as_view() {
-<a href=#1857 id=1857 data-nosnippet>1857</a>                AtomView::Add(sum) =&gt; sum.iter().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
-<a href=#1858 id=1858 data-nosnippet>1858</a>                value =&gt; <span class="macro">vec!</span>[value],
-<a href=#1859 id=1859 data-nosnippet>1859</a>            };
-<a href=#1860 id=1860 data-nosnippet>1860</a>            <span class="kw">for </span>term <span class="kw">in </span>terms {
-<a href=#1861 id=1861 data-nosnippet>1861</a>                <span class="kw">let </span>AtomView::Fun(function) = term <span class="kw">else </span>{
-<a href=#1862 id=1862 data-nosnippet>1862</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"component result lost its argument boundary"</span>).into());
-<a href=#1863 id=1863 data-nosnippet>1863</a>                };
-<a href=#1864 id=1864 data-nosnippet>1864</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(position) = result_heads.remove(<span class="kw-2">&amp;</span>function.get_symbol()) <span class="kw">else </span>{
-<a href=#1865 id=1865 data-nosnippet>1865</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"unrecognized component result boundary"</span>).into());
+<a href=#1779 id=1779 data-nosnippet>1779</a>        <span class="kw">let </span><span class="kw-2">mut </span>functions = SymbolLib::new(ErroringLibrary::&lt;Symbol&gt;::new());
+<a href=#1780 id=1780 data-nosnippet>1780</a>        <span class="kw">let </span><span class="kw-2">mut </span>result_heads = HashMap::new();
+<a href=#1781 id=1781 data-nosnippet>1781</a>        <span class="comment">// SymbolBuilder::build_group reserves all names under Symbolica's state
+<a href=#1782 id=1782 data-nosnippet>1782</a>        // lock and rejects existing symbols, including ones with user hooks.
+<a href=#1783 id=1783 data-nosnippet>1783</a>        // Plain symbol! lookup cannot provide that guarantee.
+<a href=#1784 id=1784 data-nosnippet>1784</a>        </span><span class="kw">static </span>NEXT_BATCH: AtomicU64 = AtomicU64::new(<span class="number">0</span>);
+<a href=#1785 id=1785 data-nosnippet>1785</a>        <span class="kw">let </span>heads = <span class="kw">if </span>values.len() &gt; <span class="number">1 </span>{
+<a href=#1786 id=1786 data-nosnippet>1786</a>            <span class="kw">loop </span>{
+<a href=#1787 id=1787 data-nosnippet>1787</a>                <span class="kw">let </span>batch = NEXT_BATCH.fetch_add(<span class="number">1</span>, Ordering::Relaxed);
+<a href=#1788 id=1788 data-nosnippet>1788</a>                <span class="kw">let </span>builders = (<span class="number">0</span>..values.len())
+<a href=#1789 id=1789 data-nosnippet>1789</a>                    .map(|position| {
+<a href=#1790 id=1790 data-nosnippet>1790</a>                        SymbolBuilder::new(<span class="macro">wrap_symbol!</span>(<span class="macro">format!</span>(
+<a href=#1791 id=1791 data-nosnippet>1791</a>                            <span class="string">"spenso::internal_component_result_{batch}_{position}"
+<a href=#1792 id=1792 data-nosnippet>1792</a>                        </span>)))
+<a href=#1793 id=1793 data-nosnippet>1793</a>                    })
+<a href=#1794 id=1794 data-nosnippet>1794</a>                    .collect();
+<a href=#1795 id=1795 data-nosnippet>1795</a>                <span class="kw">if let </span><span class="prelude-val">Ok</span>(heads) = SymbolBuilder::build_group(builders) {
+<a href=#1796 id=1796 data-nosnippet>1796</a>                    <span class="kw">break </span>heads;
+<a href=#1797 id=1797 data-nosnippet>1797</a>                }
+<a href=#1798 id=1798 data-nosnippet>1798</a>            }
+<a href=#1799 id=1799 data-nosnippet>1799</a>        } <span class="kw">else </span>{
+<a href=#1800 id=1800 data-nosnippet>1800</a>            Vec::new()
+<a href=#1801 id=1801 data-nosnippet>1801</a>        };
+<a href=#1802 id=1802 data-nosnippet>1802</a>        <span class="kw">for </span>(position, <span class="kw-2">&amp;</span>value) <span class="kw">in </span>values.iter().enumerate() {
+<a href=#1803 id=1803 data-nosnippet>1803</a>            <span class="kw">let </span>parsed = value
+<a href=#1804 id=1804 data-nosnippet>1804</a>                .validate_chain_like_nesting()
+<a href=#1805 id=1805 data-nosnippet>1805</a>                .map_err(Into::into)
+<a href=#1806 id=1806 data-nosnippet>1806</a>                .and_then(|()| {
+<a href=#1807 id=1807 data-nosnippet>1807</a>                    <span class="kw">let </span>state = ParseState::&lt;Aind&gt; {
+<a href=#1808 id=1808 data-nosnippet>1808</a>                        chain_scope_validated: <span class="bool-val">true</span>,
+<a href=#1809 id=1809 data-nosnippet>1809</a>                        ..Default::default()
+<a href=#1810 id=1810 data-nosnippet>1810</a>                    };
+<a href=#1811 id=1811 data-nosnippet>1811</a>                    state.reserve_indices(value);
+<a href=#1812 id=1812 data-nosnippet>1812</a>                    <span class="self">Self</span>::try_from_view_impl::&lt;ShadowedStructure&lt;Aind&gt;, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(
+<a href=#1813 id=1813 data-nosnippet>1813</a>                        <span class="kw-2">&amp;mut </span>construction,
+<a href=#1814 id=1814 data-nosnippet>1814</a>                        value,
+<a href=#1815 id=1815 data-nosnippet>1815</a>                        state,
+<a href=#1816 id=1816 data-nosnippet>1816</a>                        <span class="kw-2">&amp;</span>library,
+<a href=#1817 id=1817 data-nosnippet>1817</a>                        <span class="kw-2">&amp;</span>missing,
+<a href=#1818 id=1818 data-nosnippet>1818</a>                        settings,
+<a href=#1819 id=1819 data-nosnippet>1819</a>                        AtomOrView::View,
+<a href=#1820 id=1820 data-nosnippet>1820</a>                    )
+<a href=#1821 id=1821 data-nosnippet>1821</a>                });
+<a href=#1822 id=1822 data-nosnippet>1822</a>            <span class="kw">match </span>parsed {
+<a href=#1823 id=1823 data-nosnippet>1823</a>                <span class="prelude-val">Err</span>(error) =&gt; {
+<a href=#1824 id=1824 data-nosnippet>1824</a>                    results.insert(position, <span class="prelude-val">Err</span>(error));
+<a href=#1825 id=1825 data-nosnippet>1825</a>                }
+<a href=#1826 id=1826 data-nosnippet>1826</a>                <span class="prelude-val">Ok</span>(root) <span class="kw">if </span>values.len() == <span class="number">1 </span>=&gt; {
+<a href=#1827 id=1827 data-nosnippet>1827</a>                    <span class="comment">// In particular, execute a callback-produced open result
+<a href=#1828 id=1828 data-nosnippet>1828</a>                    // before reporting NoScalar, just like ordinary execution.
+<a href=#1829 id=1829 data-nosnippet>1829</a>                    </span><span class="kw">let </span><span class="kw-2">mut </span>network = construction.finish(root);
+<a href=#1830 id=1830 data-nosnippet>1830</a>                    network
+<a href=#1831 id=1831 data-nosnippet>1831</a>                        .execute::&lt;Sequential, MinIntermediateCost, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(<span class="kw-2">&amp;</span>library, <span class="kw-2">&amp;</span>missing)<span class="question-mark">?</span>;
+<a href=#1832 id=1832 data-nosnippet>1832</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="macro">vec!</span>[network.result_scalar().map(Atom::from)]);
+<a href=#1833 id=1833 data-nosnippet>1833</a>                }
+<a href=#1834 id=1834 data-nosnippet>1834</a>                <span class="prelude-val">Ok</span>(root) <span class="kw">if </span>!construction.state(root).is_scalar() =&gt; {
+<a href=#1835 id=1835 data-nosnippet>1835</a>                    results.insert(position, <span class="prelude-val">Err</span>(TensorNetworkError::NoScalar));
+<a href=#1836 id=1836 data-nosnippet>1836</a>                }
+<a href=#1837 id=1837 data-nosnippet>1837</a>                <span class="prelude-val">Ok</span>(root) =&gt; {
+<a href=#1838 id=1838 data-nosnippet>1838</a>                    <span class="comment">// Private operation keys keep independent results separate;
+<a href=#1839 id=1839 data-nosnippet>1839</a>                    // they never enter input syntax or escape this method.
+<a href=#1840 id=1840 data-nosnippet>1840</a>                    </span><span class="kw">let </span>head = heads[position];
+<a href=#1841 id=1841 data-nosnippet>1841</a>                    functions.insert_scalar_fallible(head, <span class="kw">move </span>|value| <span class="prelude-val">Ok</span>(<span class="macro">function!</span>(head, value)));
+<a href=#1842 id=1842 data-nosnippet>1842</a>                    result_heads.insert(head, position);
+<a href=#1843 id=1843 data-nosnippet>1843</a>                    roots.push(construction.function(root, head));
+<a href=#1844 id=1844 data-nosnippet>1844</a>                }
+<a href=#1845 id=1845 data-nosnippet>1845</a>            }
+<a href=#1846 id=1846 data-nosnippet>1846</a>        }
+<a href=#1847 id=1847 data-nosnippet>1847</a>        <span class="kw">if </span>!roots.is_empty() {
+<a href=#1848 id=1848 data-nosnippet>1848</a>            <span class="kw">let </span>root = construction.sum(roots)<span class="question-mark">?</span>;
+<a href=#1849 id=1849 data-nosnippet>1849</a>            <span class="kw">let </span><span class="kw-2">mut </span>network = construction.finish(root);
+<a href=#1850 id=1850 data-nosnippet>1850</a>            network.execute::&lt;Sequential, MinIntermediateCost, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(<span class="kw-2">&amp;</span>library, <span class="kw-2">&amp;</span>functions)<span class="question-mark">?</span>;
+<a href=#1851 id=1851 data-nosnippet>1851</a>            <span class="kw">let </span>result = Atom::from(network.result_scalar()<span class="question-mark">?</span>);
+<a href=#1852 id=1852 data-nosnippet>1852</a>            <span class="kw">let </span>terms = <span class="kw">match </span>result.as_view() {
+<a href=#1853 id=1853 data-nosnippet>1853</a>                AtomView::Add(sum) =&gt; sum.iter().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#1854 id=1854 data-nosnippet>1854</a>                value =&gt; <span class="macro">vec!</span>[value],
+<a href=#1855 id=1855 data-nosnippet>1855</a>            };
+<a href=#1856 id=1856 data-nosnippet>1856</a>            <span class="kw">for </span>term <span class="kw">in </span>terms {
+<a href=#1857 id=1857 data-nosnippet>1857</a>                <span class="kw">let </span>AtomView::Fun(function) = term <span class="kw">else </span>{
+<a href=#1858 id=1858 data-nosnippet>1858</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"component result lost its argument boundary"</span>).into());
+<a href=#1859 id=1859 data-nosnippet>1859</a>                };
+<a href=#1860 id=1860 data-nosnippet>1860</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(position) = result_heads.remove(<span class="kw-2">&amp;</span>function.get_symbol()) <span class="kw">else </span>{
+<a href=#1861 id=1861 data-nosnippet>1861</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"unrecognized component result boundary"</span>).into());
+<a href=#1862 id=1862 data-nosnippet>1862</a>                };
+<a href=#1863 id=1863 data-nosnippet>1863</a>                <span class="kw">let </span><span class="kw-2">mut </span>arguments = function.iter();
+<a href=#1864 id=1864 data-nosnippet>1864</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(value) = arguments.next() <span class="kw">else </span>{
+<a href=#1865 id=1865 data-nosnippet>1865</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"empty component result boundary"</span>).into());
 <a href=#1866 id=1866 data-nosnippet>1866</a>                };
-<a href=#1867 id=1867 data-nosnippet>1867</a>                <span class="kw">let </span><span class="kw-2">mut </span>arguments = function.iter();
-<a href=#1868 id=1868 data-nosnippet>1868</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(value) = arguments.next() <span class="kw">else </span>{
-<a href=#1869 id=1869 data-nosnippet>1869</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"empty component result boundary"</span>).into());
-<a href=#1870 id=1870 data-nosnippet>1870</a>                };
-<a href=#1871 id=1871 data-nosnippet>1871</a>                <span class="kw">if </span>arguments.next().is_some() {
-<a href=#1872 id=1872 data-nosnippet>1872</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"component result has multiple values"</span>).into());
-<a href=#1873 id=1873 data-nosnippet>1873</a>                }
-<a href=#1874 id=1874 data-nosnippet>1874</a>                results.insert(position, <span class="prelude-val">Ok</span>(value.to_owned()));
-<a href=#1875 id=1875 data-nosnippet>1875</a>            }
-<a href=#1876 id=1876 data-nosnippet>1876</a>            <span class="kw">if </span>!result_heads.is_empty() {
-<a href=#1877 id=1877 data-nosnippet>1877</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"component execution lost an independent result"</span>).into());
-<a href=#1878 id=1878 data-nosnippet>1878</a>            }
-<a href=#1879 id=1879 data-nosnippet>1879</a>        }
-<a href=#1880 id=1880 data-nosnippet>1880</a>        <span class="prelude-val">Ok</span>((<span class="number">0</span>..values.len())
-<a href=#1881 id=1881 data-nosnippet>1881</a>            .map(|position| {
-<a href=#1882 id=1882 data-nosnippet>1882</a>                results
-<a href=#1883 id=1883 data-nosnippet>1883</a>                    .remove(<span class="kw-2">&amp;</span>position)
-<a href=#1884 id=1884 data-nosnippet>1884</a>                    .expect(<span class="string">"every input has an admission or component result"</span>)
-<a href=#1885 id=1885 data-nosnippet>1885</a>            })
-<a href=#1886 id=1886 data-nosnippet>1886</a>            .collect())
-<a href=#1887 id=1887 data-nosnippet>1887</a>    }
+<a href=#1867 id=1867 data-nosnippet>1867</a>                <span class="kw">if </span>arguments.next().is_some() {
+<a href=#1868 id=1868 data-nosnippet>1868</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"component result has multiple values"</span>).into());
+<a href=#1869 id=1869 data-nosnippet>1869</a>                }
+<a href=#1870 id=1870 data-nosnippet>1870</a>                results.insert(position, <span class="prelude-val">Ok</span>(value.to_owned()));
+<a href=#1871 id=1871 data-nosnippet>1871</a>            }
+<a href=#1872 id=1872 data-nosnippet>1872</a>            <span class="kw">if </span>!result_heads.is_empty() {
+<a href=#1873 id=1873 data-nosnippet>1873</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(<span class="string">"component execution lost an independent result"</span>).into());
+<a href=#1874 id=1874 data-nosnippet>1874</a>            }
+<a href=#1875 id=1875 data-nosnippet>1875</a>        }
+<a href=#1876 id=1876 data-nosnippet>1876</a>        <span class="prelude-val">Ok</span>((<span class="number">0</span>..values.len())
+<a href=#1877 id=1877 data-nosnippet>1877</a>            .map(|position| {
+<a href=#1878 id=1878 data-nosnippet>1878</a>                results
+<a href=#1879 id=1879 data-nosnippet>1879</a>                    .remove(<span class="kw-2">&amp;</span>position)
+<a href=#1880 id=1880 data-nosnippet>1880</a>                    .expect(<span class="string">"every input has an admission or component result"</span>)
+<a href=#1881 id=1881 data-nosnippet>1881</a>            })
+<a href=#1882 id=1882 data-nosnippet>1882</a>            .collect())
+<a href=#1883 id=1883 data-nosnippet>1883</a>    }
+<a href=#1884 id=1884 data-nosnippet>1884</a>
+<a href=#1885 id=1885 data-nosnippet>1885</a>    <span class="doccomment">/// Materialize all components using the MinIntermediateCost policy.
+<a href=#1886 id=1886 data-nosnippet>1886</a>    </span><span class="kw">pub fn </span>simple_execute(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#1887 id=1887 data-nosnippet>1887</a>        <span class="kw">let </span>lib = DummyLibrary::&lt;<span class="kw">_</span>&gt;::new();
 <a href=#1888 id=1888 data-nosnippet>1888</a>
-<a href=#1889 id=1889 data-nosnippet>1889</a>    <span class="doccomment">/// Materialize all components using the MinIntermediateCost policy.
-<a href=#1890 id=1890 data-nosnippet>1890</a>    </span><span class="kw">pub fn </span>simple_execute(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
-<a href=#1891 id=1891 data-nosnippet>1891</a>        <span class="kw">let </span>lib = DummyLibrary::&lt;<span class="kw">_</span>&gt;::new();
-<a href=#1892 id=1892 data-nosnippet>1892</a>
-<a href=#1893 id=1893 data-nosnippet>1893</a>        <span class="self">self</span>.execute::&lt;Sequential, MinIntermediateCost, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(<span class="kw-2">&amp;</span>lib, <span class="kw-2">&amp;</span>ErroringLibrary::new())
-<a href=#1894 id=1894 data-nosnippet>1894</a>            .unwrap();
-<a href=#1895 id=1895 data-nosnippet>1895</a>    }
-<a href=#1896 id=1896 data-nosnippet>1896</a>}
-<a href=#1897 id=1897 data-nosnippet>1897</a><span class="kw">pub trait </span>NetworkParse {
-<a href=#1898 id=1898 data-nosnippet>1898</a>    <span class="doccomment">/// Parses this symbolic expression into a parameterized tensor network using `settings`.
-<a href=#1899 id=1899 data-nosnippet>1899</a>    </span><span class="attr">#[allow(clippy::result_large_err)]
-<a href=#1900 id=1900 data-nosnippet>1900</a>    </span><span class="kw">fn </span>parse_to_atom_net&lt;Aind: AbsInd + DummyAind + ParseableAind&gt;(
-<a href=#1901 id=1901 data-nosnippet>1901</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#1902 id=1902 data-nosnippet>1902</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
-<a href=#1903 id=1903 data-nosnippet>1903</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;ParamNet&lt;Aind&gt;, TensorNetworkError&lt;DummyKey, Symbol&gt;&gt;;
-<a href=#1904 id=1904 data-nosnippet>1904</a>}
-<a href=#1905 id=1905 data-nosnippet>1905</a>
-<a href=#1906 id=1906 data-nosnippet>1906</a><span class="kw">impl </span>NetworkParse <span class="kw">for </span>Atom {
-<a href=#1907 id=1907 data-nosnippet>1907</a>    <span class="kw">fn </span>parse_to_atom_net&lt;Aind: AbsInd + DummyAind + ParseableAind&gt;(
-<a href=#1908 id=1908 data-nosnippet>1908</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#1909 id=1909 data-nosnippet>1909</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
-<a href=#1910 id=1910 data-nosnippet>1910</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;ParamNet&lt;Aind&gt;, TensorNetworkError&lt;DummyKey, Symbol&gt;&gt; {
-<a href=#1911 id=1911 data-nosnippet>1911</a>        <span class="self">self</span>.as_view().parse_to_atom_net::&lt;Aind&gt;(settings)
-<a href=#1912 id=1912 data-nosnippet>1912</a>    }
-<a href=#1913 id=1913 data-nosnippet>1913</a>}
-<a href=#1914 id=1914 data-nosnippet>1914</a>
-<a href=#1915 id=1915 data-nosnippet>1915</a><span class="kw">impl </span>NetworkParse <span class="kw">for </span>AtomView&lt;<span class="lifetime">'_</span>&gt; {
-<a href=#1916 id=1916 data-nosnippet>1916</a>    <span class="kw">fn </span>parse_to_atom_net&lt;Aind: AbsInd + DummyAind + ParseableAind&gt;(
-<a href=#1917 id=1917 data-nosnippet>1917</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#1918 id=1918 data-nosnippet>1918</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
-<a href=#1919 id=1919 data-nosnippet>1919</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;ParamNet&lt;Aind&gt;, TensorNetworkError&lt;DummyKey, Symbol&gt;&gt; {
-<a href=#1920 id=1920 data-nosnippet>1920</a>        <span class="kw">let </span>lib = DummyLibrary::&lt;ParamTensor&lt;ShadowedStructure&lt;Aind&gt;&gt;&gt;::new();
+<a href=#1889 id=1889 data-nosnippet>1889</a>        <span class="self">self</span>.execute::&lt;Sequential, MinIntermediateCost, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>&gt;(<span class="kw-2">&amp;</span>lib, <span class="kw-2">&amp;</span>ErroringLibrary::new())
+<a href=#1890 id=1890 data-nosnippet>1890</a>            .unwrap();
+<a href=#1891 id=1891 data-nosnippet>1891</a>    }
+<a href=#1892 id=1892 data-nosnippet>1892</a>}
+<a href=#1893 id=1893 data-nosnippet>1893</a><span class="kw">pub trait </span>NetworkParse {
+<a href=#1894 id=1894 data-nosnippet>1894</a>    <span class="doccomment">/// Parses this symbolic expression into a parameterized tensor network using `settings`.
+<a href=#1895 id=1895 data-nosnippet>1895</a>    </span><span class="attr">#[allow(clippy::result_large_err)]
+<a href=#1896 id=1896 data-nosnippet>1896</a>    </span><span class="kw">fn </span>parse_to_atom_net&lt;Aind: AbsInd + DummyAind + ParseableAind&gt;(
+<a href=#1897 id=1897 data-nosnippet>1897</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#1898 id=1898 data-nosnippet>1898</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
+<a href=#1899 id=1899 data-nosnippet>1899</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;ParamNet&lt;Aind&gt;, TensorNetworkError&lt;DummyKey, Symbol&gt;&gt;;
+<a href=#1900 id=1900 data-nosnippet>1900</a>}
+<a href=#1901 id=1901 data-nosnippet>1901</a>
+<a href=#1902 id=1902 data-nosnippet>1902</a><span class="kw">impl </span>NetworkParse <span class="kw">for </span>Atom {
+<a href=#1903 id=1903 data-nosnippet>1903</a>    <span class="kw">fn </span>parse_to_atom_net&lt;Aind: AbsInd + DummyAind + ParseableAind&gt;(
+<a href=#1904 id=1904 data-nosnippet>1904</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#1905 id=1905 data-nosnippet>1905</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
+<a href=#1906 id=1906 data-nosnippet>1906</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;ParamNet&lt;Aind&gt;, TensorNetworkError&lt;DummyKey, Symbol&gt;&gt; {
+<a href=#1907 id=1907 data-nosnippet>1907</a>        <span class="self">self</span>.as_view().parse_to_atom_net::&lt;Aind&gt;(settings)
+<a href=#1908 id=1908 data-nosnippet>1908</a>    }
+<a href=#1909 id=1909 data-nosnippet>1909</a>}
+<a href=#1910 id=1910 data-nosnippet>1910</a>
+<a href=#1911 id=1911 data-nosnippet>1911</a><span class="kw">impl </span>NetworkParse <span class="kw">for </span>AtomView&lt;<span class="lifetime">'_</span>&gt; {
+<a href=#1912 id=1912 data-nosnippet>1912</a>    <span class="kw">fn </span>parse_to_atom_net&lt;Aind: AbsInd + DummyAind + ParseableAind&gt;(
+<a href=#1913 id=1913 data-nosnippet>1913</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#1914 id=1914 data-nosnippet>1914</a>        settings: <span class="kw-2">&amp;</span>ParseSettings,
+<a href=#1915 id=1915 data-nosnippet>1915</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;ParamNet&lt;Aind&gt;, TensorNetworkError&lt;DummyKey, Symbol&gt;&gt; {
+<a href=#1916 id=1916 data-nosnippet>1916</a>        <span class="kw">let </span>lib = DummyLibrary::&lt;ParamTensor&lt;ShadowedStructure&lt;Aind&gt;&gt;&gt;::new();
+<a href=#1917 id=1917 data-nosnippet>1917</a>
+<a href=#1918 id=1918 data-nosnippet>1918</a>        ParamNet::&lt;Aind&gt;::try_from_view::&lt;ShadowedStructure&lt;Aind&gt;, <span class="kw">_</span>&gt;(<span class="kw-2">*</span><span class="self">self</span>, <span class="kw-2">&amp;</span>lib, settings)
+<a href=#1919 id=1919 data-nosnippet>1919</a>    }
+<a href=#1920 id=1920 data-nosnippet>1920</a>}
 <a href=#1921 id=1921 data-nosnippet>1921</a>
-<a href=#1922 id=1922 data-nosnippet>1922</a>        ParamNet::&lt;Aind&gt;::try_from_view::&lt;ShadowedStructure&lt;Aind&gt;, <span class="kw">_</span>&gt;(<span class="kw-2">*</span><span class="self">self</span>, <span class="kw-2">&amp;</span>lib, settings)
-<a href=#1923 id=1923 data-nosnippet>1923</a>    }
-<a href=#1924 id=1924 data-nosnippet>1924</a>}
-<a href=#1925 id=1925 data-nosnippet>1925</a>
-<a href=#1926 id=1926 data-nosnippet>1926</a><span class="attr">#[cfg(test)]
-<a href=#1927 id=1927 data-nosnippet>1927</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>scalar_batch_tests {
-<a href=#1928 id=1928 data-nosnippet>1928</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#1929 id=1929 data-nosnippet>1929</a>    <span class="kw">use crate</span>::{network::library::symbolic::ETS, structure::representation};
-<a href=#1930 id=1930 data-nosnippet>1930</a>    <span class="kw">use </span>std::sync::{Arc, Mutex};
-<a href=#1931 id=1931 data-nosnippet>1931</a>    <span class="kw">use </span>symbolica::{function, parse_lit};
-<a href=#1932 id=1932 data-nosnippet>1932</a>
-<a href=#1933 id=1933 data-nosnippet>1933</a>    <span class="attr">#[test]
-<a href=#1934 id=1934 data-nosnippet>1934</a>    </span><span class="kw">fn </span>scalar_batch_preserves_independent_admission_and_zero_results() {
-<a href=#1935 id=1935 data-nosnippet>1935</a>        representation::initialize();
-<a href=#1936 id=1936 data-nosnippet>1936</a>        <span class="kw">let </span>p = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_test::p"</span>);
-<a href=#1937 id=1937 data-nosnippet>1937</a>        <span class="kw">let </span>q = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_test::q"</span>);
-<a href=#1938 id=1938 data-nosnippet>1938</a>        <span class="kw">let </span>dot = |rep: Atom| <span class="macro">function!</span>(ETS.metric, <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>rep), <span class="macro">function!</span>(q, <span class="kw-2">&amp;</span>rep));
-<a href=#1939 id=1939 data-nosnippet>1939</a>        <span class="kw">let </span>finite = dot(<span class="macro">parse_lit!</span>(spenso::mink(<span class="number">2</span>)));
-<a href=#1940 id=1940 data-nosnippet>1940</a>        <span class="kw">let </span>symbolic = dot(<span class="macro">parse_lit!</span>(spenso::mink(scalar_batch_test::D)));
-<a href=#1941 id=1941 data-nosnippet>1941</a>        <span class="kw">let </span>zero = Atom::Zero;
-<a href=#1942 id=1942 data-nosnippet>1942</a>        <span class="kw">let </span>values = [<span class="kw-2">&amp;</span>finite, <span class="kw-2">&amp;</span>symbolic, <span class="kw-2">&amp;</span>zero];
-<a href=#1943 id=1943 data-nosnippet>1943</a>        <span class="kw">let </span>inputs = values
-<a href=#1944 id=1944 data-nosnippet>1944</a>            .iter()
-<a href=#1945 id=1945 data-nosnippet>1945</a>            .map(|value| value.as_view())
-<a href=#1946 id=1946 data-nosnippet>1946</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#1947 id=1947 data-nosnippet>1947</a>        <span class="kw">let </span>settings = ParseSettings::default();
-<a href=#1948 id=1948 data-nosnippet>1948</a>        <span class="kw">let </span><span class="kw-2">mut </span>actual =
-<a href=#1949 id=1949 data-nosnippet>1949</a>            ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>inputs, <span class="kw-2">&amp;</span>settings).unwrap();
-<a href=#1950 id=1950 data-nosnippet>1950</a>        <span class="kw">let </span><span class="kw-2">mut </span>reference = finite
-<a href=#1951 id=1951 data-nosnippet>1951</a>            .parse_to_atom_net::&lt;AbstractIndex&gt;(<span class="kw-2">&amp;</span>settings)
-<a href=#1952 id=1952 data-nosnippet>1952</a>            .unwrap();
-<a href=#1953 id=1953 data-nosnippet>1953</a>        reference.simple_execute();
-<a href=#1954 id=1954 data-nosnippet>1954</a>        <span class="macro">assert_eq!</span>(
-<a href=#1955 id=1955 data-nosnippet>1955</a>            actual.remove(<span class="number">0</span>).unwrap(),
-<a href=#1956 id=1956 data-nosnippet>1956</a>            Atom::from(reference.result_scalar().unwrap())
-<a href=#1957 id=1957 data-nosnippet>1957</a>        );
-<a href=#1958 id=1958 data-nosnippet>1958</a>        <span class="macro">assert!</span>(actual.remove(<span class="number">0</span>).is_err());
-<a href=#1959 id=1959 data-nosnippet>1959</a>        <span class="macro">assert_eq!</span>(actual.remove(<span class="number">0</span>).unwrap(), Atom::Zero);
-<a href=#1960 id=1960 data-nosnippet>1960</a>        <span class="macro">assert!</span>(
-<a href=#1961 id=1961 data-nosnippet>1961</a>            ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>[], <span class="kw-2">&amp;</span>settings)
-<a href=#1962 id=1962 data-nosnippet>1962</a>                .unwrap()
-<a href=#1963 id=1963 data-nosnippet>1963</a>                .is_empty()
-<a href=#1964 id=1964 data-nosnippet>1964</a>        );
-<a href=#1965 id=1965 data-nosnippet>1965</a>    }
-<a href=#1966 id=1966 data-nosnippet>1966</a>
-<a href=#1967 id=1967 data-nosnippet>1967</a>    <span class="attr">#[test]
-<a href=#1968 id=1968 data-nosnippet>1968</a>    </span><span class="kw">fn </span>scalar_batch_keeps_callback_created_contractions_and_fresh_input_scopes() {
-<a href=#1969 id=1969 data-nosnippet>1969</a>        representation::initialize();
-<a href=#1970 id=1970 data-nosnippet>1970</a>        <span class="kw">let </span>matrix = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_callback::M"</span>);
-<a href=#1971 id=1971 data-nosnippet>1971</a>        <span class="kw">let </span>vector = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_callback::V"</span>);
-<a href=#1972 id=1972 data-nosnippet>1972</a>        <span class="kw">let </span>other = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_callback::B"</span>);
-<a href=#1973 id=1973 data-nosnippet>1973</a>        <span class="kw">let </span>calls = Arc::new(Mutex::new(Vec::new()));
-<a href=#1974 id=1974 data-nosnippet>1974</a>        <span class="kw">let </span>observed = Arc::clone(<span class="kw-2">&amp;</span>calls);
-<a href=#1975 id=1975 data-nosnippet>1975</a>        <span class="kw">let </span>p = <span class="macro">crate::tensor_symbol!</span>(
-<a href=#1976 id=1976 data-nosnippet>1976</a>            <span class="string">"scalar_batch_callback::P"</span>,
-<a href=#1977 id=1977 data-nosnippet>1977</a>            norm = <span class="kw">move </span>|view, output| {
-<a href=#1978 id=1978 data-nosnippet>1978</a>                <span class="kw">let </span>AtomView::Fun(function) = view <span class="kw">else </span>{
-<a href=#1979 id=1979 data-nosnippet>1979</a>                    <span class="kw">return</span>;
-<a href=#1980 id=1980 data-nosnippet>1980</a>                };
-<a href=#1981 id=1981 data-nosnippet>1981</a>                <span class="kw">let </span>argument = function.iter().next().unwrap();
-<a href=#1982 id=1982 data-nosnippet>1982</a>                <span class="kw">if </span>SlotMatcher::default()
-<a href=#1983 id=1983 data-nosnippet>1983</a>                    .parse::&lt;LibraryRep, AbstractIndex&gt;(argument)
-<a href=#1984 id=1984 data-nosnippet>1984</a>                    .is_ok()
-<a href=#1985 id=1985 data-nosnippet>1985</a>                {
-<a href=#1986 id=1986 data-nosnippet>1986</a>                    observed.lock().unwrap().push(argument.to_owned());
-<a href=#1987 id=1987 data-nosnippet>1987</a>                    <span class="kw">let </span>internal = <span class="macro">parse_lit!</span>(spenso::mink(<span class="number">2</span>, <span class="number">77</span>));
-<a href=#1988 id=1988 data-nosnippet>1988</a>                    <span class="kw-2">**</span>output =
-<a href=#1989 id=1989 data-nosnippet>1989</a>                        <span class="macro">function!</span>(matrix, argument, <span class="kw-2">&amp;</span>internal) * <span class="macro">function!</span>(vector, <span class="kw-2">&amp;</span>internal);
-<a href=#1990 id=1990 data-nosnippet>1990</a>                }
-<a href=#1991 id=1991 data-nosnippet>1991</a>            }
-<a href=#1992 id=1992 data-nosnippet>1992</a>        );
-<a href=#1993 id=1993 data-nosnippet>1993</a>        <span class="kw">let </span>rep = <span class="macro">parse_lit!</span>(spenso::mink(<span class="number">2</span>));
-<a href=#1994 id=1994 data-nosnippet>1994</a>        <span class="kw">let </span>first = <span class="macro">function!</span>(ETS.metric, <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>rep), <span class="macro">function!</span>(other, <span class="number">1</span>, <span class="kw-2">&amp;</span>rep));
-<a href=#1995 id=1995 data-nosnippet>1995</a>        <span class="kw">let </span>second = <span class="macro">function!</span>(ETS.metric, <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>rep), <span class="macro">function!</span>(other, <span class="number">2</span>, <span class="kw-2">&amp;</span>rep));
-<a href=#1996 id=1996 data-nosnippet>1996</a>        <span class="kw">let </span>inputs = [first.as_view(), second.as_view()];
-<a href=#1997 id=1997 data-nosnippet>1997</a>        <span class="kw">let </span>settings = ParseSettings::default();
-<a href=#1998 id=1998 data-nosnippet>1998</a>        <span class="kw">let </span>reference = inputs
-<a href=#1999 id=1999 data-nosnippet>1999</a>            .iter()
-<a href=#2000 id=2000 data-nosnippet>2000</a>            .map(|value| {
-<a href=#2001 id=2001 data-nosnippet>2001</a>                <span class="kw">let </span><span class="kw-2">mut </span>net = value.parse_to_atom_net::&lt;AbstractIndex&gt;(<span class="kw-2">&amp;</span>settings).unwrap();
-<a href=#2002 id=2002 data-nosnippet>2002</a>                net.simple_execute();
-<a href=#2003 id=2003 data-nosnippet>2003</a>                Atom::from(net.result_scalar().unwrap())
-<a href=#2004 id=2004 data-nosnippet>2004</a>            })
-<a href=#2005 id=2005 data-nosnippet>2005</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#2006 id=2006 data-nosnippet>2006</a>        <span class="kw">let </span>reference_calls = std::mem::take(<span class="kw-2">&amp;mut *</span>calls.lock().unwrap());
-<a href=#2007 id=2007 data-nosnippet>2007</a>        <span class="kw">let </span>actual = ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>inputs, <span class="kw-2">&amp;</span>settings)
-<a href=#2008 id=2008 data-nosnippet>2008</a>            .unwrap()
-<a href=#2009 id=2009 data-nosnippet>2009</a>            .into_iter()
-<a href=#2010 id=2010 data-nosnippet>2010</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()
-<a href=#2011 id=2011 data-nosnippet>2011</a>            .unwrap();
-<a href=#2012 id=2012 data-nosnippet>2012</a>        <span class="macro">assert_eq!</span>(actual, reference);
-<a href=#2013 id=2013 data-nosnippet>2013</a>        <span class="macro">assert_eq!</span>(<span class="kw-2">*</span>calls.lock().unwrap(), reference_calls);
-<a href=#2014 id=2014 data-nosnippet>2014</a>        <span class="macro">assert_eq!</span>(reference_calls.len(), <span class="number">2</span>);
-<a href=#2015 id=2015 data-nosnippet>2015</a>        <span class="macro">assert_eq!</span>(reference_calls[<span class="number">0</span>], reference_calls[<span class="number">1</span>]);
-<a href=#2016 id=2016 data-nosnippet>2016</a>        <span class="macro">assert!</span>(
-<a href=#2017 id=2017 data-nosnippet>2017</a>            actual
-<a href=#2018 id=2018 data-nosnippet>2018</a>                .iter()
-<a href=#2019 id=2019 data-nosnippet>2019</a>                .all(|value| !value.to_string().contains(<span class="string">"mink"</span>))
-<a href=#2020 id=2020 data-nosnippet>2020</a>        );
-<a href=#2021 id=2021 data-nosnippet>2021</a>    }
-<a href=#2022 id=2022 data-nosnippet>2022</a>
-<a href=#2023 id=2023 data-nosnippet>2023</a>    <span class="kw">static </span>OCCUPIED_RESULT_CALLS: std::sync::atomic::AtomicUsize =
-<a href=#2024 id=2024 data-nosnippet>2024</a>        std::sync::atomic::AtomicUsize::new(<span class="number">0</span>);
-<a href=#2025 id=2025 data-nosnippet>2025</a>
-<a href=#2026 id=2026 data-nosnippet>2026</a>    <span class="comment">// Occupy the first proposed key before parallel tests can allocate batches.
-<a href=#2027 id=2027 data-nosnippet>2027</a>    // This preserves the collision fixture independently of test execution order.
-<a href=#2028 id=2028 data-nosnippet>2028</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>initialize_occupied_result_head() {
-<a href=#2029 id=2029 data-nosnippet>2029</a>        <span class="kw">let </span>_occupied = <span class="macro">symbolica::symbol!</span>(
-<a href=#2030 id=2030 data-nosnippet>2030</a>            <span class="string">"spenso::internal_component_result_0_0"</span>,
-<a href=#2031 id=2031 data-nosnippet>2031</a>            norm = |_value, output| {
-<a href=#2032 id=2032 data-nosnippet>2032</a>                OCCUPIED_RESULT_CALLS.fetch_add(<span class="number">1</span>, std::sync::atomic::Ordering::Relaxed);
-<a href=#2033 id=2033 data-nosnippet>2033</a>                <span class="kw-2">**</span>output = Atom::Zero;
-<a href=#2034 id=2034 data-nosnippet>2034</a>            }
-<a href=#2035 id=2035 data-nosnippet>2035</a>        );
-<a href=#2036 id=2036 data-nosnippet>2036</a>    }
-<a href=#2037 id=2037 data-nosnippet>2037</a>
-<a href=#2038 id=2038 data-nosnippet>2038</a>    <span class="attr">#[test]
-<a href=#2039 id=2039 data-nosnippet>2039</a>    </span><span class="kw">fn </span>scalar_batch_result_keys_cannot_reuse_user_callbacks() {
-<a href=#2040 id=2040 data-nosnippet>2040</a>        <span class="kw">let </span>first = Atom::num(<span class="number">3</span>);
-<a href=#2041 id=2041 data-nosnippet>2041</a>        <span class="kw">let </span>second = Atom::num(<span class="number">5</span>);
-<a href=#2042 id=2042 data-nosnippet>2042</a>        <span class="kw">let </span>actual = ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(
-<a href=#2043 id=2043 data-nosnippet>2043</a>            <span class="kw-2">&amp;</span>[first.as_view(), second.as_view()],
-<a href=#2044 id=2044 data-nosnippet>2044</a>            <span class="kw-2">&amp;</span>ParseSettings::default(),
-<a href=#2045 id=2045 data-nosnippet>2045</a>        )
-<a href=#2046 id=2046 data-nosnippet>2046</a>        .unwrap()
-<a href=#2047 id=2047 data-nosnippet>2047</a>        .into_iter()
-<a href=#2048 id=2048 data-nosnippet>2048</a>        .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()
-<a href=#2049 id=2049 data-nosnippet>2049</a>        .unwrap();
-<a href=#2050 id=2050 data-nosnippet>2050</a>        <span class="macro">assert_eq!</span>(actual, <span class="macro">vec!</span>[first, second]);
-<a href=#2051 id=2051 data-nosnippet>2051</a>        <span class="macro">assert_eq!</span>(
-<a href=#2052 id=2052 data-nosnippet>2052</a>            OCCUPIED_RESULT_CALLS.load(std::sync::atomic::Ordering::Relaxed),
-<a href=#2053 id=2053 data-nosnippet>2053</a>            <span class="number">0
-<a href=#2054 id=2054 data-nosnippet>2054</a>        </span>);
-<a href=#2055 id=2055 data-nosnippet>2055</a>    }
-<a href=#2056 id=2056 data-nosnippet>2056</a>
-<a href=#2057 id=2057 data-nosnippet>2057</a>    <span class="attr">#[test]
-<a href=#2058 id=2058 data-nosnippet>2058</a>    </span><span class="kw">fn </span>scalar_singletons_preserve_custom_metric_execution_order() {
-<a href=#2059 id=2059 data-nosnippet>2059</a>        <span class="kw">static </span>EVENTS: Mutex&lt;Vec&lt;String&gt;&gt; = Mutex::new(Vec::new());
-<a href=#2060 id=2060 data-nosnippet>2060</a>        <span class="kw">fn </span>sign(index: usize) -&gt; bool {
-<a href=#2061 id=2061 data-nosnippet>2061</a>            EVENTS.lock().unwrap().push(<span class="macro">format!</span>(<span class="string">"metric:{index}"</span>));
-<a href=#2062 id=2062 data-nosnippet>2062</a>            index == <span class="number">1
-<a href=#2063 id=2063 data-nosnippet>2063</a>        </span>}
-<a href=#2064 id=2064 data-nosnippet>2064</a>        representation::initialize();
-<a href=#2065 id=2065 data-nosnippet>2065</a>        <span class="kw">let </span>rep = representation::REPS
-<a href=#2066 id=2066 data-nosnippet>2066</a>            .write()
-<a href=#2067 id=2067 data-nosnippet>2067</a>            .unwrap()
-<a href=#2068 id=2068 data-nosnippet>2068</a>            .new_inline_metric(<span class="string">"scalar_batch_custom::metric"</span>, sign)
-<a href=#2069 id=2069 data-nosnippet>2069</a>            .unwrap();
-<a href=#2070 id=2070 data-nosnippet>2070</a>        <span class="kw">let </span>p = <span class="macro">crate::tensor_symbol!</span>(
-<a href=#2071 id=2071 data-nosnippet>2071</a>            <span class="string">"scalar_batch_custom::p"</span>,
-<a href=#2072 id=2072 data-nosnippet>2072</a>            norm = |value, _output| {
-<a href=#2073 id=2073 data-nosnippet>2073</a>                EVENTS.lock().unwrap().push(<span class="macro">format!</span>(<span class="string">"vector:{value}"</span>));
-<a href=#2074 id=2074 data-nosnippet>2074</a>            }
-<a href=#2075 id=2075 data-nosnippet>2075</a>        );
-<a href=#2076 id=2076 data-nosnippet>2076</a>        <span class="kw">let </span>q = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_custom::q"</span>);
-<a href=#2077 id=2077 data-nosnippet>2077</a>        <span class="kw">let </span>compact = <span class="macro">function!</span>(rep.symbol(), <span class="number">2</span>);
-<a href=#2078 id=2078 data-nosnippet>2078</a>        <span class="kw">let </span>inputs = [<span class="number">1</span>, <span class="number">2</span>].map(|label| {
-<a href=#2079 id=2079 data-nosnippet>2079</a>            <span class="macro">function!</span>(
-<a href=#2080 id=2080 data-nosnippet>2080</a>                ETS.metric,
-<a href=#2081 id=2081 data-nosnippet>2081</a>                <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>compact),
-<a href=#2082 id=2082 data-nosnippet>2082</a>                <span class="macro">function!</span>(q, label, <span class="kw-2">&amp;</span>compact)
-<a href=#2083 id=2083 data-nosnippet>2083</a>            )
-<a href=#2084 id=2084 data-nosnippet>2084</a>        });
-<a href=#2085 id=2085 data-nosnippet>2085</a>        <span class="kw">let </span>settings = ParseSettings::default();
-<a href=#2086 id=2086 data-nosnippet>2086</a>        EVENTS.lock().unwrap().clear();
-<a href=#2087 id=2087 data-nosnippet>2087</a>        <span class="kw">let </span>expected = inputs
-<a href=#2088 id=2088 data-nosnippet>2088</a>            .iter()
-<a href=#2089 id=2089 data-nosnippet>2089</a>            .map(|value| {
-<a href=#2090 id=2090 data-nosnippet>2090</a>                <span class="kw">let </span><span class="kw-2">mut </span>network = value.parse_to_atom_net::&lt;AbstractIndex&gt;(<span class="kw-2">&amp;</span>settings).unwrap();
-<a href=#2091 id=2091 data-nosnippet>2091</a>                network.simple_execute();
-<a href=#2092 id=2092 data-nosnippet>2092</a>                Atom::from(network.result_scalar().unwrap())
-<a href=#2093 id=2093 data-nosnippet>2093</a>            })
-<a href=#2094 id=2094 data-nosnippet>2094</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#2095 id=2095 data-nosnippet>2095</a>        <span class="kw">let </span>expected_events = std::mem::take(<span class="kw-2">&amp;mut *</span>EVENTS.lock().unwrap());
-<a href=#2096 id=2096 data-nosnippet>2096</a>        <span class="kw">let </span>actual = inputs
-<a href=#2097 id=2097 data-nosnippet>2097</a>            .iter()
-<a href=#2098 id=2098 data-nosnippet>2098</a>            .map(|value| {
-<a href=#2099 id=2099 data-nosnippet>2099</a>                ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>[value.as_view()], <span class="kw-2">&amp;</span>settings)
-<a href=#2100 id=2100 data-nosnippet>2100</a>                    .unwrap()
-<a href=#2101 id=2101 data-nosnippet>2101</a>                    .pop()
-<a href=#2102 id=2102 data-nosnippet>2102</a>                    .unwrap()
-<a href=#2103 id=2103 data-nosnippet>2103</a>                    .unwrap()
-<a href=#2104 id=2104 data-nosnippet>2104</a>            })
-<a href=#2105 id=2105 data-nosnippet>2105</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#2106 id=2106 data-nosnippet>2106</a>        <span class="macro">assert_eq!</span>(actual, expected);
-<a href=#2107 id=2107 data-nosnippet>2107</a>        <span class="macro">assert_eq!</span>(<span class="kw-2">*</span>EVENTS.lock().unwrap(), expected_events);
-<a href=#2108 id=2108 data-nosnippet>2108</a>        <span class="macro">assert!</span>(
-<a href=#2109 id=2109 data-nosnippet>2109</a>            expected_events
-<a href=#2110 id=2110 data-nosnippet>2110</a>                .iter()
-<a href=#2111 id=2111 data-nosnippet>2111</a>                .any(|event| event.starts_with(<span class="string">"metric:"</span>))
-<a href=#2112 id=2112 data-nosnippet>2112</a>        );
-<a href=#2113 id=2113 data-nosnippet>2113</a>        <span class="macro">assert!</span>(
-<a href=#2114 id=2114 data-nosnippet>2114</a>            expected_events
-<a href=#2115 id=2115 data-nosnippet>2115</a>                .iter()
-<a href=#2116 id=2116 data-nosnippet>2116</a>                .any(|event| event.starts_with(<span class="string">"vector:"</span>))
-<a href=#2117 id=2117 data-nosnippet>2117</a>        );
-<a href=#2118 id=2118 data-nosnippet>2118</a>    }
-<a href=#2119 id=2119 data-nosnippet>2119</a>
-<a href=#2120 id=2120 data-nosnippet>2120</a>    <span class="attr">#[test]
-<a href=#2121 id=2121 data-nosnippet>2121</a>    </span><span class="kw">fn </span>scalar_batch_does_not_enable_unknown_broadcast_execution() {
-<a href=#2122 id=2122 data-nosnippet>2122</a>        representation::initialize();
-<a href=#2123 id=2123 data-nosnippet>2123</a>        <span class="kw">let </span>p = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_strict::p"</span>);
-<a href=#2124 id=2124 data-nosnippet>2124</a>        <span class="kw">let </span>q = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_strict::q"</span>);
-<a href=#2125 id=2125 data-nosnippet>2125</a>        <span class="kw">let </span>broadcast = <span class="macro">crate::broadcast_symbol!</span>(<span class="string">"scalar_batch_strict::f"</span>);
-<a href=#2126 id=2126 data-nosnippet>2126</a>        <span class="kw">let </span>rep = <span class="macro">parse_lit!</span>(spenso::mink(<span class="number">2</span>));
-<a href=#2127 id=2127 data-nosnippet>2127</a>        <span class="kw">let </span>dot = <span class="macro">function!</span>(ETS.metric, <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>rep), <span class="macro">function!</span>(q, <span class="kw-2">&amp;</span>rep));
-<a href=#2128 id=2128 data-nosnippet>2128</a>        <span class="kw">let </span>wrapped = <span class="macro">function!</span>(broadcast, <span class="kw-2">&amp;</span>dot);
-<a href=#2129 id=2129 data-nosnippet>2129</a>        <span class="kw">let </span>settings = ParseSettings::default();
-<a href=#2130 id=2130 data-nosnippet>2130</a>        <span class="kw">for </span>inputs <span class="kw">in </span>[
-<a href=#2131 id=2131 data-nosnippet>2131</a>            <span class="macro">vec!</span>[wrapped.as_view()],
-<a href=#2132 id=2132 data-nosnippet>2132</a>            <span class="macro">vec!</span>[dot.as_view(), wrapped.as_view()],
-<a href=#2133 id=2133 data-nosnippet>2133</a>        ] {
-<a href=#2134 id=2134 data-nosnippet>2134</a>            <span class="macro">assert!</span>(ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>inputs, <span class="kw-2">&amp;</span>settings).is_err());
-<a href=#2135 id=2135 data-nosnippet>2135</a>        }
-<a href=#2136 id=2136 data-nosnippet>2136</a>    }
-<a href=#2137 id=2137 data-nosnippet>2137</a>}
-<a href=#2138 id=2138 data-nosnippet>2138</a>
-<a href=#2139 id=2139 data-nosnippet>2139</a><span class="attr">#[cfg(test)]
-<a href=#2140 id=2140 data-nosnippet>2140</a></span><span class="kw">mod </span>test;
+<a href=#1922 id=1922 data-nosnippet>1922</a><span class="attr">#[cfg(test)]
+<a href=#1923 id=1923 data-nosnippet>1923</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>scalar_batch_tests {
+<a href=#1924 id=1924 data-nosnippet>1924</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#1925 id=1925 data-nosnippet>1925</a>    <span class="kw">use crate</span>::{network::library::symbolic::ETS, structure::representation};
+<a href=#1926 id=1926 data-nosnippet>1926</a>    <span class="kw">use </span>std::sync::{Arc, Mutex};
+<a href=#1927 id=1927 data-nosnippet>1927</a>    <span class="kw">use </span>symbolica::{function, parse_lit};
+<a href=#1928 id=1928 data-nosnippet>1928</a>
+<a href=#1929 id=1929 data-nosnippet>1929</a>    <span class="attr">#[test]
+<a href=#1930 id=1930 data-nosnippet>1930</a>    </span><span class="kw">fn </span>scalar_batch_preserves_independent_admission_and_zero_results() {
+<a href=#1931 id=1931 data-nosnippet>1931</a>        representation::initialize();
+<a href=#1932 id=1932 data-nosnippet>1932</a>        <span class="kw">let </span>p = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_test::p"</span>);
+<a href=#1933 id=1933 data-nosnippet>1933</a>        <span class="kw">let </span>q = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_test::q"</span>);
+<a href=#1934 id=1934 data-nosnippet>1934</a>        <span class="kw">let </span>dot = |rep: Atom| <span class="macro">function!</span>(ETS.metric, <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>rep), <span class="macro">function!</span>(q, <span class="kw-2">&amp;</span>rep));
+<a href=#1935 id=1935 data-nosnippet>1935</a>        <span class="kw">let </span>finite = dot(<span class="macro">parse_lit!</span>(spenso::mink(<span class="number">2</span>)));
+<a href=#1936 id=1936 data-nosnippet>1936</a>        <span class="kw">let </span>symbolic = dot(<span class="macro">parse_lit!</span>(spenso::mink(scalar_batch_test::D)));
+<a href=#1937 id=1937 data-nosnippet>1937</a>        <span class="kw">let </span>zero = Atom::Zero;
+<a href=#1938 id=1938 data-nosnippet>1938</a>        <span class="kw">let </span>values = [<span class="kw-2">&amp;</span>finite, <span class="kw-2">&amp;</span>symbolic, <span class="kw-2">&amp;</span>zero];
+<a href=#1939 id=1939 data-nosnippet>1939</a>        <span class="kw">let </span>inputs = values
+<a href=#1940 id=1940 data-nosnippet>1940</a>            .iter()
+<a href=#1941 id=1941 data-nosnippet>1941</a>            .map(|value| value.as_view())
+<a href=#1942 id=1942 data-nosnippet>1942</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#1943 id=1943 data-nosnippet>1943</a>        <span class="kw">let </span>settings = ParseSettings::default();
+<a href=#1944 id=1944 data-nosnippet>1944</a>        <span class="kw">let </span><span class="kw-2">mut </span>actual =
+<a href=#1945 id=1945 data-nosnippet>1945</a>            ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>inputs, <span class="kw-2">&amp;</span>settings).unwrap();
+<a href=#1946 id=1946 data-nosnippet>1946</a>        <span class="kw">let </span><span class="kw-2">mut </span>reference = finite
+<a href=#1947 id=1947 data-nosnippet>1947</a>            .parse_to_atom_net::&lt;AbstractIndex&gt;(<span class="kw-2">&amp;</span>settings)
+<a href=#1948 id=1948 data-nosnippet>1948</a>            .unwrap();
+<a href=#1949 id=1949 data-nosnippet>1949</a>        reference.simple_execute();
+<a href=#1950 id=1950 data-nosnippet>1950</a>        <span class="macro">assert_eq!</span>(
+<a href=#1951 id=1951 data-nosnippet>1951</a>            actual.remove(<span class="number">0</span>).unwrap(),
+<a href=#1952 id=1952 data-nosnippet>1952</a>            Atom::from(reference.result_scalar().unwrap())
+<a href=#1953 id=1953 data-nosnippet>1953</a>        );
+<a href=#1954 id=1954 data-nosnippet>1954</a>        <span class="macro">assert!</span>(actual.remove(<span class="number">0</span>).is_err());
+<a href=#1955 id=1955 data-nosnippet>1955</a>        <span class="macro">assert_eq!</span>(actual.remove(<span class="number">0</span>).unwrap(), Atom::Zero);
+<a href=#1956 id=1956 data-nosnippet>1956</a>        <span class="macro">assert!</span>(
+<a href=#1957 id=1957 data-nosnippet>1957</a>            ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>[], <span class="kw-2">&amp;</span>settings)
+<a href=#1958 id=1958 data-nosnippet>1958</a>                .unwrap()
+<a href=#1959 id=1959 data-nosnippet>1959</a>                .is_empty()
+<a href=#1960 id=1960 data-nosnippet>1960</a>        );
+<a href=#1961 id=1961 data-nosnippet>1961</a>    }
+<a href=#1962 id=1962 data-nosnippet>1962</a>
+<a href=#1963 id=1963 data-nosnippet>1963</a>    <span class="attr">#[test]
+<a href=#1964 id=1964 data-nosnippet>1964</a>    </span><span class="kw">fn </span>scalar_batch_keeps_callback_created_contractions_and_fresh_input_scopes() {
+<a href=#1965 id=1965 data-nosnippet>1965</a>        representation::initialize();
+<a href=#1966 id=1966 data-nosnippet>1966</a>        <span class="kw">let </span>matrix = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_callback::M"</span>);
+<a href=#1967 id=1967 data-nosnippet>1967</a>        <span class="kw">let </span>vector = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_callback::V"</span>);
+<a href=#1968 id=1968 data-nosnippet>1968</a>        <span class="kw">let </span>other = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_callback::B"</span>);
+<a href=#1969 id=1969 data-nosnippet>1969</a>        <span class="kw">let </span>calls = Arc::new(Mutex::new(Vec::new()));
+<a href=#1970 id=1970 data-nosnippet>1970</a>        <span class="kw">let </span>observed = Arc::clone(<span class="kw-2">&amp;</span>calls);
+<a href=#1971 id=1971 data-nosnippet>1971</a>        <span class="kw">let </span>p = <span class="macro">crate::tensor_symbol!</span>(
+<a href=#1972 id=1972 data-nosnippet>1972</a>            <span class="string">"scalar_batch_callback::P"</span>,
+<a href=#1973 id=1973 data-nosnippet>1973</a>            norm = <span class="kw">move </span>|view, output| {
+<a href=#1974 id=1974 data-nosnippet>1974</a>                <span class="kw">let </span>AtomView::Fun(function) = view <span class="kw">else </span>{
+<a href=#1975 id=1975 data-nosnippet>1975</a>                    <span class="kw">return</span>;
+<a href=#1976 id=1976 data-nosnippet>1976</a>                };
+<a href=#1977 id=1977 data-nosnippet>1977</a>                <span class="kw">let </span>argument = function.iter().next().unwrap();
+<a href=#1978 id=1978 data-nosnippet>1978</a>                <span class="kw">if </span>SlotMatcher::default()
+<a href=#1979 id=1979 data-nosnippet>1979</a>                    .parse::&lt;LibraryRep, AbstractIndex&gt;(argument)
+<a href=#1980 id=1980 data-nosnippet>1980</a>                    .is_ok()
+<a href=#1981 id=1981 data-nosnippet>1981</a>                {
+<a href=#1982 id=1982 data-nosnippet>1982</a>                    observed.lock().unwrap().push(argument.to_owned());
+<a href=#1983 id=1983 data-nosnippet>1983</a>                    <span class="kw">let </span>internal = <span class="macro">parse_lit!</span>(spenso::mink(<span class="number">2</span>, <span class="number">77</span>));
+<a href=#1984 id=1984 data-nosnippet>1984</a>                    <span class="kw-2">**</span>output =
+<a href=#1985 id=1985 data-nosnippet>1985</a>                        <span class="macro">function!</span>(matrix, argument, <span class="kw-2">&amp;</span>internal) * <span class="macro">function!</span>(vector, <span class="kw-2">&amp;</span>internal);
+<a href=#1986 id=1986 data-nosnippet>1986</a>                }
+<a href=#1987 id=1987 data-nosnippet>1987</a>            }
+<a href=#1988 id=1988 data-nosnippet>1988</a>        );
+<a href=#1989 id=1989 data-nosnippet>1989</a>        <span class="kw">let </span>rep = <span class="macro">parse_lit!</span>(spenso::mink(<span class="number">2</span>));
+<a href=#1990 id=1990 data-nosnippet>1990</a>        <span class="kw">let </span>first = <span class="macro">function!</span>(ETS.metric, <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>rep), <span class="macro">function!</span>(other, <span class="number">1</span>, <span class="kw-2">&amp;</span>rep));
+<a href=#1991 id=1991 data-nosnippet>1991</a>        <span class="kw">let </span>second = <span class="macro">function!</span>(ETS.metric, <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>rep), <span class="macro">function!</span>(other, <span class="number">2</span>, <span class="kw-2">&amp;</span>rep));
+<a href=#1992 id=1992 data-nosnippet>1992</a>        <span class="kw">let </span>inputs = [first.as_view(), second.as_view()];
+<a href=#1993 id=1993 data-nosnippet>1993</a>        <span class="kw">let </span>settings = ParseSettings::default();
+<a href=#1994 id=1994 data-nosnippet>1994</a>        <span class="kw">let </span>reference = inputs
+<a href=#1995 id=1995 data-nosnippet>1995</a>            .iter()
+<a href=#1996 id=1996 data-nosnippet>1996</a>            .map(|value| {
+<a href=#1997 id=1997 data-nosnippet>1997</a>                <span class="kw">let </span><span class="kw-2">mut </span>net = value.parse_to_atom_net::&lt;AbstractIndex&gt;(<span class="kw-2">&amp;</span>settings).unwrap();
+<a href=#1998 id=1998 data-nosnippet>1998</a>                net.simple_execute();
+<a href=#1999 id=1999 data-nosnippet>1999</a>                Atom::from(net.result_scalar().unwrap())
+<a href=#2000 id=2000 data-nosnippet>2000</a>            })
+<a href=#2001 id=2001 data-nosnippet>2001</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#2002 id=2002 data-nosnippet>2002</a>        <span class="kw">let </span>reference_calls = std::mem::take(<span class="kw-2">&amp;mut *</span>calls.lock().unwrap());
+<a href=#2003 id=2003 data-nosnippet>2003</a>        <span class="kw">let </span>actual = ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>inputs, <span class="kw-2">&amp;</span>settings)
+<a href=#2004 id=2004 data-nosnippet>2004</a>            .unwrap()
+<a href=#2005 id=2005 data-nosnippet>2005</a>            .into_iter()
+<a href=#2006 id=2006 data-nosnippet>2006</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()
+<a href=#2007 id=2007 data-nosnippet>2007</a>            .unwrap();
+<a href=#2008 id=2008 data-nosnippet>2008</a>        <span class="macro">assert_eq!</span>(actual, reference);
+<a href=#2009 id=2009 data-nosnippet>2009</a>        <span class="macro">assert_eq!</span>(<span class="kw-2">*</span>calls.lock().unwrap(), reference_calls);
+<a href=#2010 id=2010 data-nosnippet>2010</a>        <span class="macro">assert_eq!</span>(reference_calls.len(), <span class="number">2</span>);
+<a href=#2011 id=2011 data-nosnippet>2011</a>        <span class="macro">assert_eq!</span>(reference_calls[<span class="number">0</span>], reference_calls[<span class="number">1</span>]);
+<a href=#2012 id=2012 data-nosnippet>2012</a>        <span class="macro">assert!</span>(
+<a href=#2013 id=2013 data-nosnippet>2013</a>            actual
+<a href=#2014 id=2014 data-nosnippet>2014</a>                .iter()
+<a href=#2015 id=2015 data-nosnippet>2015</a>                .all(|value| !value.to_string().contains(<span class="string">"mink"</span>))
+<a href=#2016 id=2016 data-nosnippet>2016</a>        );
+<a href=#2017 id=2017 data-nosnippet>2017</a>    }
+<a href=#2018 id=2018 data-nosnippet>2018</a>
+<a href=#2019 id=2019 data-nosnippet>2019</a>    <span class="kw">static </span>OCCUPIED_RESULT_CALLS: std::sync::atomic::AtomicUsize =
+<a href=#2020 id=2020 data-nosnippet>2020</a>        std::sync::atomic::AtomicUsize::new(<span class="number">0</span>);
+<a href=#2021 id=2021 data-nosnippet>2021</a>
+<a href=#2022 id=2022 data-nosnippet>2022</a>    <span class="comment">// Occupy the first proposed key before parallel tests can allocate batches.
+<a href=#2023 id=2023 data-nosnippet>2023</a>    // This preserves the collision fixture independently of test execution order.
+<a href=#2024 id=2024 data-nosnippet>2024</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>initialize_occupied_result_head() {
+<a href=#2025 id=2025 data-nosnippet>2025</a>        <span class="kw">let </span>_occupied = <span class="macro">symbolica::symbol!</span>(
+<a href=#2026 id=2026 data-nosnippet>2026</a>            <span class="string">"spenso::internal_component_result_0_0"</span>,
+<a href=#2027 id=2027 data-nosnippet>2027</a>            norm = |_value, output| {
+<a href=#2028 id=2028 data-nosnippet>2028</a>                OCCUPIED_RESULT_CALLS.fetch_add(<span class="number">1</span>, std::sync::atomic::Ordering::Relaxed);
+<a href=#2029 id=2029 data-nosnippet>2029</a>                <span class="kw-2">**</span>output = Atom::Zero;
+<a href=#2030 id=2030 data-nosnippet>2030</a>            }
+<a href=#2031 id=2031 data-nosnippet>2031</a>        );
+<a href=#2032 id=2032 data-nosnippet>2032</a>    }
+<a href=#2033 id=2033 data-nosnippet>2033</a>
+<a href=#2034 id=2034 data-nosnippet>2034</a>    <span class="attr">#[test]
+<a href=#2035 id=2035 data-nosnippet>2035</a>    </span><span class="kw">fn </span>scalar_batch_result_keys_cannot_reuse_user_callbacks() {
+<a href=#2036 id=2036 data-nosnippet>2036</a>        <span class="kw">let </span>first = Atom::num(<span class="number">3</span>);
+<a href=#2037 id=2037 data-nosnippet>2037</a>        <span class="kw">let </span>second = Atom::num(<span class="number">5</span>);
+<a href=#2038 id=2038 data-nosnippet>2038</a>        <span class="kw">let </span>actual = ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(
+<a href=#2039 id=2039 data-nosnippet>2039</a>            <span class="kw-2">&amp;</span>[first.as_view(), second.as_view()],
+<a href=#2040 id=2040 data-nosnippet>2040</a>            <span class="kw-2">&amp;</span>ParseSettings::default(),
+<a href=#2041 id=2041 data-nosnippet>2041</a>        )
+<a href=#2042 id=2042 data-nosnippet>2042</a>        .unwrap()
+<a href=#2043 id=2043 data-nosnippet>2043</a>        .into_iter()
+<a href=#2044 id=2044 data-nosnippet>2044</a>        .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()
+<a href=#2045 id=2045 data-nosnippet>2045</a>        .unwrap();
+<a href=#2046 id=2046 data-nosnippet>2046</a>        <span class="macro">assert_eq!</span>(actual, <span class="macro">vec!</span>[first, second]);
+<a href=#2047 id=2047 data-nosnippet>2047</a>        <span class="macro">assert_eq!</span>(
+<a href=#2048 id=2048 data-nosnippet>2048</a>            OCCUPIED_RESULT_CALLS.load(std::sync::atomic::Ordering::Relaxed),
+<a href=#2049 id=2049 data-nosnippet>2049</a>            <span class="number">0
+<a href=#2050 id=2050 data-nosnippet>2050</a>        </span>);
+<a href=#2051 id=2051 data-nosnippet>2051</a>    }
+<a href=#2052 id=2052 data-nosnippet>2052</a>
+<a href=#2053 id=2053 data-nosnippet>2053</a>    <span class="attr">#[test]
+<a href=#2054 id=2054 data-nosnippet>2054</a>    </span><span class="kw">fn </span>scalar_singletons_preserve_custom_metric_execution_order() {
+<a href=#2055 id=2055 data-nosnippet>2055</a>        <span class="kw">static </span>EVENTS: Mutex&lt;Vec&lt;String&gt;&gt; = Mutex::new(Vec::new());
+<a href=#2056 id=2056 data-nosnippet>2056</a>        <span class="kw">fn </span>sign(index: usize) -&gt; bool {
+<a href=#2057 id=2057 data-nosnippet>2057</a>            EVENTS.lock().unwrap().push(<span class="macro">format!</span>(<span class="string">"metric:{index}"</span>));
+<a href=#2058 id=2058 data-nosnippet>2058</a>            index == <span class="number">1
+<a href=#2059 id=2059 data-nosnippet>2059</a>        </span>}
+<a href=#2060 id=2060 data-nosnippet>2060</a>        representation::initialize();
+<a href=#2061 id=2061 data-nosnippet>2061</a>        <span class="kw">let </span>rep = representation::REPS
+<a href=#2062 id=2062 data-nosnippet>2062</a>            .write()
+<a href=#2063 id=2063 data-nosnippet>2063</a>            .unwrap()
+<a href=#2064 id=2064 data-nosnippet>2064</a>            .new_inline_metric(<span class="string">"scalar_batch_custom::metric"</span>, sign)
+<a href=#2065 id=2065 data-nosnippet>2065</a>            .unwrap();
+<a href=#2066 id=2066 data-nosnippet>2066</a>        <span class="kw">let </span>p = <span class="macro">crate::tensor_symbol!</span>(
+<a href=#2067 id=2067 data-nosnippet>2067</a>            <span class="string">"scalar_batch_custom::p"</span>,
+<a href=#2068 id=2068 data-nosnippet>2068</a>            norm = |value, _output| {
+<a href=#2069 id=2069 data-nosnippet>2069</a>                EVENTS.lock().unwrap().push(<span class="macro">format!</span>(<span class="string">"vector:{value}"</span>));
+<a href=#2070 id=2070 data-nosnippet>2070</a>            }
+<a href=#2071 id=2071 data-nosnippet>2071</a>        );
+<a href=#2072 id=2072 data-nosnippet>2072</a>        <span class="kw">let </span>q = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_custom::q"</span>);
+<a href=#2073 id=2073 data-nosnippet>2073</a>        <span class="kw">let </span>compact = <span class="macro">function!</span>(rep.symbol(), <span class="number">2</span>);
+<a href=#2074 id=2074 data-nosnippet>2074</a>        <span class="kw">let </span>inputs = [<span class="number">1</span>, <span class="number">2</span>].map(|label| {
+<a href=#2075 id=2075 data-nosnippet>2075</a>            <span class="macro">function!</span>(
+<a href=#2076 id=2076 data-nosnippet>2076</a>                ETS.metric,
+<a href=#2077 id=2077 data-nosnippet>2077</a>                <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>compact),
+<a href=#2078 id=2078 data-nosnippet>2078</a>                <span class="macro">function!</span>(q, label, <span class="kw-2">&amp;</span>compact)
+<a href=#2079 id=2079 data-nosnippet>2079</a>            )
+<a href=#2080 id=2080 data-nosnippet>2080</a>        });
+<a href=#2081 id=2081 data-nosnippet>2081</a>        <span class="kw">let </span>settings = ParseSettings::default();
+<a href=#2082 id=2082 data-nosnippet>2082</a>        EVENTS.lock().unwrap().clear();
+<a href=#2083 id=2083 data-nosnippet>2083</a>        <span class="kw">let </span>expected = inputs
+<a href=#2084 id=2084 data-nosnippet>2084</a>            .iter()
+<a href=#2085 id=2085 data-nosnippet>2085</a>            .map(|value| {
+<a href=#2086 id=2086 data-nosnippet>2086</a>                <span class="kw">let </span><span class="kw-2">mut </span>network = value.parse_to_atom_net::&lt;AbstractIndex&gt;(<span class="kw-2">&amp;</span>settings).unwrap();
+<a href=#2087 id=2087 data-nosnippet>2087</a>                network.simple_execute();
+<a href=#2088 id=2088 data-nosnippet>2088</a>                Atom::from(network.result_scalar().unwrap())
+<a href=#2089 id=2089 data-nosnippet>2089</a>            })
+<a href=#2090 id=2090 data-nosnippet>2090</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#2091 id=2091 data-nosnippet>2091</a>        <span class="kw">let </span>expected_events = std::mem::take(<span class="kw-2">&amp;mut *</span>EVENTS.lock().unwrap());
+<a href=#2092 id=2092 data-nosnippet>2092</a>        <span class="kw">let </span>actual = inputs
+<a href=#2093 id=2093 data-nosnippet>2093</a>            .iter()
+<a href=#2094 id=2094 data-nosnippet>2094</a>            .map(|value| {
+<a href=#2095 id=2095 data-nosnippet>2095</a>                ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>[value.as_view()], <span class="kw-2">&amp;</span>settings)
+<a href=#2096 id=2096 data-nosnippet>2096</a>                    .unwrap()
+<a href=#2097 id=2097 data-nosnippet>2097</a>                    .pop()
+<a href=#2098 id=2098 data-nosnippet>2098</a>                    .unwrap()
+<a href=#2099 id=2099 data-nosnippet>2099</a>                    .unwrap()
+<a href=#2100 id=2100 data-nosnippet>2100</a>            })
+<a href=#2101 id=2101 data-nosnippet>2101</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#2102 id=2102 data-nosnippet>2102</a>        <span class="macro">assert_eq!</span>(actual, expected);
+<a href=#2103 id=2103 data-nosnippet>2103</a>        <span class="macro">assert_eq!</span>(<span class="kw-2">*</span>EVENTS.lock().unwrap(), expected_events);
+<a href=#2104 id=2104 data-nosnippet>2104</a>        <span class="macro">assert!</span>(
+<a href=#2105 id=2105 data-nosnippet>2105</a>            expected_events
+<a href=#2106 id=2106 data-nosnippet>2106</a>                .iter()
+<a href=#2107 id=2107 data-nosnippet>2107</a>                .any(|event| event.starts_with(<span class="string">"metric:"</span>))
+<a href=#2108 id=2108 data-nosnippet>2108</a>        );
+<a href=#2109 id=2109 data-nosnippet>2109</a>        <span class="macro">assert!</span>(
+<a href=#2110 id=2110 data-nosnippet>2110</a>            expected_events
+<a href=#2111 id=2111 data-nosnippet>2111</a>                .iter()
+<a href=#2112 id=2112 data-nosnippet>2112</a>                .any(|event| event.starts_with(<span class="string">"vector:"</span>))
+<a href=#2113 id=2113 data-nosnippet>2113</a>        );
+<a href=#2114 id=2114 data-nosnippet>2114</a>    }
+<a href=#2115 id=2115 data-nosnippet>2115</a>
+<a href=#2116 id=2116 data-nosnippet>2116</a>    <span class="attr">#[test]
+<a href=#2117 id=2117 data-nosnippet>2117</a>    </span><span class="kw">fn </span>scalar_batch_does_not_enable_unknown_broadcast_execution() {
+<a href=#2118 id=2118 data-nosnippet>2118</a>        representation::initialize();
+<a href=#2119 id=2119 data-nosnippet>2119</a>        <span class="kw">let </span>p = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_strict::p"</span>);
+<a href=#2120 id=2120 data-nosnippet>2120</a>        <span class="kw">let </span>q = <span class="macro">crate::tensor_symbol!</span>(<span class="string">"scalar_batch_strict::q"</span>);
+<a href=#2121 id=2121 data-nosnippet>2121</a>        <span class="kw">let </span>broadcast = <span class="macro">crate::broadcast_symbol!</span>(<span class="string">"scalar_batch_strict::f"</span>);
+<a href=#2122 id=2122 data-nosnippet>2122</a>        <span class="kw">let </span>rep = <span class="macro">parse_lit!</span>(spenso::mink(<span class="number">2</span>));
+<a href=#2123 id=2123 data-nosnippet>2123</a>        <span class="kw">let </span>dot = <span class="macro">function!</span>(ETS.metric, <span class="macro">function!</span>(p, <span class="kw-2">&amp;</span>rep), <span class="macro">function!</span>(q, <span class="kw-2">&amp;</span>rep));
+<a href=#2124 id=2124 data-nosnippet>2124</a>        <span class="kw">let </span>wrapped = <span class="macro">function!</span>(broadcast, <span class="kw-2">&amp;</span>dot);
+<a href=#2125 id=2125 data-nosnippet>2125</a>        <span class="kw">let </span>settings = ParseSettings::default();
+<a href=#2126 id=2126 data-nosnippet>2126</a>        <span class="kw">for </span>inputs <span class="kw">in </span>[
+<a href=#2127 id=2127 data-nosnippet>2127</a>            <span class="macro">vec!</span>[wrapped.as_view()],
+<a href=#2128 id=2128 data-nosnippet>2128</a>            <span class="macro">vec!</span>[dot.as_view(), wrapped.as_view()],
+<a href=#2129 id=2129 data-nosnippet>2129</a>        ] {
+<a href=#2130 id=2130 data-nosnippet>2130</a>            <span class="macro">assert!</span>(ParamNet::&lt;AbstractIndex&gt;::evaluate_scalar_batch(<span class="kw-2">&amp;</span>inputs, <span class="kw-2">&amp;</span>settings).is_err());
+<a href=#2131 id=2131 data-nosnippet>2131</a>        }
+<a href=#2132 id=2132 data-nosnippet>2132</a>    }
+<a href=#2133 id=2133 data-nosnippet>2133</a>}
+<a href=#2134 id=2134 data-nosnippet>2134</a>
+<a href=#2135 id=2135 data-nosnippet>2135</a><span class="attr">#[cfg(test)]
+<a href=#2136 id=2136 data-nosnippet>2136</a></span><span class="kw">mod </span>test;
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

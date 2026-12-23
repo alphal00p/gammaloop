@@ -13925,14 +13925,14 @@
     "summary": "Defines how a ready network operation is contracted and whether product subgraphs can be rewritten incrementally.",
     "href": "products/spenso/latest/reference/rust/spenso/network/contract/trait.ContractionStrategy.html",
     "kind": "Spenso · rust-api",
-    "text": "Defines how a ready network operation is contracted and whether product subgraphs can be rewritten incrementally. Selects and evaluates tensor pairs inside one ready product operation.\n\nThe execution strategy owns graph scheduling. A contraction strategy sees\nthe current ready operation and mutable value store, and returns the leaf\nthat replaces that operation. Implementations may support incremental graph\nrewriting, but they do not own a persistent plan. pub trait ContractionStrategy < E, L, K, FK, Aind > : Sized {}"
+    "text": "Defines how a ready network operation is contracted and whether product subgraphs can be rewritten incrementally. Selects and evaluates tensor pairs inside one ready product operation.\n\nThe execution strategy owns graph scheduling. A contraction strategy sees\nthe current ready operation and mutable value store, and returns the leaf\nthat replaces that operation. Implementations may support incremental graph\nrewriting. They do not own a persistent plan, but report their pair choices\nso that an [`super::ExecutionPlan`] can replay them. pub trait ContractionStrategy < E, L, K, FK, Aind > : Sized {}"
   },
   {
     "title": "spenso · Network execution strategy",
     "summary": "Defines how an executor repeatedly applies a selected contraction strategy until the strategy's stopping condition is reached.",
     "href": "products/spenso/latest/reference/rust/spenso/network/trait.ExecutionStrategy.html",
     "kind": "Spenso · rust-api",
-    "text": "Defines how an executor repeatedly applies a selected contraction strategy until the strategy's stopping condition is reached. Schedules ready expression-graph operations during in-place execution.\n\nThis is the graph-level policy. `execute_all` repeatedly discovers\noperations whose children are values, delegates each product's pair choice\nto `C`, and replaces completed subgraphs. It does not create a durable plan:\nscheduling is recomputed from the graph as it is rewritten. pub trait ExecutionStrategy < E, FL, L, K, FK, Aind > where E : ExecuteOp <\nFL, L, K, FK, Aind > , {}"
+    "text": "Defines how an executor repeatedly applies a selected contraction strategy until the strategy's stopping condition is reached. Schedules ready expression-graph operations during in-place execution.\n\nThis is the graph-level policy. `execute_all` repeatedly discovers\noperations whose children are values, delegates each product's pair choice\nto `C`, and replaces completed subgraphs. It does not create a durable plan:\nscheduling is recomputed from the graph as it is rewritten. To reuse the\nschedule and pair choices of a [`Sequential`] execution, record an\n[`ExecutionPlan`] with [`Network::execute_recorded`]. pub trait ExecutionStrategy < E, FL, L, K, FK, Aind > where E : ExecuteOp <\nFL, L, K, FK, Aind > , {}"
   },
   {
     "title": "spenso · Network execution mode",

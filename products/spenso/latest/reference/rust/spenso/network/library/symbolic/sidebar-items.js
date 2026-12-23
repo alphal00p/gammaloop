@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["GenericTensorError"],"static":["ETS"],"struct":["ExplicitTensorSymbols","GenericKey","TensorLibrary"],"type":["ExplicitKey","LibraryKey"]};
+window.SIDEBAR_ITEMS = {"enum":["GenericTensorError","MapExplicitError"],"static":["ETS"],"struct":["ExplicitTensorSymbols","GenericKey","TensorLibrary"],"type":["ExplicitKey","LibraryKey"]};
