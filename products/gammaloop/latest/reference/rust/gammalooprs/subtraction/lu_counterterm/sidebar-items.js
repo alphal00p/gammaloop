@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["LUCTKinematicPoint","LUCounterTermEvaluators","LUCounterTermRepresentationEvaluators","LUSharedOverlaps","LUThresholdHelperEvaluators"]};
+window.SIDEBAR_ITEMS = {"enum":["CanonicalPrecision"],"struct":["CanonicalOverlaps","LUCTKinematicPoint","LUCounterTermEvaluators","LUCounterTermRepresentationEvaluators","LUSharedOverlaps","LUThresholdHelperEvaluators"]};
