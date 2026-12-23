@@ -62,7 +62,7 @@ def external_metrics_snapshot(view):
 model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 diagrams = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
-    .amplitude(
+    .generate_diagrams(
         loops=fk.diagram.Loops.total(1),
         restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
         topology=fk.diagram.TopologyRules(
@@ -73,9 +73,8 @@ diagrams = (
             tadpoles=fk.diagram.Veto.all(),
             snails=fk.diagram.Veto.massless(),
         ),
+        name_prefix="D",
     )
-    .generate()
-    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     .diagrams
 )
 diagram = next(
@@ -170,9 +169,8 @@ cross_section = (
         cuts=fk.diagram.Cuts(
             blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
         ),
+        name_prefix="D",
     )
-    .generate()
-    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     .diagrams[0]
 )
 snapshot = cross_section.to_json()

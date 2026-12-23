@@ -36,21 +36,17 @@ kinematics = (
 )
 operators, diagrams = [], []
 for loops in (0, 1):
-    generated = (
-        model.process([11], [22, 11])
-        .amplitude(
-            loops=hep.diagram.Loops.total(loops),
-            restrict=hep.diagram.Restrict().only_vertices(["V_98"]),
-            topology=hep.diagram.TopologyRules(
-                max_vertices=1 + 2 * loops,
-                bridges=Bridges.at_most(0),
-                self_energies=hep.diagram.Veto.all(),
-                tadpoles=hep.diagram.Veto.all(),
-                snails=hep.diagram.Veto.massless(),
-            ),
-        )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    generated = model.process([11], [22, 11]).generate_diagrams(
+        loops=hep.diagram.Loops.total(loops),
+        restrict=hep.diagram.Restrict().only_vertices(["V_98"]),
+        topology=hep.diagram.TopologyRules(
+            max_vertices=1 + 2 * loops,
+            bridges=Bridges.at_most(0),
+            self_energies=hep.diagram.Veto.all(),
+            tadpoles=hep.diagram.Veto.all(),
+            snails=hep.diagram.Veto.massless(),
+        ),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 1
     diagram = generated.diagrams[0]

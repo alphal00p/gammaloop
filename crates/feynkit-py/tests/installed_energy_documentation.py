@@ -140,6 +140,34 @@ check_doc(
     method.docstring(raw=True),
     hep.energy.CffRepresentation.__doc__,
 )
+# Diagram generation keeps both numerator overloads in the stub and the notebook hover:
+# numerators=True returns a FeynmanDiagramSet and numerators=False a DiagramSet.
+for owner, name in (
+    ("Process", "generate_diagrams"),
+    ("Process", "cross_section"),
+    ("AmplitudeRequest", "generate"),
+    ("CrossSectionRequest", "generate"),
+):
+    overloads = [
+        node
+        for node in diagram_classes[owner].body
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    ]
+    returns = {ast.unparse(node.returns) for node in overloads}
+    assert returns == {"FeynmanDiagramSet", "DiagramSet"}, (owner, name, returns)
+source = (
+    "from symbolica.community import hepkit as hep\n"
+    "process: hep.Process\n"
+    "process.generate_diagrams(loops=0)"
+)
+method = jedi.Script(source).infer(3, 15)[0]
+signatures = [signature.to_string() for signature in method.get_signatures()]
+assert len(signatures) == 2, signatures
+assert any("FeynmanDiagramSet" in signature for signature in signatures)
+assert any(
+    "DiagramSet" in signature.replace("FeynmanDiagramSet", "")
+    for signature in signatures
+)
 assert checked > len(CLASSES)
 print(
     f"{checked} energy API docstrings: examples, native/stub parity and hover conversion passed; both overloads visible"

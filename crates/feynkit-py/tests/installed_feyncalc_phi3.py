@@ -44,17 +44,15 @@ for label, incoming, outgoing, loops in [
     ("vertex", 2, 1, 1),
     ("tree", 2, 1, 0),
 ]:
-    generated = (
-        model.process([particle] * incoming, [particle] * outgoing)
-        .amplitude(
-            loops=hep.diagram.Loops.total(loops),
-            topology=hep.diagram.TopologyRules(
-                max_vertices=incoming + outgoing if loops else 1,
-                bridges=Bridges.at_most(0),
-            ),
-        )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    generated = model.process(
+        [particle] * incoming, [particle] * outgoing
+    ).generate_diagrams(
+        loops=hep.diagram.Loops.total(loops),
+        topology=hep.diagram.TopologyRules(
+            max_vertices=incoming + outgoing if loops else 1,
+            bridges=Bridges.at_most(0),
+        ),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 1
     diagram = generated.diagrams[0]
@@ -204,17 +202,13 @@ ct_model = hep.Model.from_json(json.dumps(specification))
 ct_diagrams, counterterms = {}, {}
 self_kinematics = hep.Kinematics().with_scalar_product(P(0), P(0), p2)
 for label, incoming, count in [("self_energy", 1, 2), ("vertex", 2, 1)]:
-    generated = (
-        ct_model.process([particle.name] * incoming, [particle.name])
-        .amplitude(
-            loops=hep.diagram.Loops.total(0),
-            topology=hep.diagram.TopologyRules(
-                max_vertices=1, bridges=Bridges.at_most(0)
-            ),
-            orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(1)}),
-        )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    generated = ct_model.process(
+        [particle.name] * incoming, [particle.name]
+    ).generate_diagrams(
+        loops=hep.diagram.Loops.total(0),
+        topology=hep.diagram.TopologyRules(max_vertices=1, bridges=Bridges.at_most(0)),
+        orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(1)}),
+        name_prefix="D",
     )
     ct_diagrams[label] = generated.diagrams
     assert len(generated.diagrams) == count

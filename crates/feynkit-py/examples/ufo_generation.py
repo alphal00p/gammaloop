@@ -20,8 +20,8 @@ model_dir = Path(
     else os.environ.get("FEYNKIT_UFO_MODEL", REPOSITORY_SM)
 )
 loaded = UfoLoader().load(model_dir)
-request = loaded.model.process(["e-", "e+"], ["mu-", "mu+"]).amplitude(loops=0)
-result = request.build(naming="D")
+process = loaded.model.process(["e-", "e+"], ["mu-", "mu+"])
+result = process.generate_diagrams(loops=0, name_prefix="D")
 
 for diagram in result.diagrams:
     print(diagram.to_dot())

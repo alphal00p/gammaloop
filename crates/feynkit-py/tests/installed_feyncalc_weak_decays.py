@@ -40,14 +40,10 @@ for label, pdgs, masses, ckm_name in [
     ("Top", (6, 5, 24), (mt, mb, mw), "CKM3x3"),
     ("Antitop", (-6, -5, -24), (mt, mb, mw), "CKM3x3"),
 ]:
-    generated = (
-        model.process([pdgs[0]], list(pdgs[1:]))
-        .amplitude(
-            loops=hep.diagram.Loops.total(0),
-            topology=hep.diagram.TopologyRules(max_vertices=1),
-        )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    generated = model.process([pdgs[0]], list(pdgs[1:])).generate_diagrams(
+        loops=hep.diagram.Loops.total(0),
+        topology=hep.diagram.TopologyRules(max_vertices=1),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 1
     diagram = generated.diagrams[0]

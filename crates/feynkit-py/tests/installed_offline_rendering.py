@@ -151,7 +151,7 @@ def check_staged_snapshots():
     for incoming, outgoing in ((["u", "u~"], ["g", "g"]), (["e-", "e+"], ["a", "a"])):
         discovered = (
             standard_model.process(incoming, outgoing)
-            .amplitude(loops=hep.diagram.Loops.total(0))
+            .amplitude_request(loops=0)
             .generate()
         )
         names = incoming + outgoing
@@ -168,8 +168,8 @@ def check_staged_snapshots():
             assert {detail["orientation"] for detail in edges.values()} == {
                 "undirected"
             }
-        routed = discovered.route(naming="T")
-        built = routed.numerators()
+        routed = discovered.route(name_prefix="T")
+        built = routed.apply_feynman_rules()
         assert len(discovered) == len(routed) == len(built) > 0
         charged = 0
         geometries = [routed[index] for index in range(len(routed))]
@@ -214,7 +214,7 @@ def check_staged_snapshots():
     )
     sewn = (
         scalar_model.process(["phi"], ["phi", "phi"])
-        .cross_section(
+        .cross_section_request(
             loops=hep.diagram.Loops.forward(1),
             topology=hep.diagram.TopologyRules(
                 max_vertices=2, self_loops=True, **vetoes
@@ -224,7 +224,7 @@ def check_staged_snapshots():
             ),
         )
         .generate()
-        .route(naming="X")[0]
+        .route(name_prefix="X")[0]
     )
     unsplit = drawn_edges(
         sewn.render(style=hep.diagram.DiagramStyle(split_initial_state=False))
@@ -251,13 +251,13 @@ def check_staged_snapshots():
 
     triangle = (
         scalar_model.process(["phi"], ["phi", "phi"])
-        .amplitude(
+        .amplitude_request(
             loops=hep.diagram.Loops.total(1),
             topology=hep.diagram.TopologyRules(**vetoes),
         )
         .generate()
     )
-    default = triangle.route(naming="L")[0]
+    default = triangle.route(name_prefix="L")[0]
 
     def carriers(geometry):
         edges = drawn_edges(geometry.render())
@@ -270,9 +270,9 @@ def check_staged_snapshots():
         for detail in edges.values()
         if "external-state" not in detail and detail["edge"] not in default_carriers
     )
-    pinned = triangle.route(naming="L", loop_momentum_bases=[(default.name, [chosen])])[
-        0
-    ]
+    pinned = triangle.route(
+        name_prefix="L", loop_momentum_bases=[(default.name, [chosen])]
+    )[0]
     assert pinned.name == default.name
     assert pinned.loop_momentum_basis.loop_edges == [chosen]
     assert carriers(pinned)[0] == {chosen}
@@ -413,7 +413,7 @@ try:
             assert min(xs) < cx < max(xs) and min(ys) < cy < max(ys)
     ET.fromstring(external_metrics_snapshot(model.process([], []).render()).to_svg())
     amplitude = (
-        process.amplitude(
+        process.amplitude_request(
             loops=hep.diagram.Loops.total(2),
             topology=hep.diagram.TopologyRules(
                 bridges=hep.diagram.Bridges.one_pi_in_loops(),
@@ -422,9 +422,8 @@ try:
                 snails=hep.diagram.Veto.massless(),
             ),
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
-        .into_amplitude()
+        .generate_diagrams(name_prefix="D")
+        .to_amplitude()
     )
     assert len(amplitude.diagrams) == 48
     assert not hasattr(amplitude, "_repr_html_")
@@ -544,7 +543,7 @@ try:
     scalar = hep.Model.phi3()
     cross = (
         scalar.process(["phi"], ["phi", "phi"])
-        .cross_section(
+        .cross_section_request(
             loops=hep.diagram.Loops.forward(1),
             topology=hep.diagram.TopologyRules(
                 max_vertices=2,
@@ -558,13 +557,12 @@ try:
                 blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)
             ),
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))[0]
+        .generate_diagrams(name_prefix="D")[0]
     )
     original = cross.to_json()
     tree = (
         scalar.process(["phi"], ["phi", "phi"])
-        .amplitude(
+        .amplitude_request(
             loops=hep.diagram.Loops.total(0),
             topology=hep.diagram.TopologyRules(
                 bridges=hep.diagram.Bridges.one_pi_in_loops(),
@@ -573,8 +571,7 @@ try:
                 snails=hep.diagram.Veto.massless(),
             ),
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))[0]
+        .generate_diagrams(name_prefix="D")[0]
     )
     exported = [cross, tree]
     restored = hep.FeynmanDiagram.from_dot_set(
@@ -734,7 +731,7 @@ try:
     tadpole = (
         hep.Model.phi4()
         .process(["phi"], ["phi"])
-        .amplitude(
+        .amplitude_request(
             loops=hep.diagram.Loops.total(1),
             topology=hep.diagram.TopologyRules(
                 max_vertices=1,
@@ -745,8 +742,7 @@ try:
                 snails=hep.diagram.Veto.massless(),
             ),
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))[0]
+        .generate_diagrams(name_prefix="D")[0]
     )
     assert len(tadpole.cycle_basis()[0]) == 1
     for traverse in (tadpole.depth_first_traverse, tadpole.breadth_first_traverse):

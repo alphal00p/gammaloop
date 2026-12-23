@@ -23,15 +23,11 @@ def external_metrics_snapshot(view):
 
 
 model = hep.Model.standard_model()
-generated = (
-    model.process(["e-", "e+"], ["a", "a"])
-    .amplitude(
-        loops=hep.diagram.Loops.total(0),
-        restrict=hep.diagram.Restrict().only_vertices(["V_98"]),
-        topology=hep.diagram.TopologyRules(max_vertices=2),
-    )
-    .generate()
-    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+generated = model.process(["e-", "e+"], ["a", "a"]).generate_diagrams(
+    loops=hep.diagram.Loops.total(0),
+    restrict=hep.diagram.Restrict().only_vertices(["V_98"]),
+    topology=hep.diagram.TopologyRules(max_vertices=2),
+    name_prefix="D",
 )
 amplitude = hep.Amplitude(generated.diagrams)
 assert len(amplitude.diagrams) == len(amplitude.terms) == 2
@@ -125,6 +121,33 @@ assert [leg.slots[0].representation.dimension for leg in dimensional.legs] == [
     D,
 ]
 assert dimensional.squared().sum_spins().expression().is_scalar
+
+# Process.amplitude() generates and sums in one call; AmplitudeRequest.amplitude() and
+# FeynmanDiagramSet.to_amplitude() give the same amplitude from a request or a set.
+criteria = {
+    "loops": hep.diagram.Loops.total(0),
+    "restrict": hep.diagram.Restrict().only_vertices(["V_98"]),
+    "topology": hep.diagram.TopologyRules(max_vertices=2),
+}
+diphoton = model.process(["e-", "e+"], ["a", "a"])
+eager = diphoton.amplitude(**criteria, name_prefix="D")
+assert type(eager) is hep.Amplitude
+assert [d.id for d in eager.diagrams] == [d.id for d in generated.diagrams]
+assert eager.expression() == amplitude.expression()
+assert generated.to_amplitude().expression() == amplitude.expression()
+request = diphoton.amplitude_request(**criteria)
+assert request.amplitude(name_prefix="D").expression() == amplitude.expression()
+eager_dimensional = diphoton.amplitude(**criteria, dimension=D, name_prefix="D")
+assert eager_dimensional.expression() == dimensional.expression()
+assert (
+    diphoton.amplitude(
+        **criteria,
+        amplitude_options=hep.amplitude.AmplitudeOptions(dimension=D),
+        name_prefix="D",
+    ).expression()
+    == dimensional.expression()
+)
+assert generated.to_amplitude(dimension=D).expression() == dimensional.expression()
 
 z = S("amplitude_test::z")
 scalar_diagram = hep.FeynmanDiagram.from_dot(

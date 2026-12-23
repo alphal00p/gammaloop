@@ -37,17 +37,23 @@ class Collection(HTMLParser):
 
 model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 process = model.process(["scalar_0"], ["scalar_0", "scalar_0"])
-amplitude = (
-    process.amplitude(
-        loops=fk.diagram.Loops.total(0),
-        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.diagram.TopologyRules(max_vertices=1),
-    )
-    .generate()
-    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
-    .into_amplitude()
-)
+amplitude = process.generate_diagrams(
+    loops=fk.diagram.Loops.total(0),
+    restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+    topology=fk.diagram.TopologyRules(max_vertices=1),
+    name_prefix="D",
+).to_amplitude()
 before = amplitude.expression()
+# The eager Process.amplitude() sums the same diagrams as FeynmanDiagramSet.to_amplitude().
+eager = process.amplitude(
+    loops=fk.diagram.Loops.total(0),
+    restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+    topology=fk.diagram.TopologyRules(max_vertices=1),
+    name_prefix="D",
+)
+assert isinstance(eager, fk.Amplitude)
+assert [d.id for d in eager.diagrams] == [d.id for d in amplitude.diagrams]
+assert eager.expression() == before
 view = amplitude.render()
 html = external_metrics_snapshot(view).to_html()
 parsed = Collection(html)
@@ -67,49 +73,45 @@ large_html = external_metrics_snapshot(large_view).to_html()
 assert Collection(large_html).rows == 6
 assert "Showing 6 of 7 diagrams" in large_html
 
-cross_section = (
-    process.cross_section(
-        loops=fk.diagram.Loops.forward(1),
-        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.diagram.TopologyRules(
-            max_vertices=2,
-            self_loops=True,
-            self_energies=fk.diagram.Veto.all(),
-            tadpoles=fk.diagram.Veto.all(),
-            snails=fk.diagram.Veto.massless(),
-        ),
-        cuts=fk.diagram.Cuts(
-            blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
-        ),
-    )
-    .generate()
-    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
+cross_section = process.cross_section(
+    loops=fk.diagram.Loops.forward(1),
+    restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+    topology=fk.diagram.TopologyRules(
+        max_vertices=2,
+        self_loops=True,
+        self_energies=fk.diagram.Veto.all(),
+        tadpoles=fk.diagram.Veto.all(),
+        snails=fk.diagram.Veto.massless(),
+    ),
+    cuts=fk.diagram.Cuts(
+        blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
+    ),
+    name_prefix="D",
 )
+assert isinstance(cross_section, fk.diagram.FeynmanDiagramSet)
+assert repr(cross_section).startswith("FeynmanDiagramSet(")
 snapshots = [diagram.to_json() for diagram in cross_section.diagrams]
 view = cross_section.render()
 html = external_metrics_snapshot(view).to_html()
 parsed = Collection(html)
 assert parsed.buttons == parsed.templates == len(cross_section.diagrams) > 0
 assert parsed.rows == 0
-assert "<strong>Built diagrams</strong>" in html
+assert "<strong>Feynman diagrams</strong>" in html
 assert all(diagram.cuts for diagram in cross_section.diagrams)
 assert [diagram.to_json() for diagram in cross_section.diagrams] == snapshots
 
-empty = (
-    process.amplitude(
-        loops=fk.diagram.Loops.total(0),
-        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.diagram.TopologyRules(max_vertices=1),
-        prune_skeletons=lambda view: False,
-    )
-    .generate()
-    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
+empty = process.generate_diagrams(
+    loops=fk.diagram.Loops.total(0),
+    restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+    topology=fk.diagram.TopologyRules(max_vertices=1),
+    prune_skeletons=lambda view: False,
+    name_prefix="D",
 )
 view = empty.render()
 html = external_metrics_snapshot(view).to_html()
 assert Collection(html).templates == 0
 assert "No diagrams retained." in html
-assert "<strong>Built diagrams</strong>" in html
+assert "<strong>Feynman diagrams</strong>" in html
 print(
     "Collection displays: terms, conjugation, preview bounds, cuts, empty results passed"
 )

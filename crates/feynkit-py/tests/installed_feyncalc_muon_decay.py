@@ -30,15 +30,11 @@ vertices = [
     and any(p in ("e-", "e+", "mu-", "mu+") for p in v.particles)
 ]
 assert len(vertices) == 4
-generated = (
-    model.process([13], [11, -12, 14])
-    .amplitude(
-        loops=hep.diagram.Loops.total(0),
-        restrict=hep.diagram.Restrict().only_vertices(vertices),
-        topology=hep.diagram.TopologyRules(max_vertices=2),
-    )
-    .generate()
-    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+generated = model.process([13], [11, -12, 14]).generate_diagrams(
+    loops=hep.diagram.Loops.total(0),
+    restrict=hep.diagram.Restrict().only_vertices(vertices),
+    topology=hep.diagram.TopologyRules(max_vertices=2),
+    name_prefix="D",
 )
 assert len(generated.diagrams) == 1
 diagram = generated.diagrams[0]

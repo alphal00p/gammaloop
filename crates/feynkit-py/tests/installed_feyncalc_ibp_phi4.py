@@ -76,14 +76,10 @@ assert family.is_complete and family.is_independent
 # shared graph UV expansion. The supplied integrands are independent checks.
 model = hep.Model.phi4()
 particle = model.particle("phi")
-generated = (
-    model.process([particle], [particle])
-    .amplitude(
-        loops=hep.diagram.Loops.total(2),
-        topology=hep.diagram.TopologyRules(max_vertices=2, bridges=Bridges.at_most(0)),
-    )
-    .generate()
-    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+generated = model.process([particle], [particle]).generate_diagrams(
+    loops=hep.diagram.Loops.total(2),
+    topology=hep.diagram.TopologyRules(max_vertices=2, bridges=Bridges.at_most(0)),
+    name_prefix="D",
 )
 assert len(generated.diagrams) == 2
 K, P, dim = S("gammalooprs::K", "gammalooprs::P", "gammalooprs::dim")
@@ -316,17 +312,13 @@ ct_diagrams = {}
 ct_integral, ct_coordinate = S("ibp_phi4::J", "ibp_phi4::y")
 ct_input, tree_ct = zero, zero
 for loops, ct_order in [(1, 1), (0, 2)]:
-    result = (
-        ct_model.process([particle.name], [particle.name])
-        .amplitude(
-            loops=hep.diagram.Loops.total(loops),
-            topology=hep.diagram.TopologyRules(
-                max_vertices=2 if loops else 1, bridges=Bridges.at_most(0)
-            ),
-            orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(ct_order)}),
-        )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    result = ct_model.process([particle.name], [particle.name]).generate_diagrams(
+        loops=hep.diagram.Loops.total(loops),
+        topology=hep.diagram.TopologyRules(
+            max_vertices=2 if loops else 1, bridges=Bridges.at_most(0)
+        ),
+        orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(ct_order)}),
+        name_prefix="D",
     )
     assert len(result.diagrams) == (3 if loops else 2)
     ct_diagrams[loops] = result.diagrams
@@ -446,12 +438,11 @@ print(
 # the vacuum family, symmetry maps, counterterm model and field constant.
 vertex_diagrams = (
     model.process([particle] * 2, [particle] * 2)
-    .amplitude(
+    .generate_diagrams(
         loops=hep.diagram.Loops.total(2),
         topology=hep.diagram.TopologyRules(max_vertices=3, bridges=Bridges.at_most(0)),
+        name_prefix="D",
     )
-    .generate()
-    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     .diagrams
 )
 assert len(vertex_diagrams) == 12
@@ -551,17 +542,15 @@ vertex_ct_diagrams = {}
 vertex_ct_input, vertex_tree_ct = zero, zero
 external_index = S("ibp_phi4::external_")
 for loops, order in [(1, 1), (0, 2)]:
-    result = (
-        ct_model.process([particle.name] * 2, [particle.name] * 2)
-        .amplitude(
-            loops=hep.diagram.Loops.total(loops),
-            topology=hep.diagram.TopologyRules(
-                max_vertices=3 if loops else 1, bridges=Bridges.at_most(0)
-            ),
-            orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(order)}),
-        )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    result = ct_model.process(
+        [particle.name] * 2, [particle.name] * 2
+    ).generate_diagrams(
+        loops=hep.diagram.Loops.total(loops),
+        topology=hep.diagram.TopologyRules(
+            max_vertices=3 if loops else 1, bridges=Bridges.at_most(0)
+        ),
+        orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(order)}),
+        name_prefix="D",
     )
     vertex_ct_diagrams[loops] = result.diagrams
     assert len(result.diagrams) == (12 if loops else 1)

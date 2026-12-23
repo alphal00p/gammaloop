@@ -33,15 +33,11 @@ def calculate(outgoing, kin):
             sorted(["mu-", "mu+", "a"]),
         ]
     ]
-    generated = (
-        model.process(["a"], outgoing)
-        .amplitude(
-            loops=hep.diagram.Loops.total(0),
-            restrict=hep.diagram.Restrict().only_vertices(allowed),
-            topology=hep.diagram.TopologyRules(max_vertices=len(outgoing) - 1),
-        )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    generated = model.process(["a"], outgoing).generate_diagrams(
+        loops=hep.diagram.Loops.total(0),
+        restrict=hep.diagram.Restrict().only_vertices(allowed),
+        topology=hep.diagram.TopologyRules(max_vertices=len(outgoing) - 1),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == len(outgoing) - 1
     ports = S("radiation::i0", "radiation::i1", "radiation::i2", "radiation::i3")

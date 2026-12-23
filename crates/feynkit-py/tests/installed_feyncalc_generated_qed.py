@@ -13,22 +13,19 @@ from symbolica.community.tensor import TensorExpression
 model = fk.Model(Path(__file__).parents[2] / "feynkit-model/tests/fixtures/sm.json")
 # A sewn tree x tree graph has one loop and its two muon lines form the cut.
 process = model.process([11, -11], [13, -13])
-result = (
-    process.cross_section(
-        restrict=fk.diagram.Restrict().only_vertices(["V_98", "V_99"]),
-        loops=fk.diagram.Loops.forward(1),
-        topology=fk.diagram.TopologyRules(
-            max_vertices=4,
-            self_energies=fk.diagram.Veto.all(),
-            tadpoles=fk.diagram.Veto.all(),
-            snails=fk.diagram.Veto.massless(),
-        ),
-        cuts=fk.diagram.Cuts(
-            blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
-        ),
-    )
-    .generate()
-    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
+result = process.cross_section(
+    restrict=fk.diagram.Restrict().only_vertices(["V_98", "V_99"]),
+    loops=fk.diagram.Loops.forward(1),
+    topology=fk.diagram.TopologyRules(
+        max_vertices=4,
+        self_energies=fk.diagram.Veto.all(),
+        tadpoles=fk.diagram.Veto.all(),
+        snails=fk.diagram.Veto.massless(),
+    ),
+    cuts=fk.diagram.Cuts(
+        blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
+    ),
+    name_prefix="D",
 )
 assert len(result.diagrams) == 1
 diagram = result.diagrams[0]

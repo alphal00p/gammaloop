@@ -65,14 +65,10 @@ for pdg, mass, weak_isospin, electric_charge in (
     assert particle.mass == mass
     assert particle.weak_isospin == weak_isospin
     assert particle.charge == electric_charge
-    generated = (
-        model.process([23], [pdg, -pdg])
-        .amplitude(
-            loops=fk.diagram.Loops.total(0),
-            topology=fk.diagram.TopologyRules(max_vertices=1),
-        )
-        .generate()
-        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
+    generated = model.process([23], [pdg, -pdg]).generate_diagrams(
+        loops=fk.diagram.Loops.total(0),
+        topology=fk.diagram.TopologyRules(max_vertices=1),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 1
     diagram = generated.diagrams[0]

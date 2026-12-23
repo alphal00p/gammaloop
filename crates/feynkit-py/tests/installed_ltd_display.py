@@ -118,7 +118,7 @@ def main(directory):
     model = hep.Model.phi3()
     triangle = (
         model.process(["phi"], ["phi", "phi"])
-        .amplitude(
+        .generate_diagrams(
             loops=hep.diagram.Loops.total(1),
             topology=hep.diagram.TopologyRules(
                 max_vertices=3,
@@ -127,9 +127,8 @@ def main(directory):
                 tadpoles=hep.diagram.Veto.all(),
                 snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams[0]
     )
     ltd, data = check(triangle, "triangle", directory)
@@ -187,7 +186,7 @@ def main(directory):
 
     tree = (
         model.process(["phi", "phi"], ["phi", "phi"])
-        .amplitude(
+        .generate_diagrams(
             loops=hep.diagram.Loops.total(0),
             topology=hep.diagram.TopologyRules(
                 bridges=hep.diagram.Bridges.one_pi_in_loops(),
@@ -195,15 +194,14 @@ def main(directory):
                 tadpoles=hep.diagram.Veto.all(),
                 snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams[0]
     )
     check(tree, "tree", directory)
     contact = (
         model.process(["phi"], ["phi", "phi"])
-        .amplitude(
+        .generate_diagrams(
             loops=hep.diagram.Loops.total(0),
             topology=hep.diagram.TopologyRules(
                 bridges=hep.diagram.Bridges.one_pi_in_loops(),
@@ -211,22 +209,20 @@ def main(directory):
                 tadpoles=hep.diagram.Veto.all(),
                 snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams[0]
     )
     check(contact, "contact", directory)
     tadpole = (
         model.process(["phi"], [])
-        .amplitude(
+        .generate_diagrams(
             loops=hep.diagram.Loops.total(1),
             topology=hep.diagram.TopologyRules(
                 max_vertices=1, self_loops=True, zero_flow_edges=True
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams[0]
     )
     check(tadpole, "tadpole", directory)
@@ -235,7 +231,7 @@ def main(directory):
     raised = next(
         d
         for d in scalar.process(["scalar_0"], ["scalar_0"])
-        .amplitude(
+        .generate_diagrams(
             loops=hep.diagram.Loops.total(1),
             restrict=hep.diagram.Restrict().only_vertices(
                 ["V_2_SCALAR_00", "V_3_SCALAR_000"]
@@ -248,9 +244,8 @@ def main(directory):
                 tadpoles=hep.diagram.Veto.all(),
                 snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams
         if len(d.internal_edges) == 3
     )

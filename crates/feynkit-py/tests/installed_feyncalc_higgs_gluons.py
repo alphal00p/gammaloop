@@ -51,15 +51,11 @@ gluon_vertices = [
     if sorted(v.particles) == sorted([top.antiname, top.name, gluon.name])
 ]
 assert len(yukawa_vertices) == len(gluon_vertices) == 1
-yukawa_tree_result = (
-    model.process([higgs], [top, top.antiparticle])
-    .amplitude(
-        loops=hep.diagram.Loops.total(0),
-        restrict=hep.diagram.Restrict().only_vertices(yukawa_vertices),
-        topology=hep.diagram.TopologyRules(max_vertices=1),
-    )
-    .generate()
-    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+yukawa_tree_result = model.process([higgs], [top, top.antiparticle]).generate_diagrams(
+    loops=hep.diagram.Loops.total(0),
+    restrict=hep.diagram.Restrict().only_vertices(yukawa_vertices),
+    topology=hep.diagram.TopologyRules(max_vertices=1),
+    name_prefix="D",
 )
 assert len(yukawa_tree_result.diagrams) == 1
 yukawa_tree = yukawa_tree_result.diagrams[0]
@@ -73,21 +69,17 @@ identities = S("left_", "right_")
 yukawa_tree_coupling = yukawa_tree_kernel.replace(metric(*identities), E("1"))
 assert (yukawa_tree_coupling + Symbol.I * y).expand() == E("0")
 
-result = (
-    model.process([higgs], [gluon, gluon])
-    .amplitude(
-        loops=hep.diagram.Loops.total(1),
-        restrict=hep.diagram.Restrict().only_vertices(gluon_vertices + yukawa_vertices),
-        topology=hep.diagram.TopologyRules(
-            max_vertices=3,
-            bridges=Bridges.at_most(0),
-            self_energies=hep.diagram.Veto.all(),
-            tadpoles=hep.diagram.Veto.all(),
-            snails=hep.diagram.Veto.massless(),
-        ),
-    )
-    .generate()
-    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+result = model.process([higgs], [gluon, gluon]).generate_diagrams(
+    loops=hep.diagram.Loops.total(1),
+    restrict=hep.diagram.Restrict().only_vertices(gluon_vertices + yukawa_vertices),
+    topology=hep.diagram.TopologyRules(
+        max_vertices=3,
+        bridges=Bridges.at_most(0),
+        self_energies=hep.diagram.Veto.all(),
+        tadpoles=hep.diagram.Veto.all(),
+        snails=hep.diagram.Veto.massless(),
+    ),
+    name_prefix="D",
 )
 assert len(result.diagrams) == 2
 # P0=k1+k2 is incoming Higgs momentum and P1=k1 the first outgoing gluon.

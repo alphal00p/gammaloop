@@ -15,7 +15,14 @@ from symbolica import Expression, S
 from symbolica.community import hepkit as feynkit
 from symbolica.community.graph import Bridges as GraphBridges
 from symbolica.community.hepkit import Model, Process, diagram
-from symbolica.community.hepkit.diagram import Request, Restrict, TopologyRules
+from symbolica.community.hepkit.diagram import (
+    AmplitudeRequest,
+    CrossSectionRequest,
+    FeynmanDiagramIterator,
+    FeynmanDiagramSet,
+    Restrict,
+    TopologyRules,
+)
 from symbolica.community.hepkit.energy import CffRepresentation
 from symbolica.community.hepkit.kinematics import ThreeMomentum
 from symbolica.community.tensor import TensorName
@@ -82,7 +89,21 @@ assert (
     symbolica.community.hepkit.diagram is diagram is feynkit.diagram
 )  # import pkg.sub
 assert feynkit.diagram.TopologyRules is diagram.TopologyRules is TopologyRules
-assert feynkit.diagram.Restrict is Restrict and feynkit.diagram.Request is Request
+assert feynkit.diagram.Restrict is Restrict
+assert feynkit.diagram.AmplitudeRequest is AmplitudeRequest
+assert feynkit.diagram.CrossSectionRequest is CrossSectionRequest
+assert feynkit.diagram.FeynmanDiagramSet is FeynmanDiagramSet
+assert feynkit.diagram.FeynmanDiagramIterator is FeynmanDiagramIterator
+# The staged request and built-set names of the previous API are gone everywhere.
+for removed in ("Request", "BuiltDiagramSet", "BuiltDiagramIterator"):
+    assert not hasattr(feynkit, removed), removed
+    assert not hasattr(feynkit.diagram, removed), removed
+    try:
+        exec(f"from symbolica.community.hepkit.diagram import {removed}", {})  # noqa: S102
+    except ImportError:
+        pass
+    else:
+        raise AssertionError(f"{removed} is still importable from hepkit.diagram")
 assert feynkit.kinematics.ThreeMomentum is ThreeMomentum
 assert feynkit.energy.CffRepresentation is CffRepresentation
 assert Model is feynkit.Model is feynkit.model.Model
@@ -108,7 +129,8 @@ public_types = {
 }
 assert public_types == set(HEADLINE) | {"Symbols", "FeynkitError"}, public_types
 for name in (
-    "Request",
+    "AmplitudeRequest",
+    "CrossSectionRequest",
     "Restrict",
     "TopologyRules",
     "Bridges",
@@ -122,7 +144,10 @@ for name in (
     "Grouping",
     "Selection",
     "Symmetrize",
-    "BuiltDiagramSet",
+    "DiagramSet",
+    "RoutedSet",
+    "FeynmanDiagramSet",
+    "FeynmanDiagramIterator",
     "GenerationError",
     "ThreeMomentum",
     "Boost",
@@ -179,7 +204,12 @@ for exported_type, owner in (
     (feynkit.observables.ObservableAccumulator, "observables"),
     (feynkit.observables.ObservableSnapshot, "observables"),
     (feynkit.diagram.TopologyRules, "diagram"),
-    (feynkit.diagram.Request, "diagram"),
+    (feynkit.diagram.AmplitudeRequest, "diagram"),
+    (feynkit.diagram.CrossSectionRequest, "diagram"),
+    (feynkit.diagram.DiagramSet, "diagram"),
+    (feynkit.diagram.RoutedSet, "diagram"),
+    (feynkit.diagram.FeynmanDiagramSet, "diagram"),
+    (feynkit.diagram.FeynmanDiagramIterator, "diagram"),
     (feynkit.diagram.Restrict, "diagram"),
     (feynkit.ufo.LoadedModel, "ufo"),
     (feynkit.model.Particle, "model"),

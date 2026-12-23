@@ -41,14 +41,13 @@ for label, legs, loops, vertices in [
 ]:
     diagrams[label] = (
         model.process([particle] * legs, [particle] * legs)
-        .amplitude(
+        .generate_diagrams(
             loops=hep.diagram.Loops.total(loops),
             topology=hep.diagram.TopologyRules(
                 max_vertices=vertices, bridges=Bridges.at_most(0)
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams
     )
 assert [len(diagrams[k]) for k in ("self_energy", "vertex", "tree")] == [1, 3, 1]
@@ -190,17 +189,13 @@ ct_model = hep.Model.from_json(json.dumps(specification))
 ct_diagrams, ct_amplitudes = {}, {}
 self_kinematics = hep.Kinematics().with_scalar_product(P(0), P(0), p2)
 for label, legs, count in [("self_energy", 1, 2), ("vertex", 2, 1)]:
-    result = (
-        ct_model.process([particle.name] * legs, [particle.name] * legs)
-        .amplitude(
-            loops=hep.diagram.Loops.total(0),
-            topology=hep.diagram.TopologyRules(
-                max_vertices=1, bridges=Bridges.at_most(0)
-            ),
-            orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(1)}),
-        )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
+    result = ct_model.process(
+        [particle.name] * legs, [particle.name] * legs
+    ).generate_diagrams(
+        loops=hep.diagram.Loops.total(0),
+        topology=hep.diagram.TopologyRules(max_vertices=1, bridges=Bridges.at_most(0)),
+        orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(1)}),
+        name_prefix="D",
     )
     assert len(result.diagrams) == count
     ct_diagrams[label] = result.diagrams

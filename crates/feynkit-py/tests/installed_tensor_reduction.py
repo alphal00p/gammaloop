@@ -11,7 +11,7 @@ from symbolica.community.graph import Bridges
 diagrams = (
     fk.Model.qcd()
     .process(["g"], ["g"])
-    .amplitude(
+    .amplitude_request(
         loops=fk.diagram.Loops.total(4),
         restrict=fk.diagram.Restrict().exclude_particles(["u", "c", "s", "t", "b"]),
         topology=fk.diagram.TopologyRules(
@@ -22,8 +22,8 @@ diagrams = (
         ),
     )
     .generate(run=fk.diagram.Run(progress="auto"))
-    .build(
-        fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")),
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
         run=fk.diagram.Run(progress="auto"),
     )
     .diagrams

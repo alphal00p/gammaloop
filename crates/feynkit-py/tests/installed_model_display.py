@@ -69,7 +69,7 @@ assert "structure=" in repr(model.lorentz_structures[0])
 assert "numerator=" in repr(model.propagators[0])
 
 process = model.process(["e-", "e+"], ["a", "a"])
-request = process.amplitude(
+request = process.amplitude_request(
     loops=hep.diagram.Loops.total(0),
     restrict=hep.diagram.Restrict().only_vertices([vertex]),
 )
@@ -95,8 +95,10 @@ for needle in (
     assert needle in card, needle
 assert card.index("<math") > card.index("<svg")
 assert "feynkit-process" not in svg and "<math" not in svg.split("<defs", 1)[0][:200]
-# Restrictions belong to the staged Request; the Process schematic owns the external states.
-allowed = json.loads(repr(request)[len("Request(") : -1])["restrictions"][
+# Restrictions belong to the staged AmplitudeRequest; the Process schematic owns the
+# external states.
+assert repr(request).startswith("AmplitudeRequest(")
+allowed = json.loads(repr(request)[len("AmplitudeRequest(") : -1])["restrictions"][
     "vertex_allow"
 ]
 assert len(allowed) == len(allowed[0]) == 1
@@ -233,8 +235,8 @@ assert "2 \u2192 2 | 0 (2 final-state alternatives)" in inclusive_html
 assert '<math display="inline">' in inclusive_html
 
 # The same asset preparation must preserve existing diagram rendering.
-diagram = request.generate().build(
-    hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))
+diagram = request.generate().apply_feynman_rules(
+    hep.diagram.NumeratorOptions(name_prefix=hep.diagram.Naming.named("D"))
 )[0]
 assert all(item.interaction == vertex.name for item in diagram.vertices)
 assert (

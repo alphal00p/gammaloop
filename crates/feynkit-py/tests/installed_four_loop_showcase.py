@@ -5,6 +5,8 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
+from symbolica.community import hepkit as hep
+
 
 def main():
     path = (
@@ -16,6 +18,18 @@ def main():
     spec.loader.exec_module(notebook)
     _, initial = notebook.app.run()
     result = initial["generation_result"]
+    # The notebook generates eagerly from the single-flavor QCD sector model.
+    assert type(result) is hep.diagram.FeynmanDiagramSet
+    assert sorted(p.name for p in initial["model"].particles) == [
+        "d",
+        "d~",
+        "g",
+        "ghG",
+        "ghG~",
+    ]
+    assert initial["model"].particle("d").is_massless
+    assert type(initial["two_loop_graphs"]) is hep.diagram.FeynmanDiagramSet
+    assert all(diagram.name.startswith("D") for diagram in initial["two_loop_graphs"])
     assert result.report.completed and len(result) > 0
     assert result.report.retained_count == len(result.diagrams)
     print(result.report, flush=True)

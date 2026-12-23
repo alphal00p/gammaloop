@@ -124,7 +124,7 @@ def main(directory):
     model = hep.Model.phi3()
     triangle = (
         model.process(["phi"], ["phi", "phi"])
-        .amplitude(
+        .generate_diagrams(
             loops=hep.diagram.Loops.total(1),
             topology=hep.diagram.TopologyRules(
                 max_vertices=3,
@@ -133,9 +133,8 @@ def main(directory):
                 tadpoles=hep.diagram.Veto.all(),
                 snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams[0]
     )
     edge = triangle.internal_edges[0].id

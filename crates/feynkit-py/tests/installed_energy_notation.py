@@ -100,18 +100,15 @@ def main(directory):
     diagram = (
         hep.Model.phi3()
         .process(["phi"], ["phi", "phi"])
-        .amplitude(
-            loops=hep.diagram.Loops.total(1),
-            topology=hep.diagram.TopologyRules(
-                max_vertices=3,
-                bridges=hep.diagram.Bridges.at_most(0),
-                self_energies=hep.diagram.Veto.all(),
-                tadpoles=hep.diagram.Veto.all(),
-                snails=hep.diagram.Veto.massless(),
-            ),
+        .generate_diagrams(
+            loops=1,
+            max_vertices=3,
+            bridges=0,
+            self_energies="all",
+            tadpoles="all",
+            snails="massless",
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams[0]
     )
     numerator = q(diagram.internal_edges[0].id, cind(0)) ** 2

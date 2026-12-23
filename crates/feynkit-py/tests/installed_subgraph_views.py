@@ -28,7 +28,7 @@ model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 diagram = next(
     candidate
     for candidate in model.process(["scalar_0"], ["scalar_0", "scalar_0"])
-    .amplitude(
+    .amplitude_request(
         loops=fk.diagram.Loops.total(1),
         restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
         topology=fk.diagram.TopologyRules(
@@ -41,8 +41,8 @@ diagram = next(
         ),
     )
     .generate(run=fk.diagram.Run(progress="auto"))
-    .build(
-        fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")),
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
         run=fk.diagram.Run(progress="auto"),
     )
     .diagrams

@@ -15,7 +15,7 @@ from symbolica.community.graph import Bridges
 model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 diagrams = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
-    .amplitude(
+    .amplitude_request(
         loops=fk.diagram.Loops.total(1),
         restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
         topology=fk.diagram.TopologyRules(
@@ -28,8 +28,8 @@ diagrams = (
         ),
     )
     .generate(run=fk.diagram.Run(progress="auto"))
-    .build(
-        fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")),
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
         run=fk.diagram.Run(progress="auto"),
     )
     .diagrams
@@ -256,14 +256,14 @@ for expression in (
 # parameter value, and must agree with the diagram-level denominator.
 massive = next(
     iter(
-        model.process(["scalar_1", "scalar_1"], ["scalar_1", "scalar_1"])
-        .amplitude(
+        model.process(
+            ["scalar_1", "scalar_1"], ["scalar_1", "scalar_1"]
+        ).generate_diagrams(
             loops=fk.diagram.Loops.total(0),
             restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_111"]),
             topology=fk.diagram.TopologyRules(max_vertices=2),
+            name_prefix="D",
         )
-        .generate()
-        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     )
 )
 edge = massive.internal_edges[0]
@@ -293,16 +293,14 @@ assert edge.denominator_expression(in_lmb=True) == denominator
 # It must still be a vector, so it can participate in subsequent contractions.
 tadpole = next(
     iter(
-        model.process(["scalar_0"], [])
-        .amplitude(
+        model.process(["scalar_0"], []).generate_diagrams(
             loops=fk.diagram.Loops.total(1),
             restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
             topology=fk.diagram.TopologyRules(
                 max_vertices=1, self_loops=True, zero_flow_edges=True
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     )
 )
 zero_momentum = tadpole.external_edges[0].momentum_expression(in_lmb=True)
@@ -313,8 +311,7 @@ assert not zero_momentum and zero_momentum.rank == 1
 # Exercise multiple loops, alternate bases, indexed vectors, and compact dots.
 two_loop = next(
     iter(
-        model.process(["scalar_0"], ["scalar_0"])
-        .amplitude(
+        model.process(["scalar_0"], ["scalar_0"]).generate_diagrams(
             loops=fk.diagram.Loops.total(2),
             restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
             topology=fk.diagram.TopologyRules(
@@ -325,9 +322,8 @@ two_loop = next(
                 tadpoles=fk.diagram.Veto.all(),
                 snails=fk.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     )
 )
 for selected_basis in (basis, alternate, two_loop.loop_momentum_basis):

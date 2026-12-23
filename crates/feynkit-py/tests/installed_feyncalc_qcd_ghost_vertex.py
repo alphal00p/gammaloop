@@ -79,16 +79,15 @@ for pdg in (9000005, -9000005):
     ):
         diagrams = (
             model.process([pdg], outgoing)
-            .amplitude(
+            .generate_diagrams(
                 loops=hep.diagram.Loops.total(loops),
                 restrict=hep.diagram.Restrict().only_vertices(["V_35", "V_36"]),
                 topology=hep.diagram.TopologyRules(
                     max_vertices=len(outgoing) - 1 + 2 * loops,
                     bridges=Bridges.at_most(0),
                 ),
+                name_prefix="D",
             )
-            .generate()
-            .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
             .diagrams
         )
         assert len(diagrams) == count, (pdg, kind, len(diagrams))
