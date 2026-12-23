@@ -147,6 +147,9 @@ pub(crate) trait DamperNumber<T: FloatLike>: Real {
     /// Unlike a division by [`Self::constant`], it never rounds through the reciprocal
     /// `1/denominator`, so `x / x` is exactly one.
     fn div_scalar(self, denominator: &F<T>) -> Self;
+
+    /// Replaces the scalar value while preserving every derivative component.
+    fn with_value(self, value: F<T>) -> Self;
 }
 
 impl<T: FloatLike> DamperNumber<T> for F<T> {
@@ -160,6 +163,10 @@ impl<T: FloatLike> DamperNumber<T> for F<T> {
 
     fn div_scalar(self, denominator: &F<T>) -> Self {
         self / denominator
+    }
+
+    fn with_value(self, value: F<T>) -> Self {
+        value
     }
 }
 
@@ -176,6 +183,11 @@ impl<T: FloatLike> DamperNumber<T> for HyperDual<F<T>> {
         for component in &mut self.values {
             *component /= denominator;
         }
+        self
+    }
+
+    fn with_value(mut self, value: F<T>) -> Self {
+        self.values[0] = value;
         self
     }
 }
@@ -362,8 +374,12 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
         } else {
             delta_over_w0
         };
-        // 1 - u², without cancellation at the sliver edge.
-        let gap = (radius.one() - &u) * (radius.one() + &u);
+        // Compute dual derivatives from `1 - u²` so `(1 - u)(1 + u)` cannot overflow before
+        // opposing derivative terms cancel, while keeping `(1 - u₀)(1 + u₀)` for the scalar value
+        // to avoid catastrophic cancellation at the sliver edge `|u₀| → 1`.
+        let u0 = u.value();
+        let scalar_gap = (u0.one() - u0) * (u0.one() + u0);
+        let gap = (radius.one() - u.clone() * &u).with_value(scalar_gap);
         (gap.value() > &gap.value().zero()).then(|| Self {
             u,
             gap,
@@ -436,10 +452,9 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
         let u_sq = u.clone() * u;
         if edge < edge.one() / edge.from_usize(2) {
             let normalization = gamma_series(order, &edge);
-            return -(u_sq * u.from_usize(2 * order))
-                * gap.pow(order as u64 - 1)
-                * gamma_series(order - 1, &scaled_gap)
-                / u.constant(&normalization);
+            return -((u_sq * gap.pow(order as u64 - 1) * gamma_series(order - 1, &scaled_gap))
+                .div_scalar(&normalization)
+                * u.from_usize(2 * order));
         }
         let gaussian = (u.clone() * u.constant(ratio)).pow(2);
         let gaussian_damp = (-gaussian.clone()).exp();
@@ -2311,6 +2326,34 @@ mod tests {
             "dynamic headroom deriv: expected {expected_dyn_h_deriv:e}, got {:e}",
             dyn_h_simple.values[1].0
         );
+        // At LU derivative order 1, the raised base damper uses N = 2 (b̃_2 = (1 - u²)² + O(R²),
+        // slope = -4 u² (1 - u²) + O(R²)). Multiplying u² by (1 - u²) before the constant 4
+        // keeps both the slope derivative (+3 * 2^1022) and D₂ = b̃_2 - slope derivative
+        // (-0.75 * 2^1022) finite instead of overflowing `-6 * 2^1022`.
+        let dyn_h_raised = evaluate_raised_pole_damper(
+            &dyn_h_r_dual,
+            &dyn_h_star_dual,
+            &F(1.0),
+            &dyn_headroom_settings,
+            1,
+        );
+        let expected_slope_deriv = 3.0 * 2.0_f64.powi(1022);
+        assert!(
+            dyn_h_raised.slope.values[1].0.is_finite()
+                && (dyn_h_raised.slope.values[1].0 - expected_slope_deriv).abs()
+                    <= 1.0e-12 * expected_slope_deriv,
+            "dynamic headroom raised slope deriv: expected {expected_slope_deriv:e}, got {:e}",
+            dyn_h_raised.slope.values[1].0
+        );
+        let dyn_h_d2 = raised_threshold_damper(2, &dyn_h_raised.damp, &dyn_h_raised.slope);
+        let expected_d2_deriv = -0.75 * 2.0_f64.powi(1022);
+        assert!(
+            dyn_h_d2.values[1].0.is_finite()
+                && (dyn_h_d2.values[1].0 - expected_d2_deriv).abs()
+                    <= 1.0e-12 * expected_d2_deriv.abs(),
+            "dynamic headroom D2 deriv: expected {expected_d2_deriv:e}, got {:e}",
+            dyn_h_d2.values[1].0
+        );
 
         // Dynamic-width exact-unit-scalar reproducer: sliver_width = 49/64, r* = 1, r*' = 0,
         // r = 15/64 + 2^-53, r' = r. Because w0 * (1/w0) rounds below 1 for w0 = 49/128, naive
@@ -2395,6 +2438,25 @@ mod tests {
                 && (damper.values[1].0 - expected).abs() <= 1.0e-12 * expected.abs(),
             "extreme width derivative: expected {expected:e}, got {:e}",
             damper.values[1].0
+        );
+
+        // Same width with r = r' = (31/16) r*: u = 5/8 and u' ≈ -(31/24) 2^1023. The factored
+        // product `(1 - u)(1 + u)` would overflow a term `(1 + u₀)(-u') = (403/192) 2^1023`
+        // before cancelling, whereas `1 - u²` gives the finite derivative `(155/96) 2^1023`.
+        let radius_gap = (31.0 / 16.0) * radius_star;
+        let (u_gap, damper_gap) = position([radius_gap, radius_gap], [radius_star, 1.5], &settings);
+        assert_eq!(u_gap, Some(0.625));
+        assert!(
+            (damper_gap.values[0].0 - 39.0 / 64.0).abs() < 1.0e-12,
+            "{:?}",
+            damper_gap.values
+        );
+        let expected_gap = (155.0 / 96.0) * 2.0_f64.powi(1023);
+        assert!(
+            damper_gap.values[1].0.is_finite()
+                && (damper_gap.values[1].0 - expected_gap).abs() <= 1.0e-12 * expected_gap,
+            "extreme gap derivative: expected {expected_gap:e}, got {:e}",
+            damper_gap.values[1].0
         );
     }
 
