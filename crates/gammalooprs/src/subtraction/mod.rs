@@ -254,6 +254,42 @@ struct SliverPosition<T: FloatLike, X> {
     ratio: F<T>,
 }
 
+/// Exact binary exponent `e` of a finite non-zero `f64` such that `|x| * 2^-e` lies in `[1, 2)`.
+fn binary_exponent_f64(x: f64) -> Option<i32> {
+    let abs = x.abs();
+    if !abs.is_finite() || abs == 0.0 {
+        return None;
+    }
+    let bits = abs.to_bits();
+    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+    if exp_bits != 0 {
+        Some(exp_bits - 1023)
+    } else {
+        let frac = bits & ((1u64 << 52) - 1);
+        let leading_bit = 63 - frac.leading_zeros() as i32;
+        Some(leading_bit - 1074)
+    }
+}
+
+/// Exact power of two `2^step` for `|step| <= 512`, always normal in binary64.
+fn pow2_factor<T: FloatLike>(step: i32) -> F<T> {
+    debug_assert!((-512..=512).contains(&step));
+    let bits = ((step + 1023) as u64) << 52;
+    F(T::from_f64_exact_binary(f64::from_bits(bits)))
+}
+
+/// Multiplies `value` by `2^shift` in exact binary steps that never overflow or underflow the
+/// scale factor itself.
+fn scale_pow2<T: FloatLike, X: DamperNumber<T>>(mut value: X, mut shift: i32) -> X {
+    while shift != 0 {
+        let step = shift.clamp(-512, 512);
+        let factor = value.constant(&pow2_factor(step));
+        value *= factor;
+        shift -= step;
+    }
+    value
+}
+
 impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
     /// The position of `radius` around `radius_star`, or `None` on or beyond the sliver edge.
     fn new(
@@ -267,8 +303,22 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
         } else {
             radius.constant(e_cm)
         };
-        let sliver_width = normalizing_scale * radius.constant(&F::from_f64(settings.sliver_width));
-        let u = (radius.clone() - radius_star) / sliver_width;
+        let sliver_setting = radius.constant(&F::from_f64(settings.sliver_width));
+        // Normalize the denominator factors to O(1) by exact powers of two before multiplying and
+        // dividing, so subnormal physical widths (e.g. e_cm = 2^-500, sliver_width = 2^-530) never
+        // underflow or overflow HyperDual's reciprocal-based division.
+        let norm_exp =
+            binary_exponent_f64(normalizing_scale.value().clone().into_ff64().0).unwrap_or(0);
+        let setting_exp = binary_exponent_f64(settings.sliver_width).unwrap_or(0);
+        let width_unit =
+            scale_pow2(normalizing_scale, -norm_exp) * scale_pow2(sliver_setting, -setting_exp);
+        let delta_scaled = scale_pow2(radius.clone() - radius_star, -(norm_exp + setting_exp));
+        if delta_scaled.value().abs().partial_cmp(width_unit.value())
+            != Some(std::cmp::Ordering::Less)
+        {
+            return None;
+        }
+        let u = delta_scaled / width_unit;
         // 1 - u², without cancellation at the sliver edge.
         let gap = (radius.one() - &u) * (radius.one() + &u);
         (gap.value() > &gap.value().zero()).then(|| Self {
@@ -787,7 +837,6 @@ mod tests {
         settings::runtime::{HFunction, HFunctionSettings},
         utils::hyperdual_utils::new_from_values,
     };
-    use symbolica::domains::float::FloatLike as SymFloatLike;
 
     #[test]
     fn integrated_ct_profiles_preserve_the_radial_residue() {
@@ -1759,8 +1808,10 @@ mod tests {
         let integrand = |delta: F<Q>| {
             let radius = lu_rescaled(radius_star + delta, lu_derivative_order);
             let fixed_star = new_constant(&radius, &radius_star);
-            let pole = (radius.clone() - &fixed_star).pow(k as u64);
-            let shifted = (damper(&radius, &fixed_star) - radius.one()) / pole;
+            let diff = radius.clone() - &fixed_star;
+            let one = new_constant(&radius, &q(1.0));
+            let pole = (0..k).fold(one.clone(), |acc, _| acc * &diff);
+            let shifted = (damper(&radius, &fixed_star) - one) / pole;
             std::array::from_fn(|j| shifted.values.get(j).copied().unwrap_or(q(0.0)))
         };
         // Coarse panels around the pole keep the nodes away from the cancellation in D - 1.
@@ -1945,13 +1996,16 @@ mod tests {
                 ..Default::default()
             };
             let half_line = F::<T>::from_f64(settings.sliver_width);
-            // The radius is the dual variable, so the components are the Taylor coefficients in u.
-            let shape = HyperDual::new(simple_n_deriv_shape(2));
+            // The radius is the dual variable, so the components are the Taylor coefficients in u
+            // through fourth order.
+            let shape = HyperDual::new(simple_n_deriv_shape(4));
             let radius = new_from_values(
                 &shape,
                 &[
                     radius_star.clone() + F::<T>::from_f64(u) * &half_line,
                     half_line,
+                    e_cm.zero(),
+                    e_cm.zero(),
                     e_cm.zero(),
                 ],
             );
@@ -1962,27 +2016,80 @@ mod tests {
         })
     }
 
+    /// Scalar counterpart of [`across_the_branch_switch`] exercising `SliverPosition<T, F<T>>`
+    /// independently of `HyperDual`.
+    fn across_the_branch_switch_scalar<T: FloatLike>(
+        u: f64,
+        f: impl Fn(&SliverPosition<T, F<T>>) -> F<T>,
+    ) -> [F<T>; 3] {
+        let e_cm = F::<T>::from_f64(1.0);
+        let radius_star = F::<T>::from_f64(1.3);
+        [0.5 - 1.0e-8, 0.5, 0.5 + 1.0e-8].map(|edge: f64| {
+            let settings = UVLocalisationSettings {
+                sliver_width: edge.sqrt(),
+                gaussian_width: 1.0,
+                ..Default::default()
+            };
+            let half_line = F::<T>::from_f64(settings.sliver_width);
+            let radius = radius_star.clone() + F::<T>::from_f64(u) * &half_line;
+            let position = SliverPosition::new(&radius, &radius_star, &e_cm, &settings)
+                .expect("every sampled position lies inside the sliver");
+            f(&position)
+        })
+    }
+
     /// Below `R² = 1/2` the hard-sliver profiles and their slopes take the series form, and the
-    /// closed form from there on. Both forms agree across the switch in every dual component, in
-    /// double and quad precision: the second differences over `δ = 1e-8` are those of a smooth
-    /// function, `O(δ²)`.
+    /// closed form from there on. Both forms agree across the switch in the scalar path and in
+    /// every dual component through fourth order, in double and quad precision: the second
+    /// differences over `δ = 1e-8` are those of a smooth function, `O(δ²)`.
     #[test]
     fn hard_sliver_profiles_are_continuous_across_their_branch_switch() {
         fn check<T: FloatLike>(tolerance: f64) {
             for order in 0..=4 {
                 for u in [0.0, 0.3, 0.7, 0.95, 1.0 - 1.0e-6] {
-                    type Profile<T> =
+                    type DualProfile<T> =
                         Box<dyn Fn(&SliverPosition<T, HyperDual<F<T>>>) -> HyperDual<F<T>>>;
-                    let mut functions: Vec<(&str, Profile<T>)> =
-                        vec![("damp", Box::new(move |position| position.hard_damp(order)))];
+                    type ScalarProfile<T> = Box<dyn Fn(&SliverPosition<T, F<T>>) -> F<T>>;
+                    let mut functions: Vec<(&str, ScalarProfile<T>, DualProfile<T>)> = vec![(
+                        "damp",
+                        Box::new(move |position| position.hard_damp(order)),
+                        Box::new(move |position| position.hard_damp(order)),
+                    )];
                     if order >= 1 {
                         functions.push((
                             "slope",
                             Box::new(move |position| position.hard_slope(order)),
+                            Box::new(move |position| position.hard_slope(order)),
                         ));
                     }
-                    for (name, function) in functions {
-                        let [below, at, above] = across_the_branch_switch(u, function);
+                    for (name, scalar_fn, dual_fn) in functions {
+                        let [s_below, s_at, s_above] =
+                            across_the_branch_switch_scalar(u, scalar_fn);
+                        let [below, at, above] = across_the_branch_switch(u, dual_fn);
+                        for (scalar_val, dual_val) in [
+                            (&s_below, &below[0]),
+                            (&s_at, &at[0]),
+                            (&s_above, &above[0]),
+                        ] {
+                            let diff = (scalar_val.clone() - dual_val.clone()).into_ff64().0.abs();
+                            let scale = scalar_val.clone().into_ff64().0.abs().max(1.0);
+                            assert!(
+                                diff <= tolerance * scale,
+                                "scalar/dual mismatch for {name} of order {order} at u={u}: \
+                                 {scalar_val} != {dual_val}"
+                            );
+                        }
+                        let s_second_diff =
+                            (s_above.clone() - s_at.clone() * F::<T>::from_f64(2.0) + &s_below)
+                                .into_ff64()
+                                .0;
+                        let s_jump = (s_above.clone() - &s_below).into_ff64().0;
+                        let s_mag = s_at.clone().into_ff64().0.abs().max(1.0);
+                        assert!(
+                            s_second_diff.abs() <= tolerance * s_mag
+                                && s_jump.abs() <= 1.0e-6 * s_mag,
+                            "scalar {name} of order {order} at u={u}: {s_below} | {s_at} | {s_above}"
+                        );
                         for (component, ((below, at), above)) in
                             below.iter().zip(&at).zip(&above).enumerate()
                         {
@@ -2005,6 +2112,83 @@ mod tests {
         }
         check::<f64>(1.0e-12);
         check::<Q>(1.0e-14);
+    }
+
+    /// A subnormal physical sliver width (where `1 / W` overflows binary64) must still produce the
+    /// exact dimensionless position `u = Δ/W` and order-one damper in both scalar and HyperDual
+    /// evaluation, including the simple-pole hard-sliver path and dynamic-width mode.
+    #[test]
+    fn subnormal_physical_sliver_width_keeps_interior_hyperdual_and_scalar_dampers() {
+        // Static-width reproducer: W = 2^-500 * 2^-530 = 2^-1030 (subnormal), Δ = 2^-1031 => u = 1/2.
+        let e_cm = F(2.0_f64.powi(-500));
+        let settings = UVLocalisationSettings {
+            sliver_width: 2.0_f64.powi(-530),
+            gaussian_width: 1.0,
+            dynamic_width: false,
+            smooth_sliver: false,
+            ..Default::default()
+        };
+        let r_star_val = F(2.0_f64.powi(-1000));
+        let delta_val = F(f64::from_bits(1u64 << 43)); // 2^-1031
+        let r_val = r_star_val + delta_val;
+        let shape = HyperDual::new(simple_n_deriv_shape(1));
+        // r(t) = t * r_val, fixed r*: dr/dt = r_val = 2^-1000 + 2^-1031, so du/dt = r_val / W = 2^30 + 1/2.
+        let radius_dual = new_from_values(&shape, &[r_val, r_val]);
+        let star_dual = new_constant(&radius_dual, &r_star_val);
+
+        // Simple-pole path at LU derivative order 1 uses b̃_1(1/2) = 1 - u² = 3/4 (up to O(R²)=2^-1060).
+        let simple_dual = evaluate_uv_damper_dual(&radius_dual, &star_dual, &e_cm, &settings, 1);
+        assert!(
+            (simple_dual.values[0].0 - 0.75).abs() < 1.0e-12,
+            "expected ~0.75, got {}",
+            simple_dual.values[0].0
+        );
+        // d/dt (1 - u²) = -2 u (du/dt) = -(2^30 + 1/2).
+        let expected_deriv = -(2.0_f64.powi(30) + 0.5);
+        assert!(
+            (simple_dual.values[1].0 - expected_deriv).abs() <= 1.0e-12 * expected_deriv.abs(),
+            "expected {expected_deriv:e}, got {:e}",
+            simple_dual.values[1].0
+        );
+
+        // Raised-pole path (scalar and HyperDual) at LU derivative order 0 (b̃_1) and 1 (b̃_2).
+        let raised_scalar = evaluate_raised_pole_damper(&r_val, &r_star_val, &e_cm, &settings, 0);
+        let raised_dual =
+            evaluate_raised_pole_damper(&radius_dual, &star_dual, &e_cm, &settings, 0);
+        assert!((raised_scalar.damp.0 - 0.75).abs() < 1.0e-12);
+        assert!((raised_scalar.slope.0 + 0.5).abs() < 1.0e-12);
+        assert!((raised_dual.damp.values[0].0 - 0.75).abs() < 1.0e-12);
+        assert!((raised_dual.slope.values[0].0 + 0.5).abs() < 1.0e-12);
+        assert!(
+            (raised_dual.damp.values[1].0 - expected_deriv).abs() <= 1.0e-12 * expected_deriv.abs()
+        );
+
+        let raised_n1 = evaluate_raised_pole_damper(&radius_dual, &star_dual, &e_cm, &settings, 1);
+        // b̃_2(1/2) -> (1 - u²)² = 9/16 = 0.5625, slope -> -4 u² (1 - u²) = -3/4 = -0.75.
+        assert!((raised_n1.damp.values[0].0 - 0.5625).abs() < 1.0e-12);
+        assert!((raised_n1.slope.values[0].0 + 0.75).abs() < 1.0e-12);
+
+        // Dynamic-width mode with subnormal r* = 2^-1030, sliver_width = 1, Δ = 2^-1031 => u = 1/2.
+        let dyn_settings = UVLocalisationSettings {
+            sliver_width: 1.0,
+            gaussian_width: 1.0,
+            dynamic_width: true,
+            smooth_sliver: false,
+            ..Default::default()
+        };
+        let dyn_star = F(f64::from_bits(1u64 << 44)); // 2^-1030
+        let dyn_r = dyn_star + delta_val;
+        let dyn_radius_dual = new_from_values(&shape, &[dyn_r, dyn_r]);
+        let dyn_star_dual = new_constant(&dyn_radius_dual, &dyn_star);
+        let dyn_simple =
+            evaluate_uv_damper_dual(&dyn_radius_dual, &dyn_star_dual, &F(1.0), &dyn_settings, 1);
+        // At R = 1, u = 1/2: b̃_1(1/2) = (e^-0.25 - e^-1) / (1 - e^-1).
+        let expected_dyn = ((-0.25_f64).exp() - (-1.0_f64).exp()) / (1.0 - (-1.0_f64).exp());
+        assert!(
+            (dyn_simple.values[0].0 - expected_dyn).abs() < 1.0e-12,
+            "dynamic subnormal r*: expected {expected_dyn}, got {}",
+            dyn_simple.values[0].0
+        );
     }
 
     /// `b̃_N` is one at the pole and vanishes to order `N` at the sliver edge, and `u ∂_u b̃_N` of
