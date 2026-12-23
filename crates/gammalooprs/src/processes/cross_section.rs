@@ -2296,17 +2296,12 @@ impl CrossSectionGraph {
         } else {
             Atom::var(GS.uv_damp_minus_left)
         };
-        let (uv_damp_slope_plus, uv_damp_slope_minus) = if is_on_right {
-            (
-                Atom::var(GS.uv_damp_slope_plus_right),
-                Atom::var(GS.uv_damp_slope_minus_right),
-            )
-        } else {
-            (
-                Atom::var(GS.uv_damp_slope_plus_left),
-                Atom::var(GS.uv_damp_slope_minus_left),
-            )
-        };
+        let [
+            raised_damp_plus,
+            raised_damp_minus,
+            raised_slope_plus,
+            raised_slope_minus,
+        ] = Self::raised_pole_damper_symbols(is_on_right).map(Atom::var);
         let hfunction = if is_on_right {
             Atom::var(GS.hfunction_right_th)
         } else {
@@ -2352,9 +2347,10 @@ impl CrossSectionGraph {
         // The raised poles have no integrated counterpart. Their dampers keep it zero and keep
         // every subtracted Laurent coefficient, see `raised_threshold_damper_atom`.
         for pow in 2..=order {
-            let damp_plus = raised_threshold_damper_atom(pow, &uv_damp_plus, &uv_damp_slope_plus);
+            let damp_plus =
+                raised_threshold_damper_atom(pow, &raised_damp_plus, &raised_slope_plus);
             let damp_minus =
-                raised_threshold_damper_atom(pow, &uv_damp_minus, &uv_damp_slope_minus);
+                raised_threshold_damper_atom(pow, &raised_damp_minus, &raised_slope_minus);
             let raised = laurent_coeffs.next().unwrap()
                 * &jacobian_ratio
                 * (damp_plus / delta_r_plus.pow(pow as i64)
@@ -2535,15 +2531,36 @@ impl CrossSectionGraph {
         params.push(radius_star);
         params.push(uv_damp_plus);
         params.push(uv_damp_minus);
-        if is_on_right {
-            params.push(Atom::var(GS.uv_damp_slope_plus_right));
-            params.push(Atom::var(GS.uv_damp_slope_minus_right));
-        } else {
-            params.push(Atom::var(GS.uv_damp_slope_plus_left));
-            params.push(Atom::var(GS.uv_damp_slope_minus_left));
-        }
         params.push(hfunction);
+        if order >= 2 {
+            params.extend(Self::raised_pole_damper_symbols(is_on_right).map(Atom::var));
+        }
         params
+    }
+
+    /// The raised-pole inputs of one helper side, in their parameter order: the base dampers
+    /// `b̃` of the positive and the mirrored radius, then their slopes `s̃`, see
+    /// [`raised_threshold_damper_atom`].
+    ///
+    /// They follow every other helper parameter, and only a side with raised poles has them. The
+    /// simple-pole helpers, and the helpers of states saved before these inputs existed, keep their
+    /// parameters, and the latter are evaluated without the trailing raised-pole inputs.
+    pub(crate) fn raised_pole_damper_symbols(is_on_right: bool) -> [Symbol; 4] {
+        if is_on_right {
+            [
+                GS.raised_damp_plus_right,
+                GS.raised_damp_minus_right,
+                GS.raised_damp_slope_plus_right,
+                GS.raised_damp_slope_minus_right,
+            ]
+        } else {
+            [
+                GS.raised_damp_plus_left,
+                GS.raised_damp_minus_left,
+                GS.raised_damp_slope_plus_left,
+                GS.raised_damp_slope_minus_left,
+            ]
+        }
     }
 
     pub(crate) fn iterated_th_prefactor_helper_params(
@@ -2566,16 +2583,18 @@ impl CrossSectionGraph {
         iterated_params.push(left_radius_star);
         iterated_params.push(left_uv_damp_plus);
         iterated_params.push(left_uv_damp_minus);
-        iterated_params.push(Atom::var(GS.uv_damp_slope_plus_left));
-        iterated_params.push(Atom::var(GS.uv_damp_slope_minus_left));
         iterated_params.push(left_hfunction);
         iterated_params.push(right_radius);
         iterated_params.push(right_radius_star);
         iterated_params.push(right_uv_damp_plus);
         iterated_params.push(right_uv_damp_minus);
-        iterated_params.push(Atom::var(GS.uv_damp_slope_plus_right));
-        iterated_params.push(Atom::var(GS.uv_damp_slope_minus_right));
         iterated_params.push(right_hfunction);
+        for (order, is_on_right) in [(left_order, false), (right_order, true)] {
+            if order >= 2 {
+                iterated_params
+                    .extend(Self::raised_pole_damper_symbols(is_on_right).map(Atom::var));
+            }
+        }
         iterated_params
     }
 
@@ -6780,8 +6799,8 @@ mod tests {
         // For x=r-r*, take f=2+7x+11x²/2 and eta=2x+3x²/2+5x³/6.
         // Direct meromorphic residues of f/eta^n for n=1,2,3 are 1,1,-3/4.
         // The remaining Laurent coefficients are (1/2) for n=2 and
-        // (5/16,1/4) for n=3. At r=2,r*=1, dampers (3,5) and damper slopes (7,11),
-        // the raised dampers are D_2=(-4,-6) and D_3=(-1/2,-1/2), and the
+        // (5/16,1/4) for n=3. At r=2,r*=1, simple-pole and raised base dampers (3,5) and raised
+        // slopes (7,11), the raised dampers are D_2=(-4,-6) and D_3=(-1/2,-1/2), and the
         // principal-value helpers are 4/3,-1,-557/216 before r^(1-3L).
         // These fixed scalar jets are not a graph or loop-momentum numerator.
         let residues = [Atom::one(), Atom::one(), Atom::num((-3, 4))];
@@ -6835,10 +6854,14 @@ mod tests {
                     (GS.uv_damp_plus_right, 3),
                     (GS.uv_damp_minus_left, 5),
                     (GS.uv_damp_minus_right, 5),
-                    (GS.uv_damp_slope_plus_left, 7),
-                    (GS.uv_damp_slope_plus_right, 7),
-                    (GS.uv_damp_slope_minus_left, 11),
-                    (GS.uv_damp_slope_minus_right, 11),
+                    (GS.raised_damp_plus_left, 3),
+                    (GS.raised_damp_plus_right, 3),
+                    (GS.raised_damp_minus_left, 5),
+                    (GS.raised_damp_minus_right, 5),
+                    (GS.raised_damp_slope_plus_left, 7),
+                    (GS.raised_damp_slope_plus_right, 7),
+                    (GS.raised_damp_slope_minus_left, 11),
+                    (GS.raised_damp_slope_minus_right, 11),
                     (GS.pi, 3),
                 ] {
                     sampled = sampled.replace(parameter).with(Atom::num(value));

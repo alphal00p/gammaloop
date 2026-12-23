@@ -50,9 +50,7 @@ use crate::subtraction::overlap_subspace::{
     OverlapStructure as SubspaceOverlapStructure,
     find_maximal_overlap as find_maximal_subspace_overlap,
 };
-use crate::subtraction::{
-    evaluate_integrated_ct_normalisation, evaluate_uv_damper, evaluate_uv_damper_slope,
-};
+use crate::subtraction::{evaluate_integrated_ct_normalisation, evaluate_uv_damper};
 use crate::utils::hyperdual_utils::{
     DualOrNot, extract_t_derivatives, extract_t_derivatives_complex, new_constant,
     shape_from_cut_cff_index, simple_n_deriv_shape,
@@ -2142,8 +2140,6 @@ fn evaluate_generalized_rstar<T: FloatLike>(
     let integrated_settings = &settings.subtraction.integrated_ct_settings;
     let uv_damp_plus = evaluate_uv_damper(radius, radius_star, &e_cm, uv_settings);
     let uv_damp_minus = evaluate_uv_damper(&-radius, radius_star, &e_cm, uv_settings);
-    let uv_damp_slope_plus = evaluate_uv_damper_slope(radius, radius_star, &e_cm, uv_settings);
-    let uv_damp_slope_minus = evaluate_uv_damper_slope(&-radius, radius_star, &e_cm, uv_settings);
     let h_function =
         evaluate_integrated_ct_normalisation(radius, radius_star, &e_cm, integrated_settings);
     let mut evaluation = EvaluatedAmplitudeThreshold::new(root_sample.zero(), record_components);
@@ -2166,8 +2162,6 @@ fn evaluate_generalized_rstar<T: FloatLike>(
                     ),
                     uv_damp_plus: DualOrNot::NonDual(uv_damp_plus.clone()),
                     uv_damp_minus: DualOrNot::NonDual(uv_damp_minus.clone()),
-                    uv_damp_slope_plus: DualOrNot::NonDual(uv_damp_slope_plus.clone()),
-                    uv_damp_slope_minus: DualOrNot::NonDual(uv_damp_slope_minus.clone()),
                     h_function: DualOrNot::NonDual(h_function.clone()),
                 },
             )
@@ -2197,14 +2191,6 @@ fn evaluate_generalized_rstar<T: FloatLike>(
                     )),
                     uv_damp_plus: DualOrNot::Dual(new_constant(&dual_radius_star, &uv_damp_plus)),
                     uv_damp_minus: DualOrNot::Dual(new_constant(&dual_radius_star, &uv_damp_minus)),
-                    uv_damp_slope_plus: DualOrNot::Dual(new_constant(
-                        &dual_radius_star,
-                        &uv_damp_slope_plus,
-                    )),
-                    uv_damp_slope_minus: DualOrNot::Dual(new_constant(
-                        &dual_radius_star,
-                        &uv_damp_slope_minus,
-                    )),
                     h_function: DualOrNot::Dual(new_constant(&dual_radius_star, &h_function)),
                 },
             )
@@ -2715,8 +2701,6 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
 
         let uv_damp_plus = evaluate_uv_damper(&radius, &radius_star, e_cm, settings);
         let uv_damp_minus = evaluate_uv_damper(&-&radius, &radius_star, e_cm, settings);
-        let uv_damp_slope_plus = evaluate_uv_damper_slope(&radius, &radius_star, e_cm, settings);
-        let uv_damp_slope_minus = evaluate_uv_damper_slope(&-&radius, &radius_star, e_cm, settings);
 
         debug!("uv_damp_plus: {:?}", uv_damp_plus);
         debug!("uv_damp_minus: {:?}", uv_damp_minus);
@@ -2817,8 +2801,6 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
                         ),
                         uv_damp_plus: DualOrNot::NonDual(uv_damp_plus.clone()),
                         uv_damp_minus: DualOrNot::NonDual(uv_damp_minus.clone()),
-                        uv_damp_slope_plus: DualOrNot::NonDual(uv_damp_slope_plus.clone()),
-                        uv_damp_slope_minus: DualOrNot::NonDual(uv_damp_slope_minus.clone()),
                         h_function: DualOrNot::NonDual(h_function.clone()),
                     },
                 )
@@ -2866,14 +2848,6 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
                         uv_damp_minus: DualOrNot::Dual(new_constant(
                             &dual_radius_star,
                             &uv_damp_minus,
-                        )),
-                        uv_damp_slope_plus: DualOrNot::Dual(new_constant(
-                            &dual_radius_star,
-                            &uv_damp_slope_plus,
-                        )),
-                        uv_damp_slope_minus: DualOrNot::Dual(new_constant(
-                            &dual_radius_star,
-                            &uv_damp_slope_minus,
                         )),
                         h_function: DualOrNot::Dual(new_constant(&dual_radius_star, &h_function)),
                     },
