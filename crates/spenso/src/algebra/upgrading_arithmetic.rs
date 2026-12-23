@@ -12,10 +12,9 @@ use symbolica::{
     },
 };
 
-use crate::{
-    algebra::algebraic_traits::RefZero,
-    algebra::complex::{Complex, R},
-};
+use crate::algebra::algebraic_traits::RefZero;
+use crate::algebra::complex::{Complex, R};
+use crate::algebra::prime_field::Mersenne61;
 // #[derive(Copy, Clone, PartialEq)]
 // pub struct Complex<T: Scalar> {
 //     re: T,
@@ -925,7 +924,7 @@ macro_rules! impl_identity_upgrade {
     };
 }
 
-impl_identity_upgrade!(i8, i16, i32, f64);
+impl_identity_upgrade!(i8, i16, i32, f64, Mersenne61);
 
 #[cfg(feature = "symbolica")]
 impl_identity_upgrade!(Atom, Integer, Complex<Integer>, Rational, Complex<Rational>);

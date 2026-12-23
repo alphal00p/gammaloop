@@ -1,0 +1,34 @@
+# Exact numerator grouping of electroweak diagrams; no integrand is built.
+# Both processes compare numerators whose coefficients keep MT, ee, cw and sw
+# symbolic. Their color is closed, so every sampled numerator is a scalar and
+# the parameter-point prescreen applies to it.
+commands = [
+  "import model sm-default",
+  "remove processes",
+  # Photon-photon, photon-Z and Z-Z interference with a second closed quark loop
+  # of flavor d or t. Many compared numerators are not proportional, and
+  # graphs that vanish or cancel are dropped. Two quark loops leave no order for
+  # ghosts.
+  '''generate xs e+ e- > t t~ | e+ e- d t g a z QCD^2==4 QED^2==4 [{{3}} QCD=2]
+      --only-diagrams
+      --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
+      --fully-numerical-substitution-when-comparing-numerators=false
+      --number-of-fermion-loops 2 2 --symmetrize-left-right-states true
+      --filter-selfenergies true --filter-snails true --filter-tadpoles true
+      -p epem_ttx -i NNLO''',
+  # Photon and Z exchange inside one quark loop of any flavor. Up and down
+  # quarks merge with the charge ratio 16 for photon exchange, but not for Z.
+  '''generate amp a > a | u c d s b t a z QCD==0 QED==4 [{2}]
+      --only-diagrams
+      --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
+      --fully-numerical-substitution-when-comparing-numerators=false
+      --filter-selfenergies true --filter-snails true --filter-tadpoles true
+      -p photon_self_energy -i EW''',
+  "quit",
+]
+
+[cli_settings.global.n_cores]
+feyngen = 1
+generate = 1
+compile = 1
+integrate = 1

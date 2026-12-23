@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import math
 import os
@@ -10,6 +11,7 @@ import tempfile
 import time
 import unittest
 from argparse import Namespace
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -680,6 +682,7 @@ class ProducerTests(unittest.TestCase):
                 "paper-massless-soft-cff4d-arb",
                 "bmhv-settled-summands",
                 "gl04-q1-squared-ltd-vs-cff-4d",
+                "ew-diagram-grouping",
             },
         )
         for name in expected:
@@ -833,6 +836,379 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(fixture.corpus["continuous_dimension"], 6)
         self.assertEqual(len(fixture.corpus["points"]), 2)
 
+    @staticmethod
+    def write_groups(directory, groups):
+        """Write one DOT file per group, given the ratio of each source diagram."""
+        directory.mkdir(parents=True)
+        for index, (members, factor) in enumerate(groups):
+            head = "feynkit_generator_factor::{}::"
+            weight = f"({head}AutG(1))^(-1)*{head}InternalFermionLoopSign(-1)"
+            terms = [
+                f"{head}NumeratorDependentGrouping({source},{ratio},{weight})"
+                for source, ratio in members.items()
+            ]
+            name = f"GL{min(members):02}"
+            (directory / f"{name}.dot").write_text(
+                f"digraph {name} {{\n"
+                f'    group_id = "{index}";\n'
+                '    is_group_master = "true";\n'
+                f'    overall_factor = "{"+".join(terms) if terms[1:] else weight}";\n'
+                f'    overall_factor_evaluated = "{factor}";\n\n'
+                "\tv0 [id=0];\n"
+                "\texte0\t [style=invis];\n"
+                '\texte0\t-> v0:0\t [id=0 dir=none  name="e0" particle="a"];\n'
+                '\tv0:1\t-> v0:2\t [id=1  lmb_rep="K(0,a___)" particle="u"];\n'
+                "}\n"
+            )
+
+    def grouping_inventory(self, groups):
+        fixture = producer.Fixture.from_suite(
+            self.suite, "ew-diagram-grouping", self.repository
+        )
+        with tempfile.TemporaryDirectory(dir=self.directory) as temporary:
+            directory = Path(temporary) / "graphs"
+            self.write_groups(directory, groups)
+            return fixture.inventory(fixture.groups(directory))
+
+    def test_grouping_card_keeps_electroweak_parameters_symbolic(self):
+        fixture = producer.Fixture.from_suite(
+            self.suite, "ew-diagram-grouping", self.repository
+        )
+        self.assertEqual(fixture.timeout, 240)
+        self.assertEqual(
+            fixture.metrics, ["generation_seconds", "generation_peak_ram_bytes"]
+        )
+        self.assertNotIn("evaluator_methods", fixture.config)
+        commands = [
+            shlex.split(command)
+            for command in producer.tomllib.loads(fixture.card)["commands"]
+        ]
+        generated = []
+        for tokens in commands:
+            if tokens[0] != "generate":
+                continue
+            kind = {"xs": "cross_sections", "amp": "amplitudes"}[tokens[1]]
+            process, integrand = (
+                tokens[tokens.index(flag) + 1] for flag in ("-p", "-i")
+            )
+            generated.append(f"{kind}/{process}/{integrand}")
+            self.assertIn("--only-diagrams", tokens)
+            # Numerical parameters would bypass the exact shared-field scalars.
+            self.assertIn(
+                "--fully-numerical-substitution-when-comparing-numerators=false",
+                tokens,
+            )
+            self.assertEqual(
+                tokens[tokens.index("--numerator-grouping") + 1],
+                "group_identical_graphs_up_to_scalar_rescaling",
+            )
+            particles = tokens[tokens.index("|") + 1 : tokens.index("--only-diagrams")]
+            self.assertLessEqual({"d", "t", "a", "z"}, set(particles))
+        self.assertEqual(generated, fixture.integrands)
+
+    def test_grouping_inventory_is_exact_and_independent_of_file_order(self):
+        groups = [
+            ({0: 1}, "-1"),
+            ({1: 1}, "2/4"),
+            ({2: 1, 3: 1, 4: 16, 10: "-32/2"}, "-34"),
+        ]
+        inventory = self.grouping_inventory(groups)
+        self.assertEqual(self.grouping_inventory(groups[::-1]), inventory)
+        head = "feynkit_generator_factor::{}::"
+        weight = f"({head}AutG(1))^(-1)*{head}InternalFermionLoopSign(-1)"
+        edges = [["exte0", "v0", "a"], ["v0", "v0", "u"]]
+        members = [[2, "1/1"], [3, "1/1"], [4, "16/1"], [10, "-16/1"]]
+        records = [
+            [1, 0, "-1/1", [[0, "1/1", weight]], edges],
+            [1, 1, "1/2", [[1, "1/1", weight]], edges],
+            [4, 2, "-34/1", [[*member, weight] for member in members], edges],
+        ]
+        digest = hashlib.sha256(
+            json.dumps(records, separators=(",", ":")).encode()
+        ).hexdigest()
+        self.assertEqual(inventory[:2], [3, 6])
+        self.assertEqual(inventory[2::2], [1] * 8)
+        self.assertEqual(
+            "".join(f"{value - 1:08x}" for value in inventory[3::2]), digest
+        )
+        # The comparator reads doubles: every value must survive the conversion.
+        self.assertTrue(all(type(value) is int for value in inventory))
+        self.assertEqual([int(float(value)) for value in inventory], inventory)
+
+    def test_grouping_digest_words_are_exact_nonzero_pairs(self):
+        for digest in (bytes(32), b"\xff" * 32):
+            sha256 = SimpleNamespace(digest=lambda digest=digest: digest)
+            with patch.object(producer.hashlib, "sha256", return_value=sha256):
+                inventory = producer.GroupingFixture.inventory([(1, "1/1", [], [])])
+            self.assertEqual(
+                inventory, [1, 1] + [1, int.from_bytes(digest[:4], "big") + 1] * 8
+            )
+
+    def test_grouping_changes_are_correctness_mismatches(self):
+        from gammabench.gate_policy import PairedGate
+
+        merged = ({3: 1, 4: 1, 5: 16, 6: 16}, "-34")
+        pairs = [({7: 1, 8: 1}, "-2"), ({9: 1, 10: 1}, "-2")]
+        reference = [({0: 1}, "-1"), ({2: 1}, "1/2"), merged, *pairs]
+        singles, others = reference[:2], [*reference[:2], *pairs]
+        shifted = str(-34 + Fraction(1, 10**18))
+        self.assertEqual(float(Fraction(shifted)), -34.0)
+        changes = {
+            "factor within double rounding": [*others, (merged[0], shifted)],
+            "ratios with an equal sum": [*others, ({3: 1, 4: 1, 5: 15, 6: 17}, "-34")],
+            "ratios of other members": [*others, ({3: 1, 4: 16, 5: 1, 6: 16}, "-34")],
+            "ratio within double rounding": [
+                *others,
+                ({3: 1, 4: 1, 5: 16, 6: 16 + Fraction(1, 10**18)}, "-34"),
+            ],
+            "regrouped members": [
+                *singles,
+                merged,
+                ({7: 1, 9: 1}, "-2"),
+                ({8: 1, 10: 1}, "-2"),
+            ],
+            "another unmerged diagram": [({1: 1}, "-1"), *reference[1:]],
+            "exchanged unmerged factors": [
+                ({0: 1}, "1/2"),
+                ({2: 1}, "-1"),
+                *reference[2:],
+            ],
+            "lost sign": [({0: 1}, "1"), *reference[1:]],
+            "lost group": reference[1:],
+            "missed merge": [*others, ({3: 1, 4: 1}, "-2"), ({5: 1, 6: 1}, "-32")],
+            "wrong merge": [({0: 1, 2: 1}, "-1/2"), *reference[2:]],
+        }
+        identity = {
+            key: "c" * 64
+            for key in ("fixture_sha256", "corpus_sha256", "config_sha256")
+        }
+        gate = PairedGate(
+            "a" * 40, "b" * 40, {"generation_seconds": [0.2, 0.5]}, ["Grouping"]
+        )
+
+        def status(candidate):
+            before, after = map(self.grouping_inventory, (reference, candidate))
+            self.assertEqual(before == after, candidate is reference)
+            report = gate.analyze(
+                {
+                    "schema_version": 2,
+                    "baseline": identity | {"commit": "a" * 40},
+                    "candidate": identity | {"commit": "b" * 40},
+                    "required_metrics": ["generation_seconds"],
+                    "output_groups": ["Grouping"],
+                    "reference_group": "Grouping",
+                    "correctness_tolerance": {"absolute": 0.0, "relative": 0.0},
+                    "discovery": {
+                        "run_id": 1,
+                        "pairs": [
+                            {
+                                "order": "AB" if index % 2 == 0 else "BA",
+                                "baseline": {"generation_seconds": 2.0},
+                                "candidate": {"generation_seconds": 1.0},
+                                "baseline_output": {"Grouping": before},
+                                "candidate_output": {"Grouping": after},
+                            }
+                            for index in range(5)
+                        ],
+                    },
+                }
+            )
+            self.assertEqual(report["invalid_input"], 0)
+            return report["status"]
+
+        self.assertEqual(status(reference), 0)
+        for change, candidate in changes.items():
+            with self.subTest(change=change):
+                self.assertEqual(status(candidate), 1)
+
+    def test_grouping_rejects_unusable_evidence(self):
+        for groups in (
+            [],
+            [({0: 1, 1: 1}, "cw^2/sw^2")],
+            [({0: 1, 1: "cw^2/sw^2"}, "2")],
+            [({0: 1, 1: 0}, "1")],
+            [({0: 1, 1: -1}, "0")],
+            [({0: 1}, "1/0")],
+            [({0: 1}, "0.5")],
+            [({0: 1, 2: 1}, "2"), ({1: 1, 2: 1}, "2")],
+        ):
+            with self.subTest(groups=groups), self.assertRaises(ValueError):
+                self.grouping_inventory(groups)
+
+    def test_grouping_binds_the_diagram_of_every_master(self):
+        directory = self.directory / "graphs"
+        self.write_groups(directory, [({0: 1}, "1")])
+        path = directory / "GL00.dot"
+        record = producer.GroupingFixture.group(path)
+        text = path.read_text()
+        path.write_text(text.replace('particle="u"', 'particle="d"'))
+        self.assertNotEqual(producer.GroupingFixture.group(path), record)
+        # The group number and the momentum routing do not describe the group.
+        path.write_text(text.replace("K(0,", "K(1,").replace('id = "0"', 'id = "5"'))
+        self.assertEqual(producer.GroupingFixture.group(path), record)
+
+    def test_grouping_accepts_one_complete_graph_per_file(self):
+        directory = self.directory / "graphs"
+        self.write_groups(directory, [({0: 1, 1: 1}, "2")])
+        path = directory / "GL00.dot"
+        text = path.read_text()
+        producer.GroupingFixture.group(path)
+        statements = [line for line in text.splitlines(True) if " = " in line]
+        self.assertEqual(len(statements), 4)
+        master, factor, evaluated = statements[1:]
+        broken = {
+            "empty file": "",
+            "second graph": text + text,
+            "second graph with another name": text + text.replace("GL00", "GL01"),
+            "nested graph": text.replace("\tv0 [id=0];\n", text),
+            "graph on one line": text.replace("}\n", "} digraph GL01 {}\n"),
+            "another graph": text.replace("GL00", "GL01"),
+            "truncated graph": text.removesuffix("}\n"),
+            "not a master": text.replace('"true"', '"false"'),
+            "missing master flag": text.replace(master, ""),
+            "missing factor": text.replace(factor, ""),
+            "missing evaluated factor": text.replace(evaluated, ""),
+            "conflicting factor": text.replace(
+                evaluated, evaluated + evaluated.replace('"2"', '"3"')
+            ),
+            "edge without a particle": text.replace(' particle="u"', ""),
+            "scaled member": text.replace('factor = "', 'factor = "2*'),
+            "product of members": text.replace("+feynkit", "*feynkit"),
+            "foreign master": text.replace("Grouping(0,", "Grouping(2,"),
+            "empty factor": text.replace(factor, '\toverall_factor = "";\n'),
+            "trailing statement on edge": text.replace(
+                'particle="u"];\n',
+                'particle="u"]; } digraph GL01 { v1 [id=1];\n',
+            ),
+            "extra edge on edge line": text.replace(
+                'particle="u"];\n',
+                'particle="u"]; v0 -> v1 [id=9 particle="a"];\n',
+            ),
+        } | {
+            f"duplicate {line.split()[0]}": text.replace(line, line * 2)
+            for line in statements
+        }
+        for name, content in broken.items():
+            self.assertNotEqual(content, text)
+            path.write_text(content)
+            with self.subTest(case=name), self.assertRaises(ValueError):
+                producer.GroupingFixture.group(path)
+        path.write_text(text)
+        # Renaming a merged group's master to a non-unit-ratio member fails,
+        # and renaming even a unit-ratio master changes the group record.
+        scaled_path = directory / "GL01.dot"
+        scaled_text = text.replace("digraph GL00", "digraph GL01").replace(
+            "Grouping(1,1,", "Grouping(1,16,"
+        )
+        scaled_path.write_text(scaled_text)
+        with self.assertRaises(ValueError):
+            producer.GroupingFixture.group(scaled_path)
+        scaled_path.write_text(text.replace("digraph GL00", "digraph GL01"))
+        self.assertNotEqual(
+            producer.GroupingFixture.group(scaled_path),
+            producer.GroupingFixture.group(path),
+        )
+        scaled_path.unlink()
+        (directory / "extra.txt").touch()
+        with self.assertRaises(ValueError):
+            producer.Fixture.from_suite(
+                self.suite, "ew-diagram-grouping", self.repository
+            ).groups(directory)
+
+    def test_grouping_requires_the_kind_of_every_integrand(self):
+        name = "ew-diagram-grouping"
+        workload = self.suite["workloads"][name]
+        path = "cross_sections/epem_ttx/NNLO"
+        for integrands in ([], ["epem_ttx/NNLO"], ["other/epem_ttx/NNLO"], [path] * 2):
+            with (
+                self.subTest(integrands=integrands),
+                patch.dict(workload, integrands=integrands),
+                self.assertRaises(ValueError),
+            ):
+                producer.Fixture.from_suite(self.suite, name, self.repository)
+
+    def test_grouping_measures_generation_and_exports_the_saved_groups(self):
+        from gammabench.gate import numeric_tree
+
+        fixture = producer.Fixture.from_suite(
+            self.suite, "ew-diagram-grouping", self.repository
+        )
+        saved = {
+            "cross_sections/epem_ttx/NNLO": [({0: 1}, "1"), ({1: 1, 2: 1}, "2")],
+            "amplitudes/photon_self_energy/EW": [({0: 1, 1: 1, 3: 16, 4: 16}, "-34")],
+        }
+        cases = (
+            ("complete", saved, True),
+            ("missing", dict(list(saved.items())[:1]), False),
+            ("extra", saved | {"amplitudes/other/EW": [({0: 1}, "1")]}, False),
+            # The same process and integrand names under the other kind.
+            (
+                "other kind",
+                {"amplitudes/epem_ttx/NNLO": [({0: 1}, "1")]} | saved,
+                False,
+            ),
+            (
+                "wrong kind",
+                {
+                    path.replace("cross_sections", "amplitudes"): saved[path]
+                    for path in saved
+                },
+                False,
+            ),
+            ("empty extra", saved | {"amplitudes/epem_ttx/NNLO": []}, False),
+            ("nested", saved | {"amplitudes/photon_self_energy/EW/GL9.dot": []}, False),
+        )
+        for name, graphs, accepted in cases:
+            directory = self.directory / name
+            calls = []
+
+            def run(command, *_, calls=calls, graphs=graphs, directory=directory, **__):
+                calls.append(command)
+                if "--read-only-state" in command:
+                    for path, groups in graphs.items():
+                        self.write_groups(directory / "dots/processes" / path, groups)
+
+            arguments = (
+                sys.executable,
+                self.repository,
+                directory,
+                fixture,
+                time.monotonic() + 10,
+            )
+            with (
+                self.subTest(case=name),
+                patch.object(producer, "run_cli", side_effect=run),
+            ):
+                if not accepted:
+                    with self.assertRaises(ValueError):
+                        producer.measure(*arguments)
+                    continue
+                metrics, outputs, metadata = producer.measure(*arguments)
+                self.assertEqual(
+                    metrics,
+                    {
+                        "generation_seconds": 10.0,
+                        "generation_peak_ram_bytes": 200 * 1024**2,
+                    },
+                )
+                # One timed generation, then the export outside Hyperfine.
+                self.assertIn("--export-json", calls[0])
+                self.assertNotIn("--export-json", calls[1])
+                self.assertEqual(len(calls), 2)
+                # The amplitude precedes the cross section, with 18 values each.
+                inventory = outputs["Grouping"]
+                self.assertEqual(len(inventory), 36)
+                self.assertEqual(inventory[:2], [1, 4])
+                self.assertEqual(inventory[18:20], [2, 3])
+                self.assertTrue(numeric_tree([metrics, outputs, metadata]))
+                self.assertEqual(
+                    metadata["grouping"],
+                    {
+                        "amplitudes.photon_self_energy.EW": {"groups": 1, "members": 4},
+                        "cross_sections.epem_ttx.NNLO": {"groups": 2, "members": 3},
+                    },
+                )
+
     @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
     def test_all_revision_cases_run_through_real_hyperfine_and_seal(self):
         from gammabench.snapshot import load, verify
@@ -847,12 +1223,24 @@ class ProducerTests(unittest.TestCase):
             + "\n"
             + r"""
 import json, shlex, sys, tomllib
+from fractions import Fraction
 from pathlib import Path
 args = sys.argv[1:]
 fixture = json.loads((Path.cwd().parent / 'fixture.json').read_text())
 state = Path(args[args.index('-s') + 1])
 print('PRIVATE-SYNTHETIC-CLI-OUTPUT')
-if '--clean-state' in args:
+if fixture['config']['family'] == 'grouping':
+    if '--clean-state' in args:
+        state.mkdir()
+    else:
+        commands = tomllib.loads(Path(args[-1]).read_text())['commands']
+        root = Path(shlex.split(commands[0])[-1]) / 'processes'
+        for integrand in fixture['corpus']['integrands']:
+            graphs = root / integrand
+            graphs.mkdir(parents=True)
+            (graphs / 'GL0.dot').write_text(
+                'digraph GL0 {\n    is_group_master = "true";\n    overall_factor = "AutG(1)";\n    overall_factor_evaluated = "-1/2";\n}\n')
+elif '--clean-state' in args:
     state.mkdir()
     graph_names = fixture['corpus'].get('graph_names') or [fixture['corpus']['graph_name']]
     if len(graph_names) > 1:
@@ -921,7 +1309,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 18)
+        self.assertEqual(len(main_cases), 19)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -961,7 +1349,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 19)
+        self.assertEqual(len(names), 20)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -1888,7 +2276,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 19), ("slow", 1), ("all", 20)):
+        for lane, count in (("fast", 20), ("slow", 1), ("all", 21)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",

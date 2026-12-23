@@ -10,6 +10,7 @@ use symbolica::{
     symbol,
 };
 
+use crate::algebra::algebraic_traits::IsZero;
 use crate::{
     network::{
         library::{FunctionLibrary, FunctionLibraryError},
@@ -111,19 +112,43 @@ crate::symbolica_init_lazy_static! {
     };
 }
 
-pub struct SymbolLib<T, Missing> {
+/// Functions by symbol: those of tensors `T`, which a network applies to components, and those
+/// of its scalars `Sc`. `Missing` decides what happens to a function that is not registered.
+pub struct SymbolLib<T, Missing, Sc = Atom> {
     #[allow(clippy::type_complexity)]
     pub functions:
         HashMap<Symbol, Box<dyn Fn(T) -> Result<T, FunctionLibraryError<Symbol>> + Send + Sync>>,
     #[allow(clippy::type_complexity)]
-    pub scalar_functions: HashMap<
-        Symbol,
-        Box<dyn Fn(Atom) -> Result<Atom, FunctionLibraryError<Symbol>> + Send + Sync>,
-    >,
+    pub scalar_functions:
+        HashMap<Symbol, Box<dyn Fn(Sc) -> Result<Sc, FunctionLibraryError<Symbol>> + Send + Sync>>,
     pub _missing: Missing,
 }
 
-impl<T, Missing> SymbolLib<T, Missing> {
+impl<T, Missing, Sc> SymbolLib<T, Missing, Sc> {
+    /// A library without functions, for any scalar type.
+    ///
+    /// ```rust
+    /// use spenso::network::library::FunctionLibrary;
+    /// use spenso::network::library::function_lib::{INBUILTS, Panic, SymbolLib};
+    /// use spenso::structure::OrderedStructure;
+    /// use spenso::structure::representation::Euclidean;
+    /// use spenso::tensors::data::DataTensor;
+    ///
+    /// type Tensor = DataTensor<f64, OrderedStructure<Euclidean>>;
+    ///
+    /// let mut functions = SymbolLib::<Tensor, Panic, f64>::new(Panic);
+    /// assert!(functions.apply_scalar(&INBUILTS.conj, 2.0).is_err());
+    /// functions.insert_scalar(INBUILTS.conj, |value| value);
+    /// assert_eq!(functions.apply_scalar(&INBUILTS.conj, 2.0).unwrap(), 2.0);
+    /// ```
+    pub fn new(missing: Missing) -> Self {
+        Self {
+            functions: HashMap::new(),
+            scalar_functions: HashMap::new(),
+            _missing: missing,
+        }
+    }
+
     pub fn insert<F>(&mut self, key: Symbol, func: F)
     where
         F: Fn(T) -> T + Send + Sync + 'static,
@@ -138,9 +163,17 @@ impl<T, Missing> SymbolLib<T, Missing> {
         self.functions.insert(key, Box::new(func));
     }
 
+    /// Registers a function of scalars, as in the example of [`Self::new`].
+    pub fn insert_scalar<F>(&mut self, key: Symbol, func: F)
+    where
+        F: Fn(Sc) -> Sc + Send + Sync + 'static,
+    {
+        self.insert_scalar_fallible(key, move |scalar| Ok(func(scalar)));
+    }
+
     pub fn insert_scalar_fallible<F>(&mut self, key: Symbol, func: F)
     where
-        F: Fn(Atom) -> Result<Atom, FunctionLibraryError<Symbol>> + Send + Sync + 'static,
+        F: Fn(Sc) -> Result<Sc, FunctionLibraryError<Symbol>> + Send + Sync + 'static,
     {
         self.scalar_functions.insert(key, Box::new(func));
     }
@@ -149,11 +182,7 @@ impl<T, Missing> SymbolLib<T, Missing> {
 pub struct Panic;
 impl Panic {
     pub fn new_lib<T>() -> SymbolLib<T, Self> {
-        SymbolLib {
-            functions: HashMap::new(),
-            scalar_functions: HashMap::new(),
-            _missing: Self,
-        }
+        SymbolLib::new(Self)
     }
 }
 
@@ -187,14 +216,49 @@ impl<S: TensorStructure> FunctionLibrary<ParamTensor<S>, Atom>
     }
 }
 
+/// Components that are not symbolic have no form for an unknown function, so a tensor or scalar
+/// function that is not registered is an error.
+impl<D: IsZero + Clone, S: TensorStructure + Clone> FunctionLibrary<DataTensor<D, S>, D>
+    for SymbolLib<DataTensor<D, S>, Panic, D>
+{
+    type Key = Symbol;
+
+    fn apply(
+        &self,
+        key: &Self::Key,
+        tensor: DataTensor<D, S>,
+    ) -> Result<DataTensor<D, S>, FunctionLibraryError<Symbol>> {
+        let tensor = match self.functions.get(key) {
+            Some(function) => function(tensor)?,
+            None => return Err(FunctionLibraryError::NotFound(*key)),
+        };
+        // Sparse contractions skip absent entries. A broadcast that changes
+        // their zero value must materialize those components before contraction.
+        if let DataTensor::Sparse(sparse) = &tensor
+            && !sparse.zero.is_zero()
+        {
+            Ok(DataTensor::Dense(sparse.to_dense()))
+        } else {
+            Ok(tensor)
+        }
+    }
+
+    fn apply_scalar(
+        &self,
+        key: &Self::Key,
+        scalar: D,
+    ) -> Result<D, FunctionLibraryError<Self::Key>> {
+        match self.scalar_functions.get(key) {
+            Some(function) => function(scalar),
+            None => Err(FunctionLibraryError::NotFound(*key)),
+        }
+    }
+}
+
 pub struct Wrap;
 impl Wrap {
     pub fn new_lib<T>() -> SymbolLib<T, Self> {
-        SymbolLib {
-            functions: HashMap::new(),
-            scalar_functions: HashMap::new(),
-            _missing: Self,
-        }
+        SymbolLib::new(Self)
     }
 }
 impl<S: TensorStructure + Clone> FunctionLibrary<ParamTensor<S>, Atom>
@@ -274,11 +338,7 @@ impl<S: TensorStructure + Clone, C: ToParam + HasStructure<Structure = S>>
 pub struct PanicMissingConcrete;
 impl PanicMissingConcrete {
     pub fn new_lib<T>() -> SymbolLib<T, Self> {
-        SymbolLib {
-            functions: HashMap::new(),
-            scalar_functions: HashMap::new(),
-            _missing: Self,
-        }
+        SymbolLib::new(Self)
     }
 }
 

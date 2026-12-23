@@ -3,13 +3,16 @@ use crate::generation::cp_merge_diagnostic;
 use feynkit_kinematics::symbols as kinematics_symbols;
 #[cfg(test)]
 use serde_json::json;
-use std::cell::{OnceCell, Ref, RefCell};
+use std::cell::{Ref, RefCell};
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::hash::Hash;
 use std::ops::Neg;
-use std::rc::Rc;
+#[cfg(test)]
+use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use feynkit_graph::expressions;
 #[cfg(test)]
@@ -32,15 +35,22 @@ use linnet::half_edge::builder::HedgeGraphBuilder;
 use linnet::half_edge::canon::{CanonicalForm, ignore};
 use linnet::half_edge::involution::{Flow, Orientation};
 use linnet::half_edge::{HedgeGraph, NoData, NodeIndex};
+use spenso::algebra::algebraic_traits::IsZero;
+use spenso::algebra::complex::Complex;
+use spenso::algebra::prime_field::Mersenne61;
+use spenso::network::graph::{NetworkNode, NetworkOp};
 use spenso::network::library::LibraryTensor;
 use spenso::network::library::function_lib::{INBUILTS, Panic, SymbolLib};
-use spenso::network::library::symbolic::{ExplicitKey, TensorLibrary};
+use spenso::network::library::symbolic::{ExplicitKey, MapExplicitError, TensorLibrary};
 use spenso::network::parsing::{
     ParseSettings as TensorParseSettings, ShadowedStructure, ShorthandParsing,
 };
-use spenso::network::store::NetworkStore;
+use spenso::network::store::{NetworkStore, TensorScalarStoreMapping};
 use spenso::network::tags::SPENSO_TAG;
-use spenso::network::{MinResultRank, Network, Sequential};
+use spenso::network::{
+    ExecutionPlan, MinIntermediateCost, MinResultRankWith, Network, PAIR_SCORE_ENTRY_AWARE,
+    TensorNetworkError,
+};
 use spenso::shadowing::{Collectable, TensorCollectFilter};
 use spenso::structure::Canonicalized;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex, ScopedIndex};
@@ -58,9 +68,11 @@ use symbolica::atom::representation::FunView;
 use symbolica::atom::{
     Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol, ZeroTestSettings,
 };
+use symbolica::coefficient::CoefficientView;
 use symbolica::id::Replacement;
 #[cfg(test)]
 use symbolica::parser::ParseSettings;
+use symbolica::poly::PolyVariable;
 use symbolica::{function, symbol};
 use thiserror::Error;
 
@@ -68,7 +80,7 @@ use crate::generation::{DiagramPair, FACTOR_HEADS};
 use crate::{
     DiagramGroup, GenerationError, GraphGroupingOptions, GroupMember, Grouping, Run, Stage,
 };
-use canonical_scalar::{canonical_scalar, is_canonical_scalar};
+use canonical_scalar::{ExactScalar, SampleDomain};
 
 mod canonical_scalar;
 
@@ -107,6 +119,16 @@ pub enum GroupingError {
         diagram: Option<String>,
         sample: usize,
         message: String,
+    },
+    #[error(
+        "failed to evaluate modular numerator tensors for diagram {diagram:?}, sample {sample} ({operation}): {source}"
+    )]
+    ModularTensorEvaluation {
+        diagram: Option<String>,
+        sample: usize,
+        operation: &'static str,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
     },
 }
 
@@ -633,7 +655,9 @@ struct PreparedNumerator {
     sample_source: SymbolicTensor<PartialStructure>,
     // The leading samples that zero detection evaluated ([`NativeSamples`] extends them).
     // Lorentz components have been evaluated, but color ports can remain open.
-    samples: Vec<SymbolicTensor<PartialStructure>>,
+    samples: Vec<EvaluatedSample>,
+    /// The evaluator of `sample_source`, shared with the numerators sampled alike.
+    evaluator: SharedEvaluator,
 }
 
 /// The native samples of a prepared numerator: those that zero detection evaluated, extended
@@ -643,7 +667,9 @@ struct NativeSamples<'a> {
     numerator: &'a PreparedNumerator,
     diagram: &'a FeynmanDiagram,
     options: &'a GraphGroupingOptions,
-    evaluated: RefCell<Vec<SymbolicTensor<PartialStructure>>>,
+    evaluated: RefCell<Vec<EvaluatedSample>>,
+    /// The leading samples at one point of the model parameters, which refute most pairs.
+    point: ParameterPointSamples,
 }
 
 impl<'a> NativeSamples<'a> {
@@ -651,36 +677,144 @@ impl<'a> NativeSamples<'a> {
         numerator: &'a PreparedNumerator,
         diagram: &'a FeynmanDiagram,
         options: &'a GraphGroupingOptions,
-        evaluated: Vec<SymbolicTensor<PartialStructure>>,
+        evaluated: Vec<EvaluatedSample>,
     ) -> Self {
         Self {
             numerator,
             diagram,
             options,
             evaluated: RefCell::new(evaluated),
+            point: ParameterPointSamples::default(),
         }
     }
 
+    /// These samples with their values at the parameter point.
+    fn with_point(mut self, point: ParameterPointSamples) -> Self {
+        self.point = point;
+        self
+    }
+
     /// The first `count` samples, or all of them if there are fewer.
-    fn first(
-        &self,
-        count: usize,
-    ) -> Result<Ref<'_, [SymbolicTensor<PartialStructure>]>, GroupingError> {
+    fn first(&self, count: usize) -> Result<Ref<'_, [EvaluatedSample]>, GroupingError> {
         let count = count.min(self.options.number_of_numerical_samples);
         {
             let mut evaluated = self.evaluated.borrow_mut();
             for sample in evaluated.len()..count {
-                evaluated.push(evaluate_tensor_sample(
+                evaluated.push(self.numerator.evaluator.sample(
                     &self.numerator.sample_source,
                     self.diagram,
                     self.options,
                     sample,
+                    None,
                 )?);
             }
         }
         Ok(Ref::map(self.evaluated.borrow(), |evaluated| {
             &evaluated[..count]
         }))
+    }
+}
+
+/// The leading samples of a numerator at one point of the model parameters in a prime field, or
+/// no values when the numerator has none there (see [`Self::of`]). All values are defined.
+///
+/// A sample is a rational function of the model parameters, which are independent variables to
+/// its exact comparisons. Substituting residues for them and reducing the numbers modulo the
+/// prime ([`ModularScalar::reduce_atom`]) is a ring homomorphism, so it keeps every polynomial
+/// identity between samples: a sample whose value at the point is nonzero is nonzero, and
+/// numerators whose values at the point are not proportional are not proportional. These are
+/// proofs, not statistical tests. The converse does not hold, so a vanishing value or
+/// proportional values decide nothing and leave the decision, and every recorded ratio, to the
+/// exact samples. A value is a pair of machine integers instead of an expression in the
+/// couplings, and so is every entry of the tensors that are contracted for it, so it costs a
+/// fraction of the exact sample.
+#[derive(Clone, Debug, Default)]
+struct ParameterPointSamples(Vec<ModularScalar>);
+
+impl ParameterPointSamples {
+    /// The first `count` samples of `numerator` at the parameter point, through its
+    /// `evaluator`. There are none if the samples already substitute numbers for the
+    /// parameters, if the numerator has open color ports or symbolic momentum components, or if
+    /// a value has no residue, such as with a decimal coupling, a vanishing denominator or a
+    /// root outside the field.
+    fn of(
+        numerator: &SymbolicTensor<PartialStructure>,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        run: &Run,
+        count: usize,
+        evaluator: &SharedEvaluator,
+    ) -> Result<Self, GroupingError> {
+        let count = count.min(options.number_of_numerical_samples);
+        if count == 0
+            || options.fully_numerical_substitution
+            || numerator.is_zero()
+            || !numerator.structure().logical_slots().is_empty()
+            || has_momentum_components(numerator, true)
+        {
+            return Ok(Self::default());
+        }
+        let used = numerator.expression().get_all_symbols(true);
+        let point = diagram
+            .model()
+            .parameters()
+            .iter()
+            .map(|parameter| format!("UFO::{}", parameter.name))
+            .filter_map(|name| {
+                let symbol = symbol!(&name);
+                used.contains(&symbol).then(|| {
+                    let value = parameter_point_value(&name, options.numerical_sample_seed);
+                    (symbol, Mersenne61::new(value))
+                })
+            })
+            .collect::<HashMap<_, _>>();
+        // Every sample is taken at the same parameter point, so it is substituted once.
+        let Some(evaluator) = evaluator
+            .lowered(numerator, diagram, options, 0)?
+            .modular_at_parameters(&point)
+        else {
+            return Ok(Self::default());
+        };
+        let values = run
+            .map_ordered((0..count).collect(), |sample| {
+                evaluator.evaluate_at(diagram, options, sample)
+            })
+            .into_iter()
+            .collect::<Result<Option<Vec<_>>, _>>()?;
+        Ok(Self(values.unwrap_or_default()))
+    }
+
+    /// Whether the value of `sample` proves that the sample does not vanish.
+    fn proves_nonzero(&self, sample: usize) -> bool {
+        self.0.get(sample).is_some_and(|value| !value.is_zero())
+    }
+
+    /// Whether the values prove that no ratio of `mode` relates the two numerators.
+    fn refutes(&self, master: &Self, mode: ComparisonMode) -> bool {
+        let pairs = || self.0.iter().zip(&master.0);
+        let unequal = || pairs().any(|(candidate, master)| candidate != master);
+        match mode {
+            ComparisonMode::Identical => unequal(),
+            ComparisonMode::UpToSign => {
+                unequal() && pairs().any(|(candidate, master)| !(candidate + master).is_zero())
+            }
+            // One ratio relates every pair of samples exactly when all cross products agree.
+            ComparisonMode::UpToScalar => {
+                pairs().enumerate().any(|(index, (candidate, master))| {
+                    pairs()
+                        .skip(index + 1)
+                        .any(|(next_candidate, next_master)| {
+                            candidate * next_master != next_candidate * master
+                        })
+                })
+            }
+        }
+    }
+
+    /// Whether both numerators have values and these leave open that a ratio of `mode` relates
+    /// them.
+    fn admits(&self, master: &Self, mode: ComparisonMode) -> bool {
+        !self.0.is_empty() && !master.0.is_empty() && !self.refutes(master, mode)
     }
 }
 
@@ -738,6 +872,29 @@ impl PreparedNumerator {
         Some(degrees)
     }
 
+    /// Every sample: those that zero detection evaluated and the missing ones, evaluated
+    /// through one evaluator.
+    fn all_samples(
+        &self,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        run: &Run,
+    ) -> Result<Vec<EvaluatedSample>, GroupingError> {
+        let mut samples = self.samples.clone();
+        if samples.len() < options.number_of_numerical_samples {
+            let evaluator =
+                self.evaluator
+                    .lowered(&self.sample_source, diagram, options, samples.len())?;
+            let missing = (samples.len()..options.number_of_numerical_samples).collect();
+            for sample in run.map_ordered(missing, |sample| {
+                evaluator.evaluate(diagram, options, sample, None)
+            }) {
+                samples.push(sample?);
+            }
+        }
+        Ok(samples)
+    }
+
     fn finite_samples_equal(left: &Atom, right: &Atom) -> bool {
         let difference = (left - right).collect_factors();
         if difference.is_zero() {
@@ -759,27 +916,160 @@ impl PreparedNumerator {
             // (d+1)-grid. Exact Gaussian-rational arithmetic certifies zero;
             // substituting coordinates never distributes the factored body.
             (0..count).all(|mut point| {
-                let replacements = degrees
+                let values = degrees
                     .iter()
                     .map(|(symbol, degree)| {
                         let coordinate = point % (degree + 1);
                         point /= degree + 1;
-                        Replacement::new(Atom::var(*symbol), Atom::num(coordinate))
+                        (*symbol, Atom::num(coordinate))
                     })
-                    .collect::<Vec<_>>();
-                factor.replace_multiple(&replacements).is_zero()
+                    .collect::<ScalarValues>();
+                substitute_scalars(factor, &values).is_zero()
             })
         })
     }
 }
 
+/// Results that depend on their key alone, shared between the diagrams of a run. Diagrams that
+/// differ by the flavour of a quark line with equal couplings and mass have equal numerators,
+/// so most expensive results are needed several times.
+///
+/// Workers never wait for each other, which could deadlock a work-stealing pool: two of them
+/// may compute the same result at once, and the first stored one is kept.
+struct SharedResults<K, V>(Mutex<HashMap<K, V>>);
+
+impl<K, V> Default for SharedResults<K, V> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<K: Eq + Hash, V: Clone> SharedResults<K, V> {
+    fn get_or_compute<E>(&self, key: K, compute: impl FnOnce(&K) -> Result<V, E>) -> Result<V, E> {
+        let known = self
+            .0
+            .lock()
+            .expect("shared results lock poisoned")
+            .get(&key)
+            .cloned();
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let value = compute(&key)?;
+        Ok(self
+            .0
+            .lock()
+            .expect("shared results lock poisoned")
+            .entry(key)
+            .or_insert(value)
+            .clone())
+    }
+}
+
+/// Everything that the samples of a numerator depend on within one run: the numerator and
+/// what its sample library holds, the number of loop momenta and the external momenta and
+/// wavefunctions.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SampledNumerator {
+    numerator: SymbolicTensor<PartialStructure>,
+    loops: usize,
+    /// The connection, state and particle of every external edge, and whether it has a source
+    /// and a target.
+    externals: Vec<(usize, ExternalState, ParticleId, [bool; 2])>,
+}
+
+impl SampledNumerator {
+    fn of(numerator: &SymbolicTensor<PartialStructure>, diagram: &FeynmanDiagram) -> Self {
+        let mut externals = diagram
+            .edges()
+            .filter_map(|(_, endpoints, edge)| {
+                let leg = edge.external.as_ref()?;
+                let ends = [endpoints.source.is_some(), endpoints.target.is_some()];
+                Some((leg.connection, leg.state, edge.particle, ends))
+            })
+            .collect::<Vec<_>>();
+        externals.sort_unstable();
+        Self {
+            numerator: numerator.clone(),
+            loops: diagram.loop_momentum_basis().loop_edges.len(),
+            externals,
+        }
+    }
+}
+
+/// What zero detection reads of the samples of a numerator.
+#[derive(Clone)]
+struct LeadingSamples {
+    /// The exact samples that were needed, from the first.
+    exact: Vec<EvaluatedSample>,
+    point: ParameterPointSamples,
+    /// Whether every sample vanishes.
+    vanish: bool,
+    /// The evaluator of the numerator, lowered if a sample was evaluated.
+    evaluator: SharedEvaluator,
+}
+
+impl LeadingSamples {
+    /// Read the samples of `numerator`, compared in `mode`, in order up to the first that does
+    /// not vanish; comparisons evaluate the others when they read them ([`NativeSamples`]). A
+    /// nonzero value at the parameter point proves that a sample does not vanish without
+    /// evaluating it exactly.
+    fn of(
+        numerator: &SymbolicTensor<PartialStructure>,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        run: &Run,
+        mode: ComparisonMode,
+        domain: &SampleDomain,
+    ) -> Result<Self, GroupingError> {
+        let evaluator = SharedEvaluator::in_domain(domain);
+        let point = ParameterPointSamples::of(
+            numerator,
+            diagram,
+            options,
+            run,
+            deciding_samples(mode),
+            &evaluator,
+        )?;
+        let mut exact = Vec::new();
+        let mut vanish = options.number_of_numerical_samples > 0;
+        for sample in 0..options.number_of_numerical_samples {
+            if point.proves_nonzero(sample) {
+                vanish = false;
+                break;
+            }
+            let value = evaluator.sample(numerator, diagram, options, sample, None)?;
+            let vanishes = sample_vanishes(&value)
+                .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+            exact.push(value);
+            if !vanishes {
+                vanish = false;
+                break;
+            }
+        }
+        Ok(Self {
+            exact,
+            point,
+            vanish,
+            evaluator,
+        })
+    }
+}
+
 type GroupingTensorLibrary = TensorLibrary<ParamTensor<ExplicitKey<GroupingIndex>>, GroupingIndex>;
-type GroupingTensorNetwork = Network<
-    NetworkStore<ParamTensor<ShadowedStructure<GroupingIndex>>, Atom>,
-    ExplicitKey<GroupingIndex>,
-    Symbol,
-    GroupingIndex,
->;
+type GroupingTensorStore = NetworkStore<ParamTensor<ShadowedStructure<GroupingIndex>>, Atom>;
+type GroupingFunctionLibrary = SymbolLib<ParamTensor<ShadowedStructure<GroupingIndex>>, Panic>;
+type GroupingTensorNetwork =
+    Network<GroupingTensorStore, ExplicitKey<GroupingIndex>, Symbol, GroupingIndex>;
+
+/// A number of the samples at the parameter point ([`ParameterPointSamples`]).
+type ModularScalar = Complex<Mersenne61>;
+type ModularTensor = DataTensor<ModularScalar, ShadowedStructure<GroupingIndex>>;
+type ModularLibrary =
+    TensorLibrary<DataTensor<ModularScalar, ExplicitKey<GroupingIndex>>, GroupingIndex>;
+type ModularStore = NetworkStore<ModularTensor, ModularScalar>;
+type ModularFunctionLibrary = SymbolLib<ModularTensor, Panic, ModularScalar>;
+type ModularNetwork = Network<ModularStore, ExplicitKey<GroupingIndex>, Symbol, GroupingIndex>;
 
 #[derive(Clone)]
 struct CanonicalTopology {
@@ -896,6 +1186,8 @@ pub(crate) fn group_diagrams_with_beam_images(
         Grouping::None => false,
     };
     let progress = Mutex::new((0usize, 0usize));
+    // The simplified numerator of each complete one, or `None` if it vanishes.
+    let simplified_numerators = SharedResults::default();
     let prepare = |(source_diagram, pair): (usize, DiagramPair)| {
         if generation_options.cancellation_requested() {
             // Keep unchecked inputs on cancellation. Their preparation is
@@ -915,6 +1207,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                     )
                     .expect("literal scalar one"),
                     samples: Vec::new(),
+                    evaluator: SharedEvaluator::default(),
                 },
             )));
         }
@@ -985,35 +1278,39 @@ pub(crate) fn group_diagrams_with_beam_images(
             },
             ..Default::default()
         };
-        let simplified = complete.simplify_algebra(&algebra).map_err(&color_error)?;
-        let is_zero = if compares_numerators {
-            simplified
-                .coefficients_are_zero(TensorCollectFilter::Reps(color_reps))
-                .map_err(&color_error)?
-                .is_true()
-        } else {
-            // Retain the existing conservative exact-zero policy. Color-only
-            // algebra keeps unselected tensor factors in their native owner.
-            simplified
-                .expression()
-                .collect_factors()
-                .check_zero_with(
-                    &ZeroTestSettings::default()
-                        .finite_field_samples(0)
-                        .numerical_samples(0)
-                        .exact_fallback(false),
-                )
-                .is_true()
+        let simplify = |complete: &SymbolicTensor<PartialStructure>| {
+            let simplified = complete.simplify_algebra(&algebra).map_err(&color_error)?;
+            let is_zero = if compares_numerators {
+                simplified
+                    .coefficients_are_zero(TensorCollectFilter::Reps(color_reps))
+                    .map_err(&color_error)?
+                    .is_true()
+            } else {
+                // Retain the existing conservative exact-zero policy. Color-only
+                // algebra keeps unselected tensor factors in their native owner.
+                simplified
+                    .expression()
+                    .collect_factors()
+                    .check_zero_with(
+                        &ZeroTestSettings::default()
+                            .finite_field_samples(0)
+                            .numerical_samples(0)
+                            .exact_fallback(false),
+                    )
+                    .is_true()
+            };
+            Ok::<_, GroupingError>((!is_zero).then_some(simplified))
         };
+        let simplified = simplified_numerators.get_or_compute(complete, simplify)?;
         #[cfg(test)]
         cp_merge_diagnostic::record(|| {
             json!({
-                "stage": "numerator_admission", "source": source_index(source_diagram), "zero": is_zero,
+                "stage": "numerator_admission", "source": source_index(source_diagram), "zero": simplified.is_none(),
             })
         });
-        if is_zero {
+        let Some(simplified) = simplified else {
             return Ok(None);
-        }
+        };
         let sample_source = if let Some(options) = grouping_options {
             let routed = normalize_momentum_routing(diagram, &simplified).map_err(&color_error)?;
             // A sewn diagram keyed by its loop inversion is compared at -k, in the frame of
@@ -1132,6 +1429,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                 exact,
                 sample_source,
                 samples: Vec::new(),
+                evaluator: SharedEvaluator::default(),
             },
         )))
     };
@@ -1202,6 +1500,7 @@ pub(crate) fn group_diagrams_with_beam_images(
         .into_iter()
         .map(|image| image.map(|image| image.map(|(pair, _, numerator)| (pair, numerator))))
         .collect::<Result<Vec<_>, GroupingError>>()?;
+    drop(simplified_numerators);
     // An image prepared after cancellation holds the placeholder numerator of `prepare` and
     // could match, and then cancel, a real group. Cancellation is never withdrawn, so no
     // placeholder exists unless it is still requested; the interrupted result then keeps
@@ -1228,70 +1527,142 @@ pub(crate) fn group_diagrams_with_beam_images(
     // may finish out of order, but callbacks and the first error retain serial
     // input order. An error leaves its slot empty, stopping further progress.
     let sampling_progress = SamplingProgress::new(total, zero_numerator_count);
+    let framing = Framing {
+        model,
+        options,
+        mode,
+        symmetrize_left_right,
+        run: generation_options,
+        leading: SharedResults::default(),
+        domain: sample_domain(
+            prepared
+                .iter()
+                .chain(images.iter().flatten().map(|(_, numerator)| numerator))
+                .map(|numerator| &numerator.sample_source),
+            options,
+            &scalar_names,
+        ),
+    };
     let samples = generation_options.map_ordered(
         retained.iter().zip(&mut prepared).enumerate().collect(),
         |(index, (pair, numerator))| {
             let diagram = pair.comparison();
-            let (canonical, denominators, zero_samples) =
-                comparison_frame(diagram, numerator, model, options, symmetrize_left_right)?;
+            let frame = framing.frame(diagram, numerator)?;
             #[cfg(test)]
             cp_merge_diagnostic::record(|| {
                 json!({
                     "stage": "group_frame", "source": source_index(source_diagrams[index]),
-                    "vertices": canonical.vertex_map,
-                    "swapped": canonical.left_right_swapped,
+                    "vertices": frame.topology.vertex_map,
+                    "swapped": frame.topology.left_right_swapped,
                 })
             });
-            sampling_progress.complete(index, zero_samples, generation_options);
-            Ok::<_, GroupingError>((canonical, denominators, zero_samples))
+            sampling_progress.complete(index, frame.zero_samples, generation_options);
+            Ok::<_, GroupingError>(frame)
         },
     );
     let image_samples = generation_options.map_ordered(images.iter_mut().collect(), |image| {
         image
             .as_mut()
-            .map(|(pair, numerator)| {
-                comparison_frame(
-                    pair.comparison(),
-                    numerator,
-                    model,
-                    options,
-                    symmetrize_left_right,
-                )
-            })
+            .map(|(pair, numerator)| framing.frame(pair.comparison(), numerator))
             .transpose()
     });
+    drop(framing);
     let mut buckets = BTreeMap::<BucketKey, Vec<usize>>::new();
     let mut canonical_frames = Vec::with_capacity(retained.len());
-    for (index, sample) in samples.into_iter().enumerate() {
-        let (canonical, denominators, zero_samples) = sample?;
+    let mut points = Vec::with_capacity(retained.len());
+    for (index, frame) in samples.into_iter().enumerate() {
+        let ComparisonFrame {
+            topology,
+            denominators,
+            zero_samples,
+            point,
+        } = frame?;
         if zero_samples {
             zero_numerator_count += 1;
+            prepared[index].evaluator = SharedEvaluator::default();
         } else {
             buckets
                 .entry((
                     classes.map(|classes| classes[source_diagrams[index]]),
-                    canonical.key.clone(),
+                    topology.key.clone(),
                     denominators,
                 ))
                 .or_default()
                 .push(index);
         }
-        canonical_frames.push(canonical);
+        canonical_frames.push(topology);
+        points.push(point);
     }
     // An image with vanishing samples cannot join a group of nonzero numerators.
     let mut image_frames = Vec::with_capacity(images.len());
-    for (index, sample) in image_samples.into_iter().enumerate() {
-        image_frames.push(match sample? {
-            Some((canonical, denominators, false)) => {
+    let mut image_points = Vec::with_capacity(images.len());
+    for (index, frame) in image_samples.into_iter().enumerate() {
+        let (frame, point) = match frame? {
+            Some(frame) if !frame.zero_samples => {
                 let key = (
                     classes.map(|classes| classes[source_diagrams[index]]),
-                    canonical.key.clone(),
-                    denominators,
+                    frame.topology.key.clone(),
+                    frame.denominators,
                 );
-                Some((key, canonical))
+                (Some((key, frame.topology)), frame.point)
             }
-            Some((_, _, true)) | None => None,
-        });
+            _ => {
+                if let Some((_, numerator)) = &mut images[index] {
+                    numerator.evaluator = SharedEvaluator::default();
+                }
+                (None, ParameterPointSamples::default())
+            }
+        };
+        image_frames.push(frame);
+        image_points.push(point);
+    }
+    // Numerators that their values at the parameter point do not tell apart are compared, and
+    // almost always merged, at every exact sample. These are the expensive samples, so they are
+    // evaluated in parallel here; the comparisons below, whose order fixes the masters, run
+    // serially and evaluate only what is still missing.
+    let mut compared_exactly = vec![false; retained.len()];
+    for indices in buckets.values() {
+        for (position, &candidate) in indices.iter().enumerate() {
+            for &master in &indices[..position] {
+                if points[candidate].admits(&points[master], mode) {
+                    compared_exactly[candidate] = true;
+                    compared_exactly[master] = true;
+                }
+            }
+        }
+    }
+    let mut exactly_sampled = Vec::<(usize, Vec<usize>)>::new();
+    #[allow(
+        clippy::mutable_key_type,
+        reason = "SymbolicTensor equality and hashing exclude its mutable proof caches"
+    )]
+    let mut known = HashMap::<SampledNumerator, usize>::new();
+    for index in (0..retained.len()).filter(|&index| compared_exactly[index]) {
+        let sampled =
+            SampledNumerator::of(&prepared[index].sample_source, retained[index].comparison());
+        match known.entry(sampled) {
+            Entry::Occupied(entry) => exactly_sampled[*entry.get()].1.push(index),
+            Entry::Vacant(entry) => {
+                entry.insert(exactly_sampled.len());
+                exactly_sampled.push((index, Vec::new()));
+            }
+        }
+    }
+    drop(known);
+    let completed = generation_options.map_ordered(exactly_sampled, |(index, copies)| {
+        let samples = prepared[index].all_samples(
+            retained[index].comparison(),
+            options,
+            generation_options,
+        )?;
+        Ok::<_, GroupingError>((index, copies, samples))
+    });
+    for samples in completed {
+        let (index, copies, samples) = samples?;
+        for copy in copies {
+            prepared[copy].samples.clone_from(&samples);
+        }
+        prepared[index].samples = samples;
     }
     // The native samples of every compared numerator and beam image, from those zero
     // detection evaluated.
@@ -1302,9 +1673,9 @@ pub(crate) fn group_diagrams_with_beam_images(
     let native = prepared
         .iter()
         .zip(&retained)
-        .zip(evaluated)
-        .map(|((numerator, pair), evaluated)| {
-            NativeSamples::new(numerator, pair.comparison(), options, evaluated)
+        .zip(evaluated.into_iter().zip(points))
+        .map(|((numerator, pair), (evaluated, point))| {
+            NativeSamples::new(numerator, pair.comparison(), options, evaluated).with_point(point)
         })
         .collect::<Vec<_>>();
     let image_evaluated = images
@@ -1317,13 +1688,14 @@ pub(crate) fn group_diagrams_with_beam_images(
         .collect::<Vec<_>>();
     let image_native = images
         .iter()
-        .zip(image_evaluated)
-        .map(|(image, evaluated)| {
+        .zip(image_evaluated.into_iter().zip(image_points))
+        .map(|(image, (evaluated, point))| {
             image
                 .as_ref()
                 .zip(evaluated)
                 .map(|((pair, numerator), evaluated)| {
                     NativeSamples::new(numerator, pair.comparison(), options, evaluated)
+                        .with_point(point)
                 })
         })
         .collect::<Vec<_>>();
@@ -1398,7 +1770,6 @@ pub(crate) fn group_diagrams_with_beam_images(
                 source: Box::new(source),
             };
             let topology = (key.0, key.1.clone(), RoutedDenominators::new());
-            let evaluator = Rc::new(OnceCell::new());
             for (group_key, groups) in formed
                 .range(topology..)
                 .take_while(|(group_key, _)| group_key.0 == key.0 && group_key.1 == key.1)
@@ -1422,7 +1793,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                         options,
                     )
                     .relabelled(relabelling, candidate.connections.clone())
-                    .sharing(&evaluator);
+                    .sharing(&prepared[diagram].evaluator);
                     for (group_index, group) in groups.iter().enumerate() {
                         if propagators[group.master].is_none() {
                             continue;
@@ -1591,7 +1962,6 @@ pub(crate) fn group_diagrams_with_beam_images(
                 // `C o F_C o g`, shared by every master it is compared with; a master is
                 // compared at its canonical points, `M o F_M`. The maps between their own
                 // routings are `F_C g F_M^-1`, the maps of the per-pair search.
-                let evaluator = Rc::new(OnceCell::new());
                 let relabelled = |to_candidate: LoopRelabelling| {
                     LazySamples::new(
                         &prepared[diagram].sample_source,
@@ -1599,7 +1969,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                         options,
                     )
                     .relabelled(to_candidate, connections.clone())
-                    .sharing(&evaluator)
+                    .sharing(&prepared[diagram].evaluator)
                 };
                 let mut orbit = maps
                     .iter()
@@ -1645,6 +2015,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                                         options,
                                     )
                                     .relabelled(master.to_own.clone(), connections.clone())
+                                    .sharing(&prepared[group.master].evaluator)
                                 });
                             #[cfg(test)]
                             search_trace::record(|trace| trace.comparisons += 1);
@@ -1753,7 +2124,6 @@ pub(crate) fn group_diagrams_with_beam_images(
             let Some(own) = &propagators[group.master] else {
                 return Ok(false);
             };
-            let evaluator = Rc::new(OnceCell::new());
             for relabelling in own.relabellings_onto(own) {
                 if relabelling.is_identity() {
                     continue;
@@ -1776,7 +2146,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                     options,
                 )
                 .relabelled(relabelling, own.connections.clone())
-                .sharing(&evaluator)
+                .sharing(&prepared[group.master].evaluator)
                 .compare_native(
                     &native[group.master],
                     ComparisonMode::UpToSign,
@@ -1804,12 +2174,13 @@ pub(crate) fn group_diagrams_with_beam_images(
         // These are scalar normalization weights, not graph numerators.
         // Exact rescaling can leave distinct denominators or algebraic
         // constants such as sqrt(1/2)*sqrt(2). No sampled zero is accepted.
+        let exact_fallback = canonical_scalar::within_together_budget(weight.as_view());
         let keep = !weight
             .check_zero_with(
-                &symbolica::atom::ZeroTestSettings::default()
+                &ZeroTestSettings::default()
                     .finite_field_samples(0)
                     .numerical_samples(0)
-                    .exact_fallback(true),
+                    .exact_fallback(exact_fallback),
             )
             .is_true();
         #[cfg(test)]
@@ -1842,37 +2213,65 @@ pub(crate) fn group_diagrams_with_beam_images(
     })
 }
 
-/// The bucketing frame of one prepared comparison diagram: its canonical topology, whether
-/// every numerical sample vanishes, and its routed propagators. The samples are stored in
-/// `numerator`.
-fn comparison_frame(
-    diagram: &FeynmanDiagram,
-    numerator: &mut PreparedNumerator,
-    model: &Model,
-    options: &GraphGroupingOptions,
+/// The bucketing frame of one prepared comparison diagram.
+struct ComparisonFrame {
+    topology: CanonicalTopology,
+    denominators: RoutedDenominators,
+    /// Whether every numerical sample vanishes.
+    zero_samples: bool,
+    point: ParameterPointSamples,
+}
+
+/// What the frames of one grouping share.
+struct Framing<'a> {
+    model: &'a Model,
+    options: &'a GraphGroupingOptions,
+    mode: ComparisonMode,
     symmetrize_left_right: bool,
-) -> Result<(CanonicalTopology, RoutedDenominators, bool), GroupingError> {
-    let canonical = canonical_topology(diagram, model, options, symmetrize_left_right)?;
-    // The samples are read in order up to the first that does not vanish; comparisons
-    // evaluate the others when they read them ([`NativeSamples`]).
-    numerator.samples.clear();
-    let mut zero_samples = options.number_of_numerical_samples > 0;
-    for sample in 0..options.number_of_numerical_samples {
-        numerator.samples.push(evaluate_tensor_sample(
-            &numerator.sample_source,
-            diagram,
-            options,
-            sample,
-        )?);
-        if !sample_vanishes(&numerator.samples[sample])
-            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
-        {
-            zero_samples = false;
-            break;
-        }
+    run: &'a Run,
+    leading: SharedResults<SampledNumerator, LeadingSamples>,
+    /// The domain of the exact coefficients of every sample of the run.
+    domain: SampleDomain,
+}
+
+impl Framing<'_> {
+    /// The frame of one prepared comparison diagram. The exact samples that zero detection
+    /// reads are stored in `numerator`, with the evaluator that the other samples reuse.
+    fn frame(
+        &self,
+        diagram: &FeynmanDiagram,
+        numerator: &mut PreparedNumerator,
+    ) -> Result<ComparisonFrame, GroupingError> {
+        let (model, options, symmetrize) = (self.model, self.options, self.symmetrize_left_right);
+        let topology = canonical_topology(diagram, model, options, symmetrize)?;
+        let LeadingSamples {
+            exact,
+            point,
+            vanish,
+            evaluator,
+        } = self.leading.get_or_compute(
+            SampledNumerator::of(&numerator.sample_source, diagram),
+            |sampled| {
+                LeadingSamples::of(
+                    &sampled.numerator,
+                    diagram,
+                    options,
+                    self.run,
+                    self.mode,
+                    &self.domain,
+                )
+            },
+        )?;
+        numerator.samples = exact;
+        numerator.evaluator = evaluator;
+        let denominators = routed_denominators(diagram, model, options, symmetrize)?;
+        Ok(ComparisonFrame {
+            topology,
+            denominators,
+            zero_samples: vanish,
+            point,
+        })
     }
-    let denominators = routed_denominators(diagram, model, options, symmetrize_left_right)?;
-    Ok((canonical, denominators, zero_samples))
 }
 
 /// Test hooks of the cross-routing search on the calling thread: force the per-pair search,
@@ -3329,6 +3728,49 @@ fn collapse_groups(
     Ok((masters, collapsed_groups))
 }
 
+/// The domain of the exact samples of one run, whose shared variables are the model scalars
+/// that the sampled `numerators` contain, and the scalar functions of them such as conjugate
+/// couplings ([`expression_is_scalar`]). Tensor heads, indices, momentum components and the
+/// color constants that a sample substitutes are left out, as is every variable when the
+/// samples substitute numbers for the model parameters. A sample with other variables is still
+/// exact, converted with the shared variables extended by its own ([`SampleDomain`]).
+fn sample_domain<'a>(
+    numerators: impl IntoIterator<Item = &'a SymbolicTensor<PartialStructure>>,
+    options: &GraphGroupingOptions,
+    scalar_names: &BTreeSet<String>,
+) -> SampleDomain {
+    if options.fully_numerical_substitution {
+        return SampleDomain::default();
+    }
+    let mut variables = BTreeSet::new();
+    for numerator in numerators {
+        numerator.expression().visitor(&mut |part| {
+            match part {
+                AtomView::Var(variable) => {
+                    let symbol = variable.get_symbol();
+                    if symbol != CS.nc && is_model_scalar_symbol(symbol, scalar_names) {
+                        variables.insert(PolyVariable::Symbol(symbol));
+                    }
+                }
+                AtomView::Fun(function) => {
+                    let symbol = function.get_symbol();
+                    if [Symbol::CONJ, INBUILTS.conj].contains(&symbol)
+                        || is_model_scalar_symbol(symbol, scalar_names)
+                    {
+                        let function = part.to_owned();
+                        if expression_is_scalar(&function, scalar_names) {
+                            variables.insert(PolyVariable::Function(symbol, function));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+    }
+    SampleDomain::new(variables)
+}
+
 fn scalar_names(model: &Model) -> BTreeSet<String> {
     model
         .parameters()
@@ -3360,9 +3802,10 @@ fn numerical_tensor_samples(
     numerator: &SymbolicTensor<PartialStructure>,
     diagram: &FeynmanDiagram,
     options: &GraphGroupingOptions,
-) -> Result<Vec<SymbolicTensor<PartialStructure>>, GroupingError> {
+) -> Result<Vec<EvaluatedSample>, GroupingError> {
+    let evaluator = SharedEvaluator::default();
     (0..options.number_of_numerical_samples)
-        .map(|sample| evaluate_tensor_sample(numerator, diagram, options, sample))
+        .map(|sample| evaluator.sample(numerator, diagram, options, sample, None))
         .collect()
 }
 
@@ -3381,9 +3824,11 @@ struct LazySamples<'a> {
     /// ([`has_momentum_components`]), and its relabelling once substituted for them.
     symbolic: bool,
     substituted: Option<SymbolicTensor<PartialStructure>>,
-    /// The evaluator of the numerator, shared by the relabelled samples of one numerator.
-    evaluator: Option<Rc<OnceCell<SampleEvaluator>>>,
-    evaluated: Vec<SymbolicTensor<PartialStructure>>,
+    substituted_evaluator: Option<SharedEvaluator>,
+    /// The evaluator of the numerator. It serves every point, as a numerator without
+    /// momentum components is not relabelled in its expression.
+    evaluator: SharedEvaluator,
+    evaluated: Vec<EvaluatedSample>,
 }
 
 impl<'a> LazySamples<'a> {
@@ -3399,16 +3844,16 @@ impl<'a> LazySamples<'a> {
             moved: None,
             symbolic: false,
             substituted: None,
-            evaluator: None,
+            substituted_evaluator: None,
+            evaluator: SharedEvaluator::default(),
             evaluated: Vec::new(),
         }
     }
 
-    /// The samples evaluated through `evaluator`, shared with the other relabellings of the
-    /// same numerator: the same operations on the same data as [`evaluate_tensor_sample_at`],
-    /// with the point-independent part done once.
-    fn sharing(mut self, evaluator: &Rc<OnceCell<SampleEvaluator>>) -> Self {
-        self.evaluator = Some(Rc::clone(evaluator));
+    /// The samples evaluated through `evaluator`, shared with the other samples of the same
+    /// numerator, so that its point-independent part is done once.
+    fn sharing(mut self, evaluator: &SharedEvaluator) -> Self {
+        self.evaluator = evaluator.clone();
         self
     }
 
@@ -3423,10 +3868,7 @@ impl<'a> LazySamples<'a> {
     }
 
     /// The first `count` samples, or all of them if there are fewer.
-    fn first(
-        &mut self,
-        count: usize,
-    ) -> Result<&[SymbolicTensor<PartialStructure>], GroupingError> {
+    fn first(&mut self, count: usize) -> Result<&[EvaluatedSample], GroupingError> {
         let count = count.min(self.options.number_of_numerical_samples);
         for sample in self.evaluated.len()..count {
             let value = match &self.moved {
@@ -3438,41 +3880,23 @@ impl<'a> LazySamples<'a> {
                             )?);
                     }
                     let substituted = self.substituted.as_ref().expect("substituted above");
-                    evaluate_tensor_sample(substituted, self.diagram, self.options, sample)?
+                    let evaluator = self
+                        .substituted_evaluator
+                        .get_or_insert_with(|| SharedEvaluator::in_domain(&self.evaluator.domain));
+                    evaluator.sample(substituted, self.diagram, self.options, sample, None)?
                 }
                 moved => {
                     let moved = moved.as_ref().map(|(relabelling, connections)| MovedPoint {
                         relabelling,
                         connections,
                     });
-                    // Without components the expression is not relabelled, so one evaluator
-                    // serves every point.
-                    match &self.evaluator {
-                        Some(shared) if !self.symbolic && !self.numerator.is_zero() => {
-                            if shared.get().is_none() {
-                                let evaluator = SampleEvaluator::new(
-                                    self.numerator,
-                                    self.diagram,
-                                    self.options,
-                                    sample,
-                                )?;
-                                let _ = shared.set(evaluator);
-                            }
-                            shared.get().expect("the evaluator is set above").evaluate(
-                                self.diagram,
-                                self.options,
-                                sample,
-                                moved,
-                            )?
-                        }
-                        _ => evaluate_tensor_sample_at(
-                            self.numerator,
-                            self.diagram,
-                            self.options,
-                            sample,
-                            moved,
-                        )?,
-                    }
+                    self.evaluator.sample(
+                        self.numerator,
+                        self.diagram,
+                        self.options,
+                        sample,
+                        moved,
+                    )?
                 }
             };
             self.evaluated.push(value);
@@ -3518,7 +3942,7 @@ impl<'a> LazySamples<'a> {
     #[cfg(test)]
     fn compare(
         &mut self,
-        master: &[SymbolicTensor<PartialStructure>],
+        master: &[EvaluatedSample],
         mode: ComparisonMode,
         fixed: Option<&Atom>,
         scalar_names: &BTreeSet<String>,
@@ -3541,6 +3965,8 @@ impl<'a> LazySamples<'a> {
     }
 }
 
+/// The sample `sample` of `numerator`, written as a tensor.
+#[cfg(test)]
 fn evaluate_tensor_sample(
     numerator: &SymbolicTensor<PartialStructure>,
     diagram: &FeynmanDiagram,
@@ -3604,6 +4030,7 @@ impl MovedPoint<'_> {
 }
 
 /// [`evaluate_tensor_sample`] at the sample point moved by `moved`.
+#[cfg(test)]
 fn evaluate_tensor_sample_at(
     numerator: &SymbolicTensor<PartialStructure>,
     diagram: &FeynmanDiagram,
@@ -3611,56 +4038,201 @@ fn evaluate_tensor_sample_at(
     sample: usize,
     moved: Option<MovedPoint<'_>>,
 ) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
-    if numerator.is_zero() {
-        let color_reps = [
-            ColorAdjoint {}.into(),
-            ColorFundamental {}.into(),
-            ColorSextet {}.into(),
-        ];
-        if numerator
-            .structure()
-            .logical_slots()
-            .iter()
-            .any(|slot| !color_reps.contains(&slot.rep().rep.base()))
-        {
+    SharedEvaluator::default()
+        .sample(numerator, diagram, options, sample, moved)?
+        .to_symbolic()
+        .cloned()
+        .map_err(|error| tensor_evaluation_error(diagram, sample, error))
+}
+
+/// The evaluator of one numerator, lowered when a sample first needs it and shared by every
+/// later sample: the values at the parameter point, the exact samples and the relabelled ones.
+/// Only numerators that agree as [`SampledNumerator`]s may share one.
+///
+/// Workers never wait for each other, as in [`SharedResults`]: two of them may lower the same
+/// numerator at once, and either result is kept.
+#[derive(Clone, Default)]
+struct SharedEvaluator {
+    evaluator: Arc<OnceLock<SampleEvaluator>>,
+    /// The domain of the exact coefficients of the samples.
+    domain: SampleDomain,
+}
+
+impl SharedEvaluator {
+    /// An evaluator whose samples write their exact coefficients in `domain`.
+    fn in_domain(domain: &SampleDomain) -> Self {
+        Self {
+            evaluator: Arc::default(),
+            domain: domain.clone(),
+        }
+    }
+
+    /// The evaluator of `numerator`, a numerator of `diagram`, whose lowering errors are
+    /// reported for `sample`.
+    fn lowered(
+        &self,
+        numerator: &SymbolicTensor<PartialStructure>,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+    ) -> Result<&SampleEvaluator, GroupingError> {
+        if let Some(evaluator) = self.evaluator.get() {
+            return Ok(evaluator);
+        }
+        let evaluator = SampleEvaluator::new(numerator, diagram, options, sample, &self.domain)?;
+        Ok(self.evaluator.get_or_init(|| evaluator))
+    }
+
+    /// The sample `sample` of `numerator` at the point moved by `moved`.
+    fn sample(
+        &self,
+        numerator: &SymbolicTensor<PartialStructure>,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+        moved: Option<MovedPoint<'_>>,
+    ) -> Result<EvaluatedSample, GroupingError> {
+        if numerator.is_zero() {
+            let color_reps = [
+                ColorAdjoint {}.into(),
+                ColorFundamental {}.into(),
+                ColorSextet {}.into(),
+            ];
+            if numerator
+                .structure()
+                .logical_slots()
+                .iter()
+                .any(|slot| !color_reps.contains(&slot.rep().rep.base()))
+            {
+                return Err(tensor_evaluation_error(
+                    diagram,
+                    sample,
+                    "Lorentz sampling retained open tensor ports",
+                ));
+            }
+            let zero = numerator
+                .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
+                .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+            return Ok(EvaluatedSample::Exact(ExactSample::new(
+                Arc::new(zero),
+                Vec::new(),
+            )));
+        }
+        // A moved point moves the loop vectors of the sample library. Components are not
+        // sampled, so a numerator with components is relabelled in its expression instead
+        // ([`LazySamples::relabelled`]) and never reaches a moved point.
+        if moved.is_some() && has_momentum_components(numerator, true) {
             return Err(tensor_evaluation_error(
                 diagram,
                 sample,
-                "Lorentz sampling retained open tensor ports",
+                "a numerator with momentum components reached a moved sample point",
             ));
         }
-        return numerator
-            .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
-            .map_err(|error| tensor_evaluation_error(diagram, sample, error));
+        self.lowered(numerator, diagram, options, sample)?
+            .evaluate(diagram, options, sample, moved)
     }
-    // A moved point moves the loop vectors of the sample library. Components are not
-    // sampled, so a numerator with components is relabelled in its expression instead
-    // ([`LazySamples::relabelled`]) and never reaches a moved point.
-    if moved.is_some() && has_momentum_components(numerator, true) {
-        return Err(tensor_evaluation_error(
-            diagram,
-            sample,
-            "a numerator with momentum components reached a moved sample point",
-        ));
+}
+
+/// Values of scalar variables, such as model parameters.
+type ScalarValues = HashMap<Symbol, Atom>;
+
+/// `expression` with `values` in place of their variables. Only variables that are equal to a
+/// key are replaced: unlike in a pattern, a name that ends in `_` is no wildcard.
+fn substitute_scalars(expression: AtomView<'_>, values: &ScalarValues) -> Atom {
+    expression.replace_map(|part, _, output| {
+        if let AtomView::Var(variable) = part
+            && let Some(value) = values.get(&variable.get_symbol())
+        {
+            output.set_from_view(&value.as_view());
+        }
+    })
+}
+
+/// How a sample's tensor networks are contracted, which changes its cost but not its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SampleExecutionMode {
+    /// The model parameters have numerical values, so tensor entries stay small and the rank
+    /// and number of entries of an intermediate measure its cost ([`PointContraction`]).
+    Point,
+    /// The model parameters are symbols, so an intermediate costs what its expressions do
+    /// ([`MinIntermediateCost`]).
+    Exact,
+}
+
+/// The contraction order of [`SampleExecutionMode::Point`] and [`ModularSector`], which ranks
+/// pairs by result rank, stored-entry work, atom work, and contraction degree without
+/// sparse-join estimation.
+type PointContraction = MinResultRankWith<PAIR_SCORE_ENTRY_AWARE>;
+
+/// One color sector of a [`SampleEvaluator`]: its contracted, canonical color factor and its
+/// Lorentz part lowered to a tensor network, with the contraction order of that network in
+/// each [`SampleExecutionMode`].
+///
+/// An order is recorded by the first sample that contracts the network in its mode and
+/// replayed by every later one, which skips the search for an order. The network's structure
+/// is the same at every point, so a replayed order contracts it exactly; only the cost of
+/// the order, which the first sample's entries determined, may differ at another point.
+/// Workers that contract the network at once may each record an order, and either is kept.
+struct SampleSector {
+    /// Shared with the exact samples, which write their sectors through it.
+    color: Arc<SymbolicTensor<PartialStructure>>,
+    network: GroupingTensorNetwork,
+    point_plan: OnceLock<ExecutionPlan<Symbol>>,
+    exact_plan: OnceLock<ExecutionPlan<Symbol>>,
+}
+
+impl SampleSector {
+    fn new(color: SymbolicTensor<PartialStructure>, mut network: GroupingTensorNetwork) -> Self {
+        // Pre-merge nested operations on the template once so the per-sample `merge_ops()` pass
+        // inside `begin_execution` sees an already-merged graph.
+        network.merge_ops();
+        Self {
+            color: Arc::new(color),
+            network,
+            point_plan: OnceLock::new(),
+            exact_plan: OnceLock::new(),
+        }
     }
-    SampleEvaluator::new(numerator, diagram, options, sample)?
-        .evaluate(diagram, options, sample, moved)
+
+    /// Contracts `network`, a copy of this sector's network, as `mode` says.
+    fn execute(
+        &self,
+        network: &mut GroupingTensorNetwork,
+        mode: SampleExecutionMode,
+        library: &GroupingTensorLibrary,
+        functions: &GroupingFunctionLibrary,
+    ) -> Result<(), TensorNetworkError<ExplicitKey<GroupingIndex>, Symbol>> {
+        match mode {
+            SampleExecutionMode::Point => network.execute_planned::<PointContraction, _, _, _>(
+                &self.point_plan,
+                library,
+                functions,
+            ),
+            SampleExecutionMode::Exact => network.execute_planned::<MinIntermediateCost, _, _, _>(
+                &self.exact_plan,
+                library,
+                functions,
+            ),
+        }
+    }
 }
 
 /// The parts of the samples of one numerator that do not depend on the sample point: its
 /// color sectors, each with its contracted, canonical color factor and its Lorentz part
 /// lowered to a tensor network. A network refers to the momenta of the sample library by
 /// key, so it is executed at any point by cloning it and supplying that point's library.
-/// [`evaluate_tensor_sample_at`] builds one and evaluates it once; the relabelled samples of
-/// one numerator share one across their points.
+/// The samples of one numerator share one across their points ([`SharedEvaluator`]).
 struct SampleEvaluator {
-    sectors: Vec<(SymbolicTensor<PartialStructure>, GroupingTensorNetwork)>,
-    /// The sample of a numerator without color sectors.
-    empty: Option<SymbolicTensor<PartialStructure>>,
+    sectors: Vec<SampleSector>,
+    /// The vanishing sample, which carries the open color ports: that of the first sector, or
+    /// the sample of a numerator without color sectors.
+    zero: Arc<SymbolicTensor<PartialStructure>>,
+    /// The domain of the exact coefficients of the samples.
+    domain: SampleDomain,
 }
 
 impl SampleEvaluator {
-    fn functions() -> SymbolLib<ParamTensor<ShadowedStructure<GroupingIndex>>, Panic> {
+    fn functions() -> GroupingFunctionLibrary {
         let mut functions = Panic::new_lib();
         functions.insert(
             INBUILTS.conj,
@@ -3671,13 +4243,14 @@ impl SampleEvaluator {
         functions
     }
 
-    /// The evaluator of `numerator`, a numerator of `diagram`, whose errors are reported for
-    /// `sample`.
+    /// The evaluator of `numerator`, a numerator of `diagram`, whose samples write their exact
+    /// coefficients in `domain`; its errors are reported for `sample`.
     fn new(
         numerator: &SymbolicTensor<PartialStructure>,
         diagram: &FeynmanDiagram,
         options: &GraphGroupingOptions,
         sample: usize,
+        domain: &SampleDomain,
     ) -> Result<Self, GroupingError> {
         // Lowering reads only the keys and structures of the library's tensors.
         let library = tensor_sample_library_at(diagram, options, sample, None)?;
@@ -3759,15 +4332,19 @@ impl SampleEvaluator {
                 let color = color
                     .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
                     .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
-                Ok((color, network))
+                Ok(SampleSector::new(color, network))
             })
             .collect::<Result<Vec<_>, GroupingError>>()?;
-        let empty = sectors
-            .is_empty()
-            .then(|| numerator.with_checked_expression(Atom::Zero))
-            .transpose()
+        let zero = sectors
+            .first()
+            .map_or(numerator, |sector| &sector.color)
+            .with_checked_expression(Atom::Zero)
             .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
-        Ok(Self { sectors, empty })
+        Ok(Self {
+            sectors,
+            zero: Arc::new(zero),
+            domain: domain.clone(),
+        })
     }
 
     /// The sample `sample` of the numerator at the point moved by `moved`.
@@ -3777,47 +4354,129 @@ impl SampleEvaluator {
         options: &GraphGroupingOptions,
         sample: usize,
         moved: Option<MovedPoint<'_>>,
-    ) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
-        if let Some(empty) = &self.empty {
-            return Ok(empty.clone());
+    ) -> Result<EvaluatedSample, GroupingError> {
+        if !options.fully_numerical_substitution {
+            return self.evaluate_at(diagram, options, sample, moved, SampleExecutionMode::Exact);
         }
-        let library = tensor_sample_library_at(diagram, options, sample, moved)?;
-        let scalar_replacements = if options.fully_numerical_substitution {
-            diagram
-                .model()
-                .parameters()
-                .iter()
-                .filter(|parameter| parameter.value.is_some())
-                .map(|parameter| {
-                    Replacement::new(
-                        Atom::var(symbol!(&format!("UFO::{}", parameter.name))),
-                        complex_sample_value(
-                            &format!("model:UFO::{}", parameter.name),
-                            options.numerical_sample_seed,
-                            sample,
-                        ),
-                    )
-                })
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
+        let values = diagram
+            .model()
+            .parameters()
+            .iter()
+            .filter(|parameter| parameter.value.is_some())
+            .map(|parameter| {
+                let name = format!("UFO::{}", parameter.name);
+                let value = complex_sample_value(
+                    &format!("model:{name}"),
+                    options.numerical_sample_seed,
+                    sample,
+                );
+                (symbol!(&name), value)
+            })
+            .collect::<ScalarValues>();
+        self.evaluate_with_scalars(
+            diagram,
+            options,
+            sample,
+            moved,
+            Some(&values),
+            SampleExecutionMode::Point,
+        )
+    }
+
+    /// The evaluator of the samples at the parameter point `point`, or `None` if a color factor
+    /// or a coefficient of the networks has no residue there or a network applies a function
+    /// that has none.
+    fn modular_at_parameters(
+        &self,
+        point: &HashMap<Symbol, Mersenne61>,
+    ) -> Option<ModularEvaluator> {
+        let functions = ModularEvaluator::functions();
+        let half = ModularScalar::new_re(Mersenne61::new(2).inverse());
+        let color_index = color_idx!(2, cof!(RS.d_));
+        let variable = |symbol| {
+            if symbol == CS.nc {
+                Some(Mersenne61::new(3))
+            } else {
+                point.get(&symbol).copied()
+            }
         };
+        let color_constant =
+            |function: FunView<'_>| (function.as_view() == color_index.as_view()).then_some(half);
+        let reduce = |value: &Atom| {
+            ModularScalar::reduce_atom_with(value.as_view(), &variable, &color_constant)
+                .ok_or(NoResidue)
+        };
+        let sectors = self
+            .sectors
+            .iter()
+            .map(|sector| {
+                let network = &sector.network;
+                if network.graph.graph.iter_nodes().any(|(_, _, node)| {
+                    matches!(node, NetworkNode::Op(NetworkOp::Function(function))
+                        if !functions.functions.contains_key(function))
+                }) {
+                    return Err(NoResidue);
+                }
+                Ok(ModularSector {
+                    color: reduce(sector.color.expression())?,
+                    network: network
+                        .map_ref_result(reduce, |tensor| tensor.map_data_ref_result(reduce))?,
+                    plan: OnceLock::new(),
+                })
+            })
+            .collect::<Result<_, NoResidue>>()
+            .ok()?;
+        Some(ModularEvaluator { sectors, functions })
+    }
+
+    /// [`Self::evaluate`] with the model parameters as they stand in the networks, which are
+    /// contracted as `mode` says.
+    fn evaluate_at(
+        &self,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+        moved: Option<MovedPoint<'_>>,
+        mode: SampleExecutionMode,
+    ) -> Result<EvaluatedSample, GroupingError> {
+        self.evaluate_with_scalars(diagram, options, sample, moved, None, mode)
+    }
+
+    fn evaluate_with_scalars(
+        &self,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+        moved: Option<MovedPoint<'_>>,
+        substitutions: Option<&ScalarValues>,
+        mode: SampleExecutionMode,
+    ) -> Result<EvaluatedSample, GroupingError> {
+        if self.sectors.is_empty() {
+            return Ok(EvaluatedSample::Exact(ExactSample::new(
+                self.zero.clone(),
+                Vec::new(),
+            )));
+        }
+        let domain = &self.domain;
+        let library = tensor_sample_library_at(diagram, options, sample, moved)?;
         let functions = Self::functions();
-        let color_replacements = [
-            Replacement::new(Atom::var(CS.nc), Atom::num(3)),
-            Replacement::new(color_idx!(2, cof!(RS.d_)), Atom::num(1) / Atom::num(2)),
-        ];
+        // Substituted only after the contraction: substituting them first was measured to make
+        // exact contractions 12 to 100 times slower.
+        let color_replacements = color_replacements();
         // The scalar of every color structure: sectors whose contracted color factors differ
         // by a number contribute to one scalar, which is written canonically once, so the
         // sample is a function of its value whatever the sectors and their contractions.
-        let mut structures = Vec::<(&SymbolicTensor<PartialStructure>, Atom, Atom)>::new();
-        for (color, network) in &self.sectors {
-            let mut network = network.clone();
-            for scalar in &mut network.store.scalar {
-                *scalar = scalar.replace_multiple(&scalar_replacements);
+        let mut structures = Vec::<(&Arc<SymbolicTensor<PartialStructure>>, Atom, Atom)>::new();
+        for sector in &self.sectors {
+            let color = &sector.color;
+            let mut network = sector.network.clone();
+            if let Some(values) = substitutions {
+                for scalar in &mut network.store.scalar {
+                    *scalar = substitute_scalars(scalar.as_view(), values);
+                }
             }
-            network
-                .execute::<Sequential, MinResultRank, _, _, _>(&library, &functions)
+            sector
+                .execute(&mut network, mode, &library, &functions)
                 .map_err(|error| {
                     tensor_evaluation_error(diagram, sample, format!("Lorentz execution: {error}"))
                 })?;
@@ -3838,13 +4497,42 @@ impl SampleEvaluator {
                 None => structures.push((color, structure, scalar)),
             }
         }
+        let exact = structures
+            .iter()
+            .map(|(_, _, scalar)| domain.try_from_atom(scalar))
+            .collect::<Vec<_>>();
+        if exact.iter().all(Option::is_some) {
+            let sectors = structures
+                .into_iter()
+                .zip(exact)
+                .filter_map(|((color, structure, _), coefficient)| {
+                    let coefficient = coefficient.expect("every sector is exact");
+                    (!coefficient.is_zero()).then(|| ExactSector {
+                        color: color.clone(),
+                        structure,
+                        coefficient,
+                    })
+                })
+                .collect();
+            return Ok(EvaluatedSample::Exact(ExactSample::new(
+                self.zero.clone(),
+                sectors,
+            )));
+        }
         let mut sum: Option<SymbolicTensor<PartialStructure>> = None;
-        for (color, structure, scalar) in structures {
-            // Outside the canonical domain (a decimal coupling) the scalar is expanded, which
-            // its ratios cancel as cheaply as those of distributed samples.
-            let scalar = canonical_scalar(&scalar).unwrap_or_else(|| scalar.expand());
+        for ((color, structure, scalar), exact) in structures.into_iter().zip(exact) {
+            // Outside the canonical domain (a decimal coupling) the scalar is expanded when
+            // within the expansion budget, so its ratios cancel as cheaply as distributed samples
+            // without risking unbounded expansion on pathological powers.
+            let scalar = match exact {
+                Some(exact) => SampleDomain::to_canonical_atom(&exact),
+                None if canonical_scalar::within_expansion_budget(scalar.as_view()) => {
+                    scalar.expand()
+                }
+                None => scalar,
+            };
             let contribution = color
-                .with_checked_expression(structure * scalar)
+                .with_algebra_result(structure * scalar)
                 .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
             sum = Some(match sum {
                 Some(sum) => sum
@@ -3853,7 +4541,387 @@ impl SampleEvaluator {
                 None => contribution,
             });
         }
-        Ok(sum.expect("an evaluator without sectors returns its empty sample"))
+        Ok(EvaluatedSample::from(sum.expect(
+            "an evaluator without sectors returns its empty sample",
+        )))
+    }
+}
+
+/// A completed sample of a numerator: its Lorentz components are evaluated, while open color
+/// ports remain.
+#[derive(Clone)]
+enum EvaluatedSample {
+    /// Every color coefficient is an exact scalar of the run's [`SampleDomain`].
+    Exact(ExactSample),
+    /// A color coefficient is outside the exact domain, such as with a decimal coupling, an
+    /// `abs`, an antisymmetric function or more than eight radicands: the sample is a tensor
+    /// whose coefficients are written canonically where they can be.
+    Symbolic(Box<SymbolicTensor<PartialStructure>>),
+}
+
+/// A sample whose color coefficients are exact scalars ([`EvaluatedSample::Exact`]).
+#[derive(Clone)]
+struct ExactSample {
+    /// The vanishing sample, which carries the open color ports, shared by the samples of one
+    /// evaluator.
+    zero: Arc<SymbolicTensor<PartialStructure>>,
+    /// The nonzero color sectors, each with a distinct color structure, in evaluation order.
+    sectors: Vec<ExactSector>,
+    /// The nonvanishing sample written as a tensor, once a comparison with a symbolic sample
+    /// needs it.
+    symbolic: OnceLock<Box<SymbolicTensor<PartialStructure>>>,
+}
+
+/// One color sector of an [`ExactSample`].
+#[derive(Clone)]
+struct ExactSector {
+    /// The contracted, canonical color factor whose interface writes the sector.
+    color: Arc<SymbolicTensor<PartialStructure>>,
+    /// The color structure of the sector, the color factor without its numerical factor.
+    structure: Atom,
+    /// The nonzero scalar coefficient of `structure`.
+    coefficient: ExactScalar,
+}
+
+impl EvaluatedSample {
+    /// Whether the sample is finite; an exact sample always is.
+    fn is_finite(&self) -> bool {
+        match self {
+            Self::Exact(_) => true,
+            Self::Symbolic(tensor) => tensor.expression().is_finite(),
+        }
+    }
+
+    /// The sample written as a tensor, with every exact coefficient written canonically
+    /// ([`SampleDomain::to_canonical_atom`]).
+    fn to_symbolic(&self) -> Result<&SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        match self {
+            Self::Exact(sample) => sample.to_symbolic(),
+            Self::Symbolic(tensor) => Ok(tensor),
+        }
+    }
+}
+
+impl From<SymbolicTensor<PartialStructure>> for EvaluatedSample {
+    fn from(tensor: SymbolicTensor<PartialStructure>) -> Self {
+        Self::Symbolic(Box::new(tensor))
+    }
+}
+
+/// Test views of a sample as the tensor that [`EvaluatedSample::to_symbolic`] writes.
+#[cfg(test)]
+impl EvaluatedSample {
+    fn expression(&self) -> &Atom {
+        self.to_symbolic()
+            .expect("a test sample is written as a tensor")
+            .expression()
+    }
+
+    fn structure(&self) -> &PartialStructure {
+        self.to_symbolic()
+            .expect("a test sample is written as a tensor")
+            .structure()
+    }
+
+    fn tensor(&self) -> SymbolicTensor<PartialStructure> {
+        self.to_symbolic()
+            .expect("a test sample is written as a tensor")
+            .clone()
+    }
+
+    fn with_checked_expression(&self, expression: Atom) -> Result<Self, TensorInferenceError> {
+        self.tensor()
+            .with_checked_expression(expression)
+            .map(Self::from)
+    }
+
+    fn with_algebra_result(&self, expression: Atom) -> Result<Self, TensorInferenceError> {
+        self.tensor()
+            .with_algebra_result(expression)
+            .map(Self::from)
+    }
+}
+
+impl ExactSample {
+    fn new(zero: Arc<SymbolicTensor<PartialStructure>>, sectors: Vec<ExactSector>) -> Self {
+        Self {
+            zero,
+            sectors,
+            symbolic: OnceLock::new(),
+        }
+    }
+
+    /// The sample as a tensor: the sum of its sectors' color factors times their canonical
+    /// coefficients, written once.
+    fn to_symbolic(&self) -> Result<&SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        if self.sectors.is_empty() {
+            return Ok(&self.zero);
+        }
+        if let Some(symbolic) = self.symbolic.get() {
+            return Ok(symbolic);
+        }
+        let mut sum: Option<SymbolicTensor<PartialStructure>> = None;
+        for sector in &self.sectors {
+            let contribution = sector.color.with_algebra_result(
+                &sector.structure * SampleDomain::to_canonical_atom(&sector.coefficient),
+            )?;
+            sum = Some(match sum {
+                Some(sum) => sum.try_add(&contribution)?,
+                None => contribution,
+            });
+        }
+        let sum = sum.expect("a nonvanishing sample has a sector");
+        Ok(self.symbolic.get_or_init(|| Box::new(sum)))
+    }
+
+    /// The ratio of `self`, a candidate's sample, to the master's sample `master` at the same
+    /// point, or `None` if the exact samples cannot decide it: their sectors do not have equal
+    /// color structures, which only the tensor comparison of [`compare_samples`] relates; their
+    /// coefficients lie in different fields, or their quotient leaves the exact domain; or the
+    /// ratio retains an encoded representation dimension, which that comparison decodes.
+    ///
+    /// Each coefficient is the canonical form of its value, so the samples are proportional
+    /// exactly when every coefficient of the candidate is one scalar times the master's
+    /// coefficient of the same structure. A scalar ratio must depend on model scalars alone
+    /// ([`expression_is_scalar`]): one that retains a momentum component rejects the pair.
+    fn compare(
+        &self,
+        master: &Self,
+        mode: ComparisonMode,
+        scalar_names: &BTreeSet<String>,
+    ) -> Option<SampleComparison<ExactScalar>> {
+        if !InterfaceInference::additive_interfaces_match(
+            self.zero.structure(),
+            master.zero.structure(),
+        ) {
+            return Some(SampleComparison::Rejected);
+        }
+        if self.sectors.is_empty() && master.sectors.is_empty() {
+            return Some(SampleComparison::Vanishing);
+        }
+        // Only empty or single pure-tensor-monomial sectors are guaranteed nonzero and free of
+        // cross-sector cancellation; multi-sector or scalar-weighted open-color structures defer
+        // to the symbolic tensor comparison.
+        if !self.is_single_pure_sector() || !master.is_single_pure_sector() {
+            return None;
+        }
+        if self.sectors.is_empty() || master.sectors.is_empty() {
+            return Some(SampleComparison::Rejected);
+        }
+        if self.sectors[0].structure != master.sectors[0].structure {
+            return None;
+        }
+        let candidate = &self.sectors[0].coefficient;
+        let master = &master.sectors[0].coefficient;
+        if candidate.numerator.ring() != master.numerator.ring() {
+            return None;
+        }
+        let one = || ExactScalar {
+            numerator: candidate.numerator.one(),
+            denominator: candidate.denominator.one(),
+        };
+        match mode {
+            ComparisonMode::Identical | ComparisonMode::UpToSign
+                if SampleDomain::exact_equal(candidate, master) =>
+            {
+                Some(SampleComparison::Ratio(one()))
+            }
+            ComparisonMode::UpToSign if SampleDomain::exact_neg_equal(candidate, master) => {
+                Some(SampleComparison::Ratio(-one()))
+            }
+            ComparisonMode::Identical | ComparisonMode::UpToSign => {
+                Some(SampleComparison::Rejected)
+            }
+            ComparisonMode::UpToScalar => {
+                let ratio = SampleDomain::exact_div(candidate, master)?;
+                if !exact_ratio_is_scalar(&ratio, scalar_names)? {
+                    return Some(SampleComparison::Rejected);
+                }
+                Some(SampleComparison::Ratio(ratio))
+            }
+        }
+    }
+
+    /// Whether this sample is either zero or a single sector whose structure is a pure tensor
+    /// monomial (or `1`), so it is guaranteed nonzero and cannot cancel across sectors.
+    fn is_single_pure_sector(&self) -> bool {
+        self.sectors.len() <= 1
+            && self
+                .sectors
+                .iter()
+                .all(|sector| is_pure_tensor_monomial(sector.structure.as_view()))
+    }
+}
+
+/// Whether `view` is `1` or a product of positive-integer powers of non-scalar tagged tensor
+/// functions (with no sums or attached scalar factors). A single sector with such a structure
+/// and a nonzero exact scalar coefficient is guaranteed nonzero.
+fn is_pure_tensor_monomial(view: AtomView<'_>) -> bool {
+    let is_tensor_factor = |factor: AtomView<'_>| match factor {
+        AtomView::Fun(function) => {
+            let symbol = function.get_symbol();
+            symbol.has_tag(&SPENSO_TAG.tensor) && !symbol.is_scalar()
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            matches!(
+                base,
+                AtomView::Fun(function)
+                    if function.get_symbol().has_tag(&SPENSO_TAG.tensor)
+                        && !function.get_symbol().is_scalar()
+            ) && matches!(
+                exponent,
+                AtomView::Num(number)
+                    if matches!(
+                        number.get_coeff_view(),
+                        CoefficientView::Natural(exp, 1, 0, _) if exp > 0
+                    )
+            )
+        }
+        _ => false,
+    };
+    match view {
+        AtomView::Num(number) => number.as_view().is_one(),
+        AtomView::Mul(product) => product.iter().all(is_tensor_factor),
+        other => is_tensor_factor(other),
+    }
+}
+
+/// Whether `view` contains any encoded representation dimension symbol
+/// ([`CookSettings::dimension_payload`]).
+fn contains_dimension_payload(view: AtomView<'_>) -> bool {
+    let mut found = false;
+    view.visitor(&mut |part| {
+        if let AtomView::Var(variable) = part
+            && CookSettings::dimension_payload(variable.get_symbol()).is_some()
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+/// Whether the exact ratio `ratio` depends on model scalars alone, as [`expression_is_scalar`]
+/// decides for each variable on which it depends, or `None` if it depends on an encoded
+/// representation dimension (including inside an opaque function variable), which
+/// [`compare_atoms`] decodes in the written quotient.
+fn exact_ratio_is_scalar(ratio: &ExactScalar, scalar_names: &BTreeSet<String>) -> Option<bool> {
+    let mut scalar = true;
+    for variable in SampleDomain::active_variables(ratio) {
+        let atom = Atom::from(variable.clone());
+        if contains_dimension_payload(atom.as_view()) {
+            return None;
+        }
+        scalar &= expression_is_scalar(&atom, scalar_names);
+    }
+    Some(scalar)
+}
+
+/// The values of the color invariants that a sample substitutes.
+fn color_replacements() -> [Replacement; 2] {
+    [
+        Replacement::new(Atom::var(CS.nc), Atom::num(3)),
+        Replacement::new(color_idx!(2, cof!(RS.d_)), Atom::num(1) / Atom::num(2)),
+    ]
+}
+
+/// A number or function without a residue at the parameter point, which leaves every decision
+/// to the exact samples.
+#[derive(Clone, Copy, Debug, Error)]
+#[error("the sample has no residue at the parameter point")]
+struct NoResidue;
+
+/// A [`SampleSector`] at the parameter point, with the contraction order that its first sample
+/// records. Entries that are nonzero in the symbolic network can vanish here, which changes the
+/// cost of an order, so the two do not share theirs.
+struct ModularSector {
+    color: ModularScalar,
+    network: ModularNetwork,
+    plan: OnceLock<ExecutionPlan<Symbol>>,
+}
+
+/// A [`SampleEvaluator`] at the parameter point, whose samples are residues
+/// ([`SampleEvaluator::modular_at_parameters`]).
+struct ModularEvaluator {
+    sectors: Vec<ModularSector>,
+    functions: ModularFunctionLibrary,
+}
+
+impl ModularEvaluator {
+    fn functions() -> ModularFunctionLibrary {
+        let mut functions = SymbolLib::new(Panic);
+        for conj in [INBUILTS.conj, Symbol::CONJ] {
+            functions.insert(conj, |tensor: ModularTensor| {
+                tensor.map_data_self(|value| value.conj())
+            });
+            functions.insert_scalar(conj, |value: ModularScalar| value.conj());
+        }
+        functions
+    }
+
+    /// The sample `sample`, or `None` if it has no residue, such as with a vanishing
+    /// denominator.
+    fn evaluate_at(
+        &self,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+    ) -> Result<Option<ModularScalar>, GroupingError> {
+        let mut sum = ModularScalar::default();
+        if self.sectors.is_empty() {
+            return Ok(Some(sum));
+        }
+        let library =
+            tensor_sample_library_at(diagram, options, sample, None)?.try_map_explicit(|tensor| {
+                tensor.map_data_ref_result(|entry| {
+                    ModularScalar::reduce_atom(entry.as_view(), &|_| None).ok_or(NoResidue)
+                })
+            });
+        let mut library: ModularLibrary = match library {
+            Ok(library) => library,
+            Err(MapExplicitError::Map(NoResidue)) => return Ok(None),
+            Err(error @ MapExplicitError::StructureMismatch { .. }) => {
+                return Err(modular_tensor_evaluation_error(
+                    diagram,
+                    sample,
+                    "modular library mapping",
+                    error,
+                ));
+            }
+        };
+        library.update_ids();
+        for sector in &self.sectors {
+            let mut network = sector.network.clone();
+            network
+                .execute_planned::<PointContraction, _, _, _>(
+                    &sector.plan,
+                    &library,
+                    &self.functions,
+                )
+                .map_err(|error| {
+                    modular_tensor_evaluation_error(diagram, sample, "modular execution", error)
+                })?;
+            // Sparse tensors drop entries that cancel, so a contraction can lose the product of
+            // such an entry and an undefined scalar. The scalars of a network are kept, and only
+            // its negative powers, which are scalars, divide: they show every division by zero.
+            if !network.iter_scalars().all(ModularScalar::is_defined) {
+                return Ok(None);
+            }
+            let value: ModularScalar = network
+                .result_scalar()
+                .map_err(|error| {
+                    modular_tensor_evaluation_error(
+                        diagram,
+                        sample,
+                        "modular scalar extraction",
+                        error,
+                    )
+                })?
+                .into();
+            sum += value * sector.color;
+        }
+        Ok(sum.is_defined().then_some(sum))
     }
 }
 
@@ -3894,17 +4962,7 @@ fn tensor_sample_library_at(
     sample: usize,
     moved: Option<MovedPoint<'_>>,
 ) -> Result<GroupingTensorLibrary, GroupingError> {
-    let mut library = GroupingTensorLibrary::new();
-    library.update_ids();
-    insert_dirac_tensors(&mut library);
-    // The time direction that separates a spatial momentum from its edge momentum.
-    insert_vector(
-        &mut library,
-        time_direction(),
-        Atom::Zero,
-        [1, 0, 0, 0].map(Atom::num).to_vec(),
-        sample,
-    )?;
+    let mut library = constant_tensor_library();
 
     let loop_vector =
         |index: usize| sample_vector(&format!("loop-momentum:{index}"), false, options, sample);
@@ -3996,6 +5054,29 @@ fn tensor_sample_library_at(
         }
     }
     Ok(library)
+}
+
+/// A library of the tensors that do not depend on the sample: the identities and metrics, the
+/// Dirac matrices and the time direction.
+fn constant_tensor_library() -> GroupingTensorLibrary {
+    static LIBRARY: LazyLock<GroupingTensorLibrary> = LazyLock::new(|| {
+        let mut library = GroupingTensorLibrary::new();
+        insert_dirac_tensors(&mut library);
+        // The time direction that separates a spatial momentum from its edge momentum.
+        insert_vector(
+            &mut library,
+            time_direction(),
+            Atom::Zero,
+            [1, 0, 0, 0].map(Atom::num).to_vec(),
+            0,
+        )
+        .expect("the time direction has four components");
+        library
+    });
+    let mut library = (*SymbolicaInitLazy::new(&LIBRARY)).clone();
+    // Representations can be registered at any time, so their identities are not cached.
+    library.update_ids();
+    library
 }
 
 fn insert_dirac_tensors(library: &mut GroupingTensorLibrary) {
@@ -4168,7 +5249,21 @@ fn tensor_evaluation_error(
     }
 }
 
-fn sample_value(expression: &str, seed: u16, sample: usize) -> i64 {
+fn modular_tensor_evaluation_error(
+    diagram: &FeynmanDiagram,
+    sample: usize,
+    operation: &'static str,
+    source: impl std::error::Error + Send + Sync + 'static,
+) -> GroupingError {
+    GroupingError::ModularTensorEvaluation {
+        diagram: diagram.name().map(str::to_owned),
+        sample,
+        operation,
+        source: Box::new(source),
+    }
+}
+
+fn sample_hash(expression: &str, seed: u16, sample: usize) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64
         ^ u64::from(seed)
         ^ (sample as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -4176,6 +5271,17 @@ fn sample_value(expression: &str, seed: u16, sample: usize) -> i64 {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
+    hash
+}
+
+/// The residue of the model parameter `name` at the parameter point, which is neither zero nor
+/// one.
+fn parameter_point_value(name: &str, seed: u16) -> u64 {
+    sample_hash(name, seed, 0) % (Mersenne61::MODULUS - 2) + 2
+}
+
+fn sample_value(expression: &str, seed: u16, sample: usize) -> i64 {
+    let hash = sample_hash(expression, seed, sample);
     let magnitude = (hash % 29 + 2) as i64;
     if hash & (1 << 63) == 0 {
         magnitude
@@ -4210,7 +5316,7 @@ fn compare(
             .first(all)?
             .iter()
             .chain(master.first(all)?.iter())
-            .any(|value| !value.expression().is_finite())
+            .any(|value| !value.is_finite())
         {
             return Ok(None);
         }
@@ -4223,6 +5329,9 @@ fn compare(
         } else {
             Some(ratio)
         });
+    }
+    if candidate.point.refutes(&master.point, mode) {
+        return Ok(None);
     }
     // The leading samples reject most pairs. A pair they accept, or leave undecided, is
     // decided on all samples, where any sample that is not finite rejects it, as when all are
@@ -4325,8 +5434,19 @@ impl SampleEvidence {
     }
 }
 
-/// Whether a completed sample vanishes: zero as a scalar, or in every color coefficient.
-fn sample_vanishes(
+/// Whether a completed sample vanishes: zero as a scalar, or in every color coefficient. An
+/// exact sample keeps only its nonzero coefficients, each written canonically.
+fn sample_vanishes(sample: &EvaluatedSample) -> Result<bool, TensorInferenceError> {
+    match sample {
+        EvaluatedSample::Exact(sample) if sample.sectors.is_empty() => Ok(true),
+        EvaluatedSample::Exact(sample) if sample.is_single_pure_sector() => Ok(false),
+        EvaluatedSample::Exact(sample) => symbolic_sample_vanishes(sample.to_symbolic()?),
+        EvaluatedSample::Symbolic(sample) => symbolic_sample_vanishes(sample),
+    }
+}
+
+/// [`sample_vanishes`] for a sample written as a tensor.
+fn symbolic_sample_vanishes(
     sample: &SymbolicTensor<PartialStructure>,
 ) -> Result<bool, TensorInferenceError> {
     if PreparedNumerator::finite_samples_equal(sample.expression(), &Atom::Zero) {
@@ -4349,66 +5469,50 @@ fn sample_vanishes(
 /// scalar ratio read off one informative pair proves nothing (any two nonzero sampled numerators
 /// have one), so it needs a second; identical and sign comparisons fix the ratio to +-1 and need
 /// one. Fewer informative pairs leave the comparison undecided.
+///
+/// Two exact samples are compared, and their ratios kept, as exact scalars
+/// ([`ExactSample::compare`]); the ratio is written canonically once, when it is proved. A pair
+/// that the exact samples do not decide is compared as tensors ([`compare_symbolic_samples`]).
 fn compare_samples(
-    candidate: &[SymbolicTensor<PartialStructure>],
-    master: &[SymbolicTensor<PartialStructure>],
+    candidate: &[EvaluatedSample],
+    master: &[EvaluatedSample],
     mode: ComparisonMode,
     scalar_names: &BTreeSet<String>,
 ) -> Result<SampleEvidence, TensorInferenceError> {
     if candidate
         .iter()
         .chain(master)
-        .any(|value| !value.expression().is_finite())
+        .any(|value| !value.is_finite())
     {
         return Ok(SampleEvidence::Rejected);
     }
-    let mut first: Option<Atom> = None;
+    let mut first: Option<SampleRatio> = None;
     let mut informative = 0;
     for (candidate, master) in candidate.iter().zip(master) {
-        if !InterfaceInference::additive_interfaces_match(candidate.structure(), master.structure())
-        {
-            return Ok(SampleEvidence::Rejected);
-        }
-        // This certificate is restricted to completed finite component samples.
-        // The optional raw tensor comparison above keeps its existing policy.
-        let ratio =
-            if PreparedNumerator::finite_samples_equal(candidate.expression(), master.expression())
-            {
-                Some(Atom::one())
-            } else if matches!(mode, ComparisonMode::UpToSign)
-                && PreparedNumerator::finite_samples_equal(
-                    candidate.expression(),
-                    &(-master.expression()),
-                )
-            {
-                Some(-Atom::one())
-            } else {
-                compare_atoms(candidate, master, mode, scalar_names)?
-            };
-        let Some(ratio) = ratio else {
-            return Ok(SampleEvidence::Rejected);
+        let exact = match (candidate, master) {
+            (EvaluatedSample::Exact(candidate), EvaluatedSample::Exact(master)) => {
+                candidate.compare(master, mode, scalar_names)
+            }
+            _ => None,
         };
-        // Two vanishing samples compare at +-1; such a pair is no evidence.
-        if (ratio == Atom::one() || ratio == -Atom::one())
-            && sample_vanishes(master)?
-            && sample_vanishes(candidate)?
-        {
-            continue;
-        }
+        let comparison = match exact {
+            Some(comparison) => comparison.map(SampleRatio::Exact),
+            None => compare_symbolic_samples(
+                candidate.to_symbolic()?,
+                master.to_symbolic()?,
+                mode,
+                scalar_names,
+            )?
+            .map(SampleRatio::Written),
+        };
+        let ratio = match comparison {
+            SampleComparison::Ratio(ratio) => ratio,
+            // Two vanishing samples compare at +-1; such a pair is no evidence.
+            SampleComparison::Vanishing => continue,
+            SampleComparison::Rejected => return Ok(SampleEvidence::Rejected),
+        };
         if let Some(first) = &first {
-            // These ratios contain only model/color scalars: all tensor heads
-            // have already been excluded. Two ratios written canonically are unequal
-            // values when they are unequal atoms, so their difference is not put over a
-            // common denominator, which factors it; that normalization decides only for
-            // a ratio kept as written (a decimal coupling).
-            if ratio != *first
-                && ((is_canonical_scalar(&ratio) && is_canonical_scalar(first))
-                    || !(&ratio - first).together().is_zero())
-                && !PreparedNumerator::finite_samples_equal(
-                    candidate.expression(),
-                    &(first * master.expression()),
-                )
-            {
+            if !ratio.agrees_with(first, candidate, master)? {
                 return Ok(SampleEvidence::Rejected);
             }
         } else {
@@ -4417,9 +5521,121 @@ fn compare_samples(
         informative += 1;
     }
     Ok(match first {
-        Some(ratio) if informative >= deciding_samples(mode) => SampleEvidence::Ratio(ratio),
+        Some(ratio) if informative >= deciding_samples(mode) => {
+            SampleEvidence::Ratio(ratio.to_atom())
+        }
         _ => SampleEvidence::Undecided,
     })
+}
+
+/// How the samples of two numerators at one point relate.
+enum SampleComparison<R> {
+    /// Both samples vanish, which is consistent with every ratio.
+    Vanishing,
+    /// The candidate is this multiple of the master.
+    Ratio(R),
+    /// No ratio of the comparison mode relates the samples.
+    Rejected,
+}
+
+impl<R> SampleComparison<R> {
+    fn map<S>(self, ratio: impl FnOnce(R) -> S) -> SampleComparison<S> {
+        match self {
+            Self::Vanishing => SampleComparison::Vanishing,
+            Self::Ratio(value) => SampleComparison::Ratio(ratio(value)),
+            Self::Rejected => SampleComparison::Rejected,
+        }
+    }
+}
+
+/// The ratio of two samples at one point, as [`compare_samples`] reads it: an exact scalar when
+/// both samples are exact, otherwise the quotient as written.
+enum SampleRatio {
+    Exact(ExactScalar),
+    Written(Atom),
+}
+
+impl SampleRatio {
+    /// The ratio as the group records it: written canonically when it is exact.
+    fn to_atom(&self) -> Atom {
+        match self {
+            Self::Exact(ratio) => SampleDomain::to_canonical_atom(ratio),
+            Self::Written(ratio) => ratio.clone(),
+        }
+    }
+
+    /// Whether this ratio of `candidate` to `master` agrees with `first`, the ratio of an earlier
+    /// pair. Exact ratios of one field are equal exactly when they are equal scalars. These
+    /// ratios contain only model/color scalars: all tensor heads have already been excluded.
+    /// Two ratios written canonically are unequal values when they are unequal atoms, so their
+    /// difference is not put over a common denominator, which factors it; that normalization
+    /// decides only for a ratio kept as written (a decimal coupling).
+    fn agrees_with(
+        &self,
+        first: &Self,
+        candidate: &EvaluatedSample,
+        master: &EvaluatedSample,
+    ) -> Result<bool, TensorInferenceError> {
+        if let (Self::Exact(ratio), Self::Exact(first)) = (self, first)
+            && ratio.numerator.ring() == first.numerator.ring()
+        {
+            return Ok(SampleDomain::exact_equal(ratio, first));
+        }
+        let (ratio, first) = (self.to_atom(), first.to_atom());
+        if ratio == first {
+            return Ok(true);
+        }
+        if !canonical_scalar::is_canonical_scalar(&ratio)
+            || !canonical_scalar::is_canonical_scalar(&first)
+        {
+            let diff = &ratio - &first;
+            if canonical_scalar::within_together_budget(diff.as_view()) && diff.together().is_zero()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(PreparedNumerator::finite_samples_equal(
+            candidate.to_symbolic()?.expression(),
+            &(&first * master.to_symbolic()?.expression()),
+        ))
+    }
+}
+
+/// The ratio of two completed finite samples written as tensors, taken at the same point.
+fn compare_symbolic_samples(
+    candidate: &SymbolicTensor<PartialStructure>,
+    master: &SymbolicTensor<PartialStructure>,
+    mode: ComparisonMode,
+    scalar_names: &BTreeSet<String>,
+) -> Result<SampleComparison<Atom>, TensorInferenceError> {
+    if !InterfaceInference::additive_interfaces_match(candidate.structure(), master.structure()) {
+        return Ok(SampleComparison::Rejected);
+    }
+    // This certificate is restricted to completed finite component samples.
+    // The optional raw tensor comparison above keeps its existing policy.
+    let ratio =
+        if PreparedNumerator::finite_samples_equal(candidate.expression(), master.expression()) {
+            Some(Atom::one())
+        } else if matches!(mode, ComparisonMode::UpToSign)
+            && PreparedNumerator::finite_samples_equal(
+                candidate.expression(),
+                &(-master.expression()),
+            )
+        {
+            Some(-Atom::one())
+        } else {
+            compare_atoms(candidate, master, mode, scalar_names)?
+        };
+    let Some(ratio) = ratio else {
+        return Ok(SampleComparison::Rejected);
+    };
+    if (ratio == Atom::one() || ratio == -Atom::one())
+        && symbolic_sample_vanishes(master)?
+        && symbolic_sample_vanishes(candidate)?
+    {
+        return Ok(SampleComparison::Vanishing);
+    }
+    Ok(SampleComparison::Ratio(ratio))
 }
 
 fn compare_atoms(
@@ -4453,15 +5669,25 @@ fn compare_atoms(
     // Closed color contractions can emit an encoded representation dimension
     // as a scalar weight. Decode only that metadata in the cancelled quotient;
     // keep both tensor bodies and encoded index identities untouched.
+    let mut decoded_dimension = false;
     let ratio = ratio
         .replace_map(|view, _, out| {
             if let AtomView::Var(variable) = view
                 && let Some(dimension) = CookSettings::dimension_payload(variable.get_symbol())
             {
+                decoded_dimension = true;
                 **out = dimension;
             }
         })
         .collect_factors();
+    let ratio = if decoded_dimension
+        && !expression_is_scalar(&ratio, scalar_names)
+        && canonical_scalar::within_expansion_budget(ratio.as_view())
+    {
+        ratio.expand().collect_factors()
+    } else {
+        ratio
+    };
     let ratio = if expression_is_scalar(&ratio, scalar_names) {
         ratio
     } else {
@@ -4504,7 +5730,7 @@ fn compare_atoms(
 /// Outside it, such as with a decimal coefficient, the quotient is kept as written and its value
 /// decides ([`has_finite_nonzero_value`]).
 fn written_ratio(quotient: Atom) -> Option<Atom> {
-    match canonical_scalar(&quotient) {
+    match canonical_scalar::canonical_scalar(&quotient) {
         Some(ratio) => (ratio.is_finite() && !ratio.is_zero()).then_some(ratio),
         None => has_finite_nonzero_value(&quotient).then_some(quotient),
     }
@@ -4517,15 +5743,19 @@ fn written_ratio(quotient: Atom) -> Option<Atom> {
 /// numerical samples are heuristic witnesses, not certificates. A scalar that neither decides
 /// is not shown to have such a value.
 fn has_finite_nonzero_value(scalar: &Atom) -> bool {
-    scalar.is_finite()
-        && !scalar.is_zero()
-        && (Atom::one() / scalar)
-            .check_zero_with(
-                &ZeroTestSettings::default()
-                    .numerical_samples(0)
-                    .treat_floats_as_exact(true),
-            )
-            .is_false()
+    if !scalar.is_finite() || scalar.is_zero() {
+        return false;
+    }
+    let reciprocal = Atom::one() / scalar;
+    let exact_fallback = canonical_scalar::within_together_budget(reciprocal.as_view());
+    reciprocal
+        .check_zero_with(
+            &ZeroTestSettings::default()
+                .numerical_samples(0)
+                .treat_floats_as_exact(true)
+                .exact_fallback(exact_fallback),
+        )
+        .is_false()
 }
 
 /// Writes every power of a positive rational with a fractional exponent as powers of primes
@@ -4573,18 +5803,15 @@ fn combine_rational_radicals(expression: &Atom) -> Atom {
         if bottom == 1 || numerator <= 0 {
             return None;
         }
-        let exponent = |power: i64| Atom::num((power * top, bottom));
-        Some(
-            prime_powers(numerator)?
-                .into_iter()
-                .map(|(prime, power)| (prime, exponent(power)))
-                .chain(
-                    prime_powers(denominator)?
-                        .into_iter()
-                        .map(|(prime, power)| (prime, exponent(-power))),
-                )
-                .collect(),
-        )
+        let exponent = |power: i64| Some(Atom::num((power.checked_mul(top)?, bottom)));
+        let mut factors = Vec::new();
+        for (prime, power) in prime_powers(numerator)? {
+            factors.push((prime, exponent(power)?));
+        }
+        for (prime, power) in prime_powers(denominator)? {
+            factors.push((prime, exponent(power.checked_neg()?)?));
+        }
+        Some(factors)
     }
     let combine = |factors: &mut dyn Iterator<Item = AtomView<'_>>| -> Option<Atom> {
         let mut exponents = BTreeMap::<i64, Atom>::new();
@@ -4607,7 +5834,7 @@ fn combine_rational_radicals(expression: &Atom) -> Atom {
             })
         })
     };
-    expression.replace_map(|view, _, out| {
+    expression.replace_map_bottom_up(|view, _, out| {
         let combined = match view {
             AtomView::Mul(product) => combine(&mut product.iter()),
             AtomView::Pow(_) => combine(&mut std::iter::once(view)),
@@ -4617,49 +5844,6 @@ fn combine_rational_radicals(expression: &Atom) -> Atom {
             **out = combined;
         }
     })
-}
-
-/// Whether Symbolica can convert `expression` to (rational) polynomials over the
-/// complex rationals: every numerical coefficient is a complex rational and a bound
-/// on the degree fits its 16-bit exponents.
-fn cancels_polynomially(expression: AtomView<'_>) -> bool {
-    /// An upper bound on the total degree of any polynomial built from `atom`,
-    /// or `None` for an unsupported coefficient or an overflowing bound.
-    fn degree(atom: AtomView<'_>) -> Option<u64> {
-        match atom {
-            AtomView::Num(number) => matches!(
-                number.get_coeff_view(),
-                symbolica::coefficient::CoefficientView::Natural(..)
-                    | symbolica::coefficient::CoefficientView::Large(..)
-            )
-            .then_some(0),
-            // A function becomes one variable; a decimal argument is still rejected.
-            AtomView::Var(_) => Some(1),
-            AtomView::Fun(function) => {
-                for argument in function.iter() {
-                    degree(argument)?;
-                }
-                Some(1)
-            }
-            AtomView::Pow(power) => {
-                let (base, exponent) = power.get_base_exp();
-                let base = degree(base)?;
-                degree(exponent)?;
-                match i64::try_from(exponent) {
-                    Ok(exponent) => base.checked_mul(exponent.unsigned_abs()),
-                    // A non-integer power is converted to one variable.
-                    Err(_) => Some(base.max(1)),
-                }
-            }
-            AtomView::Mul(product) => product
-                .iter()
-                .try_fold(0u64, |sum, factor| sum.checked_add(degree(factor)?)),
-            AtomView::Add(sum) => sum
-                .iter()
-                .try_fold(0u64, |bound, term| Some(bound.max(degree(term)?))),
-        }
-    }
-    degree(expression).is_some_and(|bound| bound <= u64::from(u16::MAX))
 }
 
 /// Whether every color coefficient of `left` equals that of `right`. Samples write each
@@ -4713,10 +5897,35 @@ fn expression_is_scalar(expression: &Atom, scalar_names: &BTreeSet<String>) -> b
         if symbol.is_scalar() {
             return false;
         }
-        scalar = symbol == CS.nc || scalar_names.contains(symbol.get_stripped_name());
+        if symbol == CS.nc {
+            return true;
+        }
+        scalar = is_model_scalar_symbol(symbol, scalar_names);
         scalar
     });
     scalar
+}
+
+/// Whether `symbol` is a model scalar name and not a reserved kinematics, tensor, index, or
+/// internal namespace symbol.
+fn is_model_scalar_symbol(symbol: Symbol, scalar_names: &BTreeSet<String>) -> bool {
+    if symbol == kinematics_symbols::loop_momentum()
+        || symbol == kinematics_symbols::external_momentum()
+        || symbol == kinematics_symbols::momentum()
+        || symbol == time_direction()
+        || symbol == AIND_SYMBOLS.cind
+        || symbol.has_tag(&SPENSO_TAG.tensor)
+        || symbol.has_tag(&SPENSO_TAG.index)
+        || symbol.has_tag(&SPENSO_TAG.representation)
+        || CookSettings::dimension_payload(symbol).is_some()
+        || matches!(
+            symbol.get_namespace(),
+            "gammalooprs" | "spenso" | "feynkit" | "FeynKit"
+        )
+    {
+        return false;
+    }
+    scalar_names.contains(symbol.get_stripped_name())
 }
 
 fn canonical_topology(
@@ -4868,6 +6077,7 @@ mod tests {
     use serde_json::Value;
     use spenso::iterators::IteratableTensor;
     use spenso::network::library::symbolic::ETS;
+    use spenso::network::{MinResultRank, Sequential};
     use spenso::structure::TensorDataLayout;
     use spenso::structure::TensorStructure;
     use spenso_hep_lib as hep_lib;
@@ -4875,14 +6085,13 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
-    use std::sync::Arc;
+    use std::ptr;
     use std::sync::atomic::AtomicBool;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
-    use symbolica::atom::SymbolBuilder;
     use symbolica::atom::ZeroTestSettings;
-    use symbolica::wrap_symbol;
+    use symbolica::parse;
 
     use feynkit_graph::{
         DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
@@ -5005,6 +6214,7 @@ mod tests {
                 sample_source: master.clone(),
                 exact: master,
                 samples: Vec::new(),
+                evaluator: SharedEvaluator::default(),
             };
             let mut totals = Vec::new();
             let mut certificates = Vec::new();
@@ -5019,6 +6229,7 @@ mod tests {
                             sample_source: numerator.clone(),
                             exact: numerator,
                             samples: Vec::new(),
+                            evaluator: SharedEvaluator::default(),
                         };
                         let mut ratio = compare(
                             &prepared,
@@ -5055,6 +6266,7 @@ mod tests {
                                 sample_source: exact.clone(),
                                 exact,
                                 samples: Vec::new(),
+                                evaluator: SharedEvaluator::default(),
                             };
                             ratio = compare(
                                 &conjugated,
@@ -5695,6 +6907,7 @@ mod tests {
             values
                 .iter()
                 .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .map(EvaluatedSample::from)
                 .collect::<Vec<_>>()
         };
         let evidence = |candidate: &[&str], master: &[&str], mode| {
@@ -5748,6 +6961,7 @@ mod tests {
             values
                 .iter()
                 .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .map(EvaluatedSample::from)
                 .collect::<Vec<_>>()
         };
         for mode in [
@@ -5790,6 +7004,7 @@ mod tests {
             values
                 .iter()
                 .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .map(EvaluatedSample::from)
                 .collect::<Vec<_>>()
         };
         let zero = "(1.5*(g+1)^2-1.5*g^2-3.0*g-1.5)";
@@ -6645,7 +7860,7 @@ mod tests {
         let options = GraphGroupingOptions::default();
         assert_eq!(
             evaluate_tensor_sample(&numerator, &diagram, &options, 0).unwrap(),
-            canonical_scalar(&(Atom::num(-4) * &spectator)).unwrap(),
+            canonical_scalar::canonical_scalar(&(Atom::num(-4) * &spectator)).unwrap(),
         );
         let options = GraphGroupingOptions {
             fully_numerical_substitution: true,
@@ -7005,7 +8220,10 @@ mod tests {
                                     assert_eq!(
                                         evaluate_tensor_sample(&routed, &diagram, &options, 0)
                                             .unwrap(),
-                                        canonical_scalar(&(&scalar * &spectator * &color)).unwrap(),
+                                        canonical_scalar::canonical_scalar(
+                                            &(&scalar * &spectator * &color),
+                                        )
+                                        .unwrap(),
                                     );
                                     let numeric_options = GraphGroupingOptions {
                                         fully_numerical_substitution: true,
@@ -7152,8 +8370,11 @@ mod tests {
         );
         let mut sampled_words = Vec::new();
         for diagram in &diagrams {
-            let samples =
-                numerical_tensor_samples(diagram.numerator().unwrap(), diagram, &options).unwrap();
+            let samples = numerical_tensor_samples(diagram.numerator().unwrap(), diagram, &options)
+                .unwrap()
+                .iter()
+                .map(EvaluatedSample::tensor)
+                .collect::<Vec<_>>();
             for value in &samples {
                 assert!(!value.expression().contains_symbol(symbols::epsilon()));
                 assert!(!value.expression().contains_symbol(symbols::epsilonbar()));
@@ -7838,6 +9059,7 @@ mod tests {
                     &through_n,
                     &options,
                     sample,
+                    &SampleDomain::default(),
                 )
                 .unwrap()
                 .evaluate(&through_n, &options, sample, Some(moved))
@@ -8561,6 +9783,7 @@ mod tests {
                 exact: routed.clone(),
                 sample_source: routed,
                 samples: Vec::new(),
+                evaluator: SharedEvaluator::default(),
             }
         };
         // Bubbles with the numerators Q_M.e, 2 Q_M.e and -Q_M.e in one routing, and Q_M.e in
@@ -8580,6 +9803,7 @@ mod tests {
                 sample_source: numerator.sample_source.clone(),
                 samples: numerical_tensor_samples(&numerator.sample_source, diagram, &options)
                     .unwrap(),
+                evaluator: SharedEvaluator::default(),
             })
             .collect::<Vec<_>>();
         let all = options.number_of_numerical_samples;
@@ -8661,6 +9885,290 @@ mod tests {
             .unwrap()
             .is_none()
         );
+    }
+
+    #[test]
+    fn parameter_point_values_refute_only_what_exact_samples_refute() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let run = Run::default().threads(1);
+        let scalars = scalar_names(&model);
+        let (mass, other) = (parse!("UFO::M"), parse!("UFO::N"));
+        let at_point =
+            |name: &str| Atom::num(parameter_point_value(name, options.numerical_sample_seed));
+        let ratio = mass.pow(2) / &other;
+        // `coefficient * Q.e` in one of two routings, between which no ratio exists.
+        let numerator = |name: &str, shifted: bool, coefficient: &Atom| {
+            let diagram = scaled_shifted_bubble(&model, name, shifted, 1);
+            let projected = diagram
+                .numerator()
+                .unwrap()
+                .try_mul(diagram.projector())
+                .unwrap();
+            let routed = super::normalize_momentum_routing(&diagram, &projected).unwrap();
+            let sample_source = routed
+                .with_produced_expression(coefficient * routed.expression())
+                .unwrap();
+            let prepared = PreparedNumerator {
+                exact: sample_source.clone(),
+                sample_source,
+                samples: Vec::new(),
+                evaluator: SharedEvaluator::default(),
+            };
+            (diagram, prepared)
+        };
+        let vanishing = &mass - at_point("UFO::M");
+        let numerators = [
+            numerator("g0", true, &Atom::one()),
+            numerator("g1", true, &ratio),
+            numerator("g2", true, &-Atom::one()),
+            numerator("g3", false, &Atom::one()),
+            numerator("g4", false, &(&mass + &other)),
+            // Vanishes at the parameter point, although it is no zero numerator.
+            numerator("g5", true, &vanishing),
+        ];
+        let leading = |index: usize, mode: ComparisonMode| {
+            let (diagram, prepared) = &numerators[index];
+            LeadingSamples::of(
+                &prepared.sample_source,
+                diagram,
+                &options,
+                &run,
+                mode,
+                &SampleDomain::default(),
+            )
+            .unwrap()
+        };
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            for candidate in 0..numerators.len() {
+                for master in 0..numerators.len() {
+                    let native = |index: usize| {
+                        let (diagram, prepared) = &numerators[index];
+                        NativeSamples::new(prepared, diagram, &options, Vec::new())
+                    };
+                    let compared = |candidate: &NativeSamples<'_>, master: &NativeSamples<'_>| {
+                        super::compare(candidate, master, mode, &options, &scalars, |error| {
+                            GroupingError::TopologyConstruction(error.to_string())
+                        })
+                        .unwrap()
+                    };
+                    let exactly = compared(&native(candidate), &native(master));
+                    let points = [candidate, master].map(|index| leading(index, mode).point);
+                    let refuted = points[0].refutes(&points[1], mode);
+                    assert!(!(refuted && exactly.is_some()), "{candidate} {master}");
+                    let [screened_candidate, screened_master] = [candidate, master]
+                        .map(|index| native(index).with_point(leading(index, mode).point));
+                    assert_eq!(compared(&screened_candidate, &screened_master), exactly);
+                    // A refuted pair evaluates no exact sample.
+                    assert_eq!(
+                        screened_candidate.evaluated.borrow().is_empty(),
+                        refuted,
+                        "{candidate} {master}"
+                    );
+                }
+            }
+        }
+        // The recorded ratio is the exact one, and two routings are told apart at the point.
+        let mode = ComparisonMode::UpToScalar;
+        let points = (0..numerators.len())
+            .map(|index| leading(index, mode))
+            .collect::<Vec<_>>();
+        assert!(points[1].point.admits(&points[0].point, mode));
+        assert!(points[3].point.refutes(&points[0].point, mode));
+        assert!(
+            points[1]
+                .point
+                .refutes(&points[0].point, ComparisonMode::UpToSign)
+        );
+        // A value that is not zero spares the exact sample; one that is zero decides nothing.
+        assert!(
+            points[..5]
+                .iter()
+                .all(|leading| leading.exact.is_empty() && !leading.vanish)
+        );
+        assert_eq!((points[5].exact.len(), points[5].vanish), (1, false));
+        assert!(!points[5].point.refutes(&points[0].point, mode));
+    }
+
+    #[test]
+    fn parameter_point_needs_exact_closed_numerical_samples() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions::default();
+        let run = Run::default().threads(1);
+        let diagram = diagram(&model, "g0", "1", 25, 25);
+        let values = |expression: &str, options: &GraphGroupingOptions| {
+            let numerator = SymbolicTensor::from_produced_parts(
+                parse!(expression),
+                PartialStructure::from_logical_slots([]),
+            )
+            .unwrap();
+            ParameterPointSamples::of(
+                &numerator,
+                &diagram,
+                options,
+                &run,
+                2,
+                &SharedEvaluator::default(),
+            )
+            .unwrap()
+            .0
+        };
+        assert_eq!(values("UFO::M^2/UFO::N + 2^(1/2)", &options).len(), 2);
+        // A decimal coefficient, a symbol that is no parameter, and an undefined value.
+        assert!(values("0.5*UFO::M", &options).is_empty());
+        assert!(values("UFO::M*feynkit_grouping_test::x", &options).is_empty());
+        let pole = parameter_point_value("UFO::M", options.numerical_sample_seed);
+        assert!(values(&format!("1/(UFO::M-{pole})"), &options).is_empty());
+        // Roots keep the identities between them, and one outside the field has no value.
+        assert_eq!(
+            values("18^(1/2)*UFO::M", &options),
+            values("3*2^(1/2)*UFO::M", &options)
+        );
+        assert_eq!(values("18^(1/2)*UFO::M", &options).len(), 2);
+        assert!(values("3^(1/2)*UFO::M", &options).is_empty());
+        // Color invariants are resolved inside modular reduction without symbolic power
+        // evaluation or unrestricted factorization.
+        let values_of = |expression: Atom| {
+            let numerator = SymbolicTensor::from_produced_parts(
+                expression,
+                PartialStructure::from_logical_slots([]),
+            )
+            .unwrap();
+            ParameterPointSamples::of(
+                &numerator,
+                &diagram,
+                &options,
+                &run,
+                2,
+                &SharedEvaluator::default(),
+            )
+            .unwrap()
+            .0
+        };
+        assert_eq!(
+            values_of(Atom::var(CS.nc).pow(Atom::num(4_294_967_296_u64))),
+            vec![ModularScalar::new_re(Mersenne61::new(3).pow(4_294_967_296)); 2]
+        );
+        assert_eq!(
+            values_of(Atom::var(CS.nc) * color_idx!(2, cof!(RS.d_))),
+            vec![ModularScalar::new_re(Mersenne61::new(3) / Mersenne61::new(2)); 2]
+        );
+        let huge_radicand = (Atom::var(CS.nc) + parse!("10^30")).pow(Atom::num(1) / Atom::num(2));
+        assert!(values_of(huge_radicand).is_empty());
+        // The samples themselves substitute numbers already.
+        let numerical = GraphGroupingOptions {
+            fully_numerical_substitution: true,
+            ..options
+        };
+        assert!(values("UFO::M^2", &numerical).is_empty());
+    }
+
+    /// The values at the parameter point of the numerators that `expressions` write from the
+    /// contracted momentum `Q.e` of a bubble, in a model with the further parameters `UFO::a`
+    /// and `UFO::c_val`.
+    fn parameter_point_values<const N: usize>(
+        expressions: [fn(&Atom) -> Atom; N],
+    ) -> [ParameterPointSamples; N] {
+        let mut definition: Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+        let parameters = definition["parameters"].as_array_mut().unwrap();
+        for name in ["a", "c_val"] {
+            parameters.push(json!({
+                "name": name, "lhablock": null, "lhacode": null, "nature": "external",
+                "parameter_type": "complex", "value": [1.0, 0.0], "expression": null
+            }));
+        }
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let options = GraphGroupingOptions::default();
+        let run = Run::default().threads(1);
+        let diagram = scaled_shifted_bubble(&model, "g0", true, 1);
+        let projected = diagram
+            .numerator()
+            .unwrap()
+            .try_mul(diagram.projector())
+            .unwrap();
+        let routed = super::normalize_momentum_routing(&diagram, &projected).unwrap();
+        expressions.map(|expression| {
+            let numerator = routed
+                .with_produced_expression(expression(routed.expression()))
+                .unwrap();
+            let values = ParameterPointSamples::of(
+                &numerator,
+                &diagram,
+                &options,
+                &run,
+                2,
+                &SharedEvaluator::default(),
+            )
+            .unwrap();
+            assert_eq!(values.0.len(), 2);
+            values
+        })
+    }
+
+    #[test]
+    fn parameter_point_handles_multiple_parameters() {
+        let [master, proportional, different, zero] = parameter_point_values([
+            |tensor| parse!("UFO::c_val + UFO::a") * tensor + parse!("UFO::c_val"),
+            // `UFO::a` times the master, with its first coefficient distributed.
+            |tensor| {
+                parse!("UFO::a*UFO::c_val") * tensor
+                    + parse!("UFO::a^2") * tensor
+                    + parse!("UFO::a*UFO::c_val")
+            },
+            |tensor| parse!("UFO::a") * tensor + parse!("UFO::c_val"),
+            |tensor| {
+                parse!("UFO::c_val + UFO::a") * tensor
+                    - parse!("UFO::c_val") * tensor
+                    - parse!("UFO::a") * tensor
+            },
+        ]);
+        let mode = ComparisonMode::UpToScalar;
+        assert!(!proportional.refutes(&master, mode));
+        assert!(different.refutes(&master, mode));
+        assert!(proportional.proves_nonzero(0));
+        assert!((0..2).all(|sample| !zero.proves_nonzero(sample)));
+    }
+
+    #[test]
+    fn parameter_point_evaluates_conjugated_parameters() {
+        let [factored, expanded, unit, zero] = parameter_point_values([
+            |tensor| parse!("conj(UFO::a)*(UFO::M + conj(UFO::c_val))") * tensor,
+            |tensor| {
+                parse!("conj(UFO::a)*UFO::M") * tensor
+                    + parse!("conj(UFO::a)*conj(UFO::c_val)") * tensor
+            },
+            |tensor| tensor.clone(),
+            |tensor| {
+                parse!("conj(UFO::a) + UFO::M") * tensor
+                    - parse!("conj(UFO::a)") * tensor
+                    - parse!("UFO::M") * tensor
+            },
+        ]);
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            assert!(!factored.refutes(&expanded, mode));
+        }
+        assert!(factored.proves_nonzero(0));
+        assert!(!factored.refutes(&unit, ComparisonMode::UpToScalar));
+        assert!((0..2).all(|sample| !zero.proves_nonzero(sample)));
+    }
+
+    #[test]
+    fn shared_results_are_computed_once_and_errors_are_not_kept() {
+        let shared = SharedResults::<u8, u8>::default();
+        assert_eq!(shared.get_or_compute(1, |_| Err("failed")), Err("failed"));
+        assert_eq!(shared.get_or_compute(1, |key| Ok::<_, ()>(key + 1)), Ok(2));
+        assert_eq!(shared.get_or_compute(1, |_| Err("not called")), Ok(2));
     }
 
     #[test]
@@ -8751,8 +10259,10 @@ mod tests {
                 let (_, frame, maps) = framed(&model, &options, diagram);
                 let connections = &frame.propagators.connections;
                 let externals = connections.len();
-                let evaluator = SampleEvaluator::new(numerator, diagram, &options, 0).unwrap();
-                let shared = Rc::new(OnceCell::new());
+                let evaluator =
+                    SampleEvaluator::new(numerator, diagram, &options, 0, &SampleDomain::default())
+                        .unwrap();
+                let shared = SharedEvaluator::default();
                 for map in &maps {
                     let to_candidate = frame.to_own.compose(map, externals);
                     let moved = MovedPoint {
@@ -8782,6 +10292,381 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The closed-color physical SM Dirac trace of the 1-loop forward cross section of
+    /// Z -> d d~, routed canonically, with the diagram it belongs to.
+    fn sm_dirac_trace() -> (FeynmanDiagram, SymbolicTensor<PartialStructure>) {
+        let run = Run::default().threads(1);
+        let mut sm_model =
+            Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
+        sm_model.simplify_zero_values().unwrap();
+        let sm_model = Arc::new(sm_model);
+        let built = Process::new([23_i64], [1_i64, -1])
+            .cross_section(crate::Loops::forward(1..=1))
+            .with_topology(crate::TopologyRules::new().with_max_vertices(2))
+            .generate(Arc::clone(&sm_model), &run)
+            .unwrap()
+            .build(&crate::NumeratorOptions::default(), &run)
+            .unwrap();
+        let sm_diagram = &built.diagrams()[0];
+        let prefactor = sm_diagram
+            .numerator_prefactor()
+            .claim_private_indices(symbols::numerator_prefactor_scope())
+            .unwrap();
+        let projector = sm_diagram
+            .projector()
+            .claim_private_indices(symbols::projector_scope())
+            .unwrap();
+        let complete = sm_diagram
+            .numerator()
+            .unwrap()
+            .try_mul(&prefactor)
+            .unwrap()
+            .try_mul(&projector)
+            .unwrap();
+        let complete = complete
+            .with_checked_expression(sm_model.expand_couplings(complete.expression()))
+            .unwrap();
+        let color_reps = [
+            ColorAdjoint {}.into(),
+            ColorFundamental {}.into(),
+            ColorSextet {}.into(),
+        ];
+        let algebra = AlgebraSettings {
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            contract: AlgebraContraction::Selected(color_reps.to_vec()),
+            ..Default::default()
+        };
+        let simplified = complete.simplify_algebra(&algebra).unwrap();
+        let routed = super::normalize_momentum_routing(sm_diagram, &simplified).unwrap();
+        (sm_diagram.clone(), routed)
+    }
+
+    #[test]
+    fn samples_do_not_depend_on_the_contraction_order() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions::default();
+        let run = Run::default().threads(1);
+        for diagram in [
+            shifted_bubble(&model, "g0", false),
+            mass_routed_sunset(&model, "g1", false),
+        ] {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .try_mul(diagram.projector())
+                .unwrap();
+            let spectator = NumeratorInterface::admit(test_atom("(UFO::M+UFO::N)^3+UFO::M"), None);
+            let numerator = super::normalize_momentum_routing(&diagram, &numerator)
+                .unwrap()
+                .try_mul(&spectator.unwrap())
+                .unwrap();
+            let shared = SharedEvaluator::default();
+            let evaluator = shared.lowered(&numerator, &diagram, &options, 0).unwrap();
+            for sample in 0..options.number_of_numerical_samples {
+                let [exact, point] =
+                    [SampleExecutionMode::Exact, SampleExecutionMode::Point].map(|mode| {
+                        evaluator
+                            .evaluate_at(&diagram, &options, sample, None, mode)
+                            .unwrap()
+                    });
+                assert_eq!(exact.expression(), point.expression());
+                assert_eq!(exact.structure(), point.structure());
+            }
+            // Later samples, also of a clone, reuse the evaluator lowered first.
+            let copy = shared.clone();
+            copy.sample(&numerator, &diagram, &options, 1, None)
+                .unwrap();
+            assert!(ptr::eq(
+                evaluator,
+                copy.lowered(&numerator, &diagram, &options, 1).unwrap()
+            ));
+        }
+
+        // Closed-color physical SM Dirac trace (Z -> d d~ 1-loop forward cross section):
+        // point pre-screening followed by exact sampling through the same SharedEvaluator must
+        // agree with a fresh evaluator under both contraction orders.
+        let (sm_diagram, routed) = sm_dirac_trace();
+        let sm_diagram = &sm_diagram;
+        let shared = SharedEvaluator::default();
+        let point_samples =
+            ParameterPointSamples::of(&routed, sm_diagram, &options, &run, 2, &shared).unwrap();
+        assert_eq!(point_samples.0.len(), 2);
+        let fresh =
+            SampleEvaluator::new(&routed, sm_diagram, &options, 0, &SampleDomain::default())
+                .unwrap();
+        for sample in 0..2 {
+            let from_shared = shared
+                .sample(&routed, sm_diagram, &options, sample, None)
+                .unwrap();
+            let from_fresh_exact = fresh
+                .evaluate_at(
+                    sm_diagram,
+                    &options,
+                    sample,
+                    None,
+                    SampleExecutionMode::Exact,
+                )
+                .unwrap();
+            let from_fresh_point = fresh
+                .evaluate_at(
+                    sm_diagram,
+                    &options,
+                    sample,
+                    None,
+                    SampleExecutionMode::Point,
+                )
+                .unwrap();
+            assert_eq!(from_shared.expression(), from_fresh_exact.expression());
+            assert_eq!(from_shared.expression(), from_fresh_point.expression());
+            assert_eq!(from_shared.structure(), from_fresh_exact.structure());
+        }
+    }
+
+    #[test]
+    fn recorded_contraction_orders_replay_as_fresh_contractions() {
+        // The first sample of a mode records the contraction order of every sector and later
+        // samples replay it, also at other parameters: each gives exactly the sample of an
+        // evaluator that has recorded nothing, which searches its order at that sample.
+        let model = Arc::new(model());
+        let color = NumeratorInterface::admit(
+            test_atom("spenso::g(spenso::coad(8,a),spenso::coad(8,b))"),
+            None,
+        )
+        .unwrap();
+        let spectator =
+            NumeratorInterface::admit(test_atom("(UFO::M+UFO::N)^3+UFO::M"), None).unwrap();
+        let routed = |diagram: &FeynmanDiagram| {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .try_mul(diagram.projector())
+                .unwrap();
+            super::normalize_momentum_routing(diagram, &numerator).unwrap()
+        };
+        let bubble = shifted_bubble(&model, "g0", false);
+        let sunset = mass_routed_sunset(&model, "g1", false);
+        let (sm_diagram, sm_trace) = sm_dirac_trace();
+        let numerators = [
+            (bubble.clone(), routed(&bubble).try_mul(&spectator).unwrap()),
+            (sunset.clone(), routed(&sunset).try_mul(&color).unwrap()),
+            (sm_diagram, sm_trace),
+        ];
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let parameters = ScalarValues::from([
+            (symbol!("UFO::M"), Atom::num(7)),
+            (symbol!("UFO::N"), Atom::num(11)),
+        ]);
+        for (diagram, numerator) in &numerators {
+            let evaluator =
+                SampleEvaluator::new(numerator, diagram, &options, 0, &SampleDomain::default())
+                    .unwrap();
+            assert!(!evaluator.sectors.is_empty());
+            for mode in [SampleExecutionMode::Exact, SampleExecutionMode::Point] {
+                let plans = |evaluator: &SampleEvaluator| {
+                    evaluator
+                        .sectors
+                        .iter()
+                        .map(|sector| match mode {
+                            SampleExecutionMode::Point => sector.point_plan.get().cloned(),
+                            SampleExecutionMode::Exact => sector.exact_plan.get().cloned(),
+                        })
+                        .collect::<Option<Vec<_>>>()
+                };
+                assert!(plans(&evaluator).is_none());
+                let fresh_at = |sample: usize, values: Option<&ScalarValues>| {
+                    SampleEvaluator::new(numerator, diagram, &options, 0, &SampleDomain::default())
+                        .unwrap()
+                        .evaluate_with_scalars(diagram, &options, sample, None, values, mode)
+                        .unwrap()
+                };
+                for sample in 0..options.number_of_numerical_samples {
+                    let replayed = evaluator
+                        .evaluate_at(diagram, &options, sample, None, mode)
+                        .unwrap();
+                    let recorded = plans(&evaluator).unwrap();
+                    assert!(recorded.iter().any(|plan| plan.operation_count() > 0));
+                    let fresh = fresh_at(sample, None);
+                    assert_eq!(replayed.expression(), fresh.expression());
+                    assert_eq!(replayed.structure(), fresh.structure());
+
+                    // Samples at other parameters replay the recorded orders.
+                    let replayed = evaluator
+                        .evaluate_with_scalars(
+                            diagram,
+                            &options,
+                            sample,
+                            None,
+                            Some(&parameters),
+                            mode,
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        replayed.expression(),
+                        fresh_at(sample, Some(&parameters)).expression()
+                    );
+                }
+            }
+        }
+        // Concurrent first-time plan recording under Rayon must agree with serial execution.
+        let (diagram, numerator) = &numerators[2];
+        let parallel_run = Run::default().threads(4);
+        let concurrent =
+            SampleEvaluator::new(numerator, diagram, &options, 0, &SampleDomain::default())
+                .unwrap();
+        let sample_indices: Vec<usize> = (0..options.number_of_numerical_samples).collect();
+        let parallel_results = parallel_run.map_ordered(sample_indices.clone(), |sample| {
+            concurrent
+                .evaluate_at(diagram, &options, sample, None, SampleExecutionMode::Exact)
+                .unwrap()
+        });
+        let serial =
+            SampleEvaluator::new(numerator, diagram, &options, 0, &SampleDomain::default())
+                .unwrap();
+        for (sample, parallel) in sample_indices.into_iter().zip(parallel_results) {
+            let expected = serial
+                .evaluate_at(diagram, &options, sample, None, SampleExecutionMode::Exact)
+                .unwrap();
+            assert_eq!(parallel.expression(), expected.expression());
+            assert_eq!(parallel.structure(), expected.structure());
+        }
+    }
+
+    #[test]
+    fn modular_samples_are_the_residues_of_exact_samples() {
+        // The samples at the parameter point are the images of the exact ones, for sectors with
+        // color factors, chiral traces, conjugates and roots, whether a sample records the
+        // contraction order or replays it.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let sunset = mass_routed_sunset(&model, "g1", false);
+        let sunset_numerator = sunset
+            .numerator()
+            .unwrap()
+            .try_mul(sunset.projector())
+            .unwrap();
+        let sunset_numerator =
+            super::normalize_momentum_routing(&sunset, &sunset_numerator).unwrap();
+        let (sm_diagram, sm_trace) = sm_dirac_trace();
+        assert!(
+            [AGS.gamma5, AGS.projm, AGS.projp]
+                .iter()
+                .any(|chiral| sm_trace.expression().contains_symbol(*chiral))
+        );
+        let factor = |expression: &str| NumeratorInterface::admit(test_atom(expression), None);
+        let closed_color = factor(
+            "UFO::M + 18^(1/2)*spenso::g(spenso::coad(8,a),spenso::coad(8,b))
+                *spenso::g(spenso::coad(8,a),spenso::coad(8,b))",
+        )
+        .unwrap();
+        let conjugated = factor("conj(UFO::M)*2^(1/2) + 1i*UFO::N^2").unwrap();
+        for (diagram, numerator) in [
+            (&sunset, sunset_numerator.try_mul(&closed_color).unwrap()),
+            (&sunset, sunset_numerator.try_mul(&conjugated).unwrap()),
+            (&sm_diagram, sm_trace.clone()),
+            (&sm_diagram, sm_trace.try_mul(&conjugated).unwrap()),
+        ] {
+            let point = numerator
+                .expression()
+                .get_all_symbols(false)
+                .into_iter()
+                .filter(|symbol| symbol.get_namespace() == "UFO")
+                .map(|symbol| {
+                    let value = parameter_point_value(symbol.get_name(), 0);
+                    (symbol, Mersenne61::new(value))
+                })
+                .collect::<HashMap<_, _>>();
+            let exact =
+                SampleEvaluator::new(&numerator, diagram, &options, 0, &SampleDomain::default())
+                    .unwrap();
+            let modular = exact.modular_at_parameters(&point).unwrap();
+            assert_eq!(modular.sectors.len(), exact.sectors.len());
+            assert!(
+                modular
+                    .sectors
+                    .iter()
+                    .all(|sector| sector.plan.get().is_none())
+            );
+            for sample in 0..options.number_of_numerical_samples {
+                let expected = exact
+                    .evaluate_at(diagram, &options, sample, None, SampleExecutionMode::Exact)
+                    .unwrap();
+                let expected =
+                    ModularScalar::reduce_atom(expected.expression().as_view(), &|symbol| {
+                        point.get(&symbol).copied()
+                    });
+                assert!(expected.is_some_and(|value| !value.is_zero()));
+                let recorded = modular.evaluate_at(diagram, &options, sample).unwrap();
+                assert_eq!(recorded, expected);
+                assert!(
+                    modular
+                        .sectors
+                        .iter()
+                        .all(|sector| sector.plan.get().is_some())
+                );
+                let replayed = modular.evaluate_at(diagram, &options, sample).unwrap();
+                assert_eq!(replayed, expected);
+                let fresh = exact.modular_at_parameters(&point).unwrap();
+                assert_eq!(
+                    fresh.evaluate_at(diagram, &options, sample).unwrap(),
+                    expected
+                );
+            }
+        }
+
+        // An open color structure is no number.
+        let open_color = factor("spenso::g(spenso::coad(8,a),spenso::coad(8,b))").unwrap();
+        let open = sunset_numerator.try_mul(&open_color).unwrap();
+        let open =
+            SampleEvaluator::new(&open, &sunset, &options, 0, &SampleDomain::default()).unwrap();
+        assert!(open.modular_at_parameters(&HashMap::new()).is_none());
+        // A numerator without sectors vanishes at every point.
+        let empty = ModularEvaluator {
+            sectors: Vec::new(),
+            functions: ModularEvaluator::functions(),
+        };
+        assert_eq!(
+            empty.evaluate_at(&sunset, &options, 0).unwrap(),
+            Some(ModularScalar::default())
+        );
+    }
+
+    #[test]
+    fn scalar_substitution_replaces_only_equal_variables() {
+        let [wildcard, plain] =
+            ["a_", "a"].map(|name| symbol!(format!("feynkit_grouping_test::{name}")));
+        let head = symbol!("feynkit_grouping_test::f");
+        let [wildcard_value, plain_value] = [wildcard, plain].map(Atom::var);
+        let other = test_atom("feynkit_grouping_test::b");
+        let expression = head.call(&wildcard_value) * plain_value.pow(2) + &other * &wildcard_value;
+        let values = ScalarValues::from([(wildcard, Atom::num(3))]);
+        assert_eq!(
+            substitute_scalars(expression.as_view(), &values),
+            head.call(3) * plain_value.pow(2) + Atom::num(3) * &other
+        );
+        assert_eq!(
+            substitute_scalars(expression.as_view(), &ScalarValues::new()),
+            expression
+        );
+    }
+
+    #[test]
+    fn constant_library_knows_representations_registered_later() {
+        constant_tensor_library();
+        let late = LibraryRep::new_dual("feynkit_grouping_test::late").unwrap();
+        let identity = ExplicitKey::<GroupingIndex>::from_iter(
+            [late.new_rep(3), late.dual().new_rep(3)],
+            ETS.metric,
+            None,
+        );
+        assert!(constant_tensor_library().contains_key(identity.canonical()));
     }
 
     #[test]
@@ -8835,19 +10720,40 @@ mod tests {
             evaluator
                 .sectors
                 .iter()
-                .map(|(_, network)| network.graph.graph.iter_node_ids().count())
+                .map(|sector| sector.network.graph.graph.iter_node_ids().count())
                 .sum::<usize>()
         };
         let options = GraphGroupingOptions {
             check_canonical_numerator: false,
             ..GraphGroupingOptions::default()
         };
-        let collected = SampleEvaluator::new(&numerators[0].1, &distributed, &options, 0).unwrap();
+        let collected = SampleEvaluator::new(
+            &numerators[0].1,
+            &distributed,
+            &options,
+            0,
+            &SampleDomain::default(),
+        )
+        .unwrap();
         let written = sample_lowering::written(|| {
-            SampleEvaluator::new(&numerators[0].1, &distributed, &options, 0).unwrap()
+            SampleEvaluator::new(
+                &numerators[0].1,
+                &distributed,
+                &options,
+                0,
+                &SampleDomain::default(),
+            )
+            .unwrap()
         });
         let as_factored = sample_lowering::written(|| {
-            SampleEvaluator::new(&routed(&factored), &factored, &options, 0).unwrap()
+            SampleEvaluator::new(
+                &routed(&factored),
+                &factored,
+                &options,
+                0,
+                &SampleDomain::default(),
+            )
+            .unwrap()
         });
         assert_eq!(nodes(&collected), nodes(&as_factored));
         assert!(nodes(&collected) < nodes(&written));
@@ -8860,9 +10766,12 @@ mod tests {
             for (diagram, numerator) in &numerators {
                 let (_, frame, maps) = framed(&model, &options, diagram);
                 let connections = &frame.propagators.connections;
-                let collected = SampleEvaluator::new(numerator, diagram, &options, 0).unwrap();
+                let collected =
+                    SampleEvaluator::new(numerator, diagram, &options, 0, &SampleDomain::default())
+                        .unwrap();
                 let written = sample_lowering::written(|| {
-                    SampleEvaluator::new(numerator, diagram, &options, 0).unwrap()
+                    SampleEvaluator::new(numerator, diagram, &options, 0, &SampleDomain::default())
+                        .unwrap()
                 });
                 for map in &maps {
                     let to_candidate = frame.to_own.compose(map, connections.len());
@@ -9763,9 +11672,13 @@ mod tests {
                     let interface = sample
                         .interface
                         .map(|ports| NumeratorInterface::parse(&ports).unwrap());
-                    NumeratorInterface::admit(test_atom(&sample.expression), interface).unwrap()
+                    EvaluatedSample::from(
+                        NumeratorInterface::admit(test_atom(&sample.expression), interface)
+                            .unwrap(),
+                    )
                 })
                 .collect(),
+            evaluator: SharedEvaluator::default(),
         });
         let scalars = scalar_names(&Model::standard_model());
         let options = GraphGroupingOptions {
@@ -9824,6 +11737,7 @@ mod tests {
         // Perturb one of the two actual color-basis coefficients independently.
         candidate.samples = original.clone();
         let sectors = candidate.samples[0]
+            .tensor()
             .coefficient_list(TensorCollectFilter::Reps([
                 ColorAdjoint {}.into(),
                 ColorFundamental {}.into(),
@@ -9839,13 +11753,15 @@ mod tests {
         candidate.samples = original.clone();
         // Equal zero expressions must retain distinct declared interfaces;
         // otherwise the finite-sample equality shortcut would accept them.
-        candidate.samples[4] = NumeratorInterface::admit(
-            test_atom("spenso::g(spenso::cof(3,other_a),spenso::dind(spenso::cof(3,other_b)))"),
-            None,
-        )
-        .unwrap()
-        .with_algebra_result(Atom::Zero)
-        .unwrap();
+        candidate.samples[4] = EvaluatedSample::from(
+            NumeratorInterface::admit(
+                test_atom("spenso::g(spenso::cof(3,other_a),spenso::dind(spenso::cof(3,other_b)))"),
+                None,
+            )
+            .unwrap()
+            .with_algebra_result(Atom::Zero)
+            .unwrap(),
+        );
         master.samples[4] = master.samples[4].with_algebra_result(Atom::Zero).unwrap();
         assert!(candidate.samples[4].expression().is_zero());
         assert!(master.samples[4].expression().is_zero());
@@ -9940,7 +11856,11 @@ mod tests {
                 PreparedNumerator {
                     exact: value.clone(),
                     sample_source: value.clone(),
-                    samples: vec![value; options.number_of_numerical_samples],
+                    samples: vec![
+                        EvaluatedSample::from(value);
+                        options.number_of_numerical_samples
+                    ],
+                    evaluator: SharedEvaluator::default(),
                 }
             };
             for mode in [
@@ -9974,10 +11894,12 @@ mod tests {
                         for sample in 0..options.number_of_numerical_samples {
                             let mut candidate_samples = prepared(Atom::one());
                             let mut master_samples = prepared(Atom::one());
-                            candidate_samples.samples[sample] =
-                                NumeratorInterface::admit(candidate.clone(), None).unwrap();
-                            master_samples.samples[sample] =
-                                NumeratorInterface::admit(master.clone(), None).unwrap();
+                            candidate_samples.samples[sample] = EvaluatedSample::from(
+                                NumeratorInterface::admit(candidate.clone(), None).unwrap(),
+                            );
+                            master_samples.samples[sample] = EvaluatedSample::from(
+                                NumeratorInterface::admit(master.clone(), None).unwrap(),
+                            );
                             assert!(
                                 compare(
                                     &candidate_samples,
@@ -10049,6 +11971,7 @@ mod tests {
             exact: NumeratorInterface::admit(expression, None).unwrap(),
             sample_source: NumeratorInterface::admit(Atom::one(), None).unwrap(),
             samples: Vec::new(),
+            evaluator: SharedEvaluator::default(),
         };
         let candidate = prepared(Atom::one() / encoded);
         let master = prepared(Atom::one());
@@ -10082,15 +12005,17 @@ mod tests {
             exact: SymbolicTensor::infer(Atom::one()).unwrap(),
             sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
             samples: [test_atom("M-N"), Atom::num(3)]
-                .map(|value| SymbolicTensor::infer(value).unwrap())
+                .map(|value| EvaluatedSample::from(SymbolicTensor::infer(value).unwrap()))
                 .to_vec(),
+            evaluator: SharedEvaluator::default(),
         };
         let mut candidate = PreparedNumerator {
             exact: SymbolicTensor::infer(Atom::one()).unwrap(),
             sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
             samples: [test_atom("M^2-N^2"), test_atom("3*(M+N)")]
-                .map(|value| SymbolicTensor::infer(value).unwrap())
+                .map(|value| EvaluatedSample::from(SymbolicTensor::infer(value).unwrap()))
                 .to_vec(),
+            evaluator: SharedEvaluator::default(),
         };
         let options = GraphGroupingOptions::default();
         let ratio = compare(
@@ -10104,7 +12029,8 @@ mod tests {
         .unwrap();
         // The first sample's quotient shares the factor M-N; the stored ratio is reduced.
         assert_eq!(ratio, test_atom("M+N"));
-        candidate.samples[1] = SymbolicTensor::infer(test_atom("3*(M+N+1)")).unwrap();
+        candidate.samples[1] =
+            EvaluatedSample::from(SymbolicTensor::infer(test_atom("3*(M+N+1)")).unwrap());
         assert!(
             compare(
                 &candidate,
@@ -10126,8 +12052,11 @@ mod tests {
             sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
             samples: samples
                 .iter()
-                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .map(|value| {
+                    EvaluatedSample::from(SymbolicTensor::infer(test_atom(value)).unwrap())
+                })
                 .collect(),
+            evaluator: SharedEvaluator::default(),
         };
         let options = GraphGroupingOptions::default();
         let compare_in = |mode, candidate: &[&str], master: &[&str]| {
@@ -10173,8 +12102,11 @@ mod tests {
             sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
             samples: samples
                 .iter()
-                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .map(|value| {
+                    EvaluatedSample::from(SymbolicTensor::infer(test_atom(value)).unwrap())
+                })
                 .collect(),
+            evaluator: SharedEvaluator::default(),
         };
         // The second sample is the first scaled by 2, which confirms the same ratio.
         let ratio = |candidate: &str, master: &str| {
@@ -10199,8 +12131,11 @@ mod tests {
             exact: SymbolicTensor::infer(Atom::one()).unwrap(),
             sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
             samples: samples
-                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .map(|value| {
+                    EvaluatedSample::from(SymbolicTensor::infer(test_atom(value)).unwrap())
+                })
                 .to_vec(),
+            evaluator: SharedEvaluator::default(),
         };
         let ratio = |candidate: [&str; 2], master: [&str; 2]| {
             compare(
@@ -10236,8 +12171,11 @@ mod tests {
             sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
             samples: samples
                 .iter()
-                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .map(|value| {
+                    EvaluatedSample::from(SymbolicTensor::infer(test_atom(value)).unwrap())
+                })
                 .collect(),
+            evaluator: SharedEvaluator::default(),
         };
         let ratio = |constants: [&str; 2]| {
             compare(
@@ -10250,14 +12188,15 @@ mod tests {
             .unwrap()
             .unwrap()
         };
-        let expected = canonical_scalar(&test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)")).unwrap();
+        let expected =
+            canonical_scalar::canonical_scalar(&test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)")).unwrap();
         assert_eq!(ratio(["-629-278𝑖", "2-5𝑖"]), expected);
         assert_eq!(ratio(["-715-136𝑖", "7+𝑖"]), expected);
         assert_eq!(expected, test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)"));
         // A sum and its negative are written alike, whichever variable leads.
         assert_eq!(
-            canonical_scalar(&test_atom("(-1*N^2+M^2)*-1*M^(-2)")).unwrap(),
-            canonical_scalar(&test_atom("(-1*M^2+N^2)*M^(-2)")).unwrap()
+            canonical_scalar::canonical_scalar(&test_atom("(-1*N^2+M^2)*-1*M^(-2)")).unwrap(),
+            canonical_scalar::canonical_scalar(&test_atom("(-1*M^2+N^2)*M^(-2)")).unwrap()
         );
         // The stored ratio is the canonical form of the quotient, not the quotient with its
         // common factors cancelled, which keeps the factored sums and signs of the samples.
@@ -10272,7 +12211,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             quotient,
-            canonical_scalar(&test_atom("-1*(M^3+3*M^2*N+3*M*N^2+N^3)*(M-N)^(-1)")).unwrap()
+            canonical_scalar::canonical_scalar(&test_atom(
+                "-1*(M^3+3*M^2*N+3*M*N^2+N^3)*(M-N)^(-1)"
+            ))
+            .unwrap()
         );
     }
 
@@ -10328,19 +12270,22 @@ mod tests {
         for row in rows {
             let canonical = row
                 .iter()
-                .map(|value| canonical_scalar(&test_atom(value)).unwrap())
+                .map(|value| canonical_scalar::canonical_scalar(&test_atom(value)).unwrap())
                 .collect::<Vec<_>>();
             for (value, written) in row.iter().zip(&canonical) {
                 assert_eq!(written, &canonical[0], "{value} against {}", row[0]);
-                assert_eq!(&canonical_scalar(written).unwrap(), written);
+                assert_eq!(
+                    &canonical_scalar::canonical_scalar(written).unwrap(),
+                    written
+                );
             }
         }
         assert_eq!(
-            canonical_scalar(&test_atom("2^(3/2)*M")).unwrap(),
+            canonical_scalar::canonical_scalar(&test_atom("2^(3/2)*M")).unwrap(),
             Atom::num(2) * test_atom("2^(1/2)*M")
         );
         assert_eq!(
-            canonical_scalar(&test_atom("(1+2^(1/2))^(-1)")).unwrap(),
+            canonical_scalar::canonical_scalar(&test_atom("(1+2^(1/2))^(-1)")).unwrap(),
             test_atom("2^(1/2)-1")
         );
         // Outside the canonical domain a scalar is kept as it is written.
@@ -10352,32 +12297,1265 @@ mod tests {
             "M^N",
             "1000036000099^(1/2)*M",
         ] {
-            assert!(canonical_scalar(&test_atom(outside)).is_none(), "{outside}");
+            assert!(
+                canonical_scalar::canonical_scalar(&test_atom(outside)).is_none(),
+                "{outside}"
+            );
+        }
+    }
+
+    /// The polynomial variable that `expression`, a symbol or a function, writes.
+    fn test_variable(expression: &str) -> PolyVariable {
+        let atom = test_atom(expression);
+        match atom.as_view() {
+            AtomView::Var(variable) => PolyVariable::Symbol(variable.get_symbol()),
+            AtomView::Fun(function) => PolyVariable::Function(function.get_symbol(), atom.clone()),
+            _ => panic!("{expression} is no variable"),
         }
     }
 
     #[test]
-    fn canonical_writer_bounds_the_degrees_of_its_products() {
-        // Each input fits 16-bit exponents, but
-        // rationalizing the sparse denominator squares it (the norm), the numerator is
-        // multiplied by its conjugate, or a common denominator multiplies two denominators: the
-        // products exceed 16 bits. The writer bounds every product's degree before forming it
-        // and works within 32-bit exponents up to `i32::MAX`, so these are written, with their
-        // values.
-        let at_one = |scalar: &Atom| {
-            canonical_scalar(&scalar.replace(test_atom("M")).with(Atom::one())).unwrap()
-        };
-        for sparse in [
-            "(M^40000+2^(1/2))^(-1)",
-            "M^20000*(M^40000+2^(1/2))^(-1)",
-            "(M^40000+1)^(-1)+(M^40000+2)^(-1)",
-        ] {
-            let scalar = test_atom(sparse);
-            let written = canonical_scalar(&scalar).unwrap();
-            assert_eq!(at_one(&written), at_one(&scalar), "{sparse}");
+    fn exact_scalars_over_shared_variables_are_written_canonically() {
+        // Shared variables on which a scalar does not depend carry exponent zero in every term:
+        // they change neither the lexicographic leading term nor the written form.
+        let domain = SampleDomain::new(
+            ["A", "M", "N", "Z", "conj(M)", "conj(Q)", "UFO::f(M)"].map(test_variable),
+        );
+        let values = [
+            "(M+N)^3",
+            "(2-5𝑖)*3*M^2*((2-5𝑖)*(M-N)^2)^(-1)",
+            "(N-M)^(-1)*(M+N)",
+            "M*(2^(1/2)+2)^(-1)*(1+2^(1/2))",
+            "(3-2^(3/2))*(2^(1/2)-1)^(-1)",
+            "(N-2^(1/2)*M)*(N^2-2*M^2)^(-1)",
+            "(5-2*6^(1/2))*(3^(1/2)-2^(1/2))^(-1)",
+            "(M^2+N^2)*𝑖*(M-𝑖*N)^(-1)",
+            "conj(M)*(conj(M)+N)",
+            "-3*N^2*M^(-1)*(N+conj(M))^(-2)",
+            "K(1,cind(0))*(K(1,cind(0))^2-K(1,cind(0))*P(0,cind(1)))^(-1)",
+            "M*K(1,cind(0))+N",
+            "(M+N)^2-M^2-2*M*N-N^2",
+        ];
+        let shared = domain.try_from_atom(&test_atom("M+N")).unwrap();
+        for value in values {
+            let exact = domain.try_from_atom(&test_atom(value)).unwrap();
+            assert_eq!(
+                SampleDomain::to_canonical_atom(&exact),
+                canonical_scalar::canonical_scalar(&test_atom(value)).unwrap(),
+                "{value}"
+            );
+            // A scalar of shared variables is converted with the shared list itself; one with
+            // a momentum component with that list extended by it.
+            assert_eq!(
+                Arc::ptr_eq(exact.numerator.variables(), shared.numerator.variables()),
+                !value.contains("K("),
+                "{value}"
+            );
+            assert!(exact.numerator.variables().len() >= 7, "{value}");
         }
-        // A denominator whose norm over 17 roots would exceed even 32 bits is refused before
-        // any product is formed, and the scalar is kept as written.
+    }
+
+    #[test]
+    fn exact_scalars_of_one_field_compare_and_divide_exactly() {
+        let domain = SampleDomain::new(["M", "X"].map(test_variable));
+        let exact = |value: &str| domain.try_from_atom(&test_atom(value)).unwrap();
+        let (root, product) = (exact("6^(1/2)*M"), exact("2^(1/2)*3^(1/2)*M"));
+        assert!(Arc::ptr_eq(
+            root.numerator.variables(),
+            product.numerator.variables()
+        ));
+        assert!(SampleDomain::exact_equal(&root, &product));
+        assert!(SampleDomain::exact_neg_equal(
+            &root,
+            &exact("-(3/2)^(1/2)*2*M")
+        ));
+        assert!(!SampleDomain::exact_equal(&root, &exact("6^(1/2)*M+1")));
+        // A quotient of shared scalars keeps the shared list.
+        let half = SampleDomain::exact_div(&exact("3^(1/2)*M^2"), &product).unwrap();
+        assert!(Arc::ptr_eq(
+            half.numerator.variables(),
+            product.numerator.variables()
+        ));
+        assert_eq!(
+            SampleDomain::to_canonical_atom(&half),
+            canonical_scalar::canonical_scalar(&test_atom("2^(-1/2)*M")).unwrap()
+        );
+        assert!(SampleDomain::exact_div(&root, &exact("0")).is_none());
+        // Scalars of different lists: N extends the shared list, and its quotient is written
+        // in the common list.
+        let extended = exact("6^(1/2)*M*N");
+        assert!(!Arc::ptr_eq(
+            extended.numerator.variables(),
+            product.numerator.variables()
+        ));
+        let ratio = SampleDomain::exact_div(&extended, &product).unwrap();
+        assert_eq!(SampleDomain::to_canonical_atom(&ratio), test_atom("N"));
+        let unified = SampleDomain::exact_div(&extended, &exact("N")).unwrap();
+        assert!(!Arc::ptr_eq(
+            unified.numerator.variables(),
+            root.numerator.variables()
+        ));
+        assert!(SampleDomain::exact_equal(&unified, &root));
+        assert!(SampleDomain::exact_equal(&root, &unified));
+        assert!(!SampleDomain::exact_equal(&unified, &exact("2*M")));
+        // Scalars of different fields are not compared exactly.
+        let other = SampleDomain::new(["M"].map(test_variable));
+        let foreign = other.try_from_atom(&test_atom("6^(1/2)*M")).unwrap();
+        assert!(SampleDomain::exact_div(&root, &foreign).is_none());
+    }
+
+    /// An exact sample with scalar color structures `structure` and coefficients `coefficient`
+    /// in `domain`.
+    fn exact_sample(domain: &SampleDomain, sectors: &[(&str, &str)]) -> EvaluatedSample {
+        let color = SymbolicTensor::infer(Atom::one()).unwrap();
+        EvaluatedSample::Exact(ExactSample::new(
+            Arc::new(color.with_checked_expression(Atom::Zero).unwrap()),
+            sectors
+                .iter()
+                .map(|(structure, coefficient)| ExactSector {
+                    color: Arc::new(color.clone()),
+                    structure: test_atom(structure),
+                    coefficient: domain.try_from_atom(&test_atom(coefficient)).unwrap(),
+                })
+                .collect(),
+        ))
+    }
+
+    #[test]
+    fn exact_samples_compare_sector_by_sector() {
+        let domain = SampleDomain::new(["M", "N"].map(test_variable));
+        let names = ["M", "N"].map(str::to_owned).into_iter().collect();
+        let samples = |rows: &[&[(&str, &str)]]| {
+            rows.iter()
+                .map(|sectors| exact_sample(&domain, sectors))
+                .collect::<Vec<_>>()
+        };
+        let evidence = |candidate: &[EvaluatedSample], master: &[EvaluatedSample], mode| {
+            compare_samples(candidate, master, mode, &names).unwrap()
+        };
+        let master = samples(&[
+            &[("s1", "M+N"), ("s2", "6^(1/2)")],
+            &[("s1", "2*M"), ("s2", "N^2")],
+        ]);
+        // The candidate's sectors in another order, with radicals of other bases.
+        let identical = samples(&[
+            &[("s2", "2^(1/2)*3^(1/2)"), ("s1", "N+M")],
+            &[("s2", "N^2"), ("s1", "M*2")],
+        ]);
+        let negative = samples(&[
+            &[("s1", "-M-N"), ("s2", "-6^(1/2)")],
+            &[("s1", "-2*M"), ("s2", "-N^2")],
+        ]);
+        let scaled = samples(&[
+            &[("s1", "M^2+M*N"), ("s2", "6^(1/2)*M")],
+            &[("s1", "2*M^2"), ("s2", "M*N^2")],
+        ]);
+        let skewed = samples(&[
+            &[("s1", "M^2+M*N"), ("s2", "6^(1/2)*N")],
+            &[("s1", "2*M^2"), ("s2", "M*N^2")],
+        ]);
+        let one = SampleEvidence::Ratio(Atom::one());
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            assert_eq!(evidence(&identical, &master, mode), one);
+            assert_eq!(evidence(&skewed, &master, mode), SampleEvidence::Rejected);
+        }
+        assert_eq!(
+            evidence(&negative, &master, ComparisonMode::Identical),
+            SampleEvidence::Rejected
+        );
+        assert_eq!(
+            evidence(&negative, &master, ComparisonMode::UpToSign),
+            SampleEvidence::Ratio(-Atom::one())
+        );
+        assert_eq!(
+            evidence(&negative, &master, ComparisonMode::UpToScalar),
+            SampleEvidence::Ratio(-Atom::one())
+        );
+        assert_eq!(
+            evidence(&scaled, &master, ComparisonMode::UpToSign),
+            SampleEvidence::Rejected
+        );
+        assert_eq!(
+            evidence(&scaled, &master, ComparisonMode::UpToScalar),
+            SampleEvidence::Ratio(test_atom("M"))
+        );
+        // A ratio that one sample point fixes and the next contradicts.
+        let drifting = samples(&[
+            &[("s1", "M^2+M*N"), ("s2", "6^(1/2)*M")],
+            &[("s1", "2*M*N"), ("s2", "N^3")],
+        ]);
+        assert_eq!(
+            evidence(&drifting, &master, ComparisonMode::UpToScalar),
+            SampleEvidence::Rejected
+        );
+        // Vanishing pairs are no evidence; one vanishing sample rejects the pair.
+        let vanishing = samples(&[&[]]);
+        assert_eq!(
+            evidence(
+                &[vanishing[0].clone(), scaled[0].clone(), scaled[1].clone()],
+                &[vanishing[0].clone(), master[0].clone(), master[1].clone()],
+                ComparisonMode::UpToScalar
+            ),
+            SampleEvidence::Ratio(test_atom("M"))
+        );
+        assert_eq!(
+            evidence(&vanishing, &master[..1], ComparisonMode::UpToScalar),
+            SampleEvidence::Rejected
+        );
+        assert!(sample_vanishes(&vanishing[0]).unwrap());
+        assert!(!sample_vanishes(&master[0]).unwrap());
+        // Sectors with other color structures leave the decision to the tensor comparison.
+        let EvaluatedSample::Exact(other) = exact_sample(&domain, &[("s3", "M"), ("s2", "N")])
+        else {
+            unreachable!()
+        };
+        let EvaluatedSample::Exact(first) = &master[0] else {
+            unreachable!()
+        };
+        assert!(
+            other
+                .compare(first, ComparisonMode::UpToScalar, &names)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn exact_scalar_ratios_must_not_retain_momentum_components() {
+        let domain = SampleDomain::new(["M"].map(test_variable));
+        let names = ["M"].map(str::to_owned).into_iter().collect();
+        let sample = |coefficient: &str| {
+            let EvaluatedSample::Exact(sample) = exact_sample(&domain, &[("1", coefficient)])
+            else {
+                unreachable!()
+            };
+            sample
+        };
+        let compare = |candidate: &str, master: &str| {
+            sample(candidate).compare(&sample(master), ComparisonMode::UpToScalar, &names)
+        };
+        // The component cancels in the quotient, which is the model scalar M.
+        let Some(SampleComparison::Ratio(ratio)) = compare("M*K(1,cind(0))+M^2", "K(1,cind(0))+M")
+        else {
+            panic!("a scalar ratio");
+        };
+        assert_eq!(SampleDomain::to_canonical_atom(&ratio), test_atom("M"));
+        // A quotient that retains the component is no scalar ratio.
+        assert!(matches!(
+            compare("M*K(1,cind(0))", "M"),
+            Some(SampleComparison::Rejected)
+        ));
+        assert!(matches!(
+            compare("M", "K(1,cind(0))"),
+            Some(SampleComparison::Rejected)
+        ));
+    }
+
+    #[test]
+    fn exact_scalar_division_refuses_dense_cancellation_and_coeff_blowup() {
+        let domain = SampleDomain::new(["M", "N", "K"].map(test_variable));
+        let exact = |value: &str| domain.try_from_atom(&test_atom(value)).unwrap();
+        // Univariate dense cross-cancellation: `(M^10^9 - 1) / (M - 1)` has a billion terms.
+        let huge_uni = exact("M^1000000000-1");
+        let linear_uni = exact("M-1");
+        assert!(SampleDomain::exact_div(&huge_uni, &linear_uni).is_none());
+        assert!(SampleDomain::exact_div(&linear_uni, &huge_uni).is_none());
+        // Multivariate dense cross-cancellation: quotient has 1000^3 = 10^9 terms despite each
+        // operand having only 8 terms and per-variable degree 1000. Both `exact_div` and
+        // `canonical_scalar` (on the symbolic fallback path) must refuse before running GCD.
+        let huge_multi = exact("(M^1000-1)*(N^1000-1)*(K^1000-1)");
+        let linear_multi = exact("(M-1)*(N-1)*(K-1)");
+        assert!(SampleDomain::exact_div(&huge_multi, &linear_multi).is_none());
+        assert!(
+            canonical_scalar::canonical_scalar(&test_atom(
+                "(M^1000-1)*(N^1000-1)*(K^1000-1)*((M-1)*(N-1)*(K-1))^(-1)"
+            ))
+            .is_none()
+        );
+        let names = ["M", "N", "K"].map(str::to_owned).into_iter().collect();
+        let cand_multi = [
+            exact_sample(&domain, &[("1", "(M^1000-1)*(N^1000-1)*(K^1000-1)")]),
+            exact_sample(&domain, &[("1", "2*(M^1000-1)*(N^1000-1)*(K^1000-1)")]),
+        ];
+        let mast_multi = [
+            exact_sample(&domain, &[("1", "(M-1)*(N-1)*(K-1)")]),
+            exact_sample(&domain, &[("1", "2*(M-1)*(N-1)*(K-1)")]),
+        ];
+        let SampleEvidence::Ratio(unexpanded_ratio) =
+            compare_samples(&cand_multi, &mast_multi, ComparisonMode::UpToScalar, &names).unwrap()
+        else {
+            panic!("symbolic fallback should return an unexpanded finite ratio without blowing up");
+        };
+        assert!(canonical_scalar::canonical_scalar(&unexpanded_ratio).is_none());
+        // Coefficient bit-width blowup: `(2^3000 * M) / (2^(-3000) * N) = 2^6000 * M / N`
+        // and monic-normalization doubling `1 / (2^-3000*M + 2^3000) -> M + 2^6000`.
+        let big = Atom::num(2).pow(Atom::num(3000));
+        let big_num = domain.try_from_atom(&(&big * test_atom("M"))).unwrap();
+        let tiny_den = domain.try_from_atom(&(test_atom("N") / &big)).unwrap();
+        assert!(SampleDomain::exact_div(&big_num, &tiny_den).is_none());
+        let monic_blowup = (test_atom("M") / &big + &big).pow(-1);
+        assert!(canonical_scalar::canonical_scalar(&monic_blowup).is_none());
+        let mid = Atom::num(2).pow(Atom::num(900));
+        let mid_a = domain
+            .try_from_atom(&(test_atom("M") / &mid + &mid).pow(-1))
+            .unwrap();
+        let mid_b = domain
+            .try_from_atom(&(test_atom("N") / &mid + &mid))
+            .unwrap();
+        assert!(SampleDomain::exact_div(&mid_a, &mid_b).is_none());
+        // Multiquadratic inversion bit-width growth: `1 / (1 + (2^1500 + sqrt(2) + sqrt(3))*M)`
+        // has biquadratic norm of degree 4 (~6000 bits) on monic normalization.
+        let p1500 = Atom::num(2).pow(Atom::num(1500));
+        let biquadratic_blowup =
+            (Atom::one() + (&p1500 + test_atom("2^(1/2)+3^(1/2)")) * test_atom("M")).pow(-1);
+        assert!(canonical_scalar::canonical_scalar(&biquadratic_blowup).is_none());
+        // Radical reciprocal outside the expansion budget must not trigger unguarded `.together()`
+        // in Symbolica's exact zero-test fallback.
+        let radical_blowup = test_atom("1+2^(1/2)") * test_atom("1+M+N+K").pow(Atom::num(-10_000));
+        assert!(written_ratio(radical_blowup).is_none());
+        // Exponents beyond `u32::MAX` must stay out of `.together()` in `SampleRatio::agrees_with`.
+        let huge_exp = test_atom("M").pow(Atom::num(4_294_967_296_i64));
+        assert!(!canonical_scalar::within_together_budget(
+            (Atom::one() - &huge_exp).as_view()
+        ));
+        let cand_sample = EvaluatedSample::from(SymbolicTensor::infer(huge_exp.clone()).unwrap());
+        let mast_sample = EvaluatedSample::from(SymbolicTensor::infer(Atom::one()).unwrap());
+        assert!(
+            !SampleRatio::Written(huge_exp)
+                .agrees_with(
+                    &SampleRatio::Written(Atom::one()),
+                    &cand_sample,
+                    &mast_sample
+                )
+                .unwrap()
+        );
+        // Symbolic exponents (including inside function arguments or cancelling down to huge
+        // integers during `.expand()`) must stay out of both `.together()` and `.expand()`.
+        for sym_exp in [
+            test_atom("M").pow(Atom::num(-4_294_967_296_i64) * test_atom("N")),
+            test_atom("1+M").pow(test_atom("N") + Atom::num(1_000_000_000_i64)),
+            test_atom("M").pow(
+                Atom::num(-2) * (Atom::num(4_294_967_296_i64) * test_atom("N") + test_atom("K")),
+            ),
+            function!(
+                Symbol::SIN,
+                test_atom("1+M").pow(test_atom("N") + Atom::num(1_000_000_000_i64))
+            ),
+        ] {
+            assert!(!canonical_scalar::within_together_budget(
+                (Atom::one() / &sym_exp).as_view()
+            ));
+            let _ = written_ratio(sym_exp);
+        }
+        let hidden_huge_exp = test_atom("1+M")
+            .pow(Atom::num(999_999_999_i64) + test_atom("N+1").pow(2) - test_atom("N^2+2*N"));
+        assert!(!canonical_scalar::within_expansion_budget(
+            hidden_huge_exp.as_view()
+        ));
+        // Rational radicand denominator growth: `2^(-4090) * sqrt(1/257)` rationalizes to
+        // `sqrt(257) / (257 * 2^4090)` (4099-bit denominator > 4096).
+        let p4090 = Atom::num(2).pow(Atom::num(4090));
+        let rat_rad_den = (Atom::one() / &p4090) * test_atom("(1/257)^(1/2)");
+        assert!(canonical_scalar::canonical_scalar(&rat_rad_den).is_none());
+        // Common-denominator growth, rational-denominator + inversion growth, and generator
+        // radicand magnitude in multiquadratic inversion:
+        // - `a = 2^1200 + sqrt(2) / 2^1200` has inverse denominator `2^4799 - 1` (> 4096 bits);
+        // - `2^(-3000) / (1 + 2^1500 * M)` produces canonical coefficient `2^(-4500)`;
+        // - `1 / (1 + 2^2040 * sqrt(2147483647))` has 4111-bit reduced denominator.
+        let p1200 = Atom::num(2).pow(Atom::num(1200));
+        let common_den_a = &p1200 + test_atom("2^(1/2)") / &p1200;
+        assert!(
+            canonical_scalar::canonical_scalar(
+                &(Atom::one() + &common_den_a * test_atom("M")).pow(-1)
+            )
+            .is_none()
+        );
+        let exact_a = domain.try_from_atom(&common_den_a).unwrap();
+        assert!(SampleDomain::exact_div(&exact("1"), &exact_a).is_none());
+        let rat_den_growth = (Atom::one() / &big) * (Atom::one() + &p1500 * test_atom("M")).pow(-1);
+        assert!(canonical_scalar::canonical_scalar(&rat_den_growth).is_none());
+        let p2040 = Atom::num(2).pow(Atom::num(2040));
+        let big_prime_rad = Atom::one() + &p2040 * test_atom("2147483647^(1/2)");
+        let exact_big_prime = domain.try_from_atom(&big_prime_rad).unwrap();
+        assert!(SampleDomain::exact_div(&exact("1"), &exact_big_prime).is_none());
+        // Final group-weight zero test must stay out of `.together()` for an unexpanded
+        // billion-term ratio, high-power trig rewrites, and huge negative powers.
+        assert!(!canonical_scalar::within_together_budget(
+            (Atom::one() + &unexpanded_ratio).as_view()
+        ));
+        assert!(!canonical_scalar::within_together_budget(
+            function!(Symbol::SIN, test_atom("M"))
+                .pow(Atom::num(1_000_000_000_i64))
+                .as_view()
+        ));
+        assert!(!canonical_scalar::within_together_budget(
+            function!(Symbol::SIN, test_atom("M"))
+                .pow(Atom::num(5_000_i64))
+                .as_view()
+        ));
+        assert!(!canonical_scalar::within_together_budget(
+            function!(Symbol::SIN, Atom::num(4_294_967_296_i64) * test_atom("M")).as_view()
+        ));
+        assert!(!canonical_scalar::within_together_budget(
+            (test_atom("M") + test_atom("M").pow(Atom::num(-1_000_000_000_i64))).as_view()
+        ));
+        // Aggregate radical rank across function arguments must share the MAX_RADICANDS budget.
+        let mut many_radicals = FunctionBuilder::new(symbol!("UFO::F"));
+        for prime in [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53] {
+            many_radicals = many_radicals.add_arg(test_atom(&format!("{prime}^(1/2)")));
+        }
+        assert!(!canonical_scalar::within_together_budget(
+            (Atom::one() + many_radicals.finish()).as_view()
+        ));
+        // Equivalent function arguments (`F((t+1)^2)` vs `F(t^2+2*t+1)`) become identical during
+        // Symbolica's exact zero test; dense cancellation guard must still reject the billion-term
+        // quotient.
+        let equiv_fun_quotient = Atom::one()
+            + ["x", "y", "z"]
+                .into_iter()
+                .map(|var| {
+                    let num = test_atom(&format!("UFO::F(({var}+1)^2)^1000-1"));
+                    let den = test_atom(&format!("UFO::F({var}^2+2*{var}+1)-1"));
+                    num / den
+                })
+                .product::<Atom>();
+        assert!(!canonical_scalar::within_together_budget(
+            equiv_fun_quotient.as_view()
+        ));
+        // Sparse degree accumulation in `cancellation_fits` stays linear in AST size, while
+        // `MAX_EXPONENT_ENTRIES` caps Symbolica's dense `terms * variables` exponent table.
+        let f_sym = symbol!("UFO::F");
+        let medium_sum = Atom::sum((0_i64..1_000).map(|index| function!(f_sym, index)))
+            / (function!(f_sym, 0_i64) - Atom::one());
+        assert!(canonical_scalar::within_together_budget(
+            medium_sum.as_view()
+        ));
+        let wide_sum = Atom::sum((0_i64..5_000).map(|index| function!(f_sym, index)))
+            / (function!(f_sym, 0_i64) - Atom::one());
+        assert!(!canonical_scalar::within_together_budget(
+            wide_sum.as_view()
+        ));
+        assert!(canonical_scalar::canonical_scalar(&wide_sum).is_none());
+        // Nested `spenso::conj` (`C(C(u) + Z)`) simplifies double conjugation after normalizing
+        // `Z -> 0`, exposing a billion-term quotient; `cancellation_fits` must still reject it.
+        let zero_poly = test_atom("(t+1)^2-t^2-2*t-1");
+        let nested_conj_quotient = Atom::one()
+            + ["x", "y", "z"]
+                .into_iter()
+                .map(|var| {
+                    let u = test_atom(var);
+                    let num = u.pow(Atom::num(1_000_i64)) - Atom::one();
+                    let den = function!(INBUILTS.conj, function!(INBUILTS.conj, u) + &zero_poly)
+                        - Atom::one();
+                    num / den
+                })
+                .product::<Atom>();
+        assert!(!canonical_scalar::within_together_budget(
+            nested_conj_quotient.as_view()
+        ));
+        // Nested conjugation outside a denominator cannot hide reciprocals or wide sums.
+        let hidden_recip_conj = Atom::one()
+            + ["x", "y", "z"]
+                .into_iter()
+                .map(|var| {
+                    let u = test_atom(var);
+                    let num = u.pow(Atom::num(1_000_i64)) - Atom::one();
+                    let recip = (u - Atom::one()).pow(-1);
+                    num * function!(INBUILTS.conj, function!(INBUILTS.conj, recip) + &zero_poly)
+                })
+                .product::<Atom>();
+        assert!(!canonical_scalar::within_together_budget(
+            hidden_recip_conj.as_view()
+        ));
+        let hidden_wide_conj = Atom::one()
+            + test_atom("a+b").pow(Atom::num(300_i64))
+                * function!(
+                    INBUILTS.conj,
+                    function!(
+                        INBUILTS.conj,
+                        Atom::sum((0_i64..3_000).map(|index| function!(f_sym, index)))
+                    ) + &zero_poly
+                );
+        assert!(!canonical_scalar::within_together_budget(
+            hidden_wide_conj.as_view()
+        ));
+        // `exact_equal` and `exact_neg_equal` compare across differing variable lists without
+        // remapping exponent tables (no `terms * variables` blowup).
+        let empty_domain = SampleDomain::default();
+        let high_terms = empty_domain
+            .try_from_atom(&test_atom("(x^2000-1)*(x-1)^(-1)"))
+            .unwrap();
+        let wide_vars = empty_domain
+            .try_from_atom(&Atom::sum(
+                (0_i64..2_000).map(|index| function!(f_sym, index)),
+            ))
+            .unwrap();
+        assert!(!SampleDomain::exact_equal(&high_terms, &wide_vars));
+        assert!(!SampleDomain::exact_neg_equal(&high_terms, &wide_vars));
+        let neg_high = empty_domain
+            .try_from_atom(&(-test_atom("(x^2000-1)*(x-1)^(-1)")))
+            .unwrap();
+        assert!(SampleDomain::exact_neg_equal(&high_terms, &neg_high));
+        // `exact_equal` and `exact_neg_equal` must agree even when Symbolica's `unify_variables`
+        // inside `exact_div` produces active variables in registration order instead of canonical
+        // order (e.g. `b` registered before `a`).
+        let sym_b = Atom::var(symbol!("feynkit_exact_eq_order::b"));
+        let sym_a = Atom::var(symbol!("feynkit_exact_eq_order::a"));
+        let ratio_from_div = SampleDomain::exact_div(
+            &empty_domain.try_from_atom(&sym_b).unwrap(),
+            &empty_domain.try_from_atom(&sym_a.pow(-1)).unwrap(),
+        )
+        .unwrap();
+        let ratio_direct = SampleDomain::exact_div(
+            &empty_domain.try_from_atom(&(&sym_a * &sym_b)).unwrap(),
+            &empty_domain.try_from_atom(&Atom::one()).unwrap(),
+        )
+        .unwrap();
+        let neg_direct = empty_domain.try_from_atom(&(-(&sym_a * &sym_b))).unwrap();
+        assert!(SampleDomain::exact_equal(&ratio_from_div, &ratio_direct));
+        assert!(SampleDomain::exact_neg_equal(&ratio_from_div, &neg_direct));
+        // Also when a multi-term denominator has different monic normalization under `[b, a]` vs
+        // `[a, b]` (e.g. `(a + 2*b) / (2*a + 3*b)`).
+        let rat_div = SampleDomain::exact_div(
+            &empty_domain
+                .try_from_atom(
+                    &((&sym_a + Atom::num(2) * &sym_b)
+                        / (Atom::num(2) * &sym_a + Atom::num(3) * &sym_b)
+                        * &sym_b),
+                )
+                .unwrap(),
+            &empty_domain.try_from_atom(&sym_b).unwrap(),
+        )
+        .unwrap();
+        let rat_ba_div = SampleDomain::exact_div(
+            &empty_domain
+                .try_from_atom(&(Atom::num(2) * &sym_b + &sym_a))
+                .unwrap(),
+            &empty_domain
+                .try_from_atom(&(Atom::num(3) * &sym_b + Atom::num(2) * &sym_a))
+                .unwrap(),
+        )
+        .unwrap();
+        let rat_merged = SampleDomain::exact_div(
+            &empty_domain.try_from_atom(&sym_b).unwrap(),
+            &empty_domain
+                .try_from_atom(
+                    &((Atom::num(2) * &sym_a + Atom::num(3) * &sym_b) * &sym_b
+                        / (&sym_a + Atom::num(2) * &sym_b)),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(SampleDomain::exact_equal(&rat_div, &rat_ba_div));
+        assert!(SampleDomain::exact_equal(&rat_merged, &rat_div));
+        assert!(SampleDomain::exact_neg_equal(
+            &rat_merged,
+            &(-rat_div.clone())
+        ));
+        // Distributing an expanded denominator across an expanded numerator multiplies term
+        // occurrences during `.expand()`; `(a+b+c)^500 / (d+e+f)^500` must be refused.
+        let distrib_blowup =
+            test_atom("a+b+c").pow(Atom::num(500_i64)) / test_atom("d+e+f").pow(Atom::num(500_i64));
+        assert!(!canonical_scalar::within_expansion_budget(
+            distrib_blowup.as_view()
+        ));
+        // Replicating a large opaque function across hundreds of thousands of expanded terms
+        // exceeds the expanded byte budget: `(a+b+c)^1000 / F(x_0 + ... + x_4999)`,
+        // `(a+b+c+d)^100 * F(x_0 + ... + x_2999) + 1` (with exponent 100 well below
+        // `MAX_COEFF_BITS`), sums of reciprocals of large functions, separate-operand exact
+        // division cancellation of a large function `(F(big)^500000 - 1) / (F(big) - 1)`, and
+        // nested cancellation growth inside a function argument
+        // `1 + (a+b+c+d)^100 * F((x^10000 - 1) / (x - 1))`.
+        let big_arg_fun = function!(
+            f_sym,
+            Atom::sum((0_i64..5_000).map(|index| function!(symbol!("UFO::X"), index)))
+        );
+        let replicated_fun_blowup =
+            test_atom("a+b+c").pow(Atom::num(1_000_i64)) / big_arg_fun.clone();
+        assert!(!canonical_scalar::within_expansion_budget(
+            replicated_fun_blowup.as_view()
+        ));
+        let four_var_pow = test_atom("a+b+c+d").pow(Atom::num(80_i64));
+        let small_together_control =
+            four_var_pow.clone() * function!(f_sym, test_atom("x")) + Atom::one();
+        assert!(canonical_scalar::within_together_budget(
+            small_together_control.as_view()
+        ));
+        let medium_arg_fun = function!(
+            f_sym,
+            Atom::sum((0_i64..3_000).map(|index| function!(symbol!("UFO::X"), index)))
+        );
+        let replicated_together_blowup = four_var_pow.clone() * medium_arg_fun + Atom::one();
+        assert!(!canonical_scalar::within_together_budget(
+            replicated_together_blowup.as_view()
+        ));
+        let recip_arg = Atom::sum((0_i64..2_000).map(|index| function!(symbol!("UFO::X"), index)));
+        let recip_fun_sum =
+            Atom::sum((0_i64..500).map(|index| {
+                Atom::one() / function!(f_sym, Atom::num(index), recip_arg.as_view())
+            }));
+        assert!(!canonical_scalar::within_together_budget(
+            recip_fun_sum.as_view()
+        ));
+        let byte_budget_domain = canonical_scalar::SampleDomain::default();
+        assert!(byte_budget_domain.try_from_atom(&recip_fun_sum).is_none());
+        let big_fun_num_atom = big_arg_fun.as_view().pow(Atom::num(500_000_i64)) - Atom::one();
+        let big_fun_den_atom = big_arg_fun - Atom::one();
+        let big_fun_num = byte_budget_domain
+            .try_from_atom(&big_fun_num_atom)
+            .expect("sparse big-function numerator should convert");
+        let big_fun_den = byte_budget_domain
+            .try_from_atom(&big_fun_den_atom)
+            .expect("linear big-function denominator should convert");
+        assert!(canonical_scalar::SampleDomain::exact_div(&big_fun_num, &big_fun_den).is_none());
+        let nested_cancel_arg = (test_atom("x").pow(Atom::num(10_000_i64)) - Atom::one())
+            / (test_atom("x") - Atom::one());
+        let nested_cancel_fun = Atom::one() + four_var_pow * function!(f_sym, nested_cancel_arg);
+        assert!(!canonical_scalar::within_together_budget(
+            nested_cancel_fun.as_view()
+        ));
+        // Conjugating a non-real denominator variable produces an independent outer variable:
+        // `(x^10000 - 1) / (x - 1) * (1 + conj(x))^1000` has 10,010,000 terms after cancellation.
+        let complex_sym = symbol!("UFO::Z_COMPLEX");
+        let z_var = Atom::var(complex_sym);
+        let conj_outer_cancel = (z_var.as_view().pow(Atom::num(10_000_i64)) - Atom::one())
+            / (z_var.clone() - Atom::one())
+            * (Atom::one() + function!(Symbol::CONJ, z_var.clone())).pow(Atom::num(1_000_i64));
+        assert!(!canonical_scalar::within_together_budget(
+            conj_outer_cancel.as_view()
+        ));
+        assert!(
+            byte_budget_domain
+                .try_from_atom(&conj_outer_cancel)
+                .is_none()
+        );
+        // Exact division must charge multiquadratic coefficient storage per quotient monomial:
+        // dividing `x^500000*(x - 1) + C*(x^500000 - 1)` by `x - 1` where
+        // `C = prod_{p in {2,3,5,7,11,13}} (1 + sqrt(p))` replicates a 64-component field element
+        // across 500,000 terms (> 768 MB).
+        let mq_coeff = [2_i64, 3, 5, 7, 11, 13]
+            .into_iter()
+            .fold(Atom::one(), |acc, prime| {
+                acc * (Atom::one() + Atom::num(prime).pow(Atom::num((1, 2))))
+            });
+        let x_var = test_atom("x");
+        let x_minus_one = x_var.clone() - Atom::one();
+        let mq_num_atom = x_var.as_view().pow(Atom::num(500_000_i64)) * x_minus_one.clone()
+            + mq_coeff * (x_var.as_view().pow(Atom::num(500_000_i64)) - Atom::one());
+        let mq_domain = canonical_scalar::SampleDomain::default();
+        let mq_num = mq_domain
+            .try_from_atom(&mq_num_atom)
+            .expect("sparse multiquadratic numerator should convert");
+        let mq_den = mq_domain
+            .try_from_atom(&x_minus_one)
+            .expect("linear denominator should convert");
+        assert!(canonical_scalar::SampleDomain::exact_div(&mq_num, &mq_den).is_none());
+        // Conversion must charge post-inversion coefficient widths from monic normalization:
+        // `A*x^40000 + (x^40000 - 1)/(x - 1)` with `A = 2^200 + sqrt(2) + sqrt(3) + sqrt(5) + sqrt(7)`
+        // would materialize 40,000 copies of `1/A` (~464 MB of integer payload).
+        let monic_a = Atom::num(2_i64).pow(Atom::num(200_i64))
+            + [2_i64, 3, 5, 7].into_iter().fold(Atom::Zero, |acc, prime| {
+                acc + Atom::num(prime).pow(Atom::num((1, 2)))
+            });
+        let monic_blowup = monic_a * x_var.as_view().pow(Atom::num(40_000_i64))
+            + (x_var.as_view().pow(Atom::num(40_000_i64)) - Atom::one()) / x_minus_one.clone();
+        assert!(mq_domain.try_from_atom(&monic_blowup).is_none());
+        // Exact division must account for heap-backed `Term::Large` rational components when
+        // post-inversion coefficients exceed `i64`: `A = 2^35 + sqrt(2)` in
+        // `(A*x^650000*(x - 1) + (x^650000 - 1)) / (x - 1)`.
+        let large_term_a =
+            Atom::num(2_i64).pow(Atom::num(35_i64)) + Atom::num(2_i64).pow(Atom::num((1, 2)));
+        let large_term_num_atom =
+            large_term_a * x_var.as_view().pow(Atom::num(650_000_i64)) * x_minus_one.clone()
+                + (x_var.as_view().pow(Atom::num(650_000_i64)) - Atom::one());
+        let large_term_domain = canonical_scalar::SampleDomain::default();
+        let large_term_num = large_term_domain
+            .try_from_atom(&large_term_num_atom)
+            .expect("sparse large-term numerator should convert");
+        let large_term_den = large_term_domain
+            .try_from_atom(&x_minus_one)
+            .expect("linear denominator should convert");
+        assert!(
+            canonical_scalar::SampleDomain::exact_div(&large_term_num, &large_term_den).is_none()
+        );
+        // Multi-word generator masks (> 63 primes in one shared domain) force `Term::Large`
+        // heap allocations even for small rationals: `A = 1 + sqrt(311)` (64th prime -> word 1)
+        // in `(A*x^650000*(x - 1) + (x^650000 - 1)) / (x - 1)`.
+        let multiword_domain = canonical_scalar::SampleDomain::default();
+        let mut adjoined = 0usize;
+        let mut candidate = 2_i64;
+        while adjoined < 63 {
+            let is_prime = (2_i64..)
+                .take_while(|divisor| divisor * divisor <= candidate)
+                .all(|divisor| candidate % divisor != 0);
+            if is_prime {
+                let radical = Atom::num(candidate).pow(Atom::num((1, 2)));
+                assert!(multiword_domain.try_from_atom(&radical).is_some());
+                adjoined += 1;
+            }
+            candidate += 1;
+        }
+        let spill_a = Atom::one() + Atom::num(311_i64).pow(Atom::num((1, 2)));
+        let spill_num_atom =
+            spill_a * x_var.as_view().pow(Atom::num(650_000_i64)) * x_minus_one.clone()
+                + (x_var.as_view().pow(Atom::num(650_000_i64)) - Atom::one());
+        let spill_num = multiword_domain
+            .try_from_atom(&spill_num_atom)
+            .expect("sparse multiword-mask numerator should convert");
+        let spill_den = multiword_domain
+            .try_from_atom(&x_minus_one)
+            .expect("linear denominator should convert");
+        assert!(canonical_scalar::SampleDomain::exact_div(&spill_num, &spill_den).is_none());
+        // The 32-byte `MultiquadraticNumber` container plus boxed `Term` slice exceeds 64 MB for
+        // `A = 1 + sqrt(2)` at exponent 850,000 even in a fresh domain (`850,000 * (32 + 48)`).
+        let container_a = Atom::one() + Atom::num(2_i64).pow(Atom::num((1, 2)));
+        let container_num_atom =
+            container_a * x_var.as_view().pow(Atom::num(850_000_i64)) * x_minus_one.clone()
+                + (x_var.as_view().pow(Atom::num(850_000_i64)) - Atom::one());
+        let container_domain = canonical_scalar::SampleDomain::default();
+        let container_num = container_domain
+            .try_from_atom(&container_num_atom)
+            .expect("sparse container-budget numerator should convert");
+        let container_den = container_domain
+            .try_from_atom(&x_minus_one)
+            .expect("linear denominator should convert");
+        assert!(
+            canonical_scalar::SampleDomain::exact_div(&container_num, &container_den).is_none()
+        );
+        // Dense cancellation increases quotient coefficient bit widths: `(x^80000 - 1)^8 / (x - 1)^8`
+        // produces `(1 + x + ... + x^79999)^8` whose coefficients exceed `i64` (heap-backed
+        // `Term::Large` across > 619,000 terms). Both exact division and conversion must reject it.
+        let cancel_num_atom =
+            (x_var.as_view().pow(Atom::num(80_000_i64)) - Atom::one()).pow(Atom::num(8_i64));
+        let cancel_den_atom = x_minus_one.clone().pow(Atom::num(8_i64));
+        let cancel_quot_atom = cancel_num_atom.clone() / cancel_den_atom.clone();
+        assert!(container_domain.try_from_atom(&cancel_quot_atom).is_none());
+        let cancel_num = container_domain
+            .try_from_atom(&cancel_num_atom)
+            .expect("9-term binomial numerator should convert");
+        let cancel_den = container_domain
+            .try_from_atom(&cancel_den_atom)
+            .expect("9-term binomial denominator should convert");
+        assert!(canonical_scalar::SampleDomain::exact_div(&cancel_num, &cancel_den).is_none());
+        // Cancellation coefficient growth also applies when the numerator support does not
+        // increase: `S = 1 + x + ... + x^32767` (`log2_ceil = 15`), so `(x^32768 - 1)^8 * S` has
+        // 294,912 terms with post-monic width 62 < 63 (~26 MB, converting cleanly), whereas
+        // dividing by `(x - 1)^8` keeps ~294,912 terms while growing coefficients past `i64`
+        // (`Term::Large`, > 76 MB) and must be rejected in both conversion and exact division.
+        let dense_sum = Atom::sum((0_i64..32_768).map(|k| x_var.as_view().pow(Atom::num(k))));
+        let unchanged_num_atom = (x_var.as_view().pow(Atom::num(32_768_i64)) - Atom::one())
+            .pow(Atom::num(8_i64))
+            * dense_sum;
+        let unchanged_quot_atom = unchanged_num_atom.clone() / cancel_den_atom.clone();
+        assert!(
+            container_domain
+                .try_from_atom(&unchanged_quot_atom)
+                .is_none()
+        );
+        let unchanged_num = container_domain
+            .try_from_atom(&unchanged_num_atom)
+            .expect("unchanged-support numerator must convert before cancellation");
+        assert!(canonical_scalar::SampleDomain::exact_div(&unchanged_num, &cancel_den).is_none());
+        // Built-in normalizing functions like `if(...)` that can expose sums during
+        // reconstruction must stay out of both `.together()` and `.expand()` fallbacks.
+        let if_blowup = Atom::one()
+            + function!(
+                Symbol::IF,
+                test_atom("(t+1)^2-t^2-2*t"),
+                test_atom("1+x+y+z"),
+                Atom::one()
+            )
+            .pow(Atom::num(2_000_i64));
+        assert!(!canonical_scalar::within_together_budget(
+            if_blowup.as_view()
+        ));
+        assert!(!canonical_scalar::within_expansion_budget(
+            if_blowup.as_view()
+        ));
+        let conj_blowup = function!(Symbol::CONJ, test_atom("1+x+y+z")).pow(Atom::num(2_000_i64));
+        assert!(!canonical_scalar::within_together_budget(
+            conj_blowup.as_view()
+        ));
+        assert!(!canonical_scalar::within_expansion_budget(
+            conj_blowup.as_view()
+        ));
+        // Positive regressions mirroring 4-loop ZZ amplitudes:
+        // 1) A product of low-degree factors over few variables whose naive tree-product exceeds
+        //    `MAX_EXPANDED_TERMS` (`4^10 = 1,048,576`) still fits cleanly once capped by the
+        //    multivariate monomial support.
+        let low_var_product = (1_i64..=10).fold(
+            test_atom("ee^4 * gs^6") / test_atom("cw^4 * sw^4"),
+            |acc, k| {
+                acc * (Atom::num(k)
+                    + test_atom("MT")
+                    + Atom::num(k + 1) * test_atom("cw")
+                    + Atom::num(k + 2) * test_atom("sw"))
+            },
+        );
+        let zz_domain = canonical_scalar::SampleDomain::default();
+        assert!(zz_domain.try_from_atom(&low_var_product).is_some());
+        assert!(canonical_scalar::within_together_budget(
+            low_var_product.as_view()
+        ));
+        assert!(canonical_scalar::within_expansion_budget(
+            low_var_product.as_view()
+        ));
+        // 2) Many additive terms sharing one common monomial denominator `cw^(-2) * sw^(-2)` must
+        //    not suffer quadratic denominator-byte double-counting.
+        let shared_den = test_atom("cw^2 * sw^2");
+        let shared_den_sum = Atom::sum((1_i64..=2_000).map(|k| {
+            (Atom::num(k) * test_atom("MT").pow(Atom::num(k % 5)) + test_atom("ee"))
+                / shared_den.clone()
+        }));
+        assert!(zz_domain.try_from_atom(&shared_den_sum).is_some());
+        assert!(canonical_scalar::within_together_budget(
+            shared_den_sum.as_view()
+        ));
+        // Intermediate allocation guards with `SupportBounds`:
+        // 1) `Pow` multinomial enumeration `(1 + x + x^2 + x^3)^700` (~57.6M multinomial terms).
+        let multinomial_pow = test_atom("1 + x + x^2 + x^3").pow(Atom::num(700_i64));
+        assert!(!canonical_scalar::within_expansion_budget(
+            multinomial_pow.as_view()
+        ));
+        assert!(!canonical_scalar::within_together_budget(
+            multinomial_pow.as_view()
+        ));
+        // 2) Additive intermediates before combining like terms: `sum_{i=1}^{10000} x^i*(1+x)^1000`
+        //    retains 10,010,000 summand terms prior to fusion.
+        let one_plus_x_1000 = test_atom("1 + x").pow(Atom::num(1_000_i64));
+        let additive_intermediate = Atom::sum(
+            (1_i64..=10_000).map(|i| x_var.as_view().pow(Atom::num(i)) * one_plus_x_1000.clone()),
+        );
+        assert!(zz_domain.try_from_atom(&additive_intermediate).is_none());
+        assert!(!canonical_scalar::within_together_budget(
+            additive_intermediate.as_view()
+        ));
+        assert!(!canonical_scalar::within_expansion_budget(
+            additive_intermediate.as_view()
+        ));
+        // 3) Symbolic reciprocal products in `.expand()`: `prod_{k=1}^{24} (1 + 1/(x + k))`
+        //    distributes across 2^24 distinct reciprocal-factor subsets.
+        let reciprocal_subsets = (1_i64..=24).fold(Atom::one(), |acc, k| {
+            acc * (Atom::one() + Atom::one() / (x_var.clone() + Atom::num(k)))
+        });
+        assert!(!canonical_scalar::within_expansion_budget(
+            reciprocal_subsets.as_view()
+        ));
+        // 4) Numerical square roots are independent variables in `.together()` / `.expand()`:
+        //    `(sqrt(2)+...+sqrt(19))^26` produces 4,272,048 polynomial monomials.
+        let eight_roots_26 = [2_i64, 3, 5, 7, 11, 13, 17, 19]
+            .into_iter()
+            .fold(Atom::Zero, |acc, prime| {
+                acc + Atom::num(prime).pow(Atom::num((1, 2)))
+            })
+            .pow(Atom::num(26_i64));
+        assert!(!canonical_scalar::within_together_budget(
+            eight_roots_26.as_view()
+        ));
+        assert!(!canonical_scalar::within_expansion_budget(
+            eight_roots_26.as_view()
+        ));
+        // 5) `Pow` raw multinomial byte size before support capping: `(F + F^2 + F^3 + F^4)^100`
+        //    with a ~1 KiB opaque `F` retains 176,851 multinomial terms (> 172 MiB) before fusion.
+        let one_kib_fun = function!(
+            f_sym,
+            Atom::sum((0_i64..140).map(|index| function!(symbol!("UFO::X"), index)))
+        );
+        let raw_pow_bytes = (one_kib_fun.clone()
+            + one_kib_fun.as_view().pow(Atom::num(2_i64))
+            + one_kib_fun.as_view().pow(Atom::num(3_i64))
+            + one_kib_fun.as_view().pow(Atom::num(4_i64)))
+        .pow(Atom::num(100_i64));
+        assert!(!canonical_scalar::within_expansion_budget(
+            raw_pow_bytes.as_view()
+        ));
+        // 6) Enclosing `Add` retains each child `Mul`'s final unnormalized product in `.expand()`:
+        //    `sum_{k=2}^{201} (1 + x)^100 * (k + x)^100` retains 2,040,200 unfused terms.
+        let one_plus_x_100 = test_atom("1 + x").pow(Atom::num(100_i64));
+        let unfused_product_sum = Atom::sum((2_i64..=201).map(|k| {
+            one_plus_x_100.clone() * (Atom::num(k) + x_var.clone()).pow(Atom::num(100_i64))
+        }));
+        assert!(!canonical_scalar::within_expansion_budget(
+            unfused_product_sum.as_view()
+        ));
+        // 7) Exact conversion checks dense exponent storage against retained intermediate summands:
+        //    `sum_{i=1}^{1000} x^i * (1 + x)^100` in a 1,000-variable shared domain retains
+        //    101,000 summands * 1,000 vars = 101M dense exponent entries (> 16M cap).
+        let wide_domain = canonical_scalar::SampleDomain::new((0_i64..1_000).map(|i| {
+            symbolica::poly::PolyVariable::Function(
+                symbol!("UFO::V"),
+                function!(symbol!("UFO::V"), i),
+            )
+        }));
+        let dense_intermediate_sum = Atom::sum(
+            (1_i64..=1_000).map(|i| x_var.as_view().pow(Atom::num(i)) * one_plus_x_100.clone()),
+        );
+        assert!(wide_domain.try_from_atom(&dense_intermediate_sum).is_none());
+        // 8) Expanded reciprocals inside sums in `.expand()`:
+        //    `sum_{i=1}^{2000} x^i * (1 + x)^100 / (1 + y)^100` retains 20,402,000 denominator
+        //    occurrences before fusion.
+        let one_plus_y_100 = test_atom("1 + y").pow(Atom::num(100_i64));
+        let sum_with_reciprocals = Atom::sum((1_i64..=2_000).map(|i| {
+            x_var.as_view().pow(Atom::num(i)) * one_plus_x_100.clone() / one_plus_y_100.clone()
+        }));
+        assert!(!canonical_scalar::within_expansion_budget(
+            sum_with_reciprocals.as_view()
+        ));
+        // 9) Dense quotients from cancellation within individual summands in a wide domain:
+        //    `sum_{k=1}^{10} (x^(10000+k) - 1) / (x - 1)` retains ~100,055 summand monomials
+        //    across 1,000 shared variables (> 100M dense exponent entries).
+        let cancelled_summands = Atom::sum((1_i64..=10).map(|k| {
+            (x_var.as_view().pow(Atom::num(10_000_i64 + k)) - Atom::one()) / x_minus_one.clone()
+        }));
+        assert!(wide_domain.try_from_atom(&cancelled_summands).is_none());
+        // 10) Nested reciprocal expansion in `.expand()`:
+        //     `(1 + (1 + (1 + y)^(-100))^(-1))^5` enumerates C(105, 5) = 96,560,646 terms.
+        let nested_recip = (Atom::one()
+            + (Atom::one() + test_atom("1 + y").pow(Atom::num(-100_i64))).pow(Atom::num(-1_i64)))
+        .pow(Atom::num(5_i64));
+        assert!(!canonical_scalar::within_expansion_budget(
+            nested_recip.as_view()
+        ));
+        // 11) Cancellation after denominator grouping in `Add`:
+        //     `sum_{k=2}^{11} (x^10000 / ((x - 1)(x + k)) - 1 / ((x - 1)(x + k)))` groups into
+        //     10 independent 10,000-term cancelled quotients (> 100M dense exponent entries in a
+        //     1,000-variable domain).
+        let grouped_den_cancel = Atom::sum((2_i64..=11).flat_map(|k| {
+            let den = x_minus_one.clone() * (x_var.clone() + Atom::num(k));
+            [
+                x_var.as_view().pow(Atom::num(10_000_i64)) / den.clone(),
+                -Atom::one() / den,
+            ]
+        }));
+        assert!(wide_domain.try_from_atom(&grouped_den_cancel).is_none());
+        // 12) Mixed singleton + grouped denominator cancellation retained simultaneously:
+        //     `x^12000/(x-1) - 1/(x-1) + (x^12001-1)/(x-1)` retains > 24,000 monomials across
+        //     1,000 shared variables (> 24M dense exponent entries).
+        let mixed_den_cancel = x_var.as_view().pow(Atom::num(12_000_i64)) / x_minus_one.clone()
+            - Atom::one() / x_minus_one.clone()
+            + (x_var.as_view().pow(Atom::num(12_001_i64)) - Atom::one()) / x_minus_one.clone();
+        assert!(wide_domain.try_from_atom(&mixed_den_cancel).is_none());
+        // 13) Overlapping nested additive intermediates: each `A` retains 14,140 terms before
+        //     fusing to 5,661 monomials, so `y*A + z*A` peaks at 19,801 simultaneous terms
+        //     (> 19.8M dense exponent entries in a 1,000-variable domain).
+        let nested_a = Atom::sum(
+            (1_i64..=140)
+                .map(|i| x_var.as_view().pow(Atom::num(40_i64 * i)) * one_plus_x_100.clone()),
+        );
+        let overlapping_nested_sum = test_atom("y") * nested_a.clone() + test_atom("z") * nested_a;
+        assert!(wide_domain.try_from_atom(&overlapping_nested_sum).is_none());
+        // 14) Simultaneous input + output allocation during final two-way addition:
+        //     for `A = sum_{i=1}^{48} x^(90*i)*(1+x)^100` (4,331 fused terms), `A` alone fits
+        //     within the 16M dense exponent budget, while `y*A + z*A` borrows both inputs while
+        //     allocating the combined output (> 17M dense exponent entries in `wide_domain`).
+        let smaller_a = Atom::sum(
+            (1_i64..=48)
+                .map(|i| x_var.as_view().pow(Atom::num(90_i64 * i)) * one_plus_x_100.clone()),
+        );
+        assert!(wide_domain.try_from_atom(&smaller_a).is_some());
+        let io_overlap_sum = test_atom("y") * smaller_a.clone() + test_atom("z") * smaller_a;
+        assert!(wide_domain.try_from_atom(&io_overlap_sum).is_none());
+        // 15) Binary exponentiation clone overlap in `RationalPolynomial::pow`:
+        //     `(x + y + z)^128` has 8,385 terms, and the final `result = &1 * &base` holds both
+        //     `base` and `result` simultaneously (> 16.77M dense exponent entries in `wide_domain`).
+        let pow_clone_overlap =
+            (x_var.clone() + test_atom("y") + test_atom("z")).pow(Atom::num(128_i64));
+        assert!(wide_domain.try_from_atom(&pow_clone_overlap).is_none());
+        // 16) Cross-cancellation cofactor + output clone overlap in `RationalPolynomial::mul`
+        //     and `exact_division_fits`: `(x^12000 - 1) / (x - 1)` allocates a 12,000-term owned
+        //     cofactor and clones it during multiplication by `1` (> 24M dense exponent entries).
+        let x_12000_minus_one = x_var.as_view().pow(Atom::num(12_000_i64)) - Atom::one();
+        let mul_cancel_overlap = x_12000_minus_one.clone() / x_minus_one.clone();
+        assert!(wide_domain.try_from_atom(&mul_cancel_overlap).is_none());
+        let wide_num = wide_domain.try_from_atom(&x_12000_minus_one).unwrap();
+        let wide_den = wide_domain.try_from_atom(&x_minus_one).unwrap();
+        assert!(canonical_scalar::SampleDomain::exact_div(&wide_num, &wide_den).is_none());
+        // 17) Post-cancellation base propagated into `Pow`: `A = x^6000/(x - 1) - 1/(x - 1)`
+        //     reduces to 6,000 terms (fitting within 16M dense exponent entries on its own), while
+        //     `A^2` holds 6,000 + 6,000 + 11,999 terms simultaneously during squaring (> 23.9M).
+        let cancelled_base = x_var.as_view().pow(Atom::num(6_000_i64)) / x_minus_one.clone()
+            - Atom::one() / x_minus_one;
+        assert!(wide_domain.try_from_atom(&cancelled_base).is_some());
+        let cancelled_base_sq = cancelled_base.as_view().pow(Atom::num(2_i64));
+        assert!(wide_domain.try_from_atom(&cancelled_base_sq).is_none());
+        // 19) Post-grouping unequal-denominator addition retains the cancelled group numerator,
+        //     its scaled copy, and the addition output simultaneously (> 18M dense exponent
+        //     entries in `wide_domain`, while `cancelled_base` alone still passes above).
+        let post_group_unequal_sum = cancelled_base + Atom::one() / x_var.clone();
+        assert!(wide_domain.try_from_atom(&post_group_unequal_sum).is_none());
+        // 20) Singleton scaled copy + output alongside a smaller cancelled group:
+        //     `x^4850/(x - 1) - 1/(x - 1) + (1 + x)^900 / x` retains 5,751 input terms,
+        //     5,751 scaled terms, and 4,851 output terms simultaneously (> 16M entries).
+        let x_minus_one_20 = x_var.clone() - Atom::one();
+        let smaller_cancelled_group = x_var.as_view().pow(Atom::num(4_850_i64))
+            / x_minus_one_20.clone()
+            - Atom::one() / x_minus_one_20;
+        let singleton_term = (Atom::one() + x_var.clone()).pow(Atom::num(900_i64)) / x_var;
+        assert!(
+            wide_domain
+                .try_from_atom(&smaller_cancelled_group)
+                .is_some()
+        );
+        assert!(wide_domain.try_from_atom(&singleton_term).is_some());
+        let mixed_singleton_cancelled = smaller_cancelled_group + singleton_term;
+        assert!(
+            wide_domain
+                .try_from_atom(&mixed_singleton_cancelled)
+                .is_none()
+        );
+        // 18) Unequal-denominator addition retains inputs, scaled numerators `num1` and `num2`,
+        //     and `num1 + num2` simultaneously (`rational_polynomial.rs:1125`,
+        //     `polynomial.rs:2019`): for `A = (1 + x)^55 * (1 + y)^55`, `A / z` fits on its own,
+        //     while `A / z + A / w` exceeds 18.8M dense exponent entries in `wide_domain`.
+        let unequal_den_num =
+            test_atom("1 + x").pow(Atom::num(55_i64)) * test_atom("1 + y").pow(Atom::num(55_i64));
+        let unequal_den_single = unequal_den_num.clone() / test_atom("z");
+        assert!(wide_domain.try_from_atom(&unequal_den_single).is_some());
+        let unequal_den_sum = unequal_den_single + unequal_den_num / test_atom("w");
+        assert!(wide_domain.try_from_atom(&unequal_den_sum).is_none());
+    }
+
+    #[test]
+    fn open_color_exact_samples_defer_cancelling_sectors_and_keep_single_pure_sector_fast() {
+        let domain = SampleDomain::new(["D", "M"].map(test_variable));
+        let names = ["D", "M"].map(str::to_owned).into_iter().collect();
+        let tensor_atom = test_atom("spenso::g(spenso::dind(spenso::cof(3,1)),spenso::cof(3,2))");
+        let color = Arc::new(SymbolicTensor::infer(tensor_atom.clone()).unwrap());
+        let zero_tensor = Arc::new(color.with_checked_expression(Atom::Zero).unwrap());
+        // Two sectors with scalar-weighted structures `D*T` (coeff 1) and `T` (coeff -D) cancel
+        // to zero symbolically; exact comparison must defer and recognize vanishing.
+        let cancelling = ExactSample::new(
+            Arc::clone(&zero_tensor),
+            vec![
+                ExactSector {
+                    color: Arc::clone(&color),
+                    structure: test_atom("D") * &tensor_atom,
+                    coefficient: domain.try_from_atom(&Atom::one()).unwrap(),
+                },
+                ExactSector {
+                    color: Arc::clone(&color),
+                    structure: tensor_atom.clone(),
+                    coefficient: domain.try_from_atom(&(-test_atom("D"))).unwrap(),
+                },
+            ],
+        );
+        let zero_sample = ExactSample::new(Arc::clone(&zero_tensor), Vec::new());
+        assert!(
+            cancelling
+                .compare(&zero_sample, ComparisonMode::Identical, &names)
+                .is_none()
+        );
+        assert!(
+            cancelling
+                .compare(&cancelling, ComparisonMode::Identical, &names)
+                .is_none()
+        );
+        let cancelling_eval = EvaluatedSample::Exact(cancelling);
+        let zero_eval = EvaluatedSample::Exact(zero_sample.clone());
+        assert!(sample_vanishes(&cancelling_eval).unwrap());
+        assert_eq!(
+            compare_samples(
+                slice::from_ref(&cancelling_eval),
+                &[zero_eval],
+                ComparisonMode::Identical,
+                &names,
+            )
+            .unwrap(),
+            SampleEvidence::Undecided
+        );
+        assert_eq!(
+            compare_samples(
+                slice::from_ref(&cancelling_eval),
+                slice::from_ref(&cancelling_eval),
+                ComparisonMode::Identical,
+                &names,
+            )
+            .unwrap(),
+            SampleEvidence::Undecided
+        );
+        // Single pure open-color tensor sector stays on the exact fast path.
+        let single = |coeff: &str| {
+            ExactSample::new(
+                Arc::clone(&zero_tensor),
+                vec![ExactSector {
+                    color: Arc::clone(&color),
+                    structure: tensor_atom.clone(),
+                    coefficient: domain.try_from_atom(&test_atom(coeff)).unwrap(),
+                }],
+            )
+        };
+        let twice = single("2*M");
+        let once = single("M");
+        assert!(!sample_vanishes(&EvaluatedSample::Exact(once.clone())).unwrap());
+        let Some(SampleComparison::Ratio(ratio)) =
+            twice.compare(&once, ComparisonMode::UpToScalar, &names)
+        else {
+            panic!("single pure open-color sector should decide ratio directly");
+        };
+        assert_eq!(SampleDomain::to_canonical_atom(&ratio), Atom::num(2));
+        assert!(matches!(
+            once.compare(&zero_sample, ComparisonMode::Identical, &names),
+            Some(SampleComparison::Rejected)
+        ));
+    }
+
+    #[test]
+    fn expression_is_scalar_rejects_internal_kinematics_even_when_model_shares_names() {
+        let names = ["K", "Q", "P", "cind", "M"]
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        let k_comp = FunctionBuilder::new(kinematics_symbols::external_momentum())
+            .add_arg(1_i64)
+            .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
+            .finish();
+        let q_comp = FunctionBuilder::new(kinematics_symbols::loop_momentum())
+            .add_arg(1_i64)
+            .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
+            .finish();
+        let tagged_index = function!(
+            symbol!("custom_index_test::M", tag = SPENSO_TAG.index),
+            1_i64
+        );
+        assert!(!expression_is_scalar(&k_comp, &names));
+        assert!(!expression_is_scalar(&q_comp, &names));
+        assert!(!expression_is_scalar(&tagged_index, &names));
+        assert!(expression_is_scalar(&Atom::var(symbol!("UFO::K")), &names));
+        assert!(expression_is_scalar(&test_atom("M"), &names));
+        assert!(expression_is_scalar(&Atom::var(CS.nc), &names));
+        let domain = SampleDomain::default();
+        let ratio = domain.try_from_atom(&k_comp).unwrap();
+        assert_eq!(exact_ratio_is_scalar(&ratio, &names), Some(false));
+    }
+
+    #[test]
+    fn exact_ratio_is_scalar_defers_dimension_payload_nested_in_function() {
+        let nc = Atom::var(CS.nc);
+        let dimension = nc.clone().pow(2) - Atom::one();
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let representation = cooking
+            .try_cook(ColorAdjoint {}.to_symbolic([dimension.clone()]).as_view())
+            .unwrap();
+        let encoded_dimension = representation
+            .as_fun_view()
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap()
+            .to_owned();
+        let f_sym = symbol!("UFO::F");
+        let wrapped_encoded = function!(f_sym, encoded_dimension.clone());
+        let wrapped_decoded = function!(f_sym, dimension.clone());
+        let names = ["F", "M"].map(str::to_owned).into_iter().collect();
+        let domain = SampleDomain::default();
+        let exact_wrapped = domain.try_from_atom(&wrapped_encoded).unwrap();
+        assert_eq!(exact_ratio_is_scalar(&exact_wrapped, &names), None);
+        // Dimension payload deferral must not depend on variable order: a momentum component
+        // that sorts before the encoded dimension must still defer so decoding can cancel it.
+        let k_comp = FunctionBuilder::new(kinematics_symbols::external_momentum())
+            .add_arg(1_i64)
+            .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
+            .finish();
+        let cancelling_dim = Atom::num(2) + &k_comp * &encoded_dimension - &k_comp * &dimension;
+        let exact_cancelling = domain.try_from_atom(&cancelling_dim).unwrap();
+        assert_eq!(exact_ratio_is_scalar(&exact_cancelling, &names), None);
+
+        let one_color = Arc::new(SymbolicTensor::infer(Atom::one()).unwrap());
+        let zero_color = Arc::new(one_color.with_checked_expression(Atom::Zero).unwrap());
+        let make = |atom: Atom| {
+            EvaluatedSample::Exact(ExactSample::new(
+                Arc::clone(&zero_color),
+                vec![ExactSector {
+                    color: Arc::clone(&one_color),
+                    structure: Atom::one(),
+                    coefficient: domain.try_from_atom(&atom).unwrap(),
+                }],
+            ))
+        };
+        let candidate = [
+            make(&wrapped_encoded * test_atom("M")),
+            make(&wrapped_encoded * test_atom("2*M")),
+        ];
+        let master = [make(test_atom("M")), make(test_atom("2*M"))];
+        assert_eq!(
+            compare_samples(&candidate, &master, ComparisonMode::UpToScalar, &names).unwrap(),
+            SampleEvidence::Ratio(wrapped_decoded)
+        );
+        let cancel_candidate = [
+            make(&cancelling_dim * test_atom("M")),
+            make(&cancelling_dim * test_atom("2*M")),
+        ];
+        assert_eq!(
+            compare_samples(
+                &cancel_candidate,
+                &master,
+                ComparisonMode::UpToScalar,
+                &names
+            )
+            .unwrap(),
+            SampleEvidence::Ratio(Atom::num(2))
+        );
+    }
+
+    #[test]
+    fn exact_and_symbolic_samples_compare_as_tensors() {
+        // A decimal coupling keeps a sample outside the exact domain; an exact sample compared
+        // with it is written as a tensor, with the result of comparing tensors only.
+        let domain = SampleDomain::new(["M"].map(test_variable));
+        let names = ["M"].map(str::to_owned).into_iter().collect();
+        let exact = [
+            exact_sample(&domain, &[("s1", "3*M"), ("s2", "M^2")]),
+            exact_sample(&domain, &[("s1", "6*M"), ("s2", "M")]),
+        ];
+        let symbolic = ["1.5*M*s1+0.5*M^2*s2", "3.0*M*s1+0.5*M*s2"]
+            .map(|value| EvaluatedSample::from(SymbolicTensor::infer(test_atom(value)).unwrap()));
+        let written = exact
+            .iter()
+            .map(|sample| EvaluatedSample::from(sample.tensor()))
+            .collect::<Vec<_>>();
+        assert_eq!(written[0].expression(), &test_atom("3*M*s1+M^2*s2"),);
+        assert!(matches!(symbolic[0], EvaluatedSample::Symbolic(_)));
+        for mode in [ComparisonMode::UpToSign, ComparisonMode::UpToScalar] {
+            let mixed = compare_samples(&exact, &symbolic, mode, &names).unwrap();
+            assert_eq!(
+                mixed,
+                compare_samples(&written, &symbolic, mode, &names).unwrap()
+            );
+            assert_eq!(
+                compare_samples(&symbolic, &exact, mode, &names).unwrap(),
+                compare_samples(&symbolic, &written, mode, &names).unwrap()
+            );
+        }
+        // A ratio of a decimal coupling is kept as written.
+        let exact = [
+            exact_sample(&domain, &[("s1", "3*M")]),
+            exact_sample(&domain, &[("s1", "6*M")]),
+        ];
+        let symbolic = ["1.5*M*s1", "3.0*M*s1"]
+            .map(|value| EvaluatedSample::from(SymbolicTensor::infer(test_atom(value)).unwrap()));
+        let mixed = compare_samples(&exact, &symbolic, ComparisonMode::UpToScalar, &names).unwrap();
+        let SampleEvidence::Ratio(ratio) = mixed else {
+            panic!("a decimal ratio, got {mixed:?}");
+        };
+        assert!(canonical_scalar::canonical_scalar(&ratio).is_none());
+        assert!(has_finite_nonzero_value(&ratio));
+    }
+
+    #[test]
+    fn canonical_writer_bounds_the_degrees_of_its_products() {
+        // Each input fits 16-bit exponents, but a common denominator multiplies two
+        // denominators: the products exceed 16 bits. The writer bounds every product's degree
+        // before forming it and works within 32-bit exponents up to `i32::MAX`, so these are
+        // written, with their values.
+        let at_one = |scalar: &Atom| {
+            canonical_scalar::canonical_scalar(&scalar.replace(test_atom("M")).with(Atom::one()))
+                .unwrap()
+        };
         let roots = |count: usize| {
             [
                 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59,
@@ -10387,18 +13565,144 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("+")
         };
-        assert!(canonical_scalar(&test_atom(&format!("(M^65535+{})^(-1)", roots(17)))).is_none());
-        // Over 16 roots this norm has degree 40001 * 2^16, within
-        // 32 bits but beyond the `i32::MAX` that Symbolica adds exponents within.
-        assert!(canonical_scalar(&test_atom(&format!("(M^40000*({}))^(-1)", roots(16)))).is_none());
+        // Square roots are coefficients, not variables, so a denominator with up to eight
+        // primes under roots keeps its degree: nothing is rationalized.
+        let sparse = [
+            "(M^40000+2^(1/2))^(-1)".to_owned(),
+            "M^20000*(M^40000+2^(1/2))^(-1)".to_owned(),
+            "(M^40000+1)^(-1)+(M^40000+2)^(-1)".to_owned(),
+            "(2^(1/2)*M+N^65534)^(-1)".to_owned(),
+            format!("(M^65535+{})^(-1)", roots(8)),
+            format!("(M^40000*({}))^(-1)", roots(8)),
+        ];
+        for sparse in sparse {
+            let scalar = test_atom(&sparse);
+            let written = canonical_scalar::canonical_scalar(&scalar).unwrap();
+            assert_eq!(at_one(&written), at_one(&scalar), "{sparse}");
+            assert_eq!(
+                canonical_scalar::canonical_scalar(&written).unwrap(),
+                written,
+                "{sparse}"
+            );
+        }
+        assert_eq!(
+            canonical_scalar::canonical_scalar(&test_atom(&format!("(M^65535+{})^(-1)", roots(8))))
+                .unwrap(),
+            test_atom(&format!("(M^65535+{})^(-1)", roots(8)))
+        );
+        // Making a denominator monic inverts its leading coefficient, which over `k` roots has
+        // up to `2^k` terms with rationals of degree `2^k` in its own: beyond eight distinct
+        // primes, the scalar is refused before any product is formed and kept as written.
+        assert!(
+            canonical_scalar::canonical_scalar(&test_atom(&format!(
+                "(M^65535+{})^(-1)",
+                roots(17)
+            )))
+            .is_none()
+        );
+        assert!(
+            canonical_scalar::canonical_scalar(&test_atom(&format!(
+                "(M^40000*({}))^(-1)",
+                roots(16)
+            )))
+            .is_none()
+        );
+        assert!(
+            canonical_scalar::canonical_scalar(&test_atom(&format!("M+{}", roots(9)))).is_none()
+        );
+        // Huge unevaluated numerical powers, nested constant powers, and massive polynomial
+        // expansions are refused before entering the field or fallback expansion.
+        let mut nested = test_atom("2^(1/2)");
+        for _ in 0..4 {
+            nested = (Atom::one() + nested).pow(256);
+        }
+        assert!(canonical_scalar::canonical_scalar(&nested).is_none());
+        assert!(!canonical_scalar::within_expansion_budget(nested.as_view()));
+        for huge in [
+            "2^(1099511627777/2)",
+            "4^(9223372036854775807/2)",
+            "(1+2^(1/2))^1000000",
+            "(1+M)^1000000",
+            "(a+b+c+d+e+f+g+h+k+l)^100",
+            "M^((1+N)^1000000)",
+        ] {
+            let atom = test_atom(huge);
+            assert!(
+                canonical_scalar::canonical_scalar(&atom).is_none(),
+                "{huge}"
+            );
+            assert!(
+                !canonical_scalar::within_expansion_budget(atom.as_view()),
+                "{huge}"
+            );
+        }
+        // Cancelling a multi-term denominator against a huge-degree numerator would materialize
+        // a billion-term quotient; refuse before GCD runs.
+        assert!(
+            canonical_scalar::canonical_scalar(&test_atom("(M^1000000000-1)*(M-1)^(-1)")).is_none()
+        );
+    }
+
+    #[test]
+    fn canonical_scalars_rationalize_and_cancel_over_square_roots() {
+        // Square roots and `i` are coefficients of a multiquadratic field: a numerical
+        // denominator is inverted in the field, and a common factor with radical coefficients
+        // cancels, so each row writes one value. A polynomial denominator is monic, not
+        // rationalized: it keeps its radical coefficients.
+        let rows = [
+            &[
+                "(1+2^(1/2)+3^(1/2))^(-1)",
+                "(2+2^(1/2)-6^(1/2))/4",
+                "(2+2^(1/2)-2^(1/2)*3^(1/2))*4^(-1)",
+            ][..],
+            &["(𝑖+2^(1/2))^(-1)", "(2^(1/2)-𝑖)/3"],
+            &["(2^(1/2)*x+2*y)*(x+2^(1/2)*y)^(-1)", "2^(1/2)"],
+            &["(x^2-2)*(x-2^(1/2))^(-1)", "x+2^(1/2)"],
+            &[
+                "(x^2+1)*(x-𝑖)^(-1)*(x^2-3)^(-1)",
+                "(x+𝑖)*(x+3^(1/2))^(-1)*(x-3^(1/2))^(-1)",
+            ],
+            &[
+                "(2*x+6^(1/2)*y)^(-1)",
+                "2^(-1/2)*(2^(1/2)*x+3^(1/2)*y)^(-1)",
+            ],
+            &["5^(1/2)*(M+(2/3)^(1/2))", "5^(1/2)*(M+2^(1/2)*3^(1/2)/3)"],
+        ];
+        for row in rows {
+            let canonical = row
+                .iter()
+                .map(|value| canonical_scalar::canonical_scalar(&test_atom(value)).unwrap())
+                .collect::<Vec<_>>();
+            for (value, written) in row.iter().zip(&canonical) {
+                assert_eq!(written, &canonical[0], "{value} against {}", row[0]);
+                assert_eq!(
+                    &canonical_scalar::canonical_scalar(written).unwrap(),
+                    written,
+                    "{value}"
+                );
+            }
+        }
+        assert_eq!(
+            canonical_scalar::canonical_scalar(&test_atom("(x^2-2)*(x-2^(1/2))^(-1)")).unwrap(),
+            test_atom("x+2^(1/2)")
+        );
+        assert_eq!(
+            canonical_scalar::canonical_scalar(&test_atom("(𝑖+2^(1/2))^(-1)")).unwrap(),
+            test_atom("2^(1/2)/3-𝑖/3")
+        );
+        assert_eq!(
+            canonical_scalar::canonical_scalar(&test_atom("(2^(1/2)*M+N)^(-1)")).unwrap(),
+            test_atom("2^(1/2)/2*(M+2^(1/2)/2*N)^(-1)")
+        );
     }
 
     #[test]
     fn canonical_scalars_treat_function_atoms_as_opaque() {
         // A function atom is one variable, compared
         // as Symbolica writes it after the radicals are combined: a radical or a complex
-        // coefficient among its arguments is part of that variable, not a root or the imaginary
-        // unit of the scalar. Each row writes one value in several ways.
+        // coefficient among its arguments is part of that variable, not a coefficient of the
+        // scalar, and a cubic algebraic root, which the field does not contain, is a variable
+        // too. Each row writes one value in several ways.
         let rows = [
             &["F(2^(1/2))*(M+N)^2", "F(2^(1/2))*(M^2+2*M*N+N^2)"][..],
             &["F(1+2𝑖)*𝑖*(M-𝑖*N)", "F(1+2𝑖)*(N+𝑖*M)"],
@@ -10407,62 +13711,53 @@ mod tests {
                 "conj(2^(1/2)*M)*(2^(1/2)-1)",
             ],
             &["F((1/2)^(1/2))*𝑖", "F(2^(-1/2))*𝑖"],
+            &[
+                "(F(2^(1/2))^2-2)*(F(2^(1/2))-2^(1/2))^(-1)",
+                "F(2^(1/2))+2^(1/2)",
+            ],
+            &["root(x^3-2,0)*(M+N)", "root(x^3-2,0)*M+N*root(x^3-2,0)"],
         ];
         for row in rows {
             let canonical = row
                 .iter()
-                .map(|value| canonical_scalar(&test_atom(value)).unwrap())
+                .map(|value| canonical_scalar::canonical_scalar(&test_atom(value)).unwrap())
                 .collect::<Vec<_>>();
             for (value, written) in row.iter().zip(&canonical) {
                 assert_eq!(written, &canonical[0], "{value} against {}", row[0]);
-                assert_eq!(&canonical_scalar(written).unwrap(), written);
+                assert_eq!(
+                    &canonical_scalar::canonical_scalar(written).unwrap(),
+                    written
+                );
             }
         }
-    }
-
-    #[test]
-    fn canonical_scalars_keep_symbols_named_like_their_placeholders() {
-        // Input symbols that carry the names the
-        // writer would give the roots and the imaginary unit, also inside an opaque function,
-        // keep their own identity: every written scalar has the value of its input.
-        let inputs = [
-            "feynkit_generator::canonical_root_2+2^(1/2)",
-            "feynkit_generator::canonical_root_2*2^(1/2)+M",
-            "feynkit_generator::canonical_imaginary_unit+𝑖*M",
-            "f(feynkit_generator::canonical_root_2)*(2^(1/2)+M)^(-1)",
-        ];
-        for input in inputs {
-            let scalar = test_atom(input);
-            let written = canonical_scalar(&scalar).unwrap();
-            assert!(
-                (&written - &scalar).expand().together().is_zero(),
-                "{input} written as {written}"
-            );
+        // An argument is never evaluated: a function of 2^(1/2) is not 2^(1/2).
+        for value in ["F(2^(1/2))-2^(1/2)", "F(𝑖)+𝑖"] {
+            let written = canonical_scalar::canonical_scalar(&test_atom(value)).unwrap();
+            assert_eq!(written, test_atom(value), "{value}");
         }
+        // `abs` on a real symbol simplifies even powers on reconstruction, and antisymmetric
+        // functions extract a registration-order-dependent sign: both are excluded from the
+        // opaque-function domain rather than producing non-canonical or non-idempotent output.
+        let real_symbol = symbol!("feynkit_canonical_real_abs_probe"; Real);
+        let real_var = Atom::var(real_symbol);
+        let abs_expr = (function!(Symbol::ABS, &real_var) + Atom::one()).pow(2) - real_var.pow(2);
+        assert!(canonical_scalar::canonical_scalar(&abs_expr).is_none());
+
+        let antisym = symbol!("feynkit_canonical_antisym_probe"; Antisymmetric);
+        let antisym_expr = (Atom::one()
+            + function!(
+                antisym,
+                Atom::var(symbol!("feynkit_canonical_anti_a")),
+                Atom::var(symbol!("feynkit_canonical_anti_b"))
+            ))
+        .pow(-1);
+        assert!(canonical_scalar::canonical_scalar(&antisym_expr).is_none());
     }
 
     #[test]
-    fn canonical_placeholders_skip_names_that_resolve_to_other_symbols() {
-        // `symbol!` resolves an alias to the symbol that
-        // declares it, here a wildcard, which as the placeholder of a root would match every
-        // variable when the root is written back. The writer takes a placeholder only under its
-        // own name and only if it is no wildcard, so M + 1009^(1/2) keeps its M.
-        let wildcard =
-            SymbolBuilder::new(wrap_symbol!("feynkit_generator::canonical_alias_probe_"))
-                .with_aliases(["canonical_root_1009"])
-                .build()
-                .unwrap();
-        assert_ne!(wildcard.get_wildcard_level(), 0);
-        assert_eq!(symbol!("feynkit_generator::canonical_root_1009"), wildcard);
-        let scalar = test_atom("M+1009^(1/2)");
-        assert_eq!(canonical_scalar(&scalar).unwrap(), scalar);
-    }
-
-    #[test]
-    fn scalars_named_like_placeholders_are_not_identified_with_roots() {
-        // Two admitted scalar numerators, x + 2^(1/2)
-        // with x named like the writer's placeholder for 2^(1/2), and 2 * 2^(1/2). They differ
-        // in value, so identical grouping keeps them apart.
+    fn symbols_are_not_identified_with_numerical_roots() {
+        // Two admitted scalar numerators, `x + 2^(1/2)` and `2*2^(1/2)`, differ in value, so
+        // identical grouping keeps them apart.
         let model = Arc::new(model());
         let options = GraphGroupingOptions {
             check_canonical_numerator: false,
@@ -10531,8 +13826,8 @@ mod tests {
             "(2+3𝑖)*(a-𝑖*b)^(-1)",
             "2^(-1/2)*(a+2^(1/2)*b)^(-1)",
         ] {
-            let [first, second] =
-                ["1", "2"].map(|suffix| canonical_scalar(&copy(template, suffix)).unwrap());
+            let [first, second] = ["1", "2"]
+                .map(|suffix| canonical_scalar::canonical_scalar(&copy(template, suffix)).unwrap());
             assert_eq!(aligned(&first, "1"), aligned(&second, "2"), "{template}");
         }
     }
@@ -10549,8 +13844,11 @@ mod tests {
             sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
             samples: samples
                 .iter()
-                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .map(|value| {
+                    EvaluatedSample::from(SymbolicTensor::infer(test_atom(value)).unwrap())
+                })
                 .collect(),
+            evaluator: SharedEvaluator::default(),
         };
         let ratio = compare(
             &numerator(&["1.25*M*N", "2.5*M*N"]),
@@ -10688,7 +13986,7 @@ mod tests {
                         sample
                     )
                     .unwrap(),
-                    canonical_scalar(&(3 * &spectator)).unwrap()
+                    canonical_scalar::canonical_scalar(&(3 * &spectator)).unwrap()
                 );
             }
             assert!(source.contains(&spectator));
@@ -10698,7 +13996,8 @@ mod tests {
             assert_eq!(
                 evaluate_tensor_sample(&sectors, &diagram, &GraphGroupingOptions::default(), 0)
                     .unwrap(),
-                canonical_scalar(&(3 * &spectator + test_atom("M^7-(M-N)^7"))).unwrap()
+                canonical_scalar::canonical_scalar(&(3 * &spectator + test_atom("M^7-(M-N)^7")))
+                    .unwrap()
             );
         }
     }

@@ -2523,9 +2523,9 @@ mod reindex_after_contraction {
 
     use crate::{
         network::{
-            ContractionStrategy, MinResultRank, Network, NetworkLeaf, NetworkNode, Sequential,
-            SequentialExtract, SequentialRef, SingleSmallestDegree, SmallestDegree, Steps,
-            TensorNetworkError,
+            ContractionStrategy, MinResultRank, Network, NetworkLeaf, NetworkNode, ProductPairs,
+            Sequential, SequentialExtract, SequentialRef, SingleSmallestDegree, SmallestDegree,
+            Steps, TensorNetworkError,
             graph::{NetworkGraph, NetworkGraphError, NetworkOperation},
             library::{
                 DummyKey, DummyLibrary, DummyLibraryTensor, FunctionLibrary, FunctionLibraryError,
@@ -2693,6 +2693,8 @@ mod reindex_after_contraction {
             graph: &NetworkGraph<DummyKey, DummyKey>,
             operation: &NetworkOperation<DummyKey>,
             library: &DummyLibrary<Tensor, DummyKey>,
+            replay: Option<&ProductPairs>,
+            record: Option<&mut ProductPairs>,
         ) -> Result<NetworkLeaf<DummyKey>, TensorNetworkError<DummyKey, DummyKey>> {
             <SmallestDegree as ContractionStrategy<
                 NetworkStore<Tensor, f64>,
@@ -2700,7 +2702,7 @@ mod reindex_after_contraction {
                 DummyKey,
                 DummyKey,
                 AbstractIndex,
-            >>::contract(store, graph, operation, library)
+            >>::contract(store, graph, operation, library, replay, record)
         }
     }
 
@@ -3308,5 +3310,889 @@ mod reindex_after_contraction {
         let mut network = build();
         execute_parallel(&mut network);
         assert_components(&network, &expected);
+    }
+}
+
+/// Recording and replaying [`ExecutionPlan`]s.
+///
+/// [`ExecutionPlan`]: crate::network::ExecutionPlan
+mod execution_plan {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::network::graph::{NetworkGraph, NetworkOperation};
+    use crate::network::library::panicing::ErroringLibrary;
+    use crate::network::library::{DummyKey, DummyLibrary, DummyLibraryTensor};
+    use crate::network::store::NetworkStore;
+    use crate::network::{
+        ContractionStrategy, ExecutionPlan, ExecutionResult, MinIntermediateCost, MinResultRank,
+        Network, NetworkLeaf, NetworkNode, NetworkOp, OperandId, PAIR_SCORE_SPARSE_ATOM_AWARE,
+        ProductContraction, ProductPairs, Sequential, SmallestDegree, SmallestDegreeIter,
+        TensorNetworkError,
+    };
+    use crate::structure::OrderedStructure;
+    use crate::structure::abstract_index::AbstractIndex;
+    use crate::structure::representation::{Euclidean, RepName};
+    use crate::tensors::data::DenseTensor;
+
+    type Tensor = DenseTensor<f64, OrderedStructure<Euclidean>>;
+    type Store = NetworkStore<Tensor, f64>;
+    type Net = Network<Store, DummyKey, DummyKey>;
+    type LibTensor = DummyLibraryTensor<Tensor>;
+    type Lib = DummyLibrary<Tensor, DummyKey>;
+    type FnLib = ErroringLibrary<DummyKey>;
+
+    /// A dense tensor over two-dimensional Euclidean slots labelled `slots`.
+    fn tensor(slots: &[usize], data: &[f64]) -> Net {
+        let slots = slots
+            .iter()
+            .map(|&id| Euclidean {}.new_slot(2, id))
+            .collect();
+        let structure = OrderedStructure::new(slots).into_canonical();
+        Net::from_tensor(DenseTensor::from_storage_data(data.to_vec(), structure).unwrap())
+    }
+
+    fn scalar_result(network: &Net) -> f64 {
+        match network.result_scalar().unwrap() {
+            ExecutionResult::One => 1.0,
+            ExecutionResult::Zero => 0.0,
+            ExecutionResult::Val(value) => *value,
+        }
+    }
+
+    /// Products with scalars, a lazy sum of closed products, a negation, a
+    /// power and nested sums, with the same graph whatever `data`.
+    fn operations_network(data: &[[f64; 4]; 3]) -> Net {
+        let [a, b, c] = data;
+        let matrix = tensor(&[1, 2], a);
+        let v = tensor(&[2], &b[..2]);
+        let u = tensor(&[1], &b[2..]);
+        let w = tensor(&[1], &c[..2]);
+        let x = tensor(&[3], &c[2..]);
+        let open = (-(matrix * v.clone()) + u.clone()) * w.clone() * x.clone().pow(2);
+        let closed = (u * w + v.clone() * v) * Net::from_scalar(3.0) * x.clone() * x;
+        open + closed + Net::from_scalar(0.5)
+    }
+
+    fn execute_fresh<C>(mut network: Net) -> f64
+    where
+        C: ContractionStrategy<Store, Lib, DummyKey, DummyKey, AbstractIndex>,
+    {
+        network
+            .execute::<Sequential, C, LibTensor, Lib, FnLib>(&Lib::new(), &FnLib::new())
+            .unwrap();
+        scalar_result(&network)
+    }
+
+    fn record<C>(mut network: Net) -> (ExecutionPlan<DummyKey>, f64)
+    where
+        C: ContractionStrategy<Store, Lib, DummyKey, DummyKey, AbstractIndex>,
+    {
+        let plan = network
+            .execute_recorded::<C, LibTensor, Lib, FnLib>(&Lib::new(), &FnLib::new())
+            .unwrap();
+        (plan, scalar_result(&network))
+    }
+
+    fn replay<C>(plan: &ExecutionPlan<DummyKey>, mut network: Net) -> f64
+    where
+        C: ContractionStrategy<Store, Lib, DummyKey, DummyKey, AbstractIndex>,
+    {
+        network
+            .execute_with_plan::<C, LibTensor, Lib, FnLib>(plan, &Lib::new(), &FnLib::new())
+            .unwrap();
+        scalar_result(&network)
+    }
+
+    fn replays_like_fresh_execution<C>()
+    where
+        C: ContractionStrategy<Store, Lib, DummyKey, DummyKey, AbstractIndex>,
+    {
+        let recorded_data = [
+            [1.0, 2.0, 3.0, 4.0],
+            [1.0, -1.0, 2.0, 1.0],
+            [1.0, 3.0, 1.0, 2.0],
+        ];
+        // Zero entries change which pairs a sparsity-aware strategy prefers.
+        let other_data = [
+            [0.0, 5.0, 0.0, 0.0],
+            [0.0, 2.0, -1.0, 0.0],
+            [2.0, -1.0, 0.0, 3.0],
+        ];
+        let (plan, recorded) = record::<C>(operations_network(&recorded_data));
+        assert_eq!(
+            recorded,
+            execute_fresh::<C>(operations_network(&recorded_data))
+        );
+        assert!(
+            plan.batches
+                .iter()
+                .flatten()
+                .any(|planned| !planned.pairs.as_slice().is_empty())
+        );
+        assert_eq!(
+            replay::<C>(&plan, operations_network(&recorded_data)),
+            recorded
+        );
+        assert_eq!(
+            replay::<C>(&plan, operations_network(&other_data)),
+            execute_fresh::<C>(operations_network(&other_data))
+        );
+    }
+
+    #[test]
+    fn replay_matches_fresh_execution_of_every_operation() {
+        replays_like_fresh_execution::<MinResultRank>();
+        replays_like_fresh_execution::<MinIntermediateCost>();
+        replays_like_fresh_execution::<SmallestDegree>();
+    }
+
+    #[test]
+    fn replayed_absorption_skips_combined_pairs_and_falls_back_to_the_strategy() {
+        let network = |scale: f64| {
+            Net::from_scalar(2.0)
+                * tensor(&[1], &[1.0, scale])
+                * Net::from_scalar(scale)
+                * tensor(&[1, 2], &[1.0, 2.0, 3.0, 4.0])
+                * tensor(&[2, 3], &[0.0, 1.0, scale, 2.0])
+                * tensor(&[3], &[3.0, -1.0])
+        };
+        let (mut plan, _) = record::<MinResultRank>(network(2.0));
+        let mut template = network(2.0);
+        template.merge_ops();
+        let product = plan
+            .batches
+            .iter_mut()
+            .flatten()
+            .find(|planned| matches!(planned.operation.op(), NetworkOp::Product))
+            .unwrap();
+        let (scalars, tensors): (Vec<_>, Vec<_>) = product
+            .operation
+            .children()
+            .iter()
+            .zip(0..)
+            .map(|(child, id)| (*child, OperandId(id)))
+            .partition(|(child, _)| {
+                matches!(
+                    template.graph.graph[*child],
+                    NetworkNode::Leaf(NetworkLeaf::Scalar(_))
+                )
+            });
+        assert_eq!((scalars.len(), tensors.len()), (2, 4));
+        // Absorbing scalars combines both scalar operands before the first
+        // pair, which is then skipped. A scalar never pairs, so replay stops
+        // at the second pair and the strategy contracts the tensors.
+        product.pairs.0 = vec![[scalars[0].1, scalars[1].1], [scalars[0].1, tensors[0].1]];
+        let product_op = product.operation.clone();
+        let product_pairs = product.pairs.clone();
+        for scale in [2.0, 0.0, -3.0] {
+            assert_eq!(
+                replay::<MinResultRank>(&plan, network(scale)),
+                execute_fresh::<MinResultRank>(network(scale))
+            );
+        }
+
+        // Recording while replaying a diverged pair log produces a dense,
+        // directly replayable pair log for the product.
+        let mut diverged_net = network(2.0);
+        diverged_net.merge_ops();
+        let mut dense_log = ProductPairs::default();
+        let first_leaf = <MinResultRank as ContractionStrategy<
+            Store,
+            Lib,
+            DummyKey,
+            DummyKey,
+            AbstractIndex,
+        >>::contract(
+            &mut diverged_net.store,
+            &diverged_net.graph,
+            &product_op,
+            &Lib::new(),
+            Some(&product_pairs),
+            Some(&mut dense_log),
+        )
+        .unwrap();
+        assert!(!dense_log.as_slice().is_empty());
+        let mut replayed_net = network(2.0);
+        replayed_net.merge_ops();
+        let mut second_log = ProductPairs::default();
+        let second_leaf = <MinResultRank as ContractionStrategy<
+            Store,
+            Lib,
+            DummyKey,
+            DummyKey,
+            AbstractIndex,
+        >>::contract(
+            &mut replayed_net.store,
+            &replayed_net.graph,
+            &product_op,
+            &Lib::new(),
+            Some(&dense_log),
+            Some(&mut second_log),
+        )
+        .unwrap();
+        assert_eq!(second_log, dense_log);
+        assert_eq!(
+            matches!(first_leaf, NetworkLeaf::Scalar(_)),
+            matches!(second_leaf, NetworkLeaf::Scalar(_))
+        );
+    }
+
+    static FALLBACK_SCORES: AtomicUsize = AtomicUsize::new(0);
+
+    struct CountingMinResultRank;
+
+    impl ContractionStrategy<Store, Lib, DummyKey, DummyKey, AbstractIndex> for CountingMinResultRank {
+        fn contract(
+            executor: &mut Store,
+            graph: &NetworkGraph<DummyKey, DummyKey, AbstractIndex>,
+            operation: &NetworkOperation<DummyKey>,
+            lib: &Lib,
+            replay: Option<&ProductPairs>,
+            record: Option<&mut ProductPairs>,
+        ) -> Result<NetworkLeaf<DummyKey, AbstractIndex>, TensorNetworkError<DummyKey, DummyKey>>
+        {
+            let mut product = ProductContraction::from_operation(graph, operation)?
+                .with_pair_logging(record.is_some());
+            if let Some(replay) = replay {
+                product.replay::<LibTensor, Tensor, Lib, f64, (), (), DummyKey, Store>(
+                    replay, executor, graph, lib,
+                )?;
+            }
+            product.contract_scalars::<LibTensor, Tensor, Lib, f64, DummyKey, Store>(
+                executor, graph, lib,
+            )?;
+            while product.contract_one_by_result_rank::<
+                LibTensor,
+                Tensor,
+                Lib,
+                f64,
+                (),
+                (),
+                DummyKey,
+                Store,
+                PAIR_SCORE_SPARSE_ATOM_AWARE,
+                20_000,
+            >(executor, graph, lib)?
+            {
+                FALLBACK_SCORES.fetch_add(1, Ordering::Relaxed);
+                product.contract_scalars::<LibTensor, Tensor, Lib, f64, DummyKey, Store>(
+                    executor, graph, lib,
+                )?;
+            }
+            while product.contract_one_exterior_by_result_rank::<
+                LibTensor,
+                Tensor,
+                Lib,
+                f64,
+                (),
+                (),
+                DummyKey,
+                Store,
+                PAIR_SCORE_SPARSE_ATOM_AWARE,
+                20_000,
+            >(executor, graph, lib)?
+            {
+                FALLBACK_SCORES.fetch_add(1, Ordering::Relaxed);
+                product.contract_scalars::<LibTensor, Tensor, Lib, f64, DummyKey, Store>(
+                    executor, graph, lib,
+                )?;
+            }
+            if let Some(record) = record {
+                *record = product.pairs().cloned().unwrap_or_default();
+            }
+            product.finish::<LibTensor, Tensor, Lib, f64, DummyKey, Store>(executor, graph, lib)
+        }
+    }
+
+    #[test]
+    fn replay_bypasses_pair_selection_and_handles_self_loops_and_scaled_sums() {
+        let network = |a: f64, b: f64| {
+            let trace = tensor(&[1, 1], &[a, 2.0, 3.0, b]);
+            let scaled_rank0_sum =
+                Net::from_scalar(2.0) * tensor(&[5], &[1.0, a]) * tensor(&[5], &[b, 1.0])
+                    + Net::from_scalar(3.0) * tensor(&[6], &[a, 1.0]) * tensor(&[6], &[1.0, b]);
+            trace
+                * scaled_rank0_sum
+                * tensor(&[2], &[1.0, a])
+                * tensor(&[2, 3], &[1.0, b, 2.0, 1.0])
+                * tensor(&[3, 4], &[a, 1.0, 1.0, b])
+                * tensor(&[4], &[2.0, -1.0])
+        };
+        FALLBACK_SCORES.store(0, Ordering::Relaxed);
+        let (plan, recorded) = record::<CountingMinResultRank>(network(2.0, 3.0));
+        assert!(FALLBACK_SCORES.load(Ordering::Relaxed) > 0);
+        assert_eq!(recorded, execute_fresh::<MinResultRank>(network(2.0, 3.0)));
+
+        FALLBACK_SCORES.store(0, Ordering::Relaxed);
+        let replayed = replay::<CountingMinResultRank>(&plan, network(5.0, -2.0));
+        assert_eq!(
+            FALLBACK_SCORES.load(Ordering::Relaxed),
+            0,
+            "replay must bypass pair selection when recorded pairs remain available"
+        );
+        assert_eq!(replayed, execute_fresh::<MinResultRank>(network(5.0, -2.0)));
+    }
+
+    #[test]
+    fn replay_rejects_plans_of_other_networks_and_partial_strategies() {
+        let network = || tensor(&[1], &[1.0, 2.0]) * tensor(&[1], &[3.0, 4.0]);
+        let (plan, _) = record::<MinResultRank>(network());
+        for mut other in [
+            // Structurally different slot connectivity: A[i] B[i] vs A[i] B[j].
+            tensor(&[1], &[1.0, 2.0]) * tensor(&[2], &[3.0, 4.0]),
+            -tensor(&[1], &[1.0, 2.0]) * tensor(&[1], &[3.0, 4.0]),
+            network() * tensor(&[2], &[1.0, 1.0]) * tensor(&[2], &[1.0, 1.0]),
+            (network() + Net::from_scalar(1.0)) * Net::from_scalar(2.0),
+        ] {
+            let error = other
+                .execute_with_plan::<MinResultRank, LibTensor, Lib, FnLib>(
+                    &plan,
+                    &Lib::new(),
+                    &FnLib::new(),
+                )
+                .unwrap_err();
+            assert!(
+                matches!(error, TensorNetworkError::ExecutionPlanMismatch),
+                "{error}"
+            );
+        }
+        // Empty plan (0 operations) must still reject a structurally different leaf.
+        let mut single_vec = tensor(&[1], &[1.0, 2.0]);
+        let empty_plan = single_vec
+            .execute_recorded::<MinResultRank, LibTensor, Lib, FnLib>(&Lib::new(), &FnLib::new())
+            .unwrap();
+        assert_eq!(empty_plan.operation_count(), 0);
+        let mut single_mat = tensor(&[1, 2], &[1.0, 2.0, 3.0, 4.0]);
+        assert!(matches!(
+            single_mat.execute_with_plan::<MinResultRank, LibTensor, Lib, FnLib>(
+                &empty_plan,
+                &Lib::new(),
+                &FnLib::new(),
+            ),
+            Err(TensorNetworkError::ExecutionPlanMismatch)
+        ));
+        assert!(matches!(
+            network().execute_recorded::<SmallestDegreeIter<1>, LibTensor, Lib, FnLib>(
+                &Lib::new(),
+                &FnLib::new()
+            ),
+            Err(TensorNetworkError::UnsupportedPlanStrategy)
+        ));
+        assert!(matches!(
+            network().execute_with_plan::<SmallestDegreeIter<1>, LibTensor, Lib, FnLib>(
+                &plan,
+                &Lib::new(),
+                &FnLib::new()
+            ),
+            Err(TensorNetworkError::UnsupportedPlanStrategy)
+        ));
+    }
+
+    /// Library leaves, a function and symbolic entries whose common factors
+    /// make a contraction return a scaled tensor for some values only.
+    #[cfg(feature = "symbolica")]
+    mod symbolic {
+        use symbolica::atom::{Atom, AtomCore, Symbol};
+        use symbolica::{parse, symbol};
+
+        use crate::network::library::function_lib::{INBUILTS, Panic, SymbolLib};
+        use crate::network::library::symbolic::{ExplicitKey, TensorLibrary};
+        use crate::network::parsing::ShadowedStructure;
+        use crate::network::store::NetworkStore;
+        use crate::network::{
+            ContractionStrategy, ExecutionPlan, ExecutionResult, MinIntermediateCost,
+            MinResultRank, Network, Sequential,
+        };
+        use crate::structure::abstract_index::AbstractIndex;
+        use crate::structure::representation::{Euclidean, RepName};
+        use crate::structure::{Canonicalized, TensorStructure};
+        use crate::tensors::data::StorageTensor;
+        use crate::tensors::parametric::ParamTensor;
+
+        type Tensor = ParamTensor<ShadowedStructure<AbstractIndex>>;
+        type Store = NetworkStore<Tensor, Atom>;
+        type Key = ExplicitKey<AbstractIndex>;
+        type Net = Network<Store, Key, Symbol>;
+        type LibTensor = ParamTensor<Key>;
+        type Lib = TensorLibrary<LibTensor, AbstractIndex>;
+        type FnLib = SymbolLib<Tensor, Panic>;
+
+        const NAMES: [(&str, usize); 5] = [
+            ("execution_plan_matrix", 2),
+            ("execution_plan_v", 1),
+            ("execution_plan_u", 1),
+            ("execution_plan_w", 1),
+            ("execution_plan_x", 1),
+        ];
+
+        fn key(name: &str, rank: usize) -> Canonicalized<Key> {
+            ExplicitKey::from_iter(
+                vec![Euclidean {}.new_rep(2).to_lib(); rank],
+                symbol!(name),
+                None,
+            )
+        }
+
+        fn functions() -> FnLib {
+            let mut functions = Panic::new_lib();
+            functions.insert(INBUILTS.conj, |tensor: Tensor| {
+                tensor.map_data_self(|value| value.conj())
+            });
+            functions
+        }
+
+        /// The tensors of [`NAMES`] with `entries`, listed in row-major order.
+        /// Zero entries are left out of their sparse storage.
+        fn library(entries: [&[&str]; 5]) -> Lib {
+            let mut library = Lib::new();
+            for ((name, rank), entries) in NAMES.into_iter().zip(entries) {
+                let data = entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| **entry != "0")
+                    .map(|(position, entry)| {
+                        let indices = if rank == 2 {
+                            vec![position / 2, position % 2]
+                        } else {
+                            vec![position]
+                        };
+                        (indices, parse!(entry))
+                    });
+                library
+                    .insert_explicit_sparse(key(name, rank), data, Atom::Zero)
+                    .unwrap();
+            }
+            library
+        }
+
+        fn leaf(index: usize, slots: &[usize]) -> Net {
+            let (name, rank) = NAMES[index];
+            let key = key(name, rank);
+            let slots = slots
+                .iter()
+                .map(|slot| AbstractIndex::from(*slot))
+                .collect::<Vec<_>>();
+            let structure = key
+                .canonical()
+                .clone()
+                .reindex_storage(&slots)
+                .unwrap()
+                .apply();
+            Net::library_tensor(&structure, key)
+        }
+
+        fn network() -> Net {
+            let [matrix, v, u, w, x] = [
+                leaf(0, &[1, 2]),
+                leaf(1, &[2]),
+                leaf(2, &[1]),
+                leaf(3, &[1]),
+                leaf(4, &[3]),
+            ];
+            let open = (-(matrix * v.clone()) + u.clone().fun(INBUILTS.conj))
+                * w.clone()
+                * x.clone().pow(2);
+            let closed = (u * w + v.clone() * v) * Net::from_scalar(parse!("c")) * x.clone() * x;
+            open + closed + Net::from_scalar(parse!("d"))
+        }
+
+        fn scalar_result(network: &Net) -> Atom {
+            match network.result_scalar().unwrap() {
+                ExecutionResult::One => Atom::num(1),
+                ExecutionResult::Zero => Atom::Zero,
+                ExecutionResult::Val(value) => value.into_owned(),
+            }
+        }
+
+        fn execute_fresh<C>(library: &Lib) -> Atom
+        where
+            C: ContractionStrategy<Store, Lib, Key, Symbol, AbstractIndex>,
+        {
+            let mut network = network();
+            network
+                .execute::<Sequential, C, LibTensor, Lib, FnLib>(library, &functions())
+                .unwrap();
+            scalar_result(&network)
+        }
+
+        fn replay<C>(plan: &ExecutionPlan<Symbol>, library: &Lib) -> Atom
+        where
+            C: ContractionStrategy<Store, Lib, Key, Symbol, AbstractIndex>,
+        {
+            let mut network = network();
+            network
+                .execute_with_plan::<C, LibTensor, Lib, FnLib>(plan, library, &functions())
+                .unwrap();
+            scalar_result(&network)
+        }
+
+        fn replays_like_fresh_execution<C>()
+        where
+            C: ContractionStrategy<Store, Lib, Key, Symbol, AbstractIndex>,
+        {
+            // Common factors of the entries split from a contraction scale its
+            // result, which depends on the values and not on the graph.
+            let factored = library([
+                &["2*a", "4*a", "6*a", "2*a"],
+                &["b", "-b"],
+                &["1+e", "3"],
+                &["a", "2*a"],
+                &["1", "2"],
+            ]);
+            let numeric = library([
+                &["1", "0", "3", "-2"],
+                &["0", "5"],
+                &["2", "0"],
+                &["7", "1"],
+                &["0", "3"],
+            ]);
+            let mut recorded = network();
+            let plan = recorded
+                .execute_recorded::<C, LibTensor, Lib, FnLib>(&factored, &functions())
+                .unwrap();
+            let recorded = scalar_result(&recorded);
+            assert_eq!(recorded, execute_fresh::<C>(&factored));
+            assert_eq!(replay::<C>(&plan, &factored), recorded);
+            for library in [&factored, &numeric] {
+                let difference = replay::<C>(&plan, library) - execute_fresh::<C>(library);
+                assert!(difference.expand().is_zero(), "{difference}");
+            }
+        }
+
+        #[test]
+        fn replay_matches_fresh_execution_with_library_leaves_and_functions() {
+            replays_like_fresh_execution::<MinResultRank>();
+            replays_like_fresh_execution::<MinIntermediateCost>();
+        }
+    }
+}
+
+/// Contractions of residues modulo a prime agree with those of the expressions they come from.
+#[cfg(feature = "symbolica")]
+mod modular_network {
+    use std::sync::OnceLock;
+
+    use num_traits::One;
+    use symbolica::atom::{Atom, AtomCore, Symbol};
+    use symbolica::{parse, symbol};
+
+    use crate::algebra::complex::Complex;
+    use crate::algebra::prime_field::Mersenne61;
+    use crate::network::library::function_lib::{INBUILTS, Panic, SymbolLib};
+    use crate::network::library::symbolic::{ExplicitKey, MapExplicitError, TensorLibrary};
+    use crate::network::parsing::{ParseSettings, ShadowedStructure, StrictTensorFilter};
+    use crate::network::store::{NetworkStore, TensorScalarStoreMapping};
+    use crate::network::tags::SPENSO_TAG;
+    use crate::network::{
+        MinIntermediateCost, MinResultRankWith, Network, PAIR_SCORE_ENTRY_AWARE, Sequential,
+    };
+    use crate::structure::abstract_index::AbstractIndex;
+    use crate::structure::representation::{
+        Euclidean, LibraryRep, Minkowski, RepName, Representation,
+    };
+    use crate::tensors::data::{DataTensor, DenseTensor, StorageTensor};
+    use crate::tensors::parametric::ParamTensor;
+
+    type Residue = Complex<Mersenne61>;
+    type Key = ExplicitKey<AbstractIndex>;
+    type Structure = ShadowedStructure<AbstractIndex>;
+    type AtomTensor = ParamTensor<Structure>;
+    type AtomLibrary = TensorLibrary<ParamTensor<Key>, AbstractIndex>;
+    type AtomNetwork = Network<NetworkStore<AtomTensor, Atom>, Key, Symbol>;
+    type ResidueTensor = DataTensor<Residue, Structure>;
+    type ResidueLibrary = TensorLibrary<DataTensor<Residue, Key>, AbstractIndex>;
+    type ResidueNetwork = Network<NetworkStore<ResidueTensor, Residue>, Key, Symbol>;
+    type Contraction = MinResultRankWith<PAIR_SCORE_ENTRY_AWARE>;
+
+    fn complex(re: i64, im: i64) -> Atom {
+        Atom::num(re) + Atom::i() * im
+    }
+
+    /// The Weyl representation of the Dirac matrices and some vectors, of which `e` is complex.
+    fn library() -> AtomLibrary {
+        let mut library = AtomLibrary::new();
+        library.update_ids();
+        let spinor: Representation<LibraryRep> = Euclidean {}.new_rep(4).cast();
+        let vector: Representation<LibraryRep> = Minkowski {}.new_rep(4).cast();
+        let gamma = [
+            (0, 2, 0, 1, 0),
+            (1, 3, 0, 1, 0),
+            (2, 0, 0, 1, 0),
+            (3, 1, 0, 1, 0),
+            (0, 3, 1, 1, 0),
+            (1, 2, 1, 1, 0),
+            (2, 1, 1, -1, 0),
+            (3, 0, 1, -1, 0),
+            (0, 3, 2, 0, -1),
+            (1, 2, 2, 0, 1),
+            (2, 1, 2, 0, 1),
+            (3, 0, 2, 0, -1),
+            (0, 2, 3, 1, 0),
+            (1, 3, 3, -1, 0),
+            (2, 0, 3, -1, 0),
+            (3, 1, 3, 1, 0),
+        ]
+        .map(|(row, column, index, re, im)| (vec![row, column, index], complex(re, im)));
+        let gamma5 = [-1, -1, 1, 1]
+            .into_iter()
+            .enumerate()
+            .map(|(index, sign)| (vec![index, index], Atom::num(sign)));
+        library
+            .insert_explicit_sparse(
+                Key::from_iter(
+                    [spinor, spinor, vector],
+                    symbol!("modular_network_gamma"),
+                    None,
+                ),
+                gamma,
+                Atom::Zero,
+            )
+            .unwrap();
+        library
+            .insert_explicit_sparse(
+                Key::from_iter([spinor, spinor], symbol!("modular_network_gamma5"), None),
+                gamma5,
+                Atom::Zero,
+            )
+            .unwrap();
+        for (name, components) in [
+            ("p", [(3, 0), (0, 0), (0, 0), (0, 0)]),
+            ("q", [(2, 0), (5, 0), (-1, 0), (7, 0)]),
+            ("r", [(1, 0), (-4, 0), (6, 0), (2, 0)]),
+            ("e", [(2, 1), (-3, 5), (1, -2), (4, 3)]),
+        ] {
+            library
+                .insert_explicit_dense(
+                    Key::from_iter([vector], symbol!(format!("modular_network_{name}")), None),
+                    components.map(|(re, im)| complex(re, im)).to_vec(),
+                )
+                .unwrap();
+        }
+        library
+    }
+
+    fn parsed(expression: &Atom, library: &AtomLibrary) -> AtomNetwork {
+        let settings = ParseSettings {
+            strict_tensor_filter: StrictTensorFilter::ContainsReps,
+            ..Default::default()
+        };
+        AtomNetwork::try_from_view(expression.as_view(), library, &settings).unwrap()
+    }
+
+    /// A chiral trace of four slashed vectors with a conjugated polarization, a mass term and a
+    /// propagator, whose denominator only vanishes after its momentum is contracted.
+    fn network(library: &AtomLibrary) -> AtomNetwork {
+        let expression = parse!(
+            "(2^(1/2)*modular_network_gamma5(euc(4,0),euc(4,1)) + x*g(euc(4,0),euc(4,1)))
+            *modular_network_gamma(euc(4,1),euc(4,2),mink(4,1))*modular_network_p(mink(4,1))
+            *modular_network_gamma(euc(4,2),euc(4,3),mink(4,2))*modular_network_q(mink(4,2))
+            *modular_network_gamma(euc(4,3),euc(4,4),mink(4,3))*modular_network_r(mink(4,3))
+            *modular_network_gamma(euc(4,4),euc(4,0),mink(4,4))
+            *spenso::conj(modular_network_e(mink(4,4)))
+            *(modular_network_p(mink(4,5))*modular_network_p(mink(4,5)) - x^2)^(-1)"
+        );
+        parsed(&expression, library)
+    }
+
+    fn at(network: &AtomNetwork, x: u64) -> ResidueNetwork {
+        network
+            .map_ref_result(
+                |scalar| reduce(scalar, x),
+                |tensor| tensor.map_data_ref_result(|entry| reduce(entry, x)),
+            )
+            .unwrap()
+    }
+
+    fn residues(library: &AtomLibrary) -> ResidueLibrary {
+        let mut residues = library
+            .try_map_explicit(|tensor| tensor.map_data_ref_result(|entry| reduce(entry, 0)))
+            .unwrap();
+        residues.update_ids();
+        residues
+    }
+
+    fn reduce(value: &Atom, x: u64) -> Result<Residue, &'static str> {
+        Residue::reduce_atom(value.as_view(), &|symbol| {
+            (symbol == symbol!("x")).then(|| Mersenne61::new(x))
+        })
+        .ok_or("no residue")
+    }
+
+    #[test]
+    fn residues_contract_as_expressions_do() {
+        let library = library();
+        let network = network(&library);
+
+        let mut functions = Panic::new_lib();
+        functions.insert(INBUILTS.conj, |tensor: AtomTensor| {
+            tensor.map_data_self(|value| value.conj())
+        });
+        let mut exact = network.clone();
+        exact
+            .execute::<Sequential, MinIntermediateCost, _, _, _>(&library, &functions)
+            .unwrap();
+        let exact: Atom = exact.result_scalar().unwrap().into();
+        assert!(exact.contains_symbol(symbol!("x")));
+
+        let mut functions = SymbolLib::<ResidueTensor, Panic, Residue>::new(Panic);
+        functions.insert(INBUILTS.conj, |tensor| {
+            tensor.map_data_self(|value| value.conj())
+        });
+        functions.insert_scalar(INBUILTS.conj, |value| value.conj());
+        let residues = residues(&library);
+
+        let plan = OnceLock::new();
+        for x in [5, 7, 1 << 60] {
+            let expected = reduce(&exact, x).unwrap();
+            assert_ne!(expected, Residue::default());
+            assert_ne!(expected, expected.conj());
+
+            let mut fresh = at(&network, x);
+            fresh
+                .execute::<Sequential, Contraction, _, _, _>(&residues, &functions)
+                .unwrap();
+            assert_eq!(Residue::from(fresh.result_scalar().unwrap()), expected);
+
+            // The first value records the plan that the others replay.
+            let mut recorded = at(&network, x);
+            let own_plan = recorded
+                .execute_recorded::<Contraction, _, _, _>(&residues, &functions)
+                .unwrap();
+            assert_eq!(Residue::from(recorded.result_scalar().unwrap()), expected);
+            let plan = plan.get_or_init(|| own_plan);
+            let mut replayed = at(&network, x);
+            replayed
+                .execute_with_plan::<Contraction, _, _, _>(plan, &residues, &functions)
+                .unwrap();
+            assert_eq!(Residue::from(replayed.result_scalar().unwrap()), expected);
+            assert!(replayed.iter_scalars().all(Residue::is_defined));
+        }
+
+        let shared = OnceLock::new();
+        for x in [5, 7] {
+            let mut planned = at(&network, x);
+            planned
+                .execute_planned::<Contraction, _, _, _>(&shared, &residues, &functions)
+                .unwrap();
+            assert!(shared.get().is_some_and(|plan| plan.operation_count() > 0));
+            assert_eq!(
+                Residue::from(planned.result_scalar().unwrap()),
+                reduce(&exact, x).unwrap()
+            );
+        }
+
+        // At `x^2 = p^2` the propagator divides by zero, which its scalar records.
+        let mut pole = at(&network, 3);
+        pole.execute::<Sequential, Contraction, _, _, _>(&residues, &functions)
+            .unwrap();
+        assert!(!pole.iter_scalars().all(Residue::is_defined));
+        assert!(!Residue::from(pole.result_scalar().unwrap()).is_defined());
+    }
+
+    #[test]
+    fn scalars_record_divisions_by_zero_that_sparse_tensors_drop() {
+        // This is -4/(3 + x), but at 3 the entries of the difference cancel and its contraction
+        // drops them before they meet the undefined propagator. The result is then a defined but
+        // wrong zero, and only the scalars show the division.
+        let library = library();
+        let network = parsed(
+            &parse!(
+                "((x*modular_network_gamma5(euc(4,0),euc(4,1))
+                - 3*modular_network_gamma5(euc(4,0),euc(4,1)))
+                *modular_network_gamma5(euc(4,1),euc(4,2))
+                *(modular_network_p(mink(4,5))*modular_network_p(mink(4,5)) - x^2)^(-1)
+                + modular_network_gamma5(euc(4,0),euc(4,2)))
+                *modular_network_gamma5(euc(4,2),euc(4,3))
+                *modular_network_gamma5(euc(4,3),euc(4,0))"
+            ),
+            &library,
+        );
+        let functions = SymbolLib::<ResidueTensor, Panic, Residue>::new(Panic);
+        let residues = residues(&library);
+        let expected = reduce(&parse!("-4/(3 + x)"), 5).unwrap();
+        for (x, defined, expected) in [(5, true, expected), (3, false, Residue::default())] {
+            let mut network = at(&network, x);
+            network
+                .execute::<Sequential, Contraction, _, _, _>(&residues, &functions)
+                .unwrap();
+            assert_eq!(network.iter_scalars().all(Residue::is_defined), defined);
+            assert_eq!(Residue::from(network.result_scalar().unwrap()), expected);
+        }
+    }
+
+    #[test]
+    fn numeric_broadcast_changing_zero_densifies_sparse_tensors() {
+        let mut library = AtomLibrary::new();
+        library.update_ids();
+        let vec2: Representation<LibraryRep> = Euclidean {}.new_rep(2).cast();
+        library
+            .insert_explicit_sparse(
+                Key::from_iter([vec2], symbol!("sparse_vec_a"), None),
+                [(vec![0], Atom::num(2))],
+                Atom::Zero,
+            )
+            .unwrap();
+        library
+            .insert_explicit_dense(
+                Key::from_iter([vec2], symbol!("dense_vec_b"), None),
+                vec![Atom::num(1), Atom::num(1)],
+            )
+            .unwrap();
+        let residues = residues(&library);
+
+        let shift_one = symbol!("shift_one_broadcast", tag = SPENSO_TAG.broadcast);
+        let expression =
+            parse!("shift_one_broadcast(sparse_vec_a(euc(2,0)))*dense_vec_b(euc(2,0))");
+        let mut network = at(&parsed(&expression, &library), 0);
+
+        let mut functions = SymbolLib::<ResidueTensor, Panic, Residue>::new(Panic);
+        functions.insert(shift_one, |tensor| {
+            tensor.map_data_self(|value| value + Residue::one())
+        });
+        network
+            .execute::<Sequential, Contraction, _, _, _>(&residues, &functions)
+            .unwrap();
+        assert_eq!(
+            Residue::from(network.result_scalar().unwrap()),
+            Residue::new_re(Mersenne61::new(4))
+        );
+    }
+
+    #[test]
+    fn try_map_explicit_rejects_structure_mismatch() {
+        let mut library = AtomLibrary::new();
+        let vec2: Representation<LibraryRep> = Euclidean {}.new_rep(2).cast();
+        let vec3: Representation<LibraryRep> = Euclidean {}.new_rep(3).cast();
+        let expected_key = Key::from_iter([vec2], symbol!("expected_vec"), None);
+        let wrong_key = Key::from_iter([vec3], symbol!("wrong_vec"), None);
+        library
+            .insert_explicit_dense(expected_key.clone(), vec![Atom::num(1), Atom::num(2)])
+            .unwrap();
+        let wrong_tensor = DataTensor::Dense(DenseTensor::fill(
+            wrong_key.canonical().clone(),
+            Residue::one(),
+        ));
+        let error = library
+            .try_map_explicit(|_| Ok::<_, ()>(wrong_tensor.clone()))
+            .err()
+            .unwrap();
+        assert_eq!(
+            error,
+            MapExplicitError::StructureMismatch {
+                expected: Box::new(expected_key.canonical().clone()),
+                actual: Box::new(wrong_key.canonical().clone()),
+            }
+        );
+    }
+
+    #[test]
+    fn missing_functions_of_residues_are_errors() {
+        let functions = SymbolLib::<ResidueTensor, Panic, Residue>::new(Panic);
+        let library = library();
+        assert!(
+            at(&network(&library), 5)
+                .execute::<Sequential, Contraction, _, _, _>(&residues(&library), &functions)
+                .is_err()
+        );
     }
 }

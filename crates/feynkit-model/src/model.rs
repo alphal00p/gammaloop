@@ -2639,6 +2639,12 @@ fn typed_index<T, I: Copy>(
     let mut result = HashMap::with_capacity(values.len());
     for (index, value) in values.iter().enumerate() {
         let name = name(value);
+        if kind.is_symbolic_name() && name.ends_with('_') {
+            return Err(ModelValidationError::TrailingUnderscoreName {
+                kind,
+                name: name.to_owned(),
+            });
+        }
         if result.insert(name.to_owned(), id(index)).is_some() {
             return Err(ModelValidationError::DuplicateName {
                 kind,
@@ -3496,26 +3502,23 @@ mod tests {
     }
 
     #[test]
-    fn coupling_expansion_preserves_literal_wildcard_like_names_on_both_sides() {
-        for name in ["GC1", "GC_"] {
-            let mut definition: Value = serde_json::from_str(&model_json(name)).unwrap();
-            definition["couplings"][0]["name"] = name.into();
-            definition["couplings"][0]["expression"] = "g_".into();
-            definition["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({
-                    "name": "g_", "nature": "external", "parameter_type": "real",
-                    "expression": null, "value": [2.0, 0.0]
-                }));
-            let model = Model::from_json(&definition.to_string()).unwrap();
-            let unrelated = Atom::var(symbol!("other_model::untouched_"));
-            let expression = Atom::var(symbol!(&format!("UFO::{name}"))) + &unrelated;
-            assert_eq!(
-                model.expand_couplings(&expression),
-                Atom::var(symbol!("UFO::g_")) + unrelated
-            );
-        }
+    fn coupling_expansion_leaves_unrelated_wildcard_like_symbols_untouched() {
+        let mut definition: Value = serde_json::from_str(&model_json("GC1")).unwrap();
+        definition["couplings"][0]["expression"] = "g_eff".into();
+        definition["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "g_eff", "nature": "external", "parameter_type": "real",
+                "expression": null, "value": [2.0, 0.0]
+            }));
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        let unrelated = Atom::var(symbol!("other_model::untouched_"));
+        let expression = Atom::var(symbol!("UFO::GC1")) + &unrelated;
+        assert_eq!(
+            model.expand_couplings(&expression),
+            Atom::var(symbol!("UFO::g_eff")) + unrelated
+        );
     }
 
     #[test]
@@ -3565,21 +3568,22 @@ mod tests {
     }
 
     #[test]
-    fn parameter_expansion_treats_trailing_underscores_as_literal_names() {
+    fn parameter_expansion_leaves_unrelated_wildcard_like_symbols_untouched() {
         let mut definition: ModelDefinition = serde_json::from_str(&model_json("GC1")).unwrap();
         let mut external = definition.parameters[1].clone();
-        external.name = "external_".to_owned();
+        external.name = "external_val".to_owned();
         external.lhacode = Some(vec![999]);
         let mut derived = definition.parameters[2].clone();
-        derived.name = "derived_".to_owned();
-        derived.expression = Some("2*external_".to_owned());
-        definition.parameters[2].expression = Some("derived_+mass".to_owned());
+        derived.name = "derived_val".to_owned();
+        derived.expression = Some("2*external_val".to_owned());
+        definition.parameters[2].expression = Some("derived_val+mass".to_owned());
         definition.parameters.extend([external, derived]);
         let model = Model::from_json(&serde_json::to_string(&definition).unwrap()).unwrap();
         let unrelated = Atom::var(symbol!("other_model::unrelated_"));
         let source = Atom::var(symbol!("UFO::double_mass")) + &unrelated;
-        let expected =
-            Atom::var(symbol!("UFO::external_")) * 2 + Atom::var(symbol!("UFO::mass")) + unrelated;
+        let expected = Atom::var(symbol!("UFO::external_val")) * 2
+            + Atom::var(symbol!("UFO::mass"))
+            + unrelated;
         let expanded = model.expand_parameters(&source).unwrap();
         assert_eq!(expanded, expected);
         assert_eq!(model.expand_parameters(&expanded).unwrap(), expanded);
@@ -3806,19 +3810,19 @@ mod tests {
     }
 
     #[test]
-    fn zeroing_underscore_suffixed_mass_does_not_corrupt_other_propagators() {
+    fn zeroing_mass_does_not_corrupt_other_propagators() {
         let mut definition = Model::from_json(&model_json("GC1"))
             .unwrap()
             .into_definition();
-        definition.parameters[1].name = "mass_".to_owned();
-        definition.parameters[2].expression = Some("2*mass_".to_owned());
+        definition.parameters[1].name = "mass_s".to_owned();
+        definition.parameters[2].expression = Some("2*mass_s".to_owned());
         let mut other_mass = definition.parameters[1].clone();
         other_mass.name = "other_mass".to_owned();
         other_mass.lhacode = Some(vec![2]);
         other_mass.value = Some(ComplexValue::new(5.0, 0.0));
         definition.parameters.push(other_mass);
 
-        definition.particles[0].mass = "mass_".to_owned();
+        definition.particles[0].mass = "mass_s".to_owned();
         let mut r = definition.particles[0].clone();
         r.pdg_code = 2;
         r.name = "r".to_owned();
@@ -3830,11 +3834,11 @@ mod tests {
         s2.pdg_code = 3;
         s2.name = "s2".to_owned();
         s2.antiname = "s2".to_owned();
-        s2.mass = "mass_".to_owned();
+        s2.mass = "mass_s".to_owned();
         s2.propagator = None;
         definition.particles.extend([r, s2]);
 
-        definition.propagators[0].denominator = "P^2-mass_^2".to_owned();
+        definition.propagators[0].denominator = "P^2-mass_s^2".to_owned();
         definition.propagators.push(PropagatorDefinition {
             name: "r_prop".to_owned(),
             particle: "r".to_owned(),
@@ -4080,6 +4084,74 @@ mod tests {
                 }
             )) if name == "FF1"
         ));
+    }
+
+    #[test]
+    fn rejects_trailing_underscore_symbolic_names() {
+        let base = Model::from_json(&model_json("GC1")).unwrap();
+
+        let mut definition = base.clone().into_definition();
+        let mut parameter = definition.parameters[1].clone();
+        parameter.name = "g_".to_owned();
+        definition.parameters.push(parameter);
+        assert!(matches!(
+            Model::new(definition),
+            Err(ModelError::Validation(
+                ModelValidationError::TrailingUnderscoreName {
+                    kind: EntityKind::Parameter,
+                    ref name,
+                }
+            )) if name == "g_"
+        ));
+
+        let mut definition = base.clone().into_definition();
+        let mut coupling = definition.couplings[0].clone();
+        coupling.name = "GC_".to_owned();
+        definition.couplings.push(coupling);
+        assert!(matches!(
+            Model::new(definition),
+            Err(ModelError::Validation(
+                ModelValidationError::TrailingUnderscoreName {
+                    kind: EntityKind::Coupling,
+                    ref name,
+                }
+            )) if name == "GC_"
+        ));
+
+        let mut definition = base.clone().into_definition();
+        let mut function = definition.functions[0].clone();
+        function.name = "twice_".to_owned();
+        definition.functions.push(function);
+        assert!(matches!(
+            Model::new(definition),
+            Err(ModelError::Validation(
+                ModelValidationError::TrailingUnderscoreName {
+                    kind: EntityKind::ModelFunction,
+                    ref name,
+                }
+            )) if name == "twice_"
+        ));
+
+        let mut definition = base.clone().into_definition();
+        let mut form_factor = definition.form_factors[0].clone();
+        form_factor.name = "FF_".to_owned();
+        definition.form_factors.push(form_factor);
+        assert!(matches!(
+            Model::new(definition),
+            Err(ModelError::Validation(
+                ModelValidationError::TrailingUnderscoreName {
+                    kind: EntityKind::FormFactor,
+                    ref name,
+                }
+            )) if name == "FF_"
+        ));
+
+        // Internal underscores remain allowed.
+        let mut definition = base.into_definition();
+        let mut parameter = definition.parameters[1].clone();
+        parameter.name = "g_eff".to_owned();
+        definition.parameters.push(parameter);
+        assert!(Model::new(definition).is_ok());
     }
 
     #[test]

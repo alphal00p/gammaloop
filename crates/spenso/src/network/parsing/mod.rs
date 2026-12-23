@@ -1776,11 +1776,7 @@ impl<Aind: AbsInd + DummyAind + ParseableAind + 'static> ParamNet<Aind> {
         let mut construction = Construction::new();
         let mut results = HashMap::new();
         let mut roots = Vec::new();
-        let mut functions = SymbolLib {
-            functions: HashMap::new(),
-            scalar_functions: HashMap::new(),
-            _missing: ErroringLibrary::<Symbol>::new(),
-        };
+        let mut functions = SymbolLib::new(ErroringLibrary::<Symbol>::new());
         let mut result_heads = HashMap::new();
         // SymbolBuilder::build_group reserves all names under Symbolica's state
         // lock and rejects existing symbols, including ones with user hooks.

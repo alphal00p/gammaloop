@@ -1,4 +1,5 @@
-# Scalar route coverage and all-mode evaluator construction/runtime probes.
+# Scalar route coverage, all-mode evaluator construction/runtime probes, exact
+# diagram grouping and native `idenso` operations.
 [settings]
 schema_version = 2
 pairs = 5
@@ -103,6 +104,16 @@ discrete_dim = [0, 0]
 inputs = ["benchmarks/performance/gamma-star-ddbar-top-bubble.dot"]
 points = [[0.3684805278343727, 0.20242350926484026, 0.48242524836619227, 0.3919994435419629, 0.14345675651437087, 0.47075342347077187], [0.23, 0.31, 0.41, 0.53, 0.67, 0.79]]
 
+# Diagram generation with exact numerator grouping, without integrands. The
+# correctness vector is a digest of the exact groups in the saved state.
+[grouping]
+card = "ew-diagram-grouping.toml"
+required_metrics = ["generation_seconds", "generation_peak_ram_bytes"]
+correctness_tolerance = { absolute = 0.0, relative = 0.0 }
+
+[grouping.corpus]
+inputs = []
+
 [routes.orientation-3d]
 explicit_orientation_sum_only = false
 summed = true
@@ -179,6 +190,10 @@ graph_name = "GL1"
 family = "tensor-reduction"
 process = "gamma_star_ddbar"
 graph_name = "top_bubble_vertex"
+
+[workloads.ew-diagram-grouping]
+family = "grouping"
+integrands = ["cross_sections/epem_ttx/NNLO", "amplitudes/photon_self_energy/EW"]
 
 # Operations of the `idenso` crate that no CLI card reaches. `idenso_sample.rs`
 # owns each case's workload; the runner compares its exact canonical results.
