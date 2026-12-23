@@ -427,15 +427,29 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
         let scaled_gap = gap.clone() * u.constant(&edge);
         if edge < edge.one() / edge.from_usize(2) {
             let normalization = gamma_series(order, &edge);
-            return gap.pow(order as u64) * gamma_series(order, &scaled_gap)
-                / u.constant(&normalization);
+            // Reserve exact power-of-two headroom so every intermediate derivative
+            // `d/dt [x^k S_N(x R²) / S_N(R²)]` stays strictly below `|x'| ≤ f64::MAX` for all
+            // `1 ≤ k ≤ N` and `R² < 1/2`, then restore the exponent exactly after the loop.
+            let headroom = if order >= 2 {
+                (order + 1).next_power_of_two().trailing_zeros() as i32
+            } else {
+                0
+            };
+            let mut value = scale_pow2(
+                gamma_series(order, &scaled_gap).div_scalar(&normalization),
+                -headroom,
+            );
+            for _ in 0..order {
+                value *= gap;
+            }
+            return scale_pow2(value, headroom);
         }
         let gaussian_damp = (-(u.clone() * u.constant(ratio)).pow(2)).exp();
         if gaussian_damp.value().is_zero() {
             return u.zero();
         }
         let normalization = regularized_lower_gamma(order, &edge);
-        gaussian_damp * regularized_lower_gamma(order, &scaled_gap) / u.constant(&normalization)
+        (gaussian_damp * regularized_lower_gamma(order, &scaled_gap)).div_scalar(&normalization)
     }
 
     /// The slope `u·∂_u b̃_N` of [`Self::hard_damp`] for `N ≥ 1`,
@@ -452,9 +466,24 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
         let u_sq = u.clone() * u;
         if edge < edge.one() / edge.from_usize(2) {
             let normalization = gamma_series(order, &edge);
-            return -((u_sq * gap.pow(order as u64 - 1) * gamma_series(order - 1, &scaled_gap))
-                .div_scalar(&normalization)
-                * u.from_usize(2 * order));
+            let headroom = if order >= 2 {
+                (order + 1).next_power_of_two().trailing_zeros() as i32
+            } else {
+                0
+            };
+            let mut value = scale_pow2(
+                gamma_series(order - 1, &scaled_gap).div_scalar(&normalization),
+                -headroom,
+            );
+            if order >= 2 {
+                value *= u_sq * gap;
+                for _ in 2..order {
+                    value *= gap;
+                }
+            } else {
+                value *= u_sq;
+            }
+            return scale_pow2(-(value * u.from_usize(2 * order)), headroom);
         }
         let gaussian = (u.clone() * u.constant(ratio)).pow(2);
         let gaussian_damp = (-gaussian.clone()).exp();
@@ -462,9 +491,9 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
             return u.zero();
         }
         let normalization = regularized_lower_gamma(order, &edge);
-        -(gaussian_damp * u.from_usize(2) * gaussian)
-            * regularized_lower_gamma(order - 1, &scaled_gap)
-            / u.constant(&normalization)
+        -((gaussian_damp * gaussian * regularized_lower_gamma(order - 1, &scaled_gap))
+            .div_scalar(&normalization)
+            * u.from_usize(2))
     }
 
     fn zero(&self) -> RaisedPoleDamper<X> {
@@ -2457,6 +2486,107 @@ mod tests {
                 && (damper_gap.values[1].0 - expected_gap).abs() <= 1.0e-12 * expected_gap,
             "extreme gap derivative: expected {expected_gap:e}, got {:e}",
             damper_gap.values[1].0
+        );
+
+        // With gaussian_width = 2.25 (R = 2/3, R² = 4/9 < 1/2), dividing the gamma series by
+        // S_N(R²) > 1 before multiplying by gap^N avoids overflowing > 2 * 2^1023 on both the
+        // simple damper (N = 1) and the raised base damper (N = 2).
+        let mid_edge_settings = UVLocalisationSettings {
+            gaussian_width: 2.25,
+            ..settings.clone()
+        };
+        let radius_gap_dual = new_from_values(&shape, &[F(radius_gap), F(radius_gap)]);
+        let radius_star_dual = new_from_values(&shape, &[F(radius_star), F(1.5)]);
+        let simple_mid = evaluate_uv_damper_dual(
+            &radius_gap_dual,
+            &radius_star_dual,
+            &F(1.0),
+            &mid_edge_settings,
+            1,
+        );
+        let raised_mid = evaluate_raised_pole_damper(
+            &radius_gap_dual,
+            &radius_star_dual,
+            &F(1.0),
+            &mid_edge_settings,
+            1,
+        );
+        let r_sq = (1.5_f64 / 2.25_f64).powi(2);
+        let u_val = 5.0_f64 / 8.0_f64;
+        let u_prime_over_2_1023 = -31.0_f64 / 24.0_f64;
+        let exp_u2_r2 = (-(u_val * u_val) * r_sq).exp();
+        let p1_r2 = 1.0 - (-r_sq).exp();
+        let p2_r2 = 1.0 - (1.0 + r_sq) * (-r_sq).exp();
+        let p1_gap_r2 = 1.0 - (-(1.0 - u_val * u_val) * r_sq).exp();
+        let expected_simple_mid =
+            (-2.0 * u_val * r_sq * exp_u2_r2 / p1_r2) * u_prime_over_2_1023 * 2.0_f64.powi(1023);
+        let expected_raised_mid = (-2.0 * u_val * r_sq * exp_u2_r2 * p1_gap_r2 / p2_r2)
+            * u_prime_over_2_1023
+            * 2.0_f64.powi(1023);
+        assert!(
+            simple_mid.values[1].0.is_finite()
+                && (simple_mid.values[1].0 - expected_simple_mid).abs()
+                    <= 1.0e-12 * expected_simple_mid,
+            "mid-edge simple damper deriv: expected {expected_simple_mid:e}, got {:e}",
+            simple_mid.values[1].0
+        );
+        assert!(
+            raised_mid.damp.values[1].0.is_finite()
+                && (raised_mid.damp.values[1].0 - expected_raised_mid).abs()
+                    <= 1.0e-12 * expected_raised_mid,
+            "mid-edge raised base damper deriv: expected {expected_raised_mid:e}, got {:e}",
+            raised_mid.damp.values[1].0
+        );
+
+        // Raising r*' from 1.5 to 1.53125 pushes (gap²)' above 2 * 2^1023, so multiplying the
+        // normalized gamma series by `gap` one factor at a time avoids overflowing before
+        // normalization takes effect.
+        let radius_star_tight = new_from_values(&shape, &[F(radius_star), F(1.53125)]);
+        let raised_tight = evaluate_raised_pole_damper(
+            &radius_gap_dual,
+            &radius_star_tight,
+            &F(1.0),
+            &mid_edge_settings,
+            1,
+        );
+        let expected_raised_tight = expected_raised_mid * (1.53125 / 1.5);
+        assert!(
+            raised_tight.damp.values[1].0.is_finite()
+                && (raised_tight.damp.values[1].0 - expected_raised_tight).abs()
+                    <= 1.0e-12 * expected_raised_tight,
+            "mid-edge tight raised base damper deriv: expected {expected_raised_tight:e}, got {:e}",
+            raised_tight.damp.values[1].0
+        );
+
+        // At r = r' = (523/256) r* (u = 89/128) and r*' = 3243/2048, even the first `value *= gap`
+        // step would reach ~2.0009 * 2^1023 without power-of-two headroom, though the final N = 2
+        // raised base derivative (~1.9910 * 2^1023) is finite.
+        let radius_headroom = (523.0 / 256.0) * radius_star;
+        let radius_headroom_dual =
+            new_from_values(&shape, &[F(radius_headroom), F(radius_headroom)]);
+        let radius_star_headroom = new_from_values(&shape, &[F(radius_star), F(3243.0 / 2048.0)]);
+        let raised_headroom = evaluate_raised_pole_damper(
+            &radius_headroom_dual,
+            &radius_star_headroom,
+            &F(1.0),
+            &mid_edge_settings,
+            1,
+        );
+        let u_headroom = 89.0_f64 / 128.0_f64;
+        let u_prime_headroom_over_2_1023 =
+            -(523.0_f64 / 256.0_f64) * (3243.0_f64 / 2048.0_f64) / 2.25;
+        let exp_u2_r2_headroom = (-(u_headroom * u_headroom) * r_sq).exp();
+        let p1_gap_r2_headroom = 1.0 - (-(1.0 - u_headroom * u_headroom) * r_sq).exp();
+        let expected_raised_headroom =
+            (-2.0 * u_headroom * r_sq * exp_u2_r2_headroom * p1_gap_r2_headroom / p2_r2)
+                * u_prime_headroom_over_2_1023
+                * 2.0_f64.powi(1023);
+        assert!(
+            raised_headroom.damp.values[1].0.is_finite()
+                && (raised_headroom.damp.values[1].0 - expected_raised_headroom).abs()
+                    <= 1.0e-12 * expected_raised_headroom,
+            "mid-edge headroom raised base damper deriv: expected {expected_raised_headroom:e}, got {:e}",
+            raised_headroom.damp.values[1].0
         );
     }
 
