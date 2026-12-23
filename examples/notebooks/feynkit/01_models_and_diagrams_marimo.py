@@ -103,14 +103,16 @@ def _(mo):
     mo.md(r"""
     ## Model-owned generation and inclusive loop ranges
 
-    `Model.process(...).amplitude(loops=(0, 1))` defines the request using an
-    inclusive loop interval (equivalent to `hep.diagram.Loops.total((0, 1))`). External
-    states may use `Particle` objects from that model directly. A cross-section
-    request instead uses `.cross_section(loops=...)` (counting sewn forward-graph
-    loops, equivalent to `hep.diagram.Loops.forward(...)`); it constructs sewn
-    graphs without integrating phase space. `generate()` retains compact prepared
-    assignments; `request.build(...)` runs generation and numerator construction
-    together in one call.
+    Each `Process` method is named after what it returns.
+    `process.generate_diagrams(loops=(0, 1))` generates the diagrams with their
+    numerators over an inclusive loop interval (equivalent to
+    `hep.diagram.Loops.total((0, 1))`), and `process.amplitude(...)` returns
+    their coherent sum. External states may use `Particle` objects from that
+    model directly. `process.cross_section(loops=...)` instead counts sewn
+    forward-graph loops (equivalent to `hep.diagram.Loops.forward(...)`); it
+    constructs sewn graphs without integrating phase space.
+    `process.amplitude_request(...)` returns a reusable request whose
+    `generate()` retains compact prepared assignments without numerators.
     """)
     return
 
@@ -131,32 +133,38 @@ def _(model):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Reuse immutable `hep.diagram.TopologyRules`, `Loops`, and `Orders`
-    specifications. Execution settings and progress belong to
-    `hep.diagram.Run`, which shows progress bars automatically in notebooks and
-    also accepts a custom progress callback.
+    Selection options are plain keywords on `process.generate_diagrams(...)`. The loop
+    interval mixes tree and one-loop diagrams, so strict 1PI (`one_pi=True`)
+    would remove the tree-level exchanges. Instead, `amputated=True` keeps
+    reducible trees while vetoing external-leg self-energies, tadpoles and
+    snails, and `one_pi="loops"` requires one-particle irreducibility only for
+    the loop diagrams. Diagram naming is requested inline via `name_prefix="D"`.
 
-    The loop interval mixes tree and one-loop diagrams, so strict 1PI
-    (`TopologyRules.one_pi()`) would remove the tree-level exchanges. Instead,
-    `TopologyRules.amputated(...)` keeps reducible trees while vetoing
-    external-leg self-energies, tadpoles and snails, and
-    `bridges=hep.diagram.Bridges.one_pi_in_loops()` requires one-particle
-    irreducibility only for the loop diagrams. Diagram naming is requested
-    inline via `naming="D"`.
+    To share one selection across several requests, build the immutable
+    `hep.diagram.TopologyRules`, `Restrict`, `Loops`, and `Orders`
+    specifications once and pass them as `topology=`, `restrict=`, `loops=`
+    or `orders=`; the cell below checks that a reusable `TopologyRules`
+    matches the inline keywords, read back with the request method
+    `topology()`.
+    Execution settings and progress belong to `hep.diagram.Run`, which shows
+    progress bars automatically in notebooks and also accepts a custom progress
+    callback; `threads=4` is the shorthand for a worker limit alone.
     """)
     return
 
 
 @app.cell
 def _(hep, process):
-    _request = process.amplitude(
-        loops=(0, 1),
-        topology=hep.diagram.TopologyRules.amputated(
-            max_vertices=3,
-            bridges=hep.diagram.Bridges.one_pi_in_loops(),
-        ),
+    generated = process.generate_diagrams(
+        loops=(0, 1), amputated=True, max_vertices=3, one_pi="loops", name_prefix="D"
     )
-    generated = _request.build(naming="D")
+    _shared_rules = hep.diagram.TopologyRules.amputated(
+        max_vertices=3, bridges="one_pi_in_loops"
+    )
+    _request = process.amplitude_request(
+        loops=(0, 1), amputated=True, max_vertices=3, one_pi="loops"
+    )
+    assert repr(_request.topology()) == repr(_shared_rules)
     generated
     return (generated,)
 

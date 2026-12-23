@@ -87,50 +87,40 @@ def _():
     mo.md("""
     ## Generate the graphs
 
-    The generator supplies the Feynman rules, fermion and ghost arrows,
-    symmetry factors, and momentum routing. Generate the diagrams once, then
-    select a topology to inspect its numerator and displayed graph. The
-    explorer's `value` is the selected `FeynmanDiagram`, used as `diagram` below.
+    `hep.Model.qcd(quarks=["d"], massless=["d"])` is QCD with a single
+    massless flavor in one call. `process.generate_diagrams(...)` returns the
+    `FeynmanDiagramSet` it is named after: the generator supplies the Feynman
+    rules, fermion and ghost arrows, symmetry factors, and momentum routing,
+    and `name_prefix="D"` gives every diagram a canonical name. Generate the
+    diagrams once, then select a topology to inspect its numerator and
+    displayed graph. The explorer's `value` is the selected `FeynmanDiagram`,
+    used as `diagram` below.
 
-    `TopologyRules.one_pi(snails=Veto.massless())` states the selection
-    directly. Strict 1PI forbids every bridge, an internal propagator whose cut
+    `one_pi=True, snails="massless"` states the selection directly. Strict
+    1PI forbids every bridge, an internal propagator whose cut
     disconnects the graph. Self-energy insertions on the external gluons and
     tadpoles both hang off such a bridge, so 1PI already removes them and needs
     no `self_energies` or `tadpoles` veto. Snails, loops closing on a single
     four-gluon vertex, create no bridge and are vetoed explicitly; being
     massless, they are scaleless.
 
-    Because every internal particle is massless, `Veto.massless()` and
-    `Veto.all()` reject the same snails. At a fixed loop order,
-    `Bridges.one_pi_in_loops()` coincides with `Bridges.one_pi()`. The longer
-    spelling `TopologyRules.amputated(bridges=Bridges.one_pi_in_loops())`
-    therefore generates exactly the same graphs.
+    Because every internal particle is massless, `snails="massless"` and
+    `snails="all"` reject the same snails. At a fixed loop order,
+    `one_pi="loops"` coincides with `one_pi=True`. The longer spelling
+    `amputated=True, one_pi="loops"` therefore generates exactly the same
+    graphs. QGRAF users can write `qgraf=["onepi", "nosnail"]` for the same
+    selection.
     """)
     return
 
 
 @app.cell
 def _():
-    def gluon_self_energy(process, loops):
-        return process.amplitude(
-            loops=loops,
-            restrict=hep.diagram.Restrict().exclude_particles(
-                ["u", "c", "s", "t", "b"]
-            ),
-            topology=hep.diagram.TopologyRules.one_pi(
-                snails=hep.diagram.Veto.massless()
-            ),
-        )
-
-    return (gluon_self_energy,)
-
-
-@app.cell
-def _(gluon_self_energy):
-    model = hep.Model.qcd().with_massless(["d"])
-
+    model = hep.Model.qcd(quarks=["d"], massless=["d"])
     process = model.process(["g"], ["g"])
-    generation_result = gluon_self_energy(process, 4).build(naming="D")
+    generation_result = process.generate_diagrams(
+        loops=4, one_pi=True, snails="massless", name_prefix="D"
+    )
     process
     return generation_result, model, process
 
@@ -267,7 +257,7 @@ def _():
     ## Survey the whole collection
 
     The explorer inspects one graph at a time; a real calculation loops over
-    all of them. Iterating a `BuiltDiagramSet` yields `FeynmanDiagram` objects
+    all of them. Iterating a `FeynmanDiagramSet` yields `FeynmanDiagram` objects
     without building their aggregate numerators, so classifying thousands of
     graphs by the particles on their internal lines is cheap.
     """)
@@ -298,7 +288,7 @@ def _():
     The function below bundles the steps applied to the selected graph: graph
     weight and coupling expansion, the $g_{\mu\nu}\delta_{ab}/8$ projector,
     and reduction to dot products. Applying it to every two-loop graph of the
-    same request shows how a multi-diagram calculation proceeds while keeping
+    same selection shows how a multi-diagram calculation proceeds while keeping
     the notebook fast; the four-loop set uses the same loop.
     """)
     return
@@ -324,8 +314,10 @@ def _(model):
 
 
 @app.cell
-def _(gluon_self_energy, process):
-    two_loop_graphs = gluon_self_energy(process, 2).build(naming="D")
+def _(process):
+    two_loop_graphs = process.generate_diagrams(
+        loops=2, one_pi=True, snails="massless", name_prefix="D"
+    )
     two_loop_graphs
     return (two_loop_graphs,)
 

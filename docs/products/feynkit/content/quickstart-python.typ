@@ -17,29 +17,54 @@ Every example in this manual imports the module as `hep`.
 
 == The pipeline at a glance
 
-A calculation always follows the same five objects:
+Each `Process` method is named after what it returns. The direct path takes three objects
+from a model to a result:
 
 #table(
   columns: (auto, 1fr, 1fr),
   table.header([Object], [Created by], [What it holds]),
-  [`hep.Model`], [`hep.Model.qed()`, `hep.Model.qcd()`, `hep.UfoLoader`, JSON],
+  [`hep.Model`], [`hep.Model.qed(...)`, `hep.Model.qcd(...)`, `hep.UfoLoader`, JSON],
   [Particles, parameters, couplings and vertex rules],
   [`hep.Process`], [`model.process(incoming, outgoing)`],
   [Validated external states],
-  [`hep.diagram.Request`], [`process.amplitude(...)` or `process.cross_section(...)`],
-  [Loop order, coupling orders, restrictions, topology rules and filters; no work is done yet],
-  [`hep.diagram.BuiltDiagramSet`], [`request.build()`],
+  [`hep.diagram.FeynmanDiagramSet`], [`process.generate_diagrams(...)`],
   [Complete diagrams with numerators, a generation report and interference rules],
-  [`hep.FeynmanDiagram` / `hep.Amplitude`], [indexing the set / `built.into_amplitude()`],
-  [One diagram's expressions and graph, or the coherent sum of all diagrams],
+  [`hep.FeynmanDiagram`], [indexing or iterating the set],
+  [One diagram's expressions and graph],
+  [`hep.Amplitude`], [`process.amplitude(...)` or `diagrams.to_amplitude()`],
+  [The coherent sum of all diagrams],
 )
 
-`request.build()` is the one-call path. Two optional staged entry points let you look before
-paying for numerators: `request.generate()` returns a compact `hep.diagram.DiagramSet`
-(topologies and particle assignments, no numerators), and `generated.route()` returns a
-`hep.diagram.RoutedSet` with momentum routing and canonical names, ready for selection before
-`routed.numerators()` builds the same `BuiltDiagramSet`. `request.count()` gives exact totals
-without building anything.
+`process.cross_section(...)` is the forward-scattering counterpart of
+`process.generate_diagrams(...)` and also returns a `FeynmanDiagramSet`. All three eager
+methods take the selection keywords of the next sections, together with numerator keywords
+such as `name_prefix="D"` and execution keywords such as `threads=4`.
+
+The staged path describes the same selection as a lazy request, to count, explain, filter with
+Python predicates or inspect before paying for numerators:
+
+#table(
+  columns: (auto, 1fr, 1fr),
+  table.header([Object], [Created by], [What it holds]),
+  [`hep.diagram.AmplitudeRequest`], [`process.amplitude_request(...)`],
+  [Loop order, coupling orders, restrictions, topology rules and hooks; no work is done yet],
+  [`hep.diagram.Counts`], [`request.count()`],
+  [Exact totals, without constructing any diagram],
+  [`hep.diagram.DiagramSet`], [`request.generate()`],
+  [Topologies and particle assignments, no numerators],
+  [`hep.diagram.RoutedSet`], [`generated.route()`],
+  [Momentum routing and canonical names, ready for selection],
+  [`hep.diagram.FeynmanDiagramSet`], [`routed.apply_feynman_rules()`],
+  [The same complete diagrams as `process.generate_diagrams(...)`],
+  [`hep.Amplitude`], [`diagrams.to_amplitude()`],
+  [The coherent sum of all diagrams],
+)
+
+Requests are immutable. Fluent methods such as `request.one_pi()`, `request.snails("massless")`
+or `request.exclude_particles([...])` return a refined request and leave the original unchanged.
+`request.generate_diagrams()` and `request.amplitude()` jump straight to the end of the staged
+path, `generated.apply_feynman_rules()` skips routing, and
+`process.cross_section_request(...)` returns the `hep.diagram.CrossSectionRequest` counterpart.
 
 The package root re-exports these entry points together with `UfoLoader`, `SquaredAmplitude`,
 `Kinematics`, `FourMomentum`, `TensorReducer`, `IntegralFamily`, `Symbols` and `FeynkitError`.
@@ -51,7 +76,7 @@ Everything else lives in a domain submodule:
 == A squared matrix element in three calls
 
 The tree-level QED process $e^- e^+ -> mu^- mu^+$ goes from a built-in model to the
-textbook unpolarized result. Masses are set to zero so the answer is the familiar
+textbook unpolarized result. The electron and muon are massless so the answer is the familiar
 $overline(|cal(M)|^2) = 2 e^4 (t^2 + u^2) \/ s^2$:
 
 // docs-example: compile feynkit-community-quickstart
@@ -59,10 +84,8 @@ $overline(|cal(M)|^2) = 2 e^4 (t^2 + u^2) \/ s^2$:
 from symbolica import S
 import symbolica.community.hepkit as hep
 
-model = hep.Model.qed().with_massless(["e-", "mu-"])
-process = model.process(["e-", "e+"], ["mu-", "mu+"])
-diagrams = process.amplitude(loops=0).build(naming="D")
-amplitude = diagrams.into_amplitude()
+model = hep.Model.qed(massless=["e-", "mu-"])
+amplitude = model.process(["e-", "e+"], ["mu-", "mu+"]).amplitude(loops=0)
 
 # Average the incoming spins, sum the outgoing ones and close the color slots.
 unpolarized = amplitude.squared().sum_spins(average_initial=True).sum_colors()
@@ -90,35 +113,38 @@ assert (matrix_element - expected).replace(u, -s - t).together() == 0
 print(matrix_element.replace(u, -s - t).together())
 ```
 
-The three generation calls are `model.process`, `process.amplitude(loops=0)` and
-`request.build`; `into_amplitude()` sums the single $s$-channel photon diagram coherently. The
-`Amplitude` keeps external spinors as open spin ports, includes each diagram's overall factor
-and propagators, and expands named couplings. `squared()` pairs it with its conjugate, and
-`sum_spins(average_initial=True)` closes every spin port, dividing by the four incoming spin
-states. `leg.momentum` is the unindexed external momentum $P_i$ used in the dot products, so
-the same three lines build the kinematics for any $2 -> 2$ process. Flux, phase space and
-identical-particle factors stay explicit. The
+The three calls are `hep.Model.qed`, `model.process` and `process.amplitude(loops=0)`, which
+generates the single $s$-channel photon diagram and sums it coherently into a `hep.Amplitude`.
+`massless=["e-", "mu-"]` zeroes the two lepton masses; `fermions=[...]` would also drop the
+other charged fermions. The `Amplitude` keeps external spinors as open spin ports, includes
+each diagram's overall factor and propagators, and expands named couplings. `squared()` pairs
+it with its conjugate, and `sum_spins(average_initial=True)` closes every spin port, dividing by
+the four incoming spin states. `leg.momentum` is the unindexed external momentum $P_i$ used in
+the dot products, so the same three lines build the kinematics for any $2 -> 2$ process. Flux,
+phase space and identical-particle factors stay explicit. The
 #link("guides/showcases/amplitudes/")[amplitudes showcase] continues this calculation in a
 notebook, and #link("tutorial/")[the tutorial] documents the amplitude conventions.
 
-== A one-loop one-particle-irreducible diagram
+== A one-loop one-particle-irreducible self-energy
 
-`hep.diagram.TopologyRules.one_pi()` keeps only one-particle-irreducible (1PI) diagrams:
-no internal propagator may disconnect the diagram when cut. For the one-loop photon
-self-energy it leaves one fermion bubble per charged flavour of the QED model:
+`hep.Model.qcd(quarks=["d"], massless=["d"])` is QCD with a single massless quark flavor in one
+call. Selection options are plain keywords of `process.generate_diagrams(...)`. `one_pi=True`
+keeps only one-particle-irreducible (1PI) diagrams: no internal propagator may disconnect the
+diagram when cut. `snails="massless"` also drops the scaleless four-gluon snail, leaving the
+gluon, ghost and quark loops of the one-loop gluon self-energy. `name_prefix="D"` gives every
+diagram a canonical name and `threads=4` limits the native workers:
 
 ```python
 import symbolica.community.hepkit as hep
 
-model = hep.Model.qed()
-vacuum_polarization = model.process(["a"], ["a"]).amplitude(
-    loops=1,
-    topology=hep.diagram.TopologyRules.one_pi(),
+model = hep.Model.qcd(quarks=["d"], massless=["d"])
+gluon = model.process(["g"], ["g"])
+self_energy = gluon.generate_diagrams(
+    loops=1, one_pi=True, snails="massless", name_prefix="D", threads=4
 )
-bubbles = vacuum_polarization.build(naming="D")
-print(bubbles.report)
+print(self_energy.report)
 
-bubble = bubbles[0]
+bubble = self_energy[0]
 bubble.validate()
 assert bubble.loop_count == 1
 numerator = bubble.numerator_expression(in_lmb=True)
@@ -132,10 +158,17 @@ print(cff.to_expression())
 ```
 
 Strict 1PI also removes tree-level exchanges, so it suits a fixed loop order. Use
-`hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops())` to keep tree
-diagrams in a range such as `loops=(0, 1)`. For one-particle-reducible amplitudes,
-`hep.diagram.TopologyRules.amputated()` keeps reducible diagrams but vetoes self-energy
-insertions on external legs, tadpoles and snails.
+`one_pi="loops"` to keep tree diagrams in a range such as `loops=(0, 1)`. For
+one-particle-reducible amplitudes, `amputated=True` keeps reducible diagrams but vetoes
+self-energy insertions on external legs, tadpoles and snails. Field keywords refine either
+choice, for example `one_pi=True, snails="massless"` as above, and `qgraf=["onepi", "nosnail"]`
+accepts the QGRAF option names `"onepi"`, `"onshell"`, `"notadpole"` and `"nosnail"`.
+
+The same keywords build reusable specification objects. When several requests share a
+selection, create `hep.diagram.TopologyRules.one_pi(snails="massless")`,
+`hep.diagram.Restrict(exclude_particles=["u", "d"])` or `hep.diagram.Run(threads=4)` once and
+pass them as `topology=`, `restrict=` and `run=`; each group takes either the object or its
+keywords, not both. The #link("tutorial/")[tutorial] lists every keyword.
 
 A diagram's numerator, denominator and overall factor are separate Symbolica expressions;
 multiply all three, together with `numerator_prefactor_expression()`, for the complete
@@ -152,97 +185,119 @@ return type in editors and type checkers.
 == Filter diagrams while they are generated
 
 Built-in criteria cover loop orders, coupling orders, particles, vertices and topology. For
-anything else, register a Python predicate on the request. Generation calls it on partial
-states and drops whatever it rejects before numerators are built:
+anything else, describe the selection as a request and register a Python predicate on it.
+`gluon.amplitude_request(loops=1).one_pi().snails("massless")` is the fluent spelling of the
+keywords above. Generation calls the predicate on partial states and drops whatever it rejects
+before numerators are built:
 
 ```python
-request = model.process(["a"], ["a"]).amplitude(
-    loops=1,
-    topology=hep.diagram.TopologyRules.one_pi(),
-)
+request = gluon.amplitude_request(loops=1).one_pi().snails("massless")
 
 @request.prune_dressings
-def leptons_only(view):
+def no_quarks(view):
     # Hereditary: once a quark is assigned, every refinement still contains it.
     return all(
-        abs(stub.data.pdg_code) in (11, 13, 15, 22)
+        not 1 <= abs(stub.data.pdg_code) <= 6
         for _, _, stub in view.edges()
         if stub is not None
     )
 
-@request.select
-def has_tau(view):
+gauge_loops = request.generate_diagrams(name_prefix="D")
+
+quark_request = gluon.amplitude_request(loops=1).one_pi().snails("massless")
+
+@quark_request.select
+def has_quark(view):
     # Not hereditary ("contains"), so it runs only on complete diagrams.
     return any(
-        stub is not None and abs(stub.data.pdg_code) == 15
+        stub is not None and 1 <= abs(stub.data.pdg_code) <= 6
         for _, _, stub in view.edges()
     )
 
-tau_bubble = request.build(naming="D")
-assert len(tau_bubble) == 1
+quark_loops = quark_request.generate_diagrams(name_prefix="D")
+assert len(gauge_loops) + len(quark_loops) == len(self_energy)
+
+# A built-in restriction expresses no_quarks without a Python callback.
+pure_gauge = gluon.generate_diagrams(
+    loops=1, one_pi=True, snails="massless", exclude_particles=["d"], threads=4
+)
+assert len(pure_gauge) == len(gauge_loops)
 ```
 
 Use `@request.prune_skeletons` for conditions on the untyped topology,
 `@request.prune_dressings` for conditions on particle assignments and `@request.select`
 for anything else. A pruning predicate must stay `False` for every refinement of a rejected
 state, so it can express "contains no X" but not "contains X"; put conditions of the second
-kind in `select`. Registering a hook again replaces it, and each decorator returns the original
+kind in `select`. Hooks belong to the request object: registering a hook again replaces it,
+fluent refinements keep the hooks registered so far, and each decorator returns the original
 function. The same predicates can be passed as `prune_skeletons=`, `prune_dressings=` and
-`select=` keywords of `process.amplitude(...)`. When a built-in criterion expresses the same
-condition, for example `hep.diagram.Restrict().exclude_particles(["u", "d"])`, prefer it:
-it avoids the Python callback overhead. The #link("tutorial/")[tutorial] lists the view
-methods and threading controls.
+`select=` keywords of `process.generate_diagrams(...)`, `process.amplitude(...)` or
+`process.amplitude_request(...)`. When a built-in criterion expresses the same condition, for
+example `exclude_particles=["d"]` in place of `no_quarks`, prefer it: it avoids the Python
+callback overhead. The #link("tutorial/")[tutorial] lists the view methods and threading
+controls.
 
 == Count, generate and route in stages
 
+Continuing with the QED model of the first example:
+
 ```python
 process = model.process(["e-", "e+"], ["mu-", "mu+"])
-request = process.amplitude(loops=0)
+request = process.amplitude_request(loops=0)
 counts = request.count()
 assert counts.complete and counts.diagrams > 0
-generated = request.generate()
+generated = request.generate()  # DiagramSet: no numerators yet
 assert len(generated) == counts.diagrams
-routed = generated.route(naming="D")
-built = routed.numerators()
-assert len(built) == len(generated)
+routed = generated.route(name_prefix="D")  # RoutedSet
+diagrams = routed.apply_feynman_rules()  # FeynmanDiagramSet
+assert len(diagrams) == len(generated)
+amplitude = diagrams.to_amplitude()
 ```
 
 `model.process(incoming, outgoing)` validates external states against the model. Particle
 names, PDG codes, and particles obtained from that model can select those states.
-Restrictions belong to the request: pass `restrict=hep.diagram.Restrict().only_vertices([...])`
-or `.exclude_particles([...])` to `process.amplitude(...)` or `process.cross_section(...)`.
-Allow clauses intersect and exclusions unite; `.only_vertices([])` permits no interactions.
+Restrictions belong to the request: pass `only_particles=[...]`, `exclude_particles=[...]`,
+`only_vertices=[...]` or `exclude_vertices=[...]` to any `Process` method, chain the request
+methods of the same names, or pass a reusable `restrict=hep.diagram.Restrict(...)` with the
+same keywords. Allow clauses intersect and exclusions unite; `only_vertices=[]` permits no
+interactions.
 
 Every physics request requires a finite loop interval: an integer or `(min, max)` pair
 takes the request's own domain (`loops=0` or `hep.diagram.Loops.total(0)` for a tree amplitude,
 and `loops=1` or `hep.diagram.Loops.forward(1)` for a forward graph with a two-particle tree cut).
 Coupling orders accept plain mappings such as `orders={"QCD": 2}` alongside `hep.diagram.Orders(...)`.
+The request methods `orders()`, `restrict()`, `topology()` and `symmetrize()` (and `cuts()` on
+a `CrossSectionRequest`) read the current specification when called without an argument and
+return a refined request when given one, for example `request.orders({"QED": 2})`.
 `request.explain()` describes planning constraints; `request.count()` returns exact generation
 totals without constructing numerators. `request.generate()` returns a compact `DiagramSet`,
 whose indexing and iteration expose prepared assignments. `generated.route(...)`
 finalizes signed geometry and resolves named or ID-keyed loop-momentum bases.
 The returned `RoutedSet` supports selection by ID, canonical name, pinned name
-and cut before `numerators()` constructs local rules or external projectors.
+and cut before `apply_feynman_rules()` constructs local rules or external projectors.
 Numerator options passed to `route()` (either via `hep.diagram.NumeratorOptions(...)` or inline
-keywords such as `naming="D"`) are retained for that later operation.
+keywords such as `name_prefix="D"`) are retained for that later operation.
 With zero-color filtering enabled, a valid name, pin or forced cut can match at
-the routed stage and then disappear during `numerators()`, leaving an empty built
-set. Unknown keys and stale pins still raise selection errors. Vetoes also resolve
+the routed stage and then disappear during `apply_feynman_rules()`, leaving an empty
+diagram set. Unknown keys and stale pins still raise selection errors. Vetoes also resolve
 against routed sources before filtering. Numerators are constructed only for the
 selected subset, and `zero_numerator_count` counts zeros removed from that subset.
 Selection preserves canonical output order and interrupted-generation name semantics.
-`request.build(...)` composes generation and numerator construction in one call (and
-`generated.build(...)` builds from an existing `DiagramSet`), returning a `BuiltDiagramSet`;
-use its `select`, `group`, and `into_amplitude` methods for those later operations.
+`request.generate_diagrams(...)` (or `request.generate(numerators=True, ...)`) composes
+generation and numerator construction in one call, and `generated.apply_feynman_rules(...)`
+constructs numerators from an existing `DiagramSet`; both return a `FeynmanDiagramSet`. Use its
+`select`, `group`, and `to_amplitude` methods for those later operations.
 Threading, cancellation, and progress belong to `hep.diagram.Run(...)` passed to the operation
 (defaulting to `progress="auto"`, which shows Marimo progress bars in notebooks and stays
-silent elsewhere). None of these calls changes the process or request.
+silent elsewhere); `threads=4` is shorthand for `run=hep.diagram.Run(threads=4)` on every
+generating, counting, routing, numerator, selection and grouping call. None of these calls
+changes the process or request.
 
 Shared defaults apply no particle, coupling-order, bridge, or cyclic-subgraph restriction.
 Self-loops are allowed and zero-flow edges are rejected. Names are not computed by default:
-pass `naming="D"` (or `hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))`)
-to `route` or `build` when names are needed; without it `diagram.name` is `None`, including
-after serialization.
+pass `name_prefix="D"` (or `hep.diagram.NumeratorOptions(name_prefix="D")`) to
+`generate_diagrams`, `amplitude`, `route` or `apply_feynman_rules` when names are needed;
+without it `diagram.name` is `None`, including after serialization.
 
 In notebooks, displaying a `Process` renders a compact card pairing the reaction schematic
 around a central blob with its MathML reaction, model, PDG signature, and channel summary.

@@ -35,12 +35,13 @@ def _(mo):
 
     Every calculation follows the same pipeline:
 
-    `Model` → `Process` → `Request` → `BuiltDiagramSet` → `FeynmanDiagram` / `Amplitude`
+    `Model` → `Process` → `FeynmanDiagramSet` → `FeynmanDiagram` / `Amplitude`
 
-    `model.process(...)` fixes the external states, `process.amplitude(...)`
-    describes what to generate, and `request.build()` generates the diagrams
-    with their numerators. `request.generate()` and `route()` are optional
-    staged entry points for counting or filtering before numerators are built.
+    `model.process(...)` fixes the external states, and each `Process` method
+    is named after what it returns: `process.generate_diagrams(...)` gives the
+    diagrams with their numerators and `process.amplitude(...)` their coherent
+    sum. `process.amplitude_request(...)` returns a reusable request for
+    counting, filtering or generating in stages before numerators are built.
     """)
     return
 
@@ -79,21 +80,19 @@ def _(mo):
 
     Particle selectors may be names such as `"phi"`, PDG codes, or
     `hep.diagram.ParticleSelector` objects. `loops=1` requests exactly one
-    loop. `TopologyRules.one_pi()` keeps one-particle-irreducible (1PI)
-    diagrams: no internal propagator may disconnect the diagram when cut, so
-    corrections on the external legs are excluded. `naming="D"` gives each
-    diagram a canonical name.
+    loop. `one_pi=True` keeps one-particle-irreducible (1PI) diagrams: no
+    internal propagator may disconnect the diagram when cut, so corrections on
+    the external legs are excluded. `max_vertices=3` bounds the internal
+    vertices, and `name_prefix="D"` gives each diagram a canonical name.
     """)
     return
 
 
 @app.cell
-def _(hep, model):
-    request = model.process(["phi"], ["phi", "phi"]).amplitude(
-        loops=1,
-        topology=hep.diagram.TopologyRules.one_pi(max_vertices=3),
+def _(model):
+    generated = model.process(["phi"], ["phi", "phi"]).generate_diagrams(
+        loops=1, one_pi=True, max_vertices=3, name_prefix="D"
     )
-    generated = request.build(naming="D")
     generated
     return (generated,)
 
@@ -162,17 +161,16 @@ def _(mo):
     mo.md(r"""
     ## From diagrams to a squared matrix element
 
-    The same three calls at tree level give the $\phi\phi \to \phi\phi$
-    scattering amplitude. `into_amplitude()` sums the $s$-, $t$- and
-    $u$-channel exchanges coherently.
+    At tree level, `process.amplitude(loops=0)` returns the
+    $\phi\phi \to \phi\phi$ scattering `Amplitude` directly: it generates
+    the $s$-, $t$- and $u$-channel exchanges and sums them coherently.
     """)
     return
 
 
 @app.cell
 def _(model):
-    tree_level = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=0)
-    amplitude = tree_level.build(naming="D").into_amplitude()
+    amplitude = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=0)
     amplitude
     return (amplitude,)
 

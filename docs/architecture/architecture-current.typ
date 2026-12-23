@@ -354,33 +354,52 @@ its stored local numerator degrees with the loop measure and quadratic internal 
 GammaLoop's vertex, edge, and rescaled-integrand checks use the same momentum-scaling trait.
 This bound excludes global projectors/prefactors and does not replace subdivergence analysis.
 
-Python's model-bound `Process` describes external states independently of calculation kind.
-Its `amplitude(loops=...)` and `cross_section(loops=...)` constructors produce a `Request` with
-native `Orders`, `Restrict`, `TopologyRules`, `Cuts` and `Symmetrize` values.
+Python publishes FeynKit as nine `hepkit.*` domain submodules (`model`, `ufo` with the `ufo`
+feature, `diagram`, `amplitude`, `kinematics`, `observables`, `energy`, `integrals` and
+`tensor`); the package itself re-exports only their headline entry points, such as `Model`,
+`UfoLoader` and `Process`. `Model.qcd` and `Model.qed` build the gauge-theory sectors from
+selected quarks or fermions, and the model-bound `Process` from `Model.process` describes
+external states independently of calculation kind. Its `amplitude_request(loops=...)` and
+`cross_section_request(loops=...)` return an `AmplitudeRequest` or `CrossSectionRequest`
+wrapping the native `Request`, with native `Orders`, `Restrict`, `TopologyRules`, `Cuts` and
+`Symmetrize` values; chained refinements return new requests. `Process.generate_diagrams`,
+`Process.amplitude` and `Process.cross_section` take the same keywords and run request,
+discovery and Feynman rules (for `amplitude`, also the coherent sum) under one `Run`.
 `Classes` is an execution-only `Run` policy, not persisted `Request` data. Loops are explicit
 for every request, including vacuum requests. Both languages use the same minimal defaults;
 there are no Python-only topology presets or keyword-to-filter translators. The one preset,
-`TopologyRules::amputated()` (`TopologyRules.amputated()` in Python), is shared: it enables the
-three existing vetoes (`self_energies`, `tadpoles`, `snails`) for both mass classes (`Veto::all()`)
-and leaves every other field at its `TopologyRules` default. Python accepts plain shorthands that desugar to the typed values: a loop count or
-`(min, max)` pair takes the request's own domain (`Loops.total` for amplitudes,
-`Loops.forward` for cross sections; explicit `Loops` keep theirs and are validated), a count
-or `(min, max | None)` pair is the matching `Range`, an order mapping is `Orders(plain=...)`, and
-a naming string is a name prefix. Build stages accept either a `NumeratorOptions` or its
-non-`None` fields as keywords, never both. Python count inputs reject booleans in scalar and container
-forms.
+`TopologyRules::amputated()` (`TopologyRules.amputated()` in Python), is shared: it enables
+GammaLoop's `self_energies`, `tadpoles` and `snails` vetoes for both mass classes
+(`Veto::all()`) and leaves every other field at its `TopologyRules` default, including
+`leg_insertions`, the broader QGRAF `onshell` veto that also removes snails and tadpoles cut
+off with an external leg. `TopologyRules::from_qgraf` (`TopologyRules.qgraf` and the `qgraf=`
+keyword in Python) is the shared translation of QGRAF `options`, naming an alternative for the
+options without an equivalent rule. Python accepts plain shorthands that desugar to the typed
+values: a loop count or `(min, max)` pair takes the request's own domain (`Loops.total` for
+amplitudes, `Loops.forward` for cross sections; explicit `Loops` keep theirs and are
+validated), a count or `(min, max | None)` pair is the matching `Range`, an order mapping is
+`Orders(plain=...)`, and a `name_prefix` string is a native `Naming::prefix`. Numerator stages
+accept either a `NumeratorOptions` or its non-`None` fields as keywords, never both. Python
+count inputs reject booleans in scalar and container forms, and particle inputs reject them in
+place of PDG codes.
 
-`Request.generate` performs complete physics preparation while retaining compact diagrams and
-shared skeleton storage. `Request.count` uses the same physical acceptance with exact integer
-and rational accumulators, without building numerators. `DiagramSet.route(NumeratorOptions)` finalizes signed geometry and resolves loop bases
-into a `RoutedSet`, whose `select` can restrict identities and cuts before constructing
-local rules or projectors. `RoutedSet.numerators` constructs only retained sources; its
-zero count excludes sources rejected by routed selection. `DiagramSet.build` composes
-routing and numerator construction; the resulting `BuiltDiagramSet` owns subsequent `select` and
-`group` stages. `Request.build` composes `generate` and `build` under one `Run`, emitting one
-terminal `Stage::Done` on `Ok` (including incomplete cancelled results) and none on `Err`; it still
-returns the `BuiltDiagramSet`, so `into_amplitude`
-remains the explicit completion and interference-pair boundary. Naming is opt-in. Complete discovery sorts canonical physical sources;
+Natively, `Request::generate` performs complete physics preparation while retaining compact
+diagrams and shared skeleton storage. `Request::count` uses the same physical acceptance with
+exact integer and rational accumulators, without building numerators.
+`DiagramSet::route(NumeratorOptions)` finalizes signed geometry and resolves loop bases into a
+`RoutedSet`, whose `select` can restrict identities and cuts before constructing local rules or
+projectors. `RoutedSet::numerators` constructs only retained sources; its zero count excludes
+sources rejected by routed selection. `DiagramSet::build` composes routing and numerator
+construction; the resulting `BuiltDiagramSet` owns subsequent `select` and `group` stages.
+`Request::build` composes `generate` and `build` under one `Run`, emitting one terminal
+`Stage::Done` on `Ok` (including incomplete cancelled results) and none on `Err`; it still
+returns the `BuiltDiagramSet`, so `BuiltDiagramSet::into_amplitude` remains the explicit
+completion and interference-pair boundary. Python keeps these stages under physics names:
+`generate(numerators=False)` on a request returns the compact `DiagramSet`, `DiagramSet.route`
+the `RoutedSet`, and `DiagramSet.apply_feynman_rules` and `RoutedSet.apply_feynman_rules`
+(native `DiagramSet::build` and `RoutedSet::numerators_ref`) a `FeynmanDiagramSet`, the native
+`BuiltDiagramSet`, whose `to_amplitude` wraps `into_amplitude`. A request's
+`generate_diagrams` composes the stages like `Request::build`. Naming is opt-in. Complete discovery sorts canonical physical sources;
 CP orbits retain their least canonical accepted compact source independently of visit
 order and Classes. Selectors and named loop bases validate names, IDs and `name@ID` pins, rejecting
 unknown or ambiguous keys in complete inventories and preserving incomplete-set limits. Private collection storage keeps diagram/source/order-class
@@ -2204,19 +2223,27 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 30` currently).
-- Version 30 removes the UV forest orchestrator selector and adopts the
+- State format is versioned with `state_manifest.toml` (`version = 31` currently).
+- Version 31 stores process layout 6, whose generation topology rules add the
+  `leg_insertions` veto (QGRAF's `onshell`), on top of version 30. States
+  through version 30 are incompatible predecessors and are rejected before
+  model parsing, Symbolica import or process decoding; regenerate states from
+  their run cards or source recipes. Version 31 keeps version 30's LU threshold
+  helper layout tag: cross-section integrands whose LU threshold helpers use
+  the `appended_raised_dampers` layout also save `integrand/format.toml`
+  recording that layout; original-layout integrands (including resaved
+  original-layout raised-pole helpers) omit it. Loading an integrand without
+  `integrand/format.toml` selects the original layout, so original-layout
+  integrands load unchanged while appended-layout integrands without
+  `integrand/format.toml` are rejected.
+- Version 30 removed the UV forest orchestrator selector and adopted the
   per-component renormalization prescription layout in the generation settings,
   on top of version 29's tensor archive v4. States through version 29 are
   incompatible predecessors and are rejected before model parsing, Symbolica
   import or process decoding; regenerate states from their run cards or source
-  recipes. Version-30 cross-section integrands whose LU threshold helpers use
-  the `appended_raised_dampers` layout also save `integrand/format.toml`
-  recording that layout; original-layout integrands (including resaved
-  original-layout raised-pole helpers) omit it. Loading a version-30 state
-  without `integrand/format.toml` selects the original layout, so existing
-  original-layout states load unchanged while appended-layout states without
-  `integrand/format.toml` are rejected.
+  recipes. Version 30 introduced `integrand/format.toml` for cross-section
+  integrands whose LU threshold helpers use the `appended_raised_dampers`
+  layout; version-30 states without it used the original layout.
 - Version 29 moved to Idenso tensor archive v4 (dropping persisted
   `ExplicitIndexOccurrences` index history in favor of live public/private
   bindings and regional/raw leaf facts) on top of version 28's

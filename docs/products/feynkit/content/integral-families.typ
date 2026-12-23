@@ -55,12 +55,11 @@ from symbolica import E, S
 import symbolica.community.hepkit as hep
 
 model = hep.Model("crates/feynkit-py/tests/fixtures/scalars_2p_3p.json")
-request = model.process(["scalar_0"], ["scalar_0"]).amplitude(
+diagrams = model.process(["scalar_0"], ["scalar_0"]).generate_diagrams(
     loops=1,
     restrict=hep.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
     topology=hep.diagram.TopologyRules.one_pi(max_vertices=2, self_loops=False),
 )
-diagrams = request.build()
 diagram = diagrams[0]
 family = diagram.integral_family()
 p = family.external_momenta[0]

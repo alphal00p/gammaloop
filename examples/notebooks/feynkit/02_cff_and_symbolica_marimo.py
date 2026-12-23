@@ -49,19 +49,17 @@ def _(mo):
     mo.md(r"""
     ## Generate a one-loop diagram
 
-    `TopologyRules.one_pi()` keeps one-particle-irreducible diagrams, so the
-    one-loop $\phi \to \phi\phi$ request yields the vertex triangle.
+    `one_pi=True` keeps one-particle-irreducible diagrams, so the one-loop
+    $\phi \to \phi\phi$ request yields the vertex triangle.
     """)
     return
 
 
 @app.cell
-def _(hep, model):
-    _request = model.process(["phi"], [9000001, "phi"]).amplitude(
-        loops=1,
-        topology=hep.diagram.TopologyRules.one_pi(max_vertices=3),
-    )
-    diagram = _request.build(naming="D")[0]
+def _(model):
+    diagram = model.process(["phi"], [9000001, "phi"]).generate_diagrams(
+        loops=1, one_pi=True, max_vertices=3, name_prefix="D"
+    )[0]
     diagram.validate()
     diagram
     return (diagram,)

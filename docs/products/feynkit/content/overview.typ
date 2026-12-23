@@ -43,11 +43,14 @@ explicit sampling coefficients; it does not generate events or drive an integrat
 == Python package layout
 
 Every calculation follows one pipeline:
-`Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram / Amplitude`.
-`model.process(...)` validates the external states, `process.amplitude(...)` or
-`process.cross_section(...)` describes what to generate, and `request.build()` returns the
-diagrams with their numerators. `request.generate()` and `generated.route()` are optional staged
-entry points for counting, inspecting or selecting diagrams before numerators are built.
+`Model -> Process -> FeynmanDiagramSet -> FeynmanDiagram / Amplitude`.
+`model.process(...)` validates the external states, and each `Process` method is named after
+what it returns: `process.generate_diagrams(...)` gives the diagrams with their numerators,
+`process.amplitude(...)` their coherent sum and `process.cross_section(...)` sewn
+forward-scattering diagrams. `process.amplitude_request(...)` and
+`process.cross_section_request(...)` return lazy requests whose `count()`, `generate()`,
+`route()` and `apply_feynman_rules()` stages count, inspect or select diagrams before
+numerators are built.
 
 `import symbolica.community.hepkit as hep` exposes the entry points directly: `hep.Model`,
 `hep.Process`, `hep.FeynmanDiagram`, `hep.Amplitude`, `hep.SquaredAmplitude`, `hep.UfoLoader`,
@@ -62,9 +65,9 @@ and the base exception `hep.FeynkitError`. Everything else lives in one domain s
   [#link("reference/python/hepkit-ufo/")[`hep.ufo`]],
   [`UfoLoader`, `LoadedModel`, `UfoLoadDiagnostics`, `UfoLoadError`],
   [#link("reference/python/hepkit-diagram/")[`hep.diagram`]],
-  [Processes and requests; `Loops`, `Orders`, `Restrict`, `TopologyRules`, `Bridges`, `Veto`,
+  [Processes, `AmplitudeRequest` and `CrossSectionRequest`; `Loops`, `Orders`, `Restrict`, `TopologyRules`, `Bridges`, `Veto`,
    `Cuts`, `Symmetrize`; `Run`, progress and cancellation; `DiagramSet`, `RoutedSet`,
-   `BuiltDiagramSet`, `FeynmanDiagram`, `Subgraph`, edges, vertices and loop-momentum bases;
+   `FeynmanDiagramSet`, `FeynmanDiagram`, `Subgraph`, edges, vertices and loop-momentum bases;
    `GenerationError`, `DiagramError`],
   [#link("reference/python/hepkit-amplitude/")[`hep.amplitude`]],
   [`Amplitude`, `SquaredAmplitude`, `AmplitudeLeg`, `AmplitudeOptions`, `AmplitudeError`],

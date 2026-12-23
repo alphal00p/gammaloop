@@ -37,10 +37,19 @@ evaluation is an explicit boundary. Python callers can pass an evaluator to
 and returns `EvaluatedValues`; incomplete results raise `ModelError` without publishing a
 partially updated model.
 
-Create an immutable request from `model.process(...)`. Every physics request requires
+`model.process(...)` fixes the external states, and each `Process` method is named after what
+it returns. `process.generate_diagrams(...)` returns a `hep.diagram.FeynmanDiagramSet` of
+amplitude diagrams with numerators, `process.amplitude(...)` their coherent sum as a
+`hep.Amplitude`, and `process.cross_section(...)` a `FeynmanDiagramSet` of sewn forward graphs.
+Pass `numerators=False` to `generate_diagrams` or `cross_section` for a compact
+`hep.diagram.DiagramSet` without numerators. `process.amplitude_request(...)` and
+`process.cross_section_request(...)` instead return an immutable
+`hep.diagram.AmplitudeRequest` or `hep.diagram.CrossSectionRequest`, which does no work until
+it is counted, explained or generated. Every physics request requires
 explicit finite loops: `loops=0` or `loops=(0, 1)` (equivalent to `hep.diagram.Loops.total(0)` /
 `hep.diagram.Loops.total((0, 1))`) for amplitudes, including vacuum amplitudes; `loops=...` on
-`cross_section(...)` (equivalent to `hep.diagram.Loops.forward(...)`) counts sewn forward-graph loops.
+`cross_section(...)` and `cross_section_request(...)` (equivalent to
+`hep.diagram.Loops.forward(...)`) counts sewn forward-graph loops.
 Use `orders={"QCD": 2}` (mapping to exact ints or `(min, max)` / `(min, None)` ranges) or
 explicit `hep.diagram.Orders().exact("QCD", 2)` / `hep.diagram.Range` values for coupling constraints.
 Repeated bounds intersect; conflicting bounds describe an empty request.
@@ -59,15 +68,32 @@ its `TopologyRules()` default:
   remain configurable through `snails=` and `self_loops=`.
 - `hep.diagram.TopologyRules.amputated(...)` keeps one-particle-reducible diagrams, such as
   tree-level exchanges and propagator corrections on internal lines, but vetoes self-energy
-  insertions on external legs, tadpoles and snails with `hep.diagram.Veto.all()`.
+  insertions on external legs, tadpoles and snails with `hep.diagram.Veto.all()`, as
+  GammaLoop's `--filter-selfenergies --filter-tadpoles --filter-snails` do.
 
 The `self_energies` veto removes only bridge-attached insertions on external legs: a loop
-correction joined to one external leg by a propagator that disconnects it when cut. It does not
-remove 1PI two-point diagrams themselves; a gluon or photon self-energy request asks for
-exactly those. The `tadpoles` veto likewise removes subdiagrams attached through a bridge.
-Under strict 1PI neither can occur, so `one_pi()` needs neither veto. `hep.diagram.Veto`
-qualifies each veto by mass: `Veto.massless()` rejects only massless instances, which is the
-same as `Veto.all()` when every internal particle is massless.
+correction joined to one external leg by a propagator that disconnects it when cut, whose loop
+carries the leg momentum. It does not remove 1PI two-point diagrams themselves; a gluon or
+photon self-energy request asks for exactly those. The `tadpoles` veto likewise removes
+subdiagrams attached through a bridge. Under strict 1PI neither can occur, so `one_pi()` needs
+neither veto. `hep.diagram.Veto` qualifies each veto by mass: `Veto.massless()` rejects only
+massless instances, which is the same as `Veto.all()` when every internal particle is massless.
+
+The `leg_insertions` veto is the broader insertion veto of QGRAF's `onshell` option: it removes
+every diagram with a propagator that cuts off one external leg together with a loop of any
+kind. Besides the self-energy insertions, it removes the snails and tadpoles cut off with a
+leg, whose loops carry no leg momentum and which `self_energies` therefore keeps. A snail at a
+vertex holding two legs, or a tadpole on a propagator between legs, is not cut off with one
+leg and stays. In the one-loop $phi^4$ four-point function, four of the seven diagrams are such
+external-leg snails:
+
+// docs-example: compile
+```python
+legs = hep.Model.phi4().process(["phi"], ["phi"] * 3)
+assert len(legs.generate_diagrams(loops=1, numerators=False)) == 7
+assert len(legs.generate_diagrams(loops=1, self_energies="all", numerators=False)) == 7
+assert len(legs.generate_diagrams(loops=1, leg_insertions="all", numerators=False)) == 3
+```
 
 `hep.diagram.Bridges` distinguishes `any()`, `at_most(n)`, `one_pi()`, and
 `one_pi_in_loops()`; pass one as `bridges=` to the constructor or to `amputated(...)`.
@@ -81,38 +107,134 @@ default) or choose an explicit `Bridges.at_most(n)` for cross sections, and rese
 `one_pi_in_loops()` for mixed tree-and-loop amplitude ranges.
 
 The one-loop gluon self-energy with the bottom quark as the only flavour needs only the 1PI
-preset and a coupling-order constraint:
+selection and a coupling-order constraint, written as keywords of `generate_diagrams(...)` or
+as fluent refinements of a request:
 
 // docs-example: compile
 ```python
-request = model.process(["g"], ["g"]).amplitude(
+gluon = model.process(["g"], ["g"])
+result = gluon.generate_diagrams(
     loops=1,
-    restrict=hep.diagram.Restrict().exclude_particles(["c", "t", "s", "u", "d"]),
+    exclude_particles=["c", "t", "s", "u", "d"],
     orders={"QCD": 2, "QED": 0},
-    topology=hep.diagram.TopologyRules.one_pi(snails=hep.diagram.Veto.massless()),
+    one_pi=True,
+    snails="massless",
+    name_prefix="D",
+    threads=4,
 )
-result = request.build(run=hep.diagram.Run(threads=4))
+
+# The same selection as a lazy request, refined fluently.
+request = (
+    gluon.amplitude_request(loops=1, orders={"QCD": 2, "QED": 0})
+    .exclude_particles(["c", "t", "s", "u", "d"])
+    .one_pi()
+    .snails("massless")
+)
+assert len(request.generate_diagrams(name_prefix="D", threads=4)) == len(result)
 ```
 
-Reuse the specification objects directly. A request can explain or count its generation
-without constructing Feynman diagrams or numerators:
+With the built-in sector models the flavour list is a constructor argument instead:
+`hep.Model.qcd(quarks=["b"])` keeps the bottom quark as the only flavour, and
+`hep.Model.qcd(quarks=["d"], massless=["d"])` gives one massless flavour.
+`hep.Model.qed(fermions=["e-", "mu-"], massless=True)` likewise keeps massless electrons and
+muons as the only charged fermions.
+
+The restriction keywords `only_particles`, `exclude_particles`, `only_vertices` and
+`exclude_vertices` build the request's `Restrict`. The topology keywords `one_pi`,
+`amputated`, `qgraf`, `bridges`, `self_loops`, `zero_flow_edges`, `max_vertices`,
+`self_energies`, `leg_insertions`, `tadpoles`, `snails`, `fermion_loops` and
+`factorized_loops` build its
+`TopologyRules`: `one_pi=True`, `one_pi="loops"`, `amputated=True` or `qgraf=[...]` choose the
+starting preset, and the field keywords override it. Vetoes accept `"all"`, `"massless"`,
+`"massive"` and `"none"`. Pass each group either inline or as `restrict=` / `topology=`,
+not both. Every keyword is accepted by all five `Process` methods, except that `one_pi` is
+specific to amplitudes and `cuts` to cross sections, and most also exist as fluent request
+methods returning a refined request: `request.one_pi()`, `request.amputated()`,
+`request.qgraf([...])`, `request.snails("massless")`, `request.max_vertices(3)`,
+`request.exclude_particles([...])` and so on. The request methods `orders()`, `restrict()`,
+`topology()` and `symmetrize()`, and `cuts()` on a `CrossSectionRequest`, read the current
+specification when called without an argument and return a refined request when given one.
+`threads=4` is shorthand for `run=hep.diagram.Run(threads=4)`, and is likewise exclusive with
+`run=`. It is accepted inline by `generate_diagrams`, `amplitude`, `cross_section`, `generate`,
+`count`, `route`, `apply_feynman_rules`, `select` and `group`.
+
+=== Coming from QGRAF
+
+`qgraf=[...]`, the request method `request.qgraf([...])` and
+`hep.diagram.TopologyRules.qgraf(...)` accept the four QGRAF `options` keywords that have an
+exact topology rule, `"onepi"`, `"onshell"`, `"notadpole"` and `"nosnail"`, with QGRAF's
+spelling:
+
+#table(
+  columns: (auto, 1fr),
+  table.header([QGRAF option], [FeynKit equivalent]),
+  [`onepi`], [`one_pi=True` (`bridges=hep.diagram.Bridges.one_pi()`)],
+  [`onshell`],
+  [`leg_insertions="all"`: no loop insertions on external legs, including the snails and
+    tadpoles cut off with a leg that `self_energies="all"` keeps],
+  [`notadpole`], [`tadpoles="all"`],
+  [`nosnail`],
+  [`snails="all"` and `tadpoles="all"`: QGRAF counts a tadpole as a snail at the end of its
+    stem],
+  [`nosigma`],
+  [No rule. QGRAF vetoes self-energy insertions on internal propagators as well as on external
+    legs; `leg_insertions` covers the external legs only, so reject the internal two-point
+    subgraphs with a `prune_skeletons`, `prune_dressings` or `select` hook.],
+  [`floop`],
+  [No rule. QGRAF vetoes fermion loops with an odd number of vertices (Furry's theorem),
+    while `fermion_loops` bounds their total number; use a `prune_dressings` or `select` hook,
+    or `fermion_loops=0` to forbid every fermion loop.],
+)
+
+QGRAF keeps the zero-momentum stems of tadpoles, so compare its counts with
+`zero_flow_edges=True`; the one-loop $phi^3$ propagator then has the bubble and the tadpole,
+and `"nosnail"` keeps only the bubble. In one-point functions the external momentum flows
+through every propagator, so FeynKit finds no tadpoles there and classifies snails differently
+from QGRAF: `"notadpole"` keeps every diagram and `"nosnail"` removes the one-loop self-loop
+at the vertex of the leg, which QGRAF keeps. `"onshell"` and `"onepi"` agree with QGRAF there
+too.
+
+The converse options `onepr`, `offshell`, `sigma`, `tadpole`, `snail` and `notfloop`, and the
+graph properties `simple`, `notsimple`, `bipart`, `nonbipart`, `cycli`, `cyclr` and `topol`, are
+rejected with a `ValueError` that names the alternative. Strict 1PI already excludes tadpoles,
+so `notadpole` is redundant next to `onepi` but harmless:
 
 // docs-example: compile
 ```python
+two_loop = model.process(["g"], ["g"]).amplitude_request(
+    loops=2,
+    exclude_particles=["c", "t", "s", "u", "d"],
+    qgraf=["onepi", "notadpole", "nosnail"],
+)
+assert repr(two_loop.topology()) == repr(
+    hep.diagram.TopologyRules.one_pi(tadpoles="all", snails="all")
+)
+```
+
+Build the specification objects once to share them across requests. A request can explain or
+count its generation without constructing Feynman diagrams or numerators:
+
+// docs-example: compile
+```python
+heavy_quarks_only = hep.diagram.Restrict(exclude_particles=["u", "d", "s", "c"])
+amputated = hep.diagram.TopologyRules.qgraf(
+    ["onshell", "nosnail"], max_vertices=6, snails="massless"
+)
+assert repr(amputated) == repr(
+    hep.diagram.TopologyRules(
+        leg_insertions="all", tadpoles="all", snails="massless", max_vertices=6
+    )
+)
 process = model.process(["e-", "e+"], ["mu-", "mu+"])
-request = process.amplitude(
-    loops=1,
-    topology=hep.diagram.TopologyRules.amputated(
-        max_vertices=6,
-        snails=hep.diagram.Veto.massless(),
-    ),
+request = process.amplitude_request(
+    loops=1, restrict=heavy_quarks_only, topology=amputated
 )
 print(request.explain())
-counts = request.count()
+counts = request.count(threads=4)
 assert counts.complete
-generated = request.generate()
+generated = request.generate(threads=4)  # DiagramSet: no numerators yet
 assert len(generated) == counts.diagrams
-result = generated.build()
+result = generated.apply_feynman_rules(name_prefix="D")  # FeynmanDiagramSet
 ```
 
 Counts distinguish skeletons, complete dressings, and physically retained diagrams.
@@ -126,13 +248,20 @@ The same process can produce a symbolic amplitude or sewn cross-section diagrams
 // docs-example: compile
 ```python
 process = model.process(["e-", "e+"], ["a", "a"])
-amplitude = process.amplitude(loops=0).build().into_amplitude()
+amplitude = process.amplitude(loops=0)
 squared = amplitude.squared().sum_spins(average_initial=True)
 forward = process.cross_section(
     loops=1,
-    topology=hep.diagram.TopologyRules.amputated(snails=hep.diagram.Veto.massless()),
+    amputated=True,
+    snails="massless",
     cuts=hep.diagram.Cuts(blobs=1, spectators=0),
-).build()
+)
+
+# The staged counterpart: read the cut policy back, or refine it immutably.
+forward_request = process.cross_section_request(
+    loops=1, amputated=True, snails="massless"
+).cuts(hep.diagram.Cuts(blobs=1, spectators=0))
+assert forward_request.count().complete
 ```
 
 The cross-section result contains sewn forward diagrams and cut metadata; phase-space
@@ -141,7 +270,9 @@ The example explicitly preserves a one-blob, zero-spectator cut policy; these re
 are not defaults. An unrestricted or zero spectator range generates no graph that only a
 spectator cut selects. A bounded range admitting spectators also generates those graphs,
 as GammaLoop main does, as selection-only diagrams: they carry the spectator cuts that
-selected them instead of physical cuts. `into_amplitude()` rejects incomplete or empty
+selected them instead of physical cuts. Choose a process with an interacting final state,
+such as this $e^- e^+ -> gamma gamma$, when restricting the cut to one blob without
+spectators. `to_amplitude()` rejects incomplete or empty
 output rather than presenting an incomplete coherent sum. It also rejects already-sewn
 forward and selection-only diagrams.
 
@@ -167,22 +298,25 @@ External states are validated in `Model.process`. Request restrictions resolve a
 same model: allow clauses intersect, exclusions unite, and `.only_vertices([])` permits no
 interactions. A completed empty generation can mean no graph satisfies the constraints;
 inspect `request.explain()` and the result report before enlarging the search. A cancelled
-count has `complete=False`; cancelled generated or built output has `report.completed=False`.
+count has `complete=False`; cancelled generated output, with or without numerators, has
+`report.completed=False`.
 If generation was interrupted, displayed names are provisional: name and pinned-name
 selections, vetoes, and named momentum-basis requests defer, even after grouping. Diagram
 IDs remain usable. If only numerator construction was interrupted, retained names are
 canonical and a mismatching pin is still an error, even when its ID target is absent.
 
-Names are absent by default. Build with `naming="D"` (or `hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))`)
-when names are required; the no-argument `Naming.named()` constructor uses prefix `GL`. Name selection
-and named momentum-basis overrides require that build demand. Stable IDs are computed only
+Names are absent by default. Generate with `name_prefix="D"` (or
+`hep.diagram.NumeratorOptions(name_prefix=hep.diagram.Naming.named("D"))`) when names are
+required; the no-argument `Naming.named()` constructor uses prefix `GL`. Name selection
+and named momentum-basis overrides require that demand. Stable IDs are computed only
 when requested. Selector strings of exactly 32 hexadecimal digits denote IDs; other strings
-denote names. `built.select(hep.diagram.Selection(select=[]))` keeps no diagrams. Optional numerator
-comparison is a later `built.group(hep.diagram.Grouping("identical"))` operation, not a generation
+denote names. `diagrams.select(hep.diagram.Selection(select=[]))` keeps no diagrams. Optional
+numerator comparison is a later `diagrams.group(hep.diagram.Grouping("identical"))` operation,
+not a generation
 setting. Grouping checks equal factored expressions first and expands only when comparison
 requires it. Graph generation and construction do not create an evaluable integrand.
 
-Pass `Run` to each execution stage, including `built.select(selection, run=run)`, for
+Pass `Run` to each execution stage, including `diagrams.select(selection, run=run)`, for
 threads, cancellation, progress, and hereditary checks. Selection reports the number of
 input diagrams scanned, including vetoed diagrams. Cancellation returns an incomplete
 subset; unmatched forced cuts are diagnosed only after a complete scan. Python signals are checked during execution: Ctrl-C raises `KeyboardInterrupt`, and
@@ -248,16 +382,16 @@ receives only complete assignments and may apply an arbitrary predicate.
 def no_self_edges(view):
     return all(view.self_loops(vertex) == 0 for vertex in range(view.n_vertices))
 
-request = model.process(["e-", "e+"], ["mu-", "mu+"]).amplitude(
+result = model.process(["e-", "e+"], ["mu-", "mu+"]).generate_diagrams(
     loops=1,
-    topology=hep.diagram.TopologyRules.amputated(snails=hep.diagram.Veto.massless()),
+    amputated=True,
+    snails="massless",
     prune_skeletons=no_self_edges,
 )
-result = request.build()
 ```
 
 This example illustrates the callback contract; for this particular condition, prefer the
-built-in `TopologyRules(self_loops=False)` option to avoid Python callback overhead.
+built-in `self_loops=False` keyword to avoid Python callback overhead.
 
 Hooks receive read-only `graph.SkeletonView`, `graph.DressingView` or `graph.DiagramView` values. They
 provide degrees, open stubs, loops, edges, external legs, rules, field domains and
@@ -265,7 +399,7 @@ coupling-order bounds without building a graph. Assigned fields are `Particle`
 objects; external labels are `(state, index)` pairs. Use `view.graph()` or
 `view.complete_graph()` explicitly when a graph snapshot is needed. These snapshots
 can be retained or modified independently; the typed view itself expires when its
-callback returns. Numerator and UV-degree tests require the later built diagrams.
+callback returns. Numerator and UV-degree tests require the later `FeynmanDiagramSet`.
 
 The search batches independent pending predicates and calls Python on the calling
 thread after the native workers return. Every predicate must return a `bool`.
@@ -279,7 +413,9 @@ Register or replace a hook using `@request.prune_skeletons`,
 callable. `@request.prune_dressings(thread_safe=True)` permits only that hook on the
 existing predicate worker. Unmarked hooks and progress stay on the invoking thread;
 `Run(thread_safe=True)` explicitly permits all hooks. WebAssembly runs them inline.
-Registering the same hook again replaces both its callable and worker permission.
+Registering the same hook again replaces both its callable and worker permission. Hooks
+belong to the request object; fluent refinements such as `request.one_pi()` keep the hooks
+registered so far.
 
 Set `request.check_heredity = True` to debug hereditary pruning. Either this request
 preference or `Run(check_heredity=True)` enables the native check; neither can disable
@@ -296,11 +432,13 @@ exactly once; the diagnostic automorphism order is not a second symmetry factor.
 `hep.SquaredAmplitude`, `hep.amplitude.AmplitudeLeg`, `hep.amplitude.AmplitudeOptions` and
 `hep.amplitude.AmplitudeError` complete the `hep.amplitude` submodule. The
 #link("quickstart/python/")[Python quickstart] carries this pipeline to the unpolarized
-$e^- e^+ -> mu^- mu^+$ matrix element in Mandelstam invariants.
+$e^- e^+ -> mu^- mu^+$ matrix element in Mandelstam invariants. `process.amplitude(...)`
+generates and sums in one call and accepts the same `dimension=` and `real=` keywords;
+`diagrams.to_amplitude(...)` sums a `FeynmanDiagramSet` that is already generated.
 
 // docs-example: compile
 ```python
-amplitude = result.into_amplitude(hep.amplitude.AmplitudeOptions(dimension=4))
+amplitude = result.to_amplitude(hep.amplitude.AmplitudeOptions(dimension=4))
 operator = amplitude.expression()
 adjoint = amplitude.conjugate().expression()
 squared = amplitude.squared()
@@ -326,8 +464,9 @@ conjugated unless it is selected as the dimension or explicitly declared real.
 Without squared-order constraints, squaring includes every interference. With
 `Orders().squared_exact(...)` or other squared bounds, an amplitude contribution needs one
 common partner satisfying every bound jointly. The resolved class-pair relation is retained
-through selection, zero removal, and grouping. `built.into_amplitude()` transfers it so that
-squaring includes only permitted pairs. Constructing `Amplitude(list(built))` explicitly
+through selection, zero removal, and grouping. `process.amplitude(...)` and
+`diagrams.to_amplitude()` transfer it so that squaring includes only permitted pairs.
+Constructing `Amplitude(list(diagrams))` explicitly
 starts an unrestricted amplitude and loses that request policy.
 
 Ket and bra indices remain separate, as do their
@@ -543,11 +682,11 @@ vertices = [
     if sorted(vertex.particles) == sorted([electron.name, electron.antiname, photon.name])
 ]
 photon_count = 3
-result = model.process([photon], [photon] * (photon_count - 1)).amplitude(
+result = model.process([photon], [photon] * (photon_count - 1)).generate_diagrams(
     loops=1,
     restrict=hep.diagram.Restrict().only_vertices(vertices),
     topology=hep.diagram.TopologyRules(max_vertices=photon_count, zero_flow_edges=True),
-).build()
+)
 ```
 
 Contract the external Lorentz slots with independent symbolic probe vectors,
@@ -607,14 +746,14 @@ allowed_particles = [
     sorted([top.antiname, top.name, gluon.name]),
 ]
 vertices = [v for v in model.vertex_rules if sorted(v.particles) in allowed_particles]
-result = model.process([higgs], [gluon, gluon]).amplitude(
+result = model.process([higgs], [gluon, gluon]).generate_diagrams(
     loops=1,
     restrict=hep.diagram.Restrict().only_vertices(vertices),
     topology=hep.diagram.TopologyRules.one_pi(
         max_vertices=3,
         snails=hep.diagram.Veto.massless(),
     ),
-).build()
+)
 ```
 
 Keep both orientations and each diagram's complete weight. Promote Lorentz slots
@@ -647,12 +786,12 @@ the existing typed generation interface:
 
 // docs-example: compile
 ```python
-counterterms = ct_model.process([ct_electron], [ct_electron]).amplitude(
+counterterms = ct_model.process([ct_electron], [ct_electron]).generate_diagrams(
     loops=0,
     restrict=hep.diagram.Restrict().only_vertices(ct_vertices),
     orders={"QED": 2, "CT": 1},
     topology=hep.diagram.TopologyRules(max_vertices=1),
-).build()
+)
 ```
 
 The loop count describes topology; the `CT` order describes perturbative
@@ -726,12 +865,13 @@ generated counterterm matching separately from scalar-integral reduction.
 
 Generation performs topology expansion, interaction assignment, pruning, and physical
 preparation, including cuts, signs, and process weights. Count-only execution includes those
-same decisions. Building then constructs numerator fragments, projectors, and routing;
+same decisions. `apply_feynman_rules()` then constructs numerator fragments, projectors, and
+routing;
 zero-color removal is requested through `NumeratorOptions`. Selection and grouping are
 explicit subsequent operations. Canonical diagram IDs and names are computed only when
 an operation requests them. Compact traversal is deterministic, while grouping retains its
 canonical comparison order. Requested names can change between revisions; select using
-names from the current built result.
+names from the current `FeynmanDiagramSet`.
 
 The returned diagrams retain vertex/edge numerator fragments, an external projector and
 separate scalar prefactors. A generated aggregate numerator is built and cached on first use;

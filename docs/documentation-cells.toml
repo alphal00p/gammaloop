@@ -105,7 +105,7 @@ depends = []
 depends = ["docs/products/feynkit/content/quickstart-python.typ:2"]
 
 [cell."docs/products/feynkit/content/quickstart-python.typ:4"]
-depends = ["docs/products/feynkit/content/quickstart-python.typ:2"]
+depends = ["docs/products/feynkit/content/quickstart-python.typ:1"]
 
 [cell."docs/products/feynkit/content/quickstart-python.typ:5"]
 depends = []
@@ -177,6 +177,12 @@ reason = "Requires the user-provided models/sm UFO model and derived diagram/amp
 reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
 
 [cell."docs/products/feynkit/content/tutorial.typ:18"]
+reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
+
+[cell."docs/products/feynkit/content/tutorial.typ:19"]
+reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
+
+[cell."docs/products/feynkit/content/tutorial.typ:20"]
 reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
 
 [cell."docs/products/gammaloop/content/api.typ:1"]

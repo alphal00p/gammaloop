@@ -54,10 +54,10 @@ has one owning domain submodule, with its own generated reference page:
 - #link("reference/python/hepkit-ufo/")[`hep.ufo`] (`feynkit-ufo`): `UfoLoader`, `LoadedModel`,
   `UfoLoadDiagnostics`, `UfoLoadError`.
 - #link("reference/python/hepkit-diagram/")[`hep.diagram`] (`feynkit-generator`, `feynkit-graph`):
-  `Process`, `Request`, `Loops`, `Orders`, `Range`, `Restrict`, `TopologyRules`, `Bridges`,
+  `Process`, `AmplitudeRequest`, `CrossSectionRequest`, `Loops`, `Orders`, `Range`, `Restrict`, `TopologyRules`, `Bridges`,
   `Veto`, `Cuts`, `Symmetrize`, `ParticleSelector`, `NumeratorOptions`, `Naming`, `Selection`,
   `Grouping`, `Run`, `CancellationToken`, `Stage`, `GenerationProgress`, `GenerationReport`,
-  `Counts`, `DiagramSet`, `RoutedSet`, `BuiltDiagramSet`, `FeynmanDiagram`, `Subgraph`,
+  `Counts`, `DiagramSet`, `RoutedSet`, `FeynmanDiagramSet`, `FeynmanDiagram`, `Subgraph`,
   `DiagramVertex`, `DiagramEdge`, `LoopMomentumBasis`, `CutAmplitude`, `CutPartition`,
   `DiagramStyle`, `GenerationError`, `DiagramError`.
 - #link("reference/python/hepkit-amplitude/")[`hep.amplitude`] (`feynkit-amplitude`): `Amplitude`,
@@ -684,11 +684,10 @@ import symbolica.community.hepkit as hep
 
 diagram = (
     hep.Model.phi3().process(["phi"], ["phi", "phi"])
-    .amplitude(
+    .generate_diagrams(
         loops=1,
         topology=hep.diagram.TopologyRules.one_pi(max_vertices=3),
     )
-    .build()
     .diagrams[0]
 )
 cff = diagram.integrate_energy(method="cff")

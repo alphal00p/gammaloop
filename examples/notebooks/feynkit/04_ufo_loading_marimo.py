@@ -176,13 +176,10 @@ def _(mo):
 
 
 @app.cell
-def _(hep, model):
-    _request = model.process(["scalar_0"], ["scalar_0", "scalar_0"]).amplitude(
-        loops=0,
-        restrict=hep.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=hep.diagram.TopologyRules(max_vertices=3),
+def _(model):
+    generated = model.process(["scalar_0"], ["scalar_0", "scalar_0"]).generate_diagrams(
+        loops=0, only_vertices=["V_3_SCALAR_000"], max_vertices=3, name_prefix="D"
     )
-    generated = _request.build(naming="D")
     generated
     return (generated,)
 

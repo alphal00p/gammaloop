@@ -3,7 +3,7 @@
 #let showcase-first-diagram = [
 = A first diagram
 
-This tour follows the FeynKit pipeline, `Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram / Amplitude`, through `import symbolica.community.hepkit as hep`. Generate a one-loop one-particle-irreducible vertex correction with `hep.diagram.TopologyRules.one_pi()`, inspect its generation report and edges, assemble its complete loop integrand, and square a tree-level amplitude into Mandelstam invariants.
+This tour follows the FeynKit pipeline, `Model -> Process -> FeynmanDiagramSet -> FeynmanDiagram / Amplitude`, through `import symbolica.community.hepkit as hep`. Generate a one-loop one-particle-irreducible vertex correction with `process.generate_diagrams(loops=1, one_pi=True, name_prefix="D")`, inspect its generation report and edges, assemble its complete loop integrand, and square the tree-level amplitude returned by `process.amplitude(loops=0)` into Mandelstam invariants.
 
 #context if target() == "html" {
   html.elem("div", attrs: (

@@ -268,19 +268,19 @@ def _(mo):
 def _(hep):
     _vacuum_model = hep.Model.yang_mills()
 
-    _request = _vacuum_model.process([], []).amplitude(
+    _vacuum_result = _vacuum_model.process([], []).generate_diagrams(
         loops=2,
-        restrict=hep.diagram.Restrict().exclude_particles(
-            [
-                _particle
-                for _particle in _vacuum_model.particles
-                if abs(_particle.pdg_code) != 21
-            ]
-        ),
         orders={"QCD": 2},
-        topology=hep.diagram.TopologyRules.one_pi(max_vertices=2, factorized_loops=1),
+        exclude_particles=[
+            _particle
+            for _particle in _vacuum_model.particles
+            if abs(_particle.pdg_code) != 21
+        ],
+        one_pi=True,
+        max_vertices=2,
+        factorized_loops=1,
+        name_prefix="D",
     )
-    _vacuum_result = _request.build(naming="D")
     if len(_vacuum_result) != 1:
         raise RuntimeError("expected one pure-gluon theta vacuum graph")
 

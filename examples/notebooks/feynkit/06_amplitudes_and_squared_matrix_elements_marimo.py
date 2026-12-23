@@ -32,8 +32,8 @@ def _(mo):
     # Amplitudes and squared matrix elements
 
     This notebook follows one calculation past the point where most examples
-    stop. Tree-level QED $e^-e^+ \to \mu^-\mu^+$ goes from generated diagrams
-    to the unpolarized squared matrix element with full lepton masses, its
+    stop. Tree-level QED $e^-e^+ \to \mu^-\mu^+$ goes from a one-call
+    amplitude to the unpolarized squared matrix element with full lepton masses, its
     massless limit, the angular distribution and the total cross section.
     A one-loop QCD gluon self-energy then shows how Python predicates select
     the gauge-boson and quark-loop contributions while they are generated.
@@ -53,46 +53,41 @@ def _():
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Generate the tree-level diagrams
+    ## The tree-level amplitude in one call
 
-    `Model.qed()` keeps the photon and every charged fermion of the Standard
-    Model with their parameters. Lepton masses stay symbolic. Without a $Z$
-    boson the process has a single $s$-channel photon exchange.
+    `Model.qed(fermions=["e-", "mu-"])` keeps the photon, the electron and the
+    muon of the Standard Model with their parameters. Lepton masses stay
+    symbolic. Without a $Z$ boson the process has a single $s$-channel photon
+    exchange.
     """)
     return
 
 
 @app.cell
 def _(hep):
-    qed = hep.Model.qed()
+    qed = hep.Model.qed(fermions=["e-", "mu-"])
     annihilation = qed.process(["e-", "e+"], ["mu-", "mu+"])
     annihilation
     return annihilation, qed
 
 
-@app.cell
-def _(annihilation):
-    tree_diagrams = annihilation.amplitude(loops=0).build(naming="D")
-    tree_diagrams
-    return (tree_diagrams,)
-
-
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Sum the diagrams into an amplitude
-
-    `into_amplitude()` adds the diagrams coherently, including each diagram's
-    overall factor and propagators. The external spinors remain open spin
-    ports, one per leg, and named couplings are expanded into the elementary
-    charge.
+    Each `Process` method is named after what it returns.
+    `process.amplitude(loops=0)` generates the diagrams and adds them
+    coherently into an `Amplitude`, including each diagram's overall factor and
+    propagators. The external spinors remain open spin ports, one per leg, and
+    named couplings are expanded into the elementary charge. Use
+    `process.generate_diagrams(loops=0)` instead to keep the individual
+    diagrams.
     """)
     return
 
 
 @app.cell
-def _(tree_diagrams):
-    amplitude = tree_diagrams.into_amplitude()
+def _(annihilation):
+    amplitude = annihilation.amplitude(loops=0)
     amplitude
     return (amplitude,)
 
@@ -293,8 +288,9 @@ def _(mo):
     # One loop: filter contributions while generating
 
     The one-loop gluon self-energy in QCD with one massless quark flavor has
-    gluon, ghost and quark loops. `TopologyRules.one_pi()` keeps the
-    one-particle-irreducible diagrams; `snails=Veto.massless()` also drops the
+    gluon, ghost and quark loops. `Model.qcd(quarks=["d"], massless=["d"])`
+    keeps the down quark as the only, massless, flavor; `one_pi=True` keeps the
+    one-particle-irreducible diagrams, and `snails="massless"` also drops the
     scaleless four-gluon snail.
     """)
     return
@@ -302,23 +298,13 @@ def _(mo):
 
 @app.cell
 def _(hep):
-    qcd = hep.Model.qcd().with_massless(["d"])
+    qcd = hep.Model.qcd(quarks=["d"], massless=["d"])
     gluon_propagator = qcd.process(["g"], ["g"])
-
-    def self_energy():
-        return gluon_propagator.amplitude(
-            loops=1,
-            restrict=hep.diagram.Restrict().exclude_particles(
-                ["u", "c", "s", "t", "b"]
-            ),
-            topology=hep.diagram.TopologyRules.one_pi(
-                snails=hep.diagram.Veto.massless()
-            ),
-        )
-
-    all_contributions = self_energy().build(naming="D")
+    all_contributions = gluon_propagator.generate_diagrams(
+        loops=1, one_pi=True, snails="massless", name_prefix="D"
+    )
     all_contributions
-    return all_contributions, qcd, self_energy
+    return all_contributions, gluon_propagator, qcd
 
 
 @app.cell(hide_code=True)
@@ -326,18 +312,24 @@ def _(mo):
     mo.md(r"""
     ## Prune the gauge sector
 
-    `@request.prune_dressings` registers a predicate on partial particle
+    To filter while generating, describe the same selection as a lazy request.
+    `process.amplitude_request(loops=1)` does no work; each fluent refinement
+    such as `.one_pi()` or `.snails("massless")` returns a new request. On
+    it, `@request.prune_dressings` registers a predicate on partial particle
     assignments. It must stay `False` for every refinement of a rejected
     state, so it suits conditions of the form "contains no quark": once a quark
     is assigned, every completion still contains it. Rejected states are
-    dropped before any numerator is built.
+    dropped before any numerator is built. `request.generate_diagrams(...)`
+    then returns the filtered `FeynmanDiagramSet`.
     """)
     return
 
 
 @app.cell
-def _(self_energy):
-    gauge_request = self_energy()
+def _(gluon_propagator):
+    gauge_request = (
+        gluon_propagator.amplitude_request(loops=1).one_pi().snails("massless")
+    )
 
     @gauge_request.prune_dressings
     def no_quarks(view):
@@ -347,7 +339,7 @@ def _(self_energy):
             if stub is not None
         )
 
-    gauge_loops = gauge_request.build(naming="D")
+    gauge_loops = gauge_request.generate_diagrams(name_prefix="D")
     gauge_loops
     return (gauge_loops,)
 
@@ -366,8 +358,10 @@ def _(mo):
 
 
 @app.cell
-def _(self_energy):
-    quark_request = self_energy()
+def _(gluon_propagator):
+    quark_request = (
+        gluon_propagator.amplitude_request(loops=1).one_pi().snails("massless")
+    )
 
     @quark_request.select
     def has_quark(view):
@@ -376,7 +370,7 @@ def _(self_energy):
             for _, _, stub in view.edges()
         )
 
-    quark_loops = quark_request.build(naming="D")
+    quark_loops = quark_request.generate_diagrams(name_prefix="D")
     quark_loops
     return (quark_loops,)
 

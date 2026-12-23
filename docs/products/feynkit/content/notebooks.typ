@@ -6,23 +6,26 @@
 Displaying an `Amplitude` shows compact rows pairing each diagram with its
 weighted tensor contribution. Open a row to inspect the graph with Linnet's
 pan, zoom, selection, and hover controls. `amplitude.expression()` remains the
-full symbolic operator and uses Spenso's tensor printer. Convert a built collection with
-`built.into_amplitude()` to preserve any resolved squared-order partner policy through
+full symbolic operator and uses Spenso's tensor printer. `process.amplitude(loops=...)`
+returns an `Amplitude` directly; convert an existing `FeynmanDiagramSet` with
+`diagrams.to_amplitude()` to preserve any resolved squared-order partner policy through
 later grouping and squaring.
 
-Built collections use a thumbnail strip and one shared graph viewer. Construct them with
-`process.amplitude(loops=...).build()` or `process.cross_section(loops=...).build()`
-(or stage-by-stage through `count()`, `generate()`, `route()`, and `numerators()`).
+Diagram collections use a thumbnail strip and one shared graph viewer. Construct them with
+`process.generate_diagrams(loops=...)` or `process.cross_section(loops=...)`
+(or stage-by-stage from `process.amplitude_request(...)` through `count()`, `generate()`,
+`route()`, and `apply_feynman_rules()`).
 In the latter case these are the actual cut forward-scattering diagrams. Selecting a thumbnail changes the inspected graph;
 it does not alter the diagrams or their momentum routing. Expanded collection
 graphs keep a fixed viewport height, with hover previews overlaid and click-to-pin
 details. Displays preview at most six diagrams; `.diagrams` exposes the full
-collection. Every staged object — `Process`, `Request`, `Counts`, `LoopCounts`,
-`DiagramSet`, `PreparedDiagram`, `Skeleton`, `RoutedSet`, `SignedRoutedDiagram`,
-`BuiltDiagramSet`, `GenerationReport`, and `Amplitude` — renders a compact notebook
-display automatically. Compact `DiagramSet` results expose prepared assignments and skeletons before
-numerator construction; call `build()` explicitly for the physics diagram display. Names
-remain absent unless the build requests `naming="D"` (or `NumeratorOptions(naming=Naming.named(...))`).
+collection. Every staged object — `Process`, `AmplitudeRequest`, `CrossSectionRequest`,
+`Counts`, `LoopCounts`, `DiagramSet`, `PreparedDiagram`, `Skeleton`, `RoutedSet`,
+`SignedRoutedDiagram`, `FeynmanDiagramSet`, `GenerationReport`, and `Amplitude` — renders a
+compact notebook display automatically. Compact `DiagramSet` results expose prepared
+assignments and skeletons before numerator construction; call `apply_feynman_rules()`
+explicitly for the physics diagram display. Names remain absent unless generation requests
+`name_prefix="D"` (or `NumeratorOptions(name_prefix=Naming.named(...))`).
 Single-diagram SVG and Typst exports remain available independently.
 
 For complete executable examples, open the #link("guides/showcases/")[FeynKit showcase gallery].

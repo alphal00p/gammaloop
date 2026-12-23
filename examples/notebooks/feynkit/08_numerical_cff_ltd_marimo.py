@@ -79,11 +79,7 @@ def _(hep):
     model = hep.Model.phi3()
     diagram = (
         model.process(["phi"], ["phi", "phi"])
-        .amplitude(
-            loops=1,
-            topology=hep.diagram.TopologyRules.one_pi(max_vertices=3),
-        )
-        .build(naming="D")
+        .generate_diagrams(loops=1, one_pi=True, max_vertices=3, name_prefix="D")
         .diagrams[0]
     )
     cff = diagram.integrate_energy(method="cff")
