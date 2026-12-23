@@ -2133,7 +2133,7 @@ def main():
         "--lane",
         choices=("fast", "slow", "all"),
         default="fast",
-        help="Default: nineteen revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
+        help="Default: twenty revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
     )
     parser.add_argument(
         "--work-dir",

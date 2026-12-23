@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use symbolica::atom::{Atom, AtomCore};
 use symbolica::domains::dual::HyperDual;
-use symbolica::domains::float::{FloatLike as SymFloatLike, Real};
+use symbolica::domains::float::{FloatLike as SymFloatLike, Real, SingleFloat};
 use symbolica::id::Replacement;
 use symbolica::{function, parse};
 use thiserror::Error;
@@ -41,14 +41,15 @@ use crate::integrands::process::{GenericEvaluator, ImplicitSurfaceRadialMap};
 use crate::momentum::sample::{
     ExternalFourMomenta, ExternalIndex, ExternalThreeMomenta, LoopIndex, LoopMomenta, SubspaceData,
 };
+use crate::momentum::signature::LoopExtSignature;
 use crate::momentum::{Rotatable, Rotation, ThreeMomentum};
 use crate::utils::hyperdual_utils::new_constant;
 use crate::utils::newton_solver::{
     NewtonIterationResult, RadialRootDiagnostics, RadialRootIdentity, SafeguardedNewtonError,
 };
 use crate::utils::{
-    ArbPrec, DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, ESURFACE_SHIFT_THRESHOLD, F, FloatLike, GS,
-    Length, compute_loop_part, compute_loop_part_subspace, compute_shift_part,
+    ArbPrec, DEFAULT_ESURFACE_EXISTENCE_THRESHOLD_EXPONENT, ESURFACE_SHIFT_THRESHOLD_EXPONENT, F,
+    FloatLike, GS, Length, compute_loop_part, compute_loop_part_subspace, compute_shift_part,
     compute_shift_part_subspace, compute_t_part_of_shift_part, cut_energy,
     external_energy_atom_from_index, ose_atom_from_index,
 };
@@ -68,7 +69,7 @@ pub struct Esurface {
 }
 
 /// An exact surface-support failure; raising numeric precision cannot repair it.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub(crate) enum EsurfaceBoundaryError {
     #[error("E-surface {energies:?} is not a separating boundary in graph '{graph}'")]
     NonSeparating {
@@ -391,20 +392,13 @@ impl<T: FloatLike> EsurfaceRay<T> {
             .map(|(_, velocity, offset, mass)| {
                 let momentum = velocity * radius + offset;
                 let energy = (momentum.norm_squared() + mass * mass).sqrt();
-                // At a massless endpoint E(r)=r|v| the radial right derivative is
-                // |v|, whereas the two-sided formula q.v/E would evaluate 0/0.
-                // Share this convention with sampling charts, using exact source
-                // zeros: a computed E=0 can instead be numerical underflow.
-                let derivative = if radius == &zero
-                    && mass == &zero
-                    && momentum.px == zero
-                    && momentum.py == zero
-                    && momentum.pz == zero
-                {
-                    velocity.norm_squared().sqrt()
-                } else {
-                    momentum * velocity / &energy
-                };
+                let derivative = Esurface::radial_energy_derivative(
+                    radius,
+                    momentum,
+                    velocity,
+                    &energy,
+                    mass == &zero,
+                );
                 (derivative, energy)
             })
             .fold(
@@ -433,6 +427,17 @@ impl<T: FloatLike> EsurfaceRay<T> {
             residual_tolerance = %(e_cm * guess.epsilon() * guess.from_i64((4 * self.energies.len() + 1) as i64)),
             "LU radial root setup"
         );
+        self.solve_lu_cut_from(&guess, e_cm, diagnostics, identity)
+    }
+
+    /// Solve the LU cut from a known outer radius, under the same residual policy.
+    pub(crate) fn solve_lu_cut_from(
+        &self,
+        guess: &F<T>,
+        e_cm: &F<T>,
+        diagnostics: &mut RadialRootDiagnostics,
+        identity: &RadialRootIdentity,
+    ) -> std::result::Result<NewtonIterationResult<T>, SafeguardedNewtonError<T>> {
         // The energy equation is a sum of on-shell square roots.  Include a
         // small forward-error budget for the momentum norm, square root, and
         // accumulation of each edge instead of treating the whole sum as one
@@ -442,13 +447,92 @@ impl<T: FloatLike> EsurfaceRay<T> {
         diagnostics.solve(
             identity,
             &guess.zero(),
-            &guess,
+            guess,
             |t| self.evaluate(t),
             &residual_tolerance,
             2000,
             64,
             e_cm,
         )
+    }
+
+    /// Certify that the canonical-precision solver accepts a root of the same cut, and bound the
+    /// relative distance between that root and this solution.
+    ///
+    /// `self` and the canonical ray represent one exact ray `q_e(t) = v_e t + b_e`. With
+    /// `M = magnitude`, the caller guarantees that `|v_e| t`, `|b_e|`, every energy and the shift
+    /// are at most `M` near the solution. `residual_error` bounds the total error of routing the
+    /// momenta and of evaluating `f` at this precision. It also bounds the spatial error of any
+    /// single `q_e(t)`, to which an energy is Lipschitz with constant one. `is_radial` tells
+    /// whether an edge carries loop momentum.
+    ///
+    /// The surface `f` is convex along the ray and negative at the origin. Its chords through the
+    /// exact root `t*` therefore give `|t - t*| / t* <= |f(t)| / |f(0)|` on both sides of it.
+    /// With `c = 2^CONDITION_BITS` and `n` energies, the certified domain is:
+    ///
+    /// - `-f(0) >= c M`: the origin is inside. The derivative is at least `c M / t` at any root.
+    /// - `|v_e| t >= c M` for each radial edge. The canonical radius guess is then finite,
+    ///   positive and at most `(n + 1) t / c`. It lies outside after at most one expansion.
+    /// - `E_e >= c M` over the complete root ball, after subtracting the displacement `|v_e| dt`
+    ///   and the routing error. No massless energy can vanish at the canonical root, so every
+    ///   `q.v/E` is finite there and cannot change the sign of the derivative.
+    /// - `3 V + 2 (n + 3) S < (8 n + 1) e_cm`, where `V` sums `|v_e| t` and `S` sums `E_e`. In
+    ///   units of the canonical roundoff the left side bounds the residual after a converged
+    ///   Newton step, including two evaluations and the rounding of the radius. The acceptance
+    ///   tolerance is `(8 n + 2) e_cm`, so it is attained before the bracket is exhausted.
+    ///
+    /// A Newton step of a convex function from outside reduces `f f'` at least fourfold. These
+    /// conditions bound the number of such steps by about 600, and the number of bisections after
+    /// an isolated `0/0` derivative by about 200. Both fit in the solver's 2000 iterations.
+    ///
+    /// Returns `None` outside this domain, where only the canonical solver can decide.
+    pub(crate) fn certified_root_error(
+        &self,
+        solution: &NewtonIterationResult<T>,
+        e_cm: &F<T>,
+        magnitude: &F<T>,
+        residual_error: &F<T>,
+        is_radial: impl Fn(EdgeIndex) -> bool,
+    ) -> Option<F<T>> {
+        const CONDITION_BITS: i32 = -60;
+
+        let radius = &solution.solution;
+        let zero = radius.zero();
+        let two = radius.from_i64(2);
+        let condition = two.powi(CONDITION_BITS);
+        let minimum = magnitude * &condition;
+        // One error covers this evaluation and one covers the residual of the other radius.
+        let margin = residual_error * &two;
+        let inside = -self.evaluate(&zero).0 - &margin;
+        // Comparisons are phrased positively, so a nonfinite value is never certified.
+        if !(radius > &zero && minimum > zero && inside >= minimum) {
+            return None;
+        }
+        let error = (solution.error_of_function.abs() + margin) / inside;
+        let is_small = error < condition;
+        if !is_small {
+            return None;
+        }
+        // Twice the bound covers both radii. Doubling it again covers their normalization by this
+        // solution instead of the exact root.
+        let root_error = error * radius.from_i64(4);
+
+        let mut radial_sum = zero.clone();
+        let mut energy_sum = zero;
+        for (edge, velocity, offset, mass) in &self.energies {
+            let radial = velocity.norm_squared().sqrt() * radius;
+            let energy = ((velocity * radius + offset).norm_squared() + mass * mass).sqrt();
+            let smallest_energy = &energy - &radial * &root_error - residual_error;
+            if !(smallest_energy >= minimum && (!is_radial(*edge) || radial >= minimum)) {
+                return None;
+            }
+            radial_sum += radial;
+            energy_sum += energy;
+        }
+        let energies = self.energies.len();
+        let attained =
+            radial_sum * radius.from_i64(3) + energy_sum * radius.from_usize(2 * (energies + 3));
+        (attained < e_cm * radius.from_usize(8 * energies + 1)).then_some(root_error)
     }
 
     /// Certify this retained candidate against both represented rays. This is
@@ -640,6 +724,350 @@ impl<T: FloatLike> Rotatable for EsurfaceRay<T> {
                 .collect(),
             shift: self.shift.clone(),
         }
+    }
+}
+
+/// How one surface meets an active loop-momentum subspace. This contains only
+/// graph topology: kinematics, masses and tolerances enter at classification.
+#[derive(Debug, Clone)]
+pub(crate) struct EsurfaceSubspacePlan {
+    /// Every occurrence of a surface energy inside the subspace, in graph edge order.
+    active_energies: Vec<EdgeIndex>,
+    /// Every occurrence of a surface energy outside the subspace, in graph edge order.
+    fixed_energies: Vec<EdgeIndex>,
+    has_radial_dependence: bool,
+    /// Boundary flow of each distinct fixed edge. Momentum conservation counts a boundary edge
+    /// once, however often its energy occurs in the surface. A structural failure is kept here
+    /// until a classification depends on that boundary.
+    fixed_flows: Result<Vec<(EdgeIndex, Flow)>, EsurfaceBoundaryError>,
+}
+
+/// The two kinematic invariants which decide existence, with their rejected parts for diagnostics.
+struct EsurfaceInvariants<T: FloatLike> {
+    shift_part: F<T>,
+    shift_vector_sq: F<T>,
+    mass_sum: F<T>,
+    invariant_margin: F<T>,
+}
+
+/// A common bound on represented kinematic input. Every momentum component, energy and mass is at
+/// most `scale` in magnitude and differs from its exact value by at most `scale * relative_error`.
+/// The relative error must dominate the unit roundoff by the number of summed terms.
+#[derive(Debug, Clone)]
+pub(crate) struct KinematicErrorBall<T: FloatLike> {
+    pub(crate) scale: F<T>,
+    pub(crate) relative_error: F<T>,
+}
+
+impl<T: FloatLike> KinematicErrorBall<T> {
+    pub(crate) fn absolute_error(&self) -> F<T> {
+        &self.scale * &self.relative_error
+    }
+
+    /// Bound sums of at most `terms` signed inputs, including their roundoff.
+    pub(crate) fn summed(&self, terms: usize) -> Self {
+        Self {
+            scale: &self.scale * self.scale.from_usize(terms),
+            relative_error: &self.relative_error * self.scale.from_i64(2),
+        }
+    }
+}
+
+impl EsurfaceSubspacePlan {
+    fn invariants<T: FloatLike>(
+        &self,
+        surface: &Esurface,
+        loop_moms: &LoopMomenta<F<T>>,
+        external_moms: &ExternalFourMomenta<F<T>>,
+        lmb: &LoopMomentumBasis,
+        real_mass_vector: &EdgeVec<F<T>>,
+        e_cm: &F<T>,
+    ) -> Result<EsurfaceInvariants<T>, EsurfaceBoundaryError> {
+        let fixed_flows = self.fixed_flows.as_ref().map_err(Clone::clone)?;
+        let spatial_externals: ExternalThreeMomenta<F<T>> = external_moms
+            .iter()
+            .map(|momentum| momentum.spatial.clone())
+            .collect();
+        let momentum_of = |index: EdgeIndex| {
+            lmb.edge_signatures[index].compute_momentum(loop_moms, &spatial_externals)
+        };
+
+        let full_external_shift = surface.compute_shift_part_from_momenta(external_moms, lmb);
+        let remaining_shift = self
+            .fixed_energies
+            .iter()
+            .map(|&index| {
+                let mass = &real_mass_vector[index];
+                (momentum_of(index).norm_squared() + mass * mass).sqrt()
+            })
+            .reduce(|acc, x| acc + x)
+            .unwrap_or_else(|| full_external_shift.zero());
+        let shift_part = full_external_shift + remaining_shift;
+
+        let mass_sum: F<T> = self
+            .active_energies
+            .iter()
+            .map(|&index| &real_mass_vector[index])
+            .fold(e_cm.zero(), |acc, x| acc + x);
+
+        let zero_vector = ThreeMomentum::new(e_cm.zero(), e_cm.zero(), e_cm.zero());
+        let graph_vector = surface
+            .external_shift
+            .iter()
+            .map(|(index, sign)| {
+                let external_signature = &lmb.edge_signatures[*index].external;
+                compute_shift_part(external_signature, external_moms).spatial * e_cm.from_i64(*sign)
+            })
+            .reduce(|acc, x| acc + x)
+            .unwrap_or_else(|| zero_vector.clone());
+        let other_part = fixed_flows
+            .iter()
+            .map(|&(index, flow)| match flow {
+                Flow::Source => momentum_of(index),
+                Flow::Sink => -momentum_of(index),
+            })
+            .reduce(|acc, x| acc + x)
+            .unwrap_or(zero_vector);
+
+        let shift_vector_sq = (&graph_vector + &other_part).norm_squared();
+        let invariant_margin = &shift_part * &shift_part - &shift_vector_sq - &mass_sum * &mass_sum;
+        Ok(EsurfaceInvariants {
+            shift_part,
+            shift_vector_sq,
+            mass_sum,
+            invariant_margin,
+        })
+    }
+
+    /// Classify `surface`, whose topology this plan describes, at one kinematic point.
+    /// `lmb` is the parent basis of the planned subspace.
+    ///
+    /// # Errors
+    /// Returns a structural error when fixed energies require a boundary that
+    /// cannot be certified from this surface's topology and exact routing.
+    // Mirrors `Esurface::classify_existence_subspace` without bundling transient kinematic refs.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn classify<T: FloatLike>(
+        &self,
+        surface: &Esurface,
+        loop_moms: &LoopMomenta<F<T>>,
+        external_moms: &ExternalFourMomenta<F<T>>,
+        lmb: &LoopMomentumBasis,
+        real_mass_vector: &EdgeVec<F<T>>,
+        e_cm: &F<T>,
+        normalized_margin_tolerance: &F<T>,
+    ) -> Result<EsurfaceExistence<T>, EsurfaceBoundaryError> {
+        if let Some(reason) = self.structural_rejection(surface) {
+            debug!("esurface cannot exist in this subspace: {reason:?}");
+            return Ok(EsurfaceExistence::NonExisting {
+                normalized_margin: None,
+                reason,
+            });
+        }
+
+        let EsurfaceInvariants {
+            shift_part,
+            shift_vector_sq,
+            mass_sum,
+            invariant_margin,
+        } = self.invariants(
+            surface,
+            loop_moms,
+            external_moms,
+            lmb,
+            real_mass_vector,
+            e_cm,
+        )?;
+        let classification = Esurface::classify_invariant_margin(
+            &shift_part,
+            invariant_margin,
+            e_cm,
+            normalized_margin_tolerance,
+        );
+
+        if !classification.is_existing() {
+            debug!(
+                "subspace esurface classified as {}: shift_part^2: {}, shift_vector_sq: {}, mass_sum^2: {}, normalized_margin: {:?}",
+                classification.label(),
+                &shift_part * &shift_part,
+                shift_vector_sq,
+                &mass_sum * &mass_sum,
+                classification.normalized_margin(),
+            );
+        }
+
+        Ok(classification)
+    }
+
+    /// Decide existence only when every kinematic point in `input` has the same classification.
+    /// The ball must also bound `e_cm` and the masses. Returns `None` near a decision boundary or
+    /// when the surface has no certified boundary.
+    ///
+    /// Each linear momentum sum has at most `n` terms and an energy has Lipschitz constant one,
+    /// so the shift and every component of the shift vector are bounded by `G * scale`, with
+    /// error `G * scale * relative_error`. Here `G` sums the signed term counts below. The
+    /// invariant margin is quadratic in them.
+    // Mirrors `Self::classify` plus the caller's `KinematicErrorBall` without an adapter struct.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn certified_existence<T: FloatLike>(
+        &self,
+        surface: &Esurface,
+        loop_moms: &LoopMomenta<F<T>>,
+        external_moms: &ExternalFourMomenta<F<T>>,
+        lmb: &LoopMomentumBasis,
+        real_mass_vector: &EdgeVec<F<T>>,
+        e_cm: &F<T>,
+        normalized_margin_tolerance: &F<T>,
+        input: &KinematicErrorBall<T>,
+    ) -> Option<bool> {
+        if self.structural_rejection(surface).is_some() {
+            return Some(false);
+        }
+        let EsurfaceInvariants {
+            shift_part,
+            invariant_margin,
+            ..
+        } = self
+            .invariants(
+                surface,
+                loop_moms,
+                external_moms,
+                lmb,
+                real_mass_vector,
+                e_cm,
+            )
+            .ok()?;
+        let growth = e_cm.from_usize(surface.growth_bound(loop_moms.len() + external_moms.len()));
+        let magnitude = &growth * &input.scale;
+        let (invariant_tolerance, shift_tolerance) =
+            Esurface::existence_boundaries(e_cm, normalized_margin_tolerance);
+        let shift_error =
+            (&magnitude * e_cm.from_i64(4) + &shift_tolerance) * &input.relative_error;
+        let margin_error = (&magnitude * &magnitude * e_cm.from_i64(16)
+            + &invariant_tolerance * e_cm.from_i64(2))
+            * &input.relative_error;
+        // Comparisons are phrased positively, so a nonfinite value is never certain.
+        let is_separated = |value: &F<T>, boundary: &F<T>, error: &F<T>| {
+            (value - boundary).abs() > *error && (value + boundary).abs() > *error
+        };
+        (is_separated(&shift_part, &shift_tolerance, &shift_error)
+            && is_separated(&invariant_margin, &invariant_tolerance, &margin_error))
+        .then(|| {
+            Esurface::classify_invariant_margin(
+                &shift_part,
+                invariant_margin,
+                e_cm,
+                normalized_margin_tolerance,
+            )
+            .is_existing()
+        })
+    }
+
+    fn structural_rejection(&self, surface: &Esurface) -> Option<NonExistingEsurfaceReason> {
+        if surface.external_shift.is_empty() {
+            Some(NonExistingEsurfaceReason::NoExternalShift)
+        } else if !self.has_radial_dependence {
+            Some(NonExistingEsurfaceReason::NoRadialDependence)
+        } else {
+            None
+        }
+    }
+}
+
+/// One active energy occurrence along a subspace ray.
+struct EsurfaceSubspaceRayEnergy<'a, T: FloatLike> {
+    signature: &'a LoopExtSignature,
+    velocity: ThreeMomentum<F<T>>,
+    mass_squared: F<T>,
+    /// Whether the mass itself is zero. Its square can also underflow.
+    is_massless: bool,
+}
+
+/// One surface along a ray through an active subspace. Everything which does
+/// not depend on the radius is evaluated once, before the first radial callback.
+pub(crate) struct EsurfaceSubspaceRay<'a, T: FloatLike> {
+    energies: Vec<EsurfaceSubspaceRayEnergy<'a, T>>,
+    shift: F<T>,
+    displacement: &'a LoopMomenta<F<T>>,
+    center: &'a LoopMomenta<F<T>>,
+    spatial_externals: ExternalThreeMomenta<F<T>>,
+    subspace: &'a SubspaceData,
+}
+
+impl<T: FloatLike> EsurfaceSubspaceRay<'_, T> {
+    /// Evaluate the surface and its radial derivative.
+    #[inline]
+    pub(crate) fn evaluate(&self, radius: &F<T>) -> (F<T>, F<T>) {
+        let loops: LoopMomenta<F<T>> = self
+            .displacement
+            .iter_enumerated()
+            .map(|(loop_index, displacement)| {
+                if self.subspace.contains_loop_index(loop_index) {
+                    displacement * radius + &self.center[loop_index]
+                } else {
+                    displacement.clone()
+                }
+            })
+            .collect();
+        let (derivative, energy_sum) = self
+            .energies
+            .iter()
+            .map(|active| {
+                let momentum = active
+                    .signature
+                    .compute_momentum(&loops, &self.spatial_externals);
+                let energy = (momentum.norm_squared() + &active.mass_squared).sqrt();
+                let derivative = Esurface::radial_energy_derivative(
+                    radius,
+                    momentum,
+                    &active.velocity,
+                    &energy,
+                    active.is_massless,
+                );
+                (derivative, energy)
+            })
+            .fold(
+                (radius.zero(), radius.zero()),
+                |(der_sum, en_sum), (der, en)| (der_sum + der, en_sum + en),
+            );
+
+        (energy_sum + &self.shift, derivative)
+    }
+
+    /// Sum the magnitudes of all terms that enter [`Self::evaluate`] at this radius: the shift, and
+    /// for each energy its mass and the L1 norms of the displacement, center and external parts of
+    /// its momentum. Unlike the value, derivative and energies, this sum has no cancellation, so
+    /// it sets the scale of their roundoff. It is at least `radius * |derivative|`.
+    pub(crate) fn summed_magnitude(&self, radius: &F<T>) -> F<T> {
+        let norm = |p: &ThreeMomentum<F<T>>| p.px.abs() + p.py.abs() + p.pz.abs();
+        let mut magnitude = self.shift.abs();
+        for active in &self.energies {
+            magnitude += active.mass_squared.sqrt();
+            for ((loop_index, displacement), sign) in self
+                .displacement
+                .iter_enumerated()
+                .zip(active.signature.internal.iter())
+            {
+                if !sign.is_sign() {
+                    continue;
+                }
+                magnitude += if self.subspace.contains_loop_index(loop_index) {
+                    norm(displacement) * radius.abs() + norm(&self.center[loop_index])
+                } else {
+                    norm(displacement)
+                };
+            }
+            for (external, sign) in self
+                .spatial_externals
+                .iter()
+                .zip(active.signature.external.iter())
+            {
+                if sign.is_sign() {
+                    magnitude += norm(external);
+                }
+            }
+        }
+        magnitude
     }
 }
 
@@ -1763,6 +2191,106 @@ impl Esurface {
         energy_sum + shift_part
     }
 
+    /// Whether these momenta lie strictly inside the surface by more than the roundoff of
+    /// [`Self::compute_from_momenta`], including that of inputs rounded to this precision.
+    ///
+    /// Large fixed momenta can cancel in a routed energy, so this error follows the
+    /// [summed magnitude](Self::summed_magnitude) `S` of the inputs and not `e_cm` or the value.
+    /// Let each routed sum have at most `n` terms, and let `N` count the energy and shift
+    /// occurrences. An energy has Lipschitz constant one, so to first order the error is at most
+    /// `(n + N + 5) * (epsilon / 2) * S`. The margin `16 * epsilon * (e_cm + S)` covers
+    /// `n + N <= 27`. A point on the surface at higher precision is therefore never accepted
+    /// because of the rounding of its momenta.
+    pub(crate) fn is_inside_beyond_roundoff<T: FloatLike>(
+        &self,
+        lmb: &LoopMomentumBasis,
+        real_mass_vector: &EdgeVec<F<T>>,
+        loop_moms: &LoopMomenta<F<T>>,
+        external_moms: &ExternalFourMomenta<F<T>>,
+        e_cm: &F<T>,
+    ) -> bool {
+        let value = self.compute_from_momenta(lmb, real_mass_vector, loop_moms, external_moms);
+        // The weaker test rejects nonfinite values and most exterior points without the scale.
+        esurface_value_is_strictly_inside(&value, e_cm) && {
+            let scale =
+                self.summed_magnitude(lmb, real_mass_vector, loop_moms, external_moms) + e_cm;
+            value < -(value.epsilon() * value.from_i64(16) * scale)
+        }
+    }
+
+    /// Sum the magnitudes of all inputs that enter [`Self::compute_from_momenta`], once per
+    /// occurrence: the mass and the L1 norms of the routed momenta of each energy, and the routed
+    /// external energies of each shift times its coefficient. This bounds every intermediate sum.
+    pub(crate) fn summed_magnitude<T: FloatLike>(
+        &self,
+        lmb: &LoopMomentumBasis,
+        real_mass_vector: &EdgeVec<F<T>>,
+        loop_moms: &LoopMomenta<F<T>>,
+        external_moms: &ExternalFourMomenta<F<T>>,
+    ) -> F<T> {
+        let mut magnitude = loop_moms[LoopIndex(0)].px.zero();
+        for &edge in &self.energies {
+            let signature = &lmb.edge_signatures[edge];
+            magnitude += real_mass_vector[edge].abs();
+            let routed_loops = signature.internal.iter().zip(loop_moms.iter());
+            let routed_externals = signature
+                .external
+                .iter()
+                .zip(external_moms.iter().map(|momentum| &momentum.spatial));
+            for (_, momentum) in routed_loops
+                .chain(routed_externals)
+                .filter(|(sign, _)| sign.is_sign())
+            {
+                magnitude += momentum.px.abs() + momentum.py.abs() + momentum.pz.abs();
+            }
+        }
+        for (edge, coefficient) in &self.external_shift {
+            let coefficient = magnitude.from_i64(*coefficient).abs();
+            for (_, momentum) in lmb.edge_signatures[*edge]
+                .external
+                .iter()
+                .zip(external_moms.iter())
+                .filter(|(sign, _)| sign.is_sign())
+            {
+                magnitude += &coefficient * momentum.temporal.value.abs();
+            }
+        }
+        magnitude
+    }
+
+    /// The dimensionful invariant and shift tolerances whose signed values bound the statuses.
+    fn existence_boundaries<T: FloatLike>(
+        e_cm: &F<T>,
+        normalized_margin_tolerance: &F<T>,
+    ) -> (F<T>, F<T>) {
+        // Deserialization rejects invalid configured tolerances. Keep this defensive fallback for
+        // settings mutated programmatically (for example through a language binding), so an
+        // invalid sign can never invert the existence test.
+        let ten = e_cm.from_i64(10);
+        let normalized_margin_tolerance =
+            if normalized_margin_tolerance.is_nan() || normalized_margin_tolerance.is_infinite() {
+                ten.powi(DEFAULT_ESURFACE_EXISTENCE_THRESHOLD_EXPONENT)
+            } else {
+                normalized_margin_tolerance.abs()
+            };
+        (
+            &normalized_margin_tolerance * e_cm * e_cm,
+            ten.powi(ESURFACE_SHIFT_THRESHOLD_EXPONENT) * e_cm,
+        )
+    }
+
+    /// Count the signed input terms which can enter this surface's shift, shift vector, energies
+    /// and masses when each routed momentum sums at most `momentum_terms` components. An energy
+    /// counts three times to cover the norm of its momentum and its mass.
+    pub(crate) fn growth_bound(&self, momentum_terms: usize) -> usize {
+        let shift_terms: usize = self
+            .external_shift
+            .iter()
+            .map(|(_, sign)| sign.unsigned_abs() as usize)
+            .sum();
+        momentum_terms * (shift_terms + 3 * self.energies.len())
+    }
+
     fn classify_invariant_margin<T: FloatLike>(
         shift_part: &F<T>,
         invariant_margin: F<T>,
@@ -1778,18 +2306,9 @@ impl Esurface {
         // statuses are exclusive and only `Existing` surfaces are subtraction targets.
         // Keep the decision in the original, dimensionful scale. Besides avoiding an
         // unnecessary division, this preserves the previous existence boundary exactly.
-        // Deserialization rejects invalid configured tolerances. Keep this defensive fallback for
-        // settings mutated programmatically (for example through a language binding), so an
-        // invalid sign can never invert the existence test.
-        let normalized_margin_tolerance =
-            if normalized_margin_tolerance.is_nan() || normalized_margin_tolerance.is_infinite() {
-                F::from_f64(DEFAULT_ESURFACE_EXISTENCE_THRESHOLD)
-            } else {
-                normalized_margin_tolerance.abs()
-            };
-        let invariant_tolerance = &normalized_margin_tolerance * e_cm * e_cm;
+        let (invariant_tolerance, shift_tolerance) =
+            Self::existence_boundaries(e_cm, normalized_margin_tolerance);
         let normalized_margin = &invariant_margin / (e_cm * e_cm);
-        let shift_tolerance = F::from_f64(ESURFACE_SHIFT_THRESHOLD) * e_cm;
 
         if invariant_margin.abs() <= invariant_tolerance && shift_part <= &shift_tolerance {
             return EsurfaceExistence::Pinched { normalized_margin };
@@ -1833,104 +2352,56 @@ impl Esurface {
         e_cm: &F<T>,
         normalized_margin_tolerance: &F<T>,
     ) -> Result<EsurfaceExistence<T>, EsurfaceBoundaryError> {
-        //todo!("refactor for subspaces");
-        if self.external_shift.is_empty() {
-            debug!("esurface has no external shift, cannot exist");
-            return Ok(EsurfaceExistence::NonExisting {
-                normalized_margin: None,
-                reason: NonExistingEsurfaceReason::NoExternalShift,
-            });
-        }
-
-        let shift_part = self.compute_shift_part_from_momenta_in_subspace(
+        self.subspace_plan(subspace, all_lmbs, graph).classify(
+            self,
             loop_moms,
             external_moms,
-            subspace,
-            all_lmbs,
-            graph,
+            subspace.get_lmb(all_lmbs),
             real_mass_vector,
-        );
-
-        let subspace_energy_indices = subspace.contains(&self.energies, graph).collect_vec();
-
-        if !self.has_radial_dependence_in_subspace(subspace, all_lmbs, graph) {
-            debug!(
-                "esurface has no radial energy in this subspace, cannot bound a threshold region"
-            );
-            return Ok(EsurfaceExistence::NonExisting {
-                normalized_margin: None,
-                reason: NonExistingEsurfaceReason::NoRadialDependence,
-            });
-        }
-
-        let lmb = subspace.get_lmb(all_lmbs);
-        let mass_sum: F<T> = subspace_energy_indices
-            .iter()
-            .map(|&index| &real_mass_vector[index])
-            .fold(e_cm.zero(), |acc, x| acc + x);
-
-        let zero_vector = ThreeMomentum::new(e_cm.zero(), e_cm.zero(), e_cm.zero());
-
-        let graph_vector = self
-            .external_shift
-            .iter()
-            .map(|(index, sign)| {
-                let external_signature = &lmb.edge_signatures[*index].external;
-                compute_shift_part(external_signature, external_moms).spatial * e_cm.from_i64(*sign)
-            })
-            .reduce(|acc, x| acc + x)
-            .unwrap_or_else(|| zero_vector.clone());
-
-        let fixed_energies = subspace
-            .does_not_contain(&self.energies, graph)
-            .collect_vec();
-        let other_part = if fixed_energies.is_empty() {
-            zero_vector.clone()
-        } else {
-            let boundary = self.oriented_boundary(graph)?;
-            let spatial_externals: ExternalThreeMomenta<F<T>> = external_moms
-                .iter()
-                .map(|mom| mom.spatial.clone())
-                .collect();
-            fixed_energies
-                .into_iter()
-                .map(|index| {
-                    let signature = &lmb.edge_signatures[index];
-                    let momentum = signature.compute_momentum(loop_moms, &spatial_externals);
-                    let (flow, _, _) = boundary
-                        .iter_edges_flow(&graph.underlying)
-                        .find(|(_, edge, _)| *edge == index)
-                        .expect("every surface energy belongs to its certified boundary");
-                    match flow {
-                        Flow::Source => momentum,
-                        Flow::Sink => -momentum,
-                    }
-                })
-                .reduce(|acc, x| acc + x)
-                .expect("the fixed-energy list is nonempty")
-        };
-
-        let shift_vector_sq = (&graph_vector + &other_part).norm_squared();
-        let invariant_margin = &shift_part * &shift_part - &shift_vector_sq - &mass_sum * &mass_sum;
-        let classification = Self::classify_invariant_margin(
-            &shift_part,
-            invariant_margin,
             e_cm,
             normalized_margin_tolerance,
-        );
+        )
+    }
 
-        if !classification.is_existing() {
-            debug!(
-                "subspace esurface classified as {}: shift_part^2: {}, shift_vector_sq: {}, mass_sum^2: {}, normalized_margin: {:?}",
-                classification.label(),
-                &shift_part * &shift_part,
-                shift_vector_sq,
-                &mass_sum * &mass_sum,
-                classification.normalized_margin(),
-            );
+    /// Resolve the topology of this surface in an active subspace once for all kinematic points.
+    pub(crate) fn subspace_plan(
+        &self,
+        subspace: &SubspaceData,
+        all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        graph: &Graph,
+    ) -> EsurfaceSubspacePlan {
+        let has_radial_dependence =
+            self.has_radial_dependence_in_subspace(subspace, all_lmbs, graph);
+        let fixed_energies = subspace
+            .does_not_contain_with_multiplicity(&self.energies, graph)
+            .collect_vec();
+        // The boundary only orients fixed energies of a surface which can exist.
+        let fixed_flows = if fixed_energies.is_empty()
+            || !has_radial_dependence
+            || self.external_shift.is_empty()
+        {
+            Ok(Vec::new())
+        } else {
+            self.oriented_boundary(graph).map(|boundary| {
+                subspace
+                    .does_not_contain(&self.energies, graph)
+                    .map(|index| {
+                        boundary
+                            .iter_edges_flow(&graph.underlying)
+                            .find_map(|(flow, edge, _)| (edge == index).then_some((index, flow)))
+                            .expect("every surface energy belongs to its certified boundary")
+                    })
+                    .collect()
+            })
+        };
+        EsurfaceSubspacePlan {
+            active_energies: subspace
+                .contains_with_multiplicity(&self.energies, graph)
+                .collect(),
+            fixed_energies,
+            has_radial_dependence,
+            fixed_flows,
         }
-
-        Ok(classification)
     }
 
     #[inline]
@@ -2035,7 +2506,7 @@ impl Esurface {
             .collect::<TiVec<ExternalIndex, _>>();
 
         let remaining_shift = subspace
-            .does_not_contain(&self.energies, graph)
+            .does_not_contain_with_multiplicity(&self.energies, graph)
             .map(|index| {
                 let signature = &lmb.edge_signatures[index];
                 //panic!("signature: {:?}", signature);
@@ -2083,58 +2554,96 @@ impl Esurface {
         all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
         graph: &Graph,
     ) -> (F<T>, F<T>) {
-        let spatial_part_of_externals: ExternalThreeMomenta<F<T>> = external_moms
-            .iter()
-            .map(|mom| mom.spatial.clone())
-            .collect();
-
-        let loops: LoopMomenta<F<T>> = shifted_unit_loops_in_subspace
-            .iter_enumerated()
-            .map(|(loop_index, shifted_unit_momenta)| {
-                if subspace.contains_loop_index(loop_index) {
-                    shifted_unit_momenta * radius + &center_in_subspace[loop_index]
-                } else {
-                    shifted_unit_momenta.clone()
-                }
-            })
-            .collect();
-
-        let shift = self.compute_shift_part_from_momenta_in_subspace(
+        self.subspace_ray(
             shifted_unit_loops_in_subspace,
+            center_in_subspace,
             external_moms,
+            real_mass_vector,
             subspace,
             all_lmbs,
             graph,
-            real_mass_vector,
-        );
+        )
+        .evaluate(radius)
+    }
 
+    /// Prepare repeated radial evaluations along one ray of an active subspace.
+    /// This keeps the scale-then-route association of subspace evaluation.
+    // Matches `compute_self_and_r_derivative_subspace` while borrowing the caller's ray inputs.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn subspace_ray<'a, T: FloatLike>(
+        &self,
+        displacement: &'a LoopMomenta<F<T>>,
+        center: &'a LoopMomenta<F<T>>,
+        external_moms: &ExternalFourMomenta<F<T>>,
+        real_mass_vector: &EdgeVec<F<T>>,
+        subspace: &'a SubspaceData,
+        all_lmbs: &'a TiVec<LmbIndex, LoopMomentumBasis>,
+        graph: &Graph,
+    ) -> EsurfaceSubspaceRay<'a, T> {
         let lmb = subspace.get_lmb(all_lmbs);
-        let (derivative, energy_sum) = subspace
-            .contains(&self.energies, graph)
-            .map(|index| {
-                let signature = &lmb.edge_signatures[index];
+        EsurfaceSubspaceRay {
+            energies: subspace
+                .contains_with_multiplicity(&self.energies, graph)
+                .map(|index| {
+                    let signature = &lmb.edge_signatures[index];
+                    let mass = &real_mass_vector[index];
+                    EsurfaceSubspaceRayEnergy {
+                        signature,
+                        velocity: compute_loop_part_subspace(
+                            &signature.internal,
+                            displacement,
+                            subspace,
+                        ),
+                        mass_squared: mass * mass,
+                        is_massless: mass.is_zero(),
+                    }
+                })
+                .collect(),
+            shift: self.compute_shift_part_from_momenta_in_subspace(
+                displacement,
+                external_moms,
+                subspace,
+                all_lmbs,
+                graph,
+                real_mass_vector,
+            ),
+            displacement,
+            center,
+            spatial_externals: external_moms
+                .iter()
+                .map(|momentum| momentum.spatial.clone())
+                .collect(),
+            subspace,
+        }
+    }
 
-                let momentum = signature.compute_momentum(&loops, &spatial_part_of_externals);
-                let unit_loop_part = compute_loop_part_subspace(
-                    &signature.internal,
-                    shifted_unit_loops_in_subspace,
-                    subspace,
-                );
-
-                let energy = (momentum.norm_squared()
-                    + &real_mass_vector[index] * &real_mass_vector[index])
-                    .sqrt();
-
-                let numerator = momentum * &unit_loop_part;
-
-                (numerator / &energy, energy)
-            })
-            .fold(
-                (radius.zero(), radius.zero()),
-                |(der_sum, en_sum), (der, en)| (der_sum + der, en_sum + en),
-            );
-
-        (energy_sum + shift, derivative)
+    /// Derivative `q·v / E` of one on-shell energy `E = sqrt(q² + m²)` along `q(r) = v r + b`.
+    ///
+    /// At a massless endpoint `E(r) = r |v|` the radial right derivative is `|v|`, whereas this
+    /// formula would evaluate `0 / 0`. Every ray evaluator shares this convention with the
+    /// sampling charts. It uses exact source zeros: a computed `E = 0` can instead be numerical
+    /// underflow.
+    ///
+    /// A massless energy which vanishes at a positive radius keeps its NaN. The line is soft
+    /// there, so the radial solver must not accept this radius as a regular root.
+    #[inline]
+    fn radial_energy_derivative<T: FloatLike>(
+        radius: &F<T>,
+        momentum: ThreeMomentum<F<T>>,
+        velocity: &ThreeMomentum<F<T>>,
+        energy: &F<T>,
+        is_massless: bool,
+    ) -> F<T> {
+        if radius.is_zero()
+            && is_massless
+            && momentum.px.is_zero()
+            && momentum.py.is_zero()
+            && momentum.pz.is_zero()
+        {
+            velocity.norm_squared().sqrt()
+        } else {
+            momentum * velocity / energy
+        }
     }
 
     /// Shared routed ray evaluation for physical roots and full-space/proper-fiber charts.
@@ -2174,21 +2683,13 @@ impl Esurface {
                     + &real_mass_vector[index] * &real_mass_vector[index])
                     .sqrt();
 
-                // At a massless endpoint E(r)=r|v| the radial right derivative is
-                // |v|, whereas the two-sided formula q.v/E would evaluate 0/0.
-                // Share this convention with sampling charts, using exact source
-                // zeros: a computed E=0 can instead be numerical underflow.
-                let zero = radius.zero();
-                let derivative = if radius == &zero
-                    && real_mass_vector[index] == zero
-                    && momentum.px == zero
-                    && momentum.py == zero
-                    && momentum.pz == zero
-                {
-                    unit_loop_part.norm_squared().sqrt()
-                } else {
-                    momentum * &unit_loop_part / &energy
-                };
+                let derivative = Self::radial_energy_derivative(
+                    radius,
+                    momentum,
+                    &unit_loop_part,
+                    &energy,
+                    real_mass_vector[index].is_zero(),
+                );
 
                 (derivative, energy)
             })
@@ -2374,14 +2875,25 @@ impl Esurface {
         identity: &RadialRootIdentity,
     ) -> std::result::Result<(EsurfaceRay<T>, NewtonIterationResult<T>), SafeguardedNewtonError<T>>
     {
+        let ray = self.lu_cut_ray(loop_momenta, external_momenta, masses, lmb);
+        let solution = ray.solve_lu_cut(e_cm, diagnostics, identity)?;
+        Ok((ray, solution))
+    }
+
+    /// The physical LU scaling ray about zero generation momentum.
+    pub(crate) fn lu_cut_ray<T: FloatLike>(
+        &self,
+        loop_momenta: &LoopMomenta<F<T>>,
+        external_momenta: &ExternalFourMomenta<F<T>>,
+        masses: &EdgeVec<F<T>>,
+        lmb: &LoopMomentumBasis,
+    ) -> EsurfaceRay<T> {
         let zero = loop_momenta[LoopIndex(0)].px.zero();
         let center = LoopMomenta::from_iter(
             (0..loop_momenta.len())
                 .map(|_| ThreeMomentum::new(zero.clone(), zero.clone(), zero.clone())),
         );
-        let ray = self.routed_ray(loop_momenta, &center, external_momenta, masses, lmb);
-        let solution = ray.solve_lu_cut(e_cm, diagnostics, identity)?;
-        Ok((ray, solution))
+        self.routed_ray(loop_momenta, &center, external_momenta, masses, lmb)
     }
 
     // #[inline]
@@ -2418,7 +2930,7 @@ impl Esurface {
         let external_3_momenta = external_moms.iter().map(|x| x.spatial.clone()).collect();
 
         //println!("got to energy loop");
-        for energy in subspace.contains(&self.energies, graph) {
+        for energy in subspace.contains_with_multiplicity(&self.energies, graph) {
             debug!("computing contribution for energy {:?}", energy);
             let signature = &lmb.edge_signatures[energy];
             //println!("signature {:?}", signature);
@@ -2837,22 +3349,23 @@ mod tests {
     use crate::graph::{Graph, LmbIndex, LoopMomentumBasis};
     use crate::initialisation::test_initialise;
     use crate::integrands::process::SamplingMapAffine;
-    use crate::momentum::sample::{ExternalFourMomenta, LoopMomenta, SubspaceData};
+    use crate::momentum::sample::{ExternalFourMomenta, LoopIndex, LoopMomenta, SubspaceData};
     use crate::momentum::signature::LoopExtSignature;
     use crate::momentum::{FourMomentum, ThreeMomentum};
     use crate::utils::newton_solver::{
-        RadialRootDiagnostics, RadialRootIdentity, SafeguardedNewtonError,
+        NewtonIterationResult, RadialRootDiagnostics, RadialRootIdentity, SafeguardedNewtonError,
         safeguarded_newton_iteration_and_derivative,
     };
     use crate::utils::test_utils::dummy_hedge_graph;
     use crate::utils::{
         ArbPrec, DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, ESURFACE_SHIFT_THRESHOLD, F, FloatLike,
-        QuadFloat,
+        QuadFloat, SamplingFloat,
     };
     use typed_index_collections::ti_vec;
 
     use super::{
-        EsurfaceBoundaryError, EsurfaceExistence, SamplingEvaluationError, add_external_shifts,
+        EsurfaceBoundaryError, EsurfaceExistence, EsurfaceRay, SamplingEvaluationError,
+        add_external_shifts,
     };
 
     #[test]
@@ -2898,11 +3411,59 @@ mod tests {
         ));
     }
 
+    /// The first energy is massless and moves at unit speed towards a zero just behind the root.
+    /// The second keeps the root at unit radius and the inside residual close to minus two.
+    #[test]
+    fn root_certificate_excludes_a_vanishing_energy_anywhere_in_the_root_ball() {
+        let one = F::<SamplingFloat>::default().one();
+        let e_cm = one.from_i64(10);
+        let magnitude = one.from_i64(4);
+        // The smallest certified energy is four of these units.
+        let unit = one.from_i64(2).powi(-60);
+        let along_x = |x: F<SamplingFloat>| ThreeMomentum::new(x, one.zero(), one.zero());
+        let certify = |energy: &F<SamplingFloat>, residual_error: &F<SamplingFloat>| {
+            let ray = EsurfaceRay {
+                energies: vec![
+                    (
+                        EdgeIndex(0),
+                        along_x(one.clone()),
+                        along_x(energy - &one),
+                        one.zero(),
+                    ),
+                    (
+                        EdgeIndex(1),
+                        along_x(one.from_i64(3)),
+                        along_x(one.zero()),
+                        one.zero(),
+                    ),
+                ],
+                shift: -(energy + one.from_i64(3)),
+            };
+            let (error_of_function, derivative_at_solution) = ray.evaluate(&one);
+            assert_eq!(error_of_function, one.zero());
+            let solution = NewtonIterationResult {
+                solution: one.clone(),
+                derivative_at_solution,
+                error_of_function,
+                num_iterations_used: 0,
+            };
+            ray.certified_root_error(&solution, &e_cm, &magnitude, residual_error, |_| true)
+        };
+        let negligible = one.from_i64(2).powi(-240);
+        assert!(certify(&one, &negligible).is_some());
+        assert!(certify(&(&unit * one.from_i64(5)), &negligible).is_some());
+        assert_eq!(certify(&(&unit * one.from_i64(3)), &negligible), None);
+        assert_eq!(certify(&one.from_i64(2).powi(-300), &negligible), None);
+
+        // Half a unit of residual error moves the root by up to two units. Five units of energy
+        // then no longer stay above the bound in the complete ball, while eight units do.
+        let resolvable = &unit / one.from_i64(2);
+        assert_eq!(certify(&(&unit * one.from_i64(5)), &resolvable), None);
+        assert!(certify(&(&unit * one.from_i64(8)), &resolvable).is_some());
+    }
+
     #[test]
     fn canonical_ray_embedding_preserves_ordered_occurrences_and_native_coefficients() {
-        use super::EsurfaceRay;
-        use crate::utils::SamplingFloat;
-
         fn check<T: FloatLike>(marker: F<T>) {
             let one = marker.one();
             let velocity = ThreeMomentum::new(marker.clone(), -marker.clone(), one.zero());
@@ -3285,7 +3846,6 @@ mod tests {
     #[test]
     fn routed_enclosure_preserves_original_terms_and_native_rescale() {
         use super::{EsurfaceRay, SamplingEvaluationError};
-        use crate::momentum::sample::LoopIndex;
         use rug::Float;
 
         fn check<T: FloatLike>() {
@@ -3621,6 +4181,125 @@ mod tests {
         check::<f64>();
         check::<QuadFloat>();
         check::<ArbPrec>();
+    }
+
+    /// A massless energy at exactly zero momentum evaluates `q·v / E` as `0 / 0`. All evaluators
+    /// must agree on its right derivative at the start of the ray, and on rejecting a line which
+    /// is soft at a positive radius.
+    #[test]
+    fn massless_energies_at_zero_momentum_have_one_derivative_convention() {
+        fn check<T: FloatLike>(graph: &Graph) {
+            let zero = F::<T>::default();
+            let vector = |x: i64, y: i64, z: i64| {
+                ThreeMomentum::new(zero.from_i64(x), zero.from_i64(y), zero.from_i64(z))
+            };
+            let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+            let lmb = &lmbs[LmbIndex::from(0)];
+            let masses = graph.underlying.new_edgevec(|_, _, _| zero.clone());
+            let e_cm = zero.from_i64(1000);
+            let externals = ExternalFourMomenta::from_iter((0..2).map(|_| {
+                FourMomentum::from_args(e_cm.clone(), zero.clone(), zero.clone(), zero.clone())
+            }));
+            let surface = Esurface {
+                energies: [1, 2, 3].map(EdgeIndex).to_vec(),
+                external_shift: vec![(EdgeIndex(0), -1)],
+                vertex_set: VertexSet::dummy(),
+            };
+            let close = |actual: &F<T>, expected: i64| {
+                (actual - zero.from_i64(expected)).abs() <= zero.epsilon() * &e_cm
+            };
+            let rest = vector(0, 0, 0);
+            let momentum = vector(3, 4, 0);
+            let opposite = vector(-3, -4, 0);
+            // Only loop 0 is active with one active edge. Edge 3 carries minus the loop sum.
+            for (active, displacement, center, radius, value, derivative) in [
+                // Every energy starts at zero momentum with a nonzero velocity.
+                (2, [&momentum, &momentum], [&rest, &rest], 0, 0, Some(20)),
+                // Edge 3 stays at rest along the whole ray.
+                (2, [&momentum, &opposite], [&rest, &rest], 0, 0, Some(10)),
+                (2, [&momentum, &opposite], [&rest, &rest], 7, 70, None),
+                // The fixed complement cancels the center in edge 3 alone.
+                (
+                    1,
+                    [&opposite, &opposite],
+                    [&momentum, &rest],
+                    0,
+                    10,
+                    Some(0),
+                ),
+                // Edge 1 reaches zero momentum inside the ray, where its energy has a kink.
+                (1, [&opposite, &opposite], [&momentum, &rest], 1, 10, None),
+            ] {
+                let subspace = SubspaceData::new_from_parent_basis_edges(
+                    &[EdgeIndex(1), EdgeIndex(2)][..active],
+                    &graph.underlying.full_filter(),
+                    LmbIndex::from(0),
+                    graph,
+                    &lmbs,
+                )
+                .unwrap();
+                let displacement = LoopMomenta::from_iter(displacement.map(Clone::clone));
+                let center = LoopMomenta::from_iter(center.map(Clone::clone));
+                let radius = zero.from_i64(radius);
+                // The full space keeps the complement fixed as a center without velocity.
+                let mut full_displacement = displacement.clone();
+                let mut full_center = center.clone();
+                if active == 1 {
+                    full_displacement[LoopIndex(1)] = rest.clone();
+                    full_center[LoopIndex(1)] = displacement[LoopIndex(1)].clone();
+                }
+                let evaluations = [
+                    surface
+                        .subspace_ray(
+                            &displacement,
+                            &center,
+                            &externals,
+                            &masses,
+                            &subspace,
+                            &lmbs,
+                            graph,
+                        )
+                        .evaluate(&radius),
+                    surface.compute_self_and_r_derivative(
+                        &radius,
+                        &full_displacement,
+                        &full_center,
+                        &externals,
+                        &masses,
+                        lmb,
+                    ),
+                    surface
+                        .routed_ray(&full_displacement, &full_center, &externals, &masses, lmb)
+                        .evaluate(&radius),
+                ];
+                for (actual_value, actual_derivative) in &evaluations {
+                    assert!(close(actual_value, value - 1000), "{actual_value}");
+                    match derivative {
+                        Some(expected) => {
+                            assert!(close(actual_derivative, expected), "{actual_derivative}")
+                        }
+                        None => assert!(actual_derivative.is_nan(), "{actual_derivative}"),
+                    }
+                }
+            }
+        }
+
+        test_initialise().unwrap();
+        let graph: Graph = dot!(digraph massless_energies_at_rest {
+            graph [projector=1]
+            ext [style=invis]
+            node [num=1]
+            edge [num=1 mass=0]
+            ext -> a:0 [particle=H id=0]
+            a -> b [particle=H id=1 lmb_id=0]
+            a -> b [particle=H id=2 lmb_id=1]
+            a -> b [particle=H id=3]
+            b:1 -> ext [particle=H id=4]
+        })
+        .unwrap();
+        check::<f64>(&graph);
+        check::<QuadFloat>(&graph);
+        check::<ArbPrec>(&graph);
     }
 
     #[test]
@@ -4009,7 +4688,7 @@ mod tests {
             }
             masses[EdgeIndex(1)] = zero.clone();
             for (axis, expected) in [3, 4, 0].into_iter().enumerate() {
-                shifted_center[crate::momentum::sample::LoopIndex(0)] = ThreeMomentum::new(
+                shifted_center[LoopIndex(0)] = ThreeMomentum::new(
                     if axis == 0 {
                         tiny.clone()
                     } else {
@@ -4603,6 +5282,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn existence_boundaries_match_their_decimal_constants_at_every_precision() {
+        // `ulps` allows for the final division of a software double-double value.
+        fn check<T: FloatLike>(ulps: i64) {
+            let one = F::<T>::default().one();
+            let tolerance = one.epsilon() * one.from_i64(ulps);
+            let invalid = F(T::from_f64_exact_binary(f64::NAN));
+            let (invariant, shift) = Esurface::existence_boundaries(&one, &invalid);
+            for (actual, decimal) in [
+                (invariant, DEFAULT_ESURFACE_EXISTENCE_THRESHOLD),
+                (shift, ESURFACE_SHIFT_THRESHOLD),
+            ] {
+                let expected = F::<T>::from_f64(decimal);
+                assert!(
+                    (&actual - &expected).abs() <= &expected * &tolerance,
+                    "{actual} differs from {expected}"
+                );
+            }
+            // A valid setting replaces only the invariant boundary, whatever its sign.
+            let setting = one.from_i64(-3);
+            let e_cm = one.from_i64(5);
+            let (invariant, _) = Esurface::existence_boundaries(&e_cm, &setting);
+            assert_eq!(invariant, one.from_i64(75));
+        }
+        check::<f64>(0);
+        check::<QuadFloat>(4);
+        check::<SamplingFloat>(0);
+        check::<ArbPrec>(0);
     }
 
     /// Run the compiled test binary from the repository root:
