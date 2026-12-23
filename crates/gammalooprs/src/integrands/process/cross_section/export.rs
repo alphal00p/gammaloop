@@ -33,7 +33,9 @@ use crate::{
     processes::{
         IteratedCtCollection, StandaloneDataFormat, StandaloneExportMode, StandaloneExportSettings,
         StandaloneNumericTarget, ThresholdCountertermMetadataRegistry,
-        cross_section::{CrossSectionGraph, params_for_derivative_order},
+        cross_section::{
+            LUThresholdHelperKind, LUThresholdHelperLayout, params_for_derivative_order,
+        },
     },
     subtraction::lu_counterterm::LUCounterTermEvaluators,
 };
@@ -158,47 +160,21 @@ fn export_evaluator_map<T: ExportAtomTo>(
         .collect()
 }
 
-/// The parameters of the LU threshold helper `evaluator`, given those of the current layout.
-///
-/// A helper saved before the raised-pole inputs existed reads the same parameters without the
-/// trailing raised-pole inputs, see [`CrossSectionGraph::raised_pole_damper_symbols`].
+/// Exports the LU threshold helpers of `kind`, each with exactly the parameters of `layout`.
 ///
 /// # Errors
 ///
-/// Returns an error when `evaluator` reads neither layout.
-fn threshold_helper_parameters(
-    evaluator: &GenericEvaluator,
-    mut parameters: Vec<Atom>,
-) -> Result<Vec<Atom>> {
-    let count = evaluator.parameter_count();
-    let raised_pole_inputs = [false, true]
-        .into_iter()
-        .flat_map(CrossSectionGraph::raised_pole_damper_symbols)
-        .map(Atom::var)
-        .collect::<Vec<_>>();
-    if count > parameters.len()
-        || !parameters[count..]
-            .iter()
-            .all(|parameter| raised_pole_inputs.contains(parameter))
-    {
-        return Err(eyre!(
-            "the helper reads {count} parameters, but its layout has {}",
-            parameters.len()
-        ));
-    }
-    parameters.truncate(count);
-    Ok(parameters)
-}
-
-fn export_generic_evaluator_map<T: ExportAtomTo>(
+/// Returns an error when a helper reads other parameters, including a partial set of raised-pole
+/// inputs, see [`LUThresholdHelperLayout::checked_helper_parameters`].
+fn export_threshold_helpers<T: ExportAtomTo>(
     evaluators: &BTreeMap<CutCFFIndex, GenericEvaluator>,
-    parameter_override: impl Fn(&CutCFFIndex) -> Result<Vec<Atom>>,
+    kind: LUThresholdHelperKind,
+    layout: LUThresholdHelperLayout,
 ) -> Result<Vec<StandaloneIndexedGenericEvaluatorArchive<T>>> {
     evaluators
         .iter()
         .map(|(cut_cff_index, evaluator)| {
-            let params = threshold_helper_parameters(evaluator, parameter_override(cut_cff_index)?)
-                .with_context(|| format!("LU threshold helper {cut_cff_index:?}"))?;
+            let params = layout.checked_helper_parameters(kind, cut_cff_index, evaluator)?;
             Ok(StandaloneIndexedGenericEvaluatorArchive {
                 cut_cff_index: export_cut_cff_index(cut_cff_index),
                 evaluator: export_generic_evaluator(evaluator, Some(&params))?,
@@ -348,6 +324,7 @@ pub(crate) fn export_threshold_multiplier_collection<T: ExportAtomTo>(
 
 fn export_counterterm<T: ExportAtomTo>(
     evaluators: &LUCounterTermEvaluators,
+    layout: LUThresholdHelperLayout,
     orientation_start: usize,
     residue_map_id_start: usize,
 ) -> Result<StandaloneCountertermArchive<T>> {
@@ -405,50 +382,17 @@ fn export_counterterm<T: ExportAtomTo>(
             .threshold_helpers
             .left_thresholds
             .iter()
-            .map(|helpers| {
-                export_generic_evaluator_map(helpers, |index| {
-                    let order = index.left_threshold_order.ok_or_else(|| {
-                        eyre!("Left threshold helper is missing its threshold order")
-                    })?;
-                    Ok(CrossSectionGraph::single_th_prefactor_helper_params(
-                        order as u8,
-                        false,
-                    ))
-                })
-            })
+            .map(|helpers| export_threshold_helpers(helpers, LUThresholdHelperKind::Left, layout))
             .collect::<Result<Vec<_>>>()?,
         right_threshold_helpers: evaluators
             .threshold_helpers
             .right_thresholds
             .iter()
-            .map(|helpers| {
-                export_generic_evaluator_map(helpers, |index| {
-                    let order = index.right_threshold_order.ok_or_else(|| {
-                        eyre!("Right threshold helper is missing its threshold order")
-                    })?;
-                    Ok(CrossSectionGraph::single_th_prefactor_helper_params(
-                        order as u8,
-                        true,
-                    ))
-                })
-            })
+            .map(|helpers| export_threshold_helpers(helpers, LUThresholdHelperKind::Right, layout))
             .collect::<Result<Vec<_>>>()?,
         iterated_helpers: export_iterated_collection(
             &evaluators.threshold_helpers.iterated,
-            |helpers| {
-                export_generic_evaluator_map(helpers, |index| {
-                    let left_order = index.left_threshold_order.ok_or_else(|| {
-                        eyre!("Iterated threshold helper is missing its left threshold order")
-                    })?;
-                    let right_order = index.right_threshold_order.ok_or_else(|| {
-                        eyre!("Iterated threshold helper is missing its right threshold order")
-                    })?;
-                    Ok(CrossSectionGraph::iterated_th_prefactor_helper_params(
-                        left_order as u8,
-                        right_order as u8,
-                    ))
-                })
-            },
+            |helpers| export_threshold_helpers(helpers, LUThresholdHelperKind::Iterated, layout),
         )?,
         threshold_multipliers: evaluators
             .threshold_multipliers
@@ -618,7 +562,12 @@ impl CrossSectionIntegrand {
                     .evaluators
                     .iter()
                     .map(|evaluators| {
-                        export_counterterm(evaluators, orientation_start, residue_map_id_start)
+                        export_counterterm(
+                            evaluators,
+                            self.lu_threshold_helper_layout,
+                            orientation_start,
+                            residue_map_id_start,
+                        )
                     })
                     .collect::<Result<Vec<_>>>()?;
                 let threshold_counterterm_metadata = term
@@ -656,23 +605,29 @@ impl CrossSectionIntegrand {
 
 #[cfg(test)]
 mod tests {
-    use symbolica::atom::{Atom, AtomCore};
-    use symbolica::evaluate::{FunctionMap, OptimizationSettings};
+    use std::collections::BTreeMap;
 
-    use super::threshold_helper_parameters;
+    use symbolica::atom::Atom;
+    use symbolica::evaluate::{FunctionMap, OptimizationSettings};
+    use symbolica::symbol;
+
+    use super::export_threshold_helpers;
+    use crate::cff::CutCFFIndex;
     use crate::initialisation::test_initialise;
     use crate::integrands::process::GenericEvaluator;
     use crate::processes::EvaluatorSettings;
-    use crate::processes::cross_section::CrossSectionGraph;
+    use crate::processes::cross_section::{
+        CrossSectionGraph, LUThresholdHelperKind, LUThresholdHelperLayout,
+    };
+    use crate::utils::GS;
     use crate::utils::hyperdual_utils::simple_n_deriv_shape;
 
-    fn helper(
-        expression: Atom,
-        params: &[Atom],
-        dual_shape: Option<Vec<Vec<usize>>>,
-    ) -> GenericEvaluator {
+    /// A helper which reads `params`; only its parameter count matters to the layout checks.
+    fn helper(params: &[Atom], dual_shape: Option<Vec<Vec<usize>>>) -> GenericEvaluator {
         GenericEvaluator::new_from_raw_params(
-            [expression],
+            [params
+                .iter()
+                .fold(Atom::zero(), |sum, parameter| sum + parameter)],
             params,
             &FunctionMap::new(),
             vec![],
@@ -684,45 +639,160 @@ mod tests {
         .into_eager_only()
     }
 
-    /// Standalone archives list the parameters each LU threshold helper reads: an order-two
-    /// helper saved before the raised-pole inputs existed reads the layout without them.
-    #[test]
-    fn threshold_helper_parameters_follow_the_saved_helper_layout() {
-        test_initialise().unwrap();
-        let (pieces, _) = CrossSectionGraph::single_th_prefactor_helper_atoms(2, 1, false, false);
-        let params = CrossSectionGraph::single_th_prefactor_helper_params(2, false);
-        let raised = CrossSectionGraph::raised_pole_damper_symbols(false);
-        let legacy_params = params[..params.len() - raised.len()].to_vec();
-        let legacy_expression = raised
-            .iter()
-            .zip([1, 1, 0, 0])
-            .fold(pieces.local.clone(), |expression, (symbol, value)| {
-                expression.replace(*symbol).with(Atom::num(value))
-            });
-
-        for dual_shape in [None, Some(simple_n_deriv_shape(1))] {
-            let current = helper(pieces.local.clone(), &params, dual_shape.clone());
-            assert_eq!(current.parameter_count(), params.len());
-            assert_eq!(
-                threshold_helper_parameters(&current, params.clone()).unwrap(),
-                params
-            );
-            let legacy = helper(
-                legacy_expression.clone(),
-                &legacy_params,
-                dual_shape.clone(),
-            );
-            assert_eq!(legacy.parameter_count(), legacy_params.len());
-            assert_eq!(
-                threshold_helper_parameters(&legacy, params.clone()).unwrap(),
-                legacy_params
-            );
+    fn index(left: Option<usize>, right: Option<usize>) -> CutCFFIndex {
+        CutCFFIndex {
+            left_threshold_order: left,
+            right_threshold_order: right,
+            lu_cut_order: Some(1),
         }
+    }
 
-        // Only trailing raised-pole inputs may be missing from a saved helper.
-        let truncated = helper(params[0].clone(), &params[..3], None);
-        assert!(threshold_helper_parameters(&truncated, params.clone()).is_err());
-        let wider = helper(pieces.local, &params, None);
-        assert!(threshold_helper_parameters(&wider, legacy_params).is_err());
+    /// The parameters of the intermediate development layout, which put the slopes of the
+    /// simple-pole dampers before each side's h-function, on every side.
+    fn intermediate_parameters(original: &[Atom]) -> Vec<Atom> {
+        let slopes = [
+            (
+                GS.hfunction_left_th,
+                "uv_damp_slope_plus_left",
+                "uv_damp_slope_minus_left",
+            ),
+            (
+                GS.hfunction_right_th,
+                "uv_damp_slope_plus_right",
+                "uv_damp_slope_minus_right",
+            ),
+        ];
+        original
+            .iter()
+            .flat_map(|parameter| {
+                let mut inserted = slopes
+                    .iter()
+                    .find(|(h_function, ..)| *parameter == Atom::var(*h_function))
+                    .map(|(_, plus, minus)| {
+                        vec![Atom::var(symbol!(*plus)), Atom::var(symbol!(*minus))]
+                    })
+                    .unwrap_or_default();
+                inserted.push(parameter.clone());
+                inserted
+            })
+            .collect()
+    }
+
+    /// Each layout reads exactly its parameters: the original one has no raised-pole inputs, and
+    /// the appended one follows them with those of every side with raised poles. A helper reading
+    /// any other number of parameters is rejected in both, including the intermediate layout and
+    /// a partial set of raised-pole inputs. For the iterated orders `(2, 1)` and `(1, 2)` the
+    /// intermediate layout has as many inputs as the appended one, so only the saved layout tag
+    /// keeps such a helper from loading with misordered inputs: without it, the original layout
+    /// applies and rejects it.
+    #[test]
+    fn threshold_helper_layouts_accept_exactly_their_complete_parameters() {
+        test_initialise().unwrap();
+        let cases = [
+            (LUThresholdHelperKind::Left, index(Some(1), None)),
+            (LUThresholdHelperKind::Left, index(Some(2), None)),
+            (LUThresholdHelperKind::Right, index(None, Some(3))),
+            (LUThresholdHelperKind::Iterated, index(Some(1), Some(1))),
+            (LUThresholdHelperKind::Iterated, index(Some(2), Some(1))),
+            (LUThresholdHelperKind::Iterated, index(Some(1), Some(2))),
+            (LUThresholdHelperKind::Iterated, index(Some(2), Some(2))),
+        ];
+        let raised_sides = |cut_cff_index: &CutCFFIndex| {
+            [
+                cut_cff_index.left_threshold_order,
+                cut_cff_index.right_threshold_order,
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|&order| order >= 2)
+            .count()
+        };
+        for (kind, cut_cff_index) in cases {
+            let parameters = |layout: LUThresholdHelperLayout| {
+                layout.helper_parameters(kind, &cut_cff_index).unwrap()
+            };
+            let original = parameters(LUThresholdHelperLayout::Original);
+            let appended = parameters(LUThresholdHelperLayout::AppendedRaisedDampers);
+            let raised = 4 * raised_sides(&cut_cff_index);
+            assert_eq!(appended.len(), original.len() + raised, "{cut_cff_index:?}");
+            assert_eq!(
+                appended[..original.len()],
+                original[..],
+                "{cut_cff_index:?}"
+            );
+            let intermediate = intermediate_parameters(&original);
+            let partial = &appended[..appended.len() - 2];
+
+            for dual_shape in [None, Some(simple_n_deriv_shape(1))] {
+                let check = |layout: LUThresholdHelperLayout, params: &[Atom]| {
+                    layout.checked_helper_parameters(
+                        kind,
+                        &cut_cff_index,
+                        &helper(params, dual_shape.clone()),
+                    )
+                };
+                for (layout, expected) in [
+                    (LUThresholdHelperLayout::Original, &original),
+                    (LUThresholdHelperLayout::AppendedRaisedDampers, &appended),
+                ] {
+                    assert_eq!(&check(layout, expected).unwrap(), expected);
+                }
+                if raised > 0 {
+                    assert!(check(LUThresholdHelperLayout::Original, &appended).is_err());
+                    assert!(
+                        check(LUThresholdHelperLayout::AppendedRaisedDampers, &original).is_err()
+                    );
+                    for layout in [
+                        LUThresholdHelperLayout::Original,
+                        LUThresholdHelperLayout::AppendedRaisedDampers,
+                    ] {
+                        assert!(
+                            check(layout, partial).is_err(),
+                            "{cut_cff_index:?}: {layout:?}"
+                        );
+                    }
+                }
+                // Untagged states take the original layout, which rejects every intermediate
+                // helper, as their slopes add inputs to every side.
+                assert!(check(LUThresholdHelperLayout::Original, &intermediate).is_err());
+                if kind == LUThresholdHelperKind::Iterated && raised == 4 {
+                    assert_eq!(intermediate.len(), appended.len());
+                }
+            }
+        }
+    }
+
+    /// Standalone export takes the parameters of the integrand's layout and rejects a helper with
+    /// a partial set of raised-pole inputs instead of truncating its parameter list.
+    #[test]
+    fn standalone_export_rejects_partial_raised_pole_inputs() {
+        test_initialise().unwrap();
+        let cut_cff_index = index(Some(2), None);
+        let appended = LUThresholdHelperLayout::AppendedRaisedDampers
+            .helper_parameters(LUThresholdHelperKind::Left, &cut_cff_index)
+            .unwrap();
+        let raised = CrossSectionGraph::raised_pole_damper_symbols(false);
+        let original_count = appended.len() - raised.len();
+        for count in original_count + 1..appended.len() {
+            let helpers = BTreeMap::from([(cut_cff_index, helper(&appended[..count], None))]);
+            for layout in [
+                LUThresholdHelperLayout::Original,
+                LUThresholdHelperLayout::AppendedRaisedDampers,
+            ] {
+                let Err(error) = export_threshold_helpers::<String>(
+                    &helpers,
+                    LUThresholdHelperKind::Left,
+                    layout,
+                ) else {
+                    panic!("{layout:?} exported a helper with {count} parameters");
+                };
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("reads {count} parameters")),
+                    "{error}"
+                );
+            }
+        }
     }
 }

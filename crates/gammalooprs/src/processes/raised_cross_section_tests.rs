@@ -227,6 +227,13 @@ fn ltd_cross_section_rejects_runtime_coincident_poles_after_reload() -> eyre::Re
                 model: &Arc::new(model.clone()),
                 state_map: &state_map,
             };
+            // Without raised poles the state keeps the original, untagged layout.
+            assert!(
+                !save_root
+                    .0
+                    .join("raised_cross_section/integrand/format.toml")
+                    .exists()
+            );
             let mut loaded = CrossSection::load(save_root.0.join("raised_cross_section"), context)?;
             for integrand in [
                 cross_section.integrand.as_mut().unwrap(),
@@ -1114,8 +1121,27 @@ fn generalized_raised_cross_section_covers_derivative_components_and_roundtrips(
                 model: &Arc::new(model.clone()),
                 state_map: &state_map,
             };
-            let mut loaded =
-                CrossSection::load(save_root.0.join("raised_cross_section"), context).unwrap();
+            let saved_path = save_root.0.join("raised_cross_section");
+            // The helpers with raised poles append their damper inputs, so the state records
+            // this layout; untagged states take the original one.
+            let format_path = saved_path.join("integrand").join("format.toml");
+            let format = fs::read_to_string(&format_path).unwrap();
+            assert_eq!(
+                format.trim(),
+                r#"lu_threshold_helper_layout = "appended_raised_dampers""#
+            );
+            let mut loaded = CrossSection::load(&saved_path, context).unwrap();
+            // Without the tag, as in a state from before it, the appended helpers read more
+            // parameters than the original layout has, so loading rejects them.
+            fs::remove_file(&format_path).unwrap();
+            let untagged_error = CrossSection::load(&saved_path, context)
+                .err()
+                .expect("the original layout rejects helpers with appended damper inputs");
+            assert!(
+                format!("{untagged_error:?}").contains("helper layout has"),
+                "{untagged_error:?}"
+            );
+            fs::write(&format_path, format).unwrap();
             let mut restored_cut_references = 0;
             for graph in &mut loaded.supergraphs {
                 for cut in graph

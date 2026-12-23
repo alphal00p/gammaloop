@@ -210,6 +210,117 @@ pub(crate) enum LUThresholdHelperOutputs {
     LegacyAndPieces,
 }
 
+/// The collection an LU threshold helper belongs to, which fixes its parameters together with
+/// its [`CutCFFIndex`] threshold orders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LUThresholdHelperKind {
+    Left,
+    Right,
+    Iterated,
+}
+
+/// The parameter layout of the LU threshold helpers of a cross-section integrand.
+///
+/// Integrands saved under state version 30 before raised-pole dampers existed have helpers that
+/// read the original inputs alone. The raised-pole inputs `b̃±, s̃±` of
+/// [`CrossSectionGraph::raised_pole_damper_symbols`] now follow all of them, on each side with
+/// raised poles. Each saved integrand states its layout in its `format.toml` instead of leaving
+/// it to a parameter count: an unreleased development layout put two slopes before each side's
+/// h-function, and for the iterated orders `(2, 1)` and `(1, 2)` it has as many inputs as the
+/// appended layout. Every loaded or exported helper must read exactly the parameters of
+/// [`Self::checked_helper_parameters`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LUThresholdHelperLayout {
+    /// The original inputs alone. The raised poles of these helpers are undamped.
+    #[default]
+    Original,
+    /// The original inputs, then the raised-pole inputs of each side with raised poles.
+    AppendedRaisedDampers,
+}
+
+impl LUThresholdHelperLayout {
+    pub(crate) fn is_original(&self) -> bool {
+        *self == Self::Original
+    }
+
+    /// The parameters which a helper of `kind` for `cut_cff_index` reads in this layout.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `cut_cff_index` lacks a threshold order that `kind` requires.
+    pub(crate) fn helper_parameters(
+        self,
+        kind: LUThresholdHelperKind,
+        cut_cff_index: &CutCFFIndex,
+    ) -> Result<Vec<Atom>> {
+        let order = |order: Option<usize>, side: &str| {
+            order
+                .and_then(|order| u8::try_from(order).ok())
+                .ok_or_else(|| {
+                    eyre!(
+                        "LU threshold helper {cut_cff_index:?} has no valid {side} threshold order"
+                    )
+                })
+        };
+        let parameters = match kind {
+            LUThresholdHelperKind::Left => CrossSectionGraph::single_th_prefactor_helper_params(
+                order(cut_cff_index.left_threshold_order, "left")?,
+                false,
+            ),
+            LUThresholdHelperKind::Right => CrossSectionGraph::single_th_prefactor_helper_params(
+                order(cut_cff_index.right_threshold_order, "right")?,
+                true,
+            ),
+            LUThresholdHelperKind::Iterated => {
+                CrossSectionGraph::iterated_th_prefactor_helper_params(
+                    order(cut_cff_index.left_threshold_order, "left")?,
+                    order(cut_cff_index.right_threshold_order, "right")?,
+                )
+            }
+        };
+        Ok(match self {
+            Self::AppendedRaisedDampers => parameters,
+            Self::Original => {
+                let raised_pole_inputs = [false, true]
+                    .into_iter()
+                    .flat_map(CrossSectionGraph::raised_pole_damper_symbols)
+                    .map(Atom::var)
+                    .collect_vec();
+                parameters
+                    .into_iter()
+                    .filter(|parameter| !raised_pole_inputs.contains(parameter))
+                    .collect()
+            }
+        })
+    }
+
+    /// The parameters of [`Self::helper_parameters`], after checking that `helper` reads exactly
+    /// as many.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `helper` reads any other number of parameters, including a partial
+    /// set of raised-pole inputs, or when [`Self::helper_parameters`] fails.
+    pub(crate) fn checked_helper_parameters(
+        self,
+        kind: LUThresholdHelperKind,
+        cut_cff_index: &CutCFFIndex,
+        helper: &GenericEvaluator,
+    ) -> Result<Vec<Atom>> {
+        let parameters = self.helper_parameters(kind, cut_cff_index)?;
+        if helper.parameter_count() != parameters.len() {
+            return Err(eyre!(
+                "the {kind:?} LU threshold helper {cut_cff_index:?} reads {} parameters, but the \
+                 {self:?} helper layout has {}; regenerate the state",
+                helper.parameter_count(),
+                parameters.len(),
+            ));
+        }
+        Ok(parameters)
+    }
+}
+
 fn max_dual_size_for_cut_cff_indices<'a>(
     cut_cff_indices: impl Iterator<Item = &'a CutCFFIndex>,
 ) -> usize {
@@ -1265,6 +1376,7 @@ impl CrossSection {
             },
             event_processing_runtime: Default::default(),
             active_f64_backend: Default::default(),
+            lu_threshold_helper_layout: LUThresholdHelperLayout::AppendedRaisedDampers,
         };
         let compile_times = cross_section_integrand
             .prepare_runtime_backends_after_generation_with_compile_times()?;
