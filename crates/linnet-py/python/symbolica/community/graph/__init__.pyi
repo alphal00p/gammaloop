@@ -366,16 +366,78 @@ class Automorphism:
 @typing.final
 class Bridges:
     r"""
-    Bridge policy; dangling external legs never count as bridges.
+    Bridge policy for one-particle irreducibility (1PI).
+
+    A bridge is an internal propagator whose removal disconnects the diagram. A diagram
+    without bridges is one-particle irreducible (1PI). Dangling external legs never count
+    as bridges, so an amputated vertex correction is 1PI while a tree-level exchange or a
+    self-energy insertion on an external leg is not.
+
+    Examples
+    --------
+    >>> from symbolica.community import graph as g
+    >>> strict = g.Bridges.one_pi()
+    >>> mixed = g.Bridges.one_pi_in_loops()
     """
     @staticmethod
-    def any() -> Bridges: ...
+    def any() -> Bridges:
+        r"""
+        Allow any number of bridges, keeping one-particle reducible diagrams.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> unrestricted = g.Bridges.any()
+        """
     @staticmethod
-    def at_most(count: builtins.int) -> Bridges: ...
+    def at_most(count: builtins.int) -> Bridges:
+        r"""
+        Allow at most `count` bridges in every diagram, at every loop order.
+
+        `at_most(0)` is equivalent to `one_pi()`. External legs never count as bridges.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> one_bridge = g.Bridges.at_most(1)
+
+        Parameters
+        ----------
+        count : int
+            Maximum number of internal propagators whose removal disconnects the diagram.
+        """
     @staticmethod
-    def one_pi() -> Bridges: ...
+    def one_pi() -> Bridges:
+        r"""
+        Require strict one-particle irreducibility (1PI) at every loop order.
+
+        No bridge is allowed, including the s-, t- and u-channel exchanges of tree
+        diagrams. External legs never count as bridges, so this also removes self-energy
+        insertions on external legs and bridge-attached tadpoles. Use `one_pi_in_loops()`
+        to keep tree exchange channels when an amplitude loop range also includes tree level.
+        Forward cross-section graphs for a two-particle final state already contain a loop at
+        tree level, so `one_pi_in_loops()` can remove their physical s-channel bridges as well;
+        use `any()` (or an explicit `at_most(...)`) for unrestricted cross sections.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> strict = g.Bridges.one_pi()
+        """
     @staticmethod
-    def one_pi_in_loops() -> Bridges: ...
+    def one_pi_in_loops() -> Bridges:
+        r"""
+        Require one-particle irreducibility (1PI) only for diagrams with loops.
+
+        Tree diagrams keep their exchange bridges, while every diagram of positive loop order
+        must be 1PI. Prefer this over `one_pi()` for mixed tree-and-loop ranges such as
+        `loops=(0, 1)`.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> loops_only = g.Bridges.one_pi_in_loops()
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final

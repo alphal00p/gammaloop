@@ -58,9 +58,9 @@ assert not zero and zero.structure.axes == ordered.structure.axes
 # Exercise a factored generated numerator without expanding its local factors.
 diagram = (
     model.process(["e-", "e+"], ["a", "a"])
-    .amplitude(loops=hep.Loops.total(0))
+    .amplitude(loops=hep.diagram.Loops.total(0))
     .generate()
-    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))[0]
+    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))[0]
 )
 numerator = diagram.numerator_expression(in_lmb=True)
 expanded = model.expand_couplings(numerator)

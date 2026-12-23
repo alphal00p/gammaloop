@@ -38,7 +38,7 @@ assert (
 for candidate_family in (family, selected):
     try:
         candidate_family.complete(candidates=[preferred, kk**2])
-    except fk.IntegralFamilyError:
+    except fk.integrals.IntegralFamilyError:
         pass
     else:
         raise AssertionError("nonlinear completion candidate was silently accepted")
@@ -47,7 +47,7 @@ dependent = fk.IntegralFamily([k], [], [kk, kk - m1], kinematics=kin)
 assert dependent.is_complete and not dependent.is_independent
 try:
     dependent.complete()
-except fk.IntegralFamilyError:
+except fk.integrals.IntegralFamilyError:
     pass
 else:
     raise AssertionError("dependent propagators were accepted for completion")
@@ -70,7 +70,7 @@ for operation in (
 ):
     try:
         operation()
-    except fk.IntegralFamilyError:
+    except fk.integrals.IntegralFamilyError:
         pass
     else:
         raise AssertionError(

@@ -37,12 +37,12 @@ use crate::error;
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> bounds = hep.Range.between(1, 3)
+/// >>> bounds = hep.diagram.Range.between(1, 3)
 /// >>> assert 2 in bounds and 4 not in bounds
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Range",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -205,7 +205,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> bounds = hep.Range.unrestricted()
+    /// >>> bounds = hep.diagram.Range.unrestricted()
     /// >>> assert 100 in bounds
     #[staticmethod]
     fn unrestricted() -> Self {
@@ -216,7 +216,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> bounds = hep.Range.exact(2)
+    /// >>> bounds = hep.diagram.Range.exact(2)
     /// >>> assert 2 in bounds and 3 not in bounds
     ///
     /// Parameters
@@ -234,7 +234,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> bounds = hep.Range.at_most(2)
+    /// >>> bounds = hep.diagram.Range.at_most(2)
     /// >>> assert 0 in bounds and 3 not in bounds
     ///
     /// Parameters
@@ -252,7 +252,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> bounds = hep.Range.at_least(2)
+    /// >>> bounds = hep.diagram.Range.at_least(2)
     /// >>> assert 2 in bounds and 1 not in bounds
     ///
     /// Parameters
@@ -270,7 +270,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> bounds = hep.Range.between(3, 1)
+    /// >>> bounds = hep.diagram.Range.between(3, 1)
     /// >>> assert bounds.is_empty()
     ///
     /// Parameters
@@ -296,7 +296,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Range.at_least(2).minimum == 2
+    /// >>> assert hep.diagram.Range.at_least(2).minimum == 2
     #[getter]
     fn minimum(&self) -> usize {
         self.inner.bounds().0
@@ -306,8 +306,8 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Range.unrestricted().maximum is None
-    /// >>> assert hep.Range.exact(2).maximum == 2
+    /// >>> assert hep.diagram.Range.unrestricted().maximum is None
+    /// >>> assert hep.diagram.Range.exact(2).maximum == 2
     #[getter]
     fn maximum(&self) -> Option<usize> {
         self.inner.bounds().1
@@ -317,7 +317,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Range.between(3, 1).is_empty()
+    /// >>> assert hep.diagram.Range.between(3, 1).is_empty()
     fn is_empty(&self) -> bool {
         self.inner.is_empty()
     }
@@ -326,7 +326,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> bounds = hep.Range.at_least(2).intersect(hep.Range.at_most(4))
+    /// >>> bounds = hep.diagram.Range.at_least(2).intersect(hep.diagram.Range.at_most(4))
     /// >>> assert bounds.minimum == 2 and bounds.maximum == 4
     ///
     /// Parameters
@@ -343,7 +343,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> assert 2 in hep.Range.between(1, 3)
+    /// >>> assert 2 in hep.diagram.Range.between(1, 3)
     ///
     /// Parameters
     /// ----------
@@ -357,7 +357,7 @@ impl PyRange {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Range" in repr(hep.Range.exact(2))
+    /// >>> assert "Range" in repr(hep.diagram.Range.exact(2))
     fn __repr__(&self) -> String {
         format!("Range({:?})", self.inner)
     }
@@ -368,12 +368,12 @@ impl PyRange {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> loops = hep.Loops.total((0, 2))
+/// >>> loops = hep.diagram.Loops.total((0, 2))
 /// >>> assert loops.minimum == 0 and loops.maximum == 2
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Loops",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -390,7 +390,7 @@ impl PyLoops {
     ///
     /// Examples
     /// --------
-    /// >>> loops = hep.Loops.total((0, 2))
+    /// >>> loops = hep.diagram.Loops.total((0, 2))
     /// >>> assert loops.minimum == 0 and loops.maximum == 2
     ///
     /// Parameters
@@ -408,7 +408,7 @@ impl PyLoops {
     ///
     /// Examples
     /// --------
-    /// >>> loops = hep.Loops.forward((0, 2))
+    /// >>> loops = hep.diagram.Loops.forward((0, 2))
     /// >>> assert loops.minimum == 0 and loops.maximum == 2
     ///
     /// Parameters
@@ -426,7 +426,7 @@ impl PyLoops {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Loops.total((0, 2)).minimum == 0
+    /// >>> assert hep.diagram.Loops.total((0, 2)).minimum == 0
     #[getter]
     fn minimum(&self) -> usize {
         *self.inner.range().start()
@@ -436,7 +436,7 @@ impl PyLoops {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Loops.total((0, 2)).maximum == 2
+    /// >>> assert hep.diagram.Loops.total((0, 2)).maximum == 2
     #[getter]
     fn maximum(&self) -> usize {
         *self.inner.range().end()
@@ -446,7 +446,7 @@ impl PyLoops {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Loops" in repr(hep.Loops.total(0))
+    /// >>> assert "Loops" in repr(hep.diagram.Loops.total(0))
     fn __repr__(&self) -> String {
         format!("Loops({:?})", self.inner)
     }
@@ -497,12 +497,12 @@ impl PyStubType for LoopsInput {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> orders = hep.Orders().min("QED", 3).max("QED", 2)
+/// >>> orders = hep.diagram.Orders().min("QED", 3).max("QED", 2)
 /// >>> assert orders.is_empty()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Orders",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -515,13 +515,13 @@ pub struct PyOrders {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyOrders {
-    /// Construct coupling-order bounds for discovery and resolved interference.
+    /// Construct coupling-order bounds for diagram generation and resolved interference.
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders(plain={"QED": hep.Range.exact(2), "QCD": (0, 2)})
+    /// >>> orders = hep.diagram.Orders(plain={"QED": hep.diagram.Range.exact(2), "QCD": (0, 2)})
     /// >>> assert not orders.is_empty()
-    /// >>> assert repr(hep.Orders(plain={"QED": 2})) == repr(hep.Orders().exact("QED", 2))
+    /// >>> assert repr(hep.diagram.Orders(plain={"QED": 2})) == repr(hep.diagram.Orders().exact("QED", 2))
     ///
     /// Parameters
     /// ----------
@@ -561,7 +561,7 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders().max("QED", 2)
+    /// >>> orders = hep.diagram.Orders().max("QED", 2)
     /// >>> assert orders.min("QED", 3).max("QED", 2).is_empty()
     ///
     /// Parameters
@@ -580,7 +580,7 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders().min("QED", 2)
+    /// >>> orders = hep.diagram.Orders().min("QED", 2)
     /// >>> assert orders.min("QED", 3).max("QED", 2).is_empty()
     ///
     /// Parameters
@@ -599,7 +599,7 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders().exact("QED", 2)
+    /// >>> orders = hep.diagram.Orders().exact("QED", 2)
     /// >>> assert orders.min("QED", 3).max("QED", 2).is_empty()
     ///
     /// Parameters
@@ -618,7 +618,7 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders().squared_max("QED", 2)
+    /// >>> orders = hep.diagram.Orders().squared_max("QED", 2)
     /// >>> assert orders.squared_min("QED", 3).squared_max("QED", 2).is_empty()
     ///
     /// Parameters
@@ -641,7 +641,7 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders().squared_min("QED", 2)
+    /// >>> orders = hep.diagram.Orders().squared_min("QED", 2)
     /// >>> assert orders.squared_min("QED", 3).squared_max("QED", 2).is_empty()
     ///
     /// Parameters
@@ -664,7 +664,7 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders().squared_exact("QED", 2)
+    /// >>> orders = hep.diagram.Orders().squared_exact("QED", 2)
     /// >>> assert orders.squared_min("QED", 3).squared_max("QED", 2).is_empty()
     ///
     /// Parameters
@@ -687,9 +687,9 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders().perturbative("QCD", 1)
+    /// >>> orders = hep.diagram.Orders().perturbative("QCD", 1)
     /// >>> model = hep.Model.standard_model()
-    /// >>> request = model.process([21, 21], [21, 21]).cross_section(loops=hep.Loops.forward(1), orders=orders)
+    /// >>> request = model.process([21, 21], [21, 21]).cross_section(loops=hep.diagram.Loops.forward(1), orders=orders)
     ///
     /// Parameters
     /// ----------
@@ -711,7 +711,7 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> orders = hep.Orders().min("QED", 3).merge(hep.Orders().max("QED", 2))
+    /// >>> orders = hep.diagram.Orders().min("QED", 3).merge(hep.diagram.Orders().max("QED", 2))
     /// >>> assert orders.is_empty()
     ///
     /// Parameters
@@ -728,7 +728,7 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Orders().min("QED", 3).max("QED", 2).is_empty()
+    /// >>> assert hep.diagram.Orders().min("QED", 3).max("QED", 2).is_empty()
     fn is_empty(&self) -> bool {
         self.inner.is_empty()
     }
@@ -737,7 +737,7 @@ impl PyOrders {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Orders" in repr(hep.Orders())
+    /// >>> assert "Orders" in repr(hep.diagram.Orders())
     fn __repr__(&self) -> String {
         format!("Orders({:?})", self.inner)
     }
@@ -779,18 +779,23 @@ impl PyStubType for OrdersInput {
     }
 }
 
-/// Particle-species and vertex restrictions resolved in the request model. Allow clauses intersect; exclusions unite. An explicit empty allow selects nothing.
+/// Restrict which particles and vertices may appear inside generated diagrams.
+///
+/// Chain ``only_*`` (allow lists) and ``exclude_*`` (deny lists) methods and pass the result
+/// as ``restrict=`` to ``Process.amplitude`` or ``Process.cross_section``; names are checked
+/// against the request's model. Several allow lists intersect, exclusions accumulate, and an
+/// explicit empty allow list selects nothing.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> restriction = hep.Restrict().only_particles([11, 22])
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0), restrict=restriction)
+/// >>> restriction = hep.diagram.Restrict().only_particles([11, 22])
+/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Restrict",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -807,8 +812,8 @@ impl PyRestrict {
     ///
     /// Examples
     /// --------
-    /// >>> restriction = hep.Restrict()
-    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0), restrict=restriction)
+    /// >>> restriction = hep.diagram.Restrict()
+    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
     #[new]
     fn new() -> Self {
         Self::default()
@@ -818,8 +823,8 @@ impl PyRestrict {
     ///
     /// Examples
     /// --------
-    /// >>> restriction = hep.Restrict().only_particles([11, 22])
-    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0), restrict=restriction)
+    /// >>> restriction = hep.diagram.Restrict().only_particles([11, 22])
+    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
     ///
     /// Parameters
     /// ----------
@@ -835,8 +840,8 @@ impl PyRestrict {
     ///
     /// Examples
     /// --------
-    /// >>> restriction = hep.Restrict().exclude_particles([11, 22])
-    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0), restrict=restriction)
+    /// >>> restriction = hep.diagram.Restrict().exclude_particles([11, 22])
+    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
     ///
     /// Parameters
     /// ----------
@@ -852,8 +857,8 @@ impl PyRestrict {
     ///
     /// Examples
     /// --------
-    /// >>> restriction = hep.Restrict().only_vertices([])
-    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0), restrict=restriction)
+    /// >>> restriction = hep.diagram.Restrict().only_vertices([])
+    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
     ///
     /// Parameters
     /// ----------
@@ -869,8 +874,8 @@ impl PyRestrict {
     ///
     /// Examples
     /// --------
-    /// >>> restriction = hep.Restrict().exclude_vertices([])
-    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0), restrict=restriction)
+    /// >>> restriction = hep.diagram.Restrict().exclude_vertices([])
+    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
     ///
     /// Parameters
     /// ----------
@@ -886,8 +891,8 @@ impl PyRestrict {
     ///
     /// Examples
     /// --------
-    /// >>> restriction = hep.Restrict().only_particles([11, 22]).merge(hep.Restrict().exclude_particles([13]))
-    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0), restrict=restriction)
+    /// >>> restriction = hep.diagram.Restrict().only_particles([11, 22]).merge(hep.diagram.Restrict().exclude_particles([13]))
+    /// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.diagram.Loops.total(0), restrict=restriction)
     ///
     /// Parameters
     /// ----------
@@ -903,7 +908,7 @@ impl PyRestrict {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Restrict" in repr(hep.Restrict())
+    /// >>> assert "Restrict" in repr(hep.diagram.Restrict())
     fn __repr__(&self) -> String {
         format!("Restrict({:?})", self.inner)
     }
@@ -914,12 +919,12 @@ impl PyRestrict {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> assert not hep.Veto().enabled()
-/// >>> assert hep.Veto.massless().enabled()
+/// >>> assert not hep.diagram.Veto().enabled()
+/// >>> assert hep.diagram.Veto.massless().enabled()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Veto",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -936,7 +941,7 @@ impl PyVeto {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Veto(massive=True).enabled()
+    /// >>> assert hep.diagram.Veto(massive=True).enabled()
     ///
     /// Parameters
     /// ----------
@@ -956,7 +961,7 @@ impl PyVeto {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Veto.all().enabled()
+    /// >>> assert hep.diagram.Veto.all().enabled()
     #[staticmethod]
     fn all() -> Self {
         Self { inner: Veto::all() }
@@ -966,7 +971,7 @@ impl PyVeto {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Veto.massive().enabled()
+    /// >>> assert hep.diagram.Veto.massive().enabled()
     #[staticmethod]
     fn massive() -> Self {
         Self {
@@ -978,7 +983,7 @@ impl PyVeto {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Veto.massless().enabled()
+    /// >>> assert hep.diagram.Veto.massless().enabled()
     #[staticmethod]
     fn massless() -> Self {
         Self {
@@ -990,8 +995,8 @@ impl PyVeto {
     ///
     /// Examples
     /// --------
-    /// >>> assert not hep.Veto().enabled()
-    /// >>> assert hep.Veto.all().enabled()
+    /// >>> assert not hep.diagram.Veto().enabled()
+    /// >>> assert hep.diagram.Veto.all().enabled()
     fn enabled(&self) -> bool {
         self.inner.enabled()
     }
@@ -1000,24 +1005,42 @@ impl PyVeto {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Veto" in repr(hep.Veto())
+    /// >>> assert "Veto" in repr(hep.diagram.Veto())
     fn __repr__(&self) -> String {
         format!("Veto({:?})", self.inner)
     }
 }
 
-/// Topology constraints with shared native defaults. The defaults are unrestricted; the only
-/// preset, amputated(), is the same opt-in as Rust's TopologyRules::amputated().
+/// Topology constraints for diagram generation.
+///
+/// ``TopologyRules()`` is unrestricted. Two presets cover the common cases:
+///
+/// - ``TopologyRules.one_pi()`` keeps only one-particle irreducible (1PI) diagrams: no
+///   internal propagator may disconnect the diagram when cut. External legs never count, so
+///   self-energy insertions on external legs and tadpoles hanging off a propagator are
+///   removed as well.
+/// - ``TopologyRules.amputated()`` keeps one-particle reducible diagrams but vetoes
+///   self-energy insertions on external legs, tadpoles and snails.
+///
+/// Strict 1PI also removes tree-level exchanges. For amplitude loop ranges that include tree
+/// level, pass ``bridges=hep.diagram.Bridges.one_pi_in_loops()`` instead. Forward
+/// cross-section graphs for a two-particle final state already contain a loop at tree level,
+/// so any 1PI restriction can remove their physical s-channel bridges; keep
+/// ``hep.diagram.Bridges.any()`` (the default) or an explicit ``Bridges.at_most(...)`` for
+/// cross sections.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> rules = hep.TopologyRules(self_loops=False, tadpoles=hep.Veto.all())
+/// >>> process = hep.Model.phi4().process(["phi", "phi"], ["phi", "phi"])
+/// >>> one_loop = process.amplitude(loops=1, topology=hep.diagram.TopologyRules.one_pi())
+/// >>> mixed = hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops())
+/// >>> rules = hep.diagram.TopologyRules(self_loops=False, tadpoles=hep.diagram.Veto.all())
 /// >>> assert not rules.self_loops and rules.tadpoles.enabled()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "TopologyRules",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -1075,18 +1098,19 @@ impl PyTopologyRules {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyTopologyRules {
-    /// Set independent topology constraints for discovery.
+    /// Set independent topology constraints for diagram generation.
     ///
     /// Examples
     /// --------
-    /// >>> rules = hep.TopologyRules(max_vertices=4, fermion_loops=0, factorized_loops=(0, 1))
+    /// >>> rules = hep.diagram.TopologyRules(max_vertices=4, fermion_loops=0, factorized_loops=(0, 1))
     /// >>> assert rules.max_vertices == 4 and 1 not in rules.fermion_loops
     /// >>> assert 1 in rules.factorized_loops and 2 not in rules.factorized_loops
     ///
     /// Parameters
     /// ----------
     /// bridges : Bridges | None
-    ///     Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.
+    ///     One-particle irreducibility (1PI) policy, such as ``Bridges.one_pi()``; None
+    ///     allows any number of bridges.
     /// self_loops : bool
     ///     Allow graph edges joining a vertex to itself.
     /// zero_flow_edges : bool
@@ -1094,7 +1118,8 @@ impl PyTopologyRules {
     /// max_vertices : int | None
     ///     Optional upper bound on the number of internal vertices.
     /// self_energies : Veto | None
-    ///     Mass-qualified self-energy veto; None disables it.
+    ///     Mass-qualified veto of bridge-attached self-energy insertions on external legs;
+    ///     None disables it.
     /// tadpoles : Veto | None
     ///     Mass-qualified tadpole veto; None disables it.
     /// snails : Veto | None
@@ -1135,25 +1160,29 @@ impl PyTopologyRules {
         )
     }
 
-    /// Amputated-amplitude preset shared with Rust's TopologyRules::amputated(): enable the
-    /// self_energies, tadpoles and snails vetoes for both massive and massless insertions
-    /// (Veto.all()). All other fields retain their TopologyRules() defaults.
+    /// Amputated-amplitude preset shared with Rust's ``TopologyRules::amputated()``.
+    ///
+    /// Enables the self_energies, tadpoles and snails vetoes for both massive and massless
+    /// insertions (``Veto.all()``) while keeping one-particle reducible diagrams such as
+    /// tree-level exchanges. All other fields retain their ``TopologyRules()`` defaults; use
+    /// ``TopologyRules.one_pi()`` for one-particle irreducible (1PI) diagrams instead.
     ///
     /// The keywords match the constructor. Omitted or None self_energies, tadpoles and snails
-    /// keep the preset's Veto.all(); an explicit Veto, such as Veto() or Veto.massless(),
-    /// replaces it.
+    /// keep the preset's ``Veto.all()``; an explicit Veto, such as ``Veto()`` or
+    /// ``Veto.massless()``, replaces it.
     ///
     /// Examples
     /// --------
-    /// >>> rules = hep.TopologyRules.amputated(snails=hep.Veto.massless())
+    /// >>> rules = hep.diagram.TopologyRules.amputated(snails=hep.diagram.Veto.massless())
     /// >>> assert rules.self_energies.enabled() and rules.tadpoles.enabled()
-    /// >>> assert repr(rules.snails) == repr(hep.Veto.massless())
-    /// >>> assert not hep.TopologyRules.amputated(tadpoles=hep.Veto()).tadpoles.enabled()
+    /// >>> assert repr(rules.snails) == repr(hep.diagram.Veto.massless())
+    /// >>> assert not hep.diagram.TopologyRules.amputated(tadpoles=hep.diagram.Veto()).tadpoles.enabled()
     ///
     /// Parameters
     /// ----------
     /// bridges : Bridges | None
-    ///     Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.
+    ///     One-particle irreducibility (1PI) policy, such as ``Bridges.one_pi()``; None
+    ///     allows any number of bridges.
     /// self_loops : bool
     ///     Allow graph edges joining a vertex to itself.
     /// zero_flow_edges : bool
@@ -1203,13 +1232,90 @@ impl PyTopologyRules {
         )
     }
 
-    /// Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.
+    /// One-particle irreducible (1PI) preset shared with Rust's ``TopologyRules::one_pi()``.
+    ///
+    /// Forbids every bridge with ``Bridges.one_pi()``: no internal propagator may disconnect
+    /// the diagram when cut, at any loop order. External legs never count as bridges, so
+    /// bridge-attached tadpoles and self-energy insertions on external legs are already
+    /// excluded. Snails and self-loops create no bridge and remain configurable. All other
+    /// fields keep their ``TopologyRules()`` defaults.
+    ///
+    /// Strict 1PI also removes tree-level exchanges and the forward s-channel bridges of
+    /// cross-section graphs. Use ``TopologyRules(bridges=Bridges.one_pi_in_loops())`` to keep
+    /// tree diagrams in amplitude loop ranges such as ``loops=(0, 1)``. Cross sections need
+    /// ``Bridges.any()`` (the default) or an explicit ``Bridges.at_most(...)``, because
+    /// ``one_pi_in_loops()`` also restricts their tree-level forward loop.
     ///
     /// Examples
     /// --------
-    /// >>> from symbolica.community import graph
-    /// >>> rules = hep.TopologyRules(bridges=graph.Bridges.any())
-    /// >>> assert repr(rules.bridges) == repr(graph.Bridges.any())
+    /// >>> rules = hep.diagram.TopologyRules.one_pi(snails=hep.diagram.Veto.massless())
+    /// >>> assert repr(rules.bridges) == repr(hep.diagram.Bridges.one_pi())
+    /// >>> process = hep.Model.phi4().process(["phi", "phi"], ["phi", "phi"])
+    /// >>> bubbles = process.amplitude(loops=1, topology=hep.diagram.TopologyRules.one_pi()).build()
+    /// >>> assert len(bubbles) == 3
+    ///
+    /// Parameters
+    /// ----------
+    /// self_loops : bool
+    ///     Allow graph edges joining a vertex to itself.
+    /// zero_flow_edges : bool
+    ///     Allow edges carrying identically zero momentum.
+    /// max_vertices : int | None
+    ///     Optional upper bound on the number of internal vertices.
+    /// self_energies : Veto | None
+    ///     Mass-qualified self-energy veto; strict 1PI already excludes these insertions.
+    /// tadpoles : Veto | None
+    ///     Mass-qualified tadpole veto; strict 1PI already excludes bridge-attached tadpoles.
+    /// snails : Veto | None
+    ///     Mass-qualified snail veto; None keeps snails.
+    /// fermion_loops : Range | int | tuple[int, int | None] | None
+    ///     Allowed number of closed fermion loops, with the constructor's shorthands; None is
+    ///     unrestricted.
+    /// factorized_loops : Range | int | tuple[int, int | None] | None
+    ///     Allowed number of factorized loops, with the constructor's shorthands; None is
+    ///     unrestricted.
+    #[staticmethod]
+    #[pyo3(signature = (*, self_loops=true, zero_flow_edges=false, max_vertices=None, self_energies=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python exposes the independent topology fields as keyword-only arguments"
+    )]
+    fn one_pi(
+        self_loops: bool,
+        zero_flow_edges: bool,
+        max_vertices: Option<NonNegativeInt>,
+        self_energies: Option<PyVeto>,
+        tadpoles: Option<PyVeto>,
+        snails: Option<PyVeto>,
+        fermion_loops: Option<RangeInput>,
+        factorized_loops: Option<RangeInput>,
+    ) -> Self {
+        Self::configure(
+            TopologyRules::one_pi(),
+            None,
+            self_loops,
+            zero_flow_edges,
+            max_vertices.map(|limit| limit.0),
+            self_energies,
+            tadpoles,
+            snails,
+            fermion_loops,
+            factorized_loops,
+        )
+    }
+
+    /// One-particle irreducibility (1PI) policy: which bridges a diagram may contain.
+    ///
+    /// A bridge is an internal propagator whose removal disconnects the diagram; external
+    /// legs never count. ``hep.diagram.Bridges.one_pi()`` forbids bridges at every loop order,
+    /// including tree-level exchanges, while ``hep.diagram.Bridges.one_pi_in_loops()`` keeps
+    /// tree diagrams and requires 1PI only for diagrams with loops.
+    ///
+    /// Examples
+    /// --------
+    /// >>> rules = hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops())
+    /// >>> assert repr(rules.bridges) == repr(hep.diagram.Bridges.one_pi_in_loops())
+    /// >>> assert repr(hep.diagram.TopologyRules().bridges) == repr(hep.diagram.Bridges.any())
     #[getter]
     fn bridges(&self) -> PyBridges {
         self.inner.bridges.into()
@@ -1219,7 +1325,7 @@ impl PyTopologyRules {
     ///
     /// Examples
     /// --------
-    /// >>> assert not hep.TopologyRules(self_loops=False).self_loops
+    /// >>> assert not hep.diagram.TopologyRules(self_loops=False).self_loops
     #[getter]
     fn self_loops(&self) -> bool {
         self.inner.self_loops
@@ -1229,7 +1335,7 @@ impl PyTopologyRules {
     ///
     /// Examples
     /// --------
-    /// >>> assert not hep.TopologyRules().zero_flow_edges
+    /// >>> assert not hep.diagram.TopologyRules().zero_flow_edges
     #[getter]
     fn zero_flow_edges(&self) -> bool {
         self.inner.zero_flow_edges
@@ -1239,17 +1345,22 @@ impl PyTopologyRules {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.TopologyRules(max_vertices=4).max_vertices == 4
+    /// >>> assert hep.diagram.TopologyRules(max_vertices=4).max_vertices == 4
     #[getter]
     fn max_vertices(&self) -> Option<usize> {
         self.inner.max_vertices
     }
 
-    /// Mass-qualified self-energy veto; None disables it.
+    /// Mass-qualified veto of self-energy insertions on external legs.
+    ///
+    /// Only bridge-attached insertions count: a loop correction joined to one external leg by
+    /// a propagator that disconnects it when cut. Strict 1PI (``Bridges.one_pi()``) already
+    /// excludes them; the veto matters for one-particle reducible requests.
     ///
     /// Examples
     /// --------
-    /// >>> assert not hep.TopologyRules().self_energies.enabled()
+    /// >>> assert not hep.diagram.TopologyRules().self_energies.enabled()
+    /// >>> assert hep.diagram.TopologyRules.amputated().self_energies.enabled()
     #[getter]
     fn self_energies(&self) -> PyVeto {
         PyVeto {
@@ -1261,7 +1372,7 @@ impl PyTopologyRules {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.TopologyRules(tadpoles=hep.Veto.all()).tadpoles.enabled()
+    /// >>> assert hep.diagram.TopologyRules(tadpoles=hep.diagram.Veto.all()).tadpoles.enabled()
     #[getter]
     fn tadpoles(&self) -> PyVeto {
         PyVeto {
@@ -1273,7 +1384,7 @@ impl PyTopologyRules {
     ///
     /// Examples
     /// --------
-    /// >>> assert not hep.TopologyRules().snails.enabled()
+    /// >>> assert not hep.diagram.TopologyRules().snails.enabled()
     #[getter]
     fn snails(&self) -> PyVeto {
         PyVeto {
@@ -1285,7 +1396,7 @@ impl PyTopologyRules {
     ///
     /// Examples
     /// --------
-    /// >>> assert 2 in hep.TopologyRules().fermion_loops
+    /// >>> assert 2 in hep.diagram.TopologyRules().fermion_loops
     #[getter]
     fn fermion_loops(&self) -> PyRange {
         PyRange {
@@ -1297,7 +1408,7 @@ impl PyTopologyRules {
     ///
     /// Examples
     /// --------
-    /// >>> assert 1 not in hep.TopologyRules(factorized_loops=hep.Range.exact(0)).factorized_loops
+    /// >>> assert 1 not in hep.diagram.TopologyRules(factorized_loops=hep.diagram.Range.exact(0)).factorized_loops
     #[getter]
     fn factorized_loops(&self) -> PyRange {
         PyRange {
@@ -1309,7 +1420,7 @@ impl PyTopologyRules {
     ///
     /// Examples
     /// --------
-    /// >>> assert "TopologyRules" in repr(hep.TopologyRules())
+    /// >>> assert "TopologyRules" in repr(hep.diagram.TopologyRules())
     fn __repr__(&self) -> String {
         format!("TopologyRules({:?})", self.inner)
     }
@@ -1320,12 +1431,12 @@ impl PyTopologyRules {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> side = hep.CutAmplitude(loops=hep.Range.exact(0))
+/// >>> side = hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0))
 /// >>> assert 0 in side.loops and 1 not in side.loops
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CutAmplitude",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -1342,9 +1453,9 @@ impl PyCutAmplitude {
     ///
     /// Examples
     /// --------
-    /// >>> side = hep.CutAmplitude(orders=hep.Orders().max("QED", 2), loops=hep.Range.exact(0))
+    /// >>> side = hep.diagram.CutAmplitude(orders=hep.diagram.Orders().max("QED", 2), loops=hep.diagram.Range.exact(0))
     /// >>> assert not side.orders.is_empty()
-    /// >>> short = hep.CutAmplitude(orders={"QED": (0, 2)}, loops=0)
+    /// >>> short = hep.diagram.CutAmplitude(orders={"QED": (0, 2)}, loops=0)
     /// >>> assert repr(short) == repr(side)
     ///
     /// Parameters
@@ -1370,7 +1481,7 @@ impl PyCutAmplitude {
     ///
     /// Examples
     /// --------
-    /// >>> side = hep.CutAmplitude(orders=hep.Orders().min("QED", 3).max("QED", 2))
+    /// >>> side = hep.diagram.CutAmplitude(orders=hep.diagram.Orders().min("QED", 3).max("QED", 2))
     /// >>> assert side.orders.is_empty()
     #[getter]
     fn orders(&self) -> PyOrders {
@@ -1383,7 +1494,7 @@ impl PyCutAmplitude {
     ///
     /// Examples
     /// --------
-    /// >>> assert 1 not in hep.CutAmplitude(loops=hep.Range.exact(0)).loops
+    /// >>> assert 1 not in hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0)).loops
     #[getter]
     fn loops(&self) -> PyRange {
         PyRange {
@@ -1395,7 +1506,7 @@ impl PyCutAmplitude {
     ///
     /// Examples
     /// --------
-    /// >>> assert "CutAmplitude" in repr(hep.CutAmplitude())
+    /// >>> assert "CutAmplitude" in repr(hep.diagram.CutAmplitude())
     fn __repr__(&self) -> String {
         format!("CutAmplitude({:?})", self.inner)
     }
@@ -1406,12 +1517,12 @@ impl PyCutAmplitude {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> cuts = hep.Cuts(amplitude=hep.CutAmplitude(loops=hep.Range.exact(0)))
+/// >>> cuts = hep.diagram.Cuts(amplitude=hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0)))
 /// >>> assert 1 not in cuts.amplitude.loops
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Cuts",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -1424,13 +1535,13 @@ pub struct PyCuts {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyCuts {
-    /// Configure physical cut discovery.
+    /// Configure the enumeration of physical cuts.
     ///
     /// Examples
     /// --------
-    /// >>> cuts = hep.Cuts(blobs=1, spectators=hep.Range.exact(0), symmetrize_left_right=True)
+    /// >>> cuts = hep.diagram.Cuts(blobs=1, spectators=hep.diagram.Range.exact(0), symmetrize_left_right=True)
     /// >>> assert 1 not in cuts.spectators and cuts.symmetrize_left_right
-    /// >>> assert 2 not in cuts.blobs and 5 in hep.Cuts(blobs=(1, None)).blobs
+    /// >>> assert 2 not in cuts.blobs and 5 in hep.diagram.Cuts(blobs=(1, None)).blobs
     ///
     /// Parameters
     /// ----------
@@ -1470,7 +1581,7 @@ impl PyCuts {
     ///
     /// Examples
     /// --------
-    /// >>> assert 1 not in hep.Cuts(amplitude=hep.CutAmplitude(loops=hep.Range.exact(0))).amplitude.loops
+    /// >>> assert 1 not in hep.diagram.Cuts(amplitude=hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0))).amplitude.loops
     #[getter]
     fn amplitude(&self) -> PyCutAmplitude {
         PyCutAmplitude {
@@ -1482,7 +1593,7 @@ impl PyCuts {
     ///
     /// Examples
     /// --------
-    /// >>> assert 3 in hep.Cuts().blobs
+    /// >>> assert 3 in hep.diagram.Cuts().blobs
     #[getter]
     fn blobs(&self) -> PyRange {
         PyRange {
@@ -1494,7 +1605,7 @@ impl PyCuts {
     ///
     /// Examples
     /// --------
-    /// >>> assert 1 not in hep.Cuts(spectators=hep.Range.exact(0)).spectators
+    /// >>> assert 1 not in hep.diagram.Cuts(spectators=hep.diagram.Range.exact(0)).spectators
     #[getter]
     fn spectators(&self) -> PyRange {
         PyRange {
@@ -1506,7 +1617,7 @@ impl PyCuts {
     ///
     /// Examples
     /// --------
-    /// >>> assert not hep.Cuts().sewn_tadpoles
+    /// >>> assert not hep.diagram.Cuts().sewn_tadpoles
     #[getter]
     fn sewn_tadpoles(&self) -> bool {
         self.inner.sewn_tadpoles
@@ -1516,7 +1627,7 @@ impl PyCuts {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Cuts(symmetrize_left_right=True).symmetrize_left_right
+    /// >>> assert hep.diagram.Cuts(symmetrize_left_right=True).symmetrize_left_right
     #[getter]
     fn symmetrize_left_right(&self) -> bool {
         self.inner.symmetrize_left_right
@@ -1526,7 +1637,7 @@ impl PyCuts {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Cuts" in repr(hep.Cuts())
+    /// >>> assert "Cuts" in repr(hep.diagram.Cuts())
     fn __repr__(&self) -> String {
         format!("Cuts({:?})", self.inner)
     }
@@ -1537,12 +1648,12 @@ impl PyCuts {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> symmetry = hep.Symmetrize.INITIAL | hep.Symmetrize.FINAL
+/// >>> symmetry = hep.diagram.Symmetrize.INITIAL | hep.diagram.Symmetrize.FINAL
 /// >>> assert symmetry.initial and symmetry.final_state
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Symmetrize",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -1559,7 +1670,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> symmetry = hep.Symmetrize(initial=True)
+    /// >>> symmetry = hep.diagram.Symmetrize(initial=True)
     /// >>> assert symmetry.initial and not symmetry.final_state
     ///
     /// Parameters
@@ -1590,7 +1701,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Symmetrize.INITIAL.initial
+    /// >>> assert hep.diagram.Symmetrize.INITIAL.initial
     #[classattr]
     #[pyo3(name = "INITIAL")]
     fn initial_symmetry() -> PySymmetrize {
@@ -1603,7 +1714,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Symmetrize.FINAL.final_state
+    /// >>> assert hep.diagram.Symmetrize.FINAL.final_state
     #[classattr]
     #[pyo3(name = "FINAL")]
     fn final_symmetry() -> PySymmetrize {
@@ -1616,7 +1727,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Symmetrize.EXTERNAL_FERMIONS.external_fermions
+    /// >>> assert hep.diagram.Symmetrize.EXTERNAL_FERMIONS.external_fermions
     #[classattr]
     #[pyo3(name = "EXTERNAL_FERMIONS")]
     fn external_fermion_symmetry() -> PySymmetrize {
@@ -1629,7 +1740,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> symmetry = hep.Symmetrize.INITIAL | hep.Symmetrize.FINAL | hep.Symmetrize.LEFT_RIGHT
+    /// >>> symmetry = hep.diagram.Symmetrize.INITIAL | hep.diagram.Symmetrize.FINAL | hep.diagram.Symmetrize.LEFT_RIGHT
     /// >>> assert symmetry.left_right
     #[classattr]
     #[pyo3(name = "LEFT_RIGHT")]
@@ -1643,7 +1754,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Symmetrize(initial=True).initial
+    /// >>> assert hep.diagram.Symmetrize(initial=True).initial
     #[getter]
     fn initial(&self) -> bool {
         self.inner.initial
@@ -1653,7 +1764,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Symmetrize(final_state=True).final_state
+    /// >>> assert hep.diagram.Symmetrize(final_state=True).final_state
     #[getter]
     fn final_state(&self) -> bool {
         self.inner.final_state
@@ -1663,7 +1774,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Symmetrize(external_fermions=True).external_fermions
+    /// >>> assert hep.diagram.Symmetrize(external_fermions=True).external_fermions
     #[getter]
     fn external_fermions(&self) -> bool {
         self.inner.external_fermions
@@ -1673,7 +1784,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.Symmetrize(left_right=True).left_right
+    /// >>> assert hep.diagram.Symmetrize(left_right=True).left_right
     #[getter]
     fn left_right(&self) -> bool {
         self.inner.left_right
@@ -1683,7 +1794,7 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> symmetry = hep.Symmetrize.INITIAL | hep.Symmetrize.FINAL
+    /// >>> symmetry = hep.diagram.Symmetrize.INITIAL | hep.diagram.Symmetrize.FINAL
     /// >>> assert symmetry.initial and symmetry.final_state
     ///
     /// Parameters
@@ -1700,23 +1811,23 @@ impl PySymmetrize {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Symmetrize" in repr(hep.Symmetrize())
+    /// >>> assert "Symmetrize" in repr(hep.diagram.Symmetrize())
     fn __repr__(&self) -> String {
         format!("Symmetrize({:?})", self.inner)
     }
 }
 
-/// An explicit naming demand for built diagrams. Discovery and default builds do not compute names.
+/// An explicit naming demand for built diagrams. Generation and default builds do not compute names.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> assert repr(hep.Naming.none()) == "Naming.none()"
-/// >>> assert "sample" in repr(hep.Naming.named("sample"))
+/// >>> assert repr(hep.diagram.Naming.none()) == "Naming.none()"
+/// >>> assert "sample" in repr(hep.diagram.Naming.named("sample"))
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Naming",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -1733,7 +1844,7 @@ impl PyNaming {
     ///
     /// Examples
     /// --------
-    /// >>> assert repr(hep.Naming.none()) == "Naming.none()"
+    /// >>> assert repr(hep.diagram.Naming.none()) == "Naming.none()"
     #[staticmethod]
     fn none() -> Self {
         Self::default()
@@ -1743,7 +1854,7 @@ impl PyNaming {
     ///
     /// Examples
     /// --------
-    /// >>> assert "sample" in repr(hep.Naming.named("sample"))
+    /// >>> assert "sample" in repr(hep.diagram.Naming.named("sample"))
     ///
     /// Parameters
     /// ----------
@@ -1761,7 +1872,7 @@ impl PyNaming {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Naming" in repr(hep.Naming.named("sample"))
+    /// >>> assert "Naming" in repr(hep.diagram.Naming.named("sample"))
     fn __repr__(&self) -> String {
         match &self.inner {
             Naming::None => "Naming.none()".to_owned(),
@@ -1805,17 +1916,17 @@ impl PyStubType for NamingInput {
     }
 }
 
-/// Options for the explicit numerator-build stage. These do not construct graphs during discovery.
+/// Options for the explicit numerator-build stage. These do not construct graphs during generation.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> options = hep.NumeratorOptions(naming=hep.Naming.named("sample"))
+/// >>> options = hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("sample"))
 /// >>> assert options.prefactor == 1 and "sample" in repr(options.naming)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "NumeratorOptions",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -1875,9 +1986,9 @@ impl PyNumeratorOptions {
     /// --------
     /// >>> from symbolica import S
     /// >>> factor = S("factor")
-    /// >>> options = hep.NumeratorOptions(prefactor=factor)
+    /// >>> options = hep.diagram.NumeratorOptions(prefactor=factor)
     /// >>> assert options.prefactor == factor
-    /// >>> assert repr(hep.NumeratorOptions(naming="D").naming) == repr(hep.Naming.named("D"))
+    /// >>> assert repr(hep.diagram.NumeratorOptions(naming="D").naming) == repr(hep.diagram.Naming.named("D"))
     ///
     /// Parameters
     /// ----------
@@ -1928,7 +2039,7 @@ impl PyNumeratorOptions {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.NumeratorOptions().prefactor == 1
+    /// >>> assert hep.diagram.NumeratorOptions().prefactor == 1
     #[getter]
     fn prefactor(&self) -> PythonExpression {
         PythonExpression {
@@ -1940,7 +2051,7 @@ impl PyNumeratorOptions {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.NumeratorOptions().projector is None
+    /// >>> assert hep.diagram.NumeratorOptions().projector is None
     #[getter]
     fn projector(&self) -> Option<PythonExpression> {
         self.inner
@@ -1953,7 +2064,7 @@ impl PyNumeratorOptions {
     ///
     /// Examples
     /// --------
-    /// >>> assert repr(hep.NumeratorOptions().naming) == "Naming.none()"
+    /// >>> assert repr(hep.diagram.NumeratorOptions().naming) == "Naming.none()"
     #[getter]
     fn naming(&self) -> PyNaming {
         PyNaming {
@@ -1965,7 +2076,7 @@ impl PyNumeratorOptions {
     ///
     /// Examples
     /// --------
-    /// >>> assert hep.NumeratorOptions(filter_zero_color=True).filter_zero_color
+    /// >>> assert hep.diagram.NumeratorOptions(filter_zero_color=True).filter_zero_color
     #[getter]
     fn filter_zero_color(&self) -> bool {
         self.inner.filter_zero_color
@@ -1975,7 +2086,7 @@ impl PyNumeratorOptions {
     ///
     /// Examples
     /// --------
-    /// >>> assert "NumeratorOptions" in repr(hep.NumeratorOptions())
+    /// >>> assert "NumeratorOptions" in repr(hep.diagram.NumeratorOptions())
     fn __repr__(&self) -> String {
         format!("NumeratorOptions({:?})", self.inner)
     }
@@ -1986,12 +2097,12 @@ impl PyNumeratorOptions {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> selection = hep.Selection(select=[])
+/// >>> selection = hep.diagram.Selection(select=[])
 /// >>> assert "Selection" in repr(selection)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Selection",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -2008,7 +2119,7 @@ impl PySelection {
     ///
     /// Examples
     /// --------
-    /// >>> selection = hep.Selection(select=["sample_0"], veto=["sample_1"])
+    /// >>> selection = hep.diagram.Selection(select=["sample_0"], veto=["sample_1"])
     /// >>> assert "sample_0" in repr(selection)
     ///
     /// Parameters
@@ -2057,7 +2168,7 @@ impl PySelection {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Selection" in repr(hep.Selection())
+    /// >>> assert "Selection" in repr(hep.diagram.Selection())
     fn __repr__(&self) -> String {
         format!("Selection({:?})", self.inner)
     }
@@ -2068,12 +2179,12 @@ impl PySelection {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> grouping = hep.Grouping("up_to_sign", number_of_numerical_samples=7)
+/// >>> grouping = hep.diagram.Grouping("up_to_sign", number_of_numerical_samples=7)
 /// >>> assert "UpToSign" in repr(grouping)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Grouping",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -2090,7 +2201,7 @@ impl PyGrouping {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Identical" in repr(hep.Grouping("identical"))
+    /// >>> assert "Identical" in repr(hep.diagram.Grouping("identical"))
     ///
     /// Parameters
     /// ----------
@@ -2155,7 +2266,7 @@ impl PyGrouping {
     ///
     /// Examples
     /// --------
-    /// >>> assert "Grouping" in repr(hep.Grouping())
+    /// >>> assert "Grouping" in repr(hep.diagram.Grouping())
     fn __repr__(&self) -> String {
         format!("Grouping({:?})", self.inner)
     }
@@ -2168,12 +2279,12 @@ impl PyGrouping {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> from symbolica import S
 /// >>> mass = S("mass")
-/// >>> options = hep.AmplitudeOptions(dimension=4, real=[mass])
+/// >>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])
 /// >>> assert options.real == [mass]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "AmplitudeOptions",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.amplitude",
     frozen,
     from_py_object
 )]
@@ -2192,7 +2303,7 @@ impl PyAmplitudeOptions {
     /// --------
     /// >>> from symbolica import S
     /// >>> mass = S("mass")
-    /// >>> options = hep.AmplitudeOptions(dimension=4, real=[mass])
+    /// >>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])
     /// >>> assert options.real == [mass]
     ///
     /// Parameters
@@ -2234,7 +2345,7 @@ impl PyAmplitudeOptions {
     /// --------
     /// >>> from symbolica import S
     /// >>> mass = S("mass")
-    /// >>> assert hep.AmplitudeOptions(real=[mass]).real == [mass]
+    /// >>> assert hep.amplitude.AmplitudeOptions(real=[mass]).real == [mass]
     #[getter]
     fn real(&self) -> Vec<PythonExpression> {
         self.inner
@@ -2249,7 +2360,7 @@ impl PyAmplitudeOptions {
     ///
     /// Examples
     /// --------
-    /// >>> assert "AmplitudeOptions" in repr(hep.AmplitudeOptions())
+    /// >>> assert "AmplitudeOptions" in repr(hep.amplitude.AmplitudeOptions())
     fn __repr__(&self) -> String {
         format!("AmplitudeOptions({:?})", self.inner)
     }
@@ -2271,6 +2382,5 @@ pub(super) fn register(_py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResul
     module.add_class::<PyNumeratorOptions>()?;
     module.add_class::<PySelection>()?;
     module.add_class::<PyGrouping>()?;
-    module.add_class::<PyAmplitudeOptions>()?;
     Ok(())
 }

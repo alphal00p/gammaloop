@@ -119,15 +119,15 @@ for kind, incoming, outgoing, loops, vertices, count in [
     generated = (
         model.process(incoming, outgoing)
         .amplitude(
-            loops=hep.Loops.total(loops),
-            restrict=hep.Restrict().only_vertices(vertices),
-            topology=hep.TopologyRules(
+            loops=hep.diagram.Loops.total(loops),
+            restrict=hep.diagram.Restrict().only_vertices(vertices),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=len(incoming) + len(outgoing) - 2 + 2 * loops,
                 bridges=Bridges.at_most(0),
             ),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     assert len(generated.diagrams) == count
     diagrams[kind] = generated.diagrams
@@ -493,27 +493,30 @@ for kind, incoming, outgoing, count, qcd_order in [
     generated = (
         ct_model.process(incoming, outgoing)
         .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(ct_vertices),
-            topology=hep.TopologyRules(max_vertices=1),
-            orders=hep.Orders(
-                plain={"QCD": hep.Range.exact(qcd_order), "CT": hep.Range.exact(1)}
+            loops=hep.diagram.Loops.total(0),
+            restrict=hep.diagram.Restrict().only_vertices(ct_vertices),
+            topology=hep.diagram.TopologyRules(max_vertices=1),
+            orders=hep.diagram.Orders(
+                plain={
+                    "QCD": hep.diagram.Range.exact(qcd_order),
+                    "CT": hep.diagram.Range.exact(1),
+                }
             ),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     assert len(generated.diagrams) == count
     assert (
         not ct_model.process(incoming, outgoing)
         .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(ct_vertices),
-            topology=hep.TopologyRules(max_vertices=1),
-            orders=hep.Orders(plain={"CT": hep.Range.exact(0)}),
+            loops=hep.diagram.Loops.total(0),
+            restrict=hep.diagram.Restrict().only_vertices(ct_vertices),
+            topology=hep.diagram.TopologyRules(max_vertices=1),
+            orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(0)}),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams
     )
     ct_diagrams[kind] = generated.diagrams

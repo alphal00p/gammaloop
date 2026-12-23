@@ -29,20 +29,21 @@ diagram = next(
     candidate
     for candidate in model.process(["scalar_0"], ["scalar_0", "scalar_0"])
     .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=3,
             self_loops=False,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
-    .generate(run=fk.Run(progress="auto"))
+    .generate(run=fk.diagram.Run(progress="auto"))
     .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+        fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams
     if len(
@@ -61,8 +62,8 @@ internal = diagram.filter(edge=lambda edge: not edge.is_external)
 external = diagram.filter(edge=lambda edge: edge.is_external)
 empty = diagram.subgraph()
 
-assert issubclass(fk.Subgraph, fk.FeynmanDiagram)
-assert type(internal) is fk.Subgraph
+assert issubclass(fk.diagram.Subgraph, fk.FeynmanDiagram)
+assert type(internal) is fk.diagram.Subgraph
 assert isinstance(internal, fk.FeynmanDiagram)
 assert internal.to_graph() is graph
 assert type(internal.linnet_selection) is linnet.Subgraph
@@ -88,9 +89,11 @@ assert (internal & external).linnet_selection == empty.linnet_selection
 assert (full - external).linnet_selection == internal.linnet_selection
 assert (full ^ external).linnet_selection == internal.linnet_selection
 assert (~internal).linnet_selection == external.linnet_selection
-assert all(isinstance(item, fk.Subgraph) for item in internal.connected_components())
-assert isinstance(internal.boundary(), fk.Subgraph)
-assert isinstance(internal.bridges(), fk.Subgraph)
+assert all(
+    isinstance(item, fk.diagram.Subgraph) for item in internal.connected_components()
+)
+assert isinstance(internal.boundary(), fk.diagram.Subgraph)
+assert isinstance(internal.bridges(), fk.diagram.Subgraph)
 view = internal.render()
 drawing = external_metrics_snapshot(view)
 assert "<svg" in drawing.to_svg()
@@ -110,7 +113,7 @@ else:
     raise AssertionError("an excised diagram reused the parent selection owner")
 try:
     copied.numerator_expression(lmb=diagram.loop_momentum_basis)
-except fk.DiagramError:
+except fk.diagram.DiagramError:
     pass
 else:
     raise AssertionError("an excised diagram reused the parent momentum-basis owner")
@@ -141,7 +144,7 @@ assert diagram.to_json() == snapshot
 for operation in (region.to_json, region.to_dot):
     try:
         operation()
-    except fk.DiagramError as error:
+    except fk.diagram.DiagramError as error:
         assert "excise" in str(error)
     else:
         raise AssertionError("a partial view silently serialized its parent diagram")

@@ -149,7 +149,7 @@ def _(dot_source, fk, model):
     try:
         diagram = fk.FeynmanDiagram.from_dot(model, dot_source.value)
         parse_error = None
-    except (fk.DiagramError, RuntimeError, TypeError, ValueError) as error:
+    except (fk.diagram.DiagramError, RuntimeError, TypeError, ValueError) as error:
         diagram = None
         parse_error = f"{type(error).__name__}: {error}"
     return diagram, parse_error
@@ -175,7 +175,7 @@ def _(
     else:
         layouts = lp.LayoutSettings(algorithm=lp.LayoutAlgorithm.Dot)
     render_config = lp.RenderSettings(layouts=layouts)
-    diagram_style = fk.DiagramStyle(
+    diagram_style = fk.diagram.DiagramStyle(
         split_initial_state=split_initial_state.value,
         momentum_arrows=show_momenta.value,
         show_momentum=show_momentum_labels.value,
@@ -192,7 +192,13 @@ def _(diagram, diagram_style, fk, render_config):
     if diagram is not None:
         try:
             diagram_view = diagram.render(config=render_config, style=diagram_style)
-        except (fk.DiagramError, OSError, RuntimeError, TypeError, ValueError) as error:
+        except (
+            fk.diagram.DiagramError,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as error:
             render_error = f"{type(error).__name__}: {error}"
     return diagram_view, render_error
 

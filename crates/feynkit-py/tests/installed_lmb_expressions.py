@@ -16,20 +16,21 @@ model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 diagrams = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
     .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=3,
             self_loops=True,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
-    .generate(run=fk.Run(progress="auto"))
+    .generate(run=fk.diagram.Run(progress="auto"))
     .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+        fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams
 )
@@ -61,7 +62,7 @@ for _, edge in payload["edges"]:
 payload["vertices"][loop_edge.source]["numerator"] = payload["numerator"]
 diagram = fk.FeynmanDiagram.from_json(model, json.dumps(payload))
 basis = diagram.loop_momentum_basis
-assert isinstance(basis, fk.LoopMomentumBasis)
+assert isinstance(basis, fk.diagram.LoopMomentumBasis)
 alternate = next(
     candidate
     for candidate in diagram.loop_momentum_bases()
@@ -177,7 +178,7 @@ for expression in (diagram.numerator_expression, diagram.denominator_expression)
     for in_lmb in (False, True):
         try:
             expression(in_lmb=in_lmb, lmb=foreign_basis)
-        except fk.DiagramError as error:
+        except fk.diagram.DiagramError as error:
             assert "momentum basis belongs to a different diagram" in str(error)
         else:
             raise AssertionError("a supplied basis must belong to the diagram instance")
@@ -211,12 +212,12 @@ for edge in diagram.edges:
         assert edge.propagator is None
         try:
             edge.denominator_expression()
-        except fk.DiagramError as error:
+        except fk.diagram.DiagramError as error:
             assert "not an internal propagator" in str(error)
         else:
             raise AssertionError("external carriers do not supply propagators")
     else:
-        assert isinstance(edge.propagator, fk.Propagator)
+        assert isinstance(edge.propagator, fk.model.Propagator)
         assert edge.propagator.particle == edge.particle_name
         assert edge.denominator_expression(in_lmb=True) == basis.route_expression(
             edge.denominator_expression()
@@ -246,7 +247,7 @@ for expression in (
 ):
     try:
         expression(lmb=foreign_basis)
-    except fk.DiagramError as error:
+    except fk.diagram.DiagramError as error:
         assert "momentum basis belongs to a different diagram" in str(error)
     else:
         raise AssertionError("edge accepted another diagram's basis")
@@ -257,12 +258,12 @@ massive = next(
     iter(
         model.process(["scalar_1", "scalar_1"], ["scalar_1", "scalar_1"])
         .amplitude(
-            loops=fk.Loops.total(0),
-            restrict=fk.Restrict().only_vertices(["V_3_SCALAR_111"]),
-            topology=fk.TopologyRules(max_vertices=2),
+            loops=fk.diagram.Loops.total(0),
+            restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_111"]),
+            topology=fk.diagram.TopologyRules(max_vertices=2),
         )
         .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     )
 )
 edge = massive.internal_edges[0]
@@ -294,14 +295,14 @@ tadpole = next(
     iter(
         model.process(["scalar_0"], [])
         .amplitude(
-            loops=fk.Loops.total(1),
-            restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-            topology=fk.TopologyRules(
+            loops=fk.diagram.Loops.total(1),
+            restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+            topology=fk.diagram.TopologyRules(
                 max_vertices=1, self_loops=True, zero_flow_edges=True
             ),
         )
         .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     )
 )
 zero_momentum = tadpole.external_edges[0].momentum_expression(in_lmb=True)
@@ -314,19 +315,19 @@ two_loop = next(
     iter(
         model.process(["scalar_0"], ["scalar_0"])
         .amplitude(
-            loops=fk.Loops.total(2),
-            restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-            topology=fk.TopologyRules(
+            loops=fk.diagram.Loops.total(2),
+            restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+            topology=fk.diagram.TopologyRules(
                 max_vertices=4,
                 self_loops=False,
                 bridges=Bridges.one_pi_in_loops(),
-                self_energies=fk.Veto.all(),
-                tadpoles=fk.Veto.all(),
-                snails=fk.Veto.massless(),
+                self_energies=fk.diagram.Veto.all(),
+                tadpoles=fk.diagram.Veto.all(),
+                snails=fk.diagram.Veto.massless(),
             ),
         )
         .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     )
 )
 for selected_basis in (basis, alternate, two_loop.loop_momentum_basis):

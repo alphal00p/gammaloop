@@ -31,12 +31,12 @@ assert len(vertices) == 2
 generated = (
     model.process(["g", "g"], ["g", "g"])
     .amplitude(
-        loops=hep.Loops.total(0),
-        restrict=hep.Restrict().only_vertices(vertices),
-        topology=hep.TopologyRules(max_vertices=2),
+        loops=hep.diagram.Loops.total(0),
+        restrict=hep.diagram.Restrict().only_vertices(vertices),
+        topology=hep.diagram.TopologyRules(max_vertices=2),
     )
     .generate()
-    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 )
 assert len(generated.diagrams) == 4
 kin = (

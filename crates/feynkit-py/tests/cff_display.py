@@ -95,9 +95,9 @@ def check_cff_displays(fk, diagrams):
     pages = []
     for diagram in diagrams:
         result = diagram.integrate_energy(method="cff")
-        assert type(result) is fk.CffRepresentation
+        assert type(result) is fk.energy.CffRepresentation
         assert type(result).__name__ == "CffRepresentation"
-        assert type(result).__module__ == "symbolica.community.hepkit"
+        assert type(result).__module__ == "symbolica.community.hepkit.energy"
         assert repr(result).startswith("CffRepresentation(")
         assert not hasattr(diagram, "build_cff")
         assert not hasattr(diagram.subgraph(nodes=[0]), "build_cff")
@@ -142,17 +142,17 @@ def check_cff_displays(fk, diagrams):
         fk.Model.phi3()
         .process(["phi"], ["phi", "phi"])
         .amplitude(
-            loops=fk.Loops.total(0),
-            topology=fk.TopologyRules(
+            loops=fk.diagram.Loops.total(0),
+            topology=fk.diagram.TopologyRules(
                 max_vertices=1,
-                bridges=fk.Bridges.one_pi_in_loops(),
-                self_energies=fk.Veto.all(),
-                tadpoles=fk.Veto.all(),
-                snails=fk.Veto.massless(),
+                bridges=fk.diagram.Bridges.one_pi_in_loops(),
+                self_energies=fk.diagram.Veto.all(),
+                tadpoles=fk.diagram.Veto.all(),
+                snails=fk.diagram.Veto.massless(),
             ),
         )
         .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     )
     collection = external_metrics_snapshot(collection_owner.render()).to_html()
     assert (

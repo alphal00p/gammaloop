@@ -39,18 +39,18 @@ for loops in (0, 1):
     generated = (
         model.process([11], [22, 11])
         .amplitude(
-            loops=hep.Loops.total(loops),
-            restrict=hep.Restrict().only_vertices(["V_98"]),
-            topology=hep.TopologyRules(
+            loops=hep.diagram.Loops.total(loops),
+            restrict=hep.diagram.Restrict().only_vertices(["V_98"]),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=1 + 2 * loops,
                 bridges=Bridges.at_most(0),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     assert len(generated.diagrams) == 1
     diagram = generated.diagrams[0]

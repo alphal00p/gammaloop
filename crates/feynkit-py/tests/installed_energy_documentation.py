@@ -28,7 +28,11 @@ CLASSES = {
     "EnergySurface",
     "SurfaceFactor",
 }
-STUB = Path(hep.__file__).with_suffix(".pyi")
+STUB_DIR = Path(hep.__file__).parent
+PACKAGE_STUB = STUB_DIR / "__init__.pyi"
+# Energy classes live in the ``energy`` submodule; ``integrate_energy`` in ``diagram``.
+STUB = STUB_DIR / "energy.pyi"
+DIAGRAM_STUB = STUB_DIR / "diagram.pyi"
 PARSER = doctest.DocTestParser()
 
 
@@ -55,11 +59,41 @@ def check_doc(name, doc, setup=""):
     assert not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", doc), name
 
 
+def stub_classes(path):
+    return {
+        node.name: node
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.ClassDef)
+    }
+
+
+# The package stub re-exports submodules and entry points; it owns no energy class.
+package_classes = stub_classes(PACKAGE_STUB)
+assert not CLASSES & package_classes.keys(), CLASSES & package_classes.keys()
+assert "from . import energy as energy" in PACKAGE_STUB.read_text(encoding="utf-8")
+energy_classes = stub_classes(STUB)
+assert CLASSES <= energy_classes.keys(), CLASSES - energy_classes.keys()
+assert hep.energy.__name__ == "symbolica.community.hepkit.energy"
+assert hep.energy.__doc__ and "Examples\n--------" in hep.energy.__doc__
+check_doc("symbolica.community.hepkit.energy", hep.energy.__doc__)
+diagram_classes = stub_classes(DIAGRAM_STUB)
+assert "FeynmanDiagram" in diagram_classes and not CLASSES & diagram_classes.keys()
+integrate_energy = [
+    node
+    for node in diagram_classes["FeynmanDiagram"].body
+    if isinstance(node, ast.FunctionDef) and node.name == "integrate_energy"
+]
+assert len(integrate_energy) == 2, (
+    "integrate_energy must keep its CFF and LTD overloads"
+)
+
 checked = 0
-for cls in ast.parse(STUB.read_text(encoding="utf-8")).body:
-    if not isinstance(cls, ast.ClassDef) or cls.name not in CLASSES:
+for cls in energy_classes.values():
+    if cls.name not in CLASSES:
         continue
-    native = getattr(hep, cls.name)
+    native = getattr(hep.energy, cls.name)
+    assert native.__module__ == "symbolica.community.hepkit.energy", cls.name
+    assert not hasattr(hep, cls.name), cls.name
     setup = ast.get_docstring(cls)
     assert inspect.cleandoc(native.__doc__) == setup, cls.name
     check_doc(cls.name, setup)
@@ -104,8 +138,9 @@ assert method.docstring(raw=True) == inspect.cleandoc(
 check_doc(
     "FeynmanDiagram.integrate_energy",
     method.docstring(raw=True),
-    hep.CffRepresentation.__doc__,
+    hep.energy.CffRepresentation.__doc__,
 )
+assert checked > len(CLASSES)
 print(
     f"{checked} energy API docstrings: examples, native/stub parity and hover conversion passed; both overloads visible"
 )

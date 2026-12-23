@@ -68,7 +68,7 @@ use crate::graph_interop::LinnetCache;
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> vertex = diagram.vertices[0]
 /// >>> interaction = model.vertex_rule(vertex.interaction)
@@ -76,7 +76,7 @@ use crate::graph_interop::LinnetCache;
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramVertex",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -268,7 +268,7 @@ impl PyDiagramVertex {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> edge = diagram.internal_edges[0]
 /// >>> endpoints = (edge.source, edge.target)
@@ -277,7 +277,7 @@ impl PyDiagramVertex {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramEdge",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -866,13 +866,17 @@ impl PyDiagramEdge {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.cross_section(loops=hep.Loops.forward(1), topology=hep.TopologyRules(self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless()), cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0))).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.cross_section(loops=hep.diagram.Loops.forward(1), topology=hep.diagram.TopologyRules(self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless()), cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0))).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> cut = diagram.cuts[0]
 /// >>> side = cut.left
 /// >>> side_numerator = side.subgraph.numerator_expression()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "DiagramCutSide", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "DiagramCutSide",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyDiagramCutSide {
     diagram: Py<PyFeynmanDiagram>,
     inner: DiagramCutSide,
@@ -932,13 +936,17 @@ impl PyDiagramCutSide {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.cross_section(loops=hep.Loops.forward(1), topology=hep.TopologyRules(self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless()), cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0))).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.cross_section(loops=hep.diagram.Loops.forward(1), topology=hep.diagram.TopologyRules(self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless()), cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0))).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> cut = diagram.cuts[0]
 /// >>> factors = cut.propagators()
 /// >>> assert len(factors) == len(cut.edges)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "DiagramCut", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "DiagramCut",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyDiagramCut {
     diagram: Py<PyFeynmanDiagram>,
     inner: DiagramCut,
@@ -1147,7 +1155,7 @@ impl PyDiagramCut {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.cross_section(loops=hep.Loops.forward(1), topology=hep.TopologyRules(self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless()), cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0))).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.cross_section(loops=hep.diagram.Loops.forward(1), topology=hep.diagram.TopologyRules(self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless()), cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0))).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> cut = diagram.cuts[0]
 /// >>> thresholds = diagram.topology_threshold_candidates
@@ -1157,7 +1165,7 @@ impl PyDiagramCut {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramThresholdCandidate",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen
 )]
 pub struct PyDiagramThresholdCandidate {
@@ -1242,7 +1250,7 @@ impl PyDiagramThresholdCandidate {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> basis = diagram.loop_momentum_basis
 /// >>> edge_id = basis.loop_edges[0]
@@ -1251,7 +1259,7 @@ impl PyDiagramThresholdCandidate {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "MomentumSignature",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -1426,7 +1434,7 @@ impl PyMomentumSignature {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> basis = diagram.loop_momentum_basis
 /// >>> assert len(basis.loop_edges) == diagram.loop_count
@@ -1434,7 +1442,7 @@ impl PyMomentumSignature {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "LoopMomentumBasis",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -2105,9 +2113,9 @@ submit! {
             @typing.overload
             def route(
                 self,
-                loop_momenta: typing.Sequence[ThreeMomentum],
-                external_momenta: typing.Sequence[ThreeMomentum],
-            ) -> dict[int, ThreeMomentum]:
+                loop_momenta: pyo3_stub_gen.RustType["Vec<PyThreeMomentum>"],
+                external_momenta: pyo3_stub_gen.RustType["Vec<PyThreeMomentum>"],
+            ) -> pyo3_stub_gen.RustType["BTreeMap<usize, PyThreeMomentum>"]:
                 """
                 Route four-momenta through every diagram edge.
 
@@ -2133,9 +2141,9 @@ submit! {
             @typing.overload
             def route(
                 self,
-                loop_momenta: typing.Sequence[FourMomentum],
-                external_momenta: typing.Sequence[FourMomentum],
-            ) -> dict[int, FourMomentum]:
+                loop_momenta: pyo3_stub_gen.RustType["Vec<PyFourMomentum>"],
+                external_momenta: pyo3_stub_gen.RustType["Vec<PyFourMomentum>"],
+            ) -> pyo3_stub_gen.RustType["BTreeMap<usize, PyFourMomentum>"]:
                 """
                 Route four-momenta through every diagram edge.
 
@@ -2163,7 +2171,7 @@ submit! {
 
 /// A generated or imported Feynman diagram, with particles, momenta and Feynman rules.
 ///
-/// Obtain diagrams from ``Model.process(...).amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams``;
+/// Obtain diagrams from ``Model.process(...).amplitude(loops=hep.diagram.Loops.total(0)).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams``;
 /// use ``from_json`` or ``from_dot`` to restore a saved diagram with its model.
 /// There is no direct Python constructor. ``internal_edges`` are propagators,
 /// whereas ``external_edges`` carry the scattering or decay states.
@@ -2184,7 +2192,7 @@ submit! {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> diagram.validate()
 /// >>> assert diagram.loop_count == 1
@@ -2195,7 +2203,7 @@ submit! {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "FeynmanDiagram",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     subclass,
     frozen,
     from_py_object
@@ -2238,15 +2246,15 @@ struct DiagramSelection {
 /// Examples
 /// --------
 /// >>> from symbolica import S, E
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
-/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams[0]
+/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
 ///
 /// >>> endpoints = [(half.id, half.vertex, half.edge.particle_name) for half in diagram.half_edges]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramHalfEdge",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -2289,14 +2297,18 @@ pub struct PyDiagramHalfEdge {
 /// Examples
 /// --------
 /// >>> from symbolica import S, E
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
-/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams[0]
+/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
 ///
 /// >>> partitions = diagram.all_cuts([0], [1])
 /// >>> boundary_edges = partitions[0].boundary_left.edges
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "CutPartition", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "CutPartition",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyCutPartition {
     diagram: PyFeynmanDiagram,
     source_side: SuBitGraph,
@@ -2368,14 +2380,18 @@ impl PyCutPartition {
 /// Examples
 /// --------
 /// >>> from symbolica import S, E
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
-/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams[0]
+/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
 ///
 /// >>> tree = diagram.depth_first_traverse(0)
-/// >>> discovery_order = [vertex.id for vertex in tree.nodes]
+/// >>> traversal_order = [vertex.id for vertex in tree.nodes]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "TraversalTree", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "TraversalTree",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyTraversalTree {
     diagram: PyFeynmanDiagram,
     tree: SimpleTraversalTree,
@@ -2430,7 +2446,7 @@ impl PyTraversalTree {
         )
     }
 
-    /// Physics vertices in traversal discovery order.
+    /// Physics vertices in traversal order.
     ///
     /// Examples
     /// --------
@@ -2493,7 +2509,7 @@ impl PyTraversalTree {
             .map(|node| self.vertex(node)))
     }
 
-    /// Immediate children in discovery order.
+    /// Immediate children in traversal order.
     ///
     /// Examples
     /// --------
@@ -3453,7 +3469,7 @@ impl PyFeynmanDiagram {
     /// --------
     /// Using the setup in the ``FeynmanDiagram`` class example:
     ///
-    /// >>> selected = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).select(hep.Selection(select=[diagram.id]))
+    /// >>> selected = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).select(hep.diagram.Selection(select=[diagram.id]))
     /// >>> assert len(selected.diagrams) == 1
     #[getter]
     fn id(&self) -> PyResult<String> {
@@ -4024,7 +4040,7 @@ impl PyFeynmanDiagram {
     /// >>> from symbolica import S, E
     /// >>> from symbolica.community import hepkit as hep, graph
     /// >>> model = hep.Model.phi4()
-    /// >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.Loops.total(2)).generate().build().diagrams[0]
+    /// >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.diagram.Loops.total(2)).generate().build().diagrams[0]
     /// >>> reducer = hep.TensorReducer(E("4"), integrated=[E("gammalooprs::Q")])
     /// >>> scalar_numerator = vacuum_diagram.reduce_tensor_numerator(reducer)
     ///
@@ -4065,7 +4081,7 @@ impl PyFeynmanDiagram {
     /// >>> from symbolica import S, E
     /// >>> from symbolica.community import hepkit as hep, graph
     /// >>> model = hep.Model.phi4()
-    /// >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.Loops.total(2)).generate().build().diagrams[0]
+    /// >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.diagram.Loops.total(2)).generate().build().diagrams[0]
     /// >>> reducer = hep.TensorReducer(E("4"), integrated=[E("gammalooprs::Q")])
     /// >>> scalar_graphs = vacuum_diagram.reduce_tensor_graphs(reducer)
     ///
@@ -4665,7 +4681,7 @@ impl PyFeynmanDiagram {
     /// >>> from symbolica.community.graph import LayoutSettings, RenderSettings
     /// >>> settings = RenderSettings(
     /// ...     layouts=LayoutSettings(impred_steps=100))
-    /// >>> drawing = diagram.render(momenta=True, config=settings, style=hep.DiagramStyle(show_particle=False))
+    /// >>> drawing = diagram.render(momenta=True, config=settings, style=hep.diagram.DiagramStyle(show_particle=False))
     /// >>> drawing
     /// >>> svg = drawing.measured(browser="chromium").to_svg()
     /// >>> drawing = diagram.render(lmb=next(iter(diagram.loop_momentum_bases())))
@@ -4676,7 +4692,7 @@ impl PyFeynmanDiagram {
     ///     Particle, momentum, and physical index presentation.
     /// config : RenderSettings or None, optional
     ///     Immutable layout, styling, and physics overrides. Use ``help(RenderSettings)``
-    ///     and ``help(LayoutSettings)`` to discover the supported options.
+    ///     and ``help(LayoutSettings)`` to list the supported options.
     ///     Cross sections open initial-state connections by default; set
     ///     ``split_initial_state=False`` to draw the sewn graph.
     /// momenta : bool, optional
@@ -4889,7 +4905,7 @@ impl PyFeynmanDiagram {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = result.diagrams[0]
 /// >>> region = diagram.filter(edge=lambda edge: not edge.is_external)
 /// >>> left = diagram.subgraph(nodes=[0])
@@ -4898,7 +4914,7 @@ impl PyFeynmanDiagram {
 /// >>> independent = region.excise()
 /// >>> independent.validate()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Subgraph", module = "symbolica.community.hepkit", extends=PyFeynmanDiagram, frozen)]
+#[pyclass(name = "Subgraph", module = "symbolica.community.hepkit.diagram", extends=PyFeynmanDiagram, frozen)]
 pub struct PySubgraph {}
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]

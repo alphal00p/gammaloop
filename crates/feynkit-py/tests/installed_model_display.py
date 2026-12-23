@@ -70,7 +70,8 @@ assert "numerator=" in repr(model.propagators[0])
 
 process = model.process(["e-", "e+"], ["a", "a"])
 request = process.amplitude(
-    loops=hep.Loops.total(0), restrict=hep.Restrict().only_vertices([vertex])
+    loops=hep.diagram.Loops.total(0),
+    restrict=hep.diagram.Restrict().only_vertices([vertex]),
 )
 process_view = process.render()
 process_snapshot = external_metrics_snapshot(process_view)
@@ -232,9 +233,9 @@ assert "2 \u2192 2 | 0 (2 final-state alternatives)" in inclusive_html
 assert '<math display="inline">' in inclusive_html
 
 # The same asset preparation must preserve existing diagram rendering.
-diagram = request.generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))[
-    0
-]
+diagram = request.generate().build(
+    hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))
+)[0]
 assert all(item.interaction == vertex.name for item in diagram.vertices)
 assert (
     ET.fromstring(external_metrics_snapshot(diagram.render()).to_svg()).tag == root.tag

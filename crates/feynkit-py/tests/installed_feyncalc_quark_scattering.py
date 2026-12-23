@@ -45,12 +45,12 @@ for name, pdgs in [
     generation = (
         model.process(pdgs[:2], pdgs[2:])
         .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(vertices),
-            topology=hep.TopologyRules(max_vertices=2),
+            loops=hep.diagram.Loops.total(0),
+            restrict=hep.diagram.Restrict().only_vertices(vertices),
+            topology=hep.diagram.TopologyRules(max_vertices=2),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     assert len(generation.diagrams) == (2 if same else 1)
     operators, denominators = [], []

@@ -41,7 +41,7 @@ assert source.mapping_to(target, [2 * l, r]) is None
 
 try:
     source.find_mapping(target, max_candidates=0)
-except fk.IntegralFamilyError:
+except fk.integrals.IntegralFamilyError:
     pass
 else:
     raise AssertionError("mapping search silently exceeded its budget")

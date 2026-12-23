@@ -51,7 +51,7 @@ use linnet::half_edge::involution::{EdgeIndex, Orientation};
 /// --------
 /// >>> from symbolica.community import graph, hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> ltd = diagram.integrate_energy(method="ltd")
 /// >>> expression = ltd.to_expression()
@@ -59,7 +59,7 @@ use linnet::half_edge::involution::{EdgeIndex, Orientation};
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "LtdRepresentation",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -354,9 +354,9 @@ impl PyLtdRepresentation {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> ltd = diagram.integrate_energy(method="ltd")
 /// >>> residue = ltd.residues[0]
@@ -364,7 +364,7 @@ impl PyLtdRepresentation {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "LtdResidue",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -648,9 +648,9 @@ impl PyLtdResidue {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> ltd = diagram.integrate_energy(method="ltd")
 /// >>> residue = ltd.residues[0]
@@ -659,7 +659,7 @@ impl PyLtdResidue {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "SurfacePair",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -739,9 +739,9 @@ impl PySurfacePair {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> ltd = diagram.integrate_energy(method="ltd")
 /// >>> report = ltd.report
@@ -749,7 +749,7 @@ impl PySurfacePair {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "LtdReport",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]

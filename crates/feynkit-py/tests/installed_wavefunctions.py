@@ -5,7 +5,7 @@ from symbolica.community import hepkit as hep
 
 p = hep.FourMomentum(2.0, 0.0, 0.0, -2.0)
 q = 1 / math.sqrt(2)
-epsilon = p.wavefunction("epsilon", hep.Helicity.PLUS)
+epsilon = p.wavefunction("epsilon", hep.kinematics.Helicity.PLUS)
 assert epsilon.kind == "epsilon"
 assert len(epsilon) == 4
 for actual, expected in zip(epsilon.components, [0j, -q, 1j * q, 0j]):
@@ -15,10 +15,10 @@ assert epsilon.bar().components == [x.conjugate() for x in epsilon.components]
 assert epsilon.bar().bar() == epsilon
 
 for kind, helicity, expected in [
-    ("u", hep.Helicity.PLUS, [0, 0, 0, -2]),
-    ("u", hep.Helicity.MINUS, [2, 0, 0, 0]),
-    ("v", hep.Helicity.PLUS, [-2, 0, 0, 0]),
-    ("v", hep.Helicity.MINUS, [0, 0, 0, 2]),
+    ("u", hep.kinematics.Helicity.PLUS, [0, 0, 0, -2]),
+    ("u", hep.kinematics.Helicity.MINUS, [2, 0, 0, 0]),
+    ("v", hep.kinematics.Helicity.PLUS, [-2, 0, 0, 0]),
+    ("v", hep.kinematics.Helicity.MINUS, [0, 0, 0, 2]),
 ]:
     state = p.wavefunction(kind, helicity)
     assert state.components == expected
@@ -31,26 +31,26 @@ for kind, helicity, expected in [
     assert adjoint.bar() == state
 
 massive = hep.FourMomentum(5.0, 0.0, 0.0, 3.0)
-assert massive.wavefunction("epsilon", hep.Helicity.ZERO).components == [
+assert massive.wavefunction("epsilon", hep.kinematics.Helicity.ZERO).components == [
     0.75,
     0,
     0,
     1.25,
 ]
-scalar = massive.wavefunction("scalar", hep.Helicity.ZERO)
+scalar = massive.wavefunction("scalar", hep.kinematics.Helicity.ZERO)
 assert scalar.kind == "scalar" and scalar.components == [1] and len(scalar) == 1
 assert scalar.bar() == scalar
 
 for momentum, kind, helicity in [
-    (p, "epsilon", hep.Helicity.ZERO),
-    (p, "u", hep.Helicity.ZERO),
-    (p, "scalar", hep.Helicity.PLUS),
-    (p, "unknown", hep.Helicity.PLUS),
-    (hep.FourMomentum(float("nan"), 0, 0, 1), "epsilon", hep.Helicity.PLUS),
+    (p, "epsilon", hep.kinematics.Helicity.ZERO),
+    (p, "u", hep.kinematics.Helicity.ZERO),
+    (p, "scalar", hep.kinematics.Helicity.PLUS),
+    (p, "unknown", hep.kinematics.Helicity.PLUS),
+    (hep.FourMomentum(float("nan"), 0, 0, 1), "epsilon", hep.kinematics.Helicity.PLUS),
 ]:
     try:
         momentum.wavefunction(kind, helicity)
-    except hep.KinematicsError:
+    except hep.kinematics.KinematicsError:
         pass
     else:
         raise AssertionError(f"accepted invalid {kind} state")

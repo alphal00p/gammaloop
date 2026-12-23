@@ -54,21 +54,21 @@ fn generalized_cuts_keep_derivative_actions_and_validate_coordinates() {
         let source = CString::new(
             r#"
 q = core.Expression.symbol('cut_python::q')
-cut = fk.CutPropagator(q, 2, power=3, normalization=1)
+cut = fk.energy.CutPropagator(q, 2, power=3, normalization=1)
 assert cut.apply(q**2, q) == -core.Expression.num(1)/128
 assert cut.to_expression() != cut.to_expression(covariant=False)
-reverse = fk.CutPropagator(q, 2, power=3, orientation=-1, normalization=1)
+reverse = fk.energy.CutPropagator(q, 2, power=3, orientation=-1, normalization=1)
 assert reverse.apply(q**2, q) == cut.apply(q**2, q)
 for kwargs in ({'power': 0}, {'orientation': 0}, {'prescription': 2}):
     try:
-        fk.CutPropagator(q, 2, **kwargs)
-    except fk.CffError:
+        fk.energy.CutPropagator(q, 2, **kwargs)
+    except fk.energy.CffError:
         pass
     else:
         raise AssertionError('invalid cut accepted')
 try:
-    fk.CutPropagator(q, q+1).apply(1, q)
-except fk.CffError:
+    fk.energy.CutPropagator(q, q+1).apply(1, q)
+except fk.energy.CffError:
     pass
 else:
     raise AssertionError('dependent on-shell energy accepted')
@@ -83,7 +83,7 @@ assert group.max_order == 1
 assert len(result.pole_coefficients(group)) == 1
 try:
     other.pole_coefficients(group)
-except fk.CffError:
+except fk.energy.CffError:
     pass
 else:
     raise AssertionError('foreign surface group accepted')

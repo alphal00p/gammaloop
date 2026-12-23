@@ -71,7 +71,7 @@ fn display_value(value: Option<ComplexValue>) -> String {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Particle",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -270,7 +270,7 @@ impl PyParticle {
     /// >>> from symbolica import S, E
     /// >>> from symbolica.community import hepkit as hep
     /// >>> model = hep.Model.standard_model()
-    /// >>> diagram = model.process(["e-", "e+"], ["mu-", "mu+"]).amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams[0]
+    /// >>> diagram = model.process(["e-", "e+"], ["mu-", "mu+"]).amplitude(loops=hep.diagram.Loops.total(0)).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))).diagrams[0]
     /// >>> electron = model.particle("e-")
     /// >>> projector = diagram.projector_expression()
     /// >>> spin_summed = electron.sum_spins(projector, S("gammalooprs::P")(1), edge=1)
@@ -749,12 +749,12 @@ impl PyParticle {
 /// >>> from symbolica import S, E
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> nature = hep.ParameterNature.EXTERNAL
+/// >>> nature = hep.model.ParameterNature.EXTERNAL
 /// >>> external = [p for p in model.parameters if p.nature == nature]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass_enum)]
 #[pyclass(
     name = "ParameterNature",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     rename_all = "SCREAMING_SNAKE_CASE",
     frozen,
     eq,
@@ -784,11 +784,11 @@ impl From<ParameterNature> for PyParameterNature {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
 /// >>> real_parameters = [p for p in model.parameters
-/// ...                    if p.parameter_type == hep.ParameterType.REAL]
+/// ...                    if p.parameter_type == hep.model.ParameterType.REAL]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass_enum)]
 #[pyclass(
     name = "ParameterType",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     rename_all = "SCREAMING_SNAKE_CASE",
     frozen,
     eq,
@@ -821,11 +821,11 @@ impl From<ParameterType> for PyParameterType {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
 /// >>> mass = model.parameter("MM")
-/// >>> assert mass.nature == hep.ParameterNature.EXTERNAL
+/// >>> assert mass.nature == hep.model.ParameterNature.EXTERNAL
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Parameter",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -952,7 +952,7 @@ impl PyParameter {
     /// Using the setup in the ``Parameter`` class example:
     ///
     /// >>> mass = model.parameter(model.particle_by_pdg(13).mass_parameter)
-    /// >>> mass.nature == hep.ParameterNature.EXTERNAL
+    /// >>> mass.nature == hep.model.ParameterNature.EXTERNAL
     /// True
     #[getter]
     fn nature(&self) -> PyParameterNature {
@@ -966,7 +966,7 @@ impl PyParameter {
     /// Using the setup in the ``Parameter`` class example:
     ///
     /// >>> mass = model.parameter(model.particle_by_pdg(13).mass_parameter)
-    /// >>> mass.parameter_type == hep.ParameterType.REAL
+    /// >>> mass.parameter_type == hep.model.ParameterType.REAL
     /// True
     #[getter]
     fn parameter_type(&self) -> PyParameterType {
@@ -1119,7 +1119,7 @@ impl PyParameter {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Coupling",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -1307,7 +1307,7 @@ impl PyCoupling {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "VertexRule",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -1618,7 +1618,7 @@ impl PyVertexRule {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "LorentzStructure",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -1762,7 +1762,7 @@ impl PyLorentzStructure {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Propagator",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -1925,7 +1925,7 @@ impl PyPropagator {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ModelFunction",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2094,7 +2094,7 @@ impl PyModelFunction {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "FormFactor",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2247,7 +2247,7 @@ impl PyFormFactor {
 /// >>> requests = []
 /// >>> def evaluate(request):
 /// ...     requests.append(request)
-/// ...     return hep.EvaluatedValues(
+/// ...     return hep.model.EvaluatedValues(
 /// ...         couplings={"SCALAR_COUPLING": (0.0, -1.0)},
 /// ...     )
 /// >>> updated_model = model.recompute_with(evaluate)
@@ -2258,7 +2258,7 @@ impl PyFormFactor {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ModelExpression",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2321,7 +2321,7 @@ impl PyModelExpression {
 /// >>> requests = []
 /// >>> def evaluate(request):
 /// ...     requests.append(request)
-/// ...     return hep.EvaluatedValues(
+/// ...     return hep.model.EvaluatedValues(
 /// ...         couplings={"SCALAR_COUPLING": (0.0, -1.0)},
 /// ...     )
 /// >>> updated_model = model.recompute_with(evaluate)
@@ -2330,7 +2330,7 @@ impl PyModelExpression {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "EvaluationRequest",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2358,7 +2358,7 @@ impl PyEvaluationRequest {
     ///
     /// >>> def evaluate(request):
     /// ...     alpha_s = request.known_parameters["aS"]
-    /// ...     return hep.EvaluatedValues()
+    /// ...     return hep.model.EvaluatedValues()
     #[getter]
     fn known_parameters(&self) -> BTreeMap<String, (f64, f64)> {
         self.inner
@@ -2453,7 +2453,7 @@ impl PyEvaluationRequest {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> values = hep.EvaluatedValues(couplings={"GC_1": (0.3, 0.0)})
+/// >>> values = hep.model.EvaluatedValues(couplings={"GC_1": (0.3, 0.0)})
 ///
 /// Parameters
 /// ----------
@@ -2464,7 +2464,7 @@ impl PyEvaluationRequest {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "EvaluatedValues",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2483,7 +2483,7 @@ impl PyEvaluatedValues {
     /// --------
     /// Using the setup in the ``EvaluatedValues`` class example:
     ///
-    /// >>> values = hep.EvaluatedValues(couplings={"GC_1": (1.0, 0.0)})
+    /// >>> values = hep.model.EvaluatedValues(couplings={"GC_1": (1.0, 0.0)})
     ///
     /// Parameters
     /// ----------
@@ -2519,7 +2519,7 @@ impl PyEvaluatedValues {
     /// --------
     /// Using the setup in the ``EvaluatedValues`` class example:
     ///
-    /// >>> values = hep.EvaluatedValues(internal_parameters={"alpha": (0.1, 0.0)})
+    /// >>> values = hep.model.EvaluatedValues(internal_parameters={"alpha": (0.1, 0.0)})
     /// >>> assert values.internal_parameters["alpha"] == (0.1, 0.0)
     #[getter]
     fn internal_parameters(&self) -> BTreeMap<String, (f64, f64)> {
@@ -2536,7 +2536,7 @@ impl PyEvaluatedValues {
     /// --------
     /// Using the setup in the ``EvaluatedValues`` class example:
     ///
-    /// >>> values = hep.EvaluatedValues(couplings={"GC_1": (0.3, 0.0)})
+    /// >>> values = hep.model.EvaluatedValues(couplings={"GC_1": (0.3, 0.0)})
     /// >>> assert values.couplings["GC_1"] == (0.3, 0.0)
     #[getter]
     fn couplings(&self) -> BTreeMap<String, (f64, f64)> {
@@ -2581,7 +2581,7 @@ impl ModelEvaluator for PythonModelEvaluator<'_, '_> {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ParameterCard",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     from_py_object
 )]
 #[derive(Clone, Default)]
@@ -2605,7 +2605,7 @@ impl PyParameterCard {
     /// --------
     /// Using the setup in the ``ParameterCard`` class example:
     ///
-    /// >>> card = hep.ParameterCard()
+    /// >>> card = hep.model.ParameterCard()
     #[new]
     fn new() -> Self {
         Self::default()
@@ -2617,7 +2617,7 @@ impl PyParameterCard {
     /// --------
     /// Using the setup in the ``ParameterCard`` class example:
     ///
-    /// >>> card = hep.ParameterCard.from_json('{"mass": [1.0, 0.0]}')
+    /// >>> card = hep.model.ParameterCard.from_json('{"mass": [1.0, 0.0]}')
     ///
     /// Parameters
     /// ----------
@@ -2641,7 +2641,7 @@ impl PyParameterCard {
     /// >>> with TemporaryDirectory() as directory:
     /// ...     path = Path(directory) / "parameters.json"
     /// ...     path.write_text(card.to_json())
-    /// ...     restored = hep.ParameterCard.from_path(path)
+    /// ...     restored = hep.model.ParameterCard.from_path(path)
     ///
     /// Parameters
     /// ----------
@@ -2878,7 +2878,7 @@ impl PyParameterCard {
 /// >>> model = hep.Model.standard_model()
 /// >>> photon = model.particle("a")
 /// >>> process = model.process(["e-", "e+"], ["mu-", "mu+"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.amplitude(loops=hep.diagram.Loops.total(0)).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> assert result.report.completed
 /// >>> scalar_model = hep.Model.phi4()
 /// >>> assert scalar_model.particle("phi").spin == 1
@@ -2890,7 +2890,7 @@ impl PyParameterCard {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Model",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -3107,21 +3107,28 @@ impl PyModel {
         Model::from_json(json).map(Self::from).map_err(error::model)
     }
 
-    /// Define model-validated external states. Restrictions belong to a Request.
+    /// Start a scattering process from its incoming and outgoing particles.
+    ///
+    /// This is the first step of diagram generation:
+    /// ``Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram / Amplitude``.
+    /// Particles are given by name, PDG code, ``Particle`` or ``ParticleSelector`` and are
+    /// checked against this model. Loop order, coupling orders and topology rules are chosen
+    /// afterwards with ``Process.amplitude`` or ``Process.cross_section``.
     ///
     /// Examples
     /// --------
     /// Using the setup in the ``Model`` class example:
     ///
     /// >>> process = model.process(["e-", "e+"], ["a", "a"])
-    /// >>> request = process.amplitude(loops=hep.Loops.total(0))
+    /// >>> diagrams = process.amplitude(loops=0).build(naming="D")
+    /// >>> amplitude = diagrams.into_amplitude()
     ///
     /// Parameters
     /// ----------
     /// incoming : sequence[Particle | ParticleSelector | str | int]
-    ///     Incoming states, validated against this model.
+    ///     Incoming particles, such as ``["e-", "e+"]`` or ``[11, -11]``.
     /// outgoing : sequence[Particle | ParticleSelector | str | int]
-    ///     Outgoing states, validated against this model.
+    ///     Outgoing particles. Two empty lists give vacuum diagrams.
     #[pyo3(signature = (incoming, outgoing))]
     fn process(
         &self,
@@ -3255,7 +3262,7 @@ impl PyModel {
     /// --------
     /// Using the setup in the ``Model`` class example:
     ///
-    /// >>> external = [p for p in model.parameters if p.nature == hep.ParameterNature.EXTERNAL]
+    /// >>> external = [p for p in model.parameters if p.nature == hep.model.ParameterNature.EXTERNAL]
     #[getter]
     fn parameters(&self) -> Vec<PyParameter> {
         self.inner
@@ -3275,7 +3282,7 @@ impl PyModel {
     /// Using the setup in the ``Model`` class example:
     ///
     /// >>> mass = model.parameter("MM")
-    /// >>> assert mass.nature == hep.ParameterNature.EXTERNAL
+    /// >>> assert mass.nature == hep.model.ParameterNature.EXTERNAL
     ///
     /// Parameters
     /// ----------
@@ -3734,7 +3741,7 @@ impl PyModel {
     /// >>> requests = []
     /// >>> def evaluate(request):
     /// ...     requests.append(request)
-    /// ...     return hep.EvaluatedValues(
+    /// ...     return hep.model.EvaluatedValues(
     /// ...         couplings={"SCALAR_COUPLING": (0.0, -1.0)},
     /// ...     )
     /// >>> updated_model = model.recompute_with(evaluate)
@@ -4148,7 +4155,7 @@ assert not hasattr(fk.Model, "from_path")
 
 try:
     fk.Model(MISSING_PATH)
-except fk.ModelError as error:
+except fk.model.ModelError as error:
     assert "missing.json" in str(error)
 else:
     raise AssertionError("loading a missing model path must raise ModelError")
@@ -4190,7 +4197,7 @@ def plain(expression):
 
 electron = model.particle_by_pdg(11)
 positron = electron.antiparticle
-assert isinstance(positron, fk.Particle)
+assert isinstance(positron, fk.model.Particle)
 assert positron.name == "e+"
 assert positron.pdg_code == -11
 assert str(positron.charge) == "1"
@@ -4209,12 +4216,12 @@ assert detached_positron.antiparticle.name == "e-"
 
 assert len(model.parameters) == 3
 mass = model.parameter("mass")
-assert isinstance(mass, fk.Parameter)
+assert isinstance(mass, fk.model.Parameter)
 assert mass.name == "mass"
 assert mass.lhablock == "MASS"
 assert mass.lhacode == [1]
-assert mass.nature == fk.ParameterNature.EXTERNAL
-assert mass.parameter_type == fk.ParameterType.REAL
+assert mass.nature == fk.model.ParameterNature.EXTERNAL
+assert mass.parameter_type == fk.model.ParameterType.REAL
 assert mass.value == 1.0 + 0.0j
 try:
     mass.name = "changed"
@@ -4224,17 +4231,17 @@ else:
     raise AssertionError("model entity wrappers must be immutable")
 
 internal = model.parameter("double_mass")
-assert internal.nature == fk.ParameterNature.INTERNAL
-assert internal.parameter_type == fk.ParameterType.COMPLEX
+assert internal.nature == fk.model.ParameterNature.INTERNAL
+assert internal.parameter_type == fk.model.ParameterType.COMPLEX
 assert plain(internal.expression) == "2*mass"
 
 coupling = model.coupling("GC1")
-assert isinstance(coupling, fk.Coupling)
+assert isinstance(coupling, fk.model.Coupling)
 assert coupling.orders == {"QED": 1}
 assert coupling.value == 2.0 + 0.0j
 
 vertex = model.vertex_rule("V1")
-assert isinstance(vertex, fk.VertexRule)
+assert isinstance(vertex, fk.model.VertexRule)
 assert vertex.particles == ["s", "s", "s"]
 assert [str(structure) for structure in vertex.color_structures] == ["1"]
 assert vertex.lorentz_structures == ["L1"]
@@ -4242,40 +4249,40 @@ assert vertex.couplings == [["GC1"]]
 assert vertex.coupling_orders() == {"QED": 1}
 
 lorentz = model.lorentz_structure("L1")
-assert isinstance(lorentz, fk.LorentzStructure)
+assert isinstance(lorentz, fk.model.LorentzStructure)
 assert lorentz.spins == [1, 1, 1]
 assert plain(lorentz.structure) == "1"
 
 propagator = model.propagator("s_prop")
-assert isinstance(propagator, fk.Propagator)
+assert isinstance(propagator, fk.model.Propagator)
 assert propagator.particle == "s"
 assert plain(propagator.numerator) == "1"
 denominator = str(propagator.denominator)
 assert "P^2" in denominator and "mass^2" in denominator
 
 function = model.function("twice")
-assert isinstance(function, fk.ModelFunction)
+assert isinstance(function, fk.model.ModelFunction)
 assert function.arguments == ["x"]
 assert plain(function.expression) == "2*x"
 
 form_factor = model.form_factor("FF1")
-assert isinstance(form_factor, fk.FormFactor)
+assert isinstance(form_factor, fk.model.FormFactor)
 assert form_factor.type_name == "complex"
 assert plain(form_factor.value) == "twice(P(1)^2)"
 
-assert all(isinstance(value, fk.Parameter) for value in model.parameters)
-assert all(isinstance(value, fk.Coupling) for value in model.couplings)
-assert all(isinstance(value, fk.VertexRule) for value in model.vertex_rules)
-assert all(isinstance(value, fk.LorentzStructure) for value in model.lorentz_structures)
-assert all(isinstance(value, fk.Propagator) for value in model.propagators)
-assert all(isinstance(value, fk.ModelFunction) for value in model.functions)
-assert all(isinstance(value, fk.FormFactor) for value in model.form_factors)
+assert all(isinstance(value, fk.model.Parameter) for value in model.parameters)
+assert all(isinstance(value, fk.model.Coupling) for value in model.couplings)
+assert all(isinstance(value, fk.model.VertexRule) for value in model.vertex_rules)
+assert all(isinstance(value, fk.model.LorentzStructure) for value in model.lorentz_structures)
+assert all(isinstance(value, fk.model.Propagator) for value in model.propagators)
+assert all(isinstance(value, fk.model.ModelFunction) for value in model.functions)
+assert all(isinstance(value, fk.model.FormFactor) for value in model.form_factors)
 
 requests = []
 def evaluate(request):
-    assert isinstance(request, fk.EvaluationRequest)
-    assert all(isinstance(value, fk.ModelExpression) for value in request.internal_parameters)
-    assert all(isinstance(value, fk.ModelExpression) for value in request.couplings)
+    assert isinstance(request, fk.model.EvaluationRequest)
+    assert all(isinstance(value, fk.model.ModelExpression) for value in request.internal_parameters)
+    assert all(isinstance(value, fk.model.ModelExpression) for value in request.couplings)
     assert request.internal_parameters[0].name == "double_mass"
     assert request.internal_parameters[0].expression == 2 * model.parameter("mass").symbol
     assert request.couplings[0].name == "GC1"
@@ -4285,7 +4292,7 @@ def evaluate(request):
     requests.append(request)
     real, imaginary = request.known_parameters["mass"]
     value = (2.0 * real, 2.0 * imaginary)
-    return fk.EvaluatedValues(
+    return fk.model.EvaluatedValues(
         internal_parameters={"double_mass": value},
         couplings={"GC1": value},
     )
@@ -4296,7 +4303,7 @@ assert recomputed.parameter("double_mass").value == 2.0 + 0.0j
 assert recomputed.coupling("GC1").value == 2.0 + 0.0j
 assert model.parameter("double_mass").value == 2.0 + 0.0j
 
-card = fk.ParameterCard()
+card = fk.model.ParameterCard()
 card.set("mass", 3.0, 0.5)
 updated = model.with_parameter_card(card, evaluator=evaluate)
 assert updated.parameter("mass").value == 3.0 + 0.5j
@@ -4308,13 +4315,13 @@ invalidated = model.with_parameter_card(card)
 assert invalidated.parameter("mass").value == 3.0 + 0.5j
 try:
     invalidated.parameter("double_mass").value
-except fk.ModelError:
+except fk.model.ModelError:
     pass
 else:
     raise AssertionError("invalidated parameters must reject value access")
 try:
     invalidated.coupling("GC1").value
-except fk.ModelError:
+except fk.model.ModelError:
     pass
 else:
     raise AssertionError("invalidated couplings must reject value access")
@@ -4332,8 +4339,8 @@ else:
 assert model.to_json(pretty=False) == before
 
 try:
-    model.recompute_with(lambda _request: fk.EvaluatedValues())
-except fk.ModelError as error:
+    model.recompute_with(lambda _request: fk.model.EvaluatedValues())
+except fk.model.ModelError as error:
     assert "did not return a value" in str(error)
 else:
     raise AssertionError("incomplete evaluated values must be rejected")
@@ -4363,7 +4370,7 @@ else:
 
 try:
     massless.with_parameter_card(sm.default_parameter_card())
-except fk.ModelError as error:
+except fk.model.ModelError as error:
     assert "MB" in str(error)
 else:
     raise AssertionError("nonzero card values for exact zeros must be rejected")

@@ -26,21 +26,21 @@ model = hep.Model.phi3()
 diagram = (
     model.process(["phi"], ["phi", "phi"])
     .amplitude(
-        loops=hep.Loops.total(1),
-        topology=hep.TopologyRules(
+        loops=hep.diagram.Loops.total(1),
+        topology=hep.diagram.TopologyRules(
             max_vertices=3,
-            bridges=hep.Bridges.at_most(0),
-            self_energies=hep.Veto.all(),
-            tadpoles=hep.Veto.all(),
-            snails=hep.Veto.massless(),
+            bridges=hep.diagram.Bridges.at_most(0),
+            self_energies=hep.diagram.Veto.all(),
+            tadpoles=hep.diagram.Veto.all(),
+            snails=hep.diagram.Veto.massless(),
         ),
     )
     .generate()
-    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     .diagrams[0]
 )
 cff = diagram.integrate_energy(method="cff")
-assert type(cff) is hep.CffRepresentation
+assert type(cff) is hep.energy.CffRepresentation
 
 # Exercise native-owner and prepared-view dispatch through the same widget adapter.
 view = cff.render()

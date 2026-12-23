@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use feynkit_graph::{DiagramEdge, DiagramVertex, FeynmanDiagram, NumeratorInterface};
 use feynkit_model::Model;
-use feynkit_py::{FeynkitModule, PyFeynmanDiagram, PyModel};
+use feynkit_py::{FeynkitModule, PACKAGE_DOC, PyFeynmanDiagram, PyModel, SUBMODULES};
 #[cfg(feature = "linnet-python")]
 use linnet_py::GraphModule;
 #[cfg(not(feature = "linnet-python"))]
@@ -319,6 +319,116 @@ fn community_native_forwarding_uses_registered_owners() {
     .unwrap();
 }
 
+#[test]
+fn hepkit_domain_submodules_support_every_import_style() {
+    Python::initialize();
+    Python::attach(|py| -> PyResult<()> {
+        let symbolica = install_package(py, "symbolica")?;
+        let core = PyModule::new(py, "symbolica.core")?;
+        python::create_symbolica_module(&core)?;
+        py.import("sys")?
+            .getattr("modules")?
+            .set_item("symbolica.core", &core)?;
+        symbolica.add("core", &core)?;
+        for name in ["E", "S"] {
+            symbolica.add(name, core.getattr(name)?)?;
+        }
+        let community = install_package(py, "symbolica.community")?;
+        symbolica.add("community", &community)?;
+        register_native::<GraphModule>(&core)?;
+        let native = register_native::<FeynkitModule>(&core)?;
+        import_wrapper(py, &community, "symbolica.community.graph", GRAPH_WRAPPER)?;
+        import_wrapper(
+            py,
+            &community,
+            "symbolica.community.hepkit",
+            FEYNKIT_WRAPPER,
+        )?;
+        let locals = PyDict::new(py);
+        locals.set_item("native", native)?;
+        locals.set_item("PACKAGE_DOC", PACKAGE_DOC)?;
+        let submodules = SUBMODULES
+            .iter()
+            .map(|submodule| (submodule.name, submodule.entry_points.to_vec()))
+            .collect::<Vec<_>>();
+        locals.set_item("SUBMODULES", submodules)?;
+        let code = CString::new(
+            r#"
+import doctest
+import inspect
+import io
+import sys
+
+# 1. Package attribute access.
+import symbolica.community.hepkit as hep
+# 2. Submodule import from the package.
+from symbolica.community.hepkit import diagram
+# 3. Class import from the submodule path.
+from symbolica.community.hepkit.diagram import TopologyRules
+# 4. Headline entry points from the package.
+from symbolica.community.hepkit import Amplitude, FeynmanDiagram, Model, Process
+import symbolica.community.hepkit.diagram as diagram_by_path
+from symbolica.community import graph
+
+assert hep is sys.modules["symbolica.community.hepkit"]
+assert hep.diagram is diagram is diagram_by_path
+assert diagram is sys.modules["symbolica.community.hepkit.diagram"]
+assert diagram.__name__ == "symbolica.community.hepkit.diagram"
+assert TopologyRules is hep.diagram.TopologyRules
+assert TopologyRules.__module__ == diagram.__name__
+assert Model is hep.model.Model and Process is hep.diagram.Process
+assert FeynmanDiagram is hep.diagram.FeynmanDiagram and Amplitude is hep.amplitude.Amplitude
+assert inspect.cleandoc(hep.__doc__) == PACKAGE_DOC == native.__doc__
+for name, entry_points in SUBMODULES:
+    submodule = getattr(hep, name)
+    assert submodule is sys.modules[f"{hep.__name__}.{name}"], name
+    assert submodule.__name__ == f"{hep.__name__}.{name}", name
+    for entry_point in entry_points:
+        assert getattr(hep, entry_point) is getattr(submodule, entry_point), entry_point
+assert not hasattr(hep, "TopologyRules")
+
+model = Model.phi4()
+process = model.process(["phi", "phi"], ["phi", "phi"])
+assert isinstance(process, Process)
+diagrams = process.amplitude(loops=1, topology=TopologyRules.one_pi()).build()
+amplitude = diagrams.into_amplitude()
+assert isinstance(amplitude, Amplitude)
+
+# The front-door, domain and pipeline examples run in the installed package layout. Method
+# examples reuse the namespace of their class example, as the documentation states.
+def run_examples(owner, *attributes):
+    globs = {"hep": hep, "graph": graph}
+    output = io.StringIO()
+    for attribute in attributes:
+        name = owner.__name__ if attribute is None else f"{owner.__name__}.{attribute}"
+        doc = (owner if attribute is None else getattr(owner, attribute)).__doc__
+        test = doctest.DocTestParser().get_doctest(doc, globs, name, name, 0)
+        assert test.examples, f"{name} has no examples"
+        runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
+        result = runner.run(test, out=output.write, clear_globs=False)
+        assert result.failed == 0, f"{name} examples failed:\n{output.getvalue()}"
+        globs = test.globs
+
+run_examples(hep, None)
+for name, _ in SUBMODULES:
+    run_examples(getattr(hep, name), None)
+run_examples(TopologyRules, None, "one_pi", "bridges", "self_energies", "amputated")
+run_examples(Model, None, "process")
+run_examples(Process, None, "amplitude", "cross_section")
+run_examples(hep.diagram.Request, None, "generate", "build")
+run_examples(hep.diagram.BuiltDiagramSet, None)
+run_examples(hep.diagram.Restrict, None)
+if hasattr(graph, "Bridges"):
+    run_examples(graph.Bridges, None, "any", "at_most", "one_pi", "one_pi_in_loops")
+"#,
+        )
+        .unwrap();
+        py.run(&code, Some(&locals), Some(&locals))
+            .inspect_err(|error| error.print(py))
+    })
+    .unwrap();
+}
+
 fn install_package<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
     let package = PyModule::new(py, name)?;
     package.setattr("__package__", name)?;
@@ -539,7 +649,7 @@ assert sunrise.integral_family(
 ).is_complete
 try:
     feynkit.IntegralFamily.from_diagram(sunrise, products + [products[0]**2])
-except feynkit.DiagramError:
+except feynkit.diagram.DiagramError:
     pass
 else:
     raise AssertionError("nonlinear auxiliary product was accepted")
@@ -572,7 +682,7 @@ scalar_graphs = diagram.reduce_tensor_graphs(tensor_reducer)
 free_tensor_reduced = free_tensor_diagram.reduce_tensor_numerator(tensor_reducer)
 try:
     free_tensor_diagram.reduce_tensor_graphs(tensor_reducer)
-except feynkit.TensorReductionError:
+except feynkit.tensor.TensorReductionError:
     pass
 else:
     raise AssertionError("scalar graph splitting accepted residual free Lorentz indices")
@@ -626,7 +736,7 @@ assert isinstance(expanded_reduced, spenso.TensorExpression)
 assert (expanded_reduced - expanded_expected).to_expression().expand() == 0
 try:
     diagram.tensor_reduce(tensor_dimension, expression=expanded_input, projector=1)
-except feynkit.DiagramError:
+except feynkit.diagram.DiagramError:
     pass
 else:
     raise AssertionError("tensor reduction accepted both an expression and a projector")

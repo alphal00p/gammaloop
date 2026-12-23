@@ -39,14 +39,14 @@ for count in (1, 3, 5):
     result = (
         model.process([photon], [photon] * (count - 1))
         .amplitude(
-            loops=hep.Loops.total(1),
-            restrict=hep.Restrict().only_vertices(vertices),
-            topology=hep.TopologyRules(
+            loops=hep.diagram.Loops.total(1),
+            restrict=hep.diagram.Restrict().only_vertices(vertices),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=count, self_loops=True, zero_flow_edges=True
             ),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     assert len(result.diagrams) == {1: 1, 3: 2, 5: 24}[count]
     # P(100+i) are independent test vectors, distinct from physical P(0..n-2).

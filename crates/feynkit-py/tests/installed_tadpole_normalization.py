@@ -43,12 +43,12 @@ for label, vertices, incoming, outgoing, coupling in [
     trees = (
         model.process(incoming, outgoing)
         .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(vertices),
-            topology=hep.TopologyRules(max_vertices=1),
+            loops=hep.diagram.Loops.total(0),
+            restrict=hep.diagram.Restrict().only_vertices(vertices),
+            topology=hep.diagram.TopologyRules(max_vertices=1),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .diagrams
     )
     assert len(trees) == 1, label
@@ -71,12 +71,12 @@ for label, vertices, outgoing, mass, expected_trace, wick_weight in [
     generated = (
         model.process([higgs], outgoing)
         .amplitude(
-            loops=hep.Loops.total(1),
-            restrict=hep.Restrict().only_vertices(vertices),
-            topology=hep.TopologyRules(max_vertices=1, zero_flow_edges=True),
+            loops=hep.diagram.Loops.total(1),
+            restrict=hep.diagram.Restrict().only_vertices(vertices),
+            topology=hep.diagram.TopologyRules(max_vertices=1, zero_flow_edges=True),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     assert len(generated.diagrams) == 1, label
     diagram = generated.diagrams[0]

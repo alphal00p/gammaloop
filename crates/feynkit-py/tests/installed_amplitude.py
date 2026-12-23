@@ -26,12 +26,12 @@ model = hep.Model.standard_model()
 generated = (
     model.process(["e-", "e+"], ["a", "a"])
     .amplitude(
-        loops=hep.Loops.total(0),
-        restrict=hep.Restrict().only_vertices(["V_98"]),
-        topology=hep.TopologyRules(max_vertices=2),
+        loops=hep.diagram.Loops.total(0),
+        restrict=hep.diagram.Restrict().only_vertices(["V_98"]),
+        topology=hep.diagram.TopologyRules(max_vertices=2),
     )
     .generate()
-    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 )
 amplitude = hep.Amplitude(generated.diagrams)
 assert len(amplitude.diagrams) == len(amplitude.terms) == 2
@@ -110,7 +110,7 @@ for operation in (
 ):
     try:
         operation()
-    except hep.AmplitudeError:
+    except hep.amplitude.AmplitudeError:
         pass
     else:
         raise AssertionError("invalid amplitude operation was accepted")

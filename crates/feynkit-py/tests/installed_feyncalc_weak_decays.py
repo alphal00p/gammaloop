@@ -42,9 +42,12 @@ for label, pdgs, masses, ckm_name in [
 ]:
     generated = (
         model.process([pdgs[0]], list(pdgs[1:]))
-        .amplitude(loops=hep.Loops.total(0), topology=hep.TopologyRules(max_vertices=1))
+        .amplitude(
+            loops=hep.diagram.Loops.total(0),
+            topology=hep.diagram.TopologyRules(max_vertices=1),
+        )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     assert len(generated.diagrams) == 1
     diagram = generated.diagrams[0]

@@ -10,8 +10,7 @@ use feynkit_tensor::TensorReductionError as NativeTensorReductionError;
 use feynkit_ufo::UfoLoadError as NativeUfoLoadError;
 use linnet_render_py::PyErrExt;
 use pyo3::exceptions::PyException;
-use pyo3::types::{PyModule, PyModuleMethods};
-use pyo3::{Bound, PyErr, PyResult, create_exception};
+use pyo3::{PyErr, create_exception};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::TypeInfo;
 use std::error::Error;
@@ -19,14 +18,15 @@ use std::fmt::Display;
 
 #[cfg(feature = "python-stubs")]
 macro_rules! register_exception_docs {
-    ($name:ident, $base:expr, $doc:expr) => {
+    ($module:expr, $name:ident, $base:expr, $doc:expr) => {
         pyo3_stub_gen::inventory::submit! {
             pyo3_stub_gen::type_info::PyClassInfo {
                 pyclass_name: stringify!($name),
                 struct_id: std::any::TypeId::of::<$name>,
                 getters: &[],
                 setters: &[],
-                module: Some("symbolica.community.hepkit"),
+                // Same spelling as PyO3's `__module__` for the runtime type.
+                module: Some(stringify!($module)),
                 doc: $doc,
                 bases: &[|| $base],
                 has_eq: false,
@@ -39,69 +39,80 @@ macro_rules! register_exception_docs {
     };
 }
 
+/// Define an exception in its canonical HEPKit module. Domain exceptions derive from
+/// the top-level `FeynkitError`, which their stubs import from the parent package.
 macro_rules! define_exception {
-    ($name:ident, $base:ty, $stub_base:expr, $doc:literal) => {
-        create_exception!(symbolica.community.hepkit, $name, $base, $doc);
+    ($module:expr, $name:ident, $base:ty, $stub_base:expr, $doc:literal) => {
+        create_exception!($module, $name, $base, $doc);
         #[cfg(feature = "python-stubs")]
-        register_exception_docs!($name, $stub_base, $doc);
+        register_exception_docs!($module, $name, $stub_base, $doc);
     };
 }
 
 define_exception!(
+    symbolica.community.hepkit,
     FeynkitError,
     PyException,
     TypeInfo::builtin("Exception"),
     "Base exception for native HEP operations.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> try:\n...     model.particle_by_pdg(999999)\n... except hep.FeynkitError as error:\n...     message = str(error)"
 );
 define_exception!(
+    symbolica.community.hepkit.model,
     ModelError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Invalid particle-model data or model operation.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> try:\n...     model.particle_by_pdg(999999)\n... except hep.ModelError as error:\n...     message = str(error)"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Invalid particle-model data or model operation.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> try:\n...     model.particle_by_pdg(999999)\n... except hep.model.ModelError as error:\n...     message = str(error)"
 );
 define_exception!(
+    symbolica.community.hepkit.diagram,
     DiagramError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Invalid Feynman-diagram topology, annotation, or model reference.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.amplitude(loops=hep.Loops.total(1)).generate().build()\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.with_loop_momentum_edges([])\n... except hep.DiagramError as error:\n...     message = str(error)"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Invalid Feynman-diagram topology, annotation, or model reference.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.amplitude(loops=hep.diagram.Loops.total(1)).generate().build()\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.with_loop_momentum_edges([])\n... except hep.diagram.DiagramError as error:\n...     message = str(error)"
 );
 define_exception!(
+    symbolica.community.hepkit.diagram,
     GenerationError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Invalid process configuration or Feynman-diagram generation failure.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> try:\n...     process.amplitude(loops=hep.Loops.forward(1))\n... except hep.GenerationError as error:\n...     message = str(error)"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Invalid process configuration or Feynman-diagram generation failure.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> try:\n...     process.amplitude(loops=hep.diagram.Loops.forward(1))\n... except hep.diagram.GenerationError as error:\n...     message = str(error)"
 );
 define_exception!(
+    symbolica.community.hepkit.energy,
     CffError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Failure while constructing a Cross-Free Family representation.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import graph, hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named(\"D\")))\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.integrate_energy(method=\"cff\", contracted_edges=[999999])\n... except hep.CffError as error:\n...     message = str(error)"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Failure while constructing a Cross-Free Family representation.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named(\"D\")))\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.integrate_energy(method=\"cff\", contracted_edges=[999999])\n... except hep.energy.CffError as error:\n...     message = str(error)"
 );
 define_exception!(
+    symbolica.community.hepkit.kinematics,
     KinematicsError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Invalid Lorentz transformation, momentum, or jet-clustering request.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.JetDefinition.anti_kt(-0.4)\n... except hep.KinematicsError as error:\n...     message = str(error)"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Invalid Lorentz transformation, momentum, or jet-clustering request.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.kinematics.JetDefinition.anti_kt(-0.4)\n... except hep.kinematics.KinematicsError as error:\n...     message = str(error)"
 );
 define_exception!(
+    symbolica.community.hepkit.tensor,
     TensorReductionError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Failure while parsing or reducing a Lorentz tensor.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> D, mu = S(\"D\", \"mu\")\n>>> k = TensorName.vector(\"tensor_reduction_error_example::k\")\n>>> reducer = hep.TensorReducer(D)\n>>> try:\n...     reducer.reduce(k(Representation.mink(D)(mu)))\n... except hep.TensorReductionError as error:\n...     assert \"no integrated vectors selected\" in str(error)\n... else:\n...     raise AssertionError(\"expected a missing-selector error\")"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Failure while parsing or reducing a Lorentz tensor.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> D, mu = S(\"D\", \"mu\")\n>>> k = TensorName.vector(\"tensor_reduction_error_example::k\")\n>>> reducer = hep.TensorReducer(D)\n>>> try:\n...     reducer.reduce(k(Representation.mink(D)(mu)))\n... except hep.tensor.TensorReductionError as error:\n...     assert \"no integrated vectors selected\" in str(error)\n... else:\n...     raise AssertionError(\"expected a missing-selector error\")"
 );
 #[cfg(feature = "ufo")]
 define_exception!(
+    symbolica.community.hepkit.ufo,
     UfoLoadError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Failure while importing or normalizing a UFO model.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.UfoLoader().load(\"/path/to/missing-model\")\n... except hep.UfoLoadError as error:\n...     message = str(error)"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Failure while importing or normalizing a UFO model.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.UfoLoader().load(\"/path/to/missing-model\")\n... except hep.ufo.UfoLoadError as error:\n...     message = str(error)"
 );
 
 define_exception!(
+    symbolica.community.hepkit.amplitude,
     AmplitudeError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Invalid amplitude, conjugation, or external-state sum.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.Amplitude([])\n... except hep.AmplitudeError as error:\n...     message = str(error)"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Invalid amplitude, conjugation, or external-state sum.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.Amplitude([])\n... except hep.amplitude.AmplitudeError as error:\n...     message = str(error)"
 );
 
 pub(crate) fn amplitude(error: NativeAmplitudeError) -> PyErr {
@@ -141,10 +152,11 @@ pub(crate) fn kinematics(error: impl Display) -> PyErr {
 }
 
 define_exception!(
+    symbolica.community.hepkit.observables,
     ObservableError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Invalid observable definitions, sample coefficients, or incompatible histogram snapshots.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.ObservableAccumulator(\"invalid JSON\")\n... except hep.ObservableError as error:\n...     message = str(error)"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Invalid observable definitions, sample coefficients, or incompatible histogram snapshots.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.observables.ObservableAccumulator(\"invalid JSON\")\n... except hep.observables.ObservableError as error:\n...     message = str(error)"
 );
 
 pub(crate) fn observable(error: impl Error + 'static) -> PyErr {
@@ -152,10 +164,11 @@ pub(crate) fn observable(error: impl Error + 'static) -> PyErr {
 }
 
 define_exception!(
+    symbolica.community.hepkit.integrals,
     IntegralFamilyError,
     FeynkitError,
-    TypeInfo::unqualified("FeynkitError"),
-    "Invalid loop-integral family, dependent propagators, or incomplete scalar-product basis.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> D, k, p, s = S(\"D\", \"k\", \"p\", \"s\")\n>>> d1, d2, x1, x2 = S(\"d1\", \"d2\", \"x1\", \"x2\")\n>>> kin = hep.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)\n>>> denominators = [kin.scalar_product(k, k), kin.scalar_product(k-p, k-p)]\n>>> family = hep.IntegralFamily([k], [p], denominators, kinematics=kin)\n>>> try:\n...     hep.IntegralFamily([k], [p], [denominators[0], denominators[0]], kinematics=kin).complete()\n... except hep.IntegralFamilyError as error:\n...     message = str(error)"
+    TypeInfo::locally_defined("FeynkitError", "symbolica.community.hepkit".into()),
+    "Invalid loop-integral family, dependent propagators, or incomplete scalar-product basis.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> D, k, p, s = S(\"D\", \"k\", \"p\", \"s\")\n>>> d1, d2, x1, x2 = S(\"d1\", \"d2\", \"x1\", \"x2\")\n>>> kin = hep.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)\n>>> denominators = [kin.scalar_product(k, k), kin.scalar_product(k-p, k-p)]\n>>> family = hep.IntegralFamily([k], [p], denominators, kinematics=kin)\n>>> try:\n...     hep.IntegralFamily([k], [p], [denominators[0], denominators[0]], kinematics=kin).complete()\n... except hep.integrals.IntegralFamilyError as error:\n...     message = str(error)"
 );
 
 pub(crate) fn integral_family(error: NativeIntegralFamilyError) -> PyErr {
@@ -169,24 +182,4 @@ pub(crate) fn tensor(error: NativeTensorReductionError) -> PyErr {
 #[cfg(feature = "ufo")]
 pub(crate) fn ufo(error: NativeUfoLoadError) -> PyErr {
     UfoLoadError::new_err(error.to_string())
-}
-
-pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    let py = module.py();
-    module.add("FeynkitError", py.get_type::<FeynkitError>())?;
-    module.add("AmplitudeError", py.get_type::<AmplitudeError>())?;
-    module.add("ModelError", py.get_type::<ModelError>())?;
-    module.add("DiagramError", py.get_type::<DiagramError>())?;
-    module.add("GenerationError", py.get_type::<GenerationError>())?;
-    module.add("CffError", py.get_type::<CffError>())?;
-    module.add("KinematicsError", py.get_type::<KinematicsError>())?;
-    module.add("ObservableError", py.get_type::<ObservableError>())?;
-    module.add("IntegralFamilyError", py.get_type::<IntegralFamilyError>())?;
-    module.add(
-        "TensorReductionError",
-        py.get_type::<TensorReductionError>(),
-    )?;
-    #[cfg(feature = "ufo")]
-    module.add("UfoLoadError", py.get_type::<UfoLoadError>())?;
-    Ok(())
 }

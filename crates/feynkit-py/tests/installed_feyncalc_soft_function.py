@@ -124,12 +124,12 @@ for outgoing in (["b", "b~"], ["b", "b~", "g"]):
     result = (
         model.process(["a"], outgoing)
         .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(vertices),
-            topology=hep.TopologyRules(max_vertices=len(outgoing) - 1),
+            loops=hep.diagram.Loops.total(0),
+            restrict=hep.diagram.Restrict().only_vertices(vertices),
+            topology=hep.diagram.TopologyRules(max_vertices=len(outgoing) - 1),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     assert len(result.diagrams) == len(outgoing) - 1
     generated_channels.append(result)

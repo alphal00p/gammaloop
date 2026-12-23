@@ -45,18 +45,20 @@ for name, incoming, outgoing in [
     result = (
         model.process(incoming, outgoing)
         .cross_section(
-            loops=fk.Loops.forward(1),
-            restrict=fk.Restrict().only_vertices(vertices),
-            topology=fk.TopologyRules(
+            loops=fk.diagram.Loops.forward(1),
+            restrict=fk.diagram.Restrict().only_vertices(vertices),
+            topology=fk.diagram.TopologyRules(
                 max_vertices=4,
-                self_energies=fk.Veto.all(),
-                tadpoles=fk.Veto.all(),
-                snails=fk.Veto.massless(),
+                self_energies=fk.diagram.Veto.all(),
+                tadpoles=fk.diagram.Veto.all(),
+                snails=fk.diagram.Veto.massless(),
             ),
-            cuts=fk.Cuts(blobs=fk.Range.exact(1), spectators=fk.Range.exact(0)),
+            cuts=fk.diagram.Cuts(
+                blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
+            ),
         )
         .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     )
     assert len(result.diagrams) == (4 if compton else 1)
     if compton:

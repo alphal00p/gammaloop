@@ -11,9 +11,9 @@ model = hep.Model.standard_model()
 generated = (
     model.process(["e-", "e+"], ["a", "a"])
     .amplitude(
-        loops=hep.Loops.total(0),
-        restrict=hep.Restrict().only_vertices([model.vertex_rule("V_98")]),
-        topology=hep.TopologyRules(max_vertices=2),
+        loops=hep.diagram.Loops.total(0),
+        restrict=hep.diagram.Restrict().only_vertices([model.vertex_rule("V_98")]),
+        topology=hep.diagram.TopologyRules(max_vertices=2),
     )
     .generate()
     .build()

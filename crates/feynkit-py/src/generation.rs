@@ -4,11 +4,15 @@ use pyo3_stub_gen_derive::remove_gen_stub;
 use serde_json::json;
 mod execution;
 mod groups;
+mod hooks;
 mod reports;
 pub(crate) mod results;
 mod specs;
 
 pub use groups::{PyDiagramGroup, PyGroupMember};
+use hooks::{DiagramPredicate, DressingPredicate, Predicate, SkeletonPredicate};
+#[cfg(feature = "python-stubs")]
+use hooks::{DiagramView, DressingView, PredicateDecorator, SkeletonView};
 pub use reports::{
     PyCounts, PyGenerationProgress, PyGenerationReport, PyLoopCounts, PyPlanReport, PyStage,
 };
@@ -50,7 +54,9 @@ use pyo3::prelude::pymethods;
 use pyo3::types::{PyAny, PyDict, PyModule, PyString};
 use pyo3::{FromPyObject, IntoPyObjectExt, PyTraverseError, PyVisit};
 #[cfg(feature = "python-stubs")]
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+use pyo3_stub_gen::derive::{gen_methods_from_python, gen_stub_pyclass, gen_stub_pymethods};
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::inventory::submit;
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::{PyStubType, TypeInfo};
 use std::collections::BTreeSet;
@@ -64,12 +70,12 @@ use symbolica::api::python::PythonExpression;
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> selector = hep.ParticleSelector.by_name("e-")
+/// >>> selector = hep.diagram.ParticleSelector.by_name("e-")
 /// >>> assert selector.name == "e-"
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ParticleSelector",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -94,7 +100,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> hep.ParticleSelector.by_name("e-").name
+    /// >>> hep.diagram.ParticleSelector.by_name("e-").name
     /// 'e-'
     ///
     /// Parameters
@@ -114,7 +120,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> hep.ParticleSelector.by_pdg(11).pdg
+    /// >>> hep.diagram.ParticleSelector.by_pdg(11).pdg
     /// 11
     ///
     /// Parameters
@@ -137,7 +143,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> assert hep.ParticleSelector.by_name("e-").name == "e-"
+    /// >>> assert hep.diagram.ParticleSelector.by_name("e-").name == "e-"
     #[getter]
     fn name(&self) -> PyResult<&str> {
         match &self.inner {
@@ -160,7 +166,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> assert hep.ParticleSelector.by_pdg(11).pdg == 11
+    /// >>> assert hep.diagram.ParticleSelector.by_pdg(11).pdg == 11
     #[getter]
     fn pdg(&self) -> PyResult<i64> {
         match &self.inner {
@@ -177,7 +183,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> assert hep.ParticleSelector.by_name("e-").is_name
+    /// >>> assert hep.diagram.ParticleSelector.by_name("e-").is_name
     #[getter]
     fn is_name(&self) -> bool {
         matches!(&self.inner, ParticleSelector::Name(_))
@@ -189,7 +195,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> assert hep.ParticleSelector.by_pdg(11).is_pdg
+    /// >>> assert hep.diagram.ParticleSelector.by_pdg(11).is_pdg
     #[getter]
     fn is_pdg(&self) -> bool {
         matches!(&self.inner, ParticleSelector::Pdg(_))
@@ -214,7 +220,7 @@ impl PyParticleSelector {
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
     /// >>> model = hep.Model.standard_model()
-    /// >>> assert electron.resolve(model).pdg_code == 11
+    /// >>> assert selector.resolve(model).pdg_code == 11
     ///
     /// Parameters
     /// ----------
@@ -234,7 +240,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> str(hep.ParticleSelector.by_pdg(11))
+    /// >>> str(hep.diagram.ParticleSelector.by_pdg(11))
     /// '11'
     fn __str__(&self) -> String {
         self.inner.to_string()
@@ -246,7 +252,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> print(hep.ParticleSelector.by_pdg(11))  # electron selector in a process
+    /// >>> print(hep.diagram.ParticleSelector.by_pdg(11))  # electron selector in a process
     fn __repr__(&self) -> String {
         match &self.inner {
             ParticleSelector::Id { particle, model } => {
@@ -263,7 +269,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> hep.ParticleSelector.by_pdg(11) == 11
+    /// >>> hep.diagram.ParticleSelector.by_pdg(11) == 11
     /// True
     ///
     /// Parameters
@@ -482,19 +488,28 @@ impl<const UNBOUNDED: bool> PyStubType for OrderRangeInput<UNBOUNDED> {
     }
 }
 
-/// Validated external states. Physics restrictions belong to a Request.
+/// The incoming and outgoing particles of a scattering process, checked against a model.
+///
+/// Create a process with ``Model.process``. It fixes only the external particles; choose
+/// what to generate with ``amplitude`` (amplitude diagrams at a given loop order) or
+/// ``cross_section`` (forward-scattering graphs with physical cuts). Both return a
+/// ``Request`` that holds the loop order, coupling orders and topology rules.
+///
+/// Pipeline: ``Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram /
+/// Amplitude``.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
 /// >>> process = model.process(["e-", "e+"], ["a", "a"])
-/// >>> request = process.amplitude(loops=hep.Loops.total(0))
+/// >>> request = process.amplitude(loops=hep.diagram.Loops.total(0))
 /// >>> assert request.count().complete
+/// >>> diagrams = process.amplitude(loops=0).build(naming="D")
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Process",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -720,37 +735,51 @@ impl PyProcess {
             ..self.clone()
         })
     }
-    /// Create an amplitude (including vacuum) discovery request with explicit total loops.
+    /// Request the Feynman diagrams of this process's scattering amplitude.
+    ///
+    /// Only ``loops`` is required: ``loops=1`` asks for the one-loop diagrams and
+    /// ``loops=(0, 1)`` for trees and one-loop diagrams together. Optionally constrain the
+    /// coupling ``orders`` (for example ``{"QED": 2}``), ``restrict`` the particles and
+    /// vertices, or pass ``topology=hep.diagram.TopologyRules.one_pi()`` for 1PI diagrams.
+    /// A process with no external particles, ``model.process([], [])``, yields vacuum diagrams.
+    ///
+    /// Creating the request does no work. Call ``build()`` on it for Feynman diagrams with
+    /// numerators, or ``count()`` and ``generate()`` to inspect the diagrams first.
     ///
     /// Examples
     /// --------
     /// Using the setup in the ``Process`` class example:
     ///
-    /// >>> request = process.amplitude(loops=hep.Loops.total(0))
-    /// >>> compact = request.generate()
-    /// >>> short = process.amplitude(loops=0, orders={"QED": 2})
-    /// >>> assert repr(short.loops) == repr(hep.Loops.total(0))
+    /// >>> request = process.amplitude(loops=0, orders={"QED": 2})
+    /// >>> diagrams = request.build(naming="D")
+    /// >>> amplitude = diagrams.into_amplitude()
+    /// >>> explicit = process.amplitude(loops=hep.diagram.Loops.total(0))
+    /// >>> assert repr(request.loops) == repr(explicit.loops)
     ///
     /// Parameters
     /// ----------
     /// loops : Loops | int | tuple[int, int]
-    ///     Required finite total loop range. An int or (minimum, maximum) pair means
-    ///     Loops.total(...); an explicit Loops must be total.
+    ///     Number of loops, such as ``1``, or an inclusive ``(minimum, maximum)`` range;
+    ///     both mean ``Loops.total(...)``. An explicit Loops must count total loops.
     /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-    ///     Plain and squared order constraints; a mapping gives plain orders, exactly as
-    ///     Orders(plain=...).
+    ///     Coupling-order constraints. A mapping such as ``{"QED": 2}`` constrains plain
+    ///     orders, exactly as ``Orders(plain=...)``; use Orders for squared orders.
     /// restrict : Restrict or None, optional
-    ///     Model-validated particle and vertex restrictions.
+    ///     Allowed or excluded particles and vertices, checked against the model.
     /// topology : TopologyRules or None, optional
-    ///     Explicit topology criteria; None keeps minimal unrestricted defaults.
+    ///     Topology rules such as ``TopologyRules.one_pi()``; None keeps every topology.
     /// symmetrize : Symmetrize or None, optional
-    ///     External-label permutation symmetries, disabled by default.
-    /// prune_skeletons : callable or None, optional
-    ///     Hereditary bool predicate receiving a scoped graph.SkeletonView.
-    /// prune_dressings : callable or None, optional
-    ///     Hereditary bool predicate receiving a scoped graph.DressingView.
-    /// select : callable or None, optional
-    ///     Arbitrary bool predicate receiving a complete graph.GenerationDiagramView.
+    ///     Symmetrize over permutations of the external legs; off by default.
+    /// prune_skeletons : Callable[[SkeletonView], bool] or None, optional
+    ///     Called on partial particle-agnostic topologies while they grow; return False to
+    ///     prune the topology and every diagram grown from it. Same as
+    ///     ``Request.prune_skeletons``.
+    /// prune_dressings : Callable[[DressingView], bool] or None, optional
+    ///     Called on partial particle assignments; return False to prune the assignment and
+    ///     every refinement. Same as ``Request.prune_dressings``.
+    /// select : Callable[[GenerationDiagramView], bool] or None, optional
+    ///     Called once on every complete diagram; return False to drop it. Same as
+    ///     ``Request.select``.
     #[pyo3(signature=(*, loops, orders=None, restrict=None, topology=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None))]
     #[allow(clippy::too_many_arguments)]
     fn amplitude(
@@ -760,9 +789,9 @@ impl PyProcess {
         restrict: Option<&PyRestrict>,
         topology: Option<&PyTopologyRules>,
         symmetrize: Option<&PySymmetrize>,
-        prune_skeletons: Option<Py<PyAny>>,
-        prune_dressings: Option<Py<PyAny>>,
-        select: Option<Py<PyAny>>,
+        prune_skeletons: Option<SkeletonPredicate>,
+        prune_dressings: Option<DressingPredicate>,
+        select: Option<DiagramPredicate>,
     ) -> PyResult<PyRequest> {
         PyRequest::new(
             self,
@@ -777,40 +806,53 @@ impl PyProcess {
             select,
         )
     }
-    /// Create a cross-section discovery request with explicit forward loops.
+    /// Request the forward-scattering graphs of this process's cross section.
+    ///
+    /// Each generated graph glues an amplitude to a conjugate amplitude, and its physical
+    /// cuts (Cutkosky cuts through the final state) are enumerated as well. ``loops`` counts
+    /// the loops of the whole forward graph, so a two-particle final state starts at
+    /// ``loops=1`` at tree level and each further order adds real and virtual corrections.
+    /// ``cuts`` restricts which cuts are kept; the other options match ``amplitude``.
+    ///
+    /// Creating the request does no work. Call ``build()`` on it for Feynman diagrams with
+    /// numerators, or ``count()`` and ``generate()`` to inspect the graphs first.
     ///
     /// Examples
     /// --------
     /// Using the setup in the ``Process`` class example:
     ///
-    /// >>> forward = process.cross_section(loops=hep.Loops.forward(1),
-    /// ...     cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)))
+    /// >>> forward = process.cross_section(loops=1, cuts=hep.diagram.Cuts(blobs=1, spectators=0))
     /// >>> compact = forward.generate()
-    /// >>> short = process.cross_section(loops=1, cuts=hep.Cuts(blobs=1, spectators=0))
-    /// >>> assert repr(short.loops) == repr(hep.Loops.forward(1))
+    /// >>> explicit = process.cross_section(loops=hep.diagram.Loops.forward(1),
+    /// ...     cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)))
+    /// >>> assert repr(forward.loops) == repr(explicit.loops)
     ///
     /// Parameters
     /// ----------
     /// loops : Loops | int | tuple[int, int]
-    ///     Required finite forward-graph loop range. An int or (minimum, maximum) pair means
-    ///     Loops.forward(...); an explicit Loops must be forward.
+    ///     Number of loops of the forward graph, or an inclusive ``(minimum, maximum)``
+    ///     range; both mean ``Loops.forward(...)``. An explicit Loops must be forward.
     /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-    ///     Plain, squared, and perturbative order constraints; a mapping gives plain orders,
-    ///     exactly as Orders(plain=...).
+    ///     Plain, squared, and perturbative coupling-order constraints. A mapping such as
+    ///     ``{"QED": 2}`` constrains plain orders, exactly as ``Orders(plain=...)``.
     /// restrict : Restrict or None, optional
-    ///     Model-validated particle and vertex restrictions.
+    ///     Allowed or excluded particles and vertices, checked against the model.
     /// topology : TopologyRules or None, optional
-    ///     Explicit topology criteria; None keeps minimal unrestricted defaults.
+    ///     Topology rules for the forward graphs; None keeps every topology.
     /// cuts : Cuts or None, optional
-    ///     Physical cut content and ranges; blobs and spectators default unrestricted.
+    ///     Which physical cuts to keep; blobs and spectators are unrestricted by default.
     /// symmetrize : Symmetrize or None, optional
-    ///     External-label permutation symmetries, disabled by default.
-    /// prune_skeletons : callable or None, optional
-    ///     Hereditary bool predicate receiving a scoped graph.SkeletonView.
-    /// prune_dressings : callable or None, optional
-    ///     Hereditary bool predicate receiving a scoped graph.DressingView.
-    /// select : callable or None, optional
-    ///     Arbitrary bool predicate receiving a complete graph.GenerationDiagramView.
+    ///     Symmetrize over permutations of the external legs; off by default.
+    /// prune_skeletons : Callable[[SkeletonView], bool] or None, optional
+    ///     Called on partial particle-agnostic topologies while they grow; return False to
+    ///     prune the topology and every diagram grown from it. Same as
+    ///     ``Request.prune_skeletons``.
+    /// prune_dressings : Callable[[DressingView], bool] or None, optional
+    ///     Called on partial particle assignments; return False to prune the assignment and
+    ///     every refinement. Same as ``Request.prune_dressings``.
+    /// select : Callable[[GenerationDiagramView], bool] or None, optional
+    ///     Called once on every complete diagram; return False to drop it. Same as
+    ///     ``Request.select``.
     #[pyo3(signature=(*, loops, orders=None, restrict=None, topology=None, cuts=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None))]
     #[allow(clippy::too_many_arguments)]
     fn cross_section(
@@ -821,9 +863,9 @@ impl PyProcess {
         topology: Option<&PyTopologyRules>,
         cuts: Option<&PyCuts>,
         symmetrize: Option<&PySymmetrize>,
-        prune_skeletons: Option<Py<PyAny>>,
-        prune_dressings: Option<Py<PyAny>>,
-        select: Option<Py<PyAny>>,
+        prune_skeletons: Option<SkeletonPredicate>,
+        prune_dressings: Option<DressingPredicate>,
+        select: Option<DiagramPredicate>,
     ) -> PyResult<PyRequest> {
         PyRequest::new(
             self,
@@ -840,20 +882,36 @@ impl PyProcess {
     }
 }
 
-/// Immutable physics discovery criteria with replaceable scoped Python predicates.
-/// Register hooks as decorators or constructor arguments; registering a hook again
-/// replaces its previous callable and worker permission. The callable is returned unchanged.
+/// What to generate for a process: loop order, coupling orders, restrictions and topology.
+///
+/// Obtain a request from ``Process.amplitude`` or ``Process.cross_section``; creating it does
+/// no work. Then call one of
+///
+/// - ``build()``: generate the diagrams and construct their numerators, giving a
+///   ``BuiltDiagramSet`` of ``FeynmanDiagram`` objects (``into_amplitude()`` sums them);
+/// - ``count()``: exact diagram counts without constructing anything;
+/// - ``generate()``: compact diagrams without numerators, to inspect or filter before
+///   ``route()`` or ``build()``.
+///
+/// Pipeline: ``Model -> Process -> Request -> BuiltDiagramSet -> FeynmanDiagram /
+/// Amplitude``; ``generate()`` and ``route()`` are optional intermediate stages.
+///
+/// The physics criteria are fixed when the request is created. Python predicates prune or
+/// select diagrams while they are generated: pass them to ``Process.amplitude`` or register
+/// them with the ``prune_skeletons``, ``prune_dressings`` and ``select`` decorators.
+/// Registering a hook again replaces the previous one; the decorated function is returned
+/// unchanged.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
 /// >>> process = model.process(["e-", "e+"], ["a", "a"])
-/// >>> request = process.amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate(run=hep.Run(threads=1))
-/// >>> assert discovered.report.completed and len(discovered) > 0
+/// >>> request = process.amplitude(loops=hep.diagram.Loops.total(0))
+/// >>> generated = request.generate(run=hep.diagram.Run(threads=1))
+/// >>> assert generated.report.completed and len(generated) > 0
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Request", module = "symbolica.community.hepkit")]
+#[pyclass(name = "Request", module = "symbolica.community.hepkit.diagram")]
 pub struct PyRequest {
     inner: Request,
     model: Arc<Model>,
@@ -873,9 +931,9 @@ impl PyRequest {
         topology: Option<&PyTopologyRules>,
         cuts: Option<&PyCuts>,
         symmetrize: Option<&PySymmetrize>,
-        prune_skeletons: Option<Py<PyAny>>,
-        prune_dressings: Option<Py<PyAny>>,
-        select: Option<Py<PyAny>>,
+        prune_skeletons: Option<SkeletonPredicate>,
+        prune_dressings: Option<DressingPredicate>,
+        select: Option<DiagramPredicate>,
     ) -> PyResult<Self> {
         if let Some(v) = orders {
             inner = inner.with_orders(v.into());
@@ -892,37 +950,18 @@ impl PyRequest {
         if let Some(v) = symmetrize {
             inner = inner.with_symmetrize(v.inner);
         }
-        Python::attach(|py| -> PyResult<()> {
-            for callback in [&prune_skeletons, &prune_dressings, &select]
-                .into_iter()
-                .flatten()
-            {
-                Self::validate_hook(callback.bind(py))?;
-            }
-            Ok(())
-        })?;
         inner
             .validate_in(&process.model)
             .map_err(error::generation)?;
         Ok(Self {
             inner,
             model: process.model.clone(),
-            prune_skeletons,
-            prune_dressings,
-            select,
+            prune_skeletons: prune_skeletons.map(Predicate::into_callback),
+            prune_dressings: prune_dressings.map(Predicate::into_callback),
+            select: select.map(Predicate::into_callback),
             worker_hooks: HookMask::default(),
             check_heredity: false,
         })
-    }
-
-    fn validate_hook(callback: &Bound<'_, PyAny>) -> PyResult<()> {
-        if callback.is_callable() {
-            Ok(())
-        } else {
-            Err(PyTypeError::new_err(
-                "generation predicates must be callable",
-            ))
-        }
     }
 
     fn register_hook(
@@ -933,7 +972,6 @@ impl PyRequest {
         thread_safe: bool,
     ) -> PyResult<Py<PyAny>> {
         if let Some(callback) = callback {
-            Self::validate_hook(callback.bind(py))?;
             let mut request = slf.try_borrow_mut(py)?;
             match hook {
                 Hook::Skeleton => {
@@ -973,8 +1011,10 @@ impl PyRequest {
     /// Register a hereditary topology predicate and return the original callable.
     ///
     /// Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
-    /// Registration replaces the previous topology hook. Worker permission applies only
-    /// to this hook; unmarked hooks and progress stay on the invoking thread.
+    /// The predicate receives a scoped ``symbolica.community.graph.SkeletonView`` of each
+    /// partial topology and returns ``False`` to prune it and every extension. Registration
+    /// replaces the previous topology hook. Worker permission applies only to this hook;
+    /// unmarked hooks and progress stay on the invoking thread.
     ///
     /// Examples
     /// --------
@@ -987,27 +1027,31 @@ impl PyRequest {
     ///
     /// Parameters
     /// ----------
-    /// callback : callable or None
-    ///     Receives a scoped SkeletonView. None returns a parameterized decorator.
+    /// callback : Callable[[SkeletonView], bool] or None
+    ///     Topology predicate. None returns a parameterized decorator.
     /// thread_safe : bool
     ///     Permit the existing predicate worker; mutable graph snapshots require False.
+    #[gen_stub(skip)]
     #[pyo3(signature=(callback=None, *, thread_safe=false))]
     fn prune_skeletons(
         slf: Py<PyRequest>,
         py: Python<'_>,
-        callback: Option<Py<PyAny>>,
+        callback: Option<SkeletonPredicate>,
         thread_safe: bool,
     ) -> PyResult<Py<PyAny>> {
+        let callback = callback.map(Predicate::into_callback);
         Self::register_hook(slf, py, Hook::Skeleton, callback, thread_safe)
     }
 
     /// Register a hereditary field-assignment predicate and return the original callable.
     ///
     /// Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
+    /// The predicate receives a scoped ``symbolica.community.graph.DressingView`` of each
+    /// partial particle assignment and returns ``False`` to prune it and every refinement.
     /// Registration replaces the previous dressing hook. States with unresolved flavour
     /// classes are skipped unless ``request.class_dressings = True`` opts in. An opted-in
-    /// rejection must hold for every refinement. The scoped DressingView expires after
-    /// each call; retain an explicit graph snapshot only on the invoking thread.
+    /// rejection must hold for every refinement. The scoped view expires after each call;
+    /// retain an explicit graph snapshot only on the invoking thread.
     ///
     /// Examples
     /// --------
@@ -1015,30 +1059,34 @@ impl PyRequest {
     ///
     /// >>> @request.prune_dressings(thread_safe=True)
     /// ... def no_gluon_ghosts(view):
-    /// ...     return all(abs(stub.data.pdg_code) != 9000005
+    /// ...     return all(abs(getattr(stub.data, "pdg_code", 0)) != 9000005
     /// ...                for _, _, stub in view.edges() if stub is not None)
-    /// >>> assert request.count(run=hep.Run(threads=1)).complete
+    /// >>> assert request.count(run=hep.diagram.Run(threads=1)).complete
     ///
     /// Parameters
     /// ----------
-    /// callback : callable or None
-    ///     Receives a scoped DressingView. None returns a parameterized decorator.
+    /// callback : Callable[[DressingView], bool] or None
+    ///     Field-assignment predicate. None returns a parameterized decorator.
     /// thread_safe : bool
     ///     Permit this hook to run on the existing predicate worker.
+    #[gen_stub(skip)]
     #[pyo3(signature=(callback=None, *, thread_safe=false))]
     fn prune_dressings(
         slf: Py<PyRequest>,
         py: Python<'_>,
-        callback: Option<Py<PyAny>>,
+        callback: Option<DressingPredicate>,
         thread_safe: bool,
     ) -> PyResult<Py<PyAny>> {
+        let callback = callback.map(Predicate::into_callback);
         Self::register_hook(slf, py, Hook::Dressing, callback, thread_safe)
     }
 
-    /// Register a complete-assignment predicate and return the original callable.
+    /// Register a complete-diagram predicate and return the original callable.
     ///
-    /// Use ``@request.select`` or ``@request.select(thread_safe=True)``. Registration
-    /// replaces the previous selection hook. This terminal predicate need not be hereditary.
+    /// Use ``@request.select`` or ``@request.select(thread_safe=True)``. The predicate
+    /// receives a scoped ``symbolica.community.graph.GenerationDiagramView`` of each complete
+    /// diagram and returns ``False`` to drop it. Registration replaces the previous selection
+    /// hook. This terminal predicate need not be hereditary.
     ///
     /// Examples
     /// --------
@@ -1052,17 +1100,19 @@ impl PyRequest {
     ///
     /// Parameters
     /// ----------
-    /// callback : callable or None
-    ///     Receives a scoped GenerationDiagramView. None returns a parameterized decorator.
+    /// callback : Callable[[GenerationDiagramView], bool] or None
+    ///     Complete-diagram predicate. None returns a parameterized decorator.
     /// thread_safe : bool
     ///     Permit this hook to run on the existing predicate worker.
+    #[gen_stub(skip)]
     #[pyo3(signature=(callback=None, *, thread_safe=false))]
     fn select(
         slf: Py<PyRequest>,
         py: Python<'_>,
-        callback: Option<Py<PyAny>>,
+        callback: Option<DiagramPredicate>,
         thread_safe: bool,
     ) -> PyResult<Py<PyAny>> {
+        let callback = callback.map(Predicate::into_callback);
         Self::register_hook(slf, py, Hook::Select, callback, thread_safe)
     }
 
@@ -1088,7 +1138,7 @@ impl PyRequest {
     /// Using the setup in the ``Request`` class example:
     ///
     /// >>> request.check_heredity = True
-    /// >>> checked = request.count(run=hep.Run(threads=1))
+    /// >>> checked = request.count(run=hep.diagram.Run(threads=1))
     /// >>> assert checked.complete
     ///
     /// Parameters
@@ -1226,13 +1276,17 @@ impl PyRequest {
             inner: self.inner.symmetrization(),
         }
     }
-    /// Discover compact physical diagrams without numerators.
+    /// Generate compact diagrams without constructing their numerators.
+    ///
+    /// The result is a ``DiagramSet`` that is cheap to count, iterate and render. Call
+    /// ``build()`` on it to construct Feynman diagrams, or use ``Request.build()`` directly
+    /// when no inspection is needed.
     ///
     /// Examples
     /// --------
     /// Using the setup in the ``Request`` class example:
     ///
-    /// >>> compact = request.generate(run=hep.Run(threads=1))
+    /// >>> compact = request.generate(run=hep.diagram.Run(threads=1))
     /// >>> assert len(compact) == request.count().diagrams
     ///
     /// Parameters
@@ -1255,11 +1309,14 @@ impl PyRequest {
             model: self.model.clone(),
         })
     }
-    /// Discover diagrams and construct their numerators, as ``generate().build(...)``
-    /// under one Run.
+    /// Generate the diagrams and construct their Feynman rules and numerators.
+    ///
+    /// This is the usual way to obtain diagrams: it equals ``generate().build(...)`` under
+    /// one Run. Pass ``naming="D"`` to name the diagrams ``D0``, ``D1``, ... and call
+    /// ``into_amplitude()`` on the result to sum them into an ``Amplitude``.
     ///
     /// Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings
-    /// apply to discovery exactly as in :meth:`generate`. When this call returns normally
+    /// apply to generation exactly as in :meth:`generate`. When this call returns normally
     /// (including an incomplete result after cancellation), progress receives one terminal
     /// ``Stage.Done`` after numerator construction; errors raise before emitting ``Stage.Done``.
     /// The result is a BuiltDiagramSet, not an amplitude: call ``into_amplitude()`` to check
@@ -1269,7 +1326,7 @@ impl PyRequest {
     /// --------
     /// Using the setup in the ``Request`` class example:
     ///
-    /// >>> built = request.build(naming="D", run=hep.Run(threads=1))
+    /// >>> built = request.build(naming="D", run=hep.diagram.Run(threads=1))
     /// >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
     /// >>> amplitude = built.into_amplitude()
     ///
@@ -1288,7 +1345,7 @@ impl PyRequest {
     /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
     ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
     /// run : Run | None
-    ///     Execution settings, cancellation, and progress for discovery and construction.
+    ///     Execution settings, cancellation, and progress for generation and construction.
     ///
     /// Raises
     /// ------
@@ -1343,7 +1400,7 @@ impl PyRequest {
     /// --------
     /// Using the setup in the ``Request`` class example:
     ///
-    /// >>> counts = request.count(run=hep.Run(threads=1))
+    /// >>> counts = request.count(run=hep.diagram.Run(threads=1))
     /// >>> exact_weight = counts.sum_inv_aut
     ///
     /// Parameters
@@ -1438,6 +1495,222 @@ impl PyRequest {
         self.prune_dressings = None;
         self.select = None;
         self.worker_hooks = HookMask::default();
+    }
+}
+
+// Registering a callback returns it unchanged; omitting it returns a decorator. Both
+// overloads keep the common documentation, which Jedi shows for either call.
+#[cfg(feature = "python-stubs")]
+submit! {
+    gen_methods_from_python! {
+        r#"
+        import typing
+
+        class PyRequest:
+            @typing.overload
+            def prune_skeletons(
+                self,
+                callback: pyo3_stub_gen.RustType["SkeletonPredicate"],
+                *,
+                thread_safe: bool = False,
+            ) -> pyo3_stub_gen.RustType["SkeletonPredicate"]:
+                """
+                Register a hereditary topology predicate and return the original callable.
+
+                Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
+                The predicate receives a scoped ``symbolica.community.graph.SkeletonView`` of each
+                partial topology and returns ``False`` to prune it and every extension. Registration
+                replaces the previous topology hook. Worker permission applies only to this hook;
+                unmarked hooks and progress stay on the invoking thread.
+
+                Examples
+                --------
+                Using the setup in the ``Request`` class example:
+
+                >>> @request.prune_skeletons
+                ... def no_self_edges(view):
+                ...     return all(view.self_loops(v) == 0 for v in range(view.n_vertices))
+                >>> assert request.count().complete
+
+                Parameters
+                ----------
+                callback : Callable[[SkeletonView], bool] or None
+                    Topology predicate. None returns a parameterized decorator.
+                thread_safe : bool
+                    Permit the existing predicate worker; mutable graph snapshots require False.
+                """
+
+            @typing.overload
+            def prune_skeletons(
+                self,
+                callback: None = None,
+                *,
+                thread_safe: bool = False,
+            ) -> pyo3_stub_gen.RustType["PredicateDecorator<SkeletonView>"]:
+                """
+                Register a hereditary topology predicate and return the original callable.
+
+                Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
+                The predicate receives a scoped ``symbolica.community.graph.SkeletonView`` of each
+                partial topology and returns ``False`` to prune it and every extension. Registration
+                replaces the previous topology hook. Worker permission applies only to this hook;
+                unmarked hooks and progress stay on the invoking thread.
+
+                Examples
+                --------
+                Using the setup in the ``Request`` class example:
+
+                >>> @request.prune_skeletons
+                ... def no_self_edges(view):
+                ...     return all(view.self_loops(v) == 0 for v in range(view.n_vertices))
+                >>> assert request.count().complete
+
+                Parameters
+                ----------
+                callback : Callable[[SkeletonView], bool] or None
+                    Topology predicate. None returns a parameterized decorator.
+                thread_safe : bool
+                    Permit the existing predicate worker; mutable graph snapshots require False.
+                """
+
+            @typing.overload
+            def prune_dressings(
+                self,
+                callback: pyo3_stub_gen.RustType["DressingPredicate"],
+                *,
+                thread_safe: bool = False,
+            ) -> pyo3_stub_gen.RustType["DressingPredicate"]:
+                """
+                Register a hereditary field-assignment predicate and return the original callable.
+
+                Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
+                The predicate receives a scoped ``symbolica.community.graph.DressingView`` of each
+                partial particle assignment and returns ``False`` to prune it and every refinement.
+                Registration replaces the previous dressing hook. States with unresolved flavour
+                classes are skipped unless ``request.class_dressings = True`` opts in. An opted-in
+                rejection must hold for every refinement. The scoped view expires after each call;
+                retain an explicit graph snapshot only on the invoking thread.
+
+                Examples
+                --------
+                Using the setup in the ``Request`` class example:
+
+                >>> @request.prune_dressings(thread_safe=True)
+                ... def no_gluon_ghosts(view):
+                ...     return all(abs(getattr(stub.data, "pdg_code", 0)) != 9000005
+                ...                for _, _, stub in view.edges() if stub is not None)
+                >>> assert request.count(run=hep.diagram.Run(threads=1)).complete
+
+                Parameters
+                ----------
+                callback : Callable[[DressingView], bool] or None
+                    Field-assignment predicate. None returns a parameterized decorator.
+                thread_safe : bool
+                    Permit this hook to run on the existing predicate worker.
+                """
+
+            @typing.overload
+            def prune_dressings(
+                self,
+                callback: None = None,
+                *,
+                thread_safe: bool = False,
+            ) -> pyo3_stub_gen.RustType["PredicateDecorator<DressingView>"]:
+                """
+                Register a hereditary field-assignment predicate and return the original callable.
+
+                Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
+                The predicate receives a scoped ``symbolica.community.graph.DressingView`` of each
+                partial particle assignment and returns ``False`` to prune it and every refinement.
+                Registration replaces the previous dressing hook. States with unresolved flavour
+                classes are skipped unless ``request.class_dressings = True`` opts in. An opted-in
+                rejection must hold for every refinement. The scoped view expires after each call;
+                retain an explicit graph snapshot only on the invoking thread.
+
+                Examples
+                --------
+                Using the setup in the ``Request`` class example:
+
+                >>> @request.prune_dressings(thread_safe=True)
+                ... def no_gluon_ghosts(view):
+                ...     return all(abs(getattr(stub.data, "pdg_code", 0)) != 9000005
+                ...                for _, _, stub in view.edges() if stub is not None)
+                >>> assert request.count(run=hep.diagram.Run(threads=1)).complete
+
+                Parameters
+                ----------
+                callback : Callable[[DressingView], bool] or None
+                    Field-assignment predicate. None returns a parameterized decorator.
+                thread_safe : bool
+                    Permit this hook to run on the existing predicate worker.
+                """
+
+            @typing.overload
+            def select(
+                self,
+                callback: pyo3_stub_gen.RustType["DiagramPredicate"],
+                *,
+                thread_safe: bool = False,
+            ) -> pyo3_stub_gen.RustType["DiagramPredicate"]:
+                """
+                Register a complete-diagram predicate and return the original callable.
+
+                Use ``@request.select`` or ``@request.select(thread_safe=True)``. The predicate
+                receives a scoped ``symbolica.community.graph.GenerationDiagramView`` of each complete
+                diagram and returns ``False`` to drop it. Registration replaces the previous selection
+                hook. This terminal predicate need not be hereditary.
+
+                Examples
+                --------
+                Using the setup in the ``Request`` class example:
+
+                >>> @request.select
+                ... def two_vertices(view):
+                ...     return view.n_vertices == 2
+                >>> selected = request.generate()
+                >>> assert all(len(diagram.rules) == 2 for diagram in selected)
+
+                Parameters
+                ----------
+                callback : Callable[[GenerationDiagramView], bool] or None
+                    Complete-diagram predicate. None returns a parameterized decorator.
+                thread_safe : bool
+                    Permit this hook to run on the existing predicate worker.
+                """
+
+            @typing.overload
+            def select(
+                self,
+                callback: None = None,
+                *,
+                thread_safe: bool = False,
+            ) -> pyo3_stub_gen.RustType["PredicateDecorator<DiagramView>"]:
+                """
+                Register a complete-diagram predicate and return the original callable.
+
+                Use ``@request.select`` or ``@request.select(thread_safe=True)``. The predicate
+                receives a scoped ``symbolica.community.graph.GenerationDiagramView`` of each complete
+                diagram and returns ``False`` to drop it. Registration replaces the previous selection
+                hook. This terminal predicate need not be hereditary.
+
+                Examples
+                --------
+                Using the setup in the ``Request`` class example:
+
+                >>> @request.select
+                ... def two_vertices(view):
+                ...     return view.n_vertices == 2
+                >>> selected = request.generate()
+                >>> assert all(len(diagram.rules) == 2 for diagram in selected)
+
+                Parameters
+                ----------
+                callback : Callable[[GenerationDiagramView], bool] or None
+                    Complete-diagram predicate. None returns a parameterized decorator.
+                thread_safe : bool
+                    Permit this hook to run on the existing predicate worker.
+                """
+        "#
     }
 }
 
@@ -2000,14 +2273,14 @@ mod request_card_tests {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> token = hep.CancellationToken()
-/// >>> run = hep.Run(cancellation=token)
+/// >>> token = hep.diagram.CancellationToken()
+/// >>> run = hep.diagram.Run(cancellation=token)
 /// >>> token.cancel()
 /// >>> assert run.cancellation.is_cancelled
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CancellationToken",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     from_py_object
 )]
 #[derive(Clone, Default)]
@@ -2031,7 +2304,7 @@ impl PyCancellationToken {
     /// --------
     /// Using the setup in the ``CancellationToken`` class example:
     ///
-    /// >>> token = hep.CancellationToken()
+    /// >>> token = hep.diagram.CancellationToken()
     #[new]
     fn new() -> Self {
         Self::default()
@@ -2076,11 +2349,11 @@ impl PyCancellationToken {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> run = hep.Run(threads=1)
+/// >>> run = hep.diagram.Run(threads=1)
 /// >>> process = hep.Model.standard_model().process(["e-", "e+"], ["a", "a"])
-/// >>> counts = process.amplitude(loops=hep.Loops.total(0)).count(run=run)
+/// >>> counts = process.amplitude(loops=hep.diagram.Loops.total(0)).count(run=run)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Run", module = "symbolica.community.hepkit")]
+#[pyclass(name = "Run", module = "symbolica.community.hepkit.diagram")]
 pub struct PyRun {
     inner: Run,
     progress: Option<Py<PyAny>>,
@@ -2096,13 +2369,13 @@ impl PyRun {
     /// --------
     /// Using the setup in the ``Run`` class example:
     ///
-    /// >>> run = hep.Run(threads=1, progress=lambda update: None)
+    /// >>> run = hep.diagram.Run(threads=1, progress=lambda update: None)
     ///
     /// Parameters
     /// ----------
     /// threads : int or None, optional
     ///     Positive native worker limit; None uses the native default.
-    /// classes : graph.Classes or None, optional
+    /// classes : hep.diagram.Classes or None, optional
     ///     Flavour-class search policy for this execution; None uses Classes.auto().
     /// parallel : bool, optional
     ///     Permit native parallel search, default True; WebAssembly runs inline.

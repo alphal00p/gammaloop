@@ -80,12 +80,12 @@ Q, dot = S("gammalooprs::Q", "spenso::dot")
 result = (
     model.process([22], [22])
     .amplitude(
-        loops=hep.Loops.total(2),
-        restrict=hep.Restrict().only_vertices(["V_98"]),
-        topology=hep.TopologyRules(max_vertices=4, bridges=Bridges.at_most(0)),
+        loops=hep.diagram.Loops.total(2),
+        restrict=hep.diagram.Restrict().only_vertices(["V_98"]),
+        topology=hep.diagram.TopologyRules(max_vertices=4, bridges=Bridges.at_most(0)),
     )
     .generate()
-    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 )
 assert len(result.diagrams) == 3
 targets, diagram_integrals = set(), []
@@ -283,12 +283,12 @@ ct_coordinate, ct_integral = S("photon_2l::ctd", "photon_2l::ctI")
 one_loop_generated = (
     model.process([22], [22])
     .amplitude(
-        loops=hep.Loops.total(1),
-        restrict=hep.Restrict().only_vertices(["V_98"]),
-        topology=hep.TopologyRules(max_vertices=2, bridges=Bridges.at_most(0)),
+        loops=hep.diagram.Loops.total(1),
+        restrict=hep.diagram.Restrict().only_vertices(["V_98"]),
+        topology=hep.diagram.TopologyRules(max_vertices=2, bridges=Bridges.at_most(0)),
     )
     .generate()
-    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 )
 assert len(one_loop_generated.diagrams) == 1
 one_loop_diagram = one_loop_generated.diagrams[0]

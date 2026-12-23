@@ -152,7 +152,7 @@ enum DisplayPhase {
     Stage(Stage),
 }
 
-/// Coalesced notebook display state so interleaved streaming discovery stages
+/// Coalesced notebook display state so interleaved streaming generation stages
 /// (`Skeletons`, `Dressing`, `Prepare`) render under one steady title and one
 /// combined subtitle per tick instead of thrashing three titles back to back.
 struct DisplayState {
@@ -804,7 +804,7 @@ seen = []
 def progress(update):
     assert threading.get_ident() == caller
     seen.append((update.stage, update.completed))
-    return False if update.stage == fk.Stage.Skeletons else None
+    return False if update.stage == fk.diagram.Stage.Skeletons else None
 "#,
                 )
                 .unwrap(),
@@ -855,7 +855,7 @@ def progress(update):
             worker.join().unwrap();
             delivery.deliver(true).unwrap();
             py.run(
-                &CString::new("assert seen == [(fk.Stage.Skeletons, 1), (fk.Stage.Done, 2)], seen")
+                &CString::new("assert seen == [(fk.diagram.Stage.Skeletons, 1), (fk.diagram.Stage.Done, 2)], seen")
                     .unwrap(),
                 Some(&locals),
                 Some(&locals),

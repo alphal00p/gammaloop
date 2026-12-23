@@ -47,14 +47,14 @@ for label, incoming, outgoing, loops in [
     generated = (
         model.process([particle] * incoming, [particle] * outgoing)
         .amplitude(
-            loops=hep.Loops.total(loops),
-            topology=hep.TopologyRules(
+            loops=hep.diagram.Loops.total(loops),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=incoming + outgoing if loops else 1,
                 bridges=Bridges.at_most(0),
             ),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     assert len(generated.diagrams) == 1
     diagram = generated.diagrams[0]
@@ -207,12 +207,14 @@ for label, incoming, count in [("self_energy", 1, 2), ("vertex", 2, 1)]:
     generated = (
         ct_model.process([particle.name] * incoming, [particle.name])
         .amplitude(
-            loops=hep.Loops.total(0),
-            topology=hep.TopologyRules(max_vertices=1, bridges=Bridges.at_most(0)),
-            orders=hep.Orders(plain={"CT": hep.Range.exact(1)}),
+            loops=hep.diagram.Loops.total(0),
+            topology=hep.diagram.TopologyRules(
+                max_vertices=1, bridges=Bridges.at_most(0)
+            ),
+            orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(1)}),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     )
     ct_diagrams[label] = generated.diagrams
     assert len(generated.diagrams) == count

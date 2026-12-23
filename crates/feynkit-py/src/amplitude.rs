@@ -39,7 +39,7 @@ use crate::model::PyParticle;
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> generated = process.amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> generated = process.amplitude(loops=hep.diagram.Loops.total(0)).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = generated.diagrams[0]
 /// >>> amplitude = generated.into_amplitude()
 /// >>> leg = amplitude.legs[0]
@@ -48,7 +48,7 @@ use crate::model::PyParticle;
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "AmplitudeLeg",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.amplitude",
     frozen,
     from_py_object
 )]
@@ -173,7 +173,7 @@ impl PyAmplitudeLeg {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> generated = process.amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> generated = process.amplitude(loops=hep.diagram.Loops.total(0)).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = generated.diagrams[0]
 /// >>> amplitude = generated.into_amplitude()
 /// >>> operator = amplitude.expression()
@@ -184,7 +184,7 @@ impl PyAmplitudeLeg {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Amplitude",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.amplitude",
     frozen,
     from_py_object
 )]
@@ -560,7 +560,10 @@ impl PyAmplitude {
     /// selected : int or None, optional
     ///     Initial diagram index (supports negative Python indices); None opens the default view.
     #[pyo3(signature = (*, selected=None))]
-    #[gen_stub(override_return_type(type_repr = "_DiagramExplorer[FeynmanDiagram]"))]
+    #[gen_stub(override_return_type(
+        type_repr = "symbolica.community.hepkit.diagram._DiagramExplorer[symbolica.community.hepkit.diagram.FeynmanDiagram]",
+        imports = ("symbolica.community.hepkit.diagram")
+    ))]
     fn widget(
         &self,
         py: Python<'_>,
@@ -607,7 +610,7 @@ impl PyAmplitude {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> generated = process.amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> generated = process.amplitude(loops=hep.diagram.Loops.total(0)).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = generated.diagrams[0]
 /// >>> amplitude = generated.into_amplitude()
 /// >>> squared = amplitude.squared()
@@ -616,7 +619,7 @@ impl PyAmplitude {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "SquaredAmplitude",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.amplitude",
     frozen,
     from_py_object
 )]

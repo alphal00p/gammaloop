@@ -22,12 +22,12 @@ kinematics = fk.Kinematics.mandelstam(
 generated = (
     model.process([5, -5], [21, 21])
     .amplitude(
-        loops=fk.Loops.total(0),
-        restrict=fk.Restrict().only_vertices(["V_76", "V_36"]),
-        topology=fk.TopologyRules(max_vertices=2),
+        loops=fk.diagram.Loops.total(0),
+        restrict=fk.diagram.Restrict().only_vertices(["V_76", "V_36"]),
+        topology=fk.diagram.TopologyRules(max_vertices=2),
     )
     .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
 )
 assert len(generated.diagrams) == 3
 ports = S("external_0", "external_1", "external_2", "external_3")

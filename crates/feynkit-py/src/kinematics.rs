@@ -45,7 +45,7 @@ use symbolica::{
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Kinematics",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]
@@ -488,8 +488,8 @@ submit! {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> incoming_fermion_helicity = hep.Helicity(-1)
-/// >>> incoming_fermion_helicity == hep.Helicity.MINUS
+/// >>> incoming_fermion_helicity = hep.kinematics.Helicity(-1)
+/// >>> incoming_fermion_helicity == hep.kinematics.Helicity.MINUS
 /// True
 ///
 /// Parameters
@@ -499,7 +499,7 @@ submit! {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Helicity",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]
@@ -518,7 +518,7 @@ impl PyHelicity {
     /// --------
     /// Using the setup in the ``Helicity`` class example:
     ///
-    /// >>> helicity = hep.Helicity(-1)
+    /// >>> helicity = hep.kinematics.Helicity(-1)
     ///
     /// Parameters
     /// ----------
@@ -537,7 +537,7 @@ impl PyHelicity {
     /// --------
     /// Using the setup in the ``Helicity`` class example:
     ///
-    /// >>> hep.Helicity.parse("+") == hep.Helicity.PLUS
+    /// >>> hep.kinematics.Helicity.parse("+") == hep.kinematics.Helicity.PLUS
     /// True
     ///
     /// Parameters
@@ -603,7 +603,7 @@ impl PyHelicity {
     /// --------
     /// Using the setup in the ``Helicity`` class example:
     ///
-    /// >>> hep.Helicity.PLUS.value
+    /// >>> hep.kinematics.Helicity.PLUS.value
     /// 1
     #[getter]
     fn value(&self) -> i8 {
@@ -616,7 +616,7 @@ impl PyHelicity {
     /// --------
     /// Using the setup in the ``Helicity`` class example:
     ///
-    /// >>> int(hep.Helicity.MINUS)
+    /// >>> int(hep.kinematics.Helicity.MINUS)
     /// -1
     fn __int__(&self) -> i8 {
         self.inner.integer()
@@ -628,7 +628,7 @@ impl PyHelicity {
     /// --------
     /// Using the setup in the ``Helicity`` class example:
     ///
-    /// >>> hep.Helicity(0) == hep.Helicity.ZERO
+    /// >>> hep.kinematics.Helicity(0) == hep.kinematics.Helicity.ZERO
     /// True
     ///
     /// Parameters
@@ -647,7 +647,7 @@ impl PyHelicity {
     /// --------
     /// Using the setup in the ``Helicity`` class example:
     ///
-    /// >>> print(f"selected external helicity: {hep.Helicity.PLUS!r}")
+    /// >>> print(f"selected external helicity: {hep.kinematics.Helicity.PLUS!r}")
     fn __repr__(&self) -> String {
         format!("Helicity({})", self.inner.integer())
     }
@@ -658,12 +658,12 @@ impl PyHelicity {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> beam_axis = hep.Axis.Z
-/// >>> rotation = hep.Rotation.quarter_turn(beam_axis)
+/// >>> beam_axis = hep.kinematics.Axis.Z
+/// >>> rotation = hep.kinematics.Rotation.quarter_turn(beam_axis)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass_enum)]
 #[pyclass(
     name = "Axis",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     eq,
     eq_int,
@@ -693,12 +693,12 @@ impl From<PyAxis> for Axis {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> algorithm = hep.JetAlgorithm.AntiKt
-/// >>> definition = hep.JetDefinition(algorithm, radius=0.4)
+/// >>> algorithm = hep.kinematics.JetAlgorithm.AntiKt
+/// >>> definition = hep.kinematics.JetDefinition(algorithm, radius=0.4)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass_enum)]
 #[pyclass(
     name = "JetAlgorithm",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     eq,
     eq_int,
@@ -740,10 +740,10 @@ impl From<JetAlgorithm> for PyJetAlgorithm {
 /// --------
 /// >>> from symbolica import S, E
 /// >>> from symbolica.community import hepkit as hep
-/// >>> momentum = hep.ThreeMomentum(3.0, 4.0, 0.0)
+/// >>> momentum = hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0)
 /// >>> p = momentum
-/// >>> first = hep.ThreeMomentum(0.0, 1.0, 0.0)
-/// >>> second = hep.ThreeMomentum(1.0, 0.0, 0.0)
+/// >>> first = hep.kinematics.ThreeMomentum(0.0, 1.0, 0.0)
+/// >>> second = hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0)
 /// >>> assert momentum.pt == 5.0
 ///
 /// Parameters
@@ -757,7 +757,7 @@ impl From<JetAlgorithm> for PyJetAlgorithm {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ThreeMomentum",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]
@@ -782,7 +782,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> momentum = hep.ThreeMomentum(3.0, 4.0, 0.0)
+    /// >>> momentum = hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0)
     ///
     /// Parameters
     /// ----------
@@ -836,7 +836,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> hep.ThreeMomentum(3.0, 4.0, 0.0).norm_squared
+    /// >>> hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0).norm_squared
     /// 25.0
     #[getter]
     fn norm_squared(&self) -> f64 {
@@ -848,7 +848,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> hep.ThreeMomentum(3.0, 4.0, 0.0).norm
+    /// >>> hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0).norm
     /// 5.0
     #[getter]
     fn norm(&self) -> f64 {
@@ -860,7 +860,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> hep.ThreeMomentum(3.0, 4.0, 12.0).pt
+    /// >>> hep.kinematics.ThreeMomentum(3.0, 4.0, 12.0).pt
     /// 5.0
     #[getter]
     fn pt(&self) -> f64 {
@@ -872,7 +872,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> hep.ThreeMomentum(1.0, 0.0, 0.0).phi
+    /// >>> hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0).phi
     /// 0.0
     #[getter]
     fn phi(&self) -> f64 {
@@ -884,7 +884,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> abs(hep.ThreeMomentum(1.0, 0.0, 0.0).pseudorapidity) < 1e-12
+    /// >>> abs(hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0).pseudorapidity) < 1e-12
     /// True
     #[getter]
     fn pseudorapidity(&self) -> f64 {
@@ -896,7 +896,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> hep.ThreeMomentum(1.0, 0.0, 0.0).dot(hep.ThreeMomentum(2.0, 0.0, 0.0))
+    /// >>> hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0).dot(hep.kinematics.ThreeMomentum(2.0, 0.0, 0.0))
     /// 2.0
     ///
     /// Parameters
@@ -912,7 +912,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> hep.ThreeMomentum(1.0, 0.0, 0.0).cross(hep.ThreeMomentum(0.0, 1.0, 0.0))
+    /// >>> hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0).cross(hep.kinematics.ThreeMomentum(0.0, 1.0, 0.0))
     /// ThreeMomentum(0, 0, 1)
     ///
     /// Parameters
@@ -977,8 +977,8 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> incoming = hep.ThreeMomentum(3.0, 4.0, 0.0)
-    /// >>> outgoing = hep.ThreeMomentum(1.0, 0.0, 0.0)
+    /// >>> incoming = hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0)
+    /// >>> outgoing = hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0)
     /// >>> transfer = incoming - outgoing
     /// >>> assert transfer.px == 2.0
     ///
@@ -996,7 +996,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> incoming_convention = hep.ThreeMomentum(3.0, 4.0, 0.0)
+    /// >>> incoming_convention = hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0)
     /// >>> outgoing_convention = -incoming_convention
     /// >>> assert outgoing_convention.px == -3.0
     fn __neg__(&self) -> Self {
@@ -1041,7 +1041,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> hep.ThreeMomentum(3.0, 4.0, 0.0).on_shell().energy
+    /// >>> hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0).on_shell().energy
     /// 5.0
     ///
     /// Parameters
@@ -1059,7 +1059,7 @@ impl PyThreeMomentum {
     /// --------
     /// Using the setup in the ``ThreeMomentum`` class example:
     ///
-    /// >>> track_momentum = hep.ThreeMomentum(1.0, 2.0, 3.0)
+    /// >>> track_momentum = hep.kinematics.ThreeMomentum(1.0, 2.0, 3.0)
     /// >>> print(f"track momentum: {track_momentum!r}")
     fn __repr__(&self) -> String {
         format!(
@@ -1168,7 +1168,7 @@ impl PyThreeMomentum {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "FourMomentum",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]
@@ -1223,7 +1223,7 @@ impl PyFourMomentum {
     /// --------
     /// >>> from symbolica.community import hepkit as hep
     /// >>> p = hep.FourMomentum(150.0, 0.0, 0.0, 150.0)
-    /// >>> eps = p.wavefunction("epsilon", hep.Helicity.PLUS)
+    /// >>> eps = p.wavefunction("epsilon", hep.kinematics.Helicity.PLUS)
     /// >>> assert len(eps.components) == 4 and eps.bar().bar() == eps
     ///
     /// Parameters
@@ -1633,12 +1633,12 @@ impl PyFourMomentum {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> rotation = hep.Rotation.quarter_turn(hep.Axis.Z)
-/// >>> rotated = rotation.apply_three(hep.ThreeMomentum(1.0, 0.0, 0.0))
+/// >>> rotation = hep.kinematics.Rotation.quarter_turn(hep.kinematics.Axis.Z)
+/// >>> rotated = rotation.apply_three(hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0))
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Rotation",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]
@@ -1657,7 +1657,7 @@ impl PyRotation {
     /// --------
     /// Using the setup in the ``Rotation`` class example:
     ///
-    /// >>> rotation = hep.Rotation.identity()
+    /// >>> rotation = hep.kinematics.Rotation.identity()
     #[staticmethod]
     fn identity() -> Self {
         Self {
@@ -1671,7 +1671,7 @@ impl PyRotation {
     /// --------
     /// Using the setup in the ``Rotation`` class example:
     ///
-    /// >>> rotation = hep.Rotation.euler(0.1, 0.2, 0.3)
+    /// >>> rotation = hep.kinematics.Rotation.euler(0.1, 0.2, 0.3)
     ///
     /// Parameters
     /// ----------
@@ -1694,7 +1694,7 @@ impl PyRotation {
     /// --------
     /// Using the setup in the ``Rotation`` class example:
     ///
-    /// >>> rotation = hep.Rotation.quarter_turn(hep.Axis.Z)
+    /// >>> rotation = hep.kinematics.Rotation.quarter_turn(hep.kinematics.Axis.Z)
     ///
     /// Parameters
     /// ----------
@@ -1713,7 +1713,7 @@ impl PyRotation {
     /// --------
     /// Using the setup in the ``Rotation`` class example:
     ///
-    /// >>> momentum = hep.ThreeMomentum(1.0, 0.0, 0.0)
+    /// >>> momentum = hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0)
     /// >>> rotated = rotation.apply_three(momentum)
     ///
     /// Parameters
@@ -1747,7 +1747,7 @@ impl PyRotation {
     /// --------
     /// Using the setup in the ``Rotation`` class example:
     ///
-    /// >>> momentum = hep.ThreeMomentum(1.0, 0.0, 0.0)
+    /// >>> momentum = hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0)
     /// >>> original = rotation.apply_inverse_three(rotation.apply_three(momentum))
     ///
     /// Parameters
@@ -1786,7 +1786,7 @@ impl PyRotation {
 /// >>> from symbolica import S, E
 /// >>> from symbolica.community import hepkit as hep
 /// >>> momentum = hep.FourMomentum(10.0, 0.0, 0.0, 0.0)
-/// >>> boost = hep.Boost(hep.ThreeMomentum(0.0, 0.0, 0.5))
+/// >>> boost = hep.kinematics.Boost(hep.kinematics.ThreeMomentum(0.0, 0.0, 0.5))
 /// >>> boosted = boost.apply(momentum)
 /// >>> assert abs(boosted.mass_squared - momentum.mass_squared) < 1e-10
 ///
@@ -1797,7 +1797,7 @@ impl PyRotation {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Boost",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]
@@ -1816,7 +1816,7 @@ impl PyBoost {
     /// --------
     /// Using the setup in the ``Boost`` class example:
     ///
-    /// >>> boost = hep.Boost(hep.ThreeMomentum(0.0, 0.0, 0.5))
+    /// >>> boost = hep.kinematics.Boost(hep.kinematics.ThreeMomentum(0.0, 0.0, 0.5))
     ///
     /// Parameters
     /// ----------
@@ -1883,7 +1883,7 @@ impl PyBoost {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> particles = [hep.FourMomentum(50.0, 30.0, 40.0, 0.0),
 /// ...              hep.FourMomentum(25.0, -15.0, -20.0, 0.0)]
-/// >>> definition = hep.JetDefinition.anti_kt(radius=0.4, minimum_pt=20.0)
+/// >>> definition = hep.kinematics.JetDefinition.anti_kt(radius=0.4, minimum_pt=20.0)
 /// >>> clustering = definition.cluster(particles)
 /// >>> jets = clustering.jets
 /// >>> leading_jet = jets[0]
@@ -1892,7 +1892,7 @@ impl PyBoost {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Jet",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]
@@ -2043,14 +2043,14 @@ impl PyJet {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> particles = [hep.FourMomentum(50.0, 30.0, 40.0, 0.0),
 /// ...              hep.FourMomentum(25.0, -15.0, -20.0, 0.0)]
-/// >>> definition = hep.JetDefinition.anti_kt(radius=0.4, minimum_pt=20.0)
+/// >>> definition = hep.kinematics.JetDefinition.anti_kt(radius=0.4, minimum_pt=20.0)
 /// >>> clustering = definition.cluster(particles)
 /// >>> jets = clustering.jets
 /// >>> assert len(jets) == 2
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ClusteringResult",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]
@@ -2233,7 +2233,7 @@ impl PyClusteringResult {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> particles = [hep.FourMomentum(50.0, 30.0, 40.0, 0.0),
 /// ...              hep.FourMomentum(25.0, -15.0, -20.0, 0.0)]
-/// >>> definition = hep.JetDefinition.anti_kt(radius=0.4, minimum_pt=20.0)
+/// >>> definition = hep.kinematics.JetDefinition.anti_kt(radius=0.4, minimum_pt=20.0)
 /// >>> clustering = definition.cluster(particles)
 /// >>> assert definition.radius == 0.4
 /// >>> assert len(clustering.jets) == 2
@@ -2249,7 +2249,7 @@ impl PyClusteringResult {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "JetDefinition",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]
@@ -2268,7 +2268,7 @@ impl PyJetDefinition {
     /// --------
     /// Using the setup in the ``JetDefinition`` class example:
     ///
-    /// >>> definition = hep.JetDefinition(hep.JetAlgorithm.AntiKt, 0.4, 20.0)
+    /// >>> definition = hep.kinematics.JetDefinition(hep.kinematics.JetAlgorithm.AntiKt, 0.4, 20.0)
     ///
     /// Parameters
     /// ----------
@@ -2292,7 +2292,7 @@ impl PyJetDefinition {
     /// --------
     /// Using the setup in the ``JetDefinition`` class example:
     ///
-    /// >>> definition = hep.JetDefinition.kt(0.4)
+    /// >>> definition = hep.kinematics.JetDefinition.kt(0.4)
     ///
     /// Parameters
     /// ----------
@@ -2314,7 +2314,7 @@ impl PyJetDefinition {
     /// --------
     /// Using the setup in the ``JetDefinition`` class example:
     ///
-    /// >>> definition = hep.JetDefinition.cambridge_aachen(0.4)
+    /// >>> definition = hep.kinematics.JetDefinition.cambridge_aachen(0.4)
     ///
     /// Parameters
     /// ----------
@@ -2336,7 +2336,7 @@ impl PyJetDefinition {
     /// --------
     /// Using the setup in the ``JetDefinition`` class example:
     ///
-    /// >>> definition = hep.JetDefinition.anti_kt(0.4, minimum_pt=20.0)
+    /// >>> definition = hep.kinematics.JetDefinition.anti_kt(0.4, minimum_pt=20.0)
     ///
     /// Parameters
     /// ----------
@@ -2358,7 +2358,7 @@ impl PyJetDefinition {
     /// --------
     /// Using the setup in the ``JetDefinition`` class example:
     ///
-    /// >>> assert definition.algorithm == hep.JetAlgorithm.AntiKt
+    /// >>> assert definition.algorithm == hep.kinematics.JetAlgorithm.AntiKt
     #[getter]
     fn algorithm(&self) -> PyJetAlgorithm {
         self.inner.algorithm().into()

@@ -18,17 +18,17 @@ model = fk.Model(Path(__file__).parents[2] / "feynkit-model/tests/fixtures/sm.js
 generated = (
     model.process([22], [22])
     .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_98"]),
-        topology=fk.TopologyRules(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_98"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=2,
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
     .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
 )
 assert len(generated.diagrams) == 1
 diagram = generated.diagrams[0]

@@ -16,12 +16,12 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> momentum = hep.FourMomentum(150.0, 0.0, 0.0, 150.0)
-/// >>> state = momentum.wavefunction("epsilon", hep.Helicity.PLUS)
+/// >>> state = momentum.wavefunction("epsilon", hep.kinematics.Helicity.PLUS)
 /// >>> assert state.kind == "epsilon" and len(state) == 4
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Wavefunction",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.kinematics",
     frozen,
     from_py_object
 )]

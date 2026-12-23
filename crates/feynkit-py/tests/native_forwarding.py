@@ -17,21 +17,21 @@ forwarding_process = forwarding_model.process(
 forwarding_diagram = next(
     item
     for item in forwarding_process.amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict()
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict()
         .only_vertices(["V_3_SCALAR_000"])
         .exclude_particles(["scalar_1", "scalar_2"]),
-        topology=fk.TopologyRules(
+        topology=fk.diagram.TopologyRules(
             max_vertices=3,
             self_loops=True,
-            bridges=fk.Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            bridges=fk.diagram.Bridges.one_pi_in_loops(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
     .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     .diagrams
     if all(edge.source != edge.target for edge in item.edges)
 )

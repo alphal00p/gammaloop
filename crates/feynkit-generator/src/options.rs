@@ -576,6 +576,35 @@ impl TopologyRules {
             ..Self::default()
         }
     }
+    /// One-particle-irreducible (1PI) preset: forbid every bridge with [`Bridges::OnePI`].
+    ///
+    /// A bridge is an internal propagator whose removal disconnects the diagram; dangling
+    /// external legs never count. Strict 1PI therefore already excludes bridge-attached
+    /// tadpoles and self-energy insertions on external legs, so the [`Self::self_energies`]
+    /// and [`Self::tadpoles`] vetoes become redundant. Snails and self-loops do not create
+    /// bridges and stay configurable through [`Self::snails`] and [`Self::self_loops`]. Every
+    /// other field keeps its [`TopologyRules::default`] value.
+    ///
+    /// The restriction applies at every loop order, including tree-level exchanges. Use
+    /// [`Bridges::OnePIInLoops`] instead to keep tree exchange channels in mixed
+    /// tree-and-loop amplitude intervals that start at zero loops. Forward cross-section
+    /// graphs for a two-particle final state already have a loop at tree level, so
+    /// [`Bridges::OnePIInLoops`] can remove their physical s-channel bridges too; keep
+    /// [`Bridges::Any`] (or an explicit [`Bridges::AtMost`]) for unrestricted cross sections.
+    ///
+    /// ```
+    /// use feynkit_generator::{Bridges, TopologyRules, Veto};
+    /// let rules = TopologyRules::one_pi().with_snails(Veto::massless());
+    /// assert_eq!(rules.bridges, Bridges::OnePI);
+    /// assert_eq!(rules.snails, Veto::massless());
+    /// assert_eq!(rules.self_energies, Veto::default());
+    /// ```
+    pub fn one_pi() -> Self {
+        Self {
+            bridges: Bridges::OnePI,
+            ..Self::default()
+        }
+    }
     /// Whether an accepted graph may contain a self-loop. A self-loop is always a vacuum
     /// cycle, a snail or a tadpole, so vetoing both on every mass leaves none to search for.
     pub(crate) fn admits_self_loops(&self) -> bool {
@@ -2016,6 +2045,14 @@ mod tests {
         ] {
             assert!(filtered.may_filter_covariant_partners());
         }
+    }
+    #[test]
+    fn one_pi_preset_only_forbids_bridges() {
+        // Snails, self-loops and the redundant leg vetoes stay at their defaults.
+        assert_eq!(
+            TopologyRules::one_pi(),
+            TopologyRules::default().with_bridges(Bridges::OnePI)
+        );
     }
     #[test]
     fn domains_are_explicit_and_perturbative_orders_remain_cross_section_only() {

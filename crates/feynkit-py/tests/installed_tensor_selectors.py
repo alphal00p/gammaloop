@@ -58,7 +58,7 @@ for keyword, invalid in (("integrated", "k"), ("external", "p"), ("external", ot
 empty = fk.TensorReducer(D)
 try:
     empty.reduce(ki)
-except fk.TensorReductionError:
+except fk.tensor.TensorReductionError:
     pass
 else:
     raise AssertionError("reduced without selecting integrated momenta")

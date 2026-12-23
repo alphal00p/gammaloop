@@ -40,9 +40,9 @@ use crate::error;
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> rep = diagram.integrate_energy(method="cff")
 /// >>> energy = next(iter(rep.on_shell_energies.values()))
@@ -50,7 +50,7 @@ use crate::error;
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "OnShellEnergy",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -184,9 +184,9 @@ impl PyOnShellEnergy {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> rep = diagram.integrate_energy(method="cff")
 /// >>> surface = rep.surfaces[0]
@@ -194,7 +194,7 @@ impl PyOnShellEnergy {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "EnergySurface",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -512,9 +512,9 @@ fn coefficient_list(coefficients: &BTreeMap<usize, Atom>) -> String {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(max_vertices=3, bridges=hep.diagram.Bridges.at_most(0), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> rep = diagram.integrate_energy(method="cff")
 /// >>> factor = rep.orientations[0].families[0].factors[0]
@@ -522,7 +522,7 @@ fn coefficient_list(coefficients: &BTreeMap<usize, Atom>) -> String {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "SurfaceFactor",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]

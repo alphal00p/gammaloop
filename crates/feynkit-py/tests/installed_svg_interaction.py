@@ -30,19 +30,19 @@ diagram = next(
     candidate
     for candidate in model.process(["scalar_0"], ["scalar_0", "scalar_0"])
     .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=3,
             self_loops=True,
-            bridges=fk.Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            bridges=fk.diagram.Bridges.one_pi_in_loops(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
     .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     .diagrams
     if len(
         {
@@ -139,20 +139,22 @@ print("installed FeynmanDiagram and Subgraph SVG interaction checks passed")
 cross_section = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
     .cross_section(
-        loops=fk.Loops.forward(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+        loops=fk.diagram.Loops.forward(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=2,
             self_loops=True,
-            bridges=fk.Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            bridges=fk.diagram.Bridges.one_pi_in_loops(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
-        cuts=fk.Cuts(blobs=fk.Range.exact(1), spectators=fk.Range.exact(0)),
+        cuts=fk.diagram.Cuts(
+            blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
+        ),
     )
     .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     .diagrams[0]
 )
 snapshot = cross_section.to_json()
@@ -164,9 +166,9 @@ expected = (
     | {("halfedge", half.index) for half in graph.half_edges()}
 )
 for style in (
-    fk.DiagramStyle(show_momentum=True),
-    fk.DiagramStyle(split_initial_state=True, show_momentum=True),
-    fk.DiagramStyle(split_initial_state=False, show_momentum=True),
+    fk.diagram.DiagramStyle(show_momentum=True),
+    fk.diagram.DiagramStyle(split_initial_state=True, show_momentum=True),
+    fk.diagram.DiagramStyle(split_initial_state=False, show_momentum=True),
 ):
     split = style.split_initial_state is not False
     for value in (

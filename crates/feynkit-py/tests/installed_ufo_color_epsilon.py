@@ -52,9 +52,12 @@ for sign in (1, -1):
         model.process(
             [sign * (pdg_base + 1)], [-sign * (pdg_base + 2), -sign * (pdg_base + 3)]
         )
-        .amplitude(loops=fk.Loops.total(0), topology=fk.TopologyRules(max_vertices=1))
+        .amplitude(
+            loops=fk.diagram.Loops.total(0),
+            topology=fk.diagram.TopologyRules(max_vertices=1),
+        )
         .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+        .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     )
     assert len(generated.diagrams) == 1
     color = TensorExpression(

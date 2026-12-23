@@ -63,19 +63,19 @@ model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 diagrams = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
     .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=3,
             self_loops=True,
-            bridges=fk.Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            bridges=fk.diagram.Bridges.one_pi_in_loops(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
     .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     .diagrams
 )
 diagram = next(
@@ -157,20 +157,22 @@ assert fixture_linnest(diagram) == source
 cross_section = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
     .cross_section(
-        loops=fk.Loops.forward(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+        loops=fk.diagram.Loops.forward(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=2,
             self_loops=True,
-            bridges=fk.Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            bridges=fk.diagram.Bridges.one_pi_in_loops(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
-        cuts=fk.Cuts(blobs=fk.Range.exact(1), spectators=fk.Range.exact(0)),
+        cuts=fk.diagram.Cuts(
+            blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
+        ),
     )
     .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    .build(fk.diagram.NumeratorOptions(naming=fk.diagram.Naming.named("D")))
     .diagrams[0]
 )
 snapshot = cross_section.to_json()
@@ -202,13 +204,15 @@ basis = diagram.loop_momentum_basis
 config = rendering.RenderSettings(
     layouts=rendering.LayoutSettings(impred_steps=40, impred_pull=1.5),
 )
-style = fk.DiagramStyle(
+style = fk.diagram.DiagramStyle(
     show_particle=False,
     show_edge_index=True,
 )
 assert (
     external_metrics_snapshot(
-        diagram.render(style=fk.DiagramStyle(show_momentum=True, momentum_arrows=True))
+        diagram.render(
+            style=fk.diagram.DiagramStyle(show_momentum=True, momentum_arrows=True)
+        )
     ).to_svg()
     == external_metrics_snapshot(diagram.render(lmb=basis)).to_svg()
 )
@@ -242,7 +246,7 @@ foreign = fk.FeynmanDiagram.from_json(model, snapshot).loop_momentum_basis
 for render in (diagram.render, diagram.to_html, diagram.to_linnest):
     try:
         render(lmb=foreign)
-    except fk.DiagramError as error:
+    except fk.diagram.DiagramError as error:
         assert "different diagram" in str(error)
     else:
         raise AssertionError("foreign momentum bases must be rejected")
@@ -264,7 +268,7 @@ assert (
     "<figure"
     in external_metrics_snapshot(
         diagram.render(
-            style=fk.DiagramStyle(show_momentum=True, momentum_arrows=True),
+            style=fk.diagram.DiagramStyle(show_momentum=True, momentum_arrows=True),
             config=config,
         )
     ).to_html()
@@ -274,12 +278,14 @@ print("installed rendering options and momentum checks passed")
 # Index controls must survive the native diagram-to-renderer boundary.
 unlabelled = ET.fromstring(
     external_metrics_snapshot(
-        diagram.render(style=fk.DiagramStyle(show_particle=False))
+        diagram.render(style=fk.diagram.DiagramStyle(show_particle=False))
     ).to_svg()
 )
 indexed = ET.fromstring(
     external_metrics_snapshot(
-        diagram.render(style=fk.DiagramStyle(show_particle=False, show_node_index=True))
+        diagram.render(
+            style=fk.diagram.DiagramStyle(show_particle=False, show_node_index=True)
+        )
     ).to_svg()
 )
 assert len(indexed.findall(".//{http://www.w3.org/1998/Math/MathML}math")) > len(

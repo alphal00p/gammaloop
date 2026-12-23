@@ -57,7 +57,7 @@ use crate::error;
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "TensorReducer",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.tensor",
     frozen,
     from_py_object
 )]
@@ -161,7 +161,7 @@ impl PyTensorReducer {
     /// >>> from symbolica import S, E
     /// >>> from symbolica.community import hepkit as hep
     /// >>> model = hep.Model.phi4()
-    /// >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.Loops.total(2)).generate().build().diagrams[0]
+    /// >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.diagram.Loops.total(2)).generate().build().diagrams[0]
     /// >>> reducer = hep.TensorReducer(E("4"), integrated=[E("gammalooprs::Q")])
     /// >>> reduced = reducer.reduce(vacuum_diagram.numerator_expression().to_expression())
     ///

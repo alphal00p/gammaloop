@@ -186,17 +186,21 @@ for variant, lorentz, local_coupling in [
             generated = (
                 stage_model.process(incoming, outgoing)
                 .amplitude(
-                    loops=hep.Loops.total(loops),
-                    topology=hep.TopologyRules(
+                    loops=hep.diagram.Loops.total(loops),
+                    topology=hep.diagram.TopologyRules(
                         max_vertices=len(incoming) + len(outgoing) if loops else 1,
                         bridges=Bridges.at_most(0),
                     ),
-                    orders=hep.Orders(
-                        plain=({"CT": hep.Range.exact(1)} if not loops else None)
+                    orders=hep.diagram.Orders(
+                        plain=(
+                            {"CT": hep.diagram.Range.exact(1)} if not loops else None
+                        )
                     ),
                 )
                 .generate()
-                .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+                .build(
+                    hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D"))
+                )
             )
             diagrams[kind] = generated.diagrams
             assert len(generated.diagrams) == (bare_count if loops else ct_count), (

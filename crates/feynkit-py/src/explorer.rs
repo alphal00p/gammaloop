@@ -78,7 +78,7 @@ impl Source {
 
     fn kind(&self) -> &'static str {
         match self {
-            Self::Discovered(_) => "discovered",
+            Self::Discovered(_) => "generated",
             Self::Routed(_) => "routed",
             Self::Built(_) => "built",
             Self::Amplitude(_) => "amplitude",
@@ -103,7 +103,7 @@ impl Source {
 
     fn stage(&self) -> &'static str {
         match self {
-            Self::Discovered(_) => "compact discoveries, no numerators",
+            Self::Discovered(_) => "compact diagrams, no numerators",
             Self::Routed(_) => "signed routing, no numerators",
             Self::Built(_) => "constructed numerators",
             Self::Amplitude(_) => "coherent sum of weighted operators",
@@ -137,7 +137,7 @@ impl Source {
         }
     }
 
-    /// The discovery inventory and the position of `diagram` in it, while retained.
+    /// The generated inventory and the position of `diagram` in it, while retained.
     fn origin(&self, diagram: usize) -> Option<(&DiagramSet, usize)> {
         match self {
             Self::Discovered(set) => Some((set, diagram)),
@@ -163,7 +163,7 @@ impl Source {
         }
     }
 
-    /// Valid Python for skeleton `number`, which only a discovery set exposes.
+    /// Valid Python for skeleton `number`, which only a generated diagram set exposes.
     fn skeleton_selector(&self, number: usize) -> Option<String> {
         match self {
             Self::Discovered(_) => Some(format!("diagrams.skeletons[{number}]")),
@@ -2833,7 +2833,7 @@ pub(crate) fn prepared_gallery(
             "incomplete"
         }
     );
-    gallery("Discovered diagrams", &subtitle, drawings, set.len())
+    gallery("Generated diagrams", &subtitle, drawings, set.len())
 }
 
 /// The preview gallery of signed routed geometries, with their momenta.
@@ -2880,7 +2880,7 @@ pub(crate) fn routed_gallery(
 /// notebook display: neither exported from the module nor part of the stubs.
 #[pyclass(
     name = "_CollectionExplorer",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen
 )]
 pub(crate) struct PyCollectionExplorer {
@@ -3382,7 +3382,7 @@ def drawing(selection):
 
 model = fk.Model.standard_model()
 request = model.process(["g", "g"], ["H", "g"]).amplitude(
-    loops=1, orders={"QCD": 3}, topology=fk.TopologyRules.amputated())
+    loops=1, orders={"QCD": 3}, topology=fk.diagram.TopologyRules.amputated())
 discovered = request.generate()
 routed = discovered.route(naming="D")
 "##;
@@ -3614,7 +3614,7 @@ assert next(row for row in view["list"]["rows"] if row["active"])["label"] == "S
 assert view["query"]["notice"] is None
 
 # A selection keeps the skeleton numbers of the discoveries it came from.
-chosen = routed.select(fk.Selection(select=[name]))
+chosen = routed.select(fk.diagram.Selection(select=[name]))
 view = Browser(chosen).view
 assert view["counts"][0] == "1 diagram" and view["selection"]["title"] == name
 number = int(view["list"]["rows"][0]["label"][1:])
@@ -3686,7 +3686,7 @@ plain = {"text/plain": "DiagramView(awaiting browser measurement)"}
 assert built._repr_mimebundle_(include=["text/plain"]) == plain
 
 # Grouping releases the skeletons, so rows fall back to counts of the diagrams themselves.
-grouped = built.group(fk.Grouping("identical"))
+grouped = built.group(fk.diagram.Grouping("identical"))
 browser = Browser(grouped)
 assert browser.view["drawer"]["wireframe"] is None
 assert browser.view["list"]["rows"][0]["thumbnail"].startswith("<svg")
@@ -3892,7 +3892,7 @@ with Unavailable("anywidget", "marimo"):
         assert gallery.count("data-feynkit-drawing") >= 2
         assert f"Showing 2 of {len(collection)} diagrams" in gallery
 
-    empty = routed.select(fk.Selection(select=[]))
+    empty = routed.select(fk.diagram.Selection(select=[]))
     assert "No diagrams retained." in empty._repr_html_()
     assert "No diagrams retained." in empty.render().to_html()
     assert empty._mime_()[0] == "text/html"
@@ -3930,11 +3930,11 @@ with Unavailable("typst"):
         assert all(f">{name}<" in item.render().to_svg() for name in names), names
 
     # Style follows the shared settings; momenta exist only after routing.
-    plain = fk.DiagramStyle(show_particle=False, show_momentum=False, momentum_arrows=False)
+    plain = fk.diagram.DiagramStyle(show_particle=False, show_momentum=False, momentum_arrows=False)
     for item in (skeleton, diagram, geometry):
         assert "<mi>k</mi>" not in item.render(style=plain).to_svg()
     assert "<mi>k</mi>" in geometry.render().to_svg()
-    indexed = fk.DiagramStyle(show_edge_index=True, show_node_index=True)
+    indexed = fk.diagram.DiagramStyle(show_edge_index=True, show_node_index=True)
     for item in (skeleton, diagram, geometry):
         svg = item.render(style=indexed).to_svg()
         assert '<mi mathvariant="normal">v</mi>' in svg and '<mi mathvariant="normal">e</mi>' in svg
@@ -4110,7 +4110,7 @@ with Unavailable("marimo"):
     assert w_amp.selected_index == 0 and w_amp.value.name == amplitude.diagrams[0].name
 
     # Empty collections still create a valid widget with value=None.
-    empty = routed.select(fk.Selection(select=[]))
+    empty = routed.select(fk.diagram.Selection(select=[]))
     w_empty = empty.widget()
     assert w_empty.selected_index is None and w_empty.value is None
 

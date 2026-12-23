@@ -56,7 +56,7 @@ use crate::kinematics::PyKinematics;
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "IntegralFamily",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.integrals",
     frozen,
     from_py_object
 )]
@@ -92,7 +92,7 @@ impl PyIntegralFamily {
     /// >>> from symbolica.community import hepkit as hep, graph
     /// >>> model = hep.Model.phi4()
     /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-    /// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    /// >>> result = process.amplitude(loops=hep.diagram.Loops.total(1), topology=hep.diagram.TopologyRules(bridges=hep.diagram.Bridges.one_pi_in_loops(), self_energies=hep.diagram.Veto.all(), tadpoles=hep.diagram.Veto.all(), snails=hep.diagram.Veto.massless())).generate().build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
     /// >>> diagram = result.diagrams[0]
     /// >>> family = hep.IntegralFamily.from_diagram(diagram)
     /// >>> assert family.is_complete
@@ -890,7 +890,7 @@ impl PyIntegralFamily {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "IntegralMapping",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.integrals",
     frozen,
     from_py_object
 )]
@@ -994,7 +994,7 @@ impl PyIntegralMapping {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "PropagatorMapping",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.integrals",
     frozen,
     from_py_object
 )]

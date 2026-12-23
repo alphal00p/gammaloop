@@ -151,7 +151,7 @@ def check_staged_snapshots():
     for incoming, outgoing in ((["u", "u~"], ["g", "g"]), (["e-", "e+"], ["a", "a"])):
         discovered = (
             standard_model.process(incoming, outgoing)
-            .amplitude(loops=hep.Loops.total(0))
+            .amplitude(loops=hep.diagram.Loops.total(0))
             .generate()
         )
         names = incoming + outgoing
@@ -195,33 +195,43 @@ def check_staged_snapshots():
                 if detail[end] is not None
             ]
             assert all(isinstance(hedge, int) for hedge in hedges)
-            assert len(set(hedges)) == len(hedges) == sum(
-                (detail["source"] is not None) + (detail["sink"] is not None)
-                for detail in routed_edges
+            assert (
+                len(set(hedges))
+                == len(hedges)
+                == sum(
+                    (detail["source"] is not None) + (detail["sink"] is not None)
+                    for detail in routed_edges
+                )
             )
         assert charged == 2 * len(built)
 
     scalar_model = hep.Model.phi3()
     vetoes = dict(
-        bridges=hep.Bridges.one_pi_in_loops(),
-        self_energies=hep.Veto.all(),
-        tadpoles=hep.Veto.all(),
-        snails=hep.Veto.massless(),
+        bridges=hep.diagram.Bridges.one_pi_in_loops(),
+        self_energies=hep.diagram.Veto.all(),
+        tadpoles=hep.diagram.Veto.all(),
+        snails=hep.diagram.Veto.massless(),
     )
     sewn = (
         scalar_model.process(["phi"], ["phi", "phi"])
         .cross_section(
-            loops=hep.Loops.forward(1),
-            topology=hep.TopologyRules(max_vertices=2, self_loops=True, **vetoes),
-            cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)),
+            loops=hep.diagram.Loops.forward(1),
+            topology=hep.diagram.TopologyRules(
+                max_vertices=2, self_loops=True, **vetoes
+            ),
+            cuts=hep.diagram.Cuts(
+                blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)
+            ),
         )
         .generate()
         .route(naming="X")[0]
     )
     unsplit = drawn_edges(
-        sewn.render(style=hep.DiagramStyle(split_initial_state=False))
+        sewn.render(style=hep.diagram.DiagramStyle(split_initial_state=False))
     )
-    split = drawn_edges(sewn.render(style=hep.DiagramStyle(split_initial_state=True)))
+    split = drawn_edges(
+        sewn.render(style=hep.diagram.DiagramStyle(split_initial_state=True))
+    )
     sewn_names = [
         name
         for name, detail in unsplit.items()
@@ -241,7 +251,10 @@ def check_staged_snapshots():
 
     triangle = (
         scalar_model.process(["phi"], ["phi", "phi"])
-        .amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(**vetoes))
+        .amplitude(
+            loops=hep.diagram.Loops.total(1),
+            topology=hep.diagram.TopologyRules(**vetoes),
+        )
         .generate()
     )
     default = triangle.route(naming="L")[0]
@@ -257,9 +270,9 @@ def check_staged_snapshots():
         for detail in edges.values()
         if "external-state" not in detail and detail["edge"] not in default_carriers
     )
-    pinned = triangle.route(
-        naming="L", loop_momentum_bases=[(default.name, [chosen])]
-    )[0]
+    pinned = triangle.route(naming="L", loop_momentum_bases=[(default.name, [chosen])])[
+        0
+    ]
     assert pinned.name == default.name
     assert pinned.loop_momentum_basis.loop_edges == [chosen]
     assert carriers(pinned)[0] == {chosen}
@@ -302,7 +315,7 @@ try:
         else:
             raise AssertionError(f"invalid settings accepted: {keywords}")
     try:
-        hep.DiagramStyle(show_partcle=False)
+        hep.diagram.DiagramStyle(show_partcle=False)
     except TypeError:
         pass
     else:
@@ -401,16 +414,16 @@ try:
     ET.fromstring(external_metrics_snapshot(model.process([], []).render()).to_svg())
     amplitude = (
         process.amplitude(
-            loops=hep.Loops.total(2),
-            topology=hep.TopologyRules(
-                bridges=hep.Bridges.one_pi_in_loops(),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+            loops=hep.diagram.Loops.total(2),
+            topology=hep.diagram.TopologyRules(
+                bridges=hep.diagram.Bridges.one_pi_in_loops(),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))
         .into_amplitude()
     )
     assert len(amplitude.diagrams) == 48
@@ -492,7 +505,7 @@ try:
         .split()
     )
     assert float(titled_bounds[3]) > float(untitled_bounds[3])
-    style = hep.DiagramStyle(show_particle=False, show_node_index=True)
+    style = hep.diagram.DiagramStyle(show_particle=False, show_node_index=True)
     basis = diagram.loop_momentum_basis
     view = diagram.render(style=style, lmb=basis)
     drawing = external_metrics_snapshot(view)
@@ -507,7 +520,7 @@ try:
                 config=render.RenderSettings(
                     layouts=render.LayoutSettings(impred_steps=2)
                 ),
-                style=hep.DiagramStyle(show_particle=False),
+                style=hep.diagram.DiagramStyle(show_particle=False),
             )
         ).to_svg()
     )
@@ -518,7 +531,7 @@ try:
     # The remaining graph types also render without Typst graph plugins.
     ET.fromstring(
         external_metrics_snapshot(
-            process.render(style=hep.DiagramStyle(show_particle=False))
+            process.render(style=hep.diagram.DiagramStyle(show_particle=False))
         ).to_svg()
     )
     network = spenso.TensorNetwork(spenso.TensorExpression(S("direct_svg_test::x") + 2))
@@ -532,34 +545,36 @@ try:
     cross = (
         scalar.process(["phi"], ["phi", "phi"])
         .cross_section(
-            loops=hep.Loops.forward(1),
-            topology=hep.TopologyRules(
+            loops=hep.diagram.Loops.forward(1),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=2,
                 self_loops=True,
-                bridges=hep.Bridges.one_pi_in_loops(),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+                bridges=hep.diagram.Bridges.one_pi_in_loops(),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
-            cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)),
+            cuts=hep.diagram.Cuts(
+                blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)
+            ),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))[0]
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))[0]
     )
     original = cross.to_json()
     tree = (
         scalar.process(["phi"], ["phi", "phi"])
         .amplitude(
-            loops=hep.Loops.total(0),
-            topology=hep.TopologyRules(
-                bridges=hep.Bridges.one_pi_in_loops(),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+            loops=hep.diagram.Loops.total(0),
+            topology=hep.diagram.TopologyRules(
+                bridges=hep.diagram.Bridges.one_pi_in_loops(),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))[0]
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))[0]
     )
     exported = [cross, tree]
     restored = hep.FeynmanDiagram.from_dot_set(
@@ -576,7 +591,7 @@ try:
     for invalid in ("digraph broken {", diagram.to_dot()):
         try:
             hep.FeynmanDiagram.from_dot_set(scalar, cross.to_dot() + "\n" + invalid)
-        except hep.DiagramError:
+        except hep.diagram.DiagramError:
             pass
         else:
             raise AssertionError("invalid DOT collection was partially imported")
@@ -591,7 +606,7 @@ try:
     assert full.subgraph(empty).half_edge_indices() == []
     assert (~empty).half_edge_indices() == full.half_edge_indices()
     for half in cross.half_edges:
-        assert isinstance(half, hep.DiagramHalfEdge)
+        assert isinstance(half, hep.diagram.DiagramHalfEdge)
         assert half.flow in {"source", "sink"}
         selected = cross.subgraph(half_edges=[half.id])
         assert selected.half_edge_indices() == [half.id]
@@ -607,13 +622,13 @@ try:
         )
     internal = cross.filter(edge=lambda edge: not edge.is_external)
     assert not internal.filter(edge=lambda edge: edge.is_external)
-    assert isinstance(internal.boundary(), hep.Subgraph)
-    assert isinstance(full.bridges(), hep.Subgraph)
+    assert isinstance(internal.boundary(), hep.diagram.Subgraph)
+    assert isinstance(full.bridges(), hep.diagram.Subgraph)
     cycles, covered = full.cycle_basis()
     # Sewn initial-state carriers participate in structural cycles but are
     # excluded from the physical momentum-basis loop count.
     assert len(cycles) == len(full.edges) - len(full.vertices) + 1
-    assert all(isinstance(cycle, hep.Subgraph) for cycle in cycles)
+    assert all(isinstance(cycle, hep.diagram.Subgraph) for cycle in cycles)
     assert covered.loop_count == 0 and covered.is_connected()
     assert len(covered.edges) == len(full.vertices) - 1
     forests = full.all_spanning_forests()
@@ -623,7 +638,9 @@ try:
     )
     assert full.all_bonds() and full.all_bonds(min_size=99) == []
     partitions = full.all_cuts([0], [1])
-    assert partitions and all(isinstance(cut, hep.CutPartition) for cut in partitions)
+    assert partitions and all(
+        isinstance(cut, hep.diagram.CutPartition) for cut in partitions
+    )
     for cut in partitions:
         assert cut.source_side.vertices[0].id == 0
         assert cut.target_side.vertices[0].id == 1
@@ -633,7 +650,7 @@ try:
         assert not (cut.boundary_left & cut.boundary_right)
     for traverse in (full.depth_first_traverse, full.breadth_first_traverse):
         tree = traverse(0)
-        assert isinstance(tree, hep.TraversalTree)
+        assert isinstance(tree, hep.diagram.TraversalTree)
         assert [vertex.id for vertex in tree.nodes] == [0, 1]
         assert tree.parent(0) is None and tree.parent(1).id == 0
         assert [vertex.id for vertex in tree.children(0)] == [1]
@@ -718,18 +735,18 @@ try:
         hep.Model.phi4()
         .process(["phi"], ["phi"])
         .amplitude(
-            loops=hep.Loops.total(1),
-            topology=hep.TopologyRules(
+            loops=hep.diagram.Loops.total(1),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=1,
                 self_loops=True,
-                bridges=hep.Bridges.one_pi_in_loops(),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+                bridges=hep.diagram.Bridges.one_pi_in_loops(),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
         )
         .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))[0]
+        .build(hep.diagram.NumeratorOptions(naming=hep.diagram.Naming.named("D")))[0]
     )
     assert len(tadpole.cycle_basis()[0]) == 1
     for traverse in (tadpole.depth_first_traverse, tadpole.breadth_first_traverse):
@@ -742,7 +759,7 @@ try:
     sewn_identities = None
     for split in (False, True):
         svg = external_metrics_snapshot(
-            cross.render(style=hep.DiagramStyle(split_initial_state=split))
+            cross.render(style=hep.diagram.DiagramStyle(split_initial_state=split))
         ).to_svg()
         root = ET.fromstring(svg)
         targets = [n for n in root.iter() if "data-linnet-kind" in n.attrib]

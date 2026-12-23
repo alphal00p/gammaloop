@@ -31,7 +31,7 @@ use crate::model::{PyModel, PyParameterCard};
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "UfoLoadDiagnostics",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.ufo",
     frozen,
     from_py_object
 )]
@@ -322,7 +322,7 @@ impl PyUfoLoadDiagnostics {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "LoadedModel",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.ufo",
     frozen,
     from_py_object
 )]
@@ -473,7 +473,7 @@ impl PyLoadedModel {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "UfoLoader",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.ufo",
     frozen,
     from_py_object
 )]
@@ -656,7 +656,7 @@ loaded = fk.UfoLoader(
     wrap_indices_in_lorentz_structures=False,
 ).load(MODEL_PATH)
 diagnostics = loaded.diagnostics
-assert isinstance(diagnostics, fk.UfoLoadDiagnostics)
+assert isinstance(diagnostics, fk.ufo.UfoLoadDiagnostics)
 assert str(diagnostics.source) == MODEL_PATH
 assert diagnostics.restriction_name == "massless"
 assert diagnostics.simplify_model is False
