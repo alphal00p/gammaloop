@@ -72,6 +72,7 @@ use crate::{
     subtraction::{
         RstarTDependenceEvaluator, RstarTDependenceInput, evaluate_integrated_ct_normalisation,
         evaluate_integrated_ct_normalisation_dual, evaluate_uv_damper, evaluate_uv_damper_dual,
+        evaluate_uv_damper_slope, evaluate_uv_damper_slope_dual,
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
     utils::{
@@ -608,6 +609,16 @@ fn evaluate_threshold_helper_single<
         &threshold_params.uv_damp_minus,
         t_variable,
     );
+    extend_plain_helper_real_params(
+        &mut helper_params,
+        &threshold_params.uv_damp_slope_plus,
+        t_variable,
+    );
+    extend_plain_helper_real_params(
+        &mut helper_params,
+        &threshold_params.uv_damp_slope_minus,
+        t_variable,
+    );
     extend_plain_helper_real_params(&mut helper_params, &threshold_params.h_function, t_variable);
 
     debug!(
@@ -720,6 +731,16 @@ fn evaluate_threshold_helper_iterated<
     );
     extend_plain_helper_real_params(
         &mut helper_params,
+        &left_threshold_params.uv_damp_slope_plus,
+        t_variable,
+    );
+    extend_plain_helper_real_params(
+        &mut helper_params,
+        &left_threshold_params.uv_damp_slope_minus,
+        t_variable,
+    );
+    extend_plain_helper_real_params(
+        &mut helper_params,
         &left_threshold_params.h_function,
         t_variable,
     );
@@ -742,6 +763,16 @@ fn evaluate_threshold_helper_iterated<
     extend_plain_helper_real_params(
         &mut helper_params,
         &right_threshold_params.uv_damp_minus,
+        t_variable,
+    );
+    extend_plain_helper_real_params(
+        &mut helper_params,
+        &right_threshold_params.uv_damp_slope_plus,
+        t_variable,
+    );
+    extend_plain_helper_real_params(
+        &mut helper_params,
+        &right_threshold_params.uv_damp_slope_minus,
         t_variable,
     );
     extend_plain_helper_real_params(
@@ -4451,6 +4482,18 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 e_cm,
                 uv_localisation_settings,
             )),
+            uv_damp_slope_plus: DualOrNot::NonDual(evaluate_uv_damper_slope(
+                &radius,
+                &radius_star,
+                e_cm,
+                uv_localisation_settings,
+            )),
+            uv_damp_slope_minus: DualOrNot::NonDual(evaluate_uv_damper_slope(
+                &-radius.clone(),
+                &radius_star,
+                e_cm,
+                uv_localisation_settings,
+            )),
             h_function: DualOrNot::NonDual(evaluate_integrated_ct_normalisation(
                 &radius,
                 &radius_star,
@@ -4522,6 +4565,18 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 uv_localisation_settings,
             )),
             uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
+                &-geometry.radius.clone(),
+                &geometry.radius_star,
+                e_cm,
+                uv_localisation_settings,
+            )),
+            uv_damp_slope_plus: DualOrNot::Dual(evaluate_uv_damper_slope_dual(
+                &geometry.radius,
+                &geometry.radius_star,
+                e_cm,
+                uv_localisation_settings,
+            )),
+            uv_damp_slope_minus: DualOrNot::Dual(evaluate_uv_damper_slope_dual(
                 &-geometry.radius.clone(),
                 &geometry.radius_star,
                 e_cm,
@@ -4605,6 +4660,18 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 uv_localisation_settings,
             )),
             uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
+                &-geometry.radius.clone(),
+                &geometry.radius_star,
+                e_cm,
+                uv_localisation_settings,
+            )),
+            uv_damp_slope_plus: DualOrNot::Dual(evaluate_uv_damper_slope_dual(
+                &geometry.radius,
+                &geometry.radius_star,
+                e_cm,
+                uv_localisation_settings,
+            )),
+            uv_damp_slope_minus: DualOrNot::Dual(evaluate_uv_damper_slope_dual(
                 &-geometry.radius.clone(),
                 &geometry.radius_star,
                 e_cm,
