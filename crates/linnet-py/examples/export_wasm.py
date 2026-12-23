@@ -172,6 +172,7 @@ NOTEBOOKS = (
             ("03_kinematics_and_jets_marimo", "kinematics"),
             ("04_ufo_loading_marimo", "ufo"),
             ("05_four_loop_numerator_marimo", "four-loop-numerator"),
+            ("06_amplitudes_and_squared_matrix_elements_marimo", "amplitudes"),
             ("07_tensor_reduction_marimo", "tensor-reduction"),
             ("08_numerical_cff_ltd_marimo", "numerical-integration"),
         )

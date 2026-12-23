@@ -15586,13 +15586,13 @@ mod tests {
             SitePage::new("reference/", "Reference", "Reference"),
             SitePage::new("reference/python/", "Python API", "Reference"),
             SitePage::new(
-                "reference/python/feynkit-community/",
-                "symbolica.community.hepkit Python API",
+                "reference/python/hepkit-diagram/",
+                "symbolica.community.hepkit.diagram Python API",
                 "Reference",
             ),
         ];
         let symbol = SitePage::new(
-            "reference/python/feynkit-community/FeynmanDiagram/",
+            "reference/python/hepkit-diagram/FeynmanDiagram/",
             "FeynmanDiagram",
             "Python API",
         );
@@ -15605,7 +15605,7 @@ mod tests {
         );
         assert_eq!(
             crumbs,
-            "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"../../../../\">FeynKit</a> / <a href=\"../../../../reference/\">Reference</a> / <a href=\"../../../../reference/python/\">Python API</a> / <a href=\"../../../../reference/python/feynkit-community/\">symbolica.community.hepkit</a> / FeynmanDiagram</nav>"
+            "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\"><a href=\"../../../../\">FeynKit</a> / <a href=\"../../../../reference/\">Reference</a> / <a href=\"../../../../reference/python/\">Python API</a> / <a href=\"../../../../reference/python/hepkit-diagram/\">symbolica.community.hepkit.diagram</a> / FeynmanDiagram</nav>"
         );
 
         let quickstart = SitePage::new("quickstart/python/", "Python quickstart", "Start here");

@@ -593,7 +593,7 @@ try:
         # Exercise the LaTeX-only MIME path through the real MiTeX compiler.
         replace_code(
             content,
-            "from symbolica.community import hepkit as hep\nhep.ThreeMomentum(1.0, 0.0, 0.0).cross(hep.ThreeMomentum(0.0, 1.0, 0.0))",
+            "from symbolica.community import hepkit as hep\nhep.kinematics.ThreeMomentum(1.0, 0.0, 0.0).cross(hep.kinematics.ThreeMomentum(0.0, 1.0, 0.0))",
         )
         cell.get_by_role("button", name="Run example", exact=True).click()
         expect(cell).to_have_attribute("data-cell-state", "success", timeout=120000)

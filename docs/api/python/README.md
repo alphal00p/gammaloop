@@ -18,8 +18,12 @@ Python distributions.
 Regenerate each inventory in a separate Cargo invocation:
 
 ```sh
-cargo run --locked -p alphal00p-docs-python-exporter --features feynkit -- \
-  feynkit-community docs/api/python/feynkit-community.pyi
+for component in feynkit-community hepkit-model hepkit-ufo hepkit-diagram \
+  hepkit-amplitude hepkit-kinematics hepkit-observables hepkit-energy \
+  hepkit-integrals hepkit-tensor; do
+  cargo run --locked -p alphal00p-docs-python-exporter --features feynkit -- \
+    "$component" "docs/api/python/$component.pyi"
+done
 cargo run --locked -p alphal00p-docs-python-exporter --features gammaloop -- \
   gammaloop-python docs/api/python/gammaloop-python.pyi
 cargo run --locked -p alphal00p-docs-python-exporter --features linnet -- \
@@ -36,9 +40,19 @@ isolated inventories. The Vakint invocation also compares StubInfo
 with the single declaration used by production registration and with the names
 actually installed into a fresh community module.
 
-The FeynKit invocation also checks the registered runtime exports, documentation
-coverage, and example syntax. Its package stub includes the default UFO
-bindings and supplies the documentation's downloadable copy.
+FeynKit's `symbolica.community.hepkit` package is split into domain submodules.
+`feynkit-community.pyi` documents the package front door: `Symbols`,
+`FeynkitError`, and explicit re-exports of the submodules and their headline
+entry points. Each `hepkit-<name>.pyi` documents the submodule
+`symbolica.community.hepkit.<name>`. All of them are relative symlinks to the
+stubs shipped in `crates/feynkit-py/python/symbolica/community/hepkit/`
+(`__init__.pyi` and `<name>.pyi`), which
+`cargo run --locked -p feynkit-py --features python-stubs --bin feynkit-stubgen`
+regenerates together. Each FeynKit invocation also checks that module's
+registered runtime exports, including the explicit re-exports, against its
+stub, and the shared inventory checks documentation coverage and example
+syntax. The stubs include the default UFO bindings and supply the
+documentation's downloadable copies.
 See the [FeynKit manual](../../products/feynkit/content/overview.typ) for usage.
 
 Linnet generates the graph package stub and its deterministic `__all__`.
@@ -47,9 +61,10 @@ its exports with the native extension.
 
 Do not combine the inventory features: PyO3 stub registration uses a
 process-wide inventory. GammaLoop's additional callable-signature acceptance
-test can be run with:
+test and FeynKit's per-module runtime and snapshot tests can be run with:
 
 ```sh
 cargo test --locked -p alphal00p-docs-python-exporter --features gammaloop \
   gammaloop_runtime_surface_and_signatures_match_the_docs_stub
+cargo test --locked -p alphal00p-docs-python-exporter --features feynkit
 ```

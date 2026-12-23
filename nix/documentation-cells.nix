@@ -29,7 +29,10 @@ let
       (workspaceRoot + "/crates/linnet-py/examples/notebook-cache-worker.js")
       (workspaceRoot + "/docs/api/python")
       (workspaceRoot + "/crates/linnet-py/python/symbolica/community/graph/__init__.pyi")
-      (workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi")
+      # The package stub and one stub per HEPKit domain submodule.
+      (pkgs.lib.fileset.fileFilter (file: file.hasExt "pyi") (
+        workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit"
+      ))
       (workspaceRoot + "/examples/notebooks/symbolica-host/python/symbolica/community/__init__.pyi")
       (workspaceRoot + "/docs/documentation-cells.toml")
       (workspaceRoot + "/crates/linnest/typst")
