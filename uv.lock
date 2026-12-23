@@ -2234,8 +2234,8 @@ wheels = [
 
 [[package]]
 name = "symbolica"
-version = "3.0.1"
-source = { git = "https://github.com/symbolica-dev/symbolica.git?branch=community#8eb7c3729d6abefc916decc1bdf0c06536f8af80" }
+version = "3.0.2"
+source = { git = "https://github.com/symbolica-dev/symbolica.git?branch=community#bea92f65278b84ede962776f857d4ebb885fbc26" }
 
 [[package]]
 name = "terminado"
