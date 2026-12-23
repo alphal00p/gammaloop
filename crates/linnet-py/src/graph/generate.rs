@@ -26,6 +26,8 @@ use super::{
     Ordering, Py, PyAny, PyDict, PyErr, PyGraph, PyModule, PyRef, PyRefMut, PyReferenceError,
     PyResult, PyTraverseError, PyTypeError, PyValueError, PyVisit, Python,
 };
+use crate::render::DrawingPatches;
+use crate::{render, PyDiagramView};
 
 mod callbacks;
 pub use callbacks::{CancelCheck, GenerationCallbacks};
@@ -1383,6 +1385,88 @@ impl PyDiagram {
     }
     fn graph(&self, py: Python<'_>) -> PyResult<PyGraph> {
         self.objects()?.graph(py, self.inner.graph(), |&f| Some(f))
+    }
+    /// Prepare a drawing of this diagram's graph with each edge labelled by its field.
+    ///
+    /// Edges are labelled with `str(edge.data)` when the field is present and its text is
+    /// non-empty. The default title gives the loop count and the automorphism-group order;
+    /// `config` takes precedence, and its selectors fill every drawing field left unset.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> plan = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+    /// ... )
+    /// >>> diagram = next(iter(plan.diagrams()))
+    /// >>> view = diagram.render(config=g.RenderSettings(title="Gluon self-energy"))
+    /// >>> assert "DiagramView" in repr(view)
+    #[pyo3(signature = (*, config=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "RenderSettings | None"))] config: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<PyDiagramView> {
+        let graph = Py::new(py, self.graph(py)?)?;
+        let mut patches = DrawingPatches::titled(format!(
+            "{} \u{b7} |Aut| = {}",
+            render::count_noun(self.inner.loops, "loop"),
+            self.symmetry_factor()?
+        ));
+        {
+            let owner = graph.borrow(py);
+            let state = owner.state.borrow();
+            let state = state.as_ref().expect("a fresh diagram graph is live");
+            for (_, edge, data) in state.graph.iter_edges() {
+                let field = data.data.data.bind(py);
+                if field.is_none() {
+                    continue;
+                }
+                let label = field.str()?.to_string();
+                if !label.is_empty() {
+                    patches.label_edge(edge.0, &label);
+                }
+            }
+        }
+        render::render_graph(py, &graph, config, None, Some(&patches))
+    }
+    /// Show this diagram's labelled graph in Marimo output.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> plan = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+    /// ... )
+    /// >>> mime = next(iter(plan.diagrams()))._mime_()
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.render(py, None)?._mime_(py)
+    }
+    /// Show this diagram's labelled graph in Jupyter output.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> plan = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+    /// ... )
+    /// >>> diagram = next(iter(plan.diagrams()))
+    /// >>> bundle = diagram._repr_mimebundle_(include=["text/plain"])
+    /// >>> assert "DiagramView" in bundle["text/plain"]
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        self.render(py, None)?
+            ._repr_mimebundle_(py, include, exclude)
     }
     /// Hashable native canonical words and key tables; no graph materialization is needed.
     #[gen_stub(override_return_type(type_repr="tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[typing.Any, ...], ...]]", imports=("typing")))]

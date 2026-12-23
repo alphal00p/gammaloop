@@ -405,7 +405,7 @@ pub(crate) fn expression_html(py: Python<'_>, expression: PythonExpression) -> P
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::slice;
 
     use super::{
@@ -428,9 +428,18 @@ mod tests {
         particle_mathml(model.particle(name).unwrap())
     }
 
+    /// Notebook displays inherit the frontend's colors: no hexadecimal color
+    /// literals may appear outside character references such as `&#39;`.
+    pub(crate) fn assert_theme_neutral(fragment: &str) {
+        let hardcoded = fragment
+            .match_indices('#')
+            .any(|(index, _)| !fragment[..index].ends_with('&'));
+        assert!(!hardcoded, "hardcoded color in {fragment}");
+    }
+
     /// Every MathML/HTML fragment must be balanced and free of raw markup
     /// characters inside text; a cheap structural check over our own output.
-    fn assert_well_formed(fragment: &str) {
+    pub(crate) fn assert_well_formed(fragment: &str) {
         let mut stack = Vec::new();
         let mut rest = fragment;
         while let Some(open) = rest.find('<') {

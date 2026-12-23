@@ -20,6 +20,10 @@ use pyo3_stub_gen::derive::gen_stub_pyclass;
 use pyo3_stub_gen::derive::gen_stub_pymethods;
 #[cfg(not(feature = "python-stubs"))]
 use pyo3_stub_gen_derive::remove_gen_stub;
+use std::fmt::Display;
+
+use crate::graph::display;
+use crate::graph::display::{Cell, Row};
 
 /// Exact totals for a generation run, including whether the search completed.
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
@@ -85,6 +89,101 @@ impl PyCounts {
     fn complete(&self) -> bool {
         self.0.complete
     }
+
+    /// Exact totals with their completion status.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> counts = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)
+    /// ... ).count()
+    /// >>> assert repr(counts).startswith("Counts(")
+    fn __repr__(&self) -> String {
+        format!(
+            "Counts(skeletons={}, diagrams={}, sum_inv_aut={}, complete={})",
+            self.0.skeletons,
+            self.0.diagrams,
+            self.0.sum_inv_aut,
+            if self.0.complete { "True" } else { "False" },
+        )
+    }
+
+    /// Print the exact totals in IPython.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> counts = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)
+    /// ... ).count()
+    /// >>> class Printer:
+    /// ...     def text(self, value):
+    /// ...         self.value = value
+    /// >>> printer = Printer()
+    /// >>> counts._repr_pretty_(printer, False)
+    /// >>> assert printer.value == repr(counts)
+    fn _repr_pretty_(&self, printer: &Bound<'_, PyAny>, cycle: bool) -> PyResult<()> {
+        display::pretty(
+            printer,
+            if cycle {
+                "Counts(...)".to_owned()
+            } else {
+                self.__repr__()
+            },
+        )
+    }
+
+    /// Summarize the completion status and exact totals, broken down per loop order, as a
+    /// theme-neutral HTML table.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> counts = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)
+    /// ... ).count()
+    /// >>> html = counts._repr_html_()
+    /// >>> assert "completed" in html and "Total" in html
+    fn _repr_html_(&self) -> String {
+        let counts = &self.0;
+        let mut rows = counts
+            .per_loop
+            .iter()
+            .map(|(loops, counts)| Row {
+                header: loops.to_string(),
+                cells: count_cells(&counts.skeletons, &counts.diagrams, &counts.sum_inv_aut),
+            })
+            .collect::<Vec<_>>();
+        rows.push(Row {
+            header: "Total".to_owned(),
+            cells: count_cells(&counts.skeletons, &counts.diagrams, &counts.sum_inv_aut),
+        });
+        let status = if counts.complete {
+            "completed"
+        } else {
+            "incomplete"
+        };
+        display::summary_card("Diagram counts", Some(status), &COUNT_COLUMNS, &rows)
+    }
+}
+
+/// Column headers of a count table; the first heads the loop-order rows.
+const COUNT_COLUMNS: [&str; 4] = ["Loops", "Skeletons", "Diagrams", "\u{2211} 1/|Aut(D)|"];
+
+fn count_cells(
+    skeletons: &impl Display,
+    diagrams: &impl Display,
+    sum_inv_aut: &impl Display,
+) -> Vec<Cell> {
+    vec![
+        Cell::Number(skeletons.to_string()),
+        Cell::Number(diagrams.to_string()),
+        Cell::Number(sum_inv_aut.to_string()),
+    ]
 }
 
 /// Exact totals for one loop order.
@@ -113,6 +212,76 @@ impl PyLoopCounts {
     #[gen_stub(override_return_type(type_repr = "fractions.Fraction", imports = ("fractions")))]
     fn sum_inv_aut<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         PyCounts::fraction(py, self.0.sum_inv_aut.numer(), self.0.sum_inv_aut.denom())
+    }
+
+    /// Exact totals for this loop order.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> counts = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+    /// ... ).count()
+    /// >>> assert repr(counts.per_loop[1]).startswith("LoopCounts(")
+    fn __repr__(&self) -> String {
+        format!(
+            "LoopCounts(skeletons={}, diagrams={}, sum_inv_aut={})",
+            self.0.skeletons, self.0.diagrams, self.0.sum_inv_aut
+        )
+    }
+
+    /// Print the exact totals of this loop order in IPython.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> counts = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+    /// ... ).count()
+    /// >>> loop = counts.per_loop[1]
+    /// >>> class Printer:
+    /// ...     def text(self, value):
+    /// ...         self.value = value
+    /// >>> printer = Printer()
+    /// >>> loop._repr_pretty_(printer, False)
+    /// >>> assert printer.value == repr(loop)
+    fn _repr_pretty_(&self, printer: &Bound<'_, PyAny>, cycle: bool) -> PyResult<()> {
+        display::pretty(
+            printer,
+            if cycle {
+                "LoopCounts(...)".to_owned()
+            } else {
+                self.__repr__()
+            },
+        )
+    }
+
+    /// Summarize the exact totals of this loop order as a theme-neutral HTML table.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> counts = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+    /// ... ).count()
+    /// >>> assert "Skeletons" in counts.per_loop[1]._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let counts = &self.0;
+        let rows = [
+            ("Skeletons", counts.skeletons.to_string()),
+            ("Diagrams", counts.diagrams.to_string()),
+            (COUNT_COLUMNS[3], counts.sum_inv_aut.to_string()),
+        ]
+        .into_iter()
+        .map(|(header, value)| Row {
+            header: header.to_owned(),
+            cells: vec![Cell::Number(value)],
+        })
+        .collect::<Vec<_>>();
+        display::summary_card("Loop counts", None, &[], &rows)
     }
 }
 

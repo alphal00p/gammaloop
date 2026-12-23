@@ -2740,6 +2740,21 @@ class DiagramEdge:
         >>> edge = diagram.edges[0]
         >>> print(edge)  # shows particle identity, endpoints, and flow direction
         """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render the particle, endpoints, and external or cut status as a notebook card.
+
+        Dangling endpoints are shown as ``external``. External legs show their
+        state and leg index, and edges crossed by physical cuts list those cuts.
+
+        Examples
+        --------
+        Using the setup in the ``DiagramEdge`` class example:
+
+        >>> from IPython.display import display
+        >>> display(edge)
+        >>> assert "Endpoints" in edge._repr_html_()
+        """
     def _repr_pretty_(self, pretty: typing.Any, cycle: builtins.bool) -> None:
         r"""
         Write the edge summary to an IPython pretty printer.
@@ -3418,6 +3433,18 @@ class DiagramVertex:
         >>> vertex = diagram.vertices[0]
         >>> print(vertex)  # includes its external state or interaction rule
         """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render the vertex label, interaction rule, and incident edges as a notebook card.
+
+        Examples
+        --------
+        Using the setup in the ``DiagramVertex`` class example:
+
+        >>> from IPython.display import display
+        >>> display(vertex)
+        >>> assert "Incident edges" in vertex._repr_html_()
+        """
     def _repr_pretty_(self, pretty: typing.Any, cycle: builtins.bool) -> None:
         r"""
         Write the vertex summary to an IPython pretty printer.
@@ -3574,11 +3601,15 @@ class EnergySurface:
         """
     def _repr_html_(self) -> builtins.str:
         r"""
-        Render the stored surface's mathematical definition and E/H category.
+        Render the stored surface's definition, coefficients, and E/H category.
+
+        Energy coefficients map physical edge IDs to their exact :math:`c_e`.
+        The external shift and CFF region vertices are shown when present.
 
         Examples
         --------
         >>> html = surface._repr_html_()
+        >>> assert "Energy coefficients" in html
         """
 
 @typing.final
@@ -5504,6 +5535,25 @@ class FourMomentum:
         Using the setup in the ``FourMomentum`` class example:
 
         >>> latex = momentum._repr_latex_()
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render the components and derived kinematic invariants as a notebook table.
+
+        Shows ``(E, p_x, p_y, p_z)``, the invariant mass squared ``m²``, the
+        mass ``m`` (``—`` for spacelike momenta), the transverse momentum
+        ``p_T``, the rapidity ``y`` and the azimuth ``φ``. The rapidity is
+        defined only for ``E > |p_z|``; it diverges to ``∞`` or ``−∞`` for a
+        lightlike momentum along the beam axis. Undefined values are shown
+        as ``—``.
+
+        Examples
+        --------
+        Using the setup in the ``FourMomentum`` class example:
+
+        >>> from IPython.display import display
+        >>> display(momentum)
+        >>> assert "Four-momentum" in momentum._repr_html_()
         """
     def _repr_pretty_(self, pretty: typing.Any, cycle: builtins.bool) -> None:
         r"""
@@ -7563,7 +7613,11 @@ class LoopMomentumBasis:
         """
     def _repr_html_(self) -> builtins.str:
         r"""
-        Return an HTML table of edge momentum assignments for notebooks.
+        Return an HTML table of edge roles and routed momenta for notebooks.
+
+        A summary line lists the loop, tree, and external edges. Each edge
+        momentum is rendered as mathematics through the same routing as
+        ``DiagramEdge.momentum_expression(lmb=basis)``, without the Lorentz index.
 
         Examples
         --------
@@ -7571,6 +7625,7 @@ class LoopMomentumBasis:
 
         >>> from IPython.display import display
         >>> display(basis)
+        >>> assert "Loop-momentum basis" in basis._repr_html_()
         """
     def _repr_pretty_(self, pretty: typing.Any, cycle: builtins.bool) -> None:
         r"""
@@ -10740,6 +10795,49 @@ class ParameterCard:
         Using the setup in the ``ParameterCard`` class example:
 
         >>> number_of_external_inputs = len(model.default_parameter_card())
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Return a concise summary with the number of stored parameters.
+
+        Examples
+        --------
+        Using the setup in the ``ParameterCard`` class example:
+
+        >>> print(repr(card))
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render parameter names and values as a bounded notebook table.
+
+        Entries are sorted by name. At most 50 rows are shown so notebook display
+        stays responsive for large models; a note counts the omitted entries.
+
+        Examples
+        --------
+        Using the setup in the ``ParameterCard`` class example:
+
+        >>> from IPython.display import display
+        >>> display(card)
+        >>> assert "Parameter card" in card._repr_html_()
+        """
+    def _repr_pretty_(self, pretty: typing.Any, cycle: builtins.bool) -> None:
+        r"""
+        Write the concise parameter-card summary to an IPython pretty printer.
+
+        Examples
+        --------
+        Using the setup in the ``ParameterCard`` class example:
+
+        >>> from IPython.lib.pretty import pretty
+        >>> text = pretty(card)
+
+        Parameters
+        ----------
+        pretty : object
+            The IPython pretty-printer object.
+        cycle : bool
+            Whether this object is part of a recursive formatting cycle.
         """
 
 @typing.final
@@ -14852,6 +14950,23 @@ class ThreeMomentum:
 
         >>> latex = momentum._repr_latex_()
         """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render the components and derived collider quantities as a notebook table.
+
+        Shows ``p_x``, ``p_y``, ``p_z``, the norm ``|p|``, the transverse
+        momentum ``p_T``, the pseudorapidity ``η`` and the azimuth ``φ``.
+        On the beam axis ``η`` diverges and is shown as ``∞`` or ``−∞``;
+        undefined values, such as ``η`` of the zero momentum, are shown as ``—``.
+
+        Examples
+        --------
+        Using the setup in the ``ThreeMomentum`` class example:
+
+        >>> from IPython.display import display
+        >>> display(momentum)
+        >>> assert "Three-momentum" in momentum._repr_html_()
+        """
     def _repr_pretty_(self, pretty: typing.Any, cycle: builtins.bool) -> None:
         r"""
         Write the constructor-style form to an IPython pretty printer.
@@ -15336,7 +15451,10 @@ class UfoLoadDiagnostics:
         """
     def _repr_html_(self) -> builtins.str:
         r"""
-        Render the UFO source and imported object counts as a notebook table.
+        Render the UFO source, normalization options, and imported counts as a notebook card.
+
+        Zero counts are omitted; the ``simplified`` and ``wrapped Lorentz
+        indices`` options are always shown.
 
         Examples
         --------
@@ -15344,6 +15462,7 @@ class UfoLoadDiagnostics:
 
         >>> from IPython.display import display
         >>> display(diagnostics)
+        >>> assert "UFO import" in diagnostics._repr_html_()
         """
     def _repr_pretty_(self, pretty: typing.Any, cycle: builtins.bool) -> None:
         r"""

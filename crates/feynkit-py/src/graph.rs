@@ -10,8 +10,8 @@ use feynkit_graph::expressions::{GraphExpressions, PropagatorSymbols};
 use feynkit_graph::symbols;
 use feynkit_graph::{
     DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
-    DiagramThresholdCandidate, DiagramVertex, FeynmanDiagram, LoopMomentumBasis, MomentumSignature,
-    NumeratorInterface,
+    DiagramThresholdCandidate, DiagramVertex, EdgeId, FeynmanDiagram, LoopMomentumBasis,
+    MomentumSignature, NumeratorInterface, VertexId,
 };
 use feynkit_model::Model;
 use feynkit_tensor::FeynmanDiagramTensorExt;
@@ -93,6 +93,20 @@ pub struct PyDiagramVertex {
     id: usize,
     inner: DiagramVertex,
     model: Arc<Model>,
+    diagram: Arc<FeynmanDiagram>,
+}
+
+impl PyDiagramVertex {
+    /// Stable IDs of the diagram edges attached to this vertex, in edge order.
+    /// A self-loop appears once.
+    fn incident_edges(&self) -> Vec<usize> {
+        let vertex = Some(VertexId(self.id));
+        self.diagram
+            .edges()
+            .filter(|(_, endpoints, _)| endpoints.source == vertex || endpoints.target == vertex)
+            .map(|(edge, _, _)| edge.0)
+            .collect()
+    }
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -180,6 +194,39 @@ impl PyDiagramVertex {
             "DiagramVertex(id={}, name={:?}, interaction={:?})",
             self.id, self.inner.name, self.inner.interaction
         )
+    }
+
+    /// Render the vertex label, interaction rule, and incident edges as a notebook card.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``DiagramVertex`` class example:
+    ///
+    /// >>> from IPython.display import display
+    /// >>> display(vertex)
+    /// >>> assert "Incident edges" in vertex._repr_html_()
+    fn _repr_html_(&self) -> PyResult<String> {
+        let mut rows = Vec::new();
+        if !self.inner.name.is_empty() {
+            rows.push(("Label", display::escape_html(&self.inner.name)));
+        }
+        let interaction = match self.inner.interaction {
+            Some(rule) => display::escape_html(
+                &self
+                    .model
+                    .vertex_rule_by_id(rule)
+                    .map_err(error::model)?
+                    .name,
+            ),
+            None => "none".to_owned(),
+        };
+        rows.push(("Interaction", interaction));
+        rows.push(("Incident edges", id_list(&self.incident_edges())));
+        Ok(display::record_html(
+            "DiagramVertex",
+            &format!("Vertex {}", self.id),
+            &rows,
+        ))
     }
 
     /// Write the vertex summary to an IPython pretty printer.
@@ -709,6 +756,78 @@ impl PyDiagramEdge {
             "DiagramEdge(id={}, {:?}{}{:?}, particle={:?}, pdg={})",
             self.id, self.source, connector, self.target, particle.name, particle.pdg_code,
         )
+    }
+
+    /// Render the particle, endpoints, and external or cut status as a notebook card.
+    ///
+    /// Dangling endpoints are shown as ``external``. External legs show their
+    /// state and leg index, and edges crossed by physical cuts list those cuts.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``DiagramEdge`` class example:
+    ///
+    /// >>> from IPython.display import display
+    /// >>> display(edge)
+    /// >>> assert "Endpoints" in edge._repr_html_()
+    fn _repr_html_(&self) -> PyResult<String> {
+        let particle = self
+            .model
+            .particle_by_id(self.inner.particle)
+            .map_err(error::model)?;
+        let endpoint =
+            |vertex: Option<usize>| vertex.map_or_else(|| "external".to_owned(), |v| v.to_string());
+        let mut rows = vec![
+            (
+                "Particle",
+                format!(
+                    "<math display=\"inline\">{}</math> <code>{}</code>",
+                    display::particle_mathml(particle),
+                    display::escape_html(&particle.name)
+                ),
+            ),
+            ("PDG code", particle.pdg_code.to_string()),
+            (
+                "Endpoints",
+                format!(
+                    "{} \u{2192} {}",
+                    endpoint(self.source),
+                    endpoint(self.target)
+                ),
+            ),
+        ];
+        if let Some(leg) = &self.inner.external {
+            let state = self.external_state()?;
+            let description = if leg.name.is_empty() {
+                format!("{state} leg {}", leg.index)
+            } else {
+                format!(
+                    "{state} leg {} \u{b7} {}",
+                    leg.index,
+                    display::escape_html(&leg.name)
+                )
+            };
+            rows.push(("External state", description));
+        }
+        if self.inner.is_dummy {
+            rows.push(("Dummy attachment", "yes".to_owned()));
+        }
+        let cuts = self
+            .diagram
+            .cuts()
+            .iter()
+            .enumerate()
+            .filter(|(_, cut)| cut.cut.iter().any(|half| half.edge.0 == self.id))
+            .map(|(index, _)| index.to_string())
+            .collect::<Vec<_>>();
+        if !cuts.is_empty() {
+            rows.push(("Crossed by cuts", cuts.join(", ")));
+        }
+        Ok(display::record_html(
+            "DiagramEdge",
+            &format!("Edge {}", self.id),
+            &rows,
+        ))
     }
 
     /// Write the edge summary to an IPython pretty printer.
@@ -1340,6 +1459,22 @@ impl PyLoopMomentumBasis {
     }
 }
 
+/// Plain integer IDs of stable diagram edges, preserving their order.
+fn edge_ids(edges: &[EdgeId]) -> Vec<usize> {
+    edges.iter().map(|id| id.0).collect()
+}
+
+/// Comma-separated IDs for notebook displays, or ``none`` when empty.
+fn id_list(ids: &[usize]) -> String {
+    if ids.is_empty() {
+        return "none".to_owned();
+    }
+    ids.iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[spenso_macros::track_usage(crate::record_usage)]
@@ -1682,25 +1817,17 @@ impl PyLoopMomentumBasis {
     fn __repr__(&self) -> String {
         format!(
             "LoopMomentumBasis(loop_edges={:?}, tree_edges={:?}, external_edges={:?})",
-            self.inner
-                .loop_edges
-                .iter()
-                .map(|id| id.0)
-                .collect::<Vec<_>>(),
-            self.inner
-                .tree_edges
-                .iter()
-                .map(|id| id.0)
-                .collect::<Vec<_>>(),
-            self.inner
-                .external_edges
-                .iter()
-                .map(|id| id.0)
-                .collect::<Vec<_>>(),
+            edge_ids(&self.inner.loop_edges),
+            edge_ids(&self.inner.tree_edges),
+            edge_ids(&self.inner.external_edges),
         )
     }
 
-    /// Return an HTML table of edge momentum assignments for notebooks.
+    /// Return an HTML table of edge roles and routed momenta for notebooks.
+    ///
+    /// A summary line lists the loop, tree, and external edges. Each edge
+    /// momentum is rendered as mathematics through the same routing as
+    /// ``DiagramEdge.momentum_expression(lmb=basis)``, without the Lorentz index.
     ///
     /// Examples
     /// --------
@@ -1708,28 +1835,49 @@ impl PyLoopMomentumBasis {
     ///
     /// >>> from IPython.display import display
     /// >>> display(basis)
-    fn _repr_html_(&self) -> String {
-        let rows = self
-            .inner
-            .edge_signatures
-            .iter()
-            .map(|(edge, signature)| {
-                format!(
-                    "<tr><td style=\"padding:.2rem .6rem\">{}</td>\
-                     <td style=\"padding:.2rem .6rem\"><code>{}</code></td></tr>",
+    /// >>> assert "Loop-momentum basis" in basis._repr_html_()
+    fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
+        let basis = &self.inner;
+        let mut roles = BTreeMap::new();
+        for &edge in &basis.tree_edges {
+            roles.insert(edge, "tree");
+        }
+        for &edge in &basis.external_edges {
+            roles.insert(edge, "external");
+        }
+        for &edge in &basis.loop_edges {
+            roles.insert(edge, "loop");
+        }
+        let rows = basis
+            .routed_edge_momenta()
+            .map(|(edge, routed)| {
+                let role = roles.get(&edge).copied().unwrap_or("");
+                let momentum = function!(kinematics_symbols::momentum(), edge.0);
+                Ok(format!(
+                    "<tr><td style=\"padding:.2rem .6rem;text-align:right\">{}</td>\
+                     <td style=\"padding:.2rem .6rem;opacity:.7\">{role}</td>\
+                     <td style=\"padding:.2rem .6rem\">{} = {}</td></tr>",
                     edge.0,
-                    display::escape_html(&signature.format_momentum()),
-                )
+                    display::expression_html(py, momentum.into())?,
+                    display::expression_html(py, routed.into())?,
+                ))
             })
-            .collect::<String>();
-        format!(
+            .collect::<PyResult<String>>()?;
+        let list = |edges: &[EdgeId]| id_list(&edge_ids(edges));
+        Ok(format!(
             "<div class=\"feynkit-loop-momentum-basis\" style=\"display:inline-block;\
              max-width:100%;overflow-x:auto\"><strong>Loop-momentum basis</strong>\
+             <div style=\"opacity:.75;margin-top:.15rem\">loop edges: {} \u{b7} tree edges: {} \
+             \u{b7} external edges: {}</div>\
              <table style=\"border-collapse:collapse;margin-top:.25rem\"><thead><tr>\
-             <th style=\"padding:.2rem .6rem;text-align:left\">edge</th>\
+             <th style=\"padding:.2rem .6rem;text-align:right\">edge</th>\
+             <th style=\"padding:.2rem .6rem;text-align:left\">role</th>\
              <th style=\"padding:.2rem .6rem;text-align:left\">momentum</th>\
-             </tr></thead><tbody>{rows}</tbody></table></div>"
-        )
+             </tr></thead><tbody>{rows}</tbody></table></div>",
+            list(&basis.loop_edges),
+            list(&basis.tree_edges),
+            list(&basis.external_edges),
+        ))
     }
 
     /// Write the basis summary to an IPython pretty printer.
@@ -2250,6 +2398,7 @@ impl PyTraversalTree {
             id: node.0,
             inner: self.diagram.inner.underlying()[node].clone(),
             model: self.diagram.inner.model_arc(),
+            diagram: Arc::clone(&self.diagram.inner),
         }
     }
 }
@@ -4221,6 +4370,7 @@ impl PyFeynmanDiagram {
                 id: id.0,
                 inner: inner.clone(),
                 model: Arc::clone(&model),
+                diagram: Arc::clone(&self.inner),
             })
             .collect()
     }
@@ -5102,6 +5252,7 @@ mod tests {
     use pyo3::prelude::PyDictMethods;
 
     use super::{DiagramSelection, PyFeynmanDiagram};
+    use crate::display::tests as display_tests;
     use feynkit_graph::FeynmanDiagram;
     use feynkit_kinematics::symbols as kinematics_symbols;
     use feynkit_model::Model;
@@ -5216,6 +5367,136 @@ assert diagram.to_json() == imported
                 Some(&locals),
             )
             .unwrap();
+        });
+    }
+
+    const BUBBLE: &str = r#"digraph bubble {
+        ext [style=invis];
+        ext -> a [particle="phi"];
+        ext -> a [particle="phi"];
+        a -> b [particle="phi"];
+        a -> b [particle="phi"];
+        b -> ext [particle="phi"];
+        b -> ext [particle="phi"];
+    }"#;
+
+    fn bubble() -> PyFeynmanDiagram {
+        let diagram = FeynmanDiagram::from_dot(Model::phi4(), BUBBLE)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap();
+        PyFeynmanDiagram::from(Arc::new(diagram))
+    }
+
+    fn row<'a>(html: &'a str, label: &str) -> Option<&'a str> {
+        html.split("<tr>")
+            .find(|row| row.contains(&format!(">{label}</th>")))
+    }
+
+    #[test]
+    fn edge_html_shows_particle_endpoints_and_external_state() {
+        let diagram = bubble();
+        let edges = diagram.edges();
+        let external = edges.iter().find(|edge| edge.is_external()).unwrap();
+        let html = external._repr_html_().unwrap();
+        display_tests::assert_well_formed(&html);
+        display_tests::assert_theme_neutral(&html);
+        assert!(html.contains(&format!("Edge {}", external.id)), "{html}");
+        let particle = row(&html, "Particle").unwrap();
+        assert!(particle.contains("<math display=\"inline\">"), "{particle}");
+        assert!(particle.contains("<code>phi</code>"), "{particle}");
+        let pdg = format!(">{}</td>", external.particle_pdg().unwrap());
+        assert!(row(&html, "PDG code").unwrap().contains(&pdg), "{html}");
+        assert!(
+            row(&html, "Endpoints").unwrap().contains("external"),
+            "{html}"
+        );
+        let state = row(&html, "External state").unwrap();
+        assert!(
+            state.contains(&format!("{} leg", external.external_state().unwrap())),
+            "{state}"
+        );
+        assert!(row(&html, "Crossed by cuts").is_none());
+
+        let internal = edges.iter().find(|edge| !edge.is_external()).unwrap();
+        let html = internal._repr_html_().unwrap();
+        display_tests::assert_well_formed(&html);
+        let endpoints = row(&html, "Endpoints").unwrap();
+        assert!(
+            endpoints.contains(&format!(
+                ">{} \u{2192} {}</td>",
+                internal.source.unwrap(),
+                internal.target.unwrap()
+            )),
+            "{endpoints}"
+        );
+        assert!(row(&html, "External state").is_none(), "{html}");
+    }
+
+    #[test]
+    fn vertex_html_lists_interaction_and_incident_edges() {
+        let diagram = bubble();
+        let edges = diagram.edges();
+        let mut incidences = 0;
+        for vertex in diagram.vertices() {
+            let html = vertex._repr_html_().unwrap();
+            display_tests::assert_well_formed(&html);
+            display_tests::assert_theme_neutral(&html);
+            assert!(html.contains(&format!("Vertex {}", vertex.id)), "{html}");
+            let interaction = vertex.interaction().unwrap();
+            assert!(row(&html, "Interaction").unwrap().contains(&interaction));
+            let incident = vertex.incident_edges();
+            assert_eq!(incident.len(), 4, "{html}");
+            for edge in &edges {
+                let attached = edge.source == Some(vertex.id) || edge.target == Some(vertex.id);
+                assert_eq!(incident.contains(&edge.id), attached);
+            }
+            let listed = incident
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert!(row(&html, "Incident edges").unwrap().contains(&listed));
+            incidences += incident.len();
+        }
+        assert_eq!(incidences, 8);
+
+        let mut labelled = diagram.vertices().remove(0);
+        labelled.inner.name = "<v&w>".to_owned();
+        let html = labelled._repr_html_().unwrap();
+        assert!(row(&html, "Label").unwrap().contains("&lt;v&amp;w&gt;"));
+        assert!(!html.contains("<v&w>"));
+    }
+
+    #[test]
+    fn loop_momentum_basis_html_summarizes_roles_and_routes_momenta() {
+        Python::initialize();
+        let diagram = bubble();
+        let basis = diagram.loop_momentum_basis().unwrap();
+        Python::attach(|py| {
+            let html = basis._repr_html_(py).unwrap();
+            display_tests::assert_theme_neutral(&html);
+            assert!(html.contains("Loop-momentum basis"), "{html}");
+            let summary = format!(
+                "loop edges: {} \u{b7} tree edges: {} \u{b7} external edges: {}",
+                super::id_list(&super::edge_ids(&basis.inner.loop_edges)),
+                super::id_list(&super::edge_ids(&basis.inner.tree_edges)),
+                super::id_list(&super::edge_ids(&basis.inner.external_edges)),
+            );
+            assert!(html.contains(&summary), "{html}");
+            let rows = html.split("<tr>").skip(2).collect::<Vec<_>>();
+            assert_eq!(rows.len(), basis.inner.edge_signatures.len());
+            for row in rows {
+                assert!(!row.contains("<code>"), "{row}");
+                assert_eq!(row.matches("<div data-spenso-math>").count(), 2, "{row}");
+            }
+            for edge in &basis.inner.loop_edges {
+                let row = html
+                    .split("<tr>")
+                    .find(|row| row.contains(&format!(">{}</td>", edge.0)))
+                    .unwrap();
+                assert!(row.contains(">loop</td>"), "{row}");
+            }
         });
     }
 }

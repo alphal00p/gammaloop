@@ -31,7 +31,7 @@ use pyo3_stub_gen::derive::{
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::inventory::submit;
 
-use crate::display::{escape_html, expression_html, record_html};
+use crate::display;
 use crate::error;
 use crate::generation::{PyProcess, SelectorInput};
 use spenso::network::tags::mathml;
@@ -686,15 +686,15 @@ impl PyParticle {
             ("PDG", p.pdg_code.to_string()),
             (
                 "Antiparticle",
-                escape_html(&self.model.particle_by_id(p.antiparticle).unwrap().name),
+                display::escape_html(&self.model.particle_by_id(p.antiparticle).unwrap().name),
             ),
             ("Spin", spin),
             ("Color", p.color.to_string()),
-            ("Charge", expression_html(py, self.charge())?),
-            ("Mass", expression_html(py, self.mass())?),
+            ("Charge", display::expression_html(py, self.charge())?),
+            ("Mass", display::expression_html(py, self.mass())?),
             (
                 "Width",
-                expression_html(py, p.symbolic_width(&self.model).into())?,
+                display::expression_html(py, p.symbolic_width(&self.model).into())?,
             ),
             (
                 "Ghost / lepton number",
@@ -706,12 +706,12 @@ impl PyParticle {
             ),
         ];
         if let Some(y) = self.y_charge() {
-            rows.push(("Hypercharge (left)", expression_html(py, y)?));
+            rows.push(("Hypercharge (left)", display::expression_html(py, y)?));
         }
         if let Some(y) = self.y_charge_right() {
-            rows.push(("Hypercharge (right)", expression_html(py, y)?));
+            rows.push(("Hypercharge (right)", display::expression_html(py, y)?));
         }
-        Ok(record_html("Particle", self.name(), &rows))
+        Ok(display::record_html("Particle", self.name(), &rows))
     }
 
     /// Write the complete text summary to an IPython pretty printer.
@@ -1046,7 +1046,7 @@ impl PyParameter {
         let mut rows = vec![
             (
                 "Symbol",
-                expression_html(
+                display::expression_html(
                     py,
                     PythonExpression {
                         expr: Atom::var(symbol!(&format!("UFO::{}", p.name))),
@@ -1057,22 +1057,22 @@ impl PyParameter {
                 "Nature / type",
                 format!("{:?} / {:?}", p.nature, p.parameter_type),
             ),
-            ("Value", escape_html(&display_value(p.value))),
+            ("Value", display::escape_html(&display_value(p.value))),
         ];
         if let Some(expression) = self.expression() {
-            rows.push(("Definition", expression_html(py, expression)?));
+            rows.push(("Definition", display::expression_html(py, expression)?));
         }
         if let Some(block) = &p.lhablock {
             rows.push((
                 "LHA entry",
-                escape_html(&format!(
+                display::escape_html(&format!(
                     "{} {:?}",
                     block,
                     p.lhacode.as_deref().unwrap_or_default()
                 )),
             ));
         }
-        Ok(record_html("Parameter", self.name(), &rows))
+        Ok(display::record_html("Parameter", self.name(), &rows))
     }
 
     /// Write the complete text summary to an IPython pretty printer.
@@ -1244,13 +1244,22 @@ impl PyCoupling {
     /// >>> from IPython.display import display
     /// >>> display(coupling)
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(record_html(
+        Ok(display::record_html(
             "Coupling",
             self.name(),
             &[
-                ("Definition", expression_html(py, self.expression())?),
-                ("Orders", escape_html(&format!("{:?}", self.inner().orders))),
-                ("Value", escape_html(&display_value(self.inner().value))),
+                (
+                    "Definition",
+                    display::expression_html(py, self.expression())?,
+                ),
+                (
+                    "Orders",
+                    display::escape_html(&format!("{:?}", self.inner().orders)),
+                ),
+                (
+                    "Value",
+                    display::escape_html(&display_value(self.inner().value)),
+                ),
             ],
         ))
     }
@@ -1496,7 +1505,7 @@ impl PyVertexRule {
             .particles()
             .iter()
             .enumerate()
-            .map(|(i, p)| format!("{}: {}", i + 1, escape_html(p)))
+            .map(|(i, p)| format!("{}: {}", i + 1, display::escape_html(p)))
             .collect::<Vec<_>>()
             .join(" &nbsp;·&nbsp; ");
         let colors = self
@@ -1506,7 +1515,7 @@ impl PyVertexRule {
             .map(|(i, c)| {
                 Ok(format!(
                     "<div>C<sub>{i}</sub> = {}</div>",
-                    expression_html(py, c.clone())?
+                    display::expression_html(py, c.clone())?
                 ))
             })
             .collect::<PyResult<Vec<_>>>()?
@@ -1518,7 +1527,7 @@ impl PyVertexRule {
             .enumerate()
             .map(|(i, id)| {
                 let l = self.model.lorentz_structure_by_id(*id).unwrap();
-                let expr = expression_html(
+                let expr = display::expression_html(
                     py,
                     PythonExpression {
                         expr: l.structure.clone(),
@@ -1526,7 +1535,7 @@ impl PyVertexRule {
                 )?;
                 Ok(format!(
                     "<div>L<sub>{i}</sub> ({}) = {expr}</div>",
-                    escape_html(&l.name)
+                    display::escape_html(&l.name)
                 ))
             })
             .collect::<PyResult<Vec<_>>>()?
@@ -1536,20 +1545,20 @@ impl PyVertexRule {
             for (l, id) in row.iter().enumerate() {
                 if let Some(id) = id {
                     let g = self.model.coupling_by_id(*id).unwrap();
-                    let expr = expression_html(
+                    let expr = display::expression_html(
                         py,
                         PythonExpression {
                             expr: g.expression.clone(),
                         },
                     )?;
-                    couplings.push_str(&format!("<div><code>{}</code> C<sub>{c}</sub> L<sub>{l}</sub>; &nbsp; <code>{}</code> = {expr}</div>", escape_html(&g.name), escape_html(&g.name)));
+                    couplings.push_str(&format!("<div><code>{}</code> C<sub>{c}</sub> L<sub>{l}</sub>; &nbsp; <code>{}</code> = {expr}</div>", display::escape_html(&g.name), display::escape_html(&g.name)));
                 }
             }
         }
         if couplings.is_empty() {
             couplings.push_str("No nonzero couplings");
         }
-        Ok(record_html(
+        Ok(display::record_html(
             "Vertex rule",
             self.name(),
             &[
@@ -1559,7 +1568,7 @@ impl PyVertexRule {
                 ("Coupling terms", couplings),
                 (
                     "Orders",
-                    escape_html(&format!("{:?}", self.coupling_orders())),
+                    display::escape_html(&format!("{:?}", self.coupling_orders())),
                 ),
             ],
         ))
@@ -1700,12 +1709,12 @@ impl PyLorentzStructure {
     /// >>> from IPython.display import display
     /// >>> display(lorentz)
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(record_html(
+        Ok(display::record_html(
             "Lorentz structure",
             self.name(),
             &[
                 ("Spins (UFO)", format!("{:?}", self.inner().spins)),
-                ("Structure", expression_html(py, self.structure())?),
+                ("Structure", display::expression_html(py, self.structure())?),
             ],
         ))
     }
@@ -1860,13 +1869,16 @@ impl PyPropagator {
     /// >>> from IPython.display import display
     /// >>> display(propagator)
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(record_html(
+        Ok(display::record_html(
             "Propagator",
             self.name(),
             &[
-                ("Particle", escape_html(self.particle())),
-                ("Numerator", expression_html(py, self.numerator())?),
-                ("Denominator", expression_html(py, self.denominator())?),
+                ("Particle", display::escape_html(self.particle())),
+                ("Numerator", display::expression_html(py, self.numerator())?),
+                (
+                    "Denominator",
+                    display::expression_html(py, self.denominator())?,
+                ),
             ],
         ))
     }
@@ -2024,14 +2036,17 @@ impl PyModelFunction {
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
         let expression = self
             .expression()
-            .map(|e| expression_html(py, e))
+            .map(|e| display::expression_html(py, e))
             .transpose()?
             .unwrap_or_else(|| "Not defined in the model".to_owned());
-        Ok(record_html(
+        Ok(display::record_html(
             "Model function",
             self.name(),
             &[
-                ("Arguments", escape_html(&self.inner().arguments.join(", "))),
+                (
+                    "Arguments",
+                    display::escape_html(&self.inner().arguments.join(", ")),
+                ),
                 ("Definition", expression),
             ],
         ))
@@ -2172,16 +2187,18 @@ impl PyFormFactor {
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
         let expression = self
             .value()
-            .map(|e| expression_html(py, e))
+            .map(|e| display::expression_html(py, e))
             .transpose()?
             .unwrap_or_else(|| "Not defined in the model".to_owned());
-        Ok(record_html(
+        Ok(display::record_html(
             "Form factor",
             self.name(),
             &[
                 (
                     "Type",
-                    escape_html(self.inner().type_name.as_deref().unwrap_or("unspecified")),
+                    display::escape_html(
+                        self.inner().type_name.as_deref().unwrap_or("unspecified"),
+                    ),
                 ),
                 ("Value", expression),
             ],
@@ -2753,6 +2770,95 @@ impl PyParameterCard {
     /// >>> number_of_external_inputs = len(model.default_parameter_card())
     fn __len__(&self) -> usize {
         self.inner.len()
+    }
+
+    /// Return a concise summary with the number of stored parameters.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``ParameterCard`` class example:
+    ///
+    /// >>> print(repr(card))
+    fn __repr__(&self) -> String {
+        format!("ParameterCard(parameters={})", self.inner.len())
+    }
+
+    /// Render parameter names and values as a bounded notebook table.
+    ///
+    /// Entries are sorted by name. At most 50 rows are shown so notebook display
+    /// stays responsive for large models; a note counts the omitted entries.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``ParameterCard`` class example:
+    ///
+    /// >>> from IPython.display import display
+    /// >>> display(card)
+    /// >>> assert "Parameter card" in card._repr_html_()
+    fn _repr_html_(&self) -> String {
+        const DISPLAY_LIMIT: usize = 50;
+        let rows = self
+            .inner
+            .iter()
+            .take(DISPLAY_LIMIT)
+            .map(|(name, value)| {
+                format!(
+                    "<tr><td style=\"padding:.2rem .55rem;text-align:left\"><code>{}</code></td>\
+                     <td style=\"padding:.2rem .55rem;text-align:right;white-space:nowrap\">{}\
+                     </td></tr>",
+                    display::escape_html(name),
+                    display::escape_html(&display_value(Some(*value))),
+                )
+            })
+            .collect::<String>();
+        let omitted = self.inner.len().saturating_sub(DISPLAY_LIMIT);
+        let note = match omitted {
+            0 => String::new(),
+            1 => "<div style=\"opacity:.7\">1 additional parameter omitted</div>".to_owned(),
+            _ => format!("<div style=\"opacity:.7\">{omitted} additional parameters omitted</div>"),
+        };
+        let table = if self.inner.is_empty() {
+            "<div style=\"opacity:.7\">no parameters</div>".to_owned()
+        } else {
+            format!(
+                "<table style=\"border-collapse:collapse;margin-top:.3rem\"><thead><tr><th \
+                 style=\"padding:.2rem .55rem;text-align:left\">parameter</th><th style=\"\
+                 padding:.2rem .55rem;text-align:right\">value</th></tr></thead><tbody>{rows}\
+                 </tbody></table>"
+            )
+        };
+        format!(
+            "<div class=\"feynkit-parameter-card\" style=\"display:inline-block;max-width:100%;\
+             overflow-x:auto\"><strong>Parameter card ({})</strong>{table}{note}</div>",
+            self.inner.len(),
+        )
+    }
+
+    /// Write the concise parameter-card summary to an IPython pretty printer.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``ParameterCard`` class example:
+    ///
+    /// >>> from IPython.lib.pretty import pretty
+    /// >>> text = pretty(card)
+    ///
+    /// Parameters
+    /// ----------
+    /// pretty : object
+    ///     The IPython pretty-printer object.
+    /// cycle : bool
+    ///     Whether this object is part of a recursive formatting cycle.
+    fn _repr_pretty_(&self, pretty: &Bound<'_, PyAny>, cycle: bool) -> PyResult<()> {
+        pretty.call_method1(
+            "text",
+            (if cycle {
+                "...".to_owned()
+            } else {
+                self.__repr__()
+            },),
+        )?;
+        Ok(())
     }
 }
 
@@ -3725,7 +3831,7 @@ impl PyModel {
         let restriction = self
             .inner
             .restriction()
-            .map_or_else(|| "none".to_owned(), escape_html);
+            .map_or_else(|| "none".to_owned(), display::escape_html);
         format!(
             "<div class=\"feynkit-model\" style=\"display:inline-block;max-width:100%;\
              overflow-x:auto\"><strong>{}</strong><span style=\"margin-left:.45rem;\
@@ -3740,7 +3846,7 @@ impl PyModel {
              padding:.2rem .65rem;text-align:right\">{}</td><td style=\"padding:.2rem .65rem;\
              text-align:right\">{}</td><td style=\"padding:.2rem .65rem;text-align:right\">\
              {}</td></tr></tbody></table></div>",
-            escape_html(self.inner.name()),
+            display::escape_html(self.inner.name()),
             self.inner.particles().len(),
             self.inner.parameters().len(),
             self.inner.couplings().len(),
@@ -3858,6 +3964,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::display::tests as display_tests;
 
     #[test]
     fn native_model_borrow_preserves_shared_identity() {
@@ -3948,7 +4055,7 @@ mod tests {
                     let parameter = model.inner.parameter(name).unwrap();
                     assert!(parameter.typstname.is_none() && parameter.mathmlname.is_none());
                     let atom = Atom::var(symbol!(&format!("UFO::{name}")));
-                    let html = expression_html(py, atom.clone().into()).unwrap();
+                    let html = display::expression_html(py, atom.clone().into()).unwrap();
                     assert!(html.contains(mathml), "{name}: {html}");
                     let source: String = TensorExpression::from_atom_interface(py, atom, None)
                         .unwrap()
@@ -4265,5 +4372,41 @@ else:
             .unwrap();
             py.run(&code, Some(&locals), Some(&locals)).unwrap();
         });
+    }
+
+    #[test]
+    fn parameter_card_html_is_sorted_escaped_and_bounded() {
+        let mut card = PyParameterCard::new();
+        card.set("mass".to_owned(), 1.5, 0.0);
+        card.set("<alpha&>".to_owned(), 0.25, -1.0);
+        let html = card._repr_html_();
+        display_tests::assert_well_formed(&html);
+        display_tests::assert_theme_neutral(&html);
+        assert!(
+            html.contains("<strong>Parameter card (2)</strong>"),
+            "{html}"
+        );
+        assert!(html.contains("<code>&lt;alpha&amp;&gt;</code>"), "{html}");
+        assert!(!html.contains("<alpha"), "{html}");
+        assert!(html.contains(">1.5</td>"), "{html}");
+        assert!(html.contains(">0.25 -1i</td>"), "{html}");
+        assert!(html.find("alpha").unwrap() < html.find("mass").unwrap());
+        assert!(!html.contains("omitted"), "{html}");
+        assert_eq!(card.__repr__(), "ParameterCard(parameters=2)");
+
+        let empty = PyParameterCard::new()._repr_html_();
+        display_tests::assert_well_formed(&empty);
+        assert!(empty.contains("Parameter card (0)") && empty.contains("no parameters"));
+
+        let mut large = PyParameterCard::new();
+        for index in 0..53 {
+            large.set(format!("p{index:02}"), f64::from(index), 0.0);
+        }
+        let html = large._repr_html_();
+        display_tests::assert_well_formed(&html);
+        assert!(html.contains("Parameter card (53)"), "{html}");
+        assert_eq!(html.matches("<tr><td").count(), 50);
+        assert!(html.contains("p49") && !html.contains("p50"), "{html}");
+        assert!(html.contains("3 additional parameters omitted"), "{html}");
     }
 }

@@ -3,6 +3,8 @@ use feynkit_kinematics::{
     Axis, Boost, ClusteringResult, FourMomentum, Helicity, Jet, JetAlgorithm, JetDefinition,
     Rotation, ThreeMomentum,
 };
+use std::fmt::Write;
+
 use pyo3::{
     exceptions::PyIndexError,
     prelude::*,
@@ -1080,6 +1082,36 @@ impl PyThreeMomentum {
         )
     }
 
+    /// Render the components and derived collider quantities as a notebook table.
+    ///
+    /// Shows ``p_x``, ``p_y``, ``p_z``, the norm ``|p|``, the transverse
+    /// momentum ``p_T``, the pseudorapidity ``η`` and the azimuth ``φ``.
+    /// On the beam axis ``η`` diverges and is shown as ``∞`` or ``−∞``;
+    /// undefined values, such as ``η`` of the zero momentum, are shown as ``—``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``ThreeMomentum`` class example:
+    ///
+    /// >>> from IPython.display import display
+    /// >>> display(momentum)
+    /// >>> assert "Three-momentum" in momentum._repr_html_()
+    fn _repr_html_(&self) -> String {
+        quantity_table(
+            "feynkit-three-momentum",
+            "Three-momentum",
+            &[
+                ("p<sub>x</sub>", self.inner.px),
+                ("p<sub>y</sub>", self.inner.py),
+                ("p<sub>z</sub>", self.inner.pz),
+                ("|p|", self.inner.norm()),
+                ("p<sub>T</sub>", self.inner.pt()),
+                ("&eta;", displayed_pseudorapidity(&self.inner)),
+                ("&phi;", self.inner.phi()),
+            ],
+        )
+    }
+
     /// Write the constructor-style form to an IPython pretty printer.
     ///
     /// Examples
@@ -1521,6 +1553,48 @@ impl PyFourMomentum {
     fn _repr_latex_(&self) -> String {
         let (energy, px, py, pz): (f64, f64, f64, f64) = self.inner.into();
         format!(r"$p^\mu=\left({energy},{px},{py},{pz}\right)$")
+    }
+
+    /// Render the components and derived kinematic invariants as a notebook table.
+    ///
+    /// Shows ``(E, p_x, p_y, p_z)``, the invariant mass squared ``m²``, the
+    /// mass ``m`` (``—`` for spacelike momenta), the transverse momentum
+    /// ``p_T``, the rapidity ``y`` and the azimuth ``φ``. The rapidity is
+    /// defined only for ``E > |p_z|``; it diverges to ``∞`` or ``−∞`` for a
+    /// lightlike momentum along the beam axis. Undefined values are shown
+    /// as ``—``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``FourMomentum`` class example:
+    ///
+    /// >>> from IPython.display import display
+    /// >>> display(momentum)
+    /// >>> assert "Four-momentum" in momentum._repr_html_()
+    fn _repr_html_(&self) -> String {
+        let (energy, px, py, pz): (f64, f64, f64, f64) = self.inner.into();
+        let mass_squared = self.inner.mass_squared();
+        // A spacelike momentum has no real invariant mass.
+        let mass = if mass_squared >= 0.0 {
+            self.inner.mass()
+        } else {
+            f64::NAN
+        };
+        quantity_table(
+            "feynkit-four-momentum",
+            "Four-momentum",
+            &[
+                ("E", energy),
+                ("p<sub>x</sub>", px),
+                ("p<sub>y</sub>", py),
+                ("p<sub>z</sub>", pz),
+                ("m<sup>2</sup>", mass_squared),
+                ("m", mass),
+                ("p<sub>T</sub>", self.inner.pt()),
+                ("y", displayed_rapidity(&self.inner)),
+                ("&phi;", self.inner.phi()),
+            ],
+        )
     }
 
     /// Write the constructor-style form to an IPython pretty printer.
@@ -2341,6 +2415,111 @@ impl PyJetDefinition {
     }
 }
 
+/// Pseudorapidity for notebook tables, with the beam-axis limits made explicit.
+///
+/// The kinematics crate returns a large finite sentinel on the beam axis for
+/// clustering; a table shows the divergence as `±∞` instead, and `NaN` for the
+/// direction-less zero momentum or non-finite components.
+fn displayed_pseudorapidity(momentum: &ThreeMomentum<f64>) -> f64 {
+    let (px, py, pz) = (momentum.px, momentum.py, momentum.pz);
+    if !px.is_finite() || !py.is_finite() || !pz.is_finite() {
+        return f64::NAN;
+    }
+    let pt = px.hypot(py);
+    if pt > 0.0 {
+        (pz / pt).asinh()
+    } else if pz != 0.0 {
+        f64::INFINITY.copysign(pz)
+    } else {
+        f64::NAN
+    }
+}
+
+/// Rapidity `y = 1/2 ln((E + p_z) / (E - p_z))` for notebook tables.
+///
+/// It is finite only for `E > |p_z|` with finite components and diverges to
+/// `±∞` for a lightlike momentum along the beam axis; other momenta give `NaN`.
+/// Halving `E` and `|p_z|` before summing is exact for normal binary64 values
+/// and avoids overflow for large inputs and cancellation from squaring.
+fn displayed_rapidity(momentum: &FourMomentum<f64>) -> f64 {
+    let energy = momentum.temporal.value;
+    let (px, py, pz) = (
+        momentum.spatial.px,
+        momentum.spatial.py,
+        momentum.spatial.pz,
+    );
+    if !energy.is_finite() || !px.is_finite() || !py.is_finite() || !pz.is_finite() {
+        return f64::NAN;
+    }
+    let abs_pz = pz.abs();
+    if energy > abs_pz {
+        let half_e = energy * 0.5;
+        let half_pz = abs_pz * 0.5;
+        (0.5 * ((half_e + half_pz) / (half_e - half_pz)).ln()).copysign(pz)
+    } else if energy > 0.0 && energy == abs_pz && px.hypot(py) == 0.0 {
+        f64::INFINITY.copysign(pz)
+    } else {
+        f64::NAN
+    }
+}
+
+/// Format a floating-point quantity compactly for notebook tables.
+///
+/// Magnitudes in `[1e-4, 1e6)` use up to six decimals; others use scientific
+/// notation. Infinities become `∞` or `−∞`, and `NaN` becomes an em dash.
+fn format_quantity(value: f64) -> String {
+    if value.is_nan() {
+        return "\u{2014}".to_owned();
+    }
+    if value.is_infinite() {
+        let infinity = if value > 0.0 {
+            "\u{221e}"
+        } else {
+            "\u{2212}\u{221e}"
+        };
+        return infinity.to_owned();
+    }
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    if (1e-4..1e6).contains(&value.abs()) {
+        let fixed = format!("{value:.6}");
+        fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        let scientific = format!("{value:.6e}");
+        let (mantissa, exponent) = scientific
+            .split_once('e')
+            .expect("scientific formatting always contains an exponent");
+        let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+        format!("{mantissa}e{exponent}")
+    }
+}
+
+/// A one-row, theme-neutral table of labelled quantities in the style of the
+/// jet displays. Labels are trusted static HTML.
+fn quantity_table(class: &str, title: &str, quantities: &[(&str, f64)]) -> String {
+    let mut header = String::new();
+    let mut values = String::new();
+    for (label, value) in quantities {
+        write!(
+            header,
+            "<th style=\"padding:.2rem .55rem;text-align:right\">{label}</th>"
+        )
+        .expect("formatting into a String cannot fail");
+        write!(
+            values,
+            "<td style=\"padding:.2rem .55rem;text-align:right;white-space:nowrap\">{}</td>",
+            format_quantity(*value)
+        )
+        .expect("formatting into a String cannot fail");
+    }
+    format!(
+        "<div class=\"{class}\" style=\"display:inline-block;max-width:100%;overflow-x:auto\">\
+         <strong>{title}</strong><table style=\"border-collapse:collapse;margin-top:.3rem\">\
+         <thead><tr>{header}</tr></thead><tbody><tr>{values}</tr></tbody></table></div>"
+    )
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyKinematics>()?;
     module.add_class::<PyHelicity>()?;
@@ -2355,4 +2534,144 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyClusteringResult>()?;
     module.add_class::<PyJetDefinition>()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::display::tests as display_tests;
+
+    fn cell(value: &str) -> String {
+        format!(">{value}</td>")
+    }
+
+    #[test]
+    fn quantities_are_formatted_compactly() {
+        assert_eq!(format_quantity(5.0), "5");
+        assert_eq!(format_quantity(-2.5), "-2.5");
+        assert_eq!(format_quantity(0.1 + 0.2), "0.3");
+        assert_eq!(format_quantity(-0.0), "0");
+        assert_eq!(format_quantity(1e-12), "1e-12");
+        assert_eq!(format_quantity(1_234_567.0), "1.234567e6");
+        assert_eq!(format_quantity(f64::NAN), "\u{2014}");
+        assert_eq!(format_quantity(f64::INFINITY), "\u{221e}");
+        assert_eq!(format_quantity(f64::NEG_INFINITY), "\u{2212}\u{221e}");
+    }
+
+    #[test]
+    fn four_momentum_html_shows_components_and_invariants() {
+        let html = PyFourMomentum::new(5.0, 3.0, 4.0, 0.0)._repr_html_();
+        display_tests::assert_well_formed(&html);
+        display_tests::assert_theme_neutral(&html);
+        assert!(html.contains("<strong>Four-momentum</strong>"));
+        assert!(html.contains("border-collapse:collapse"));
+        for label in [
+            "E",
+            "p<sub>x</sub>",
+            "m<sup>2</sup>",
+            "p<sub>T</sub>",
+            "y",
+            "&phi;",
+        ] {
+            assert!(html.contains(&format!(">{label}</th>")), "{label}: {html}");
+        }
+        for value in ["5", "3", "4", "0", "0.927295"] {
+            assert!(html.contains(&cell(value)), "{value}: {html}");
+        }
+    }
+
+    /// The value shown in the labelled column of a `quantity_table`.
+    fn column_value<'a>(html: &'a str, label: &str) -> &'a str {
+        let (header, body) = html
+            .split_once("</thead>")
+            .expect("quantity tables have a header");
+        let column = header
+            .split("</th>")
+            .position(|cell| cell.ends_with(&format!(">{label}")))
+            .unwrap_or_else(|| panic!("missing column {label}: {html}"));
+        let value = body
+            .split("</td>")
+            .nth(column)
+            .unwrap_or_else(|| panic!("missing value of {label}: {html}"));
+        &value[value.rfind('>').expect("value cells are tags") + 1..]
+    }
+
+    #[test]
+    fn spacelike_four_momentum_has_no_real_mass() {
+        let momentum = PyFourMomentum::new(1.0, 3.0, 0.0, 0.0);
+        assert!(momentum.mass_squared() < 0.0);
+        let html = momentum._repr_html_();
+        assert_eq!(column_value(&html, "m<sup>2</sup>"), "-8");
+        assert_eq!(column_value(&html, "m"), "\u{2014}");
+        // `E > |p_z|`: the unclamped rapidity is `atanh(0 / 1) = 0`.
+        assert_eq!(column_value(&html, "y"), "0");
+        assert!(!html.contains("NaN"), "{html}");
+
+        let html = PyFourMomentum::new(1.0, 0.0, 0.0, 3.0)._repr_html_();
+        assert_eq!(column_value(&html, "y"), "\u{2014}");
+    }
+
+    #[test]
+    fn four_momentum_rapidity_matches_its_definition() {
+        let html = PyFourMomentum::new(5.0, 0.0, 3.0, 4.0)._repr_html_();
+        assert_eq!(column_value(&html, "y"), "1.098612");
+        let html = PyFourMomentum::new(2.0, 1.0, 0.0, -1.0)._repr_html_();
+        assert_eq!(column_value(&html, "y"), "-0.549306");
+        // A massive momentum along the beam axis keeps a finite rapidity.
+        let html = PyFourMomentum::new(5.0, 0.0, 0.0, 3.0)._repr_html_();
+        assert_eq!(column_value(&html, "y"), "0.693147");
+        // Near the light cone and for large finite inputs, avoid square-difference
+        // cancellation and intermediate overflow.
+        let html = PyFourMomentum::new(5.0, 0.0, 0.0, 4.999_999_999_999_999)._repr_html_();
+        assert_eq!(column_value(&html, "y"), "18.479972");
+        let html = PyFourMomentum::new(1e300, 0.0, 0.0, 0.6e300)._repr_html_();
+        assert_eq!(column_value(&html, "y"), "0.693147");
+    }
+
+    #[test]
+    fn beam_axis_four_momentum_rapidity_diverges() {
+        let html = PyFourMomentum::new(5.0, 0.0, 0.0, 5.0)._repr_html_();
+        assert_eq!(column_value(&html, "y"), "\u{221e}");
+        let html = PyFourMomentum::new(5.0, 0.0, 0.0, -5.0)._repr_html_();
+        assert_eq!(column_value(&html, "y"), "\u{2212}\u{221e}");
+    }
+
+    #[test]
+    fn zero_four_momentum_has_no_rapidity() {
+        let html = PyFourMomentum::new(0.0, 0.0, 0.0, 0.0)._repr_html_();
+        assert_eq!(column_value(&html, "m"), "0");
+        assert_eq!(column_value(&html, "y"), "\u{2014}");
+    }
+
+    #[test]
+    fn beam_axis_three_momentum_pseudorapidity_diverges() {
+        let html = PyThreeMomentum::new(0.0, 0.0, 5.0)._repr_html_();
+        assert_eq!(column_value(&html, "&eta;"), "\u{221e}");
+        let html = PyThreeMomentum::new(0.0, 0.0, -5.0)._repr_html_();
+        assert_eq!(column_value(&html, "&eta;"), "\u{2212}\u{221e}");
+        let html = PyThreeMomentum::new(0.0, 0.0, 0.0)._repr_html_();
+        assert_eq!(column_value(&html, "&eta;"), "\u{2014}");
+        let html = PyThreeMomentum::new(3.0, 0.0, 4.0)._repr_html_();
+        assert_eq!(column_value(&html, "&eta;"), "1.098612");
+        // NaN components stay undefined, and tiny transverse components do not underflow to ∞.
+        let html = PyThreeMomentum::new(f64::NAN, 0.0, 5.0)._repr_html_();
+        assert_eq!(column_value(&html, "&eta;"), "\u{2014}");
+        let html = PyThreeMomentum::new(0.0, 0.0, f64::NAN)._repr_html_();
+        assert_eq!(column_value(&html, "&eta;"), "\u{2014}");
+        let html = PyThreeMomentum::new(1e-200, 0.0, 1e-200)._repr_html_();
+        assert_eq!(column_value(&html, "&eta;"), "0.881374");
+    }
+
+    #[test]
+    fn three_momentum_html_shows_components_and_direction() {
+        let html = PyThreeMomentum::new(3.0, 4.0, 0.0)._repr_html_();
+        display_tests::assert_well_formed(&html);
+        display_tests::assert_theme_neutral(&html);
+        assert!(html.contains("<strong>Three-momentum</strong>"));
+        for label in ["|p|", "p<sub>T</sub>", "&eta;", "&phi;"] {
+            assert!(html.contains(&format!(">{label}</th>")), "{label}: {html}");
+        }
+        assert!(html.contains(&cell("5")), "{html}");
+        assert!(html.contains(&cell("0")), "{html}");
+    }
 }

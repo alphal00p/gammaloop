@@ -1,4 +1,6 @@
 //! Canonization with Linnet's native canonizer.
+use super::display;
+use super::display::{Cell, Row};
 use super::keys::{ElementKeys, PayloadKeys};
 use super::{
     pymethods, Bound, EdgeIndex, Flow, GraphState, Hedge, HedgeGraph, HedgePair, NodeIndex,
@@ -10,6 +12,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyModule, PyTuple};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+use std::fmt::Write;
 
 /// `(edge key, tail half-edge key, head half-edge key, direction)` as dense ranks. For a
 /// paired edge the direction is 0 when undirected and 1 when oriented from tail to head; for a
@@ -46,6 +49,136 @@ impl PyAutomorphism {
             self.nodes, self.half_edges
         )
     }
+    /// Print this automorphism in IPython.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> square = g.build(
+    /// ...     *map(g.node, "abcd"),
+    /// ...     g.edge(g.source("a"), "ab", g.sink("b")),
+    /// ...     g.edge(g.source("b"), "bc", g.sink("c")),
+    /// ...     g.edge(g.source("c"), "cd", g.sink("d")),
+    /// ...     g.edge(g.source("d"), "da", g.sink("a")),
+    /// ... )
+    /// >>> rotation = square.automorphism_generators()[0]
+    /// >>> class Printer:
+    /// ...     def text(self, value):
+    /// ...         self.value = value
+    /// >>> printer = Printer()
+    /// >>> rotation._repr_pretty_(printer, False)
+    /// >>> assert printer.value == repr(rotation)
+    fn _repr_pretty_(&self, printer: &Bound<'_, PyAny>, cycle: bool) -> PyResult<()> {
+        display::pretty(
+            printer,
+            if cycle {
+                "Automorphism(...)".to_owned()
+            } else {
+                self.__repr__()
+            },
+        )
+    }
+    /// Summarize the node and half-edge permutations in disjoint-cycle notation as a
+    /// theme-neutral HTML table. Fixed points are omitted; the identity reads `()`.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> square = g.build(
+    /// ...     *map(g.node, "abcd"),
+    /// ...     g.edge(g.source("a"), "ab", g.sink("b")),
+    /// ...     g.edge(g.source("b"), "bc", g.sink("c")),
+    /// ...     g.edge(g.source("c"), "cd", g.sink("d")),
+    /// ...     g.edge(g.source("d"), "da", g.sink("a")),
+    /// ... )
+    /// >>> html = square.automorphism_generators()[0]._repr_html_()
+    /// >>> assert "Automorphism" in html and "Half-edges" in html
+    fn _repr_html_(&self) -> String {
+        let node_cycles = permutation_cycles(&self.nodes);
+        let half_edge_cycles = permutation_cycles(&self.half_edges);
+        // The order of a permutation is the least common multiple of its cycle lengths.
+        let order = node_cycles
+            .iter()
+            .chain(&half_edge_cycles)
+            .try_fold(1u128, |order, cycle| {
+                let length = u128::try_from(cycle.len()).ok()?;
+                (order / gcd(order, length)).checked_mul(length)
+            });
+        let badge = match order {
+            Some(1) => "identity".to_owned(),
+            Some(order) => format!("order {order}"),
+            None => "order > 2^128".to_owned(),
+        };
+        let rows = [
+            ("Nodes", self.nodes.len(), node_cycles),
+            ("Half-edges", self.half_edges.len(), half_edge_cycles),
+        ]
+        .into_iter()
+        .map(|(header, count, cycles)| Row {
+            header: header.to_owned(),
+            cells: vec![
+                Cell::Number(count.to_string()),
+                Cell::Code(cycle_notation(&cycles)),
+            ],
+        })
+        .collect::<Vec<_>>();
+        display::summary_card(
+            "Automorphism",
+            Some(&badge),
+            &["Elements", "Count", "Cycles"],
+            &rows,
+        )
+    }
+}
+
+/// The non-trivial cycles of a permutation, each starting at its smallest index.
+fn permutation_cycles(image: &[usize]) -> Vec<Vec<usize>> {
+    let mut seen = vec![false; image.len()];
+    let mut cycles = Vec::new();
+    for start in 0..image.len() {
+        if seen[start] || image[start] == start {
+            continue;
+        }
+        let mut cycle = Vec::new();
+        let mut current = start;
+        while !seen[current] {
+            seen[current] = true;
+            cycle.push(current);
+            current = image[current];
+        }
+        cycles.push(cycle);
+    }
+    cycles
+}
+
+/// Disjoint-cycle notation, such as `(0 1)(2 3 4)`; the identity is `()`.
+fn cycle_notation(cycles: &[Vec<usize>]) -> String {
+    if cycles.is_empty() {
+        return "()".to_owned();
+    }
+    let mut notation = String::new();
+    for cycle in cycles {
+        let members = cycle.iter().map(usize::to_string).collect::<Vec<_>>();
+        write!(notation, "({})", members.join(" ")).expect("writing to String cannot fail");
+    }
+    notation
+}
+
+fn gcd(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// An index map as `source→image` pairs, such as `0→2, 1→0, 2→1`.
+fn arrow_mapping(image: &[usize]) -> String {
+    image
+        .iter()
+        .enumerate()
+        .map(|(source, image)| format!("{source}\u{2192}{image}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// An isomorphism between two graphs, mapping each element index of the source graph
@@ -82,6 +215,62 @@ impl PyIsomorphism {
         format!(
             "Isomorphism(nodes={:?}, edges={:?}, half_edges={:?})",
             self.nodes, self.edges, self.half_edges
+        )
+    }
+    /// Print this isomorphism in IPython.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> first = g.build(*map(g.node, "ab"), g.edge(g.source("a"), "ab", g.sink("b")))
+    /// >>> second = g.build(*map(g.node, "xy"), g.edge(g.source("x"), "xy", g.sink("y")))
+    /// >>> iso = first.isomorphism_to(second)
+    /// >>> class Printer:
+    /// ...     def text(self, value):
+    /// ...         self.value = value
+    /// >>> printer = Printer()
+    /// >>> iso._repr_pretty_(printer, False)
+    /// >>> assert printer.value == repr(iso)
+    fn _repr_pretty_(&self, printer: &Bound<'_, PyAny>, cycle: bool) -> PyResult<()> {
+        display::pretty(
+            printer,
+            if cycle {
+                "Isomorphism(...)".to_owned()
+            } else {
+                self.__repr__()
+            },
+        )
+    }
+    /// Summarize the node, edge, and half-edge maps as `source→image` pairs in a
+    /// theme-neutral HTML table.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> first = g.build(*map(g.node, "ab"), g.edge(g.source("a"), "ab", g.sink("b")))
+    /// >>> second = g.build(*map(g.node, "xy"), g.edge(g.source("x"), "xy", g.sink("y")))
+    /// >>> html = first.isomorphism_to(second)._repr_html_()
+    /// >>> assert "Isomorphism" in html and "0→" in html
+    fn _repr_html_(&self) -> String {
+        let rows = [
+            ("Nodes", &self.nodes),
+            ("Edges", &self.edges),
+            ("Half-edges", &self.half_edges),
+        ]
+        .into_iter()
+        .map(|(header, image)| Row {
+            header: header.to_owned(),
+            cells: vec![
+                Cell::Number(image.len().to_string()),
+                Cell::Code(arrow_mapping(image)),
+            ],
+        })
+        .collect::<Vec<_>>();
+        display::summary_card(
+            "Isomorphism",
+            None,
+            &["Elements", "Count", "Mapping"],
+            &rows,
         )
     }
 }
@@ -488,5 +677,39 @@ impl PyGraph {
             ));
         }
         Ok(lines.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permutations_print_in_disjoint_cycle_notation() {
+        let cycles = permutation_cycles(&[1, 0, 2, 4, 5, 3]);
+        assert_eq!(cycles, vec![vec![0, 1], vec![3, 4, 5]]);
+        assert_eq!(cycle_notation(&cycles), "(0 1)(3 4 5)");
+        assert_eq!(cycle_notation(&permutation_cycles(&[0, 1, 2])), "()");
+        assert_eq!(
+            arrow_mapping(&[2, 0, 1]),
+            "0\u{2192}2, 1\u{2192}0, 2\u{2192}1"
+        );
+        assert_eq!(gcd(12, 18), 6);
+    }
+
+    #[test]
+    fn automorphism_cards_report_the_permutation_order() {
+        let rotation = PyAutomorphism {
+            nodes: vec![1, 2, 0, 4, 3],
+            half_edges: vec![0, 1],
+        };
+        let html = rotation._repr_html_();
+        assert!(html.contains("order 6"));
+        assert!(html.contains("<code>(0 1 2)(3 4)</code>"));
+        let identity = PyAutomorphism {
+            nodes: vec![0, 1],
+            half_edges: vec![0],
+        };
+        assert!(identity._repr_html_().contains(">identity<"));
     }
 }

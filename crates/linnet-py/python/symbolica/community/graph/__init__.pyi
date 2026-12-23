@@ -322,6 +322,46 @@ class Automorphism:
     def __eq__(self, other: builtins.object) -> builtins.bool: ...
     def __hash__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
+    def _repr_pretty_(self, printer: typing.Any, cycle: builtins.bool) -> None:
+        r"""
+        Print this automorphism in IPython.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> square = g.build(
+        ...     *map(g.node, "abcd"),
+        ...     g.edge(g.source("a"), "ab", g.sink("b")),
+        ...     g.edge(g.source("b"), "bc", g.sink("c")),
+        ...     g.edge(g.source("c"), "cd", g.sink("d")),
+        ...     g.edge(g.source("d"), "da", g.sink("a")),
+        ... )
+        >>> rotation = square.automorphism_generators()[0]
+        >>> class Printer:
+        ...     def text(self, value):
+        ...         self.value = value
+        >>> printer = Printer()
+        >>> rotation._repr_pretty_(printer, False)
+        >>> assert printer.value == repr(rotation)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Summarize the node and half-edge permutations in disjoint-cycle notation as a
+        theme-neutral HTML table. Fixed points are omitted; the identity reads `()`.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> square = g.build(
+        ...     *map(g.node, "abcd"),
+        ...     g.edge(g.source("a"), "ab", g.sink("b")),
+        ...     g.edge(g.source("b"), "bc", g.sink("c")),
+        ...     g.edge(g.source("c"), "cd", g.sink("d")),
+        ...     g.edge(g.source("d"), "da", g.sink("a")),
+        ... )
+        >>> html = square.automorphism_generators()[0]._repr_html_()
+        >>> assert "Automorphism" in html and "Half-edges" in html
+        """
 
 @typing.final
 class Bridges:
@@ -399,6 +439,52 @@ class Counts:
     def per_loop(self) -> dict[int, LoopCounts]: ...
     @property
     def complete(self) -> builtins.bool: ...
+    def __repr__(self) -> builtins.str:
+        r"""
+        Exact totals with their completion status.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> gluon = g.EdgeSignature("g")
+        >>> counts = g.Theory([[gluon] * 3]).query(
+        ...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)
+        ... ).count()
+        >>> assert repr(counts).startswith("Counts(")
+        """
+    def _repr_pretty_(self, printer: typing.Any, cycle: builtins.bool) -> None:
+        r"""
+        Print the exact totals in IPython.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> gluon = g.EdgeSignature("g")
+        >>> counts = g.Theory([[gluon] * 3]).query(
+        ...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)
+        ... ).count()
+        >>> class Printer:
+        ...     def text(self, value):
+        ...         self.value = value
+        >>> printer = Printer()
+        >>> counts._repr_pretty_(printer, False)
+        >>> assert printer.value == repr(counts)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Summarize the completion status and exact totals, broken down per loop order, as a
+        theme-neutral HTML table.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> gluon = g.EdgeSignature("g")
+        >>> counts = g.Theory([[gluon] * 3]).query(
+        ...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)
+        ... ).count()
+        >>> html = counts._repr_html_()
+        >>> assert "completed" in html and "Total" in html
+        """
 
 @typing.final
 class CutPartition:
@@ -413,6 +499,56 @@ class CutPartition:
     def target_side(self) -> Subgraph: ...
     @property
     def edges(self) -> builtins.list[Edge]: ...
+    def render(self, *, config: RenderSettings | None = None) -> DiagramView:
+        r"""
+        Prepare the owner graph with the cut drawn: source-side nodes in blue, target-side
+        nodes in teal, and the separating cutset dashed in red and labelled by edge name.
+
+        The default title counts the cutset and names small ones; `config` takes precedence,
+        and its selectors fill every drawing field the cut emphasis leaves unset.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> path = g.build(
+        ...     *map(g.node, "smt"),
+        ...     g.edge(g.source("s"), "sm", g.sink("m")),
+        ...     g.edge(g.source("m"), "mt", g.sink("t")),
+        ... )
+        >>> cut = path.all_cuts(["s"], ["t"])[0]
+        >>> view = cut.render(config=g.RenderSettings(title="First cut"))
+        >>> assert "DiagramView" in repr(view)
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Show this cut within its owner graph in Marimo output.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> path = g.build(
+        ...     *map(g.node, "smt"),
+        ...     g.edge(g.source("s"), "sm", g.sink("m")),
+        ...     g.edge(g.source("m"), "mt", g.sink("t")),
+        ... )
+        >>> mime = path.all_cuts(["s"], ["t"])[0]._mime_()
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Show this cut within its owner graph in Jupyter output.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> path = g.build(
+        ...     *map(g.node, "smt"),
+        ...     g.edge(g.source("s"), "sm", g.sink("m")),
+        ...     g.edge(g.source("m"), "mt", g.sink("t")),
+        ... )
+        >>> cut = path.all_cuts(["s"], ["t"])[0]
+        >>> bundle = cut._repr_mimebundle_(include=["text/plain"])
+        >>> assert "DiagramView" in bundle["text/plain"]
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -424,6 +560,56 @@ class Cycle:
     def filter(self) -> Subgraph: ...
     @property
     def loop_count(self) -> typing.Optional[builtins.int]: ...
+    def render(self, *, config: RenderSettings | None = None) -> DiagramView:
+        r"""
+        Prepare the owner graph with this cycle highlighted and its complement dotted.
+
+        The default title counts the cycle's edges; a title in `config` takes precedence.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> triangle = g.build(
+        ...     *map(g.node, "abc"),
+        ...     g.edge(g.source("a"), "ab", g.sink("b")),
+        ...     g.edge(g.source("b"), "bc", g.sink("c")),
+        ...     g.edge(g.source("c"), "ca", g.sink("a")),
+        ... )
+        >>> cycle = triangle.cycle_basis()[0][0]
+        >>> view = cycle.render(config=g.RenderSettings(title="Triangle"))
+        >>> assert "DiagramView" in repr(view)
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Show this cycle within its owner graph in Marimo output.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> loop = g.build(
+        ...     *map(g.node, "ab"),
+        ...     g.edge(g.source("a"), "ab", g.sink("b")),
+        ...     g.edge(g.source("b"), "ba", g.sink("a")),
+        ... )
+        >>> cycle = loop.cycle_basis()[0][0]
+        >>> mime = cycle._mime_()
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Show this cycle within its owner graph in Jupyter output.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> loop = g.build(
+        ...     *map(g.node, "ab"),
+        ...     g.edge(g.source("a"), "ab", g.sink("b")),
+        ...     g.edge(g.source("b"), "ba", g.sink("a")),
+        ... )
+        >>> cycle = loop.cycle_basis()[0][0]
+        >>> bundle = cycle._repr_mimebundle_(include=["text/plain"])
+        >>> assert "DiagramView" in bundle["text/plain"]
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -449,6 +635,53 @@ class Diagram:
     def legs(self) -> list[tuple[int, _Key, EdgeSignature]]: ...
     def skeleton(self) -> SkeletonView: ...
     def graph(self) -> Graph: ...
+    def render(self, *, config: RenderSettings | None = None) -> DiagramView:
+        r"""
+        Prepare a drawing of this diagram's graph with each edge labelled by its field.
+
+        Edges are labelled with `str(edge.data)` when the field is present and its text is
+        non-empty. The default title gives the loop count and the automorphism-group order;
+        `config` takes precedence, and its selectors fill every drawing field left unset.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> gluon = g.EdgeSignature("g")
+        >>> plan = g.Theory([[gluon] * 3]).query(
+        ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+        ... )
+        >>> diagram = next(iter(plan.diagrams()))
+        >>> view = diagram.render(config=g.RenderSettings(title="Gluon self-energy"))
+        >>> assert "DiagramView" in repr(view)
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Show this diagram's labelled graph in Marimo output.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> gluon = g.EdgeSignature("g")
+        >>> plan = g.Theory([[gluon] * 3]).query(
+        ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+        ... )
+        >>> mime = next(iter(plan.diagrams()))._mime_()
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Show this diagram's labelled graph in Jupyter output.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> gluon = g.EdgeSignature("g")
+        >>> plan = g.Theory([[gluon] * 3]).query(
+        ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+        ... )
+        >>> diagram = next(iter(plan.diagrams()))
+        >>> bundle = diagram._repr_mimebundle_(include=["text/plain"])
+        >>> assert "DiagramView" in bundle["text/plain"]
+        """
     def canonical_form(self) -> tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[typing.Any, ...], ...]]:
         r"""
         Hashable native canonical words and key tables; no graph materialization is needed.
@@ -1100,6 +1333,36 @@ class Isomorphism:
     def __eq__(self, other: builtins.object) -> builtins.bool: ...
     def __hash__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
+    def _repr_pretty_(self, printer: typing.Any, cycle: builtins.bool) -> None:
+        r"""
+        Print this isomorphism in IPython.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> first = g.build(*map(g.node, "ab"), g.edge(g.source("a"), "ab", g.sink("b")))
+        >>> second = g.build(*map(g.node, "xy"), g.edge(g.source("x"), "xy", g.sink("y")))
+        >>> iso = first.isomorphism_to(second)
+        >>> class Printer:
+        ...     def text(self, value):
+        ...         self.value = value
+        >>> printer = Printer()
+        >>> iso._repr_pretty_(printer, False)
+        >>> assert printer.value == repr(iso)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Summarize the node, edge, and half-edge maps as `source→image` pairs in a
+        theme-neutral HTML table.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> first = g.build(*map(g.node, "ab"), g.edge(g.source("a"), "ab", g.sink("b")))
+        >>> second = g.build(*map(g.node, "xy"), g.edge(g.source("x"), "xy", g.sink("y")))
+        >>> html = first.isomorphism_to(second)._repr_html_()
+        >>> assert "Isomorphism" in html and "0→" in html
+        """
 
 @typing.final
 class LayoutFrame:
@@ -1230,6 +1493,51 @@ class LoopCounts:
     def diagrams(self) -> builtins.int: ...
     @property
     def sum_inv_aut(self) -> fractions.Fraction: ...
+    def __repr__(self) -> builtins.str:
+        r"""
+        Exact totals for this loop order.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> gluon = g.EdgeSignature("g")
+        >>> counts = g.Theory([[gluon] * 3]).query(
+        ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+        ... ).count()
+        >>> assert repr(counts.per_loop[1]).startswith("LoopCounts(")
+        """
+    def _repr_pretty_(self, printer: typing.Any, cycle: builtins.bool) -> None:
+        r"""
+        Print the exact totals of this loop order in IPython.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> gluon = g.EdgeSignature("g")
+        >>> counts = g.Theory([[gluon] * 3]).query(
+        ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+        ... ).count()
+        >>> loop = counts.per_loop[1]
+        >>> class Printer:
+        ...     def text(self, value):
+        ...         self.value = value
+        >>> printer = Printer()
+        >>> loop._repr_pretty_(printer, False)
+        >>> assert printer.value == repr(loop)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Summarize the exact totals of this loop order as a theme-neutral HTML table.
+
+        Examples
+        --------
+        >>> from symbolica.community import graph as g
+        >>> gluon = g.EdgeSignature("g")
+        >>> counts = g.Theory([[gluon] * 3]).query(
+        ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+        ... ).count()
+        >>> assert "Skeletons" in counts.per_loop[1]._repr_html_()
+        """
 
 @typing.final
 class Mark:

@@ -8714,6 +8714,24 @@ mod tests {
     }
 
     #[test]
+    fn routed_edge_momenta_match_route_expression() {
+        for diagram in [one_loop(), sewn_box()] {
+            let basis = diagram.loop_momentum_basis();
+            let routed = basis.routed_edge_momenta().collect::<Vec<_>>();
+            assert_eq!(
+                routed.iter().map(|(edge, _)| *edge).collect::<Vec<_>>(),
+                basis.edge_signatures.keys().copied().collect::<Vec<_>>()
+            );
+            for (edge, momentum) in routed {
+                assert_eq!(
+                    momentum,
+                    basis.route_expression(&kinematics_symbols::momentum().call(edge.0))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn kinematics_heads_survive_routing_and_external_relabeling() {
         let diagram = one_loop();
         let swap = BTreeMap::from([(0, 1), (1, 0)]);

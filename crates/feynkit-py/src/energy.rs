@@ -20,7 +20,7 @@ use symbolica::api::python::PythonExpression;
 use symbolica::atom::{Atom, AtomCore};
 use symbolica::symbol;
 
-use crate::display::{expression_html, record_html};
+use crate::display;
 use crate::error;
 
 /// A symbolic on-shell energy shared by CFF and LTD.
@@ -142,16 +142,16 @@ impl PyOnShellEnergy {
     /// --------
     /// >>> html = energy._repr_html_()
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(record_html(
+        Ok(display::record_html(
             "OnShellEnergy",
             &format!("Edge {}", self.edge_id),
             &[
-                ("Energy", expression_html(py, self.symbol())?),
+                ("Energy", display::expression_html(py, self.symbol())?),
                 (
                     "Definition",
                     format!(
                         "<details><summary>Routed square root</summary>{}</details>",
-                        expression_html(
+                        display::expression_html(
                             py,
                             PythonExpression {
                                 expr: self.definition.clone()
@@ -215,8 +215,8 @@ impl PyEnergySurface {
     pub(crate) fn definition_html(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!(
             "{} = {}",
-            expression_html(py, self.symbol())?,
-            expression_html(
+            display::expression_html(py, self.symbol())?,
+            display::expression_html(
                 py,
                 PythonExpression {
                     expr: self.atom(true)
@@ -447,18 +447,59 @@ impl PyEnergySurface {
         format!("{} = {}", self.symbol, self.atom(true))
     }
 
-    /// Render the stored surface's mathematical definition and E/H category.
+    /// Render the stored surface's definition, coefficients, and E/H category.
+    ///
+    /// Energy coefficients map physical edge IDs to their exact :math:`c_e`.
+    /// The external shift and CFF region vertices are shown when present.
     ///
     /// Examples
     /// --------
     /// >>> html = surface._repr_html_()
+    /// >>> assert "Energy coefficients" in html
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(record_html(
+        let mut rows = vec![
+            ("Definition", self.definition_html(py)?),
+            (
+                "Energy coefficients",
+                coefficient_list(&self.energy_coefficients),
+            ),
+        ];
+        if !self.external_shift.is_empty() {
+            rows.push(("External shift", coefficient_list(&self.external_shift)));
+        }
+        if !self.vertices.is_empty() {
+            rows.push((
+                "Vertices",
+                self.vertices
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ));
+        }
+        Ok(display::record_html(
             "EnergySurface",
             &format!("{}-surface {}", self.kind, self.index),
-            &[("Definition", self.definition_html(py)?)],
+            &rows,
         ))
     }
+}
+
+/// Escaped `edge → coefficient` pairs keyed by physical edge ID, or `none`.
+fn coefficient_list(coefficients: &BTreeMap<usize, Atom>) -> String {
+    if coefficients.is_empty() {
+        return "none".to_owned();
+    }
+    coefficients
+        .iter()
+        .map(|(edge, coefficient)| {
+            format!(
+                "<span style=\"white-space:nowrap\">{edge}&#8239;\u{2192}&#8239;{}</span>",
+                display::escape_html(&coefficient.to_string())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A signed denominator factor referring to a stored energy surface.
@@ -499,13 +540,13 @@ impl PySurfaceFactor {
     pub(crate) fn definition_html(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!(
             "{} = {}",
-            expression_html(
+            display::expression_html(
                 py,
                 PythonExpression {
                     expr: self.atom(false)
                 }
             )?,
-            expression_html(
+            display::expression_html(
                 py,
                 PythonExpression {
                     expr: self.atom(true)
@@ -536,7 +577,7 @@ impl PySurfaceFactor {
     /// --------
     /// >>> html = factor._repr_html_()
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(record_html(
+        Ok(display::record_html(
             "SurfaceFactor",
             "Denominator",
             &[("Factor", self.definition_html(py)?)],
@@ -600,6 +641,7 @@ impl PySurfaceFactor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display::tests as display_tests;
     use std::sync::Arc;
 
     use feynkit_graph::symbols as graph_symbols;
@@ -703,6 +745,58 @@ mod tests {
                     );
                 }
             }
+        });
+    }
+
+    #[test]
+    fn surface_html_lists_coefficients_shift_and_vertices() {
+        Python::initialize();
+        let surface = PyEnergySurface {
+            cff_id: None,
+            index: 2,
+            kind: "H",
+            symbol: Atom::var(symbol!("feynkit_py_test::eta")),
+            energy_coefficients: BTreeMap::from([(1, Atom::num(1)), (4, Atom::num(-1))]),
+            external_shift: BTreeMap::from([(0, Atom::num(1) / Atom::num(2))]),
+            constant: Atom::Zero,
+            vertices: vec![3, 5],
+            origin: "physical",
+            numerator_only: false,
+        };
+        Python::attach(|py| {
+            let html = surface._repr_html_(py).unwrap();
+            display_tests::assert_theme_neutral(&html);
+            assert!(html.contains("H-surface 2") && html.contains("EnergySurface"));
+            let row = |label: &str| {
+                html.split("<tr>")
+                    .find(|row| row.contains(&format!(">{label}</th>")))
+                    .unwrap_or_else(|| panic!("missing {label}: {html}"))
+                    .to_owned()
+            };
+            assert!(row("Definition").contains("data-spenso-math"));
+            let coefficients = row("Energy coefficients");
+            // Rows split on `<tr>`; restore the opening tag for the balance check.
+            display_tests::assert_well_formed(&format!("<tr>{coefficients}"));
+            assert!(
+                coefficients.contains("1&#8239;\u{2192}&#8239;1"),
+                "{coefficients}"
+            );
+            assert!(
+                coefficients.contains("4&#8239;\u{2192}&#8239;-1"),
+                "{coefficients}"
+            );
+            assert!(row("External shift").contains("0&#8239;\u{2192}&#8239;1/2"));
+            assert!(row("Vertices").contains(">3, 5</td>"));
+        });
+
+        let bare = PyEnergySurface {
+            external_shift: BTreeMap::new(),
+            vertices: Vec::new(),
+            ..surface
+        };
+        Python::attach(|py| {
+            let html = bare._repr_html_(py).unwrap();
+            assert!(!html.contains("External shift") && !html.contains(">Vertices<"));
         });
     }
 }
