@@ -1,0 +1,657 @@
+//! Taylor arithmetic whose coefficients each carry a binary exponent of their own, for the
+//! threshold dampers of [`ThresholdDamperProfile`](super::ThresholdDamperProfile).
+//!
+//! A damper keeps every representable Taylor coefficient while its intermediates leave the
+//! exponent range of the precision at hand: an exponential that underflows at the scalar sliver
+//! position while the derivatives of the position multiply it back up, a position derivative
+//! beyond the inverse sliver width, coefficients of one variable at very different scales, or a
+//! threshold shift whose coefficients grow like powers of a dynamic-width setting. Exact powers of
+//! two never change a relative rounding error, so an integer exponent per coefficient removes
+//! every overflow and underflow from these intermediates without changing their precision, and no
+//! single scale per variable has to fit every coefficient at once.
+
+use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
+
+use itertools::Itertools;
+use spenso::algebra::algebraic_traits::IsZero;
+use symbolica::domains::float::Real;
+
+use super::DamperNumber;
+use crate::utils::{F, FloatLike};
+
+/// The largest binary exponent `|k|` that [`WideFloat::exp`] takes out of an exponential.
+///
+/// Every `k ln2_head` is then exact with the [`LN2_HEAD_BITS`] of `ln 2`. Below `2^-(2^20)` the
+/// rest `e^(x - k ln 2)` stays in the mantissa, where a wide exponent range keeps it and binary64
+/// or double-double precision flush it to zero: no derivative multiplies such an exponential back
+/// into their range.
+const MAX_EXPONENTIAL_POW2: i32 = 1 << 20;
+
+/// The significant bits of the head of `ln 2` in [`WideFloat::exp`]: with the 21 bits of every
+/// `|k| ≤` [`MAX_EXPONENTIAL_POW2`], its products `k ln2_head` fill at most the 53 bits of a
+/// binary64 significand, and so are exact in every precision.
+const LN2_HEAD_BITS: i64 = 32;
+
+/// The largest binary gap between two summands below which [`WideFloat`] always adds their
+/// mantissas: beyond it, it first checks whether the smaller one is negligible at the precision
+/// at hand, which saves its rescaling in arbitrary precision.
+const ALIGNED_BINARY_GAP: i64 = 64;
+
+/// The exact binary exponent `e` of a finite non-zero `f64`, such that `|x| 2^-e` lies in `[1, 2)`.
+fn binary_exponent_f64(x: f64) -> Option<i32> {
+    let abs = x.abs();
+    if !abs.is_finite() || abs == 0.0 {
+        return None;
+    }
+    let bits = abs.to_bits();
+    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+    if exp_bits != 0 {
+        Some(exp_bits - 1023)
+    } else {
+        let frac = bits & ((1u64 << 52) - 1);
+        let leading_bit = 63 - frac.leading_zeros() as i32;
+        Some(leading_bit - 1074)
+    }
+}
+
+/// The [`binary_exponent_f64`] of `value` where binary64 represents it as a finite non-zero number.
+///
+/// A double-double value has the exponent of its leading part, which lies within a factor of two
+/// of the value itself.
+pub(super) fn binary_exponent<T: FloatLike>(value: &F<T>) -> Option<i32> {
+    binary_exponent_f64(value.into_ff64().0)
+}
+
+/// Whether `value` is neither infinite nor NaN, in its own exponent range.
+fn is_finite<T: FloatLike>(value: &F<T>) -> bool {
+    !value.0.is_nan() && !value.0.is_infinite()
+}
+
+/// The exact power of two `2^step` for `-1022 ≤ step ≤ 1023`, normal in binary64.
+fn pow2_factor<T: FloatLike>(step: i64) -> F<T> {
+    debug_assert!((-1022..=1023).contains(&step));
+    let bits = ((step + 1023) as u64) << 52;
+    F(T::from_f64_exact_binary(f64::from_bits(bits)))
+}
+
+/// Multiplies `value` by `2^shift` in exact binary steps, each a normal binary64 power of two,
+/// until the value vanishes or overflows. A value in `[1, 2)` leaves the normal range of binary64
+/// only in its last step, so it rounds at most once.
+pub(super) fn scale_pow2_in_place<T: FloatLike>(value: &mut F<T>, mut shift: i64) {
+    while shift != 0 && !value.is_zero() && is_finite(value) {
+        let step = shift.clamp(-1022, 1023);
+        *value *= pow2_factor::<T>(step);
+        shift -= step;
+    }
+}
+
+/// A real number `mantissa · 2^exponent` with an integer binary exponent beyond the range of the
+/// precision of its mantissa.
+///
+/// A finite non-zero mantissa has a magnitude in `[1, 2)`, so products and quotients round like
+/// those of the mantissas and never overflow or underflow, and a sum rounds like the sum of the
+/// mantissas aligned to the larger one. Zero and non-finite values take the exponent zero.
+#[derive(Clone, Debug)]
+pub(super) struct WideFloat<T: FloatLike> {
+    mantissa: F<T>,
+    exponent: i64,
+}
+
+impl<T: FloatLike> WideFloat<T> {
+    /// `value` itself, exactly.
+    pub(super) fn new(value: F<T>) -> Self {
+        Self::normalized(value, 0)
+    }
+
+    /// `mantissa · 2^exponent`, with its mantissa normalized into `[1, 2)` by an exact power of
+    /// two.
+    fn normalized(mut mantissa: F<T>, mut exponent: i64) -> Self {
+        if binary_exponent(&mantissa).is_none() && !mantissa.is_zero() && is_finite(&mantissa) {
+            // A finite value beyond the binary64 range of a wide exponent range first takes an
+            // estimate of its exponent, after which binary64 represents it.
+            let ln2 = mantissa.from_usize(2).ln();
+            let estimate = (mantissa.abs().ln() / ln2).floor().into_ff64().0 as i64;
+            scale_pow2_in_place(&mut mantissa, -estimate);
+            exponent += estimate;
+        }
+        let Some(pow2) = binary_exponent(&mantissa) else {
+            return Self {
+                mantissa,
+                exponent: 0,
+            };
+        };
+        scale_pow2_in_place(&mut mantissa, -i64::from(pow2));
+        Self {
+            mantissa,
+            exponent: exponent + i64::from(pow2),
+        }
+    }
+
+    /// Zero, in the precision of `self`.
+    pub(super) fn zero(&self) -> Self {
+        Self::new(self.mantissa.zero())
+    }
+
+    /// One, in the precision of `self`.
+    pub(super) fn one(&self) -> Self {
+        Self::new(self.mantissa.one())
+    }
+
+    /// The integer `n`, in the precision of `self`.
+    pub(super) fn integer(&self, n: usize) -> Self {
+        Self::new(self.mantissa.from_usize(n))
+    }
+
+    /// Whether this is zero.
+    pub(super) fn is_zero(&self) -> bool {
+        self.mantissa.is_zero()
+    }
+
+    /// The value in the precision of the mantissa, which rounds only where it leaves the exponent
+    /// range of that precision.
+    pub(super) fn to_float(&self) -> F<T> {
+        let mut value = self.mantissa.clone();
+        scale_pow2_in_place(&mut value, self.exponent);
+        value
+    }
+
+    /// `e^x = 2^k e^(x - k ln 2)` with `k = ⌈x/ln 2⌉`, so that `e^(x - k ln 2)` lies in
+    /// `(1/2, 1]`, unless `k` falls below `-`[`MAX_EXPONENTIAL_POW2`].
+    ///
+    /// `ln 2` takes the precision of `x`, split into a head of [`LN2_HEAD_BITS`] significant bits
+    /// and its tail. Every `k ln2_head` is exact, and so is its difference to `x` within a factor
+    /// of two of it, so the reduction rounds only the small `k ln2_tail`. The mantissa is then
+    /// `e^(x - kδ)` for the rounding `δ` of `ln 2` itself, whose `|kδ|` stays below half an ulp of
+    /// `x`: the exponential is as precise as an argument rounded to the precision of `x` allows.
+    pub(super) fn exp(x: &F<T>) -> Self {
+        let ln2 = x.from_usize(2).ln();
+        let mut ln2_head = ln2.clone();
+        scale_pow2_in_place(&mut ln2_head, LN2_HEAD_BITS);
+        ln2_head = ln2_head.floor();
+        scale_pow2_in_place(&mut ln2_head, -LN2_HEAD_BITS);
+        let ln2_tail = ln2.clone() - &ln2_head;
+        let bound = f64::from(MAX_EXPONENTIAL_POW2);
+        let pow2 = (-(-x.clone() / &ln2).floor())
+            .into_ff64()
+            .0
+            .clamp(-bound, bound) as i64;
+        let k = x.from_i64(pow2);
+        let remainder = (x.clone() - k.clone() * ln2_head) - k * ln2_tail;
+        Self::normalized(remainder.exp(), pow2)
+    }
+}
+
+impl<T: FloatLike> Neg for WideFloat<T> {
+    type Output = Self;
+
+    fn neg(self) -> Self {
+        Self {
+            mantissa: -self.mantissa,
+            exponent: self.exponent,
+        }
+    }
+}
+
+impl<T: FloatLike> Add for &WideFloat<T> {
+    type Output = WideFloat<T>;
+
+    fn add(self, rhs: Self) -> WideFloat<T> {
+        if rhs.is_zero() {
+            return self.clone();
+        }
+        if self.is_zero() {
+            return rhs.clone();
+        }
+        let (large, small) = if self.exponent >= rhs.exponent {
+            (self, rhs)
+        } else {
+            (rhs, self)
+        };
+        let gap = large.exponent - small.exponent;
+        // Below a quarter of an ulp of the larger mantissa, the smaller one cannot change a
+        // correctly rounded sum.
+        let negligible = gap > ALIGNED_BINARY_GAP
+            && binary_exponent(&large.mantissa.epsilon())
+                .is_some_and(|epsilon| gap >= 3 - i64::from(epsilon));
+        if negligible {
+            return large.clone();
+        }
+        let mut aligned = small.mantissa.clone();
+        scale_pow2_in_place(&mut aligned, -gap);
+        WideFloat::normalized(large.mantissa.clone() + aligned, large.exponent)
+    }
+}
+
+impl<T: FloatLike> Sub for &WideFloat<T> {
+    type Output = WideFloat<T>;
+
+    fn sub(self, rhs: Self) -> WideFloat<T> {
+        self + &-rhs.clone()
+    }
+}
+
+impl<T: FloatLike> Mul for &WideFloat<T> {
+    type Output = WideFloat<T>;
+
+    fn mul(self, rhs: Self) -> WideFloat<T> {
+        WideFloat::normalized(
+            self.mantissa.clone() * &rhs.mantissa,
+            self.exponent + rhs.exponent,
+        )
+    }
+}
+
+impl<T: FloatLike> Div for &WideFloat<T> {
+    type Output = WideFloat<T>;
+
+    fn div(self, rhs: Self) -> WideFloat<T> {
+        WideFloat::normalized(
+            self.mantissa.clone() / &rhs.mantissa,
+            self.exponent - rhs.exponent,
+        )
+    }
+}
+
+impl<T: FloatLike> AddAssign<&WideFloat<T>> for WideFloat<T> {
+    fn add_assign(&mut self, rhs: &Self) {
+        *self = &*self + rhs;
+    }
+}
+
+impl<T: FloatLike> SubAssign<&WideFloat<T>> for WideFloat<T> {
+    fn sub_assign(&mut self, rhs: &Self) {
+        *self = &*self - rhs;
+    }
+}
+
+/// The monomials `t^α` of truncated Taylor series in the variables `t`, with their multiplication
+/// table.
+#[derive(Clone, Debug)]
+pub(super) struct TaylorShape<'a> {
+    monomials: Vec<&'a [usize]>,
+    degrees: Vec<usize>,
+    /// The components in order of increasing total degree, the constant first.
+    by_degree: Vec<usize>,
+    /// The products `(i, j)` of the components `i` and `j` that contribute to each component, with
+    /// a non-constant `j`: `i` has a lower degree.
+    products: Vec<Vec<(usize, usize)>>,
+}
+
+impl<'a> TaylorShape<'a> {
+    /// The shape of the Taylor series of `like`.
+    pub(super) fn new<T: FloatLike, X: DamperNumber<T>>(like: &'a X) -> Self {
+        Self::from_parts(like.monomials(), like.multiplication_table())
+    }
+
+    /// The shape of the `monomials`, the constant first, with the products `(i, j, p)` of their
+    /// `multiplication_table`, which takes the component `i` times the non-constant component `j`
+    /// into the component `p`.
+    fn from_parts(
+        monomials: Vec<&'a [usize]>,
+        multiplication_table: &[(usize, usize, usize)],
+    ) -> Self {
+        let degrees = monomials
+            .iter()
+            .map(|monomial| monomial.iter().sum())
+            .collect_vec();
+        let by_degree = (0..monomials.len())
+            .sorted_by_key(|&component| degrees[component])
+            .collect();
+        let mut products = vec![Vec::new(); monomials.len()];
+        for &(i, j, p) in multiplication_table {
+            products[p].push((i, j));
+        }
+        Self {
+            monomials,
+            degrees,
+            by_degree,
+            products,
+        }
+    }
+
+    /// The highest total degree of the monomials.
+    pub(super) fn degree(&self) -> usize {
+        self.degrees.iter().copied().max().unwrap_or(0)
+    }
+
+    /// The component of the monomial `t^α` of the exponents `monomial`.
+    pub(super) fn position(&self, monomial: &[usize]) -> Option<usize> {
+        self.monomials
+            .iter()
+            .position(|component| *component == monomial)
+    }
+}
+
+impl TaylorShape<'static> {
+    /// The shape of a constant, which has no derivative variables.
+    pub(super) fn scalar() -> Self {
+        Self::from_parts(vec![&[]], &[])
+    }
+}
+
+/// A truncated Taylor series in the variables of its [`TaylorShape`], whose coefficients are
+/// [`WideFloat`]s.
+#[derive(Clone, Debug)]
+pub(super) struct WideSeries<'s, T: FloatLike> {
+    shape: &'s TaylorShape<'s>,
+    coefficients: Vec<WideFloat<T>>,
+}
+
+impl<'s, T: FloatLike> WideSeries<'s, T> {
+    /// The series of the Taylor coefficients `coefficients` of the monomials of `shape`.
+    pub(super) fn new(shape: &'s TaylorShape<'s>, coefficients: Vec<WideFloat<T>>) -> Self {
+        assert_eq!(
+            coefficients.len(),
+            shape.monomials.len(),
+            "a series has one coefficient per monomial of its shape"
+        );
+        Self {
+            shape,
+            coefficients,
+        }
+    }
+
+    /// The series of the floats `coefficients`, exactly.
+    pub(super) fn from_floats(shape: &'s TaylorShape<'s>, coefficients: &[F<T>]) -> Self {
+        Self::new(
+            shape,
+            coefficients.iter().cloned().map(WideFloat::new).collect(),
+        )
+    }
+
+    /// The constant `value`.
+    pub(super) fn constant(shape: &'s TaylorShape<'s>, value: WideFloat<T>) -> Self {
+        let mut coefficients = vec![value.zero(); shape.monomials.len()];
+        coefficients[0] = value;
+        Self::new(shape, coefficients)
+    }
+
+    /// The Taylor variable `index` around zero, or zero where the shape has no first order in it,
+    /// in the precision of `reference`.
+    pub(super) fn variable(shape: &'s TaylorShape<'s>, index: usize, reference: &F<T>) -> Self {
+        let zero = WideFloat::new(reference.zero());
+        let mut series = Self::constant(shape, zero);
+        let linear = shape.monomials.iter().position(|monomial| {
+            monomial
+                .iter()
+                .enumerate()
+                .all(|(variable, &order)| order == usize::from(variable == index))
+        });
+        if let Some(component) = linear {
+            series.coefficients[component] = WideFloat::new(reference.one());
+        }
+        series
+    }
+
+    /// The shape of this series.
+    pub(super) fn shape(&self) -> &'s TaylorShape<'s> {
+        self.shape
+    }
+
+    /// The constant Taylor coefficient.
+    pub(super) fn value(&self) -> &WideFloat<T> {
+        &self.coefficients[0]
+    }
+
+    /// The Taylor coefficient of the monomial of the exponents `monomial`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the shape lacks that monomial.
+    pub(super) fn coefficient(&self, monomial: &[usize]) -> &WideFloat<T> {
+        let component = self
+            .shape
+            .position(monomial)
+            .unwrap_or_else(|| panic!("the shape lacks the monomial {monomial:?}"));
+        &self.coefficients[component]
+    }
+
+    /// Replaces the constant Taylor coefficient, keeping every derivative.
+    pub(super) fn with_value(mut self, value: WideFloat<T>) -> Self {
+        self.coefficients[0] = value;
+        self
+    }
+
+    /// `like` with the Taylor coefficients of this series, which has its shape, in the precision
+    /// of their mantissas.
+    pub(super) fn to_damper<X: DamperNumber<T>>(&self, like: &X) -> X {
+        let mut damper = like.clone();
+        for (coefficient, value) in damper.coefficients_mut().iter_mut().zip(&self.coefficients) {
+            *coefficient = value.to_float();
+        }
+        damper
+    }
+
+    /// The coefficients, consuming the series.
+    pub(super) fn into_coefficients(self) -> Vec<WideFloat<T>> {
+        self.coefficients
+    }
+
+    /// The exponential, whose Taylor coefficients follow from `D e^g = e^g D g` with the Euler
+    /// operator `D`, which multiplies the coefficient of a monomial by its total degree:
+    /// `e_p = Σ_{i+j=p} (|j|/|p|) g_j e_i`.
+    ///
+    /// Every term is a product of computed coefficients, with no factorial, so it stays exact at
+    /// every order, unlike the power series of an exponential, whose factorials overflow `usize`
+    /// from order 21. In one variable it is `e_m = Σ_{j=1}^{m} (j/m) g_j e_{m-j}`. The constant
+    /// `e^(g₀)` takes its binary exponent out, see [`WideFloat::exp`].
+    pub(super) fn exp(&self) -> Self {
+        let value = self.value().to_float();
+        let mut exponential = Self::constant(self.shape, WideFloat::exp(&value));
+        // Every product `i·j = p` has a non-constant `j`, so `e_i` has a lower degree than `e_p`
+        // and is complete once the lower degrees are.
+        for &p in &self.shape.by_degree {
+            let degree = self.shape.degrees[p];
+            if degree == 0 {
+                continue;
+            }
+            let mut sum = exponential.coefficients[p].zero();
+            for &(i, j) in &self.shape.products[p] {
+                if self.coefficients[j].is_zero() || exponential.coefficients[i].is_zero() {
+                    continue;
+                }
+                let weight = WideFloat::new(
+                    value.from_usize(self.shape.degrees[j]) / value.from_usize(degree),
+                );
+                sum += &(&exponential.coefficients[i] * &(&self.coefficients[j] * &weight));
+            }
+            exponential.coefficients[p] = sum;
+        }
+        exponential
+    }
+}
+
+impl<'s, T: FloatLike> Neg for WideSeries<'s, T> {
+    type Output = Self;
+
+    fn neg(self) -> Self {
+        Self::new(
+            self.shape,
+            self.coefficients.into_iter().map(Neg::neg).collect(),
+        )
+    }
+}
+
+impl<'s, T: FloatLike> Add<&WideSeries<'s, T>> for WideSeries<'s, T> {
+    type Output = Self;
+
+    fn add(mut self, rhs: &Self) -> Self {
+        for (coefficient, rhs) in self.coefficients.iter_mut().zip(&rhs.coefficients) {
+            *coefficient += rhs;
+        }
+        self
+    }
+}
+
+impl<'s, T: FloatLike> Sub<&WideSeries<'s, T>> for WideSeries<'s, T> {
+    type Output = Self;
+
+    fn sub(mut self, rhs: &Self) -> Self {
+        for (coefficient, rhs) in self.coefficients.iter_mut().zip(&rhs.coefficients) {
+            *coefficient -= rhs;
+        }
+        self
+    }
+}
+
+impl<'s, T: FloatLike> AddAssign<&WideSeries<'s, T>> for WideSeries<'s, T> {
+    fn add_assign(&mut self, rhs: &Self) {
+        for (coefficient, rhs) in self.coefficients.iter_mut().zip(&rhs.coefficients) {
+            *coefficient += rhs;
+        }
+    }
+}
+
+/// `self + value`, which adds the constant `value`.
+impl<'s, T: FloatLike> Add<&WideFloat<T>> for WideSeries<'s, T> {
+    type Output = Self;
+
+    fn add(mut self, value: &WideFloat<T>) -> Self {
+        self.coefficients[0] += value;
+        self
+    }
+}
+
+/// The product of two series, which skips the vanishing coefficients of sparse factors.
+impl<'s, T: FloatLike> Mul<&WideSeries<'s, T>> for WideSeries<'s, T> {
+    type Output = Self;
+
+    fn mul(self, rhs: &Self) -> Self {
+        let mut product = self
+            .coefficients
+            .iter()
+            .map(|coefficient| coefficient * &rhs.coefficients[0])
+            .collect_vec();
+        for (target, products) in product.iter_mut().zip(&self.shape.products) {
+            for &(i, j) in products {
+                if self.coefficients[i].is_zero() || rhs.coefficients[j].is_zero() {
+                    continue;
+                }
+                *target += &(&self.coefficients[i] * &rhs.coefficients[j]);
+            }
+        }
+        Self::new(self.shape, product)
+    }
+}
+
+/// `self · factor`, coefficient by coefficient.
+impl<'s, T: FloatLike> Mul<&WideFloat<T>> for WideSeries<'s, T> {
+    type Output = Self;
+
+    fn mul(mut self, factor: &WideFloat<T>) -> Self {
+        for coefficient in &mut self.coefficients {
+            *coefficient = &*coefficient * factor;
+        }
+        self
+    }
+}
+
+/// The quotient `q` of two series by long division, `q_p = (n_p - Σ_{i·j=p, j≠0} q_i d_j) / d_0`
+/// over the multiplication table in order of increasing degree.
+///
+/// Unlike a product with the reciprocal series, it divides every coefficient by the scalar `d_0`
+/// directly, so `q₀ = n₀/d₀` is correctly rounded, and it never forms the powers of the
+/// derivatives of the denominator that a reciprocal carries: a quotient whose derivatives vanish
+/// keeps them exactly zero.
+impl<'s, T: FloatLike> Div<&WideSeries<'s, T>> for WideSeries<'s, T> {
+    type Output = Self;
+
+    fn div(self, rhs: &Self) -> Self {
+        let denominator = &rhs.coefficients[0];
+        let mut quotient = self.coefficients;
+        for &p in &self.shape.by_degree {
+            let mut remainder = quotient[p].clone();
+            for &(i, j) in &self.shape.products[p] {
+                if quotient[i].is_zero() || rhs.coefficients[j].is_zero() {
+                    continue;
+                }
+                remainder -= &(&quotient[i] * &rhs.coefficients[j]);
+            }
+            quotient[p] = &remainder / denominator;
+        }
+        Self::new(self.shape, quotient)
+    }
+}
+
+/// `self / denominator`, which divides every coefficient by the scalar directly.
+impl<'s, T: FloatLike> Div<&WideFloat<T>> for WideSeries<'s, T> {
+    type Output = Self;
+
+    fn div(mut self, denominator: &WideFloat<T>) -> Self {
+        for coefficient in &mut self.coefficients {
+            *coefficient = &*coefficient / denominator;
+        }
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::ArbPrec;
+
+    /// `x` in the precision `T`, without the decimal rounding of [`F::from_f64`].
+    fn exact<T: FloatLike>(x: f64) -> F<T> {
+        F(T::from_f64_exact_binary(x))
+    }
+
+    /// Exact binary scalings keep within the exponent range of each precision: binary64 flushes a
+    /// shift by `-10^5` to zero, while the wide exponent range of [`ArbPrec`] scales there and
+    /// back exactly. A [`WideFloat`] keeps a value beyond the binary64 range of [`ArbPrec`] in a
+    /// normalized mantissa. [`WideFloat::exp`] clamps its binary exponent at `-2^20` and keeps
+    /// the rest `e^(x₀ + 2^20 ln 2)` of `x₀ = -10^6` in its mantissa, while binary64 flushes
+    /// `x₀ = -10^308`, far beyond the range of `x₀/ln 2`, to zero, and keeps `e^(-2000)` as
+    /// `2^-2886 · 2e^(-2000 + 2885 ln 2)`.
+    #[test]
+    fn binary_scalings_respect_the_exponent_range_of_each_precision() {
+        let mut flushed = F(1.5);
+        scale_pow2_in_place(&mut flushed, -100_000);
+        assert_eq!(flushed, F(0.0));
+
+        let wide = exact::<ArbPrec>(1.5);
+        let mut scaled = wide.clone();
+        scale_pow2_in_place(&mut scaled, 100_000);
+        assert_eq!(binary_exponent(&scaled), None);
+        let normalized = WideFloat::new(scaled.clone());
+        assert_eq!(normalized.exponent, 100_000);
+        assert_eq!(normalized.mantissa, wide);
+        assert_eq!(normalized.to_float(), scaled);
+        scale_pow2_in_place(&mut scaled, -100_000);
+        assert_eq!(scaled, wide);
+
+        let x0 = exact::<ArbPrec>(-1.0e6);
+        let value = WideFloat::exp(&x0).to_float();
+        let expected = x0.exp();
+        assert!(
+            ((value.clone() - &expected) / &expected).abs() <= exact(1.0e-290),
+            "{value} is not {expected}"
+        );
+
+        assert!(WideFloat::exp(&F(-1.0e308)).is_zero());
+        let scaled = WideFloat::exp(&F(-2000.0));
+        assert_eq!(scaled.exponent, -2886);
+        assert!(scaled.mantissa >= F(1.0) && scaled.mantissa < F(2.0));
+        let exponent = scaled.mantissa.ln() + F(scaled.exponent as f64) * F(2.0).ln();
+        assert!((exponent.0 + 2000.0).abs() <= 1.0e-12, "{exponent}");
+    }
+
+    /// Sums align to the larger summand and round as in its precision, so a summand below a
+    /// quarter of its ulp vanishes, while one at half an ulp of a power of two rounds to even;
+    /// products and quotients keep values beyond the binary64 range.
+    #[test]
+    fn wide_floats_round_like_their_mantissas() {
+        let one = WideFloat::new(F(1.0));
+        let tiny = WideFloat::new(F(2.0_f64.powi(-60)));
+        assert_eq!((&one + &tiny).to_float(), F(1.0));
+        let half_ulp = WideFloat::new(F(2.0_f64.powi(-53)));
+        assert_eq!((&one + &half_ulp).to_float(), F(1.0));
+        assert_eq!((&one - &half_ulp).to_float(), F(1.0 - 2.0_f64.powi(-53)));
+        let huge = WideFloat::new(F(2.0_f64.powi(1000)));
+        let product = &huge * &huge;
+        assert_eq!(product.exponent, 2000);
+        assert_eq!(product.to_float(), F(f64::INFINITY));
+        assert_eq!((&product / &huge).to_float(), F(2.0_f64.powi(1000)));
+        let difference = &product - &(&product * &one);
+        assert!(difference.is_zero());
+    }
+}
