@@ -8,6 +8,7 @@ use symbolica::atom::{Atom, AtomCore};
 
 use super::PyCffRepresentation;
 use crate::display;
+use feynkit_cff::generalized::MediumMode;
 use feynkit_cff::symbols;
 use linnet::half_edge::involution::EdgeIndex;
 use spynso3::display as tensor_display;
@@ -68,10 +69,12 @@ impl PyCffRepresentation {
             {
                 family_ids.push(id);
                 terms.push(term.path.clone());
+                // Thermal weights multiply the numerator; both are one for scalar vacuum terms.
                 let numerator = term.numerator_atom(&surfaces);
+                let weighted = &term.thermal_weight * &numerator;
                 contributions.push(json!({"coefficient": term.coefficient.to_canonical_string(),
                     "energies": term.energies, "numerator": numerator.to_canonical_string(),
-                    "numerator_html": math(numerator)?,
+                    "numerator_html": math(weighted)?,
                     "energy_map": term.energy_map.iter().map(|(e,a)| (*e,tensor_display::format_atom(a, false))).collect::<BTreeMap<_,_>>(),
                     "origin": term.origin,
                 }));
@@ -100,6 +103,7 @@ impl PyCffRepresentation {
         );
         Ok(json!({
             "generalized": self.generalized,
+            "thermal": self.medium != MediumMode::Vacuum,
             "normalization": self.normalization.to_canonical_string(),
             "normalization_html": if self.generalized { math(self.normalization.clone())? } else { String::new() },
             "name": self.diagram.name(),

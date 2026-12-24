@@ -67,6 +67,9 @@ def _(mo):
     Hepkit generates **CFF and LTD**; Symbolica evaluates and integrates them;
     OneLOop provides an independent reference.
 
+    Pass `medium="thermodynamic_equilibrium"` to `diagram.integrate_energy(method="cff")`
+    to show finite-temperature weights in the CFF family numerators.
+
     Inspect the orientations, trees and surfaces below, then change the
     kinematics to explore cancellation and convergence. The two- and three-loop
     gallery also lets you explore larger families and their overlapping regions.
