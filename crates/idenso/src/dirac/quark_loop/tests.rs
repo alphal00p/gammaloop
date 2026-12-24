@@ -25,9 +25,15 @@ fn vector(name: &str, slot: &Atom) -> Atom {
 
 /// `gamma(b0,b1,l0) gamma(b1,b2,l1) .. gamma(b_n,b0,l_n)`
 fn cycle(r: &TestReps, letters: &[&Atom]) -> Atom {
+    numbered_cycle(r, 0, letters)
+}
+
+/// [`cycle`] with spinor slots of its own for every `number`.
+fn numbered_cycle(r: &TestReps, number: usize, letters: &[&Atom]) -> Atom {
     let spin = |position: usize| {
-        r.bis4
-            .pattern(Atom::num((300 + position % letters.len()) as i64))
+        r.bis4.pattern(Atom::num(
+            (300 + 100 * number + position % letters.len()) as i64,
+        ))
     };
     letters
         .iter()
@@ -190,6 +196,173 @@ fn a_sum_of_loops_is_evaluated_term_by_term() {
     assert_eq!((&whole - &ordinary).expand(), Atom::Zero);
 }
 
+/// A closed fermion loop: at its vertices the slots `ports`, after each one
+/// the routed momentum `lines`.
+fn fermion_loop(
+    rep: &Representation<Minkowski>,
+    r: &TestReps,
+    number: usize,
+    ports: &[Atom],
+    lines: &[&[(i64, &str)]],
+) -> Atom {
+    assert_eq!(ports.len(), lines.len());
+    let slashes: Vec<Atom> = (0..lines.len())
+        .map(|line| rep.pattern(Atom::num((700 + 100 * number + line) as i64)))
+        .collect();
+    let letters: Vec<&Atom> = ports
+        .iter()
+        .zip(&slashes)
+        .flat_map(|(port, slash)| [port, slash])
+        .collect();
+    lines.iter().zip(&slashes).fold(
+        numbered_cycle(r, number, &letters),
+        |product, (line, slash)| {
+            product
+                * line.iter().fold(Atom::Zero, |sum, (weight, name)| {
+                    sum + Atom::num(*weight) * vector(name, slash)
+                })
+        },
+    )
+}
+
+/// Two loops of four vertices joined by four photons, crossed.
+fn light_by_light(rep: &Representation<Minkowski>, r: &TestReps) -> Atom {
+    let s = slots(rep, 8);
+    fermion_loop(
+        rep,
+        r,
+        0,
+        &s[..4],
+        &[
+            &[(1, "p1")],
+            &[(1, "p1"), (1, "p2")],
+            &[(1, "p1"), (-1, "p3")],
+            &[(1, "p2")],
+        ],
+    ) * fermion_loop(
+        rep,
+        r,
+        1,
+        &s[4..],
+        &[
+            &[(1, "p4")],
+            &[(1, "p4"), (-1, "p2")],
+            &[(1, "p3")],
+            &[(1, "p4"), (2, "p1")],
+        ],
+    ) * g!(&s[0], &s[6])
+        * g!(&s[1], &s[4])
+        * g!(&s[2], &s[7])
+        * g!(&s[3], &s[5])
+}
+
+#[test]
+fn two_loops_joined_by_four_photons_equal_the_ordinary_pass() {
+    let r = test_initialize();
+    assert_same(&light_by_light(&r.mink_d, r));
+    assert_same(&light_by_light(&r.mink4, r));
+}
+
+#[test]
+fn two_loops_with_inner_photons_joined_by_three_equal_the_ordinary_pass() {
+    let r = test_initialize();
+    let s = slots(&r.mink_d, 8);
+    let x = Atom::var(symbolica::symbol!("idenso::quark_loop_test::x"));
+    // the first loop has a photon of its own; the ports of the joining
+    // photons are shared slots, one of them a vector sum's instead
+    let first = fermion_loop(
+        &r.mink_d,
+        r,
+        0,
+        &[&s[0], &s[1], &s[2], &s[1], &s[3]].map(Atom::clone),
+        &[
+            &[(1, "p1")],
+            &[(1, "p1"), (1, "p2")],
+            &[(1, "p2")],
+            &[(1, "p1"), (-1, "p3")],
+            &[(1, "p3")],
+        ],
+    );
+    let second = |last: &Atom| {
+        fermion_loop(
+            &r.mink_d,
+            r,
+            1,
+            &[&s[2], &s[0], last, &s[3]].map(Atom::clone),
+            &[
+                &[(1, "p2")],
+                &[(1, "p2"), (-1, "p1")],
+                &[(1, "p3")],
+                &[(1, "p1")],
+            ],
+        )
+    };
+    assert_same(&(&first * second(&s[4]) * (vector("p1", &s[4]) + &x * vector("p2", &s[4]))));
+}
+
+#[test]
+fn two_loops_joined_by_vertices_equal_the_ordinary_pass() {
+    let r = test_initialize();
+    let s = slots(&r.mink_d, 8);
+    let first = fermion_loop(
+        &r.mink_d,
+        r,
+        0,
+        &s[..3],
+        &[&[(1, "p1")], &[(1, "p1"), (1, "p2")], &[(1, "p2")]],
+    );
+    let second = fermion_loop(
+        &r.mink_d,
+        r,
+        1,
+        &s[3..6],
+        &[&[(1, "p3")], &[(1, "p3"), (-1, "p1")], &[(1, "p2")]],
+    );
+    // legs of both loops on every vertex
+    assert_same(&(first * second * vertex(&s[0], &s[1], &s[4]) * vertex(&s[2], &s[3], &s[5])));
+}
+
+#[test]
+fn free_slots_on_two_joined_loops_equal_the_ordinary_pass() {
+    let r = test_initialize();
+    let s = slots(&r.mink_d, 8);
+    // s0 stays open on the first loop, s1 on the second: metric and vectors
+    let input = fermion_loop(
+        &r.mink_d,
+        r,
+        0,
+        &[&s[0], &s[2], &s[3]].map(Atom::clone),
+        &[&[(1, "p1")], &[(1, "p1"), (1, "p2")], &[(1, "p2")]],
+    ) * fermion_loop(
+        &r.mink_d,
+        r,
+        1,
+        &[&s[2], &s[1], &s[3]].map(Atom::clone),
+        &[&[(1, "p2")], &[(1, "p1"), (-1, "p2")], &[(1, "p1")]],
+    ) * vector("p3", &s[4]);
+    assert_same(&input);
+}
+
+#[test]
+fn three_loops_in_a_chain_equal_the_ordinary_pass() {
+    let r = test_initialize();
+    let s = slots(&r.mink_d, 6);
+    let pair = |number: usize, ports: [&Atom; 2], first: &str, second: &str| {
+        fermion_loop(
+            &r.mink_d,
+            r,
+            number,
+            &ports.map(Atom::clone),
+            &[&[(1, first)], &[(1, first), (1, second)]],
+        )
+    };
+    assert_same(
+        &(pair(0, [&s[0], &s[1]], "p1", "p2")
+            * pair(1, [&s[1], &s[2]], "p3", "p2")
+            * pair(2, [&s[2], &s[0]], "p2", "p1")),
+    );
+}
+
 #[test]
 fn other_shapes_stay_with_the_ordinary_pass() {
     let r = test_initialize();
@@ -209,6 +382,12 @@ fn other_shapes_stay_with_the_ordinary_pass() {
     for input in [
         // a loop of fewer letters
         closed(&eight),
+        // two loops without a connection
+        numbered_cycle(r, 0, &ten[..4])
+            * numbered_cycle(r, 1, &ten[4..])
+            * ten
+                .chunks(2)
+                .fold(Atom::num(1), |product, pair| product * g!(pair[0], pair[1])),
         // a tensor of another kind on a port
         cycle(r, &ten)
             * &coloured
@@ -240,7 +419,24 @@ fn tag_ceilings_drop_only_what_the_caller_drops() {
         * vector("p1", &s[7])
         * (vector("p3", &s[8]) + &tag * vector("p2", &s[8]))
         * vector("p4", &s[9]);
-    let (full, ..) = simplified(&input, true);
+    ceiling_drops_only_what_the_caller_drops(&input, tag_symbol);
+    // two loops joined by three photons, a tag on a line of each
+    let line =
+        |slot: &Atom, first: &str, second: &str| vector(first, slot) + &tag * vector(second, slot);
+    let joined = numbered_cycle(r, 0, &[&s[0], &s[3], &s[1], &s[4], &s[2], &s[5]])
+        * line(&s[3], "p1", "p2")
+        * vector("p3", &s[4])
+        * line(&s[5], "p2", "p3")
+        * numbered_cycle(r, 1, &[&s[1], &s[6], &s[0], &s[7], &s[2], &s[8]])
+        * line(&s[6], "p1", "p3")
+        * line(&s[7], "p2", "p1")
+        * vector("p1", &s[8]);
+    ceiling_drops_only_what_the_caller_drops(&joined, tag_symbol);
+}
+
+fn ceiling_drops_only_what_the_caller_drops(input: &Atom, tag_symbol: symbolica::atom::Symbol) {
+    let tag = Atom::var(tag_symbol);
+    let (full, ..) = simplified(input, true);
     let below = |value: &Atom, ceiling: i64| {
         let mut kept = Atom::Zero;
         let terms: Vec<AtomView<'_>> = match value.as_view() {
@@ -267,7 +463,7 @@ fn tag_ceilings_drop_only_what_the_caller_drops() {
     };
     assert!(!(&full - &below(&full, 1)).expand().is_zero());
     let guard = crate::grade_limit::install(&[(tag_symbol, 1)]);
-    let (limited, _, _, evaluated) = simplified(&input, true);
+    let (limited, _, _, evaluated) = simplified(input, true);
     drop(guard);
     assert_eq!(evaluated, 1);
     assert_eq!(
@@ -428,8 +624,14 @@ mod explicit {
 /// The trace of a word with summed indices, by explicit matrices: the sum
 /// over the values of every summed index of the trace of the product.
 fn explicit_trace(letters: &[Letter], vectors: &[[i128; 4]]) -> i128 {
-    let mut indices: Vec<u8> = letters
+    explicit_traces(&[letters], vectors)
+}
+
+/// [`explicit_trace`] for a product of words with indices summed between them.
+fn explicit_traces(words: &[&[Letter]], vectors: &[[i128; 4]]) -> i128 {
+    let mut indices: Vec<u8> = words
         .iter()
+        .flat_map(|letters| letters.iter())
         .filter_map(|letter| match letter {
             Letter::Index(index) => Some(*index),
             Letter::Vector(_) => None,
@@ -437,7 +639,7 @@ fn explicit_trace(letters: &[Letter], vectors: &[[i128; 4]]) -> i128 {
         .collect();
     indices.sort_unstable();
     indices.dedup();
-    let mut total = 0i128;
+    let (mut total, mut total_imaginary) = (0i128, 0i128);
     for assignment in 0..4usize.pow(indices.len() as u32) {
         let value = |index: u8| {
             let position = indices.iter().position(|known| *known == index).unwrap();
@@ -448,18 +650,27 @@ fn explicit_trace(letters: &[Letter], vectors: &[[i128; 4]]) -> i128 {
         for &index in &indices {
             sign *= explicit::SIGNATURE[value(index)];
         }
-        let mut product = explicit::unit();
-        for letter in letters {
-            let matrix = match letter {
-                Letter::Index(index) => explicit::gamma(value(*index)),
-                Letter::Vector(vector) => explicit::slash(&vectors[usize::from(*vector)]),
-            };
-            product = explicit::product(&product, &matrix);
+        // the traces of single words may be imaginary, their sum is not
+        let mut traces = (1i128, 0i128);
+        for letters in words {
+            let mut product = explicit::unit();
+            for letter in *letters {
+                let matrix = match letter {
+                    Letter::Index(index) => explicit::gamma(value(*index)),
+                    Letter::Vector(vector) => explicit::slash(&vectors[usize::from(*vector)]),
+                };
+                product = explicit::product(&product, &matrix);
+            }
+            let (real, imaginary) = explicit::trace(&product);
+            traces = (
+                traces.0 * real - traces.1 * imaginary,
+                traces.0 * imaginary + traces.1 * real,
+            );
         }
-        let (real, imaginary) = explicit::trace(&product);
-        assert_eq!(imaginary, 0);
-        total += sign * real;
+        total_imaginary += sign * traces.1;
+        total += sign * traces.0;
     }
+    assert_eq!(total_imaginary, 0);
     total
 }
 
@@ -578,5 +789,78 @@ fn exterior_products_equal_explicit_matrices_in_four_dimensions() {
                 "round {round}, word {word:?}"
             );
         }
+    }
+}
+
+/// Products of traces with indices summed between them, against explicit
+/// Dirac matrices in four dimensions: every value of the shared indices, the
+/// traces of the words multiplied.
+#[test]
+fn joined_traces_equal_explicit_matrices_in_four_dimensions() {
+    let momenta: Vec<[i128; 4]> = vec![[2, -1, 3, 1], [1, 2, -2, 0], [-3, 1, 1, 2], [1, 0, 2, -1]];
+    let variables = Variables::new(0, momenta.len());
+    let mut kernel = Kernel::new(&variables, momenta.len(), Vec::new());
+    let sum = kernel.vector(vec![
+        (0, variables.constant(2)),
+        (2, variables.constant(-1)),
+    ]);
+    let mut numeric = momenta.clone();
+    numeric.push(std::array::from_fn(|mu| {
+        2 * momenta[0][mu] - momenta[2][mu]
+    }));
+    assert_eq!(usize::from(sum), momenta.len());
+    let i = |index: u8| Letter::Index(63 - index);
+    let v = |vector: u16| Letter::Vector(vector);
+    let products: Vec<Vec<Vec<Letter>>> = vec![
+        // four photons between two loops, in order and crossed
+        vec![
+            vec![i(0), v(0), i(1), v(4), i(2), v(1), i(3), v(2)],
+            vec![i(0), v(1), i(1), v(2), i(2), v(4), i(3), v(3)],
+        ],
+        vec![
+            vec![i(0), v(0), i(1), v(4), i(2), v(1), i(3), v(2)],
+            vec![i(2), v(1), i(0), v(4), i(3), v(3), i(1), v(0)],
+        ],
+        // a photon inside each loop, two between them
+        vec![
+            vec![i(0), v(0), i(1), v(1), i(0), v(4), i(2), v(2)],
+            vec![i(3), v(3), i(2), i(3), v(4), i(1)],
+        ],
+        // adjacent shared indices, no slash on one loop
+        vec![
+            vec![i(0), i(1), i(2), i(3)],
+            vec![i(3), v(0), i(1), v(1), i(0), v(4), i(2), v(4)],
+        ],
+        // three loops, every two joined
+        vec![
+            vec![i(0), v(0), i(1), v(4), i(2), v(1)],
+            vec![i(0), v(2), i(3), v(3)],
+            vec![i(3), i(1), v(4), v(0), i(2), v(2)],
+        ],
+        // no shared index: the product of the traces
+        vec![vec![v(0), v(1)], vec![i(0), v(2), i(0), v(4)]],
+    ];
+    for words in &products {
+        let borrowed: Vec<&[Letter]> = words.iter().map(Vec::as_slice).collect();
+        let mut value = 0i128;
+        for (bound, polynomial) in kernel.traces(&borrowed, &mut || {}) {
+            assert!(bound.is_empty(), "{words:?}");
+            for term in 0..polynomial.nterms() {
+                let monomial = polynomial.monomial(term);
+                let mut product = polynomial.coefficient(term);
+                for variable in 0..variables.count() {
+                    let base = match variables.dot_of(variable) {
+                        Some((i, j)) => explicit::dot(&momenta[i], &momenta[j]),
+                        None => 4,
+                    };
+                    product *= base.pow(u32::from(variables.exponent(monomial, variable)));
+                }
+                value += product;
+            }
+        }
+        assert!(!kernel.overflow.get());
+        let expected = explicit_traces(&borrowed, &numeric);
+        assert_ne!(expected, 0, "a vanishing value tests nothing: {words:?}");
+        assert_eq!(4i128.pow(words.len() as u32) * value, expected, "{words:?}");
     }
 }

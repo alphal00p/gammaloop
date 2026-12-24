@@ -24,6 +24,13 @@
 //! `g^{mu nu} gamma_mu = gamma^nu` are multiplied in its place. The bindings
 //! of the free indices are what is left at the end, next to an empty `S`.
 //!
+//! A product of traces is read one word after the other. At the end of a word
+//! only the elements with an empty `S` are left: polynomials times bindings of
+//! the indices the word shares with the later ones. The next word starts from
+//! ALL of them, and each shared index it meets is closed as above, so that the
+//! bindings it distinguished are summed at that letter. The traces are never
+//! expanded separately and multiplied.
+//!
 //! The number of elements carried is bounded by the subsets of the basis
 //! vectors and by the indices open at one time, not by the number of pairings
 //! of the letters: linear relations between the vectors of the letters are
@@ -682,8 +689,9 @@ impl<'a> Kernel<'a> {
     /// as `gamma^mu X gamma_mu = (-1)^r (D - 2r) X` on the product `X` of the
     /// letters between, element by element (`r` generators in `S`), so that it
     /// is never open. The choice with the fewest other indices open at one
-    /// time, then the least sum of open indices over the positions.
-    fn plan(letters: &[Letter]) -> (usize, Option<u8>) {
+    /// time, then the least sum of open indices over the positions. The indices
+    /// in `bound` were met in an earlier word: open from the start, closed here.
+    fn plan(letters: &[Letter], bound: u64) -> (usize, Option<u8>) {
         let count = letters.len();
         let mut occurrences = [0u8; MAX_GENERATORS];
         for letter in letters {
@@ -691,6 +699,9 @@ impl<'a> Kernel<'a> {
                 occurrences[usize::from(*index)] += 1;
             }
         }
+        let shared = (0..MAX_GENERATORS)
+            .filter(|index| occurrences[*index] == 1 && bound & (1 << index) != 0)
+            .count();
         let plain = (0..count).map(|start| (start, None));
         let closed = letters
             .iter()
@@ -703,8 +714,8 @@ impl<'a> Kernel<'a> {
             });
         let mut best = (usize::MAX, usize::MAX, 0, None);
         for (start, sandwich) in plain.chain(closed) {
-            let mut seen = 0u64;
-            let mut open = 0usize;
+            let mut seen = bound;
+            let mut open = shared;
             let mut widest = 0usize;
             let mut area = 0usize;
             for offset in 0..count - usize::from(sandwich.is_some()) {
@@ -728,19 +739,76 @@ impl<'a> Kernel<'a> {
         (best.2, best.3)
     }
 
-    /// The trace of the word, without the trace of the unit matrix: the
-    /// bindings of the free indices with their coefficients. `checkpoint` is
-    /// called once per letter.
-    pub(super) fn trace(&mut self, letters: &[Letter], checkpoint: &mut dyn FnMut()) -> Terms {
-        if letters.len() % 2 == 1 {
+    /// The order in which the words of a product are read: next is the word
+    /// that shares the most indices with those already read, then the one that
+    /// leaves the fewest indices open.
+    fn reading_order(words: &[&[Letter]]) -> Vec<usize> {
+        let once = |word: &[Letter]| {
+            word.iter().fold(0u64, |indices, letter| match letter {
+                Letter::Index(index) => indices ^ (1 << index),
+                Letter::Vector(_) => indices,
+            })
+        };
+        let ports: Vec<u64> = words.iter().map(|word| once(word)).collect();
+        let mut left: Vec<usize> = (0..words.len()).collect();
+        let mut open = 0u64;
+        let mut order = Vec::with_capacity(words.len());
+        while let Some(position) = (0..left.len()).min_by_key(|&position| {
+            let own = ports[left[position]];
+            (
+                std::cmp::Reverse((own & open).count_ones()),
+                (own ^ open).count_ones(),
+                left[position],
+            )
+        }) {
+            let word = left.remove(position);
+            open ^= ports[word];
+            order.push(word);
+        }
+        order
+    }
+
+    /// The product of the traces of the words, without the traces of the unit
+    /// matrix: the bindings of the free indices with their coefficients. An
+    /// index that occurs twice, in one word or in two, is summed. `checkpoint`
+    /// is called once per letter.
+    pub(super) fn traces(&mut self, words: &[&[Letter]], checkpoint: &mut dyn FnMut()) -> Terms {
+        if words.iter().any(|word| word.len() % 2 == 1) {
             return Vec::new();
         }
-        let (start, sandwich) = Self::plan(letters);
-        // the last letter of the reading is the first occurrence of the sandwich index
-        let count = letters.len() - usize::from(sandwich.is_some());
         let mut states: AHashMap<Key, Polynomial> = AHashMap::new();
         states.insert(Key::default(), self.one.clone());
         let mut seen = 0u64;
+        for word in Self::reading_order(words) {
+            states = self.read(words[word], states, &mut seen, checkpoint);
+        }
+        states
+            .into_iter()
+            .map(|(key, value)| {
+                debug_assert_eq!(key.size(), 0);
+                (key.bound, value)
+            })
+            .collect()
+    }
+
+    /// The trace of one word.
+    #[cfg(test)]
+    pub(super) fn trace(&mut self, letters: &[Letter], checkpoint: &mut dyn FnMut()) -> Terms {
+        self.traces(&[letters], checkpoint)
+    }
+
+    /// Multiply the elements (empty `S`, the indices in `seen` bound) by the
+    /// trace of a word: elements with an empty `S` again.
+    fn read(
+        &mut self,
+        letters: &[Letter],
+        mut states: AHashMap<Key, Polynomial>,
+        seen: &mut u64,
+        checkpoint: &mut dyn FnMut(),
+    ) -> AHashMap<Key, Polynomial> {
+        let (start, sandwich) = Self::plan(letters, *seen);
+        // the last letter of the reading is the first occurrence of the sandwich index
+        let count = letters.len() - usize::from(sandwich.is_some());
         for offset in 0..count {
             checkpoint();
             let letter = letters[(start + offset) % letters.len()];
@@ -758,24 +826,18 @@ impl<'a> Kernel<'a> {
                         self.add(&mut next, key, product, r % 2 == 1);
                     }
                     Letter::Vector(vector) => self.times_vector(&key, &value, vector, &mut next),
-                    Letter::Index(index) if seen & (1 << index) == 0 => {
+                    Letter::Index(index) if *seen & (1 << index) == 0 => {
                         self.times_index(&key, &value, index, &mut next)
                     }
                     Letter::Index(index) => self.close_index(&key, &value, index, &mut next),
                 }
             }
             if let Letter::Index(index) = letter {
-                seen |= 1 << index;
+                *seen |= 1 << index;
             }
             states = self.settled(next);
             self.widest = self.widest.max(states.len());
         }
         states
-            .into_iter()
-            .map(|(key, value)| {
-                debug_assert_eq!(key.size(), 0);
-                (key.bound, value)
-            })
-            .collect()
     }
 }
