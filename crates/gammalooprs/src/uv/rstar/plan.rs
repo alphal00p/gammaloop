@@ -1186,6 +1186,228 @@ impl RStarCost {
     }
 }
 
+/// The smallest `max_reduction_loops` (of the cheapest marked edge) at which
+/// [`RStarDotPolicy::Automatic`] uses the dot-scored cut, and the smallest
+/// loop count of the bare root's cut core at which it routes the root
+/// dot-first: five, i.e. six-loop roots. Every root of at most five loops
+/// keeps the legacy choice and route bit for bit.
+pub const DOT_POLICY_MIN_LOOPS: usize = 5;
+
+/// The R*-term budget `k` of the dot-scored cut when
+/// `GAMMALOOP_RSTAR_DOT_BUDGET` is unset. The six-loop QED regression
+/// needs seven extra terms to eliminate a group of four dotted lines.
+pub const DEFAULT_DOT_BUDGET: usize = 7;
+
+/// How the R* marked edge (the massive closing line, the "cut") and the
+/// root's boundary-momentum route are chosen.
+/// K R* does not depend on either choice; only the representation of the
+/// root's p-integral (its presentation and dotted lines) and the work change.
+///
+/// The dot-scored choice: among the internal lines with the smallest
+/// `max_reduction_loops` and at most `min terms + k` R* terms (`k` =
+/// [`rstar_dot_budget`]), the one with the smallest
+/// `(`[`RootDotKey`]`, selection key, edge)`; the root is routed dot-first
+/// (the interior line count of the root path ranks before the numerator
+/// estimate), so that the key describes the route the evaluation takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RStarDotPolicy {
+    /// Unset or `auto` (the default): the dot-scored choice for a top-level
+    /// root whose cheapest marked edge has `max_reduction_loops >=`
+    /// [`DOT_POLICY_MIN_LOOPS`] (six-loop roots), with the dot-first route
+    /// of a bare root whose cut core keeps at least that many loops; the
+    /// legacy choice and route otherwise, bit for bit.
+    Automatic,
+    /// `off`: the legacy choice and route at every loop count.
+    Legacy,
+    /// `on`: the dot-scored choice and the dot-first route for every
+    /// top-level root, whatever its loop count (validation: the value is
+    /// unchanged, only the representation).
+    DotScored,
+}
+
+impl RStarDotPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Automatic => "auto",
+            Self::Legacy => "off",
+            Self::DotScored => "on",
+        }
+    }
+}
+
+pub(super) fn parse_dot_policy(
+    value: std::result::Result<&str, &std::env::VarError>,
+) -> std::result::Result<RStarDotPolicy, String> {
+    match value {
+        Err(std::env::VarError::NotPresent) | Ok("auto") => Ok(RStarDotPolicy::Automatic),
+        Ok("off") => Ok(RStarDotPolicy::Legacy),
+        Ok("on") => Ok(RStarDotPolicy::DotScored),
+        Ok(other) => Err(format!(
+            "GAMMALOOP_RSTAR_DOT_POLICY={other}: expected `auto` (the default), `off` or `on`"
+        )),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("GAMMALOOP_RSTAR_DOT_POLICY is not unicode".to_owned())
+        }
+    }
+}
+
+pub(super) fn parse_dot_budget(
+    value: std::result::Result<&str, &std::env::VarError>,
+) -> std::result::Result<usize, String> {
+    match value {
+        Err(std::env::VarError::NotPresent) => Ok(DEFAULT_DOT_BUDGET),
+        Ok(text) => text.trim().parse::<usize>().map_err(|_| {
+            format!("GAMMALOOP_RSTAR_DOT_BUDGET={text}: expected a non-negative integer (default {DEFAULT_DOT_BUDGET})")
+        }),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("GAMMALOOP_RSTAR_DOT_BUDGET is not unicode".to_owned())
+        }
+    }
+}
+
+static DOT_POLICY: LazyLock<std::result::Result<RStarDotPolicy, String>> =
+    LazyLock::new(|| parse_dot_policy(std::env::var("GAMMALOOP_RSTAR_DOT_POLICY").as_deref()));
+static DOT_BUDGET: LazyLock<std::result::Result<usize, String>> =
+    LazyLock::new(|| parse_dot_budget(std::env::var("GAMMALOOP_RSTAR_DOT_BUDGET").as_deref()));
+
+#[cfg(test)]
+thread_local! {
+    static TEST_DOT_POLICY: std::cell::Cell<Option<(RStarDotPolicy, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The process-wide `GAMMALOOP_RSTAR_DOT_POLICY` ([`RStarDotPolicy`]; unset
+/// is `auto`, no variable is needed); in tests, the policy of
+/// [`with_rstar_dot_policy`] when one is set on this thread. An invalid
+/// value is an error.
+pub fn rstar_dot_policy() -> Result<RStarDotPolicy> {
+    #[cfg(test)]
+    if let Some((policy, _)) = TEST_DOT_POLICY.with(|slot| slot.get()) {
+        return Ok(policy);
+    }
+    DOT_POLICY.clone().map_err(|error| eyre!(error))
+}
+
+/// The R*-term budget `k` of the dot-scored cut: `GAMMALOOP_RSTAR_DOT_BUDGET`,
+/// [`DEFAULT_DOT_BUDGET`] when unset; in tests, the budget of
+/// [`with_rstar_dot_policy`] when one is set on this thread.
+pub fn rstar_dot_budget() -> Result<usize> {
+    #[cfg(test)]
+    if let Some((_, budget)) = TEST_DOT_POLICY.with(|slot| slot.get()) {
+        return Ok(budget);
+    }
+    DOT_BUDGET.clone().map_err(|error| eyre!(error))
+}
+
+/// Tests: run `f` with the dot policy and budget set on this thread (for the
+/// marked-edge choice and for the evaluation's root route), never through
+/// the environment.
+#[cfg(test)]
+pub(crate) fn with_rstar_dot_policy<T>(
+    policy: RStarDotPolicy,
+    budget: usize,
+    f: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<(RStarDotPolicy, usize)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0;
+            TEST_DOT_POLICY.with(|slot| slot.set(previous));
+        }
+    }
+    let _restore = Restore(TEST_DOT_POLICY.with(|slot| slot.replace(Some((policy, budget)))));
+    f()
+}
+
+/// The full (top-level) support of `graph`: every non-dummy propagator.
+pub(super) fn full_support(graph: &Graph) -> SuBitGraph {
+    graph
+        .no_dummy()
+        .subtract(&graph.external_filter::<SuBitGraph>())
+}
+
+/// Whether the bare root of `support` (no contraction) with the marked edge
+/// `marked` is routed dot-first under `policy`: never under `Legacy`; for a
+/// top-level root under `DotScored`; under `Automatic` for a top-level root
+/// whose cut core (the root without `marked`) keeps a cyclic component of
+/// at least [`DOT_POLICY_MIN_LOOPS`] loops. A plan whose cheapest marked edge
+/// has `max_reduction_loops <= 4` has a cut core of at most four loops, so
+/// its root keeps the legacy route.
+pub(super) fn dot_first_root(
+    graph: &Graph,
+    support: &SuBitGraph,
+    marked: EdgeIndex,
+    policy: RStarDotPolicy,
+) -> bool {
+    match policy {
+        RStarDotPolicy::Legacy => false,
+        RStarDotPolicy::DotScored => *support == full_support(graph),
+        RStarDotPolicy::Automatic => {
+            *support == full_support(graph)
+                && GraphRegion::new(graph, support, &[]).largest_cut_component(graph, marked)
+                    >= DOT_POLICY_MIN_LOOPS
+        }
+    }
+}
+
+/// The dot structure of the bare root's p-integral for one marked edge.
+/// `C` counts the external-vertex chains left in the cut core (each a line
+/// of power two). `I` counts the interior lines of the root path (neither a chain nor the
+/// marked line). At root Taylor order two at most two path lines per key gain
+/// a dot, so: dotted lines per key `mdk = C + min(2, I)`, the largest dot
+/// group `lgl = mdk`, distinct dotted sets `nds = 2^C (1 + I + I(I-1)/2)` and
+/// the largest dot degree per key `dots = C + min(2, C + I)`.
+///
+/// Order by `(dots, lgl, mdk, nds)` to minimize the dot degree first,
+/// then the size of the largest dot group. Since `lgl = 4` implies
+/// `C = 2` and hence `dots = 4`, this order eliminates a four-line
+/// group whenever ordering by `(lgl, mdk, nds, dots)` would do so.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RootDotKey {
+    pub dots: u64,
+    pub lgl: u64,
+    pub mdk: u64,
+    pub nds: u64,
+    /// `C` and `I` (they follow from the four above; kept for diagnostics).
+    pub chains: u64,
+    pub interior: u64,
+}
+
+impl RootDotKey {
+    pub fn new(chains: usize, interior: usize) -> Self {
+        let (c, i) = (chains as u64, interior as u64);
+        let mdk = c + i.min(2);
+        let pairs = i.saturating_mul(i.saturating_sub(1)) / 2;
+        let sets = 1u64.saturating_add(i).saturating_add(pairs);
+        let nds = if c >= 64 {
+            u64::MAX
+        } else {
+            sets.saturating_mul(1u64 << c)
+        };
+        Self {
+            dots: c + (c + i).min(2),
+            lgl: mdk,
+            mdk,
+            nds,
+            chains: c,
+            interior: i,
+        }
+    }
+}
+
+/// One candidate of the dot-scored cut (diagnostics and tests).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DotCandidate {
+    pub edge: EdgeIndex,
+    pub cost: RStarCost,
+    pub key: RootDotKey,
+    /// Whether the evaluation routes this edge's bare root dot-first
+    /// ([`dot_first_root`]); when it does not (`Automatic`, a cut core of
+    /// at most four loops), `key` is the structural score of the dot-first
+    /// route all the same.
+    pub dot_route: bool,
+}
+
 /// `GAMMALOOP_IR_SOFT_PAIR`, parsed: unset, `on` or `1` is on; `off` or `0`
 /// is off; any other value is an error (INT audit finding 5: the variable
 /// gates both the soft-pair zero and the soft-line rule, so a typo must not
@@ -1339,6 +1561,113 @@ pub struct RStarPlan {
     /// child evaluated by R*): its boundary carriers are the full crown of
     /// `support` rather than the graph's external edges.
     pub(super) root_boundary: Option<SuBitGraph>,
+    /// The dot-scored marked-edge choice ([`RStarDotPolicy`]), `None` when
+    /// the legacy choice was kept or the mark was explicit.
+    pub(crate) dot_choice: Option<DotChoice>,
+}
+
+/// The dot-scored marked-edge choice of a top-level root ([`RStarDotPolicy`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DotChoice {
+    pub edge: EdgeIndex,
+    /// The legacy choice (smallest `(selection key, edge)`).
+    pub legacy: EdgeIndex,
+    pub budget: usize,
+    /// The candidates within the budget, in edge order.
+    pub candidates: Vec<DotCandidate>,
+}
+
+impl DotChoice {
+    /// The dot-scored choice among `candidates` (cost, edge) of the root of
+    /// `support`, or `None` when the policy keeps the legacy one: always
+    /// under `Legacy` and for a proper support; under `Automatic` when the
+    /// smallest `max_reduction_loops` is below [`DOT_POLICY_MIN_LOOPS`].
+    /// `avoid`: the tagged lines the root route keeps the boundary flow off
+    /// (the same set the evaluation's route uses).
+    fn select(
+        graph: &Graph,
+        support: &SuBitGraph,
+        candidates: &[(RStarCost, EdgeIndex)],
+        avoid: &BTreeSet<EdgeIndex>,
+        legacy: EdgeIndex,
+    ) -> Result<Option<Self>> {
+        let policy = rstar_dot_policy()?;
+        if policy == RStarDotPolicy::Legacy || *support != full_support(graph) {
+            return Ok(None);
+        }
+        let Some(min_loops) = candidates
+            .iter()
+            .map(|(cost, _)| cost.max_reduction_loops)
+            .min()
+        else {
+            return Ok(None);
+        };
+        if policy == RStarDotPolicy::Automatic && min_loops < DOT_POLICY_MIN_LOOPS {
+            return Ok(None);
+        }
+        let budget = rstar_dot_budget()?;
+        let cheapest = candidates
+            .iter()
+            .filter(|(cost, _)| cost.max_reduction_loops == min_loops)
+            .map(|(cost, _)| cost.terms())
+            .min()
+            .unwrap_or(0);
+        let externals = graph.dummy_less_full_crown(support);
+        let lines = super::routing::RootLines::new(graph, support, &externals);
+        let candidates = candidates
+            .iter()
+            .filter(|(cost, _)| {
+                cost.max_reduction_loops == min_loops
+                    && cost.terms() <= cheapest.saturating_add(budget)
+            })
+            .map(|&(cost, edge)| {
+                let (interior, _) = super::routing::root_dot_interior(
+                    graph, support, &externals, &lines, edge, avoid,
+                );
+                DotCandidate {
+                    edge,
+                    cost,
+                    key: RootDotKey::new(lines.chains_without(edge), interior),
+                    dot_route: dot_first_root(graph, support, edge, policy),
+                }
+            })
+            .collect::<Vec<_>>();
+        let Some(best) = candidates
+            .iter()
+            .min_by_key(|candidate| {
+                (
+                    candidate.key,
+                    candidate.cost.selection_key(),
+                    candidate.edge,
+                )
+            })
+            .copied()
+        else {
+            return Ok(None);
+        };
+        debug_tags!(#uv, #integrated, #rstar;
+            stage = "massive_edge_dot_choice",
+            policy = policy.as_str(),
+            marked_edge = usize::from(best.edge),
+            legacy_edge = usize::from(legacy),
+            budget = budget,
+            extra_terms = best.cost.terms() - cheapest,
+            dots = best.key.dots,
+            largest_group_lines = best.key.lgl,
+            dotted_sets = best.key.nds,
+            chains = best.key.chains,
+            interior = best.key.interior,
+            dot_route = best.dot_route,
+            candidates = candidates.len(),
+            "Chose the R* marked edge by the root's dot structure"
+        );
+        Ok(Some(Self {
+            edge: best.edge,
+            legacy,
+            budget,
+            candidates,
+        }))
+    }
 }
 
 impl RStarPlan {
@@ -1560,10 +1889,11 @@ impl RStarPlan {
         let untagged_exists = graph
             .iter_edges_of(&support)
             .any(|(pair, edge, _)| pair.is_paired() && !tagged.contains(&edge));
+        let mut dot_choice = None;
         let marked_edge = if let Some(marked_edge) = marked_edge {
             marked_edge
         } else {
-            graph
+            let candidates = graph
                 .iter_edges_of(&support)
                 .filter(|(pair, _, _)| pair.is_paired())
                 .filter(|(_, edge, _)| !untagged_exists || !tagged.contains(edge))
@@ -1584,11 +1914,23 @@ impl RStarPlan {
                         cuts_triangle = cost.cuts_triangle,
                         "Estimated R* work for an internal massive line"
                     );
-                    (cost.selection_key(), edge)
+                    (cost, edge)
                 })
+                .collect::<Vec<_>>();
+            let legacy = candidates
+                .iter()
+                .map(|(cost, edge)| (cost.selection_key(), *edge))
                 .min()
                 .ok_or_else(|| eyre!("the R* graph has no internal propagator"))?
-                .1
+                .1;
+            match DotChoice::select(graph, &support, &candidates, &tagged, legacy)? {
+                Some(choice) => {
+                    let edge = choice.edge;
+                    dot_choice = Some(choice);
+                    edge
+                }
+                None => legacy,
+            }
         };
         ir.retain(|correction| correction.hard.includes(&graph[&marked_edge].1));
         let mut counterterms = ordinary_uv
@@ -1618,6 +1960,7 @@ impl RStarPlan {
             uv_child_closure: UvChildClosure::from_environment(),
             massive_routes: MassiveRoutes::from_environment(),
             root_boundary: None,
+            dot_choice,
         })
     }
 
