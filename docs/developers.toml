@@ -3038,7 +3038,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-12-23: documentation example
 # inputs and stub targets list every generated HEPKit stub from its directory instead of
 # the single package stub; production and runtime source-tier ownership are unchanged.
-digest = "1022d7ee22fd473695dbfaa7d4370b0ff70a2ec7"
+# No-impact attestation 2026-12-24 (pending owner confirmation): the linnet-py
+# compileTimeTest roots add tests/test_notebook_display.py, read by an include_str! unit
+# test; production and runtime source-tier ownership are unchanged.
+digest = "1f75ada98a9d48469257105c8d360378f8404ff8"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

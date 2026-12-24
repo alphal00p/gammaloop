@@ -559,6 +559,7 @@
     "linnet-py" = [
       "crates/linnet-py/tests/test_svg_interaction.py"
       "crates/linnet-py/tests/rendering_metrics.py"
+      "crates/linnet-py/tests/test_notebook_display.py"
     ];
     "linnet-render-py" = [
       "crates/linnet-render-py/tests/mathml_view_support.py"
