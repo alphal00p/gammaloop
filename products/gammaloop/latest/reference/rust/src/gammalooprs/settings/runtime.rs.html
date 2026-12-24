@@ -2680,250 +2680,276 @@
 <a href=#2679 id=2679 data-nosnippet>2679</a>    }
 <a href=#2680 id=2680 data-nosnippet>2680</a>}
 <a href=#2681 id=2681 data-nosnippet>2681</a>
-<a href=#2682 id=2682 data-nosnippet>2682</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object, get_all, set_all))]
-<a href=#2683 id=2683 data-nosnippet>2683</a>#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
-<a href=#2684 id=2684 data-nosnippet>2684</a>#[serde(deny_unknown_fields, default)]
-<a href=#2685 id=2685 data-nosnippet>2685</a></span><span class="kw">pub struct </span>IntegratedCounterTermSettings {
-<a href=#2686 id=2686 data-nosnippet>2686</a>    <span class="doccomment">/// Integration domain and damping function used for integrated counterterms.
-<a href=#2687 id=2687 data-nosnippet>2687</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"IsDefault::is_default"</span>)]
-<a href=#2688 id=2688 data-nosnippet>2688</a>    </span><span class="kw">pub </span>range: IntegratedCounterTermRange,
-<a href=#2689 id=2689 data-nosnippet>2689</a>}
-<a href=#2690 id=2690 data-nosnippet>2690</a>
-<a href=#2691 id=2691 data-nosnippet>2691</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object, get_all, set_all))]
-<a href=#2692 id=2692 data-nosnippet>2692</a>#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
-<a href=#2693 id=2693 data-nosnippet>2693</a>#[serde(tag = <span class="string">"type"</span>)]
-<a href=#2694 id=2694 data-nosnippet>2694</a>#[serde(deny_unknown_fields)]
-<a href=#2695 id=2695 data-nosnippet>2695</a></span><span class="kw">pub enum </span>IntegratedCounterTermRange {
-<a href=#2696 id=2696 data-nosnippet>2696</a>    <span class="doccomment">/// Integrate over the full radial domain and regulate it with an H-function profile.
-<a href=#2697 id=2697 data-nosnippet>2697</a>    </span><span class="attr">#[serde(rename = <span class="string">"infinite"</span>)]
-<a href=#2698 id=2698 data-nosnippet>2698</a>    </span>Infinite {
-<a href=#2699 id=2699 data-nosnippet>2699</a>        <span class="doccomment">/// Damping profile used to make the infinite-domain counterterm integral convergent.
-<a href=#2700 id=2700 data-nosnippet>2700</a>        </span>h_function_settings: HFunctionSettings,
-<a href=#2701 id=2701 data-nosnippet>2701</a>    },
-<a href=#2702 id=2702 data-nosnippet>2702</a>    <span class="doccomment">/// Integrate over the compact radial domain without an infinite-tail damping profile.
-<a href=#2703 id=2703 data-nosnippet>2703</a>    </span><span class="attr">#[serde(rename = <span class="string">"compact"</span>)]
-<a href=#2704 id=2704 data-nosnippet>2704</a>    </span>Compact {},
-<a href=#2705 id=2705 data-nosnippet>2705</a>}
-<a href=#2706 id=2706 data-nosnippet>2706</a>
-<a href=#2707 id=2707 data-nosnippet>2707</a><span class="kw">impl </span>Default <span class="kw">for </span>IntegratedCounterTermRange {
-<a href=#2708 id=2708 data-nosnippet>2708</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
-<a href=#2709 id=2709 data-nosnippet>2709</a>        <span class="self">Self</span>::Infinite {
-<a href=#2710 id=2710 data-nosnippet>2710</a>            h_function_settings: HFunctionSettings::default(),
-<a href=#2711 id=2711 data-nosnippet>2711</a>        }
-<a href=#2712 id=2712 data-nosnippet>2712</a>    }
-<a href=#2713 id=2713 data-nosnippet>2713</a>}
-<a href=#2714 id=2714 data-nosnippet>2714</a>
-<a href=#2715 id=2715 data-nosnippet>2715</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object, get_all, set_all))]
-<a href=#2716 id=2716 data-nosnippet>2716</a>#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
-<a href=#2717 id=2717 data-nosnippet>2717</a>#[serde(deny_unknown_fields)]
-<a href=#2718 id=2718 data-nosnippet>2718</a>#[serde(default)]
-<a href=#2719 id=2719 data-nosnippet>2719</a></span><span class="kw">pub struct </span>OverlapSettings {
-<a href=#2720 id=2720 data-nosnippet>2720</a>    <span class="comment">//v
-<a href=#2721 id=2721 data-nosnippet>2721</a>    </span><span class="doccomment">/// Explicit three-vector center used for every threshold overlap, when provided.
-<a href=#2722 id=2722 data-nosnippet>2722</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"IsDefault::is_default"</span>)]
-<a href=#2723 id=2723 data-nosnippet>2723</a>    </span><span class="kw">pub </span>force_global_center: <span class="prelude-ty">Option</span>&lt;Vec&lt;[f64; <span class="number">3</span>]&gt;&gt;,
-<a href=#2724 id=2724 data-nosnippet>2724</a>    <span class="doccomment">/// Validate that the selected global center lies inside every required E-surface.
-<a href=#2725 id=2725 data-nosnippet>2725</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_true"</span>)]
-<a href=#2726 id=2726 data-nosnippet>2726</a>    </span><span class="kw">pub </span>check_global_center: bool,
-<a href=#2727 id=2727 data-nosnippet>2727</a>    <span class="doccomment">/// Try the loop-momentum origin as the global center before solving for another point.
-<a href=#2728 id=2728 data-nosnippet>2728</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_true"</span>)]
-<a href=#2729 id=2729 data-nosnippet>2729</a>    </span><span class="kw">pub </span>try_origin: bool,
-<a href=#2730 id=2730 data-nosnippet>2730</a>    <span class="doccomment">/// Try the origin independently for every available loop-momentum basis.
-<a href=#2731 id=2731 data-nosnippet>2731</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_false"</span>)]
-<a href=#2732 id=2732 data-nosnippet>2732</a>    </span><span class="kw">pub </span>try_origin_all_lmbs: bool,
-<a href=#2733 id=2733 data-nosnippet>2733</a>}
-<a href=#2734 id=2734 data-nosnippet>2734</a>
-<a href=#2735 id=2735 data-nosnippet>2735</a><span class="kw">impl </span>Default <span class="kw">for </span>OverlapSettings {
-<a href=#2736 id=2736 data-nosnippet>2736</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
-<a href=#2737 id=2737 data-nosnippet>2737</a>        <span class="self">Self </span>{
-<a href=#2738 id=2738 data-nosnippet>2738</a>            force_global_center: <span class="prelude-val">None</span>,
-<a href=#2739 id=2739 data-nosnippet>2739</a>            check_global_center: <span class="bool-val">true</span>,
-<a href=#2740 id=2740 data-nosnippet>2740</a>            try_origin: <span class="bool-val">true</span>,
-<a href=#2741 id=2741 data-nosnippet>2741</a>            try_origin_all_lmbs: <span class="bool-val">false</span>,
-<a href=#2742 id=2742 data-nosnippet>2742</a>        }
-<a href=#2743 id=2743 data-nosnippet>2743</a>    }
-<a href=#2744 id=2744 data-nosnippet>2744</a>}
-<a href=#2745 id=2745 data-nosnippet>2745</a>
-<a href=#2746 id=2746 data-nosnippet>2746</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object))]
-<a href=#2747 id=2747 data-nosnippet>2747</a>#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
-<a href=#2748 id=2748 data-nosnippet>2748</a>#[serde(deny_unknown_fields)]
-<a href=#2749 id=2749 data-nosnippet>2749</a></span><span class="comment">// #[trait_decode(trait= GammaLoopContext)]
-<a href=#2750 id=2750 data-nosnippet>2750</a></span><span class="kw">pub enum </span>HFunction {
-<a href=#2751 id=2751 data-nosnippet>2751</a>    <span class="attr">#[default]
-<a href=#2752 id=2752 data-nosnippet>2752</a>    #[serde(rename = <span class="string">"poly_exponential"</span>)]
-<a href=#2753 id=2753 data-nosnippet>2753</a>    </span>PolyExponential,
-<a href=#2754 id=2754 data-nosnippet>2754</a>    <span class="attr">#[serde(rename = <span class="string">"exponential"</span>)]
-<a href=#2755 id=2755 data-nosnippet>2755</a>    </span>Exponential,
-<a href=#2756 id=2756 data-nosnippet>2756</a>    <span class="attr">#[serde(rename = <span class="string">"poly_left_right_exponential"</span>)]
-<a href=#2757 id=2757 data-nosnippet>2757</a>    </span>PolyLeftRightExponential,
-<a href=#2758 id=2758 data-nosnippet>2758</a>    <span class="attr">#[serde(rename = <span class="string">"exponential_ct"</span>)]
-<a href=#2759 id=2759 data-nosnippet>2759</a>    </span>ExponentialCT,
-<a href=#2760 id=2760 data-nosnippet>2760</a>}
-<a href=#2761 id=2761 data-nosnippet>2761</a>
-<a href=#2762 id=2762 data-nosnippet>2762</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object))]
-<a href=#2763 id=2763 data-nosnippet>2763</a>#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
-<a href=#2764 id=2764 data-nosnippet>2764</a>#[serde(deny_unknown_fields)]
-<a href=#2765 id=2765 data-nosnippet>2765</a>#[serde(default)]
-<a href=#2766 id=2766 data-nosnippet>2766</a></span><span class="kw">pub struct </span>HFunctionSettings {
-<a href=#2767 id=2767 data-nosnippet>2767</a>    <span class="doccomment">/// Functional form of the counterterm damping profile.
-<a href=#2768 id=2768 data-nosnippet>2768</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"IsDefault::is_default"</span>)]
-<a href=#2769 id=2769 data-nosnippet>2769</a>    </span><span class="kw">pub </span>function: HFunction,
-<a href=#2770 id=2770 data-nosnippet>2770</a>    <span class="doccomment">/// Characteristic width of the damping profile.
-<a href=#2771 id=2771 data-nosnippet>2771</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_float::&lt;1&gt;"</span>)]
-<a href=#2772 id=2772 data-nosnippet>2772</a>    </span><span class="kw">pub </span>sigma: f64,
-<a href=#2773 id=2773 data-nosnippet>2773</a>    <span class="doccomment">/// Apply the damping profile; disabling it leaves the corresponding factor equal to one.
-<a href=#2774 id=2774 data-nosnippet>2774</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_true"</span>)]
-<a href=#2775 id=2775 data-nosnippet>2775</a>    </span><span class="kw">pub </span>enabled_dampening: bool,
-<a href=#2776 id=2776 data-nosnippet>2776</a>    <span class="doccomment">/// Optional polynomial power overriding the profile's built-in choice.
-<a href=#2777 id=2777 data-nosnippet>2777</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"IsDefault::is_default"</span>)]
-<a href=#2778 id=2778 data-nosnippet>2778</a>    </span><span class="kw">pub </span>power: <span class="prelude-ty">Option</span>&lt;usize&gt;,
-<a href=#2779 id=2779 data-nosnippet>2779</a>}
-<a href=#2780 id=2780 data-nosnippet>2780</a>
-<a href=#2781 id=2781 data-nosnippet>2781</a><span class="kw">impl </span>Default <span class="kw">for </span>HFunctionSettings {
-<a href=#2782 id=2782 data-nosnippet>2782</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
-<a href=#2783 id=2783 data-nosnippet>2783</a>        <span class="self">Self </span>{
-<a href=#2784 id=2784 data-nosnippet>2784</a>            sigma: <span class="number">1.0</span>,
-<a href=#2785 id=2785 data-nosnippet>2785</a>            function: HFunction::default(),
-<a href=#2786 id=2786 data-nosnippet>2786</a>            enabled_dampening: <span class="bool-val">true</span>,
-<a href=#2787 id=2787 data-nosnippet>2787</a>            power: <span class="prelude-val">None</span>,
-<a href=#2788 id=2788 data-nosnippet>2788</a>        }
-<a href=#2789 id=2789 data-nosnippet>2789</a>    }
-<a href=#2790 id=2790 data-nosnippet>2790</a>}
-<a href=#2791 id=2791 data-nosnippet>2791</a>
-<a href=#2792 id=2792 data-nosnippet>2792</a><span class="kw">impl </span>HFunctionSettings {
-<a href=#2793 id=2793 data-nosnippet>2793</a>    <span class="doccomment">/// Supported powers of the polynomial profiles.
-<a href=#2794 id=2794 data-nosnippet>2794</a>    </span><span class="kw">const </span>NORMALIZED_POWERS: [usize; <span class="number">12</span>] = [<span class="number">0</span>, <span class="number">1</span>, <span class="number">3</span>, <span class="number">4</span>, <span class="number">6</span>, <span class="number">7</span>, <span class="number">9</span>, <span class="number">10</span>, <span class="number">12</span>, <span class="number">13</span>, <span class="number">15</span>, <span class="number">16</span>];
-<a href=#2795 id=2795 data-nosnippet>2795</a>
-<a href=#2796 id=2796 data-nosnippet>2796</a>    <span class="doccomment">/// Integral of the unnormalized profile over `t &gt; 0`, in the precision of
-<a href=#2797 id=2797 data-nosnippet>2797</a>    /// `sigma`. With `x = t/sigma`, `exponential` integrates `exp(-x^2)` to
-<a href=#2798 id=2798 data-nosnippet>2798</a>    /// `sqrt(pi)/2`, while the polynomial profiles are Bessel integrals:
-<a href=#2799 id=2799 data-nosnippet>2799</a>    /// `x^-p exp(2 - x^2 - x^-2)` gives `e^2 K_{(1-p)/2}(2)` and
-<a href=#2800 id=2800 data-nosnippet>2800</a>    /// `x^-p exp(2 - x - 1/x)` gives `2 e^2 K_{1-p}(2)`.
-<a href=#2801 id=2801 data-nosnippet>2801</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>normalization&lt;T: FloatLike&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, sigma: <span class="kw-2">&amp;</span>F&lt;T&gt;) -&gt; F&lt;T&gt; {
-<a href=#2802 id=2802 data-nosnippet>2802</a>        <span class="kw">let </span>one = sigma.one();
-<a href=#2803 id=2803 data-nosnippet>2803</a>        <span class="kw">let </span>power = <span class="self">self</span>.power.unwrap_or(<span class="number">0</span>);
-<a href=#2804 id=2804 data-nosnippet>2804</a>        <span class="kw">if </span><span class="self">self</span>.function != HFunction::Exponential &amp;&amp; !<span class="self">Self</span>::NORMALIZED_POWERS.contains(<span class="kw-2">&amp;</span>power) {
-<a href=#2805 id=2805 data-nosnippet>2805</a>            <span class="macro">panic!</span>(<span class="string">"Value {power} of power in poly exponential h function not supported"</span>);
-<a href=#2806 id=2806 data-nosnippet>2806</a>        }
-<a href=#2807 id=2807 data-nosnippet>2807</a>        <span class="kw">let </span>unit = <span class="kw">match </span><span class="self">self</span>.function {
-<a href=#2808 id=2808 data-nosnippet>2808</a>            HFunction::Exponential =&gt; <span class="self">Self</span>::scaled_bessel_k_at_two(<span class="number">1</span>, <span class="kw-2">&amp;</span>one),
-<a href=#2809 id=2809 data-nosnippet>2809</a>            HFunction::PolyExponential =&gt; <span class="self">Self</span>::scaled_bessel_k_at_two(power.abs_diff(<span class="number">1</span>), <span class="kw-2">&amp;</span>one),
-<a href=#2810 id=2810 data-nosnippet>2810</a>            HFunction::PolyLeftRightExponential =&gt; {
-<a href=#2811 id=2811 data-nosnippet>2811</a>                one.from_usize(<span class="number">2</span>) * <span class="self">Self</span>::scaled_bessel_k_at_two(<span class="number">2 </span>* power.abs_diff(<span class="number">1</span>), <span class="kw-2">&amp;</span>one)
-<a href=#2812 id=2812 data-nosnippet>2812</a>            }
-<a href=#2813 id=2813 data-nosnippet>2813</a>            HFunction::ExponentialCT =&gt; {
-<a href=#2814 id=2814 data-nosnippet>2814</a>                <span class="macro">unreachable!</span>(<span class="string">"exponential_ct is a threshold localization without a normalization"</span>)
-<a href=#2815 id=2815 data-nosnippet>2815</a>            }
-<a href=#2816 id=2816 data-nosnippet>2816</a>        };
-<a href=#2817 id=2817 data-nosnippet>2817</a>        unit * sigma
-<a href=#2818 id=2818 data-nosnippet>2818</a>    }
-<a href=#2819 id=2819 data-nosnippet>2819</a>
-<a href=#2820 id=2820 data-nosnippet>2820</a>    <span class="doccomment">/// `e^2 K_nu(2)` for `nu = twice_order/2`, in the precision of `one`.
-<a href=#2821 id=2821 data-nosnippet>2821</a>    ///
-<a href=#2822 id=2822 data-nosnippet>2822</a>    /// Half-integer orders are elementary, `e^2 K_{n+1/2}(2) = sqrt(pi)/2 *
-<a href=#2823 id=2823 data-nosnippet>2823</a>    /// sum_k (n+k)!/(k! (n-k)! 4^k)`, an exact rational times `sqrt(pi)/2`.
-<a href=#2824 id=2824 data-nosnippet>2824</a>    /// Integer orders start from the `K_0` series, where `log(z/2)` vanishes at
-<a href=#2825 id=2825 data-nosnippet>2825</a>    /// `z = 2` and leaves Euler's constant as the only transcendental input.
-<a href=#2826 id=2826 data-nosnippet>2826</a>    /// The Wronskian `I_0 K_1 + I_1 K_0 = 1/2` gives `K_1`, and the upward
-<a href=#2827 id=2827 data-nosnippet>2827</a>    /// recurrence `K_{n+1}(2) = K_{n-1}(2) + n K_n(2)` is stable for `K`.
-<a href=#2828 id=2828 data-nosnippet>2828</a>    </span><span class="kw">fn </span>scaled_bessel_k_at_two&lt;T: FloatLike&gt;(twice_order: usize, one: <span class="kw-2">&amp;</span>F&lt;T&gt;) -&gt; F&lt;T&gt; {
-<a href=#2829 id=2829 data-nosnippet>2829</a>        <span class="kw">use </span>std::{
-<a href=#2830 id=2830 data-nosnippet>2830</a>            any::{Any, TypeId},
-<a href=#2831 id=2831 data-nosnippet>2831</a>            cell::RefCell,
-<a href=#2832 id=2832 data-nosnippet>2832</a>            collections::HashMap,
-<a href=#2833 id=2833 data-nosnippet>2833</a>        };
-<a href=#2834 id=2834 data-nosnippet>2834</a>        <span class="kw">use </span>symbolica::domains::float::SingleFloat;
-<a href=#2835 id=2835 data-nosnippet>2835</a>
-<a href=#2836 id=2836 data-nosnippet>2836</a>        <span class="kw">if </span>twice_order % <span class="number">2 </span>== <span class="number">1 </span>{
-<a href=#2837 id=2837 data-nosnippet>2837</a>            <span class="kw">let </span>n = twice_order / <span class="number">2</span>;
-<a href=#2838 id=2838 data-nosnippet>2838</a>            <span class="kw">let </span>sum = (<span class="number">0</span>..=n).fold(Rational::zero(), |sum, k| {
-<a href=#2839 id=2839 data-nosnippet>2839</a>                sum + Rational::from((
-<a href=#2840 id=2840 data-nosnippet>2840</a>                    Integer::factorial((n + k) <span class="kw">as </span>u32),
-<a href=#2841 id=2841 data-nosnippet>2841</a>                    Integer::factorial(k <span class="kw">as </span>u32)
-<a href=#2842 id=2842 data-nosnippet>2842</a>                        * Integer::factorial((n - k) <span class="kw">as </span>u32)
-<a href=#2843 id=2843 data-nosnippet>2843</a>                        * Integer::from(<span class="number">4</span>).pow(k <span class="kw">as </span>u64),
-<a href=#2844 id=2844 data-nosnippet>2844</a>                ))
-<a href=#2845 id=2845 data-nosnippet>2845</a>            });
-<a href=#2846 id=2846 data-nosnippet>2846</a>            <span class="kw">return </span>one.PI().sqrt() * one.from_rational(<span class="kw-2">&amp;</span>(sum / Rational::from(<span class="number">2</span>)));
-<a href=#2847 id=2847 data-nosnippet>2847</a>        }
-<a href=#2848 id=2848 data-nosnippet>2848</a>        <span class="comment">// Cache native unit values per worker, like the decimal-promotion caches.
-<a href=#2849 id=2849 data-nosnippet>2849</a>        // Include both the numeric representation and its precision; sigma is
-<a href=#2850 id=2850 data-nosnippet>2850</a>        // applied by normalization() and must never become part of this value.
-<a href=#2851 id=2851 data-nosnippet>2851</a>        </span><span class="kw">type </span>NativeValues = HashMap&lt;(TypeId, u32, usize), Box&lt;<span class="kw">dyn </span>Any&gt;&gt;;
-<a href=#2852 id=2852 data-nosnippet>2852</a>        <span class="macro">thread_local!</span> {
-<a href=#2853 id=2853 data-nosnippet>2853</a>            <span class="kw">static </span>CACHE: RefCell&lt;NativeValues&gt; = RefCell::default();
-<a href=#2854 id=2854 data-nosnippet>2854</a>        }
-<a href=#2855 id=2855 data-nosnippet>2855</a>        <span class="kw">let </span>key = (TypeId::of::&lt;T&gt;(), one.<span class="number">0</span>.get_precision(), twice_order);
-<a href=#2856 id=2856 data-nosnippet>2856</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(value) = CACHE.with_borrow(|cache| {
-<a href=#2857 id=2857 data-nosnippet>2857</a>            cache.get(<span class="kw-2">&amp;</span>key).map(|value| {
-<a href=#2858 id=2858 data-nosnippet>2858</a>                value
-<a href=#2859 id=2859 data-nosnippet>2859</a>                    .downcast_ref::&lt;F&lt;T&gt;&gt;()
-<a href=#2860 id=2860 data-nosnippet>2860</a>                    .expect(<span class="string">"cache key includes the numeric type"</span>)
-<a href=#2861 id=2861 data-nosnippet>2861</a>                    .clone()
-<a href=#2862 id=2862 data-nosnippet>2862</a>            })
-<a href=#2863 id=2863 data-nosnippet>2863</a>        }) {
-<a href=#2864 id=2864 data-nosnippet>2864</a>            <span class="kw">return </span>value;
-<a href=#2865 id=2865 data-nosnippet>2865</a>        }
-<a href=#2866 id=2866 data-nosnippet>2866</a>
-<a href=#2867 id=2867 data-nosnippet>2867</a>        <span class="comment">// Each series term carries (z^2/4)^k/(k!)^2 = 1/(k!)^2 at z = 2.
-<a href=#2868 id=2868 data-nosnippet>2868</a>        </span><span class="kw">let </span>(<span class="kw-2">mut </span>i0, <span class="kw-2">mut </span>i1, <span class="kw-2">mut </span>harmonic_sum) = (one.zero(), one.zero(), one.zero());
-<a href=#2869 id=2869 data-nosnippet>2869</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>inverse_square, <span class="kw-2">mut </span>harmonic) = (one.clone(), one.zero());
-<a href=#2870 id=2870 data-nosnippet>2870</a>        <span class="kw">for </span>k <span class="kw">in </span><span class="number">1</span>.. {
-<a href=#2871 id=2871 data-nosnippet>2871</a>            i0 += <span class="kw-2">&amp;</span>inverse_square;
-<a href=#2872 id=2872 data-nosnippet>2872</a>            i1 += <span class="kw-2">&amp;</span>inverse_square / one.from_usize(k);
-<a href=#2873 id=2873 data-nosnippet>2873</a>            inverse_square = <span class="kw-2">&amp;</span>inverse_square / one.from_usize(k * k);
-<a href=#2874 id=2874 data-nosnippet>2874</a>            harmonic += one.from_usize(k).inv();
-<a href=#2875 id=2875 data-nosnippet>2875</a>            <span class="comment">// H_k &gt;= 1 bounds every remaining I_0 and I_1 term as well.
-<a href=#2876 id=2876 data-nosnippet>2876</a>            </span><span class="kw">let </span>term = <span class="kw-2">&amp;</span>harmonic * <span class="kw-2">&amp;</span>inverse_square;
-<a href=#2877 id=2877 data-nosnippet>2877</a>            harmonic_sum += <span class="kw-2">&amp;</span>term;
-<a href=#2878 id=2878 data-nosnippet>2878</a>            <span class="kw">if </span>term &lt;= <span class="kw-2">&amp;</span>harmonic_sum * one.epsilon() {
-<a href=#2879 id=2879 data-nosnippet>2879</a>                <span class="kw">break</span>;
-<a href=#2880 id=2880 data-nosnippet>2880</a>            }
-<a href=#2881 id=2881 data-nosnippet>2881</a>        }
-<a href=#2882 id=2882 data-nosnippet>2882</a>        <span class="kw">let </span>k0 = harmonic_sum - one.euler() * <span class="kw-2">&amp;</span>i0;
-<a href=#2883 id=2883 data-nosnippet>2883</a>        <span class="kw">let </span>k1 = (one.from_usize(<span class="number">2</span>).inv() - <span class="kw-2">&amp;</span>i1 * <span class="kw-2">&amp;</span>k0) / <span class="kw-2">&amp;</span>i0;
-<a href=#2884 id=2884 data-nosnippet>2884</a>        <span class="kw">let </span>order = twice_order / <span class="number">2</span>;
-<a href=#2885 id=2885 data-nosnippet>2885</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>lower, <span class="kw-2">mut </span>upper) = (k0, k1);
-<a href=#2886 id=2886 data-nosnippet>2886</a>        <span class="kw">for </span>n <span class="kw">in </span><span class="number">1</span>..order {
-<a href=#2887 id=2887 data-nosnippet>2887</a>            (lower, upper) = (upper.clone(), lower + one.from_usize(n) * <span class="kw-2">&amp;</span>upper);
-<a href=#2888 id=2888 data-nosnippet>2888</a>        }
-<a href=#2889 id=2889 data-nosnippet>2889</a>        <span class="kw">let </span>value = one.from_usize(<span class="number">2</span>).exp() * <span class="kw">if </span>order == <span class="number">0 </span>{ lower } <span class="kw">else </span>{ upper };
-<a href=#2890 id=2890 data-nosnippet>2890</a>        CACHE.with_borrow_mut(|cache| {
-<a href=#2891 id=2891 data-nosnippet>2891</a>            <span class="comment">// Bound retention for callers using many numeric types or precisions.
-<a href=#2892 id=2892 data-nosnippet>2892</a>            </span><span class="kw">if </span>cache.len() == <span class="number">1024 </span>{
-<a href=#2893 id=2893 data-nosnippet>2893</a>                cache.clear();
-<a href=#2894 id=2894 data-nosnippet>2894</a>            }
-<a href=#2895 id=2895 data-nosnippet>2895</a>            cache.insert(key, Box::new(value.clone()));
-<a href=#2896 id=2896 data-nosnippet>2896</a>        });
-<a href=#2897 id=2897 data-nosnippet>2897</a>        value
-<a href=#2898 id=2898 data-nosnippet>2898</a>    }
-<a href=#2899 id=2899 data-nosnippet>2899</a>
-<a href=#2900 id=2900 data-nosnippet>2900</a>    <span class="doccomment">/// Require a profile normalized to one over positive scales `t`. LU-h
-<a href=#2901 id=2901 data-nosnippet>2901</a>    /// sampling and Fermi-surface localization both insert it as a unit integral.
-<a href=#2902 id=2902 data-nosnippet>2902</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>validate_normalized_profile(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
-<a href=#2903 id=2903 data-nosnippet>2903</a>        <span class="kw">if </span>!<span class="self">self</span>.sigma.is_finite() || <span class="self">self</span>.sigma &lt;= <span class="number">0.0 </span>{
-<a href=#2904 id=2904 data-nosnippet>2904</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(
-<a href=#2905 id=2905 data-nosnippet>2905</a>                <span class="string">"A normalized h_function profile requires a positive finite h_function.sigma; got {}"</span>,
-<a href=#2906 id=2906 data-nosnippet>2906</a>                <span class="self">self</span>.sigma
-<a href=#2907 id=2907 data-nosnippet>2907</a>            ));
-<a href=#2908 id=2908 data-nosnippet>2908</a>        }
-<a href=#2909 id=2909 data-nosnippet>2909</a>        <span class="kw">match </span><span class="self">self</span>.function {
-<a href=#2910 id=2910 data-nosnippet>2910</a>            HFunction::Exponential =&gt; <span class="prelude-val">Ok</span>(()),
-<a href=#2911 id=2911 data-nosnippet>2911</a>            HFunction::PolyExponential | HFunction::PolyLeftRightExponential =&gt; {
-<a href=#2912 id=2912 data-nosnippet>2912</a>                <span class="kw">let </span>power = <span class="self">self</span>.power.unwrap_or(<span class="number">0</span>);
-<a href=#2913 id=2913 data-nosnippet>2913</a>                <span class="kw">if </span><span class="self">Self</span>::NORMALIZED_POWERS.contains(<span class="kw-2">&amp;</span>power) {
-<a href=#2914 id=2914 data-nosnippet>2914</a>                    <span class="prelude-val">Ok</span>(())
-<a href=#2915 id=2915 data-nosnippet>2915</a>                } <span class="kw">else </span>{
-<a href=#2916 id=2916 data-nosnippet>2916</a>                    <span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(
-<a href=#2917 id=2917 data-nosnippet>2917</a>                        <span class="string">"Unsupported h_function.power {power}; supported powers are {:?}"</span>,
-<a href=#2918 id=2918 data-nosnippet>2918</a>                        <span class="self">Self</span>::NORMALIZED_POWERS
-<a href=#2919 id=2919 data-nosnippet>2919</a>                    ))
-<a href=#2920 id=2920 data-nosnippet>2920</a>                }
-<a href=#2921 id=2921 data-nosnippet>2921</a>            }
-<a href=#2922 id=2922 data-nosnippet>2922</a>            HFunction::ExponentialCT =&gt; <span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(
-<a href=#2923 id=2923 data-nosnippet>2923</a>                <span class="string">"exponential_ct is a local threshold localization, not a normalized h_function profile"
-<a href=#2924 id=2924 data-nosnippet>2924</a>            </span>)),
-<a href=#2925 id=2925 data-nosnippet>2925</a>        }
-<a href=#2926 id=2926 data-nosnippet>2926</a>    }
-<a href=#2927 id=2927 data-nosnippet>2927</a>}
+<a href=#2682 id=2682 data-nosnippet>2682</a><span class="kw">impl </span>UVLocalisationSettings {
+<a href=#2683 id=2683 data-nosnippet>2683</a>    <span class="doccomment">/// Checks that both widths are positive and finite, which the dampers divide by, and that
+<a href=#2684 id=2684 data-nosnippet>2684</a>    /// the squared ratio `(sliver_width / gaussian_width)²` of the hard-sliver edge is finite.
+<a href=#2685 id=2685 data-nosnippet>2685</a>    ///
+<a href=#2686 id=2686 data-nosnippet>2686</a>    /// # Errors
+<a href=#2687 id=2687 data-nosnippet>2687</a>    ///
+<a href=#2688 id=2688 data-nosnippet>2688</a>    /// Returns an error naming the first invalid width, or the overflowing ratio.
+<a href=#2689 id=2689 data-nosnippet>2689</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>validate(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#2690 id=2690 data-nosnippet>2690</a>        <span class="kw">for </span>(name, width) <span class="kw">in </span>[
+<a href=#2691 id=2691 data-nosnippet>2691</a>            (<span class="string">"sliver_width"</span>, <span class="self">self</span>.sliver_width),
+<a href=#2692 id=2692 data-nosnippet>2692</a>            (<span class="string">"gaussian_width"</span>, <span class="self">self</span>.gaussian_width),
+<a href=#2693 id=2693 data-nosnippet>2693</a>        ] {
+<a href=#2694 id=2694 data-nosnippet>2694</a>            <span class="macro">ensure!</span>(
+<a href=#2695 id=2695 data-nosnippet>2695</a>                width.is_finite() &amp;&amp; width &gt; <span class="number">0.0</span>,
+<a href=#2696 id=2696 data-nosnippet>2696</a>                <span class="string">"`runtime.subtraction.local_ct_settings.uv_localisation.{name}` must be positive and finite, not {width}"
+<a href=#2697 id=2697 data-nosnippet>2697</a>            </span>);
+<a href=#2698 id=2698 data-nosnippet>2698</a>        }
+<a href=#2699 id=2699 data-nosnippet>2699</a>        <span class="kw">let </span>ratio = <span class="self">self</span>.sliver_width / <span class="self">self</span>.gaussian_width;
+<a href=#2700 id=2700 data-nosnippet>2700</a>        <span class="macro">ensure!</span>(
+<a href=#2701 id=2701 data-nosnippet>2701</a>            (ratio * ratio).is_finite(),
+<a href=#2702 id=2702 data-nosnippet>2702</a>            <span class="string">"`runtime.subtraction.local_ct_settings.uv_localisation.sliver_width / gaussian_width` must have a finite square, not {ratio}"
+<a href=#2703 id=2703 data-nosnippet>2703</a>        </span>);
+<a href=#2704 id=2704 data-nosnippet>2704</a>        <span class="prelude-val">Ok</span>(())
+<a href=#2705 id=2705 data-nosnippet>2705</a>    }
+<a href=#2706 id=2706 data-nosnippet>2706</a>}
+<a href=#2707 id=2707 data-nosnippet>2707</a>
+<a href=#2708 id=2708 data-nosnippet>2708</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object, get_all, set_all))]
+<a href=#2709 id=2709 data-nosnippet>2709</a>#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+<a href=#2710 id=2710 data-nosnippet>2710</a>#[serde(deny_unknown_fields, default)]
+<a href=#2711 id=2711 data-nosnippet>2711</a></span><span class="kw">pub struct </span>IntegratedCounterTermSettings {
+<a href=#2712 id=2712 data-nosnippet>2712</a>    <span class="doccomment">/// Integration domain and damping function used for integrated counterterms.
+<a href=#2713 id=2713 data-nosnippet>2713</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"IsDefault::is_default"</span>)]
+<a href=#2714 id=2714 data-nosnippet>2714</a>    </span><span class="kw">pub </span>range: IntegratedCounterTermRange,
+<a href=#2715 id=2715 data-nosnippet>2715</a>}
+<a href=#2716 id=2716 data-nosnippet>2716</a>
+<a href=#2717 id=2717 data-nosnippet>2717</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object, get_all, set_all))]
+<a href=#2718 id=2718 data-nosnippet>2718</a>#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+<a href=#2719 id=2719 data-nosnippet>2719</a>#[serde(tag = <span class="string">"type"</span>)]
+<a href=#2720 id=2720 data-nosnippet>2720</a>#[serde(deny_unknown_fields)]
+<a href=#2721 id=2721 data-nosnippet>2721</a></span><span class="kw">pub enum </span>IntegratedCounterTermRange {
+<a href=#2722 id=2722 data-nosnippet>2722</a>    <span class="doccomment">/// Integrate over the full radial domain and regulate it with an H-function profile.
+<a href=#2723 id=2723 data-nosnippet>2723</a>    </span><span class="attr">#[serde(rename = <span class="string">"infinite"</span>)]
+<a href=#2724 id=2724 data-nosnippet>2724</a>    </span>Infinite {
+<a href=#2725 id=2725 data-nosnippet>2725</a>        <span class="doccomment">/// Damping profile used to make the infinite-domain counterterm integral convergent.
+<a href=#2726 id=2726 data-nosnippet>2726</a>        </span>h_function_settings: HFunctionSettings,
+<a href=#2727 id=2727 data-nosnippet>2727</a>    },
+<a href=#2728 id=2728 data-nosnippet>2728</a>    <span class="doccomment">/// Integrate over the compact radial domain without an infinite-tail damping profile.
+<a href=#2729 id=2729 data-nosnippet>2729</a>    </span><span class="attr">#[serde(rename = <span class="string">"compact"</span>)]
+<a href=#2730 id=2730 data-nosnippet>2730</a>    </span>Compact {},
+<a href=#2731 id=2731 data-nosnippet>2731</a>}
+<a href=#2732 id=2732 data-nosnippet>2732</a>
+<a href=#2733 id=2733 data-nosnippet>2733</a><span class="kw">impl </span>Default <span class="kw">for </span>IntegratedCounterTermRange {
+<a href=#2734 id=2734 data-nosnippet>2734</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#2735 id=2735 data-nosnippet>2735</a>        <span class="self">Self</span>::Infinite {
+<a href=#2736 id=2736 data-nosnippet>2736</a>            h_function_settings: HFunctionSettings::default(),
+<a href=#2737 id=2737 data-nosnippet>2737</a>        }
+<a href=#2738 id=2738 data-nosnippet>2738</a>    }
+<a href=#2739 id=2739 data-nosnippet>2739</a>}
+<a href=#2740 id=2740 data-nosnippet>2740</a>
+<a href=#2741 id=2741 data-nosnippet>2741</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object, get_all, set_all))]
+<a href=#2742 id=2742 data-nosnippet>2742</a>#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+<a href=#2743 id=2743 data-nosnippet>2743</a>#[serde(deny_unknown_fields)]
+<a href=#2744 id=2744 data-nosnippet>2744</a>#[serde(default)]
+<a href=#2745 id=2745 data-nosnippet>2745</a></span><span class="kw">pub struct </span>OverlapSettings {
+<a href=#2746 id=2746 data-nosnippet>2746</a>    <span class="comment">//v
+<a href=#2747 id=2747 data-nosnippet>2747</a>    </span><span class="doccomment">/// Explicit three-vector center used for every threshold overlap, when provided.
+<a href=#2748 id=2748 data-nosnippet>2748</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"IsDefault::is_default"</span>)]
+<a href=#2749 id=2749 data-nosnippet>2749</a>    </span><span class="kw">pub </span>force_global_center: <span class="prelude-ty">Option</span>&lt;Vec&lt;[f64; <span class="number">3</span>]&gt;&gt;,
+<a href=#2750 id=2750 data-nosnippet>2750</a>    <span class="doccomment">/// Validate that the selected global center lies inside every required E-surface.
+<a href=#2751 id=2751 data-nosnippet>2751</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_true"</span>)]
+<a href=#2752 id=2752 data-nosnippet>2752</a>    </span><span class="kw">pub </span>check_global_center: bool,
+<a href=#2753 id=2753 data-nosnippet>2753</a>    <span class="doccomment">/// Try the loop-momentum origin as the global center before solving for another point.
+<a href=#2754 id=2754 data-nosnippet>2754</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_true"</span>)]
+<a href=#2755 id=2755 data-nosnippet>2755</a>    </span><span class="kw">pub </span>try_origin: bool,
+<a href=#2756 id=2756 data-nosnippet>2756</a>    <span class="doccomment">/// Try the origin independently for every available loop-momentum basis.
+<a href=#2757 id=2757 data-nosnippet>2757</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_false"</span>)]
+<a href=#2758 id=2758 data-nosnippet>2758</a>    </span><span class="kw">pub </span>try_origin_all_lmbs: bool,
+<a href=#2759 id=2759 data-nosnippet>2759</a>}
+<a href=#2760 id=2760 data-nosnippet>2760</a>
+<a href=#2761 id=2761 data-nosnippet>2761</a><span class="kw">impl </span>Default <span class="kw">for </span>OverlapSettings {
+<a href=#2762 id=2762 data-nosnippet>2762</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#2763 id=2763 data-nosnippet>2763</a>        <span class="self">Self </span>{
+<a href=#2764 id=2764 data-nosnippet>2764</a>            force_global_center: <span class="prelude-val">None</span>,
+<a href=#2765 id=2765 data-nosnippet>2765</a>            check_global_center: <span class="bool-val">true</span>,
+<a href=#2766 id=2766 data-nosnippet>2766</a>            try_origin: <span class="bool-val">true</span>,
+<a href=#2767 id=2767 data-nosnippet>2767</a>            try_origin_all_lmbs: <span class="bool-val">false</span>,
+<a href=#2768 id=2768 data-nosnippet>2768</a>        }
+<a href=#2769 id=2769 data-nosnippet>2769</a>    }
+<a href=#2770 id=2770 data-nosnippet>2770</a>}
+<a href=#2771 id=2771 data-nosnippet>2771</a>
+<a href=#2772 id=2772 data-nosnippet>2772</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object))]
+<a href=#2773 id=2773 data-nosnippet>2773</a>#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+<a href=#2774 id=2774 data-nosnippet>2774</a>#[serde(deny_unknown_fields)]
+<a href=#2775 id=2775 data-nosnippet>2775</a></span><span class="comment">// #[trait_decode(trait= GammaLoopContext)]
+<a href=#2776 id=2776 data-nosnippet>2776</a></span><span class="kw">pub enum </span>HFunction {
+<a href=#2777 id=2777 data-nosnippet>2777</a>    <span class="attr">#[default]
+<a href=#2778 id=2778 data-nosnippet>2778</a>    #[serde(rename = <span class="string">"poly_exponential"</span>)]
+<a href=#2779 id=2779 data-nosnippet>2779</a>    </span>PolyExponential,
+<a href=#2780 id=2780 data-nosnippet>2780</a>    <span class="attr">#[serde(rename = <span class="string">"exponential"</span>)]
+<a href=#2781 id=2781 data-nosnippet>2781</a>    </span>Exponential,
+<a href=#2782 id=2782 data-nosnippet>2782</a>    <span class="attr">#[serde(rename = <span class="string">"poly_left_right_exponential"</span>)]
+<a href=#2783 id=2783 data-nosnippet>2783</a>    </span>PolyLeftRightExponential,
+<a href=#2784 id=2784 data-nosnippet>2784</a>    <span class="attr">#[serde(rename = <span class="string">"exponential_ct"</span>)]
+<a href=#2785 id=2785 data-nosnippet>2785</a>    </span>ExponentialCT,
+<a href=#2786 id=2786 data-nosnippet>2786</a>}
+<a href=#2787 id=2787 data-nosnippet>2787</a>
+<a href=#2788 id=2788 data-nosnippet>2788</a><span class="attr">#[cfg_attr(feature = <span class="string">"python"</span>, pyo3::pyclass(from_py_object))]
+<a href=#2789 id=2789 data-nosnippet>2789</a>#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+<a href=#2790 id=2790 data-nosnippet>2790</a>#[serde(deny_unknown_fields)]
+<a href=#2791 id=2791 data-nosnippet>2791</a>#[serde(default)]
+<a href=#2792 id=2792 data-nosnippet>2792</a></span><span class="kw">pub struct </span>HFunctionSettings {
+<a href=#2793 id=2793 data-nosnippet>2793</a>    <span class="doccomment">/// Functional form of the counterterm damping profile.
+<a href=#2794 id=2794 data-nosnippet>2794</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"IsDefault::is_default"</span>)]
+<a href=#2795 id=2795 data-nosnippet>2795</a>    </span><span class="kw">pub </span>function: HFunction,
+<a href=#2796 id=2796 data-nosnippet>2796</a>    <span class="doccomment">/// Characteristic width of the damping profile.
+<a href=#2797 id=2797 data-nosnippet>2797</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_float::&lt;1&gt;"</span>)]
+<a href=#2798 id=2798 data-nosnippet>2798</a>    </span><span class="kw">pub </span>sigma: f64,
+<a href=#2799 id=2799 data-nosnippet>2799</a>    <span class="doccomment">/// Apply the damping profile; disabling it leaves the corresponding factor equal to one.
+<a href=#2800 id=2800 data-nosnippet>2800</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"is_true"</span>)]
+<a href=#2801 id=2801 data-nosnippet>2801</a>    </span><span class="kw">pub </span>enabled_dampening: bool,
+<a href=#2802 id=2802 data-nosnippet>2802</a>    <span class="doccomment">/// Optional polynomial power overriding the profile's built-in choice.
+<a href=#2803 id=2803 data-nosnippet>2803</a>    </span><span class="attr">#[serde(skip_serializing_if = <span class="string">"IsDefault::is_default"</span>)]
+<a href=#2804 id=2804 data-nosnippet>2804</a>    </span><span class="kw">pub </span>power: <span class="prelude-ty">Option</span>&lt;usize&gt;,
+<a href=#2805 id=2805 data-nosnippet>2805</a>}
+<a href=#2806 id=2806 data-nosnippet>2806</a>
+<a href=#2807 id=2807 data-nosnippet>2807</a><span class="kw">impl </span>Default <span class="kw">for </span>HFunctionSettings {
+<a href=#2808 id=2808 data-nosnippet>2808</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#2809 id=2809 data-nosnippet>2809</a>        <span class="self">Self </span>{
+<a href=#2810 id=2810 data-nosnippet>2810</a>            sigma: <span class="number">1.0</span>,
+<a href=#2811 id=2811 data-nosnippet>2811</a>            function: HFunction::default(),
+<a href=#2812 id=2812 data-nosnippet>2812</a>            enabled_dampening: <span class="bool-val">true</span>,
+<a href=#2813 id=2813 data-nosnippet>2813</a>            power: <span class="prelude-val">None</span>,
+<a href=#2814 id=2814 data-nosnippet>2814</a>        }
+<a href=#2815 id=2815 data-nosnippet>2815</a>    }
+<a href=#2816 id=2816 data-nosnippet>2816</a>}
+<a href=#2817 id=2817 data-nosnippet>2817</a>
+<a href=#2818 id=2818 data-nosnippet>2818</a><span class="kw">impl </span>HFunctionSettings {
+<a href=#2819 id=2819 data-nosnippet>2819</a>    <span class="doccomment">/// Supported powers of the polynomial profiles.
+<a href=#2820 id=2820 data-nosnippet>2820</a>    </span><span class="kw">const </span>NORMALIZED_POWERS: [usize; <span class="number">12</span>] = [<span class="number">0</span>, <span class="number">1</span>, <span class="number">3</span>, <span class="number">4</span>, <span class="number">6</span>, <span class="number">7</span>, <span class="number">9</span>, <span class="number">10</span>, <span class="number">12</span>, <span class="number">13</span>, <span class="number">15</span>, <span class="number">16</span>];
+<a href=#2821 id=2821 data-nosnippet>2821</a>
+<a href=#2822 id=2822 data-nosnippet>2822</a>    <span class="doccomment">/// Integral of the unnormalized profile over `t &gt; 0`, in the precision of
+<a href=#2823 id=2823 data-nosnippet>2823</a>    /// `sigma`. With `x = t/sigma`, `exponential` integrates `exp(-x^2)` to
+<a href=#2824 id=2824 data-nosnippet>2824</a>    /// `sqrt(pi)/2`, while the polynomial profiles are Bessel integrals:
+<a href=#2825 id=2825 data-nosnippet>2825</a>    /// `x^-p exp(2 - x^2 - x^-2)` gives `e^2 K_{(1-p)/2}(2)` and
+<a href=#2826 id=2826 data-nosnippet>2826</a>    /// `x^-p exp(2 - x - 1/x)` gives `2 e^2 K_{1-p}(2)`.
+<a href=#2827 id=2827 data-nosnippet>2827</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>normalization&lt;T: FloatLike&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, sigma: <span class="kw-2">&amp;</span>F&lt;T&gt;) -&gt; F&lt;T&gt; {
+<a href=#2828 id=2828 data-nosnippet>2828</a>        <span class="kw">let </span>one = sigma.one();
+<a href=#2829 id=2829 data-nosnippet>2829</a>        <span class="kw">let </span>power = <span class="self">self</span>.power.unwrap_or(<span class="number">0</span>);
+<a href=#2830 id=2830 data-nosnippet>2830</a>        <span class="kw">if </span><span class="self">self</span>.function != HFunction::Exponential &amp;&amp; !<span class="self">Self</span>::NORMALIZED_POWERS.contains(<span class="kw-2">&amp;</span>power) {
+<a href=#2831 id=2831 data-nosnippet>2831</a>            <span class="macro">panic!</span>(<span class="string">"Value {power} of power in poly exponential h function not supported"</span>);
+<a href=#2832 id=2832 data-nosnippet>2832</a>        }
+<a href=#2833 id=2833 data-nosnippet>2833</a>        <span class="kw">let </span>unit = <span class="kw">match </span><span class="self">self</span>.function {
+<a href=#2834 id=2834 data-nosnippet>2834</a>            HFunction::Exponential =&gt; <span class="self">Self</span>::scaled_bessel_k_at_two(<span class="number">1</span>, <span class="kw-2">&amp;</span>one),
+<a href=#2835 id=2835 data-nosnippet>2835</a>            HFunction::PolyExponential =&gt; <span class="self">Self</span>::scaled_bessel_k_at_two(power.abs_diff(<span class="number">1</span>), <span class="kw-2">&amp;</span>one),
+<a href=#2836 id=2836 data-nosnippet>2836</a>            HFunction::PolyLeftRightExponential =&gt; {
+<a href=#2837 id=2837 data-nosnippet>2837</a>                one.from_usize(<span class="number">2</span>) * <span class="self">Self</span>::scaled_bessel_k_at_two(<span class="number">2 </span>* power.abs_diff(<span class="number">1</span>), <span class="kw-2">&amp;</span>one)
+<a href=#2838 id=2838 data-nosnippet>2838</a>            }
+<a href=#2839 id=2839 data-nosnippet>2839</a>            HFunction::ExponentialCT =&gt; {
+<a href=#2840 id=2840 data-nosnippet>2840</a>                <span class="macro">unreachable!</span>(<span class="string">"exponential_ct is a threshold localization without a normalization"</span>)
+<a href=#2841 id=2841 data-nosnippet>2841</a>            }
+<a href=#2842 id=2842 data-nosnippet>2842</a>        };
+<a href=#2843 id=2843 data-nosnippet>2843</a>        unit * sigma
+<a href=#2844 id=2844 data-nosnippet>2844</a>    }
+<a href=#2845 id=2845 data-nosnippet>2845</a>
+<a href=#2846 id=2846 data-nosnippet>2846</a>    <span class="doccomment">/// `e^2 K_nu(2)` for `nu = twice_order/2`, in the precision of `one`.
+<a href=#2847 id=2847 data-nosnippet>2847</a>    ///
+<a href=#2848 id=2848 data-nosnippet>2848</a>    /// Half-integer orders are elementary, `e^2 K_{n+1/2}(2) = sqrt(pi)/2 *
+<a href=#2849 id=2849 data-nosnippet>2849</a>    /// sum_k (n+k)!/(k! (n-k)! 4^k)`, an exact rational times `sqrt(pi)/2`.
+<a href=#2850 id=2850 data-nosnippet>2850</a>    /// Integer orders start from the `K_0` series, where `log(z/2)` vanishes at
+<a href=#2851 id=2851 data-nosnippet>2851</a>    /// `z = 2` and leaves Euler's constant as the only transcendental input.
+<a href=#2852 id=2852 data-nosnippet>2852</a>    /// The Wronskian `I_0 K_1 + I_1 K_0 = 1/2` gives `K_1`, and the upward
+<a href=#2853 id=2853 data-nosnippet>2853</a>    /// recurrence `K_{n+1}(2) = K_{n-1}(2) + n K_n(2)` is stable for `K`.
+<a href=#2854 id=2854 data-nosnippet>2854</a>    </span><span class="kw">fn </span>scaled_bessel_k_at_two&lt;T: FloatLike&gt;(twice_order: usize, one: <span class="kw-2">&amp;</span>F&lt;T&gt;) -&gt; F&lt;T&gt; {
+<a href=#2855 id=2855 data-nosnippet>2855</a>        <span class="kw">use </span>std::{
+<a href=#2856 id=2856 data-nosnippet>2856</a>            any::{Any, TypeId},
+<a href=#2857 id=2857 data-nosnippet>2857</a>            cell::RefCell,
+<a href=#2858 id=2858 data-nosnippet>2858</a>            collections::HashMap,
+<a href=#2859 id=2859 data-nosnippet>2859</a>        };
+<a href=#2860 id=2860 data-nosnippet>2860</a>        <span class="kw">use </span>symbolica::domains::float::SingleFloat;
+<a href=#2861 id=2861 data-nosnippet>2861</a>
+<a href=#2862 id=2862 data-nosnippet>2862</a>        <span class="kw">if </span>twice_order % <span class="number">2 </span>== <span class="number">1 </span>{
+<a href=#2863 id=2863 data-nosnippet>2863</a>            <span class="kw">let </span>n = twice_order / <span class="number">2</span>;
+<a href=#2864 id=2864 data-nosnippet>2864</a>            <span class="kw">let </span>sum = (<span class="number">0</span>..=n).fold(Rational::zero(), |sum, k| {
+<a href=#2865 id=2865 data-nosnippet>2865</a>                sum + Rational::from((
+<a href=#2866 id=2866 data-nosnippet>2866</a>                    Integer::factorial((n + k) <span class="kw">as </span>u32),
+<a href=#2867 id=2867 data-nosnippet>2867</a>                    Integer::factorial(k <span class="kw">as </span>u32)
+<a href=#2868 id=2868 data-nosnippet>2868</a>                        * Integer::factorial((n - k) <span class="kw">as </span>u32)
+<a href=#2869 id=2869 data-nosnippet>2869</a>                        * Integer::from(<span class="number">4</span>).pow(k <span class="kw">as </span>u64),
+<a href=#2870 id=2870 data-nosnippet>2870</a>                ))
+<a href=#2871 id=2871 data-nosnippet>2871</a>            });
+<a href=#2872 id=2872 data-nosnippet>2872</a>            <span class="kw">return </span>one.PI().sqrt() * one.from_rational(<span class="kw-2">&amp;</span>(sum / Rational::from(<span class="number">2</span>)));
+<a href=#2873 id=2873 data-nosnippet>2873</a>        }
+<a href=#2874 id=2874 data-nosnippet>2874</a>        <span class="comment">// Cache native unit values per worker, like the decimal-promotion caches.
+<a href=#2875 id=2875 data-nosnippet>2875</a>        // Include both the numeric representation and its precision; sigma is
+<a href=#2876 id=2876 data-nosnippet>2876</a>        // applied by normalization() and must never become part of this value.
+<a href=#2877 id=2877 data-nosnippet>2877</a>        </span><span class="kw">type </span>NativeValues = HashMap&lt;(TypeId, u32, usize), Box&lt;<span class="kw">dyn </span>Any&gt;&gt;;
+<a href=#2878 id=2878 data-nosnippet>2878</a>        <span class="macro">thread_local!</span> {
+<a href=#2879 id=2879 data-nosnippet>2879</a>            <span class="kw">static </span>CACHE: RefCell&lt;NativeValues&gt; = RefCell::default();
+<a href=#2880 id=2880 data-nosnippet>2880</a>        }
+<a href=#2881 id=2881 data-nosnippet>2881</a>        <span class="kw">let </span>key = (TypeId::of::&lt;T&gt;(), one.<span class="number">0</span>.get_precision(), twice_order);
+<a href=#2882 id=2882 data-nosnippet>2882</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(value) = CACHE.with_borrow(|cache| {
+<a href=#2883 id=2883 data-nosnippet>2883</a>            cache.get(<span class="kw-2">&amp;</span>key).map(|value| {
+<a href=#2884 id=2884 data-nosnippet>2884</a>                value
+<a href=#2885 id=2885 data-nosnippet>2885</a>                    .downcast_ref::&lt;F&lt;T&gt;&gt;()
+<a href=#2886 id=2886 data-nosnippet>2886</a>                    .expect(<span class="string">"cache key includes the numeric type"</span>)
+<a href=#2887 id=2887 data-nosnippet>2887</a>                    .clone()
+<a href=#2888 id=2888 data-nosnippet>2888</a>            })
+<a href=#2889 id=2889 data-nosnippet>2889</a>        }) {
+<a href=#2890 id=2890 data-nosnippet>2890</a>            <span class="kw">return </span>value;
+<a href=#2891 id=2891 data-nosnippet>2891</a>        }
+<a href=#2892 id=2892 data-nosnippet>2892</a>
+<a href=#2893 id=2893 data-nosnippet>2893</a>        <span class="comment">// Each series term carries (z^2/4)^k/(k!)^2 = 1/(k!)^2 at z = 2.
+<a href=#2894 id=2894 data-nosnippet>2894</a>        </span><span class="kw">let </span>(<span class="kw-2">mut </span>i0, <span class="kw-2">mut </span>i1, <span class="kw-2">mut </span>harmonic_sum) = (one.zero(), one.zero(), one.zero());
+<a href=#2895 id=2895 data-nosnippet>2895</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>inverse_square, <span class="kw-2">mut </span>harmonic) = (one.clone(), one.zero());
+<a href=#2896 id=2896 data-nosnippet>2896</a>        <span class="kw">for </span>k <span class="kw">in </span><span class="number">1</span>.. {
+<a href=#2897 id=2897 data-nosnippet>2897</a>            i0 += <span class="kw-2">&amp;</span>inverse_square;
+<a href=#2898 id=2898 data-nosnippet>2898</a>            i1 += <span class="kw-2">&amp;</span>inverse_square / one.from_usize(k);
+<a href=#2899 id=2899 data-nosnippet>2899</a>            inverse_square = <span class="kw-2">&amp;</span>inverse_square / one.from_usize(k * k);
+<a href=#2900 id=2900 data-nosnippet>2900</a>            harmonic += one.from_usize(k).inv();
+<a href=#2901 id=2901 data-nosnippet>2901</a>            <span class="comment">// H_k &gt;= 1 bounds every remaining I_0 and I_1 term as well.
+<a href=#2902 id=2902 data-nosnippet>2902</a>            </span><span class="kw">let </span>term = <span class="kw-2">&amp;</span>harmonic * <span class="kw-2">&amp;</span>inverse_square;
+<a href=#2903 id=2903 data-nosnippet>2903</a>            harmonic_sum += <span class="kw-2">&amp;</span>term;
+<a href=#2904 id=2904 data-nosnippet>2904</a>            <span class="kw">if </span>term &lt;= <span class="kw-2">&amp;</span>harmonic_sum * one.epsilon() {
+<a href=#2905 id=2905 data-nosnippet>2905</a>                <span class="kw">break</span>;
+<a href=#2906 id=2906 data-nosnippet>2906</a>            }
+<a href=#2907 id=2907 data-nosnippet>2907</a>        }
+<a href=#2908 id=2908 data-nosnippet>2908</a>        <span class="kw">let </span>k0 = harmonic_sum - one.euler() * <span class="kw-2">&amp;</span>i0;
+<a href=#2909 id=2909 data-nosnippet>2909</a>        <span class="kw">let </span>k1 = (one.from_usize(<span class="number">2</span>).inv() - <span class="kw-2">&amp;</span>i1 * <span class="kw-2">&amp;</span>k0) / <span class="kw-2">&amp;</span>i0;
+<a href=#2910 id=2910 data-nosnippet>2910</a>        <span class="kw">let </span>order = twice_order / <span class="number">2</span>;
+<a href=#2911 id=2911 data-nosnippet>2911</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>lower, <span class="kw-2">mut </span>upper) = (k0, k1);
+<a href=#2912 id=2912 data-nosnippet>2912</a>        <span class="kw">for </span>n <span class="kw">in </span><span class="number">1</span>..order {
+<a href=#2913 id=2913 data-nosnippet>2913</a>            (lower, upper) = (upper.clone(), lower + one.from_usize(n) * <span class="kw-2">&amp;</span>upper);
+<a href=#2914 id=2914 data-nosnippet>2914</a>        }
+<a href=#2915 id=2915 data-nosnippet>2915</a>        <span class="kw">let </span>value = one.from_usize(<span class="number">2</span>).exp() * <span class="kw">if </span>order == <span class="number">0 </span>{ lower } <span class="kw">else </span>{ upper };
+<a href=#2916 id=2916 data-nosnippet>2916</a>        CACHE.with_borrow_mut(|cache| {
+<a href=#2917 id=2917 data-nosnippet>2917</a>            <span class="comment">// Bound retention for callers using many numeric types or precisions.
+<a href=#2918 id=2918 data-nosnippet>2918</a>            </span><span class="kw">if </span>cache.len() == <span class="number">1024 </span>{
+<a href=#2919 id=2919 data-nosnippet>2919</a>                cache.clear();
+<a href=#2920 id=2920 data-nosnippet>2920</a>            }
+<a href=#2921 id=2921 data-nosnippet>2921</a>            cache.insert(key, Box::new(value.clone()));
+<a href=#2922 id=2922 data-nosnippet>2922</a>        });
+<a href=#2923 id=2923 data-nosnippet>2923</a>        value
+<a href=#2924 id=2924 data-nosnippet>2924</a>    }
+<a href=#2925 id=2925 data-nosnippet>2925</a>
+<a href=#2926 id=2926 data-nosnippet>2926</a>    <span class="doccomment">/// Require a profile normalized to one over positive scales `t`. LU-h
+<a href=#2927 id=2927 data-nosnippet>2927</a>    /// sampling and Fermi-surface localization both insert it as a unit integral.
+<a href=#2928 id=2928 data-nosnippet>2928</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>validate_normalized_profile(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#2929 id=2929 data-nosnippet>2929</a>        <span class="kw">if </span>!<span class="self">self</span>.sigma.is_finite() || <span class="self">self</span>.sigma &lt;= <span class="number">0.0 </span>{
+<a href=#2930 id=2930 data-nosnippet>2930</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(
+<a href=#2931 id=2931 data-nosnippet>2931</a>                <span class="string">"A normalized h_function profile requires a positive finite h_function.sigma; got {}"</span>,
+<a href=#2932 id=2932 data-nosnippet>2932</a>                <span class="self">self</span>.sigma
+<a href=#2933 id=2933 data-nosnippet>2933</a>            ));
+<a href=#2934 id=2934 data-nosnippet>2934</a>        }
+<a href=#2935 id=2935 data-nosnippet>2935</a>        <span class="kw">match </span><span class="self">self</span>.function {
+<a href=#2936 id=2936 data-nosnippet>2936</a>            HFunction::Exponential =&gt; <span class="prelude-val">Ok</span>(()),
+<a href=#2937 id=2937 data-nosnippet>2937</a>            HFunction::PolyExponential | HFunction::PolyLeftRightExponential =&gt; {
+<a href=#2938 id=2938 data-nosnippet>2938</a>                <span class="kw">let </span>power = <span class="self">self</span>.power.unwrap_or(<span class="number">0</span>);
+<a href=#2939 id=2939 data-nosnippet>2939</a>                <span class="kw">if </span><span class="self">Self</span>::NORMALIZED_POWERS.contains(<span class="kw-2">&amp;</span>power) {
+<a href=#2940 id=2940 data-nosnippet>2940</a>                    <span class="prelude-val">Ok</span>(())
+<a href=#2941 id=2941 data-nosnippet>2941</a>                } <span class="kw">else </span>{
+<a href=#2942 id=2942 data-nosnippet>2942</a>                    <span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(
+<a href=#2943 id=2943 data-nosnippet>2943</a>                        <span class="string">"Unsupported h_function.power {power}; supported powers are {:?}"</span>,
+<a href=#2944 id=2944 data-nosnippet>2944</a>                        <span class="self">Self</span>::NORMALIZED_POWERS
+<a href=#2945 id=2945 data-nosnippet>2945</a>                    ))
+<a href=#2946 id=2946 data-nosnippet>2946</a>                }
+<a href=#2947 id=2947 data-nosnippet>2947</a>            }
+<a href=#2948 id=2948 data-nosnippet>2948</a>            HFunction::ExponentialCT =&gt; <span class="prelude-val">Err</span>(<span class="macro">eyre::eyre!</span>(
+<a href=#2949 id=2949 data-nosnippet>2949</a>                <span class="string">"exponential_ct is a local threshold localization, not a normalized h_function profile"
+<a href=#2950 id=2950 data-nosnippet>2950</a>            </span>)),
+<a href=#2951 id=2951 data-nosnippet>2951</a>        }
+<a href=#2952 id=2952 data-nosnippet>2952</a>    }
+<a href=#2953 id=2953 data-nosnippet>2953</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

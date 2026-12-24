@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "https://inspirehep.net",
-  "updated": "2026-12-23",
+  "updated": "2026-12-24",
   "api_url": "https://inspirehep.net/api/literature?sort=mostrecent&q=%28a+V.Hirschi.1+or+a+M.Fraaije.1+or+a+L.Huber.1+or+a+B.Ruijl.1+or+a+Kaapo.Seppanen.1+or+a+Zeno.Capatti.1%29",
   "authors": [
     {
@@ -73,7 +73,7 @@
         "valentin-hirschi"
       ],
       "arxiv": "2612.27381",
-      "citations": 3,
+      "citations": 5,
       "types": [
         "article"
       ],
@@ -244,7 +244,7 @@
         "ben-ruijl"
       ],
       "arxiv": "2610.10729",
-      "citations": 6,
+      "citations": 7,
       "types": [
         "article"
       ],
@@ -645,7 +645,7 @@
       "venue": "Phys.Lett.B 851 (2024) 138555",
       "doi": "10.1016/j.physletb.2024.138555",
       "arxiv": "2312.16956",
-      "citations": 39,
+      "citations": 40,
       "types": [
         "article"
       ],
@@ -778,7 +778,7 @@
       "venue": "Eur.Phys.J.C 83 (2023) 631",
       "doi": "10.1140/epjc/s10052-023-11780-9",
       "arxiv": "2304.09883",
-      "citations": 183,
+      "citations": 185,
       "types": [
         "article"
       ],
@@ -2273,7 +2273,7 @@
       "venue": "CERN Yellow Rep.Monogr. 7 (2019) 221",
       "doi": "10.23731/CYRM-2019-007.221",
       "arxiv": "1902.00134",
-      "citations": 1085,
+      "citations": 1086,
       "types": [
         "book chapter"
       ],
@@ -3988,7 +3988,7 @@
       "venue": "JHEP 07 (2014) 079",
       "doi": "10.1007/JHEP07(2014)079",
       "arxiv": "1405.0301",
-      "citations": 11288,
+      "citations": 11293,
       "types": [
         "article"
       ],
@@ -4105,7 +4105,7 @@
       "venue": "Comput.Phys.Commun. 185 (2014) 560",
       "doi": "10.1016/j.cpc.2013.10.020",
       "arxiv": "1308.3462",
-      "citations": 131,
+      "citations": 132,
       "types": [
         "article"
       ],
