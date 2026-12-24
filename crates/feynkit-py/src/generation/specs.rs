@@ -3118,7 +3118,7 @@ impl PyGrouping {
     #[new]
     #[pyo3(
         signature = (mode=GroupingMode::None, *, numerical_sample_seed=3, number_of_numerical_samples=5, differentiate_particle_masses_only=true, fully_numerical_substitution=false, check_canonical_numerator=false, symmetric_polarizations=false, identify_equal_denominators=true),
-        text_signature = "($cls, mode='none', *, numerical_sample_seed=3, number_of_numerical_samples=5, differentiate_particle_masses_only=True, fully_numerical_substitution=False, check_canonical_numerator=False, symmetric_polarizations=False, identify_equal_denominators=True)"
+        text_signature = "(mode='none', *, numerical_sample_seed=3, number_of_numerical_samples=5, differentiate_particle_masses_only=True, fully_numerical_substitution=False, check_canonical_numerator=False, symmetric_polarizations=False, identify_equal_denominators=True)"
     )]
     #[allow(clippy::too_many_arguments)]
     fn new(

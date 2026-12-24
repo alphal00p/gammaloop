@@ -457,7 +457,10 @@ def check_grouping_shorthand(fk):
         assert groups(built.group(mode)) == groups(built.group(typed))
         assert groups(built.group(mode, threads=1)) == groups(built.group(typed))
     assert repr(fk.diagram.Grouping()) == repr(fk.diagram.Grouping("none"))
-    assert inspect.signature(fk.diagram.Grouping).parameters["mode"].default == "none"
+    grouping_sig = inspect.signature(fk.diagram.Grouping)
+    assert grouping_sig.parameters["mode"].default == "none"
+    assert grouping_sig.bind().arguments == {}
+    assert grouping_sig.bind("identical").arguments == {"mode": "identical"}
     message = (
         "grouping mode must be 'none', 'identical', 'up_to_sign', or 'up_to_scalar'"
     )
