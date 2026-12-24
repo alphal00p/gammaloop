@@ -182,6 +182,8 @@ pub fn validate_top_level_switches() -> Result<()> {
     super::insertions::insertion_identity()?;
     super::plan::ir_soft_line()?;
     super::plan::validate_ir_soft_pair()?;
+    super::plan::rstar_dot_policy()?;
+    super::plan::rstar_dot_budget()?;
     Ok(())
 }
 
@@ -216,10 +218,22 @@ pub fn top_level_switches_line() -> String {
         Err(error) => format!("{line} insertion_identity=error({error})"),
     };
     // GAMMALOOP_IR_SOFT_LINE: shown only when not `on` (validation only).
-    match super::plan::ir_soft_line() {
+    let line = match super::plan::ir_soft_line() {
         Ok(super::plan::IrSoftLine::On) => line,
         Ok(mode) => format!("{line} ir_soft_line={}", mode.as_str()),
         Err(error) => format!("{line} ir_soft_line=error({error})"),
+    };
+    // GAMMALOOP_RSTAR_DOT_POLICY / _BUDGET: shown only when not at their
+    // defaults (`auto`, 7; the default line is unchanged).
+    let line = match super::plan::rstar_dot_policy() {
+        Ok(super::plan::RStarDotPolicy::Automatic) => line,
+        Ok(policy) => format!("{line} rstar_dot_policy={}", policy.as_str()),
+        Err(error) => format!("{line} rstar_dot_policy=error({error})"),
+    };
+    match super::plan::rstar_dot_budget() {
+        Ok(super::plan::DEFAULT_DOT_BUDGET) => line,
+        Ok(budget) => format!("{line} rstar_dot_budget={budget}"),
+        Err(error) => format!("{line} rstar_dot_budget=error({error})"),
     }
 }
 
@@ -231,12 +245,17 @@ pub fn top_level_switches_provenance() -> serde_json::Value {
     let routes = super::plan::validate_massive_routes().unwrap_or_default();
     let identity = super::insertions::insertion_identity()
         .unwrap_or(super::insertions::InsertionIdentity::Off);
+    let dot_policy =
+        super::plan::rstar_dot_policy().unwrap_or(super::plan::RStarDotPolicy::Automatic);
+    let dot_budget = super::plan::rstar_dot_budget().unwrap_or(super::plan::DEFAULT_DOT_BUDGET);
     if terms == RStarTerms::All
         && mass == TopMassTerms::Keep
         && !split_enabled()
         && routes == super::plan::MassiveRoutes::Allow
         && identity == super::insertions::InsertionIdentity::Off
         && super::soft_pair_pruning_enabled()
+        && dot_policy == super::plan::RStarDotPolicy::Automatic
+        && dot_budget == super::plan::DEFAULT_DOT_BUDGET
     {
         return serde_json::Value::Null;
     }
@@ -255,6 +274,13 @@ pub fn top_level_switches_provenance() -> serde_json::Value {
     // GAMMALOOP_INSERTION_IDENTITY, absent at `off` (records unchanged).
     if identity != super::insertions::InsertionIdentity::Off {
         value["insertion_identity"] = serde_json::Value::from(identity.as_str());
+    }
+    // GAMMALOOP_RSTAR_DOT_POLICY / _BUDGET, absent at `auto` / 7 (records unchanged).
+    if dot_policy != super::plan::RStarDotPolicy::Automatic {
+        value["rstar_dot_policy"] = serde_json::Value::from(dot_policy.as_str());
+    }
+    if dot_budget != super::plan::DEFAULT_DOT_BUDGET {
+        value["rstar_dot_budget"] = serde_json::Value::from(dot_budget);
     }
     value
 }

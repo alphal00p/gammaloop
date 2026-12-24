@@ -55,6 +55,208 @@ struct Guide {
     exact: bool,
     /// Spanning trees evaluated.
     trees: usize,
+    /// With a [`DotRoute`]: the interior lines of the chosen tree's root
+    /// path ([`DotRoute::interior`]); 0 without one.
+    interior: usize,
+    /// The propagators on the chosen tree's root path (boundary flow).
+    root_edges: Vec<EdgeIndex>,
+}
+
+/// The lines of a root's merged graph. Join the propagators of
+/// `support` through every two-valent vertex, as the
+/// p-integral of the bare root sees them once its external legs are
+/// amputated (two propagators meeting at a two-valent vertex are one line of
+/// power two). An EXTERNAL-VERTEX CHAIN is a line through a two-valent
+/// external vertex: a fermion, gluon or ghost pair of an external vertex of
+/// a QED or QCD two-point function, a single line through both external
+/// vertices when they are adjacent, nothing at an external vertex of three or
+/// more propagators (a four-gluon vertex). Self-loops, multi-edges, a cycle of
+/// two-valent vertices (one line) and graphs without externals are all
+/// well defined.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RootLines {
+    /// Line id of every paired propagator of the support.
+    line_of: BTreeMap<EdgeIndex, usize>,
+    /// The line ids that are external-vertex chains.
+    chains: BTreeSet<usize>,
+}
+
+impl RootLines {
+    pub(crate) fn new(graph: &Graph, support: &SuBitGraph, externals: &SuBitGraph) -> Self {
+        let edges: Vec<(EdgeIndex, usize, usize)> = graph
+            .iter_edges_of(support)
+            .filter_map(|(pair, edge, _)| match pair {
+                HedgePair::Paired { source, sink } => Some((
+                    edge,
+                    graph.underlying.node_id(source).0,
+                    graph.underlying.node_id(sink).0,
+                )),
+                _ => None,
+            })
+            .collect();
+        // Propagator ends per vertex (a self-loop counts twice).
+        let mut ends: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (i, &(_, u, v)) in edges.iter().enumerate() {
+            ends.entry(u).or_default().push(i);
+            ends.entry(v).or_default().push(i);
+        }
+        let mut lines = UnionFind::new(edges.len());
+        for incident in ends.values() {
+            if let [a, b] = incident.as_slice() {
+                lines.union(*a, *b);
+            }
+        }
+        let line_of: BTreeMap<EdgeIndex, usize> = edges
+            .iter()
+            .enumerate()
+            .map(|(i, &(edge, _, _))| (edge, lines.find(i)))
+            .collect();
+        let chains = externals
+            .included_iter()
+            .filter_map(|hedge| ends.get(&graph.underlying.node_id(hedge).0))
+            .filter(|incident| incident.len() == 2)
+            .map(|incident| line_of[&edges[incident[0]].0])
+            .collect();
+        Self { line_of, chains }
+    }
+
+    /// |C|: the external-vertex chains that do not contain `edge`.
+    pub(crate) fn chains_without(&self, edge: EdgeIndex) -> usize {
+        let line = self.line_of.get(&edge);
+        self.chains
+            .iter()
+            .filter(|chain| Some(*chain) != line)
+            .count()
+    }
+}
+
+/// Lines excluded from the interior count for the dot-first root route.
+/// These are the external-vertex chains and the marked line itself,
+/// which the cut removes from the core.
+#[derive(Clone, Debug)]
+pub(crate) struct DotRoute {
+    line_of: BTreeMap<EdgeIndex, usize>,
+    excluded: BTreeSet<usize>,
+}
+
+impl DotRoute {
+    pub(crate) fn new(lines: &RootLines, marked: EdgeIndex) -> Self {
+        let mut excluded = lines.chains.clone();
+        if let Some(line) = lines.line_of.get(&marked) {
+            excluded.insert(*line);
+        }
+        Self {
+            line_of: lines.line_of.clone(),
+            excluded,
+        }
+    }
+
+    /// [`Self::interior`] of a root path given by its propagators.
+    #[cfg(test)]
+    pub(crate) fn interior_of(&self, path: &[EdgeIndex]) -> usize {
+        self.interior(path.iter().copied())
+    }
+
+    /// |I|: the distinct lines on the root path that are neither an
+    /// external-vertex chain nor the marked line.
+    fn interior(&self, path: impl Iterator<Item = EdgeIndex>) -> usize {
+        let mut seen = BTreeSet::new();
+        for edge in path {
+            if let Some(line) = self.line_of.get(&edge)
+                && !self.excluded.contains(line)
+            {
+                seen.insert(*line);
+            }
+        }
+        seen.len()
+    }
+}
+
+/// The dot-first route of the bare root (no contraction, the full support of
+/// the graph, a marked edge) when the policy of [`super::plan::dot_first_root`]
+/// selects it; `None` (the legacy key, bit for bit) otherwise.
+fn root_dot_route(
+    graph: &Graph,
+    outer: &SuBitGraph,
+    shrunken: &InternalSubGraph,
+    externals: &SuBitGraph,
+    marked: Option<EdgeIndex>,
+) -> Result<Option<DotRoute>> {
+    let Some(marked) = marked else {
+        return Ok(None);
+    };
+    if !shrunken.is_empty() {
+        return Ok(None);
+    }
+    let policy = super::plan::rstar_dot_policy()?;
+    if !super::plan::dot_first_root(graph, outer, marked, policy) {
+        return Ok(None);
+    }
+    Ok(Some(DotRoute::new(
+        &RootLines::new(graph, outer, externals),
+        marked,
+    )))
+}
+
+/// Interior line count and propagators carrying the root's boundary flow.
+pub(super) type RootRoute = (usize, Vec<EdgeIndex>);
+
+/// The dot-first guide of the bare root of `support` (the full support of
+/// `graph`) with the marked edge `marked`, without a numerator profile: the
+/// estimate ranks after the interior line count, so the interior count and
+/// the dot structure of the root path are those of the evaluation's route
+/// whatever the numerator. `(interior lines, root path)`; `(0, [])` when the
+/// root has no boundary flow.
+pub(crate) fn root_dot_interior(
+    graph: &Graph,
+    support: &SuBitGraph,
+    externals: &SuBitGraph,
+    lines: &RootLines,
+    marked: EdgeIndex,
+    avoid: &BTreeSet<EdgeIndex>,
+) -> RootRoute {
+    let route = DotRoute::new(lines, marked);
+    enumerate_guide(
+        &graph.underlying.to_ref(),
+        support,
+        externals,
+        Some(marked),
+        None,
+        avoid,
+        Some(&route),
+    )
+    .map_or((0, Vec::new()), |guide| (guide.interior, guide.root_edges))
+}
+
+/// The root path (propagators carrying the boundary flow) of the remainder
+/// basis that [`remainder_basis`] builds for the bare root of `support` with
+/// the marked edge `marked` and `numerator`, under the current policy
+/// (diagnostics and tests; `None` without boundary flow).
+#[cfg(test)]
+pub(crate) fn root_route_edges(
+    graph: &Graph,
+    support: &SuBitGraph,
+    marked: EdgeIndex,
+    numerator: Option<symbolica::atom::AtomView<'_>>,
+) -> Result<Option<RootRoute>> {
+    use crate::uv::UltravioletGraph;
+    let externals = graph.dummy_less_full_crown(support);
+    let shrunken =
+        InternalSubGraph::try_new(graph.empty_subgraph::<SuBitGraph>(), &graph.underlying)
+            .ok_or_else(|| eyre!("empty shrunken subgraph"))?;
+    let avoid = analytic_line_edges(graph, support);
+    let dot = root_dot_route(graph, support, &shrunken, &externals, Some(marked))?;
+    let profile = numerator.map(super::routing_num::NumeratorProfile::new);
+    Ok(enumerate_guide(
+        &graph.underlying.to_ref(),
+        support,
+        &externals,
+        Some(marked),
+        profile.as_ref(),
+        &avoid,
+        dot.as_ref(),
+    )
+    .map(|guide| (guide.interior, guide.root_edges)))
 }
 
 /// One propagator of the shrunken remainder between two (identified) nodes.
@@ -146,6 +348,7 @@ fn guided_shrunken_sub_lmb(
             );
         }
     }
+    let dot = root_dot_route(graph, outer, shrunken, &externals, marked)?;
     let started = std::time::Instant::now();
     let profile = numerator.map(super::routing_num::NumeratorProfile::new);
     let profile_ms = started.elapsed().as_secs_f64() * 1e3;
@@ -156,10 +359,11 @@ fn guided_shrunken_sub_lmb(
         marked,
         profile.as_ref(),
         avoid,
+        dot.as_ref(),
     );
     if log_level() >= 1 {
         eprintln!(
-            "RR_ENUM graph={} mode=num-est trees={} exact={} ms={:.3} profile_ms={profile_ms:.3}{}",
+            "RR_ENUM graph={} mode=num-est trees={} exact={} ms={:.3} profile_ms={profile_ms:.3}{}{}",
             graph.name,
             found.as_ref().map_or(0, |g| g.trees),
             found.as_ref().is_some_and(|g| g.exact),
@@ -171,6 +375,12 @@ fn guided_shrunken_sub_lmb(
                 p.nodes,
                 p.monomials
             )),
+            // shown only on the dot-first root route (the legacy line is unchanged)
+            match (&dot, &found) {
+                (Some(_), Some(g)) => format!(" dot_route=1 interior={}", g.interior),
+                (Some(_), None) => " dot_route=1".to_owned(),
+                _ => String::new(),
+            },
         );
     }
     let Some(guide) = found else {
@@ -519,6 +729,10 @@ fn tree_cost(
 /// The guide of the spanning tree with the smallest key
 /// `(estimate, routing terms, marked edge on the root path, root-carrying
 /// dens, loop terms)`, by exhaustive enumeration (at most [`MAX_TREES`]).
+/// With `dot` enabled, the interior line count of the root path
+/// ([`DotRoute::interior`]) ranks after the tagged-line components and
+/// before the estimate; without it that component is 0 for every tree and
+/// the choice is the legacy one, bit for bit.
 fn enumerate_guide<G: GraphAccess>(
     contracted: &G,
     remainder: &SuBitGraph,
@@ -526,6 +740,7 @@ fn enumerate_guide<G: GraphAccess>(
     marked: Option<EdgeIndex>,
     profile: Option<&super::routing_num::NumeratorProfile>,
     avoid: &BTreeSet<EdgeIndex>,
+    dot: Option<&DotRoute>,
 ) -> Option<Guide> {
     let mut nodes = BTreeMap::new();
     let node_of = |node: usize, nodes: &mut BTreeMap<usize, usize>| {
@@ -640,16 +855,35 @@ fn enumerate_guide<G: GraphAccess>(
     // (vakint refuses a marker on a closing line that carries p; around a
     // loop the other path always avoids it): first key component.
     let marked_tagged = marked.is_some_and(|m| avoid.contains(&m));
-    let key = |c: &TreeCost, est: f64| -> (u64, u64, u64, u64, u64, u64, u64) {
+    let interior = |c: &TreeCost| -> usize {
+        dot.map_or(0, |route| {
+            route.interior(
+                (0..arcs.len())
+                    .filter(|&i| c.arc_roots[i] > 0)
+                    .map(|i| arcs[i].edge),
+            )
+        })
+    };
+    type Key = (u64, u64, u64, u64, u64, u64, u64, u64);
+    let key = |c: &TreeCost, est: f64| -> Key {
         let tagged = avoid_arcs.iter().filter(|&&i| c.arc_roots[i] > 0).count() as u64;
         let m = u64::from(c.marked_root);
         let closing_tagged = u64::from(marked_tagged && c.marked_root);
         let total = (c.loop_terms + c.root_terms) as u64;
         let (rd, lt) = (c.root_dens as u64, c.loop_terms as u64);
         // a non-negative f64 orders as its bits
-        (closing_tagged, tagged, est.max(0.0).to_bits(), total, m, rd, lt)
+        (
+            closing_tagged,
+            tagged,
+            interior(c) as u64,
+            est.max(0.0).to_bits(),
+            total,
+            m,
+            rd,
+            lt,
+        )
     };
-    let mut best: Option<((u64, u64, u64, u64, u64, u64, u64), Vec<usize>)> = None;
+    let mut best: Option<(Key, Vec<usize>)> = None;
     let mut count = 0usize;
     // Backtracking over arcs: include (if acyclic) or exclude.
     fn walk(
@@ -697,6 +931,11 @@ fn enumerate_guide<G: GraphAccess>(
         &mut visit,
     );
     let (_, tree) = best?;
+    let chosen = tree_cost(&arcs, n, &tree, root, &sources, marked, false);
+    let root_edges = (0..arcs.len())
+        .filter(|&i| chosen.arc_roots[i] > 0)
+        .map(|i| arcs[i].edge)
+        .collect();
     let mut in_tree = vec![false; arcs.len()];
     for a in &tree {
         in_tree[*a] = true;
@@ -711,5 +950,7 @@ fn enumerate_guide<G: GraphAccess>(
         guide,
         exact: count < MAX_TREES,
         trees: count,
+        interior: interior(&chosen),
+        root_edges,
     })
 }
