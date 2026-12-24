@@ -563,6 +563,7 @@ impl CrossSectionIntegrand {
         for term in &mut self.data.graph_terms {
             term.multi_channeling_setup.invalidate_sampling();
             term.counterterm.threshold_plan.invalidate();
+            term.counterterm.damped_threshold_orders.invalidate();
         }
     }
 }
@@ -1578,6 +1579,7 @@ impl CrossSectionGraphTerm {
             active_right_thresholds,
             active_iterated_thresholds,
             threshold_plan: RuntimeCache::default(),
+            damped_threshold_orders: RuntimeCache::default(),
         };
 
         Ok((
@@ -2749,6 +2751,7 @@ impl GraphTerm for CrossSectionGraphTerm {
         self.multi_channeling_setup.master_edge_masses.invalidate();
         self.multi_channeling_setup.invalidate_sampling();
         self.counterterm.threshold_plan.invalidate();
+        self.counterterm.damped_threshold_orders.invalidate();
         self.graph.validate_real_masses(model)?;
         self.estimated_scale = Some(
             self.graph

@@ -1124,6 +1124,19 @@ fn compute_loop_part_subspace_dual<T: FloatLike>(
     result
 }
 
+/// The highest threshold orders `(p_max^L, p_max^R)` whose raised poles one cut group damps on
+/// its left and right sides, by LU cut order, see
+/// [`LUThresholdHelperEvaluators::damped_threshold_orders`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DampedThresholdOrders(BTreeMap<usize, (usize, usize)>);
+
+impl DampedThresholdOrders {
+    /// The orders at LU cut order `lu_cut_order`, each `1` on a side without damped raised poles.
+    pub(crate) fn at(&self, lu_cut_order: usize) -> (usize, usize) {
+        self.0.get(&lu_cut_order).copied().unwrap_or((1, 1))
+    }
+}
+
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
 pub struct LUThresholdHelperEvaluators {
@@ -1185,26 +1198,80 @@ impl LUThresholdHelperEvaluators {
         left.chain(right).chain(iterated)
     }
 
-    /// The highest threshold orders `(p_max^L, p_max^R)` of the left and the right sides among the
-    /// helpers of LU cut order `lu_cut_order`, single and iterated, each `1` without raised poles.
+    /// The highest threshold orders `(p_max^L, p_max^R)` whose raised poles the helpers of active
+    /// thresholds damp on the left and the right sides, single and iterated helpers alike, at each
+    /// LU cut order.
     ///
     /// The counterterms of all thresholds on one side of a cut group at one LU order add up to one
-    /// sum, which stays regular as two thresholds coalesce only if their dampers share one
-    /// profile, see [`ThresholdDamperProfile`]. Its hard-sliver edge order grows with `p_max`.
-    pub(crate) fn max_threshold_orders(&self, lu_cut_order: usize) -> (usize, usize) {
-        let mut orders = (1, 1);
-        for (_, cut_cff_index, _) in self.iter() {
-            if cut_cff_index.lu_cut_order != Some(lu_cut_order) {
+    /// sum, whose dampers share one profile, see [`ThresholdDamperProfile`]. Its hard-sliver edge
+    /// order grows with `p_max`. Only helpers that can be evaluated count: orientation masking
+    /// keeps the helpers of inactive thresholds, which evaluation never reaches. Of those, only
+    /// helpers that read raised-pole dampers count, which evaluation decides from their arity, see
+    /// [`Self::reads_raised_pole_dampers`]. The raised poles of the other helpers, such as those
+    /// of the [`LUThresholdHelperLayout::Original`] layout, are undamped, and their simple poles
+    /// keep the edge order `N = n` of a side with simple poles alone.
+    pub(crate) fn damped_threshold_orders(
+        &self,
+        active_left: &TiVec<LeftThresholdId, bool>,
+        active_right: &TiVec<RightThresholdId, bool>,
+        active_iterated: &IteratedCtCollection<bool>,
+    ) -> DampedThresholdOrders {
+        let left = self
+            .left_thresholds
+            .iter()
+            .zip(active_left.iter())
+            .map(|(helpers, active)| (LUThresholdHelperKind::Left, helpers, *active));
+        let right = self
+            .right_thresholds
+            .iter()
+            .zip(active_right.iter())
+            .map(|(helpers, active)| (LUThresholdHelperKind::Right, helpers, *active));
+        let iterated = self
+            .iterated
+            .iter()
+            .zip(active_iterated.iter())
+            .map(|(helpers, active)| (LUThresholdHelperKind::Iterated, helpers, *active));
+        let mut orders = BTreeMap::new();
+        for (kind, cut_cff_index, helper) in left
+            .chain(right)
+            .chain(iterated)
+            .filter(|(_, _, active)| *active)
+            .flat_map(|(kind, helpers, _)| Self::collection_entries(kind, helpers))
+        {
+            let Some(lu_cut_order) = cut_cff_index.lu_cut_order else {
+                continue;
+            };
+            let sides = [
+                cut_cff_index.left_threshold_order,
+                cut_cff_index.right_threshold_order,
+            ];
+            if !sides.into_iter().flatten().any(|order| order >= 2)
+                || !Self::reads_raised_pole_dampers(kind, cut_cff_index, helper)
+            {
                 continue;
             }
-            if let Some(order) = cut_cff_index.left_threshold_order {
-                orders.0 = orders.0.max(order);
-            }
-            if let Some(order) = cut_cff_index.right_threshold_order {
-                orders.1 = orders.1.max(order);
-            }
+            let (left, right) = orders.entry(lu_cut_order).or_insert((1, 1));
+            *left = cut_cff_index
+                .left_threshold_order
+                .map_or(*left, |order| order.max(*left));
+            *right = cut_cff_index
+                .right_threshold_order
+                .map_or(*right, |order| order.max(*right));
         }
-        orders
+        DampedThresholdOrders(orders)
+    }
+
+    /// Whether `helper` reads the raised-pole dampers of its sides with raised poles after its
+    /// original inputs, which evaluation decides from its arity alone, as loading validates the
+    /// layout of every helper.
+    fn reads_raised_pole_dampers(
+        kind: LUThresholdHelperKind,
+        cut_cff_index: &CutCFFIndex,
+        helper: &GenericEvaluator,
+    ) -> bool {
+        LUThresholdHelperLayout::Original
+            .helper_parameters(kind, cut_cff_index)
+            .is_ok_and(|parameters| helper.parameter_count() > parameters.len())
     }
 
     /// Whether a helper has a side with raised poles, whose inputs depend on the layout.
@@ -1613,6 +1680,9 @@ pub(crate) struct LUCounterTerm {
     /// runtime caches. Code which replaces any of these inputs must warm up the term again
     /// before its next evaluation.
     pub threshold_plan: RuntimeCache<ThresholdPlan>,
+    /// Derived by the first evaluation from the threshold helpers and the activity flags above,
+    /// with the same lifetime as [`Self::threshold_plan`].
+    pub damped_threshold_orders: RuntimeCache<TiVec<CutGroupId, DampedThresholdOrders>>,
 }
 
 /// One generation-active threshold with every property which no kinematic point can change.
@@ -2215,6 +2285,38 @@ impl LUCounterTerm {
         2 * (order / 2 + 1)
     }
 
+    /// Derives [`Self::damped_threshold_orders`] of every cut group, unless already derived.
+    fn ensure_damped_threshold_orders(&mut self) {
+        if self.damped_threshold_orders.as_ref().is_none() {
+            let orders = self
+                .evaluators
+                .iter_enumerated()
+                .map(|(cut_group_id, evaluators)| {
+                    evaluators.threshold_helpers.damped_threshold_orders(
+                        &self.active_left_thresholds[cut_group_id],
+                        &self.active_right_thresholds[cut_group_id],
+                        &self.active_iterated_thresholds[cut_group_id],
+                    )
+                })
+                .collect();
+            self.damped_threshold_orders.set(orders);
+        }
+    }
+
+    /// The highest threshold orders `(p_max^L, p_max^R)` whose raised poles cut group
+    /// `cut_group_id` damps at LU cut order `lu_cut_order`, see
+    /// [`LUThresholdHelperEvaluators::damped_threshold_orders`].
+    fn damped_threshold_orders(
+        &self,
+        cut_group_id: CutGroupId,
+        lu_cut_order: usize,
+    ) -> (usize, usize) {
+        self.damped_threshold_orders
+            .as_ref()
+            .expect("evaluation derives the damped threshold orders first")[cut_group_id]
+            .at(lu_cut_order)
+    }
+
     fn ensure_threshold_plan(
         &mut self,
         graph: &Graph,
@@ -2651,6 +2753,7 @@ impl LUCounterTerm {
         shared_overlaps: Option<&LUSharedOverlaps<T>>,
     ) -> Result<LUCountertermEvaluation<T>> {
         self.ensure_active_cut_group(cut_group_id)?;
+        self.ensure_damped_threshold_orders();
 
         // Metadata alone does not request runtime allocations. Detailed storage is enabled only
         // for an accepted event whose caller explicitly asked for additional weights.
@@ -2900,11 +3003,10 @@ impl LUCounterTerm {
 
         for order in 0..kinematic_point.lu_cut_parameter_cache.len() {
             // Every threshold of a side at this LU order adds its counterterm to the same sum, so
-            // all their dampers share the edge order of the highest threshold order of the side.
-            let (left_max_threshold_order, right_max_threshold_order) = self.evaluators
-                [cut_group_id]
-                .threshold_helpers
-                .max_threshold_orders(order + 1);
+            // all their dampers share the edge order of the highest threshold order whose raised
+            // poles the side damps.
+            let (left_max_threshold_order, right_max_threshold_order) =
+                self.damped_threshold_orders(cut_group_id, order + 1);
             let mut pending_components = record_components.then(Vec::new);
             let mut left_evaluations = zero_dual_or_not_complex(order, &zero);
 
@@ -4627,8 +4729,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
     }
 
     /// The settings-dependent damper profile of this solution's projections at LU derivative order
-    /// `lu_derivative_order`, sharing the highest threshold order `max_threshold_order` of its
-    /// side, see [`LUThresholdHelperEvaluators::max_threshold_orders`].
+    /// `lu_derivative_order`, sharing the highest threshold order `max_threshold_order` whose
+    /// raised poles its side damps, see [`LUThresholdHelperEvaluators::damped_threshold_orders`].
     fn damper_profile(
         &self,
         lu_derivative_order: usize,
@@ -4755,12 +4857,12 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             radius: DualOrNot::Dual(geometry.radius.clone()),
             radius_star: DualOrNot::Dual(geometry.radius_star.clone()),
             esurface_derivative: DualOrNot::Dual(geometry.esurface_derivative.clone()),
-            uv_damp_plus: DualOrNot::Dual(damper_profile.simple_pole_damper_dual(
+            uv_damp_plus: DualOrNot::Dual(damper_profile.simple_pole_damper(
                 &geometry.radius,
                 &geometry.radius_star,
                 e_cm,
             )),
-            uv_damp_minus: DualOrNot::Dual(damper_profile.simple_pole_damper_dual(
+            uv_damp_minus: DualOrNot::Dual(damper_profile.simple_pole_damper(
                 &-geometry.radius.clone(),
                 &geometry.radius_star,
                 e_cm,
@@ -4797,8 +4899,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
     }
 
     /// The projection of the helper of `cut_cff_index`, whose dampers share the highest threshold
-    /// order `max_threshold_order` of its side, see
-    /// [`LUThresholdHelperEvaluators::max_threshold_orders`].
+    /// order `max_threshold_order` whose raised poles its side damps, see
+    /// [`LUThresholdHelperEvaluators::damped_threshold_orders`].
     fn rstar_sample_for_cut_cff_index<'solution>(
         &'solution self,
         cut_cff_index: &CutCFFIndex,
@@ -4836,12 +4938,12 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             radius: DualOrNot::Dual(geometry.radius.clone()),
             radius_star: DualOrNot::Dual(geometry.radius_star.clone()),
             esurface_derivative: DualOrNot::Dual(geometry.esurface_derivative.clone()),
-            uv_damp_plus: DualOrNot::Dual(damper_profile.simple_pole_damper_dual(
+            uv_damp_plus: DualOrNot::Dual(damper_profile.simple_pole_damper(
                 &geometry.radius,
                 &geometry.radius_star,
                 e_cm,
             )),
-            uv_damp_minus: DualOrNot::Dual(damper_profile.simple_pole_damper_dual(
+            uv_damp_minus: DualOrNot::Dual(damper_profile.simple_pole_damper(
                 &-geometry.radius.clone(),
                 &geometry.radius_star,
                 e_cm,
@@ -5069,6 +5171,7 @@ mod tests {
             metadata_registry: None,
             rstar_dependence_calculator: TiVec::new(),
             threshold_plan: RuntimeCache::default(),
+            damped_threshold_orders: RuntimeCache::default(),
             active_cut_groups: ti_vec![false],
             active_left_thresholds: ti_vec![TiVec::new()],
             active_right_thresholds: ti_vec![TiVec::new()],
@@ -5378,7 +5481,9 @@ mod tests {
         use crate::integrands::evaluation::EvaluationMetaData;
         use crate::integrands::process::evaluators::GenericEvaluatorFloat;
         use crate::integrands::process::{GenericEvaluator, ThresholdParams};
-        use crate::processes::cross_section::{CrossSectionGraph, IteratedCtCollection};
+        use crate::processes::cross_section::{
+            CrossSectionGraph, IteratedCtCollection, LUThresholdHelperKind, LUThresholdHelperLayout,
+        };
         use crate::processes::{EvaluatorSettings, LUThresholdHelperOutputs};
         use crate::settings::runtime::UVLocalisationSettings;
         use crate::subtraction::ThresholdDamperProfile;
@@ -5493,40 +5598,100 @@ mod tests {
             assert_ne!(legacy_value, current_value);
         }
 
-        /// The dampers of one side share the highest threshold order of its single and iterated
-        /// helpers at one LU cut order, and of no other side or order.
+        /// The dampers of one side share the highest threshold order whose raised poles the
+        /// helpers of its active thresholds damp, single and iterated, at one LU cut order, and
+        /// of no other side or order. Helpers of inactive thresholds, which orientation masking
+        /// keeps although evaluation never reaches them, and helpers without raised-pole inputs
+        /// leave it alone.
         #[test]
-        fn max_threshold_orders_scope_one_side_at_one_lu_cut_order() {
+        fn damped_threshold_orders_scope_active_damping_helpers_of_one_side_and_order() {
             test_initialise().unwrap();
             let index = |left, right, lu_cut_order| CutCFFIndex {
                 left_threshold_order: left,
                 right_threshold_order: right,
                 lu_cut_order: Some(lu_cut_order),
             };
-            let helpers = |indices: &[CutCFFIndex]| {
-                indices
+            let current = LUThresholdHelperLayout::DividedDifferenceRaisedDampers;
+            let original = LUThresholdHelperLayout::Original;
+            let helpers = |kind, entries: &[(CutCFFIndex, LUThresholdHelperLayout)]| {
+                entries
                     .iter()
-                    .map(|index| (*index, helper(Atom::num(0), &[])))
+                    .map(|(index, layout)| {
+                        let params = layout.helper_parameters(kind, index).unwrap();
+                        (*index, helper(Atom::num(0), &params))
+                    })
                     .collect::<BTreeMap<_, _>>()
             };
+            let (left, right, iterated) = (
+                LUThresholdHelperKind::Left,
+                LUThresholdHelperKind::Right,
+                LUThresholdHelperKind::Iterated,
+            );
             let evaluators = LUThresholdHelperEvaluators {
                 left_thresholds: TiVec::from(vec![
-                    helpers(&[index(Some(2), None, 1), index(Some(1), None, 2)]),
-                    helpers(&[index(Some(1), None, 1), index(Some(3), None, 2)]),
+                    helpers(
+                        left,
+                        &[
+                            (index(Some(2), None, 1), current),
+                            (index(Some(1), None, 2), current),
+                        ],
+                    ),
+                    helpers(
+                        left,
+                        &[
+                            (index(Some(1), None, 1), current),
+                            (index(Some(3), None, 2), current),
+                            (index(Some(5), None, 3), original),
+                        ],
+                    ),
+                    helpers(
+                        left,
+                        &[
+                            (index(Some(4), None, 1), current),
+                            (index(Some(4), None, 2), current),
+                        ],
+                    ),
                 ]),
-                right_thresholds: TiVec::from(vec![helpers(&[index(None, Some(1), 1)])]),
+                right_thresholds: TiVec::from(vec![
+                    helpers(right, &[(index(None, Some(1), 1), current)]),
+                    helpers(right, &[(index(None, Some(2), 2), current)]),
+                ]),
                 iterated: IteratedCtCollection::new(
                     vec![
-                        helpers(&[index(Some(1), Some(2), 1)]),
-                        helpers(&[index(Some(1), Some(1), 2)]),
+                        helpers(iterated, &[(index(Some(1), Some(2), 1), current)]),
+                        helpers(iterated, &[(index(Some(2), Some(4), 2), current)]),
+                        helpers(iterated, &[(index(Some(1), Some(1), 2), current)]),
+                        BTreeMap::new(),
+                        helpers(iterated, &[(index(Some(3), Some(3), 3), current)]),
+                        BTreeMap::new(),
                     ],
+                    3,
                     2,
-                    1,
                 ),
             };
-            assert_eq!(evaluators.max_threshold_orders(1), (2, 2));
-            assert_eq!(evaluators.max_threshold_orders(2), (3, 1));
-            assert_eq!(evaluators.max_threshold_orders(3), (1, 1));
+            // The third left and the second right thresholds are inactive.
+            let active_left = TiVec::from(vec![true, true, false]);
+            let active_right = TiVec::from(vec![true, false]);
+            let active_iterated =
+                IteratedCtCollection::new(vec![true, false, true, false, false, false], 3, 2);
+            let orders =
+                evaluators.damped_threshold_orders(&active_left, &active_right, &active_iterated);
+            assert_eq!(orders.at(1), (2, 2));
+            // The inactive order-two right helper leaves the simple poles of the active right
+            // threshold at p_max = 1, as the inactive order-four left helpers and iterated helper
+            // leave the left side at the active order three.
+            assert_eq!(orders.at(2), (3, 1));
+            // The original-layout helper reads no raised-pole dampers.
+            assert_eq!(orders.at(3), (1, 1));
+            assert_eq!(orders.at(4), (1, 1));
+
+            let all_active = evaluators.damped_threshold_orders(
+                &TiVec::from(vec![true; 3]),
+                &TiVec::from(vec![true; 2]),
+                &IteratedCtCollection::new(vec![true; 6], 3, 2),
+            );
+            assert_eq!(all_active.at(2), (4, 4));
+            assert_eq!(all_active.at(3), (3, 3));
         }
     }
 
@@ -5585,11 +5750,7 @@ mod tests {
             let (mixed_radius, mixed_radius_star) = (embed(radius), embed(radius_star));
             let [uv_damp_plus, uv_damp_minus] =
                 [mixed_radius.clone(), -mixed_radius.clone()].map(|radius| {
-                    DualOrNot::Dual(profile.simple_pole_damper_dual(
-                        &radius,
-                        &mixed_radius_star,
-                        e_cm,
-                    ))
+                    DualOrNot::Dual(profile.simple_pole_damper(&radius, &mixed_radius_star, e_cm))
                 });
             let threshold_params = ThresholdParams {
                 radius: DualOrNot::Dual(mixed_radius),
@@ -5855,7 +6016,7 @@ mod tests {
                                 new_constant(&unit, &q(0.0)),
                                 |kernel, radius| {
                                     kernel
-                                        + shared.simple_pole_damper_dual(&radius, &moving, &e_cm)
+                                        + shared.simple_pole_damper(&radius, &moving, &e_cm)
                                             / (radius - moving.clone())
                                 },
                             );
