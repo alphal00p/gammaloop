@@ -61,6 +61,7 @@ use crate::processes::{
 use crate::settings::global::GenerationSettings;
 use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
+use crate::subtraction::raised_threshold_damper_atom;
 use crate::utils::hyperdual_utils::{shape_from_cut_cff_index, simple_n_deriv_shape};
 use crate::utils::{DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, F, GS};
 use crate::uv;
@@ -207,6 +208,140 @@ pub(crate) enum LUThresholdHelperOutputs {
     Legacy,
     Pieces,
     LegacyAndPieces,
+}
+
+/// The collection an LU threshold helper belongs to, which fixes its parameters together with
+/// its [`CutCFFIndex`] threshold orders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LUThresholdHelperKind {
+    Left,
+    Right,
+    Iterated,
+}
+
+/// The parameter layout of the LU threshold helpers of a cross-section integrand.
+///
+/// Integrands saved under state version 30 before raised-pole dampers existed have helpers that
+/// read the original inputs alone. The raised-pole inputs `b̃±, s̃±` of
+/// [`CrossSectionGraph::raised_pole_damper_symbols`] now follow all of them, on each side with
+/// raised poles. Each saved integrand states its layout in its `format.toml` instead of leaving
+/// it to a parameter count: an unreleased development layout put two slopes before each side's
+/// h-function, and for the iterated orders `(2, 1)` and `(1, 2)` it has as many inputs as the
+/// appended layout. Every loaded or exported helper must read exactly the parameters of
+/// [`Self::checked_helper_parameters`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LUThresholdHelperLayout {
+    /// The original inputs alone. The raised poles of these helpers are undamped.
+    #[default]
+    Original,
+    /// The original inputs, then the raised-pole inputs of each side with raised poles.
+    AppendedRaisedDampers,
+}
+
+impl LUThresholdHelperLayout {
+    pub(crate) fn is_original(&self) -> bool {
+        *self == Self::Original
+    }
+
+    /// The parameters which a helper of `kind` for `cut_cff_index` reads in this layout.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `cut_cff_index` lacks a threshold order that `kind` requires.
+    pub(crate) fn helper_parameters(
+        self,
+        kind: LUThresholdHelperKind,
+        cut_cff_index: &CutCFFIndex,
+    ) -> Result<Vec<Atom>> {
+        let order = |order: Option<usize>, side: &str| {
+            order
+                .and_then(|order| u8::try_from(order).ok())
+                .ok_or_else(|| {
+                    eyre!(
+                        "LU threshold helper {cut_cff_index:?} has no valid {side} threshold order"
+                    )
+                })
+        };
+        let parameters = match kind {
+            LUThresholdHelperKind::Left => CrossSectionGraph::single_th_prefactor_helper_params(
+                order(cut_cff_index.left_threshold_order, "left")?,
+                false,
+            ),
+            LUThresholdHelperKind::Right => CrossSectionGraph::single_th_prefactor_helper_params(
+                order(cut_cff_index.right_threshold_order, "right")?,
+                true,
+            ),
+            LUThresholdHelperKind::Iterated => {
+                CrossSectionGraph::iterated_th_prefactor_helper_params(
+                    order(cut_cff_index.left_threshold_order, "left")?,
+                    order(cut_cff_index.right_threshold_order, "right")?,
+                )
+            }
+        };
+        Ok(match self {
+            Self::AppendedRaisedDampers => parameters,
+            Self::Original => {
+                let raised_pole_inputs = [false, true]
+                    .into_iter()
+                    .flat_map(CrossSectionGraph::raised_pole_damper_symbols)
+                    .map(Atom::var)
+                    .collect_vec();
+                parameters
+                    .into_iter()
+                    .filter(|parameter| !raised_pole_inputs.contains(parameter))
+                    .collect()
+            }
+        })
+    }
+
+    /// The parameters of [`Self::helper_parameters`], after checking that `helper` has the dual
+    /// shape of [`lu_threshold_helper_dual_shape`] for its LU cut order and reads exactly as many
+    /// parameters, each with every component of that shape.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `cut_cff_index` has no LU cut order, when `helper` has another dual
+    /// shape, when it reads any other number of parameters, including a partial set of raised-pole
+    /// inputs, or when [`Self::helper_parameters`] fails.
+    pub(crate) fn checked_helper_parameters(
+        self,
+        kind: LUThresholdHelperKind,
+        cut_cff_index: &CutCFFIndex,
+        helper: &GenericEvaluator,
+    ) -> Result<Vec<Atom>> {
+        let parameters = self.helper_parameters(kind, cut_cff_index)?;
+        let lu_cut_order = cut_cff_index.lu_cut_order.ok_or_else(|| {
+            eyre!("the {kind:?} LU threshold helper {cut_cff_index:?} has no LU cut order")
+        })?;
+        let dual_shape = lu_threshold_helper_dual_shape(lu_cut_order);
+        if helper.dual_shape != dual_shape {
+            return Err(eyre!(
+                "the {kind:?} LU threshold helper {cut_cff_index:?} has the dual shape {:?}, but \
+                 its LU cut order {lu_cut_order} needs {dual_shape:?}; regenerate the state",
+                helper.dual_shape,
+            ));
+        }
+        let components = dual_shape.as_ref().map_or(1, Vec::len);
+        if helper.input_len() != parameters.len() * components {
+            return Err(eyre!(
+                "the {kind:?} LU threshold helper {cut_cff_index:?} reads {} parameters ({} \
+                 inputs of {components} dual components each), but the {self:?} helper layout \
+                 has {}; regenerate the state",
+                helper.parameter_count(),
+                helper.input_len(),
+                parameters.len(),
+            ));
+        }
+        Ok(parameters)
+    }
+}
+
+/// The dual shape of an LU threshold helper of LU cut order `lu_cut_order`: the helper is
+/// vectorized over the Taylor coefficients of its `lu_cut_order - 1` derivatives in the LU
+/// rescaling `t`, and is scalar for a simple LU cut.
+pub(crate) fn lu_threshold_helper_dual_shape(lu_cut_order: usize) -> Option<Vec<Vec<usize>>> {
+    (lu_cut_order > 1).then(|| simple_n_deriv_shape(lu_cut_order - 1))
 }
 
 fn max_dual_size_for_cut_cff_indices<'a>(
@@ -1264,6 +1399,7 @@ impl CrossSection {
             },
             event_processing_runtime: Default::default(),
             active_f64_backend: Default::default(),
+            lu_threshold_helper_layout: LUThresholdHelperLayout::AppendedRaisedDampers,
         };
         let compile_times = cross_section_integrand
             .prepare_runtime_backends_after_generation_with_compile_times()?;
@@ -2295,6 +2431,12 @@ impl CrossSectionGraph {
         } else {
             Atom::var(GS.uv_damp_minus_left)
         };
+        let [
+            raised_damp_plus,
+            raised_damp_minus,
+            raised_slope_plus,
+            raised_slope_minus,
+        ] = Self::raised_pole_damper_symbols(is_on_right).map(Atom::var);
         let hfunction = if is_on_right {
             Atom::var(GS.hfunction_right_th)
         } else {
@@ -2315,7 +2457,7 @@ impl CrossSectionGraph {
         let jacobian_ratio = (Atom::one() / &radius).pow(loop_3 - 1);
 
         let local_prefactor =
-            &jacobian_ratio * (uv_damp_plus / &delta_r_plus + uv_damp_minus / &delta_r_minus);
+            &jacobian_ratio * (&uv_damp_plus / &delta_r_plus + &uv_damp_minus / &delta_r_minus);
 
         let integrated_prefactor = if include_integrated {
             // Runtime subtracts this helper. The left causal surface therefore
@@ -2337,11 +2479,17 @@ impl CrossSectionGraph {
         let mut local = local_prefactor * &leading_laurent_coeff;
         let integrated = integrated_prefactor * leading_laurent_coeff;
 
+        // The raised poles have no integrated counterpart. Their dampers keep it zero and keep
+        // every subtracted Laurent coefficient, see `raised_threshold_damper_atom`.
         for pow in 2..=order {
+            let damp_plus =
+                raised_threshold_damper_atom(pow, &raised_damp_plus, &raised_slope_plus);
+            let damp_minus =
+                raised_threshold_damper_atom(pow, &raised_damp_minus, &raised_slope_minus);
             let raised = laurent_coeffs.next().unwrap()
                 * &jacobian_ratio
-                * (Atom::one() / delta_r_plus.pow(pow as i64)
-                    + Atom::one() / delta_r_minus.pow(pow as i64));
+                * (damp_plus / delta_r_plus.pow(pow as i64)
+                    + damp_minus / delta_r_minus.pow(pow as i64));
             legacy += raised.clone();
             local += raised;
         }
@@ -2519,7 +2667,35 @@ impl CrossSectionGraph {
         params.push(uv_damp_plus);
         params.push(uv_damp_minus);
         params.push(hfunction);
+        if order >= 2 {
+            params.extend(Self::raised_pole_damper_symbols(is_on_right).map(Atom::var));
+        }
         params
+    }
+
+    /// The raised-pole inputs of one helper side, in their parameter order: the base dampers
+    /// `b̃` of the positive and the mirrored radius, then their slopes `s̃`, see
+    /// [`raised_threshold_damper_atom`].
+    ///
+    /// They follow every other helper parameter, and only a side with raised poles has them. The
+    /// simple-pole helpers, and the helpers of states saved before these inputs existed, keep their
+    /// parameters, and the latter are evaluated without the trailing raised-pole inputs.
+    pub(crate) fn raised_pole_damper_symbols(is_on_right: bool) -> [Symbol; 4] {
+        if is_on_right {
+            [
+                GS.raised_damp_plus_right,
+                GS.raised_damp_minus_right,
+                GS.raised_damp_slope_plus_right,
+                GS.raised_damp_slope_minus_right,
+            ]
+        } else {
+            [
+                GS.raised_damp_plus_left,
+                GS.raised_damp_minus_left,
+                GS.raised_damp_slope_plus_left,
+                GS.raised_damp_slope_minus_left,
+            ]
+        }
     }
 
     pub(crate) fn iterated_th_prefactor_helper_params(
@@ -2548,6 +2724,12 @@ impl CrossSectionGraph {
         iterated_params.push(right_uv_damp_plus);
         iterated_params.push(right_uv_damp_minus);
         iterated_params.push(right_hfunction);
+        for (order, is_on_right) in [(left_order, false), (right_order, true)] {
+            if order >= 2 {
+                iterated_params
+                    .extend(Self::raised_pole_damper_symbols(is_on_right).map(Atom::var));
+            }
+        }
         iterated_params
     }
 
@@ -6752,11 +6934,12 @@ mod tests {
         // For x=r-r*, take f=2+7x+11x²/2 and eta=2x+3x²/2+5x³/6.
         // Direct meromorphic residues of f/eta^n for n=1,2,3 are 1,1,-3/4.
         // The remaining Laurent coefficients are (1/2) for n=2 and
-        // (5/16,1/4) for n=3. At r=2,r*=1 and dampers (3,5), their
-        // principal-value helpers are 4/3,17/9,-89/216 before r^(1-3L).
+        // (5/16,1/4) for n=3. At r=2,r*=1, simple-pole and raised base dampers (3,5) and raised
+        // slopes (7,11), the raised dampers are D_2=(-4,-6) and D_3=(-1/2,-1/2), and the
+        // principal-value helpers are 4/3,-1,-557/216 before r^(1-3L).
         // These fixed scalar jets are not a graph or loop-momentum numerator.
         let residues = [Atom::one(), Atom::one(), Atom::num((-3, 4))];
-        let principal_values = [Atom::num((4, 3)), Atom::num((17, 9)), Atom::num((-89, 216))];
+        let principal_values = [Atom::num((4, 3)), Atom::num(-1), Atom::num((-557, 216))];
         let f_jets = [2_i64, 7, 11];
         let eta_jets = [2_i64, 3, 5];
         let f = symbol!("f");
@@ -6806,6 +6989,14 @@ mod tests {
                     (GS.uv_damp_plus_right, 3),
                     (GS.uv_damp_minus_left, 5),
                     (GS.uv_damp_minus_right, 5),
+                    (GS.raised_damp_plus_left, 3),
+                    (GS.raised_damp_plus_right, 3),
+                    (GS.raised_damp_minus_left, 5),
+                    (GS.raised_damp_minus_right, 5),
+                    (GS.raised_damp_slope_plus_left, 7),
+                    (GS.raised_damp_slope_plus_right, 7),
+                    (GS.raised_damp_slope_minus_left, 11),
+                    (GS.raised_damp_slope_minus_right, 11),
                     (GS.pi, 3),
                 ] {
                     sampled = sampled.replace(parameter).with(Atom::num(value));

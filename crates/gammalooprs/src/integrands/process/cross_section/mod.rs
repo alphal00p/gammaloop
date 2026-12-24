@@ -44,6 +44,7 @@ use crate::observables::{
     AdditionalWeightKey, EventProcessingRuntime, GenericEvent, GenericEventGroup,
     GenericThresholdCountertermEventInfo,
 };
+use crate::processes::cross_section::{LUThresholdHelperLayout, lu_threshold_helper_dual_shape};
 use crate::processes::{
     CrossSectionGraph, CutGroupData, CutGroupId, CutId, CutThresholdCountertermAssociations,
     GraphGenerationStats, GraphGroupSelectionPlan, IteratedCtCollection, LUCounterTermData,
@@ -84,6 +85,7 @@ use linnet::half_edge::subgraph::subset::SubSet;
 use linnet::half_edge::subgraph::{ModifySubSet, SubSetLike};
 use rayon::ThreadPool;
 use rayon::iter::{IntoParallelRefMutIterator, ParallelIterator};
+use serde::{Deserialize, Serialize};
 use spenso::algebra::complex::Complex;
 use std::path::Path;
 use std::{fs, vec};
@@ -124,7 +126,91 @@ pub struct CrossSectionIntegrand {
     pub data: CrossSectionIntegrandData,
     pub(crate) event_processing_runtime: RuntimeCache<EventProcessingRuntime>,
     pub(crate) active_f64_backend: RuntimeCache<ActiveF64Backend>,
+    /// The parameter layout of the LU threshold helpers in `data`, saved beside it as
+    /// [`CrossSectionIntegrandFormat`].
+    pub(crate) lu_threshold_helper_layout: LUThresholdHelperLayout,
 }
+
+/// Format metadata of a saved cross-section integrand which `integrand.bin` cannot carry without
+/// breaking the states saved before it.
+///
+/// Its default describes those states, and is not written: they, and new integrands whose
+/// threshold helpers read the same parameters in every layout, keep their files unchanged.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct CrossSectionIntegrandFormat {
+    #[serde(skip_serializing_if = "LUThresholdHelperLayout::is_original")]
+    lu_threshold_helper_layout: LUThresholdHelperLayout,
+}
+
+impl CrossSectionIntegrandFormat {
+    const FILE: &str = "format.toml";
+
+    /// The format saved in the integrand folder `path`, or the default where none was saved.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the saved format cannot be read or parsed.
+    fn load(path: &Path) -> Result<Self> {
+        let format_path = path.join(Self::FILE);
+        if !format_path.exists() {
+            return Ok(Self::default());
+        }
+        toml::from_str(&fs::read_to_string(&format_path)?)
+            .with_context(|| format!("Error parsing {}", format_path.display()))
+    }
+
+    /// Saves a non-default format in the integrand folder `path`, and removes a stale one
+    /// otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the format file cannot be written or removed.
+    fn save(&self, path: &Path) -> Result<()> {
+        let format_path = path.join(Self::FILE);
+        if *self != Self::default() {
+            fs::write(&format_path, toml::to_string(self)?)
+                .with_context(|| format!("Error saving {}", format_path.display()))?;
+        } else if format_path.exists() {
+            fs::remove_file(&format_path)
+                .with_context(|| format!("Error removing stale {}", format_path.display()))?;
+        }
+        Ok(())
+    }
+}
+
+impl CrossSectionIntegrandData {
+    fn threshold_helpers(&self) -> impl Iterator<Item = (&str, &LUThresholdHelperEvaluators)> {
+        self.graph_terms.iter().flat_map(|term| {
+            term.counterterm
+                .evaluators
+                .iter()
+                .map(|evaluators| (term.graph.name.as_str(), &evaluators.threshold_helpers))
+        })
+    }
+
+    /// Whether an LU threshold helper has a side with raised poles, whose inputs depend on the
+    /// [`LUThresholdHelperLayout`].
+    fn has_raised_threshold_helpers(&self) -> bool {
+        self.threshold_helpers()
+            .any(|(_, helpers)| helpers.has_raised_poles())
+    }
+
+    /// Checks that every LU threshold helper reads exactly the parameters of `layout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the graph of the first helper which reads any other parameters.
+    fn validate_threshold_helper_layout(&self, layout: LUThresholdHelperLayout) -> Result<()> {
+        self.threshold_helpers()
+            .try_for_each(|(graph_name, helpers)| {
+                helpers
+                    .validate_layout(layout)
+                    .with_context(|| format!("graph '{graph_name}'"))
+            })
+    }
+}
+
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
 pub struct CrossSectionIntegrandData {
@@ -241,6 +327,7 @@ impl CrossSectionIntegrand {
                 symmetrize_left_right_states: self.data.symmetrize_left_right_states,
             },
             event_processing_runtime: RuntimeCache::default(),
+            lu_threshold_helper_layout: self.lu_threshold_helper_layout,
             active_f64_backend: self.active_f64_backend.clone(),
         })
     }
@@ -391,6 +478,19 @@ impl CrossSectionIntegrand {
         }
     }
 
+    /// The format metadata to save beside `data`.
+    fn format(&self) -> CrossSectionIntegrandFormat {
+        // Without raised poles, every helper reads the same parameters in either layout.
+        let lu_threshold_helper_layout = if self.data.has_raised_threshold_helpers() {
+            self.lu_threshold_helper_layout
+        } else {
+            LUThresholdHelperLayout::Original
+        };
+        CrossSectionIntegrandFormat {
+            lu_threshold_helper_layout,
+        }
+    }
+
     pub(crate) fn save(&self, path: impl AsRef<Path>, override_existing: bool) -> Result<()> {
         let binary = bincode::encode_to_vec(&self.data, bincode::config::standard())?;
         fs::write(path.as_ref().join("integrand.bin"), binary)?;
@@ -398,7 +498,7 @@ impl CrossSectionIntegrand {
         self.settings
             .to_file(path.as_ref().join("settings.toml"), override_existing)
             .with_context(|| "Error saving settings.toml file for cross-section integrand")?;
-        Ok(())
+        self.format().save(path.as_ref())
     }
 
     pub(crate) fn load(path: impl AsRef<Path>, context: GammaLoopContextContainer) -> Result<Self> {
@@ -411,11 +511,21 @@ impl CrossSectionIntegrand {
             "runtime settings for cross-section integrand",
         )?;
 
+        let format = CrossSectionIntegrandFormat::load(path.as_ref())?;
+        data.validate_threshold_helper_layout(format.lu_threshold_helper_layout)
+            .with_context(|| {
+                format!(
+                    "Cross-section integrand saved in {}",
+                    path.as_ref().display()
+                )
+            })?;
+
         Ok(CrossSectionIntegrand {
             settings,
             data,
             event_processing_runtime: RuntimeCache::default(),
             active_f64_backend: RuntimeCache::default(),
+            lu_threshold_helper_layout: format.lu_threshold_helper_layout,
         })
     }
 
@@ -1163,11 +1273,7 @@ impl CrossSectionGraphTerm {
                             })?
                         };
 
-                        let dual_shape = if lu_order > 1 {
-                            Some(simple_n_deriv_shape(lu_order - 1))
-                        } else {
-                            None
-                        };
+                        let dual_shape = lu_threshold_helper_dual_shape(lu_order);
 
                         let evaluator = graph.single_th_helper(
                             threshold_order as u8,
@@ -1208,11 +1314,7 @@ impl CrossSectionGraphTerm {
                             })?;
 
 
-                        let dual_shape = if lu_order > 1 {
-                            Some(simple_n_deriv_shape(lu_order - 1))
-                        } else {
-                            None
-                        };
+                        let dual_shape = lu_threshold_helper_dual_shape(lu_order);
                         let evaluator = graph.iterated_th_helper(
                             left_threshold_order as u8,
                             right_threshold_order as u8,

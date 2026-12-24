@@ -124,7 +124,14 @@ anchor = "fn load_selected_at_revision("
 # and adopting the per-component renormalization prescription layout change the positional
 # generation settings and bump the state manifest to version 30 on top of #457's version 29;
 # architecture-current documents regenerating states through version 29.
-digest = "d2383e8b86cc86699c78239ae53eab7c7b9bade7"
+# Reviewed 2026-12-23: state.rs documents the version-30 `integrand/format.toml`
+# metadata; architecture-current records that only cross-section integrands using
+# the `appended_raised_dampers` LU threshold helper layout write `integrand/format.toml`
+# (original-layout states, including resaved original-layout raised-pole helpers, omit
+# it; untagged states default to the original layout, so existing original-layout states
+# load unchanged while untagged appended-layout states fail to load). State::load and
+# the version-30 manifest rejection boundary are unchanged.
+digest = "eb8f05c0c93c6ff22d88ee86960425ef4e92f116"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -251,7 +258,8 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-18: `LmbMultiChannelingSetup` adds `os_soft_carrier_edges` and wires it into `SamplingChannelCompileContext::zero_mass_ose_edges` at channel compile time; warm-up validation and runtime evaluation boundaries are unchanged.
 # Reviewed 2026-12-21: rebased over the 2026-12-18 LMB multi-channeling change; native-event retention and `os_soft_carrier_edges` coexist, and warm-up and evaluation boundaries are unchanged.
 # Reviewed 2026-12-21: Guarded 256-bit canonical overlap preparation for initial `Double` evaluations and unconditional full-precision replacement before non-`Double` dispatch are documented in `architecture-current.typ`; warm-up and runtime ownership boundaries are unchanged.
-digest = "66bf49d47ca3e7f6a1bedefc9ed2d9ddbb8c7968"
+# Reviewed 2026-12-23: runtime-settings validation also rejects non-positive or non-finite UV-localisation widths and a non-finite squared width ratio; warm-up and runtime ownership boundaries are unchanged.
+digest = "cb52351b09b84f05dec922886b0419978917e179"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"

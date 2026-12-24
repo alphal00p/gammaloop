@@ -3102,6 +3102,17 @@ impl GenericEvaluator {
         number_type_size * self.exprs_len
     }
 
+    /// The number of flat inputs one evaluation reads: each parameter with every component of
+    /// its dual shape.
+    pub(crate) fn input_len(&self) -> usize {
+        self.f64_eager.get_input_len()
+    }
+
+    /// The number of parameters this evaluator was built from, before their dual expansion.
+    pub(crate) fn parameter_count(&self) -> usize {
+        self.input_len() / self.dual_shape.as_ref().map_or(1, Vec::len)
+    }
+
     pub(crate) fn compile_external(
         &mut self,
         cpp_path: impl AsRef<Path>,

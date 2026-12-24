@@ -1863,6 +1863,9 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // Version 30 removes the UV forest orchestrator selector and adopts the
 // per-component renormalization prescription layout in the positional
 // generation settings. States through version 29 require regeneration.
+// Version 30 cross-section integrands with raised-pole LU threshold helpers also
+// save `integrand/format.toml` with their helper layout; version-30 states without
+// it keep the original layout and load unchanged.
 const CURRENT_STATE_MANIFEST_VERSION: u32 = 30;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 

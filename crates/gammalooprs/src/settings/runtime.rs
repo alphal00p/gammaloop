@@ -2679,6 +2679,32 @@ impl Default for UVLocalisationSettings {
     }
 }
 
+impl UVLocalisationSettings {
+    /// Checks that both widths are positive and finite, which the dampers divide by, and that
+    /// the squared ratio `(sliver_width / gaussian_width)²` of the hard-sliver edge is finite.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the first invalid width, or the overflowing ratio.
+    pub(crate) fn validate(&self) -> Result<()> {
+        for (name, width) in [
+            ("sliver_width", self.sliver_width),
+            ("gaussian_width", self.gaussian_width),
+        ] {
+            ensure!(
+                width.is_finite() && width > 0.0,
+                "`runtime.subtraction.local_ct_settings.uv_localisation.{name}` must be positive and finite, not {width}"
+            );
+        }
+        let ratio = self.sliver_width / self.gaussian_width;
+        ensure!(
+            (ratio * ratio).is_finite(),
+            "`runtime.subtraction.local_ct_settings.uv_localisation.sliver_width / gaussian_width` must have a finite square, not {ratio}"
+        );
+        Ok(())
+    }
+}
+
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
 #[serde(deny_unknown_fields, default)]

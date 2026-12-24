@@ -64,14 +64,17 @@ use crate::{
         RightThresholdId, SingleThresholdPieces, ThresholdCountertermComponentKind,
         ThresholdCountertermMetadataRegistry, ThresholdCountertermSide,
         ThresholdCountertermVariantId, build_derivative_structure,
+        cross_section::{LUThresholdHelperKind, LUThresholdHelperLayout},
     },
     settings::{
         GlobalSettings, RuntimeSettings,
         global::{FrozenCompilationMode, RepresentationMode},
+        runtime::UVLocalisationSettings,
     },
     subtraction::{
-        RstarTDependenceEvaluator, RstarTDependenceInput, evaluate_integrated_ct_normalisation,
-        evaluate_integrated_ct_normalisation_dual, evaluate_uv_damper, evaluate_uv_damper_dual,
+        DamperNumber, RaisedPoleDamper, RstarTDependenceEvaluator, RstarTDependenceInput,
+        evaluate_integrated_ct_normalisation, evaluate_integrated_ct_normalisation_dual,
+        evaluate_raised_pole_damper, evaluate_uv_damper, evaluate_uv_damper_dual,
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
     utils::{
@@ -141,6 +144,151 @@ struct ThresholdHelperEvaluationContext<'a, T: FloatLike> {
     threshold_result: &'a ThresholdHelperValue<T>,
     outputs: LUThresholdHelperOutputs,
     evaluation_meta_data: &'a mut EvaluationMetaData,
+}
+
+/// The raised-pole inputs of one side of an LU threshold helper, on the positive and the mirrored
+/// radius, see [`CrossSectionGraph::raised_pole_damper_symbols`].
+///
+/// They are specific to the LU threshold helpers: amplitude threshold helpers and integrand
+/// parameters only read [`ThresholdParams`].
+#[derive(Clone)]
+struct RaisedPoleDampers<T: FloatLike> {
+    plus: RaisedPoleDamper<DualOrNot<F<T>>>,
+    minus: RaisedPoleDamper<DualOrNot<F<T>>>,
+}
+
+impl<T: FloatLike> RaisedPoleDampers<T> {
+    /// The dampers at the radii of `params`, whose `lu_derivative_order` LU derivatives they
+    /// carry, see [`evaluate_raised_pole_damper`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if only one of the radius and `r*` is dual: an `r*` projection derives both from the
+    /// same LU derivative order.
+    fn new(
+        params: &ThresholdParams<T>,
+        e_cm: &F<T>,
+        settings: &UVLocalisationSettings,
+        lu_derivative_order: usize,
+    ) -> Self {
+        match (&params.radius, &params.radius_star) {
+            (DualOrNot::NonDual(radius), DualOrNot::NonDual(radius_star)) => Self::at(
+                radius,
+                radius_star,
+                e_cm,
+                settings,
+                lu_derivative_order,
+                DualOrNot::NonDual,
+            ),
+            (DualOrNot::Dual(radius), DualOrNot::Dual(radius_star)) => Self::at(
+                radius,
+                radius_star,
+                e_cm,
+                settings,
+                lu_derivative_order,
+                DualOrNot::Dual,
+            ),
+            _ => panic!("an r* projection has a dual radius exactly when its r* is dual"),
+        }
+    }
+
+    fn at<X: DamperNumber<T>>(
+        radius: &X,
+        radius_star: &X,
+        e_cm: &F<T>,
+        settings: &UVLocalisationSettings,
+        lu_derivative_order: usize,
+        wrap: fn(X) -> DualOrNot<F<T>>,
+    ) -> Self {
+        let evaluate = |radius: &X| {
+            evaluate_raised_pole_damper(radius, radius_star, e_cm, settings, lu_derivative_order)
+                .map(wrap)
+        };
+        Self {
+            plus: evaluate(radius),
+            minus: evaluate(&-radius.clone()),
+        }
+    }
+
+    fn extend_helper_params(&self, params: &mut Vec<Complex<F<T>>>, t_variable: Option<usize>) {
+        for value in [
+            &self.plus.damp,
+            &self.minus.damp,
+            &self.plus.slope,
+            &self.minus.slope,
+        ] {
+            extend_plain_helper_real_params(params, value, t_variable);
+        }
+    }
+}
+
+/// The inputs one threshold side contributes to an LU threshold helper.
+struct ThresholdHelperSide<'a, T: FloatLike> {
+    params: &'a ThresholdParams<T>,
+    /// The raised-pole inputs, evaluated by the first helper with raised poles on this side:
+    /// simple-pole helpers never read them.
+    raised_pole_dampers: &'a OnceCell<RaisedPoleDampers<T>>,
+    e_cm: &'a F<T>,
+    uv_localisation: &'a UVLocalisationSettings,
+    /// The number of LU derivatives every input of this side carries.
+    lu_derivative_order: usize,
+}
+
+impl<T: FloatLike> ThresholdHelperSide<'_, T> {
+    /// The radii, simple-pole dampers and integrated normalization of this side, in the helper
+    /// parameter order that precedes every raised-pole input.
+    fn extend_plain_helper_params(
+        &self,
+        params: &mut Vec<Complex<F<T>>>,
+        t_variable: Option<usize>,
+    ) {
+        for value in [
+            &self.params.radius,
+            &self.params.radius_star,
+            &self.params.uv_damp_plus,
+            &self.params.uv_damp_minus,
+            &self.params.h_function,
+        ] {
+            extend_plain_helper_real_params(params, value, t_variable);
+        }
+    }
+
+    /// Appends the raised-pole inputs of this side, evaluating them on first use.
+    fn extend_raised_helper_params(
+        &self,
+        params: &mut Vec<Complex<F<T>>>,
+        t_variable: Option<usize>,
+    ) {
+        self.raised_pole_dampers
+            .get_or_init(|| {
+                RaisedPoleDampers::new(
+                    self.params,
+                    self.e_cm,
+                    self.uv_localisation,
+                    self.lu_derivative_order,
+                )
+            })
+            .extend_helper_params(params, t_variable);
+    }
+}
+
+/// Asserts that `params` supply exactly the inputs of `helper`.
+///
+/// # Panics
+///
+/// Panics on any other parameter count: generation and evaluation disagree on the helper layout.
+fn assert_threshold_helper_arity<T: FloatLike>(
+    helper: &GenericEvaluator,
+    params: &[Complex<F<T>>],
+    cut_cff_index: &CutCFFIndex,
+) {
+    assert_eq!(
+        params.len(),
+        helper.input_len(),
+        "LU threshold helper {cut_cff_index:?} expects {} inputs, but its threshold sides supply {}",
+        helper.input_len(),
+        params.len(),
+    );
 }
 
 impl<T, P> ThresholdHelperEvaluation<T, P> {
@@ -474,6 +622,14 @@ fn embedded_dual_loop_momenta_for_cut_cff_index<T: FloatLike>(
     }
 }
 
+// An LU threshold helper of LU order `n + 1 ≥ 2` is vectorized over the `t`-shape
+// `simple_n_deriv_shape(n)` and evaluates in its Taylor arithmetic: each parameter takes the Taylor
+// coefficients `f^(j)/j!` of its input in the LU rescaling `t`, and each output returns them, which
+// `LUCounterTermEvaluators::evaluate_residue_from_esurface` only then turns into derivatives. The
+// `extend_*_params` builders below therefore pass every `t`-dual input as its raw coefficients.
+
+/// Appends a real input of an LU threshold helper: its value, or the `t`-Taylor coefficients of its
+/// threshold-independent part when the helper is differentiated in `t_variable`.
 fn extend_plain_helper_real_params<T: FloatLike>(
     params: &mut Vec<Complex<F<T>>>,
     value: &DualOrNot<F<T>>,
@@ -483,11 +639,10 @@ fn extend_plain_helper_real_params<T: FloatLike>(
         DualOrNot::Dual(dual) => {
             if let Some(t_variable) = t_variable {
                 params.extend(
-                    extract_t_derivatives(extract_zero_threshold_coefficient_t_dual(
-                        dual, t_variable,
-                    ))
-                    .into_iter()
-                    .map(Complex::new_re),
+                    extract_zero_threshold_coefficient_t_dual(dual, t_variable)
+                        .values
+                        .into_iter()
+                        .map(Complex::new_re),
                 );
             } else {
                 params.push(Complex::new_re(dual.values[0].clone()));
@@ -497,6 +652,9 @@ fn extend_plain_helper_real_params<T: FloatLike>(
     }
 }
 
+/// Appends the threshold expansion of the integrand an LU threshold helper subtracts, each
+/// threshold coefficient as its `t`-Taylor coefficients when the helper is differentiated in
+/// `t_variable`.
 fn extend_extracted_f_params<T: FloatLike>(
     params: &mut Vec<Complex<F<T>>>,
     value: &DualOrNot<Complex<F<T>>>,
@@ -507,7 +665,7 @@ fn extend_extracted_f_params<T: FloatLike>(
             if let Some(t_variable) = t_variable {
                 let (_, coefficient_duals) = extract_coefficient_t_duals(dual, t_variable);
                 for coefficient_dual in coefficient_duals {
-                    params.extend(extract_t_derivatives_complex(coefficient_dual));
+                    params.extend(coefficient_dual.values);
                 }
             } else {
                 params.extend(dual.values.iter().cloned());
@@ -517,6 +675,8 @@ fn extend_extracted_f_params<T: FloatLike>(
     }
 }
 
+/// Appends the E-surface derivatives an LU threshold helper reads along `threshold_variable`, each
+/// as its `t`-Taylor coefficients when the helper is differentiated in `lu_variable`.
 fn extend_extracted_eta_params<T: FloatLike>(
     params: &mut Vec<Complex<F<T>>>,
     value: &DualOrNot<F<T>>,
@@ -543,11 +703,7 @@ fn extend_extracted_eta_params<T: FloatLike>(
                     }) {
                         continue;
                     }
-                    params.extend(
-                        extract_t_derivatives(coefficient_dual)
-                            .into_iter()
-                            .map(Complex::new_re),
-                    );
+                    params.extend(coefficient_dual.values.into_iter().map(Complex::new_re));
                 }
             } else {
                 params.extend(
@@ -571,7 +727,7 @@ fn evaluate_threshold_helper_single<
     T: FloatLike + crate::integrands::process::evaluators::GenericEvaluatorFloat,
 >(
     context: ThresholdHelperEvaluationContext<'_, T>,
-    threshold_params: &ThresholdParams<T>,
+    side: ThresholdHelperSide<'_, T>,
 ) -> SingleThresholdHelperEvaluation<T> {
     let ThresholdHelperEvaluationContext {
         helper,
@@ -586,29 +742,19 @@ fn evaluate_threshold_helper_single<
     extend_extracted_f_params(&mut helper_params, threshold_result, t_variable);
     extend_extracted_eta_params(
         &mut helper_params,
-        &threshold_params.esurface_derivative,
+        &side.params.esurface_derivative,
         t_variable,
         variable_indices
             .left_threshold
             .or(variable_indices.right_threshold),
     );
-    extend_plain_helper_real_params(&mut helper_params, &threshold_params.radius, t_variable);
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &threshold_params.radius_star,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &threshold_params.uv_damp_plus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &threshold_params.uv_damp_minus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(&mut helper_params, &threshold_params.h_function, t_variable);
+    side.extend_plain_helper_params(&mut helper_params, t_variable);
+    // Helpers of the original layout end here; appended ones read the raised-pole inputs of their
+    // side next. Loading validates the layout of every helper, see `LUThresholdHelperLayout`.
+    if helper.input_len() > helper_params.len() {
+        side.extend_raised_helper_params(&mut helper_params, t_variable);
+    }
+    assert_threshold_helper_arity(helper, &helper_params, cut_cff_index);
 
     debug!(
         "LU threshold helper input (single): cut_cff_index={:?}, t_variable={:?}, param_count={}",
@@ -671,8 +817,8 @@ fn evaluate_threshold_helper_iterated<
     T: FloatLike + crate::integrands::process::evaluators::GenericEvaluatorFloat,
 >(
     context: ThresholdHelperEvaluationContext<'_, T>,
-    left_threshold_params: &ThresholdParams<T>,
-    right_threshold_params: &ThresholdParams<T>,
+    left: ThresholdHelperSide<'_, T>,
+    right: ThresholdHelperSide<'_, T>,
 ) -> IteratedThresholdHelperEvaluation<T> {
     let ThresholdHelperEvaluationContext {
         helper,
@@ -687,68 +833,33 @@ fn evaluate_threshold_helper_iterated<
     extend_extracted_f_params(&mut helper_params, threshold_result, t_variable);
     extend_extracted_eta_params(
         &mut helper_params,
-        &left_threshold_params.esurface_derivative,
+        &left.params.esurface_derivative,
         t_variable,
         variable_indices.left_threshold,
     );
     extend_extracted_eta_params(
         &mut helper_params,
-        &right_threshold_params.esurface_derivative,
+        &right.params.esurface_derivative,
         t_variable,
         variable_indices.right_threshold,
     );
-
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &left_threshold_params.radius,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &left_threshold_params.radius_star,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &left_threshold_params.uv_damp_plus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &left_threshold_params.uv_damp_minus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &left_threshold_params.h_function,
-        t_variable,
-    );
-
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.radius,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.radius_star,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.uv_damp_plus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.uv_damp_minus,
-        t_variable,
-    );
-    extend_plain_helper_real_params(
-        &mut helper_params,
-        &right_threshold_params.h_function,
-        t_variable,
-    );
+    left.extend_plain_helper_params(&mut helper_params, t_variable);
+    right.extend_plain_helper_params(&mut helper_params, t_variable);
+    // Helpers of the original layout end here; appended ones read the raised-pole inputs of
+    // each side with raised poles next. Loading validates the layout of every helper, see
+    // `LUThresholdHelperLayout`.
+    if helper.input_len() > helper_params.len() {
+        for (order, side) in [
+            (cut_cff_index.left_threshold_order, &left),
+            (cut_cff_index.right_threshold_order, &right),
+        ] {
+            let order = order.expect("an iterated LU threshold helper has both threshold orders");
+            if order >= 2 {
+                side.extend_raised_helper_params(&mut helper_params, t_variable);
+            }
+        }
+    }
+    assert_threshold_helper_arity(helper, &helper_params, cut_cff_index);
 
     debug!(
         "LU threshold helper input (iterated): cut_cff_index={:?}, t_variable={:?}, param_count={}",
@@ -1023,6 +1134,61 @@ impl LUThresholdHelperEvaluators {
         }
 
         Ok(())
+    }
+
+    /// The helpers of one collection, each with its kind and [`CutCFFIndex`].
+    fn collection_entries(
+        kind: LUThresholdHelperKind,
+        helpers: &BTreeMap<CutCFFIndex, GenericEvaluator>,
+    ) -> impl Iterator<Item = (LUThresholdHelperKind, &CutCFFIndex, &GenericEvaluator)> {
+        helpers
+            .iter()
+            .map(move |(cut_cff_index, helper)| (kind, cut_cff_index, helper))
+    }
+
+    /// Every helper with its collection and [`CutCFFIndex`].
+    fn iter(
+        &self,
+    ) -> impl Iterator<Item = (LUThresholdHelperKind, &CutCFFIndex, &GenericEvaluator)> {
+        let left = self
+            .left_thresholds
+            .iter()
+            .flat_map(|helpers| Self::collection_entries(LUThresholdHelperKind::Left, helpers));
+        let right = self
+            .right_thresholds
+            .iter()
+            .flat_map(|helpers| Self::collection_entries(LUThresholdHelperKind::Right, helpers));
+        let iterated = self
+            .iterated
+            .iter()
+            .flat_map(|helpers| Self::collection_entries(LUThresholdHelperKind::Iterated, helpers));
+        left.chain(right).chain(iterated)
+    }
+
+    /// Whether a helper has a side with raised poles, whose inputs depend on the layout.
+    pub(crate) fn has_raised_poles(&self) -> bool {
+        self.iter().any(|(_, cut_cff_index, _)| {
+            [
+                cut_cff_index.left_threshold_order,
+                cut_cff_index.right_threshold_order,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|order| order >= 2)
+        })
+    }
+
+    /// Checks that every helper reads exactly the parameters of `layout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error of [`LUThresholdHelperLayout::checked_helper_parameters`].
+    pub(crate) fn validate_layout(&self, layout: LUThresholdHelperLayout) -> Result<()> {
+        self.iter().try_for_each(|(kind, cut_cff_index, helper)| {
+            layout
+                .checked_helper_parameters(kind, cut_cff_index, helper)
+                .map(drop)
+        })
     }
 }
 
@@ -2897,7 +3063,7 @@ impl LUCounterTerm {
                                 outputs: threshold_helper_outputs,
                                 evaluation_meta_data,
                             },
-                            left_threshold_params,
+                            sample.helper_side(),
                         );
                         if let Some(pending) = pending_components.as_mut() {
                             let helper_completed_pieces = helper_evaluation.into_pieces();
@@ -3170,7 +3336,7 @@ impl LUCounterTerm {
                                 outputs: threshold_helper_outputs,
                                 evaluation_meta_data,
                             },
-                            right_threshold_params,
+                            sample.helper_side(),
                         );
                         if let Some(pending) = pending_components.as_mut() {
                             let helper_completed_pieces = helper_evaluation.into_pieces();
@@ -3580,8 +3746,8 @@ impl LUCounterTerm {
                                         outputs: threshold_helper_outputs,
                                         evaluation_meta_data,
                                     },
-                                    left_threshold_params,
-                                    right_threshold_params,
+                                    sample_left.helper_side(),
+                                    sample_right.helper_side(),
                                 );
                                 if let Some(pending) = pending_components.as_mut() {
                                     let helper_completed_pieces = helper_evaluation.into_pieces();
@@ -4471,6 +4637,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
         RstarProjection {
             rstar_sample,
             threshold_params,
+            raised_pole_dampers: OnceCell::new(),
+            lu_derivative_order: 0,
             value_of_multi_channeling_factor,
         }
     }
@@ -4520,12 +4688,14 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 &geometry.radius_star,
                 e_cm,
                 uv_localisation_settings,
+                order,
             )),
             uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
                 &-geometry.radius.clone(),
                 &geometry.radius_star,
                 e_cm,
                 uv_localisation_settings,
+                order,
             )),
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
@@ -4550,6 +4720,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             projection: Cow::Owned(RstarProjection {
                 rstar_sample,
                 threshold_params,
+                raised_pole_dampers: OnceCell::new(),
+                lu_derivative_order: order,
                 value_of_multi_channeling_factor,
             }),
         }
@@ -4603,12 +4775,14 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 &geometry.radius_star,
                 e_cm,
                 uv_localisation_settings,
+                lu_order,
             )),
             uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
                 &-geometry.radius.clone(),
                 &geometry.radius_star,
                 e_cm,
                 uv_localisation_settings,
+                lu_order,
             )),
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
@@ -4633,6 +4807,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             projection: Cow::Owned(RstarProjection {
                 rstar_sample,
                 threshold_params,
+                raised_pole_dampers: OnceCell::new(),
+                lu_derivative_order: lu_order,
                 value_of_multi_channeling_factor,
             }),
         }
@@ -4644,6 +4820,11 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
 struct RstarProjection<T: FloatLike> {
     rstar_sample: MomentumSample<T>,
     threshold_params: ThresholdParams<T>,
+    /// The raised-pole inputs, evaluated on first use: helpers without raised poles never read
+    /// them.
+    raised_pole_dampers: OnceCell<RaisedPoleDampers<T>>,
+    /// The number of LU derivatives the dual radii and dampers carry.
+    lu_derivative_order: usize,
     value_of_multi_channeling_factor: DualOrNot<Complex<F<T>>>,
 }
 
@@ -4653,6 +4834,26 @@ struct RstarSample<'solution, 'a, T: FloatLike> {
 }
 
 impl<'solution, 'a, T: FloatLike> RstarSample<'solution, 'a, T> {
+    /// The inputs this projection contributes to an LU threshold helper.
+    fn helper_side(&self) -> ThresholdHelperSide<'_, T> {
+        let counterterm_builder = self
+            .rstar_solution
+            .esurface_ct_builder
+            .overlap_builder
+            .counterterm_builder;
+        ThresholdHelperSide {
+            params: &self.projection.threshold_params,
+            raised_pole_dampers: &self.projection.raised_pole_dampers,
+            e_cm: &counterterm_builder.e_cm,
+            uv_localisation: &counterterm_builder
+                .settings
+                .subtraction
+                .local_ct_settings
+                .uv_localisation,
+            lu_derivative_order: self.projection.lu_derivative_order,
+        }
+    }
+
     fn threshold_parameters(&self) -> &ThresholdParams<T> {
         &self.projection.threshold_params
     }
@@ -5091,5 +5292,345 @@ mod tests {
         assert_detailed_component_precision::<f64>();
         assert_detailed_component_precision::<f128>();
         assert_detailed_component_precision::<ArbPrec>();
+    }
+
+    mod helper_arity {
+        use spenso::algebra::complex::Complex;
+        use symbolica::atom::{Atom, AtomCore};
+        use symbolica::domains::dual::HyperDual;
+        use symbolica::evaluate::{FunctionMap, OptimizationSettings};
+
+        use std::cell::OnceCell;
+
+        use super::super::{
+            ThresholdHelperEvaluationContext, ThresholdHelperSide, evaluate_threshold_helper_single,
+        };
+        use crate::cff::CutCFFIndex;
+        use crate::initialisation::test_initialise;
+        use crate::integrands::evaluation::EvaluationMetaData;
+        use crate::integrands::process::evaluators::GenericEvaluatorFloat;
+        use crate::integrands::process::{GenericEvaluator, ThresholdParams};
+        use crate::processes::cross_section::CrossSectionGraph;
+        use crate::processes::{EvaluatorSettings, LUThresholdHelperOutputs};
+        use crate::settings::runtime::UVLocalisationSettings;
+        use crate::subtraction::evaluate_raised_pole_damper;
+        use crate::utils::F;
+        use crate::utils::hyperdual_utils::{DualOrNot, new_from_values, shape_from_cut_cff_index};
+
+        fn helper(expression: Atom, params: &[Atom]) -> GenericEvaluator {
+            GenericEvaluator::new_from_raw_params(
+                [expression],
+                params,
+                &FunctionMap::new(),
+                vec![],
+                OptimizationSettings::default(),
+                None,
+                &EvaluatorSettings::default(),
+            )
+            .unwrap()
+            .into_eager_only()
+        }
+
+        /// An order-two LU threshold helper saved before the raised-pole inputs existed reads
+        /// the original inputs alone and leaves its raised pole undamped. The runtime path must hand
+        /// it exactly those, and a current helper its raised-pole inputs as well.
+        #[test]
+        fn raised_threshold_helpers_saved_without_raised_inputs_still_evaluate() {
+            test_initialise().unwrap();
+            let order = 2;
+            let cut_cff_index = CutCFFIndex {
+                left_threshold_order: Some(2),
+                right_threshold_order: None,
+                lu_cut_order: Some(1),
+            };
+            let (pieces, _) =
+                CrossSectionGraph::single_th_prefactor_helper_atoms(order, 1, false, false);
+            let params = CrossSectionGraph::single_th_prefactor_helper_params(order, false);
+            let raised = CrossSectionGraph::raised_pole_damper_symbols(false);
+            let legacy_params = &params[..params.len() - raised.len()];
+            let legacy_expression = raised
+                .iter()
+                .zip([1, 1, 0, 0])
+                .fold(pieces.local.clone(), |expression, (symbol, value)| {
+                    expression.replace(*symbol).with(Atom::num(value))
+                });
+            let mut legacy = helper(legacy_expression, legacy_params);
+            let mut current = helper(pieces.local, &params);
+            assert_eq!(legacy.input_len(), legacy_params.len());
+            assert_eq!(current.input_len(), params.len());
+
+            let shape = shape_from_cut_cff_index(&cut_cff_index).unwrap();
+            let threshold_result = DualOrNot::Dual(new_from_values(
+                &HyperDual::<Complex<F<f64>>>::new(shape.clone()),
+                &[Complex::new_re(F(2.0)), Complex::new_re(F(7.0))],
+            ));
+            let (radius, radius_star, e_cm) = (F(1.2), F(1.0), F(1.0));
+            let threshold_params = ThresholdParams {
+                radius: DualOrNot::NonDual(radius),
+                radius_star: DualOrNot::NonDual(radius_star),
+                esurface_derivative: DualOrNot::Dual(new_from_values(
+                    &HyperDual::<F<f64>>::new(shape),
+                    &[F(2.0), F(3.0)],
+                )),
+                uv_damp_plus: DualOrNot::NonDual(F(0.5)),
+                uv_damp_minus: DualOrNot::NonDual(F(0.25)),
+                h_function: DualOrNot::NonDual(F(0.0)),
+            };
+            let settings = UVLocalisationSettings {
+                sliver_width: 1.5,
+                gaussian_width: 1.5,
+                ..Default::default()
+            };
+            let raised_pole_dampers = OnceCell::new();
+            let mut evaluation_meta_data = EvaluationMetaData::new_empty();
+            let mut evaluate = |helper: &mut GenericEvaluator| {
+                evaluate_threshold_helper_single(
+                    ThresholdHelperEvaluationContext {
+                        helper,
+                        cut_cff_index: &cut_cff_index,
+                        threshold_result: &threshold_result,
+                        outputs: LUThresholdHelperOutputs::Legacy,
+                        evaluation_meta_data: &mut evaluation_meta_data,
+                    },
+                    ThresholdHelperSide {
+                        params: &threshold_params,
+                        raised_pole_dampers: &raised_pole_dampers,
+                        e_cm: &e_cm,
+                        uv_localisation: &settings,
+                        lu_derivative_order: 0,
+                    },
+                )
+                .into_legacy()
+                .unwrap_real()
+            };
+            let legacy_value = evaluate(&mut legacy);
+            let current_value = evaluate(&mut current);
+
+            let mut inputs = [2.0, 7.0, 2.0, 3.0, radius.0, radius_star.0, 0.5, 0.25, 0.0]
+                .map(|value| Complex::new_re(F(value)))
+                .to_vec();
+            assert_eq!(
+                legacy_value,
+                f64::get_evaluator_single(&mut legacy)(&inputs)
+            );
+            let [plus, minus] = [radius, -radius].map(|radius| {
+                evaluate_raised_pole_damper(&radius, &radius_star, &e_cm, &settings, 0)
+            });
+            inputs.extend([plus.damp, minus.damp, plus.slope, minus.slope].map(Complex::new_re));
+            assert_eq!(
+                current_value,
+                f64::get_evaluator_single(&mut current)(&inputs)
+            );
+            assert_ne!(legacy_value, current_value);
+        }
+    }
+
+    mod helper_taylor_inputs {
+        use spenso::algebra::complex::Complex;
+        use symbolica::domains::dual::HyperDual;
+        use symbolica::evaluate::{FunctionMap, OptimizationSettings};
+
+        use std::cell::{OnceCell, RefCell};
+
+        use super::super::{
+            ThresholdHelperEvaluationContext, ThresholdHelperSide, evaluate_threshold_helper_single,
+        };
+        use crate::cff::CutCFFIndex;
+        use crate::initialisation::test_initialise;
+        use crate::integrands::evaluation::EvaluationMetaData;
+        use crate::integrands::process::{GenericEvaluator, ThresholdParams};
+        use crate::processes::cross_section::CrossSectionGraph;
+        use crate::processes::{EvaluatorSettings, LUThresholdHelperOutputs};
+        use crate::settings::runtime::UVLocalisationSettings;
+        use crate::subtraction::evaluate_uv_damper_dual;
+        use crate::subtraction::tests::{Q, lu_rescaled_finite_parts, q};
+        use crate::utils::F;
+        use crate::utils::hyperdual_utils::{
+            DualOrNot, dualize_dual_t_to_dual_r_t, extract_t_derivatives, new_constant,
+            new_from_values, shape_from_cut_cff_index, simple_n_deriv_shape,
+        };
+
+        /// The `t`-Taylor coefficients of `r(t)² H(t)`, for the generated order-two left helper
+        /// `H` of LU order `lu_cut_order`, evaluated through the runtime parameter assembly at the
+        /// `t`-duals `radius` and `radius_star`. The subtracted pole `f/η²` has `f = 1` and
+        /// `η = r - r*`, so only its unit raised Laurent coefficient is non-zero, and `r²` cancels
+        /// the helper's measure ratio.
+        fn measured_helper(
+            helper: &mut GenericEvaluator,
+            lu_cut_order: usize,
+            radius: &HyperDual<F<Q>>,
+            radius_star: &HyperDual<F<Q>>,
+            e_cm: &F<Q>,
+            settings: &UVLocalisationSettings,
+        ) -> HyperDual<F<Q>> {
+            let cut_cff_index = CutCFFIndex {
+                left_threshold_order: Some(2),
+                right_threshold_order: None,
+                lu_cut_order: Some(lu_cut_order),
+            };
+            let lu_derivative_order = lu_cut_order - 1;
+            // The runtime radii carry the threshold axis as well, see
+            // `RstarSolution::embedded_truncated_alpha_solution`.
+            let mixed_shape = shape_from_cut_cff_index(&cut_cff_index).unwrap();
+            let mixed = HyperDual::<F<Q>>::new(mixed_shape.clone());
+            let embed = |t_dual: &HyperDual<F<Q>>| {
+                dualize_dual_t_to_dual_r_t(t_dual.clone(), mixed.clone(), 0)
+            };
+            let (mixed_radius, mixed_radius_star) = (embed(radius), embed(radius_star));
+            let [uv_damp_plus, uv_damp_minus] =
+                [mixed_radius.clone(), -mixed_radius.clone()].map(|radius| {
+                    DualOrNot::Dual(evaluate_uv_damper_dual(
+                        &radius,
+                        &mixed_radius_star,
+                        e_cm,
+                        settings,
+                        lu_derivative_order,
+                    ))
+                });
+            let threshold_params = ThresholdParams {
+                radius: DualOrNot::Dual(mixed_radius),
+                radius_star: DualOrNot::Dual(mixed_radius_star),
+                esurface_derivative: DualOrNot::Dual(new_constant(&mixed, &q(1.0))),
+                uv_damp_plus,
+                uv_damp_minus,
+                h_function: DualOrNot::Dual(new_constant(&mixed, &q(0.0))),
+            };
+            let threshold_result = DualOrNot::Dual(new_constant(
+                &HyperDual::<Complex<F<Q>>>::new(mixed_shape),
+                &Complex::new_re(q(1.0)),
+            ));
+            let raised_pole_dampers = OnceCell::new();
+            let mut evaluation_meta_data = EvaluationMetaData::new_empty();
+            let output = evaluate_threshold_helper_single(
+                ThresholdHelperEvaluationContext {
+                    helper,
+                    cut_cff_index: &cut_cff_index,
+                    threshold_result: &threshold_result,
+                    outputs: LUThresholdHelperOutputs::Legacy,
+                    evaluation_meta_data: &mut evaluation_meta_data,
+                },
+                ThresholdHelperSide {
+                    params: &threshold_params,
+                    raised_pole_dampers: &raised_pole_dampers,
+                    e_cm,
+                    uv_localisation: settings,
+                    lu_derivative_order,
+                },
+            )
+            .into_legacy();
+            let DualOrNot::Dual(output) = output else {
+                panic!("the helper of LU order {lu_cut_order} is dual")
+            };
+            let output = new_from_values(
+                radius,
+                &output
+                    .values
+                    .iter()
+                    .map(|value| value.re)
+                    .collect::<Vec<_>>(),
+            );
+            output * radius * radius
+        }
+
+        /// The `t`-vectorized LU threshold helpers evaluate in Taylor arithmetic, so the runtime
+        /// assembly hands them the `t`-Taylor coefficients `f^(j)/j!` of every input, which
+        /// differ from the derivatives `f^(j)` from LU order 3 on.
+        ///
+        /// With `r* = 2`, a hard sliver of width `W = 1`, an edge ratio `R = W/σ → 0` and
+        /// `r(t) = t r`, the base damper of LU derivative order `n` is `b̃_(n+1) = (1-Δ²)^(n+1)`
+        /// with `Δ = r - r*`, so the damped unit raised pole is
+        /// `D_2/Δ² = (1-Δ²)^n (1 + (2n+1)Δ²)/Δ²` inside the sliver. Its mirrored partner lies
+        /// beyond `-r - r* < -W`. The `j`-th `t`-derivative of `r(t)² H` is then
+        /// `r^j ∂_Δ^j (D_2/Δ²)`, and the radial finite part of every Taylor coefficient vanishes.
+        #[test]
+        fn lu_threshold_helpers_read_the_taylor_coefficients_of_their_runtime_inputs() {
+            test_initialise().unwrap();
+            let radius_star = q(2.0);
+            let e_cm = q(1.0);
+            let settings = UVLocalisationSettings {
+                sliver_width: 1.0,
+                gaussian_width: 2.0_f64.powi(30),
+                ..Default::default()
+            };
+            // The terms `c Δ^p` of `D_2/Δ²` at LU derivative orders 1 and 2.
+            let laurent_terms: [&[(f64, i32)]; 2] = [
+                &[(1.0, -2), (2.0, 0), (-3.0, 2)],
+                &[(1.0, -2), (3.0, 0), (-9.0, 2), (5.0, 4)],
+            ];
+            for (lu_cut_order, terms) in [2, 3].into_iter().zip(laurent_terms) {
+                let lu_derivative_order = lu_cut_order - 1;
+                let shape = simple_n_deriv_shape(lu_derivative_order);
+                let (pieces, _) =
+                    CrossSectionGraph::single_th_prefactor_helper_atoms(2, 1, false, false);
+                let helper = RefCell::new(
+                    GenericEvaluator::new_from_raw_params(
+                        [pieces.local],
+                        &CrossSectionGraph::single_th_prefactor_helper_params(2, false),
+                        &FunctionMap::new(),
+                        vec![],
+                        OptimizationSettings::default(),
+                        Some((shape.clone(), Vec::new())),
+                        &EvaluatorSettings::default(),
+                    )
+                    .unwrap()
+                    .into_eager_only(),
+                );
+                let measured = |radius: &HyperDual<F<Q>>, radius_star: &HyperDual<F<Q>>| {
+                    measured_helper(
+                        &mut helper.borrow_mut(),
+                        lu_cut_order,
+                        radius,
+                        radius_star,
+                        &e_cm,
+                        &settings,
+                    )
+                };
+
+                let (radius, delta): (f64, f64) = (2.5, 0.5);
+                let mut radius_coefficients = vec![q(0.0); lu_derivative_order + 1];
+                radius_coefficients[..2].fill(q(radius));
+                let t_radius = new_from_values(&HyperDual::new(shape), &radius_coefficients);
+                let derivatives = extract_t_derivatives(measured(
+                    &t_radius,
+                    &new_constant(&t_radius, &radius_star),
+                ));
+                for (j, derivative) in derivatives.into_iter().enumerate() {
+                    let expected: f64 = terms
+                        .iter()
+                        .map(|&(coefficient, power)| {
+                            let falling: f64 =
+                                (0..j as i32).map(|i| f64::from(power - i)).product();
+                            coefficient
+                                * falling
+                                * delta.powi(power - j as i32)
+                                * radius.powi(j as i32)
+                        })
+                        .sum();
+                    let derivative = derivative.into_ff64().0;
+                    assert!(
+                        (derivative - expected).abs() < 1.0e-12 * expected.abs(),
+                        "LU order {lu_cut_order}: t-derivative {j} is {derivative}, not {expected}"
+                    );
+                }
+
+                let finite_parts = lu_rescaled_finite_parts(
+                    2,
+                    lu_derivative_order,
+                    radius_star,
+                    q(settings.sliver_width) * e_cm,
+                    |radius, radius_star| {
+                        let delta = radius.clone() - radius_star;
+                        measured(radius, radius_star) * &delta * &delta
+                    },
+                );
+                for (j, [finite_part, scale]) in finite_parts.into_iter().enumerate() {
+                    assert!(
+                        finite_part.abs() < 1.0e-12 * scale,
+                        "LU order {lu_cut_order}: coefficient {j} has finite part {finite_part} \
+                         of scale {scale}"
+                    );
+                }
+            }
+        }
     }
 }
