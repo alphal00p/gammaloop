@@ -198,6 +198,9 @@ fn root_dot_route(
     )))
 }
 
+/// Interior line count and propagators carrying the root's boundary flow.
+pub(super) type RootRoute = (usize, Vec<EdgeIndex>);
+
 /// The dot-first guide of the bare root of `support` (the full support of
 /// `graph`) with the marked edge `marked`, without a numerator profile: the
 /// estimate ranks after the interior line count, so the interior count and
@@ -211,7 +214,7 @@ pub(crate) fn root_dot_interior(
     lines: &RootLines,
     marked: EdgeIndex,
     avoid: &BTreeSet<EdgeIndex>,
-) -> (usize, Vec<EdgeIndex>) {
+) -> RootRoute {
     let route = DotRoute::new(lines, marked);
     enumerate_guide(
         &graph.underlying.to_ref(),
@@ -235,7 +238,7 @@ pub(crate) fn root_route_edges(
     support: &SuBitGraph,
     marked: EdgeIndex,
     numerator: Option<symbolica::atom::AtomView<'_>>,
-) -> Result<Option<(usize, Vec<EdgeIndex>)>> {
+) -> Result<Option<RootRoute>> {
     use crate::uv::UltravioletGraph;
     let externals = graph.dummy_less_full_crown(support);
     let shrunken =

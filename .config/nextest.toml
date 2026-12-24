@@ -21,6 +21,22 @@ status-level = "fail"
 final-status-level = "fail"
 
 [[profile.default.overrides]]
+# The unoptimized four-loop test evaluates the counterterm with both policies
+# and takes about 18 minutes on a shared host.
+filter = "test(=uv::rstar::dot_policy_tests::four_loop_qed_photon_self_energy_is_dot_policy_invariant)"
+slow-timeout = { period = "60s", terminate-after = 60 }
+retries = 0
+
+[[profile.default.overrides]]
+# Graph generation and the three-loop comparison each take about two minutes.
+filter = """
+test(=uv::rstar::dot_policy_tests::every_policy_plans_qed_and_qcd_two_point_graphs)
+or test(=uv::rstar::dot_policy_tests::three_loop_qed_photon_self_energy_is_dot_policy_invariant)
+"""
+slow-timeout = { period = "60s", terminate-after = 5 }
+retries = 0
+
+[[profile.default.overrides]]
 # The four-loop graph exercises three-loop propagator reductions for each mark.
 filter = "test(/^uv::rstar::matter_tests::four_loop_/)"
 slow-timeout = { period = "60s", terminate-after = 10 }

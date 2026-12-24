@@ -1561,8 +1561,8 @@ pub struct RStarPlan {
     /// child evaluated by R*): its boundary carriers are the full crown of
     /// `support` rather than the graph's external edges.
     pub(super) root_boundary: Option<SuBitGraph>,
-    /// The dot-scored marked-edge choice ([`RStarDotPolicy`]), `None` when
-    /// the legacy choice was kept or the mark was explicit.
+    /// Keep the scored candidates for tests that check the selection and budget.
+    #[cfg(test)]
     pub(crate) dot_choice: Option<DotChoice>,
 }
 
@@ -1889,9 +1889,8 @@ impl RStarPlan {
         let untagged_exists = graph
             .iter_edges_of(&support)
             .any(|(pair, edge, _)| pair.is_paired() && !tagged.contains(&edge));
-        let mut dot_choice = None;
-        let marked_edge = if let Some(marked_edge) = marked_edge {
-            marked_edge
+        let (fallback_edge, dot_choice) = if let Some(marked_edge) = marked_edge {
+            (marked_edge, None)
         } else {
             let candidates = graph
                 .iter_edges_of(&support)
@@ -1923,15 +1922,12 @@ impl RStarPlan {
                 .min()
                 .ok_or_else(|| eyre!("the R* graph has no internal propagator"))?
                 .1;
-            match DotChoice::select(graph, &support, &candidates, &tagged, legacy)? {
-                Some(choice) => {
-                    let edge = choice.edge;
-                    dot_choice = Some(choice);
-                    edge
-                }
-                None => legacy,
-            }
+            let choice = DotChoice::select(graph, &support, &candidates, &tagged, legacy)?;
+            (legacy, choice)
         };
+        let marked_edge = dot_choice
+            .as_ref()
+            .map_or(fallback_edge, |choice| choice.edge);
         ir.retain(|correction| correction.hard.includes(&graph[&marked_edge].1));
         let mut counterterms = ordinary_uv
             .iter()
@@ -1960,6 +1956,7 @@ impl RStarPlan {
             uv_child_closure: UvChildClosure::from_environment(),
             massive_routes: MassiveRoutes::from_environment(),
             root_boundary: None,
+            #[cfg(test)]
             dot_choice,
         })
     }

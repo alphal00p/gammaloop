@@ -49,7 +49,7 @@ use super::{
     expression::RStarIntegrand,
     plan::{full_support, parse_dot_budget, parse_dot_policy, with_rstar_dot_policy},
     recursive_tests::{colour_factored, load},
-    routing::{RootLines, root_route_edges},
+    routing::{RootLines, RootRoute, root_route_edges},
     tests::{canonical_tensor, settings},
 };
 
@@ -76,7 +76,7 @@ fn plan_and_route(
     model: &Model,
     settings: &UVgenerationSettings,
     policy: RStarDotPolicy,
-) -> Result<(RStarPlan, Option<(usize, Vec<EdgeIndex>)>)> {
+) -> Result<(RStarPlan, Option<RootRoute>)> {
     with_policy(policy, || {
         let plan = RStarPlan::with_automatic_edge(graph, model, settings)?;
         let numerator = root_numerator(graph, &plan.support)?;
@@ -781,7 +781,7 @@ pub(super) fn same_p_topology(
         map: &mut Vec<Option<usize>>,
         used: &mut Vec<bool>,
         k: usize,
-        ok: &dyn Fn(usize, usize, &[Option<usize>]) -> bool,
+        ok: &impl Fn(usize, usize, &[Option<usize>]) -> bool,
     ) -> bool {
         if k == map.len() {
             return true;
