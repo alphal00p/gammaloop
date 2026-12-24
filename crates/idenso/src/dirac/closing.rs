@@ -224,6 +224,21 @@ pub(super) fn word_letters(
     slash: &[bool],
     symbols: &Symbols,
 ) -> Option<(Atom, Vec<Atom>)> {
+    let (representation, mut words) = cycle_letters(factors, slots, slash, symbols)?;
+    let word = words.pop()?;
+    words.is_empty().then_some((representation, word))
+}
+
+/// [`word_letters`] for a region of any number of cycles: the letters of
+/// every cycle, in the order of their first factors. `None` unless every
+/// bispinor factor is a gamma in exactly one closed cycle of two or more,
+/// all of one bispinor representation.
+pub(super) fn cycle_letters(
+    factors: &[AtomView<'_>],
+    slots: &[Slots],
+    slash: &[bool],
+    symbols: &Symbols,
+) -> Option<(Atom, Vec<Vec<Atom>>)> {
     let gamma_symbol = super::AGS.gamma;
     let mut entries: Vec<(Atom, Atom, Atom)> = Vec::new();
     for (i, factor) in factors.iter().enumerate() {
@@ -259,37 +274,47 @@ pub(super) fn word_letters(
         .enumerate()
         .map(|(i, entry)| (entry.0.clone(), i))
         .collect();
-    let mut order = vec![0usize];
-    let mut current = 0usize;
-    loop {
-        let next = *by_input.get(&entries[current].1)?;
-        if next == 0 {
-            break;
+    let representation = stripped_slot(&entries[0].0)?;
+    let mut visited = vec![false; entries.len()];
+    let mut words = Vec::new();
+    for first in 0..entries.len() {
+        if visited[first] {
+            continue;
         }
-        if order.len() >= entries.len() {
+        let mut order = vec![first];
+        visited[first] = true;
+        let mut current = first;
+        loop {
+            let next = *by_input.get(&entries[current].1)?;
+            if next == first {
+                break;
+            }
+            if visited[next] {
+                return None;
+            }
+            visited[next] = true;
+            order.push(next);
+            current = next;
+        }
+        if order.len() < 2 || stripped_slot(&entries[first].0)? != representation {
             return None;
         }
-        order.push(next);
-        current = next;
-    }
-    if order.len() != entries.len() {
-        return None;
-    }
-    let representation = stripped_slot(&entries[0].0)?;
-    let mut letters = Vec::with_capacity(order.len());
-    for &i in &order {
-        let letter = entries[i].2.clone();
-        let vector = (0..factors.len())
-            .find(|&j| slash[j] && slots[j].minkowski[0] == letter)
-            .map(|j| factors[j].to_owned());
-        match vector {
-            Some(vector) => {
-                letters.push(vector.replace(letter.clone()).with(stripped_slot(&letter)?))
+        let mut letters = Vec::with_capacity(order.len());
+        for &i in &order {
+            let letter = entries[i].2.clone();
+            let vector = (0..factors.len())
+                .find(|&j| slash[j] && slots[j].minkowski[0] == letter)
+                .map(|j| factors[j].to_owned());
+            match vector {
+                Some(vector) => {
+                    letters.push(vector.replace(letter.clone()).with(stripped_slot(&letter)?))
+                }
+                None => letters.push(letter),
             }
-            None => letters.push(letter),
         }
+        words.push(letters);
     }
-    Some((representation, letters))
+    Some((representation, words))
 }
 
 /// `rep(dim, index)` -> `rep(dim)`.

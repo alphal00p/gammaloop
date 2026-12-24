@@ -1,4 +1,4 @@
-//! A long quark loop evaluated as a whole, together with its Lorentz
+//! Long quark loops evaluated as a whole, together with their Lorentz
 //! environment.
 //!
 //! The ordinary gamma pass selects the gamma matrices of a product only: the
@@ -10,19 +10,22 @@
 //! loop of fourteen to twenty gamma matrices.
 //!
 //! This step runs first in the gamma arm, on the product as it was admitted.
-//! For a term that holds ONE cycle of at least [`MIN_LETTERS`] gamma matrices
-//! whose Lorentz environment (the factors reached from the loop's ports
+//! For a term whose gamma matrices, at least [`MIN_LETTERS`], form closed cycles
+//! that hang together (one loop, or several joined by gluons or photons), and
+//! whose Lorentz environment (the factors reached from the loops' ports
 //! through shared slots) consists of metrics, rank-one vectors, and sums and
 //! products of those with integer weights and powers of plain variables, it
 //!
 //! 1. distributes the environment (a vertex sum has three terms; a sum of
 //!    vectors on one slot stays ONE vector), at most [`MAX_TERMS`] terms;
-//! 2. closes the word with every term: a port becomes a summed index (a
+//! 2. closes the words with every term: a port becomes a summed index (a
 //!    metric chain to another port), a slash (a chain to a vector) or a free
 //!    index (a chain to a slot left open);
 //! 3. evaluates every closed word as a Clifford product in the exterior
 //!    basis of the vectors it contains ([`exterior`]), with coefficients
-//!    collected in their scalar products;
+//!    collected in their scalar products; several loops are read one after
+//!    the other, the indices between them closed letter by letter, so that no
+//!    open trace is expanded and multiplied with another;
 //! 4. writes the sum as the ordinary pass collects it: for every binding of
 //!    the free slots (vectors and metrics on them), one expanded polynomial
 //!    in the scalar products, the dimension and the weights.
@@ -32,7 +35,7 @@
 //! [`crate::grade_limit`] are applied to the coefficients as they grow.
 //!
 //! A term of any other shape is left to the ordinary pass, untouched: a loop
-//! of fewer letters; two or more cycles, an open chain, `gamma5` or a
+//! of fewer letters; cycles without a connection, an open chain, `gamma5` or a
 //! non-gamma spinor factor in the term; anything on a port but metrics and
 //! vectors (another tensor, a slot of another representation, a concrete or
 //! unresolved index, a power of a tensor); a rational or non-polynomial
@@ -60,12 +63,12 @@ use self::exterior::{
     Bound, Combination, Kernel, Letter, MAX_DOT_POWER, MAX_GENERATORS, MAX_WIDE_POWER, Polynomial,
     Variables,
 };
-use super::closing::{Slots, Symbols, free_slots, stripped_slot, symbols, word_letters};
+use super::closing::{Slots, Symbols, cycle_letters, free_slots, stripped_slot, symbols};
 use crate::tensor::inference::TensorInferenceError;
 use crate::tensor::simplification::observation::DomainObservations;
 use crate::tensor::{AlgebraContraction, AlgebraSettings, SymbolicTensor};
 
-/// A loop of fewer gamma matrices stays with the ordinary gamma pass.
+/// A term of fewer gamma matrices stays with the ordinary gamma pass.
 pub(crate) const MIN_LETTERS: usize = 10;
 
 /// The largest number of terms of a distributed environment.
@@ -478,10 +481,12 @@ impl Loop<'_, '_> {
     }
 
     /// Close the word with one term of the environment and add its trace.
-    /// `word`: the slot position of every explicit letter, or its vector.
+    /// `word`: the slot position of every explicit letter, or its vector, the
+    /// cycles one after the other; `lengths`: the letters of every cycle.
     fn close(
         &mut self,
         word: &[Result<usize, u16>],
+        lengths: &[usize],
         term: &RawTerm,
         slot_count: usize,
     ) -> Option<()> {
@@ -607,7 +612,16 @@ impl Loop<'_, '_> {
             return None;
         }
         let mut checkpoint = budget_checkpoint;
-        for (mut bound, value) in self.kernel.trace(&letters, &mut checkpoint) {
+        let mut rest = letters.as_slice();
+        let words: Vec<&[Letter]> = lengths
+            .iter()
+            .map(|&length| {
+                let (word, later) = rest.split_at(length);
+                rest = later;
+                word
+            })
+            .collect();
+        for (mut bound, value) in self.kernel.traces(&words, &mut checkpoint) {
             bound.extend(outside.iter().copied());
             bound.sort_unstable();
             let value = self.kernel.product(&value, &coefficient);
@@ -644,7 +658,29 @@ impl Loop<'_, '_> {
     }
 }
 
-/// The loop of one product, evaluated: the factors left untouched times the
+/// Whether the cycles hang together through shared slots and the Lorentz
+/// factors between them.
+fn connected(cycles: &[Vec<Atom>], slots: &[Slots]) -> bool {
+    let mut groups: Vec<Vec<&Atom>> = cycles.iter().map(|word| word.iter().collect()).collect();
+    groups.extend(
+        slots
+            .iter()
+            .filter(|factor| !factor.bispinor)
+            .map(|factor| factor.minkowski.iter().collect()),
+    );
+    let mut joined = vec![false; groups.len()];
+    joined[0] = true;
+    let mut reached = groups[0].clone();
+    while let Some(next) = (0..groups.len())
+        .find(|&group| !joined[group] && groups[group].iter().any(|slot| reached.contains(slot)))
+    {
+        joined[next] = true;
+        reached.append(&mut groups[next]);
+    }
+    joined[..cycles.len()].iter().all(|joined| *joined)
+}
+
+/// The loops of one product, evaluated: the factors left untouched times the
 /// value that replaces the gamma matrices and their environment, and whether
 /// the untouched factors are plain scalars.
 fn evaluate_term(
@@ -661,7 +697,12 @@ fn evaluate_term(
         return None;
     }
     let no_slash = vec![false; factors.len()];
-    let (spin, word_atoms) = word_letters(factors, &slots, &no_slash, symbols)?;
+    let (spin, cycles) = cycle_letters(factors, &slots, &no_slash, symbols)?;
+    let lengths: Vec<usize> = cycles.iter().map(Vec::len).collect();
+    if !connected(&cycles, &slots) {
+        return None;
+    }
+    let word_atoms: Vec<Atom> = cycles.into_iter().flatten().collect();
     let mut reader = Reader {
         symbols,
         matcher: SlotMatcher::default(),
@@ -737,7 +778,8 @@ fn evaluate_term(
     let AtomView::Fun(spin_view) = spin.as_view() else {
         return None;
     };
-    let unit = spin_view.iter().next()?.to_owned();
+    // the trace of the unit matrix, once per cycle
+    let unit = spin_view.iter().next()?.pow(lengths.len() as i64);
     if reader.basis.len() > MAX_GENERATORS
         // the exponent of the dimension (a closed pair or chain of metrics
         // each) and of a scalar weight (a power per factor) stay in their bits
@@ -771,7 +813,7 @@ fn evaluate_term(
         .collect();
     for term in &terms {
         budget_checkpoint();
-        evaluation.close(&word, term, reader.slots.len())?;
+        evaluation.close(&word, &lengths, term, reader.slots.len())?;
     }
     let value = evaluation.spelled();
     if evaluation.kernel.overflow.get() {
