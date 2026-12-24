@@ -682,12 +682,12 @@ mod tests {
     }
 
     /// Each layout reads exactly its parameters: the original one has no raised-pole inputs, and
-    /// the appended one follows them with those of every side with raised poles. A helper reading
-    /// any other number of parameters is rejected in both, including the intermediate layout and
-    /// a partial set of raised-pole inputs. For the iterated orders `(2, 1)` and `(1, 2)` the
-    /// intermediate layout has as many inputs as the appended one, so only the saved layout tag
-    /// keeps such a helper from loading with misordered inputs: without it, the original layout
-    /// applies and rejects it.
+    /// the divided-difference one follows them with the `2(p-1)` dampers of every side of order
+    /// `p ≥ 2`. A helper reading any other number of parameters is rejected in both, including the
+    /// intermediate layout and a partial set of raised-pole inputs. When every side has order two,
+    /// the intermediate layout has as many inputs as the divided-difference one, so only the saved
+    /// layout tag keeps such a helper from loading with misordered inputs: without it, the
+    /// original layout applies and rejects it.
     #[test]
     fn threshold_helper_layouts_accept_exactly_their_complete_parameters() {
         test_initialise().unwrap();
@@ -700,23 +700,25 @@ mod tests {
             (LUThresholdHelperKind::Iterated, index(Some(1), Some(2))),
             (LUThresholdHelperKind::Iterated, index(Some(2), Some(2))),
         ];
-        let raised_sides = |cut_cff_index: &CutCFFIndex| {
+        let orders = |cut_cff_index: &CutCFFIndex| {
             [
                 cut_cff_index.left_threshold_order,
                 cut_cff_index.right_threshold_order,
             ]
             .into_iter()
             .flatten()
-            .filter(|&order| order >= 2)
-            .count()
+            .collect::<Vec<_>>()
         };
         for (kind, cut_cff_index) in cases {
             let parameters = |layout: LUThresholdHelperLayout| {
                 layout.helper_parameters(kind, &cut_cff_index).unwrap()
             };
             let original = parameters(LUThresholdHelperLayout::Original);
-            let appended = parameters(LUThresholdHelperLayout::AppendedRaisedDampers);
-            let raised = 4 * raised_sides(&cut_cff_index);
+            let appended = parameters(LUThresholdHelperLayout::DividedDifferenceRaisedDampers);
+            let raised = orders(&cut_cff_index)
+                .into_iter()
+                .map(|order| 2 * (order - 1))
+                .sum::<usize>();
             assert_eq!(appended.len(), original.len() + raised, "{cut_cff_index:?}");
             assert_eq!(
                 appended[..original.len()],
@@ -724,7 +726,7 @@ mod tests {
                 "{cut_cff_index:?}"
             );
             let intermediate = intermediate_parameters(&original);
-            let partial = &appended[..appended.len() - 2];
+            let partial = &appended[..appended.len() - 1];
 
             for lu_cut_order in 1..=3 {
                 let cut_cff_index = CutCFFIndex {
@@ -741,18 +743,25 @@ mod tests {
                 };
                 for (layout, expected) in [
                     (LUThresholdHelperLayout::Original, &original),
-                    (LUThresholdHelperLayout::AppendedRaisedDampers, &appended),
+                    (
+                        LUThresholdHelperLayout::DividedDifferenceRaisedDampers,
+                        &appended,
+                    ),
                 ] {
                     assert_eq!(&check(layout, expected).unwrap(), expected);
                 }
                 if raised > 0 {
                     assert!(check(LUThresholdHelperLayout::Original, &appended).is_err());
                     assert!(
-                        check(LUThresholdHelperLayout::AppendedRaisedDampers, &original).is_err()
+                        check(
+                            LUThresholdHelperLayout::DividedDifferenceRaisedDampers,
+                            &original
+                        )
+                        .is_err()
                     );
                     for layout in [
                         LUThresholdHelperLayout::Original,
-                        LUThresholdHelperLayout::AppendedRaisedDampers,
+                        LUThresholdHelperLayout::DividedDifferenceRaisedDampers,
                     ] {
                         assert!(
                             check(layout, partial).is_err(),
@@ -763,9 +772,11 @@ mod tests {
                 // Untagged states take the original layout, which rejects every intermediate
                 // helper, as their slopes add inputs to every side.
                 assert!(check(LUThresholdHelperLayout::Original, &intermediate).is_err());
-                if kind == LUThresholdHelperKind::Iterated && raised == 4 {
-                    assert_eq!(intermediate.len(), appended.len());
-                }
+                assert_eq!(
+                    intermediate.len() == appended.len(),
+                    orders(&cut_cff_index).iter().all(|&order| order == 2),
+                    "{cut_cff_index:?}"
+                );
             }
         }
     }
@@ -776,16 +787,16 @@ mod tests {
     fn standalone_export_rejects_partial_raised_pole_inputs() {
         test_initialise().unwrap();
         let cut_cff_index = index(Some(2), None);
-        let appended = LUThresholdHelperLayout::AppendedRaisedDampers
+        let appended = LUThresholdHelperLayout::DividedDifferenceRaisedDampers
             .helper_parameters(LUThresholdHelperKind::Left, &cut_cff_index)
             .unwrap();
-        let raised = CrossSectionGraph::raised_pole_damper_symbols(false);
+        let raised = CrossSectionGraph::raised_pole_damper_params(2, false);
         let original_count = appended.len() - raised.len();
         for count in original_count + 1..appended.len() {
             let helpers = BTreeMap::from([(cut_cff_index, helper(&appended[..count], None))]);
             for layout in [
                 LUThresholdHelperLayout::Original,
-                LUThresholdHelperLayout::AppendedRaisedDampers,
+                LUThresholdHelperLayout::DividedDifferenceRaisedDampers,
             ] {
                 let Err(error) = export_threshold_helpers::<String>(
                     &helpers,
@@ -811,7 +822,7 @@ mod tests {
     #[test]
     fn threshold_helpers_need_the_dual_shape_of_their_lu_cut_order() {
         test_initialise().unwrap();
-        let layout = LUThresholdHelperLayout::AppendedRaisedDampers;
+        let layout = LUThresholdHelperLayout::DividedDifferenceRaisedDampers;
         let kind = LUThresholdHelperKind::Left;
         let parameters = layout
             .helper_parameters(kind, &index(Some(2), None))

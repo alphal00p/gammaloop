@@ -2234,12 +2234,15 @@ cross-section version 20.
   model parsing, Symbolica import or process decoding; regenerate states from
   their run cards or source recipes. Version 31 keeps version 30's LU threshold
   helper layout tag: cross-section integrands whose LU threshold helpers use
-  the `appended_raised_dampers` layout also save `integrand/format.toml`
-  recording that layout; original-layout integrands (including resaved
-  original-layout raised-pole helpers) omit it. Loading an integrand without
-  `integrand/format.toml` selects the original layout, so original-layout
-  integrands load unchanged while appended-layout integrands without
-  `integrand/format.toml` are rejected.
+  the `divided_difference_raised_dampers` layout also save
+  `integrand/format.toml` recording that layout; original-layout integrands
+  (including resaved original-layout raised-pole helpers) omit it. Loading an
+  integrand without `integrand/format.toml` selects the original layout, so
+  original-layout integrands load unchanged while raised-damper integrands
+  without `integrand/format.toml` are rejected. The superseded
+  `appended_raised_dampers` tag, whose dampers were not divided differences
+  of one simple-pole damper and so left uncancelled spurious poles between
+  coalescing thresholds, no longer parses: regenerate those states.
 - Version 30 removed the UV forest orchestrator selector and adopted the
   per-component renormalization prescription layout in the generation settings,
   on top of version 29's tensor archive v4. States through version 29 are

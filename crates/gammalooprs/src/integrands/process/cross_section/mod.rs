@@ -150,14 +150,20 @@ impl CrossSectionIntegrandFormat {
     ///
     /// # Errors
     ///
-    /// Returns an error when the saved format cannot be read or parsed.
+    /// Returns an error when the saved format cannot be read or parsed, which includes the
+    /// superseded LU threshold helper layouts of [`LUThresholdHelperLayout`].
     fn load(path: &Path) -> Result<Self> {
         let format_path = path.join(Self::FILE);
         if !format_path.exists() {
             return Ok(Self::default());
         }
-        toml::from_str(&fs::read_to_string(&format_path)?)
-            .with_context(|| format!("Error parsing {}", format_path.display()))
+        toml::from_str(&fs::read_to_string(&format_path)?).with_context(|| {
+            format!(
+                "Error parsing {}: an unknown lu_threshold_helper_layout, such as the superseded \
+                 appended_raised_dampers, needs the state to be regenerated",
+                format_path.display()
+            )
+        })
     }
 
     /// Saves a non-default format in the integrand folder `path`, and removes a stale one

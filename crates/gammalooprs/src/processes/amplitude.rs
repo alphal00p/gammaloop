@@ -2800,8 +2800,8 @@ fn threshold_counterterm_helper_atoms(
     let mut raised_local = Atom::Zero;
 
     // Only the LU threshold helpers localize their raised poles, with the dampers of
-    // `raised_threshold_damper_atom`; the amplitude helpers keep them undamped and take no
-    // raised-pole inputs.
+    // `ThresholdDamperProfile`; the amplitude helpers keep them undamped and take no raised-pole
+    // inputs.
     for pow in 2..=order {
         raised_local += laurent_coeffs.next().unwrap()
             * &jacobian_ratio
