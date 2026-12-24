@@ -283,11 +283,14 @@ impl<T: KinematicScalar> FourMomentum<T> {
     }
 
     /// The two-component helicity spinor used by both `u` and `v`.
+    ///
+    /// For `p_z < 0` the sum `|p| + p_z` cancels, so the state is taken from
+    /// `p_T / (|p| - p_z)`. This keeps the azimuth next to the negative z axis.
     pub fn helicity_spinor(&self, helicity: Sign) -> [Complex<T>; 2] {
         let p = self.spatial.norm();
         let zero = self.temporal.value.zero();
         if (self.spatial.pz < zero && self.spatial.py == zero && self.spatial.px == zero)
-            || self.spatial.pz == -p.clone()
+            || (self.spatial.pz == zero && p == zero)
         {
             let z = Complex::new(zero.clone(), zero);
             let one = z.one();
@@ -296,16 +299,32 @@ impl<T: KinematicScalar> FourMomentum<T> {
                 Sign::Negative => [one, z],
             };
         }
-        let factor = (p.from_usize(2) * p.clone() * (p.clone() + self.spatial.pz.clone()))
-            .sqrt()
-            .inv();
-        let mut xi = [
-            Complex::new(factor.clone() * (p + self.spatial.pz.clone()), zero),
-            Complex::new(
-                self.spatial.px.clone() * factor.clone(),
-                self.spatial.py.clone() * factor,
-            ),
-        ];
+        let mut xi = if self.spatial.pz < zero {
+            // Scaled by the larger component, so that no square underflows.
+            let (px, py) = (self.spatial.px.norm(), self.spatial.py.norm());
+            let scale = if px > py { px } else { py };
+            let x = self.spatial.px.clone() / scale.clone();
+            let y = self.spatial.py.clone() / scale.clone();
+            let pt = (x.clone() * x.clone() + y.clone() * y.clone()).sqrt();
+            let p_minus_z = p.clone() - self.spatial.pz.clone();
+            let sine = (p_minus_z.clone() / (p.from_usize(2) * p)).sqrt();
+            let cosine = scale * pt.clone() / p_minus_z * sine.clone();
+            let sine = sine / pt;
+            [
+                Complex::new(cosine, zero),
+                Complex::new(x * sine.clone(), y * sine),
+            ]
+        } else {
+            let p_plus_z = p.clone() + self.spatial.pz.clone();
+            let factor = (p.from_usize(2) * p * p_plus_z.clone()).sqrt().inv();
+            [
+                Complex::new(factor.clone() * p_plus_z, zero),
+                Complex::new(
+                    self.spatial.px.clone() * factor.clone(),
+                    self.spatial.py.clone() * factor,
+                ),
+            ]
+        };
         if helicity == Sign::Negative {
             xi.swap(0, 1);
             xi[0].re = -xi[0].re.clone();
@@ -461,16 +480,33 @@ impl<T: KinematicScalar> FourMomentum<T> {
     /// by each rotation, so a state at rest keeps its rotated quantization axis.
     /// For a moving state it differs from [`Self::wavefunction`] of the rotated
     /// momentum only by a phase.
+    ///
+    /// Undoing the rotations leaves rounding noise. A transverse momentum of at
+    /// most 16 units in the last place of `|p|` per Euler rotation is taken as
+    /// zero, so a momentum on the z axis keeps the phase of its state.
     pub fn wavefunction_after_rotations(
         &self,
         kind: WavefunctionKind,
         helicity: Helicity,
         rotations: &[Rotation<T>],
     ) -> Result<Wavefunction<T>, WavefunctionError> {
-        let reference = rotations
+        let mut reference = rotations
             .iter()
             .rev()
             .fold(self.clone(), |p, rotation| rotation.inverse_rotate_four(&p));
+        // Rounding must not give a momentum on the z axis an azimuth.
+        let inexact = rotations
+            .iter()
+            .filter(|rotation| matches!(rotation, Rotation::Euler { .. }))
+            .count();
+        let p = reference.spatial.norm();
+        let unit = p.from_usize(2).pow(u64::from(p.get_precision())).inv();
+        // Not the zero of p_x or p_y: `Float` gives it the few bits of the noise.
+        let zero = p.zero();
+        if inexact > 0 && reference.pt() <= p.from_usize(16 * inexact) * unit * p {
+            reference.spatial.px = zero.clone();
+            reference.spatial.py = zero;
+        }
         rotations.iter().try_fold(
             reference.wavefunction(kind, helicity)?,
             |state, rotation| state.rotate(rotation),
