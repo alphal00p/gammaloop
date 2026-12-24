@@ -1,4 +1,3 @@
-use std::cmp::Ordering;
 use std::slice;
 
 use crate::cff::Esurface;
@@ -6,7 +5,6 @@ use bincode_trait_derive::{Decode, Encode};
 use eyre::Result;
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeVec;
-use spenso::algebra::algebraic_traits::IsZero;
 use spenso::algebra::complex::Complex;
 use symbolica::{
     atom::{Atom, AtomCore, Symbol},
@@ -21,6 +19,7 @@ use symbolica::{
 };
 use tracing::debug;
 use typed_index_collections::TiVec;
+use wide_float::{TaylorShape, WideFloat, WideSeries};
 
 use crate::{
     GammaLoopContext,
@@ -47,6 +46,7 @@ pub mod amplitude_counterterm;
 pub mod lu_counterterm;
 pub mod overlap;
 pub mod overlap_subspace;
+mod wide_float;
 
 /// The UV damper `b(r, r*)` of a pole at `r*`, at scalar or dual radii.
 ///
@@ -102,48 +102,21 @@ pub(crate) trait DamperNumber<T: FloatLike>: Real {
     /// variable: none for a float.
     fn monomials(&self) -> Vec<&[usize]>;
 
+    /// The products `(i, j, p)` of the monomials, which take the coefficient `i` times the
+    /// non-constant coefficient `j` into the coefficient `p`: none for a float.
+    fn multiplication_table(&self) -> &[(usize, usize, usize)];
+
     /// The constant `value`, shaped like `self`.
     fn constant(&self, value: &F<T>) -> Self;
 
-    /// The exponential, whose Taylor coefficients follow from `D e^g = e^g D g` with the Euler
-    /// operator `D`, which multiplies the coefficient of a monomial by its total degree:
-    /// `e_p = Σ_{i+j=p} (|j|/|p|) g_j e_i`.
-    ///
-    /// Every term is a product of computed coefficients, with no factorial, so it stays finite
-    /// at every order, unlike the power series of [`Real::exp`], whose factorials overflow
-    /// `usize` from order 21. Each term takes its weight `|j|/|p| ≤ 1` before its product, so no
-    /// intermediate exceeds `|g_j e_i|`. In one variable it is `e_m = Σ_{j=1}^{m} (j/m) g_j e_{m-j}`.
+    /// The exponential, whose Taylor coefficients stay finite at every order, unlike the power
+    /// series of [`Real::exp`], whose factorials overflow `usize` from order 21, see
+    /// [`WideSeries::exp`].
     fn taylor_exp(&self) -> Self;
 
     /// The value, without its derivatives.
     fn value(&self) -> &F<T> {
         &self.coefficients()[0]
-    }
-
-    /// `self / denominator`, dividing the value and every derivative directly by the scalar.
-    ///
-    /// Unlike a division by [`Self::constant`], it never rounds through the reciprocal
-    /// `1/denominator`, so `x / x` is exactly one.
-    fn div_scalar(mut self, denominator: &F<T>) -> Self {
-        for coefficient in self.coefficients_mut() {
-            *coefficient /= denominator;
-        }
-        self
-    }
-
-    /// Replaces the scalar value while preserving every derivative component.
-    fn with_value(mut self, value: F<T>) -> Self {
-        self.coefficients_mut()[0] = value;
-        self
-    }
-
-    /// The highest total order of the derivatives carried: zero for a float.
-    fn taylor_order(&self) -> usize {
-        self.monomials()
-            .iter()
-            .map(|monomial| monomial.iter().sum())
-            .max()
-            .unwrap_or(0)
     }
 }
 
@@ -158,6 +131,10 @@ impl<T: FloatLike> DamperNumber<T> for F<T> {
 
     fn monomials(&self) -> Vec<&[usize]> {
         vec![&[]]
+    }
+
+    fn multiplication_table(&self) -> &[(usize, usize, usize)] {
+        &[]
     }
 
     fn constant(&self, value: &F<T>) -> Self {
@@ -182,33 +159,19 @@ impl<T: FloatLike> DamperNumber<T> for HyperDual<F<T>> {
         self.get_shape()
     }
 
+    fn multiplication_table(&self) -> &[(usize, usize, usize)] {
+        self.get_multiplication_table()
+    }
+
     fn constant(&self, value: &F<T>) -> Self {
         new_constant(self, value)
     }
 
     fn taylor_exp(&self) -> Self {
-        let degrees = self
-            .get_shape()
-            .iter()
-            .map(|orders| orders.iter().sum::<usize>())
-            .collect_vec();
-        // Every product `i·j = p` of the multiplication table has a non-constant `j`, so `e_i`
-        // has a lower degree than `e_p` and is complete once the lower degrees are.
-        let mut products = vec![Vec::new(); self.values.len()];
-        for &(i, j, p) in self.get_multiplication_table() {
-            products[p].push((i, j));
-        }
-        let mut exponential = new_constant(self, &self.values[0].exp());
-        for p in (1..self.values.len()).sorted_by_key(|&p| degrees[p]) {
-            let degree = self.values[0].from_usize(degrees[p]);
-            let mut sum = self.values[0].zero();
-            for &(i, j) in &products[p] {
-                let weight = self.values[0].from_usize(degrees[j]) / &degree;
-                sum += exponential.values[i].clone() * (self.values[j].clone() * weight);
-            }
-            exponential.values[p] = sum;
-        }
-        exponential
+        let shape = TaylorShape::new(self);
+        WideSeries::from_floats(&shape, &self.values)
+            .exp()
+            .to_damper(self)
     }
 }
 
@@ -218,281 +181,69 @@ fn gamma_series_bound<T: FloatLike>(order: usize, reference: &F<T>) -> F<T> {
 }
 
 /// The number of terms after which [`gamma_series`] of order `N` has converged at the precision
-/// of `reference`, for every argument up to [`gamma_series_bound`] `Y`.
+/// of its non-negative value `y₀`, in every Taylor coefficient up to the total degree `D`.
 ///
-/// The `i`-th term is then at most `Π_{j=1}^{i} Y/(N+j)`. Eight further terms keep the dual
-/// derivative components, whose series start up to eight terms later, at the same precision.
-fn gamma_series_terms<T: FloatLike>(order: usize, reference: &F<T>) -> usize {
-    let epsilon = reference.epsilon();
-    let ratio = gamma_series_bound(order, reference);
-    let mut bound = reference.one();
-    let mut terms = 0;
-    while bound >= epsilon {
-        terms += 1;
-        bound = bound * &ratio / reference.from_usize(order + terms);
+/// The `d`-th Taylor coefficient of `S_N` at `y₀` is `Σ_{i≥d} C(i, d) N!/(N+i)! y₀^(i-d)`. Its
+/// terms `i = d + m` are `r(d, m) = Π_{k=1}^{m} (d+k) y₀/((N+d+k) k)` times the first one, so
+/// they grow with `d`, and their ratio `q(d, m) = (d+m+1) y₀/((N+d+m+1)(m+1))` falls with `m`.
+/// The terms `i ≥ D + M` then change every coefficient up to the degree `D` by at most
+/// `r(D, M)/(1 - q(D, M))` relative to its first term, for `q(D, M) < 1`. The first `D` terms
+/// carry no coefficient of degree `D` at all, so the high derivatives of a hyperdual need `D`
+/// terms beyond the convergence of the value.
+fn gamma_series_terms<T: FloatLike>(order: usize, y: &F<T>, degree: usize) -> usize {
+    let epsilon = y.epsilon();
+    let mut bound = y.one();
+    let mut extra = 0;
+    loop {
+        let ratio = y.from_usize(degree + extra + 1) * y
+            / (y.from_usize(order + degree + extra + 1) * y.from_usize(extra + 1));
+        if ratio < y.one() && bound <= epsilon.clone() * (y.one() - &ratio) {
+            return degree + extra;
+        }
+        bound *= ratio;
+        extra += 1;
     }
-    terms + 8
 }
 
-/// `S_N(y) = Σ_{i≥0} N! y^i / (N+i)!` for `0 ≤ y ≤` [`gamma_series_bound`].
+/// `S_N(y) = Σ_{i≥0} N! y^i / (N+i)!` for `0 ≤ y₀ ≤` [`gamma_series_bound`], summed over the
+/// terms of [`gamma_series_terms`].
 ///
 /// It writes the regularized lower incomplete gamma function as `P(N, y) = e^(-y) y^N S_N(y)/N!`,
 /// without the cancellation of `1 - e^(-y) Σ_{j<N} y^j/j!` at small `y`, and `S_0(y) = e^y`. Its
 /// terms are positive, and `1 ≤ S_N(y) ≤ S_N(N - 1/2) = O(√N)`. Each term divides by its integer
-/// directly, see [`DamperNumber::div_scalar`], not through the reciprocal series of a hyperdual,
-/// whose cost grows with its order.
-fn gamma_series<T: FloatLike, X: DamperNumber<T>>(order: usize, y: &X) -> X {
-    let mut term = y.one();
-    let mut sum = y.one();
-    for i in 1..gamma_series_terms(order, y.value()) {
-        term = (term * y).div_scalar(&y.value().from_usize(order + i));
+/// directly, not through the reciprocal series of a hyperdual, whose cost grows with its order.
+fn gamma_series<'s, T: FloatLike>(order: usize, y: &WideSeries<'s, T>) -> WideSeries<'s, T> {
+    let terms = gamma_series_terms(order, &y.value().to_float(), y.shape().degree());
+    let mut term = WideSeries::constant(y.shape(), y.value().one());
+    let mut sum = term.clone();
+    for i in 1..terms {
+        term = term * y / &y.value().integer(order + i);
         sum += &term;
     }
     sum
 }
 
 /// The regularized upper incomplete gamma function `Q(N, y) = e^(-y) Σ_{j<N} y^j/j!` of a
-/// non-negative `y`, with `Q(0, y) = 0`.
+/// non-negative `y`, with `Q(0, y) = 0`: a finite sum, exact in every Taylor coefficient.
 ///
 /// Beyond `y = N - 1/2`, [`gamma_series_bound`], it is below `e^(-1/2)`, so the lower function
 /// `P(N, y) = 1 - Q(N, y)` exceeds a third and is subtracted without significant cancellation.
-/// Its terms are built up from `e^(-y)`, so an underflowing exponential gives `Q = 0` rather than
-/// `0·∞`, and like [`gamma_series`] each term divides by its integer directly.
-fn regularized_upper_gamma<T: FloatLike, X: DamperNumber<T>>(order: usize, y: &X) -> X {
+/// Its terms are built up from `e^(-y)`, whose binary exponent keeps them where the exponential
+/// underflows, and like [`gamma_series`] each term divides by its integer directly.
+fn regularized_upper_gamma<'s, T: FloatLike>(
+    order: usize,
+    y: &WideSeries<'s, T>,
+) -> WideSeries<'s, T> {
     if order == 0 {
-        return y.zero();
+        return WideSeries::constant(y.shape(), y.value().zero());
     }
-    let mut term = (-y.clone()).taylor_exp();
+    let mut term = (-y.clone()).exp();
     let mut sum = term.clone();
     for j in 1..order {
-        term = (term * y).div_scalar(&y.value().from_usize(j));
+        term = term * y / &y.value().integer(j);
         sum += &term;
     }
     sum
-}
-
-/// Exact binary exponent `e` of a finite non-zero `f64` such that `|x| * 2^-e` lies in `[1, 2)`.
-fn binary_exponent_f64(x: f64) -> Option<i32> {
-    let abs = x.abs();
-    if !abs.is_finite() || abs == 0.0 {
-        return None;
-    }
-    let bits = abs.to_bits();
-    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
-    if exp_bits != 0 {
-        Some(exp_bits - 1023)
-    } else {
-        let frac = bits & ((1u64 << 52) - 1);
-        let leading_bit = 63 - frac.leading_zeros() as i32;
-        Some(leading_bit - 1074)
-    }
-}
-
-/// The [`binary_exponent_f64`] of `value` where binary64 represents it as a finite non-zero
-/// number: it only picks exact powers of two, which are scaling choices, not approximations.
-fn binary_exponent<T: FloatLike>(value: &F<T>) -> Option<i32> {
-    binary_exponent_f64(value.into_ff64().0)
-}
-
-/// Exact power of two `2^step` for `|step| <= 512`, always normal in binary64.
-fn pow2_factor<T: FloatLike>(step: i32) -> F<T> {
-    debug_assert!((-512..=512).contains(&step));
-    let bits = ((step + 1023) as u64) << 52;
-    F(T::from_f64_exact_binary(f64::from_bits(bits)))
-}
-
-/// Multiplies `value` by `2^shift` in exact binary steps that never overflow or underflow the
-/// scale factor itself, until the value vanishes: the result rounds only where it leaves the
-/// normal range of its precision.
-fn scale_pow2_in_place<T: FloatLike>(value: &mut F<T>, mut shift: i32) {
-    while shift != 0 && !value.is_zero() {
-        let step = shift.clamp(-512, 512);
-        *value *= pow2_factor::<T>(step);
-        shift -= step;
-    }
-}
-
-/// Multiplies every Taylor coefficient of `value` by `2^shift`, see [`scale_pow2_in_place`].
-fn scale_pow2<T: FloatLike, X: DamperNumber<T>>(mut value: X, shift: i32) -> X {
-    for coefficient in value.coefficients_mut() {
-        scale_pow2_in_place(coefficient, shift);
-    }
-    value
-}
-
-/// The binary exponent `Σ_k α_k s_k` of the monomial `t^α` when each variable `t_k` is rescaled
-/// by `2^(s_k)`, for the exponents `s_k` of `variable_pow2`.
-fn monomial_pow2(monomial: &[usize], variable_pow2: &[i32]) -> i32 {
-    monomial
-        .iter()
-        .zip(variable_pow2)
-        .map(|(&order, &pow2)| order as i32 * pow2)
-        .sum()
-}
-
-/// Multiplies the Taylor coefficient of each monomial `t^α` of `value` by
-/// `2^(shift + Σ_k α_k s_k)`, see [`monomial_pow2`] and [`scale_pow2_in_place`].
-fn scale_monomials_pow2<T: FloatLike, X: DamperNumber<T>>(
-    mut value: X,
-    shift: i32,
-    variable_pow2: &[i32],
-) -> X {
-    let shifts = value
-        .monomials()
-        .iter()
-        .map(|monomial| shift + monomial_pow2(monomial, variable_pow2))
-        .collect_vec();
-    for (coefficient, shift) in value.coefficients_mut().iter_mut().zip(shifts) {
-        scale_pow2_in_place(coefficient, shift);
-    }
-    value
-}
-
-/// The binary exponents `s_k` of the derivative variables `t_k` of `value` with
-/// `|2^shift c_α| < 2^(1 + Σ_k α_k s_k)` for every non-constant Taylor coefficient `c_α` that
-/// binary64 represents: rescaling each `t_k` by `2^(s_k)` bounds those coefficients of
-/// `2^shift value` by two. A variable whose coefficients all vanish keeps `s_k = 0`.
-///
-/// Each `s_k` is the largest `⌈(e_α + shift)/|α|⌉` over the monomials that contain `t_k`, with the
-/// binary exponent `e_α` of `c_α`, so `Σ_k α_k s_k ≥ e_α + shift`. The variables are rescaled
-/// separately, so the derivatives in one variable never underflow against those in another.
-fn variable_pow2_bounds<T: FloatLike, X: DamperNumber<T>>(value: &X, shift: i32) -> Vec<i32> {
-    let monomials = value.monomials();
-    let mut bounds: Vec<Option<i32>> = vec![None; monomials[0].len()];
-    for (monomial, coefficient) in monomials.iter().zip(value.coefficients()) {
-        let degree = monomial.iter().sum::<usize>() as i32;
-        let Some(pow2) = binary_exponent(coefficient).filter(|_| degree > 0) else {
-            continue;
-        };
-        let bound = (pow2 + shift + degree - 1).div_euclid(degree);
-        for (variable_bound, &order) in bounds.iter_mut().zip(*monomial) {
-            if order > 0 {
-                *variable_bound = Some(variable_bound.map_or(bound, |known| known.max(bound)));
-            }
-        }
-    }
-    bounds.into_iter().map(|bound| bound.unwrap_or(0)).collect()
-}
-
-/// `2^shift Σ_j 2^(e_j) x_j` of the terms `(x_j, e_j)` of `terms`, which must not be empty.
-///
-/// The terms are summed relative to the binary exponent of the largest one, so none overflows
-/// before the sum is complete, and a term only underflows where it is negligible against that
-/// largest one. The sum then takes its binary exponent back exactly.
-fn sum_pow2_terms<T: FloatLike>(terms: &[(&F<T>, i32)], shift: i32) -> F<T> {
-    let reference = terms
-        .iter()
-        .filter_map(|(term, pow2)| binary_exponent(term).map(|exponent| exponent + pow2))
-        .max()
-        .unwrap_or(0);
-    let mut sum = terms[0].0.zero();
-    for (term, pow2) in terms {
-        let mut term = (*term).clone();
-        scale_pow2_in_place(&mut term, pow2 - reference);
-        sum += term;
-    }
-    scale_pow2_in_place(&mut sum, reference + shift);
-    sum
-}
-
-/// The largest binary exponent `|k|` that [`BinaryScaled::exp`] takes out of an exponential.
-///
-/// It keeps every binary exponent of the damper arithmetic within `i32` and every scaling loop
-/// short. Below `2^-(2^20)`, no damper coefficient is representable in binary64 or double-double
-/// precision, whatever derivatives multiply the exponential back up, whereas a wider exponent
-/// range keeps the rest `e^(x₀ - k ln 2)` of a smaller exponential in its mantissa.
-const MAX_EXPONENTIAL_POW2: i32 = 1 << 20;
-
-/// The significant bits of the head of `ln 2` in [`BinaryScaled::exp`]: with the 21 bits of
-/// every `|k| ≤` [`MAX_EXPONENTIAL_POW2`], its products `k ln2_head` fill at most the 53 bits of
-/// a binary64 significand, and so are exact in every precision.
-const LN2_HEAD_BITS: i32 = 32;
-
-/// A damper number `2^exponent · mantissa`, whose integer binary exponent keeps an exponentially
-/// small profile representable, together with every Taylor coefficient that the derivatives of
-/// its position later multiply back up.
-struct BinaryScaled<X> {
-    mantissa: X,
-    exponent: i32,
-}
-
-impl<X> BinaryScaled<X> {
-    /// One, shaped like `like`.
-    fn one<T: FloatLike>(like: &X) -> Self
-    where
-        X: DamperNumber<T>,
-    {
-        Self {
-            mantissa: like.one(),
-            exponent: 0,
-        }
-    }
-
-    /// `e^x = 2^k e^(x - k ln 2)` with `k = ⌈x₀/ln 2⌉` of the scalar value `x₀`, so the mantissa
-    /// `e^(x₀ - k ln 2)` lies in `(1/2, 1]` and never underflows, unless `k` falls below
-    /// `-`[`MAX_EXPONENTIAL_POW2`]. `None` where the mantissa still underflows, where every
-    /// coefficient of the damper vanishes in the precision at hand.
-    ///
-    /// `ln 2` takes the precision of `x`, split into a head of [`LN2_HEAD_BITS`] significant bits
-    /// and its tail. Every `k ln2_head` is exact, and so is its difference to `x₀` within a factor
-    /// of two of it, so the reduction rounds only the small `k ln2_tail`. The mantissa is then
-    /// `e^(x₀ - kδ)` for the rounding `δ` of `ln 2` itself, whose `|kδ|` stays below half an ulp
-    /// of `x₀`: the exponential is as precise as an argument rounded to the precision of `x`
-    /// allows, with no further rounding of the product `k ln 2`.
-    fn exp<T: FloatLike>(exponent: X) -> Option<Self>
-    where
-        X: DamperNumber<T>,
-    {
-        let x0 = exponent.value();
-        let ln2 = x0.from_usize(2).ln();
-        let ln2_head = scale_pow2(
-            scale_pow2(ln2.clone(), LN2_HEAD_BITS).floor(),
-            -LN2_HEAD_BITS,
-        );
-        let ln2_tail = ln2.clone() - &ln2_head;
-        let bound = f64::from(MAX_EXPONENTIAL_POW2);
-        let pow2 = (-(-x0.clone() / &ln2).floor())
-            .into_ff64()
-            .0
-            .clamp(-bound, bound) as i32;
-        let k = x0.from_i64(i64::from(pow2));
-        let remainder = (x0.clone() - k.clone() * ln2_head) - k * ln2_tail;
-        let mantissa = exponent.with_value(remainder).taylor_exp();
-        (!mantissa.value().is_zero()).then_some(Self {
-            mantissa,
-            exponent: pow2,
-        })
-    }
-
-    /// `self · factor`, whose mantissa then has its scalar value in `[1, 2)` where binary64
-    /// represents it, so a product of many small factors never underflows.
-    fn times<T: FloatLike>(self, factor: X) -> Self
-    where
-        X: DamperNumber<T>,
-    {
-        let mantissa = self.mantissa * factor;
-        match binary_exponent(mantissa.value()) {
-            Some(pow2) => Self {
-                mantissa: scale_pow2(mantissa, -pow2),
-                exponent: self.exponent + pow2,
-            },
-            None => Self {
-                mantissa,
-                exponent: self.exponent,
-            },
-        }
-    }
-
-    /// `self / denominator`, see [`DamperNumber::div_scalar`].
-    fn div_scalar<T: FloatLike>(self, denominator: &F<T>) -> Self
-    where
-        X: DamperNumber<T>,
-    {
-        Self {
-            mantissa: self.mantissa.div_scalar(denominator),
-            exponent: self.exponent,
-        }
-    }
 }
 
 /// The profile `φ` of the sliver position `u` that a damper takes.
@@ -501,93 +252,66 @@ enum SliverProfile {
     /// The smooth bump `exp(-u²R² - u²/(1-u²))`, which is flat at the sliver edge.
     Smooth,
     /// The hard-sliver profile `b̃_N` of the edge order `N`, see
-    /// [`TaylorPosition::scaled_hard_profile`].
+    /// [`TaylorPosition::hard_profile`].
     Hard(usize),
 }
 
-/// The dimensionless position `u = Δ/W` of a radius strictly inside a UV sliver of width `W`, with
-/// the scalar `gap = 1 - u₀²` of its value `u₀`, the edge ratio `R = W/σ` of the sliver to its
-/// Gaussian width `σ`, and the setting `s` of a dynamic width `W = s r*`.
+/// The dimensionless position `u = Δ/W` of a radius strictly inside a UV sliver of width `W`, as a
+/// Taylor series in the derivative variables of the radius, with the scalar `gap = 1 - u₀²` of its
+/// value `u₀`, the edge ratio `R = W/σ` of the sliver to its Gaussian width `σ`, and the setting
+/// `s` of a dynamic width `W = s r*`.
 ///
 /// Every intermediate of the dampers built from it is dimensionless: `u`, `R` and the finite `R²`
-/// of validated settings, see [`Self::pole_dampers`].
-struct SliverPosition<T: FloatLike, X> {
-    u: X,
+/// of validated settings. Each Taylor coefficient carries a binary exponent of its own, see
+/// [`WideFloat`], so none overflows or underflows, whatever the scales of the radii, of their
+/// derivatives and of the settings.
+struct SliverPosition<'a, T: FloatLike, X> {
+    /// The radius, whose Taylor shape the dampers take.
+    radius: &'a X,
+    /// The Taylor shape of the radius.
+    shape: TaylorShape<'a>,
+    /// The Taylor coefficients of `u`.
+    u: Vec<WideFloat<T>>,
     gap: F<T>,
     ratio: F<T>,
     dynamic_width: Option<F<T>>,
 }
 
-/// The binary exponents of the Taylor variables of [`SliverPosition::pole_dampers`]: the position
-/// offset `u - u₀ = 2^-position μ` and the threshold shift `ζ = 2^-threshold ξ`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct TaylorUnits {
-    position: i32,
-    threshold: i32,
-}
-
-impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
+impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
     /// The position of `radius` around `radius_star`, or `None` on or beyond the sliver edge.
+    ///
+    /// `u = (r - r*)/W` divides by the width by long division, see [`WideSeries`]: the scalar
+    /// `u₀ = Δ₀/W₀` is correctly rounded, so an interior `|u₀| < 1` never rounds onto the edge as
+    /// through the rounded reciprocal `1/W₀`, and a dynamic width `W = s r*` never forms the powers
+    /// of the derivatives of `r*` that its reciprocal series carries: a position `r = c r*` keeps
+    /// vanishing derivatives exactly zero.
     fn new(
-        radius: &X,
+        radius: &'a X,
         radius_star: &X,
         e_cm: &F<T>,
         settings: &UVLocalisationSettings,
     ) -> Option<Self> {
-        let normalizing_scale = if settings.dynamic_width {
-            radius_star.clone()
-        } else {
-            radius.constant(e_cm)
-        };
-        let sliver_setting = radius.constant(&F::from_f64(settings.sliver_width));
-        // Normalize the width W = s N of the setting s and the scale N by exact powers of two
-        // before multiplying and dividing. The scale shrinks into [1/4, 1/2) and the setting into
-        // [1, 2), so the width unit lies in [1/4, 1). Shifting the dual scale rather than the
-        // scalar setting bounds every component of the scaled scale, and of the width unit after
-        // it, by |N_k / N_0|: no intermediate overflows unless the relative width derivative
-        // W_k / W_0 = N_k / N_0 does. Δ = r - r* takes the same shift, which keeps its components
-        // below |Δ_k / W_0|.
-        let (width_unit, delta_scaled) = match (
-            binary_exponent(normalizing_scale.value()),
-            binary_exponent_f64(settings.sliver_width),
-        ) {
-            (Some(norm_exp), Some(setting_exp)) => {
-                let width_unit = scale_pow2(normalizing_scale, -(norm_exp + 2))
-                    * scale_pow2(sliver_setting, -setting_exp);
-                let delta_scaled =
-                    scale_pow2(radius.clone() - radius_star, -(norm_exp + setting_exp + 2));
-                (width_unit, delta_scaled)
-            }
-            _ => (
-                normalizing_scale * sliver_setting,
-                radius.clone() - radius_star,
-            ),
-        };
-        let w0 = width_unit.value().clone();
-        if delta_scaled.value().abs().partial_cmp(&w0) != Some(Ordering::Less) {
-            return None;
-        }
-        // Divide by the scalar value `w0` of the width unit directly, component by component: a
-        // division by a constant hyperdual multiplies by the rounded reciprocal `1/w0`, which can
-        // round an interior `|u| < 1` onto the edge `|u| = 1`. A dynamic width then divides by
-        // `W/w0 = 1 + (W - w0)/w0`, whose value is exactly one: `u` keeps the correctly rounded
-        // scalar quotient, and no `1/w0²` amplifies the derivatives of the reciprocal.
-        let delta_over_w0 = delta_scaled.div_scalar(&w0);
+        let shape = TaylorShape::new(radius);
+        let series = |value: &X| WideSeries::from_floats(&shape, value.coefficients());
+        let setting = WideFloat::new(F::from_f64(settings.sliver_width));
+        let delta = series(radius) - &series(radius_star);
         let u = if settings.dynamic_width {
-            let relative_width = radius.one() + (width_unit - radius.constant(&w0)).div_scalar(&w0);
-            delta_over_w0 / relative_width
+            delta / &(series(radius_star) * &setting)
         } else {
-            delta_over_w0
+            delta / &(&WideFloat::new(e_cm.clone()) * &setting)
         };
+        let u0 = u.value().to_float();
+        let u = u.into_coefficients();
         // The factored `(1 - u₀)(1 + u₀)` avoids the cancellation of `1 - u₀²` at the edge.
-        let u0 = u.value();
-        let gap = (u0.one() - u0) * (u0.one() + u0);
+        let gap = (u0.one() - &u0) * (u0.one() + &u0);
         (gap > gap.zero()).then(|| {
             let ratio = uv_sliver_edge_ratio(radius.value(), settings);
             let dynamic_width = settings
                 .dynamic_width
                 .then(|| ratio.one() * F::from_f64(settings.sliver_width));
             Self {
+                radius,
+                shape,
                 u,
                 gap,
                 ratio,
@@ -602,190 +326,123 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
     }
 
     /// The dampers `[h_{-1}, …, h_{-count}]` of `profile` at this position, with
-    /// `h_{-k} = Σ_{j<k} [ζ^j] φ(u(ζ))` for the moving position `u(ζ) = u(1-ζ)` of a fixed width
-    /// and `u(1-ζ)/(1 + suζ)` of a dynamic width, see
+    /// `h_{-k} = H_k(u) = Σ_{j<k} [ζ^j] g(u, ζ)` for `g = φ(m)` at the moving position
+    /// `m(u, ζ) = u(1-ζ)` of a fixed width and `u(1-ζ)/(1 + suζ)` of a dynamic width, see
     /// [`ThresholdDamperProfile::raised_pole_dampers`].
     ///
-    /// The coefficients are evaluated as Taylor series at the scalar position `u₀`, in the offset
-    /// `u - u₀ = 2^-p μ` and in `ζ = 2^-Z ξ`, and composed with the dual offset
-    /// `μ(t) = 2^p (u(t) - u₀)`. Exact powers of two keep every intermediate of the scale of the
-    /// profile and of its Taylor coefficients, see [`Self::taylor_units`]:
-    /// - `2^-p ≤ min(1, 1/R, (1-u₀²)/2)` resolves the Gaussian width `1/R` and the distance to the
-    ///   sliver edge, so the `μ`-coefficients of `u²R²`, `(1-u²)/(1-u₀²)` and `u²/(1-u²)` grow at
-    ///   most like those of the Gaussian at `u₀`. `Z` likewise bounds the `ξ`-derivative of `u(ζ)`
-    ///   by `2^-p`, and the `ξ`-coefficients of `suζ` by one.
-    /// - The exponentials and powers of the profile take their binary exponent `E` out, see
-    ///   [`BinaryScaled`] and [`TaylorPosition::scaled_profile`].
-    /// - Rescaling each derivative variable `t_k` by `2^(s_k)` bounds the coefficients of `μ(t)` by
-    ///   two, see [`variable_pow2_bounds`].
+    /// The values `H_k(u₀)` sum the `ζ`-coefficients of `g` at the scalar position `u₀`. Their
+    /// derivatives do not: `∂_u m = (1-ζ)/(1 + suζ)²`, so `H_k' = Σ_{j<k} [ζ^j] (1-ζ) F` with
+    /// `F(u, ζ) = φ'(m)/(1 + suζ)²` telescopes to the single coefficient
+    /// `H_k'(u) = [ζ^(k-1)] F(u, ζ)`. Near the pole the separate terms `[ζ^j] ∂_u g` are `O(u)`,
+    /// whereas `H_k' = O(u^(2k-3))` for a fixed width, so their sum would round away every digit
+    /// of a representable derivative that the single coefficient keeps.
     ///
-    /// The coefficient of `t^α` in `[ζ^j] φ` is then `2^(E + jZ + Σ_k α_k s_k)` times that of the
-    /// composition of these normalized series, and each damper sums its terms `j` at the binary
-    /// exponent of the largest one, see [`sum_pow2_terms`]. No intermediate overflows or underflows
-    /// unless a damper coefficient does: `h_{-k}` keeps every finite derivative that the
-    /// derivatives of `u` give it, where its exponential underflows at `u₀`, where the separate
-    /// terms of its sum overflow, and where the derivatives of `u` overflow once multiplied by the
-    /// edge ratio or the dynamic-width setting.
+    /// Both are Taylor series at `u₀`, in the offset `δu = u - u₀` and in `ζ`, which compose with
+    /// the dual offset `u(t) - u₀` of the position:
+    /// `h_{-k}(t) = H_k(u₀) + Σ_{i≥1} [δu^(i-1) ζ^(k-1)] F (u(t) - u₀)^i / i`. Each Taylor
+    /// coefficient carries a binary exponent of its own, see [`WideFloat`], so no intermediate
+    /// overflows or underflows unless a damper coefficient does: `h_{-k}` keeps every finite
+    /// derivative that the derivatives of `u` give it, where its exponential underflows at `u₀`,
+    /// where the separate terms of its sum overflow, where the derivatives of `u` or of the moving
+    /// position overflow, and where one derivative variable carries coefficients at very different
+    /// scales.
     fn pole_dampers(&self, profile: SliverProfile, count: usize) -> Vec<X> {
-        let taylor_order = self.u.taylor_order();
-        let degree = count - 1;
-        let units = self.taylor_units();
-        let Some(scaled) = self.taylor_coefficients(profile, taylor_order, degree, units) else {
-            return vec![self.u.zero(); count];
-        };
-        let offset = self.u.clone() - self.u.constant(self.u.value());
-        let variable_pow2 = variable_pow2_bounds(&offset, units.position);
-        let normalizing_pow2 = variable_pow2.iter().map(|pow2| -pow2).collect_vec();
-        let scaled_offset = scale_monomials_pow2(offset, units.position, &normalizing_pow2);
-        let shape = scaled.mantissa.monomials();
-        let coefficient = |orders: [usize; 2]| {
-            let index = shape
-                .iter()
-                .position(|component| component[..] == orders[..])
-                .expect("the rectangular shape has every Taylor coefficient");
-            self.u.constant(&scaled.mantissa.values[index])
-        };
-        // `Σ_i [μ^i ξ^j] φ μ(t)^i` for each power `j` of the threshold shift.
-        let compositions = (0..=degree)
-            .map(|power| {
-                (0..=taylor_order).rev().fold(self.u.zero(), |sum, order| {
-                    sum * &scaled_offset + coefficient([order, power])
-                })
-            })
-            .collect_vec();
-        let shifts = self
-            .u
-            .monomials()
-            .iter()
-            .map(|monomial| scaled.exponent + monomial_pow2(monomial, &variable_pow2))
-            .collect_vec();
-        (1..=count)
-            .map(|terms| {
-                let mut damper = self.u.zero();
-                for (index, (value, shift)) in damper
-                    .coefficients_mut()
-                    .iter_mut()
-                    .zip(&shifts)
-                    .enumerate()
-                {
-                    let powers = compositions[..terms]
-                        .iter()
-                        .zip(0..)
-                        .map(|(composition, power)| {
-                            (&composition.coefficients()[index], power * units.threshold)
-                        })
-                        .collect_vec();
-                    *value = sum_pow2_terms(&powers, *shift);
-                }
-                damper
-            })
-            .collect()
-    }
-
-    /// The binary exponents `p` and `Z` of the Taylor variables of [`Self::pole_dampers`]: the
-    /// smallest non-negative ones with `2^-p ≤ 1/R` and `2^-p ≤ (1-u₀²)/2`, and with
-    /// `2^-Z |u₀(1 + s|u₀|)| ≤ 2^-p` and `2^-Z s max(|u₀|, 2^-p) ≤ 1` for a dynamic width, or
-    /// `2^-Z |u₀| ≤ 2^-p` for a fixed one, up to a factor of two.
-    fn taylor_units(&self) -> TaylorUnits {
-        let position = [
-            binary_exponent(&self.ratio).map(|pow2| pow2 + 1),
-            binary_exponent(&self.gap).map(|pow2| 1 - pow2),
-        ]
-        .into_iter()
-        .flatten()
-        .fold(0, i32::max);
-        let u0 = self.u.value().abs();
-        let (speed, denominator) = match &self.dynamic_width {
-            Some(setting) => {
-                let step = scale_pow2(u0.one(), -position);
-                let speed = u0.clone() * (u0.one() + setting.clone() * &u0);
-                (speed, Some(setting.clone() * u0.max(step)))
+        let taylor_order = self.shape.degree();
+        let monomials = mixed_derivative_shape(&[taylor_order.saturating_sub(1), count - 1]);
+        let zeros = vec![self.gap.zero(); monomials.len()];
+        let unit = HyperDual::from_values(monomials, zeros);
+        let taylor = TaylorShape::new(&unit);
+        let ProfileTaylor { value, slope } = self.taylor_coefficients(profile, &taylor);
+        let zero = value.value().zero();
+        let offset = WideSeries::new(&self.shape, self.u.clone()).with_value(zero.clone());
+        let mut level = zero.clone();
+        let mut dampers = Vec::with_capacity(count);
+        for terms in 1..=count {
+            level += value.coefficient(&[0, terms - 1]);
+            let mut damper = WideSeries::constant(&self.shape, zero.clone());
+            for order in (1..=taylor_order).rev() {
+                let derivative = slope.coefficient(&[order - 1, terms - 1]) / &zero.integer(order);
+                damper = damper * &offset + &derivative;
             }
-            None => (u0, None),
-        };
-        let threshold = [
-            binary_exponent(&speed).map(|pow2| pow2 + 1 + position),
-            denominator
-                .as_ref()
-                .and_then(binary_exponent)
-                .map(|pow2| pow2 + 1),
-        ]
-        .into_iter()
-        .flatten()
-        .fold(0, i32::max);
-        TaylorUnits {
-            position,
-            threshold,
+            damper = damper * &offset + &level;
+            dampers.push(damper.to_damper(self.radius));
         }
+        dampers
     }
 
-    /// The scaled profile of [`TaylorPosition::scaled_profile`] at the position `u₀ + 2^-p μ`,
-    /// moved by `ζ = 2^-Z ξ`, as a Taylor series in `μ` to order `taylor_order` and in `ξ` to order
-    /// `degree` on the rectangular shape of both orders, or `None` where it underflows.
-    fn taylor_coefficients(
+    /// The profile `g = φ(m)` and the derivative `F = φ'(m)/(1 + suζ)²` of
+    /// [`Self::pole_dampers`] at the moving position `m(u₀ + δu, ζ)`, as Taylor series in `δu`
+    /// and `ζ` of the orders of `taylor`.
+    fn taylor_coefficients<'s>(
         &self,
         profile: SliverProfile,
-        taylor_order: usize,
-        degree: usize,
-        units: TaylorUnits,
-    ) -> Option<BinaryScaled<HyperDual<F<T>>>> {
-        let u0 = self.u.value();
-        let shape = mixed_derivative_shape(&[taylor_order, degree]);
-        let zeros = vec![u0.zero(); shape.len()];
-        let unit = HyperDual::from_values(shape, zeros);
-        // The Taylor variable `index`, or zero if it has no Taylor orders.
-        let variable = |index: usize, order: usize| {
-            if order > 0 {
-                unit.variable(index, u0.zero())
-            } else {
-                unit.clone()
-            }
-        };
-        let one = new_constant(&unit, &u0.one());
-        let u = new_constant(&unit, u0) + scale_pow2(variable(0, taylor_order), -units.position);
-        let xi = variable(1, degree);
-        let zeta = scale_pow2(xi.clone(), -units.threshold);
-        let moved = match &self.dynamic_width {
-            // `suζ = (2^-Z s) u ξ`, whose scaled setting stays representable.
+        taylor: &'s TaylorShape<'s>,
+    ) -> ProfileTaylor<'s, T> {
+        let reference = &self.gap;
+        let one = WideSeries::constant(taylor, WideFloat::new(reference.one()));
+        let u = WideSeries::variable(taylor, 0, reference) + &self.u[0];
+        let zeta = WideSeries::variable(taylor, 1, reference);
+        let (moved, lift) = match &self.dynamic_width {
             Some(setting) => {
-                let scaled_setting = scale_pow2(setting.clone(), -units.threshold);
-                u.clone() * (one.clone() - zeta) / (one.clone() + u * xi * &scaled_setting)
+                let lift = one.clone() + &(u.clone() * &zeta * &WideFloat::new(setting.clone()));
+                (u * &(one.clone() - &zeta) / &lift, Some(lift))
             }
-            None => u * (one.clone() - zeta),
+            None => (u * &(one.clone() - &zeta), None),
         };
         // The shift leaves the scalar position, and its factored gap, unchanged.
-        let gap = (one - moved.clone() * &moved).with_value(self.gap.clone());
+        let gap = (one - &(moved.clone() * &moved)).with_value(WideFloat::new(self.gap.clone()));
         let position = TaylorPosition {
             u: moved,
             gap,
             ratio: self.ratio.clone(),
         };
-        position.scaled_profile(profile)
+        let ProfileTaylor { value, slope } = position.profile(profile);
+        let slope = match lift {
+            Some(lift) => slope / &(lift.clone() * &lift),
+            None => slope,
+        };
+        ProfileTaylor { value, slope }
     }
 }
 
-/// A sliver position `u` and its `gap = 1 - u²` as Taylor series in the normalized variables of
-/// [`SliverPosition::pole_dampers`], with the edge ratio `R` of the sliver.
-struct TaylorPosition<T: FloatLike> {
-    u: HyperDual<F<T>>,
-    gap: HyperDual<F<T>>,
+/// A sliver position `u` and its `gap = 1 - u²` as Taylor series in the variables of
+/// [`SliverPosition::taylor_coefficients`], with the edge ratio `R` of the sliver.
+struct TaylorPosition<'s, T: FloatLike> {
+    u: WideSeries<'s, T>,
+    gap: WideSeries<'s, T>,
     ratio: F<T>,
 }
 
-impl<T: FloatLike> TaylorPosition<T> {
-    /// The profile `φ` at this position as `2^exponent · mantissa`, or `None` where its
-    /// exponential underflows even with its binary exponent taken out, see [`BinaryScaled::exp`].
+/// A profile `φ` and its derivative `φ'` as Taylor series at a [`TaylorPosition`].
+struct ProfileTaylor<'s, T: FloatLike> {
+    value: WideSeries<'s, T>,
+    slope: WideSeries<'s, T>,
+}
+
+impl<'s, T: FloatLike> TaylorPosition<'s, T> {
+    /// The profile `φ` and its derivative `φ'` at this position.
     ///
-    /// Where the smooth bump underflows, its derivatives, the exponential times powers of
-    /// `1/(1-u²)`, are zero too rather than `0·∞`.
-    fn scaled_profile(&self, profile: SliverProfile) -> Option<BinaryScaled<HyperDual<F<T>>>> {
-        let Self { u, gap, ratio } = self;
-        let scaled = u.clone() * ratio;
-        let gaussian = scaled.clone() * &scaled;
+    /// Where an exponential of the profile vanishes even with its binary exponent taken out, see
+    /// [`WideFloat::exp`], every derivative that it multiplies vanishes too rather than `0·∞`.
+    fn profile(&self, profile: SliverProfile) -> ProfileTaylor<'s, T> {
         match profile {
-            SliverProfile::Smooth => BinaryScaled::exp(-(gaussian + u.clone() * u / gap)),
-            SliverProfile::Hard(order) => self.scaled_hard_profile(order, gaussian),
+            SliverProfile::Smooth => self.smooth_profile(),
+            SliverProfile::Hard(order) => self.hard_profile(order),
         }
+    }
+
+    /// The smooth bump `φ = exp(-u²R² - u²/(1-u²))`, with `φ' = -2u (R² + 1/(1-u²)²) φ`.
+    fn smooth_profile(&self) -> ProfileTaylor<'s, T> {
+        let Self { u, gap, ratio } = self;
+        let edge = WideFloat::new(ratio.square());
+        let scaled = u.clone() * &WideFloat::new(ratio.clone());
+        let gaussian = scaled.clone() * &scaled;
+        let value = (-(gaussian + &(u.clone() * u / gap))).exp();
+        let inverse_gap = WideSeries::constant(u.shape(), edge.one()) / gap;
+        let slope = -(u.clone() * &edge.integer(2))
+            * &((inverse_gap.clone() * &inverse_gap) + &edge)
+            * &value;
+        ProfileTaylor { value, slope }
     }
 
     /// The hard-sliver profile of edge order `N`,
@@ -810,34 +467,65 @@ impl<T: FloatLike> TaylorPosition<T> {
     /// the equivalent `(1-u²)^N S_N((1-u²)R²) / S_N(R²)`, which stays finite as `R → 0`, where
     /// `b̃_N → (1-u²)^N`, and where `P(N, R²)` underflows at a large `N`. Beyond, `P(N, R²)` exceeds
     /// a third, and so does `P(N, y)` for `y = (1-u²)R² > N - 1/2`, while below,
-    /// `exp(-u²R²) P(N, y) = e^(-R²) y^N S_N(y)/N!`. The powers `(1-u²)^N` and `y^N/N!` take their
-    /// binary exponents out factor by factor, so neither underflows, see [`BinaryScaled::times`].
-    fn scaled_hard_profile(
-        &self,
-        order: usize,
-        gaussian: HyperDual<F<T>>,
-    ) -> Option<BinaryScaled<HyperDual<F<T>>>> {
+    /// `exp(-u²R²) P(N, y) = e^(-R²) y^N S_N(y)/N!`.
+    ///
+    /// The derivative follows from `d(e^y P(N, y))/dy = e^y P(N, y) + y^(N-1)/(N-1)!` with
+    /// `exp(-u²R²) = e^(-R²) e^y`: `φ' = -2uR² (φ + e^(-R²) y^(N-1)/((N-1)! P(N, R²)))` for
+    /// `N ≥ 1`, and `φ' = -2uR² φ` for `N = 0`. Up to `R² = N - 1/2` it is
+    /// `φ' = -2u (R² φ + N (1-u²)^(N-1)/S_N(R²))`, which never divides by `R²`. Both terms are
+    /// positive at the scalar position.
+    fn hard_profile(&self, order: usize) -> ProfileTaylor<'s, T> {
         let Self { u, gap, ratio } = self;
         let edge = ratio.square();
         let bound = gamma_series_bound(order, &edge);
-        let scaled_gap = gap.clone() * &edge;
+        let wide_edge = WideFloat::new(edge.clone());
+        let y = gap.clone() * &wide_edge;
+        let scalar = TaylorShape::scalar();
+        let scalar_edge = WideSeries::constant(&scalar, wide_edge.clone());
+        let one = WideSeries::constant(u.shape(), wide_edge.one());
+        let minus_two_u = -(u.clone() * &wide_edge.integer(2));
         if edge <= bound {
-            let series = gamma_series(order, &scaled_gap).div_scalar(&gamma_series(order, &edge));
-            let power = (0..order).fold(BinaryScaled::one(u), |power, _| power.times(gap.clone()));
-            return Some(power.times(series));
-        }
-        let normalization = edge.one() - regularized_upper_gamma(order, &edge);
-        let numerator = if scaled_gap.value() <= &bound {
-            let mut numerator = BinaryScaled::exp(u.constant(&-edge.clone()))?;
-            for j in 1..=order {
-                numerator = numerator.times(scaled_gap.clone().div_scalar(&edge.from_usize(j)));
+            let normalization = gamma_series(order, &scalar_edge).value().clone();
+            let series = gamma_series(order, &y) / &normalization;
+            if order == 0 {
+                let slope = minus_two_u * &wide_edge * &series;
+                return ProfileTaylor {
+                    value: series,
+                    slope,
+                };
             }
-            numerator.times(gamma_series(order, &scaled_gap))
+            let lower_power = (1..order).fold(one, |power, _| power * gap);
+            let value = lower_power.clone() * gap * &series;
+            let edge_term = lower_power * &(&wide_edge.integer(order) / &normalization);
+            let slope = minus_two_u * &((value.clone() * &wide_edge) + &edge_term);
+            return ProfileTaylor { value, slope };
+        }
+        let normalization = &wide_edge.one() - regularized_upper_gamma(order, &scalar_edge).value();
+        // `e^(-R²) y^(N-1)/(N-1)!`, whose binary exponent keeps it where `e^(-R²)` underflows.
+        let tail = (1..order).fold(
+            WideSeries::constant(u.shape(), WideFloat::exp(&-edge.clone())),
+            |tail, j| tail * &y / &wide_edge.integer(j),
+        );
+        let numerator = if y.value().to_float() <= bound {
+            let power = if order == 0 {
+                tail.clone()
+            } else {
+                tail.clone() * &y / &wide_edge.integer(order)
+            };
+            power * &gamma_series(order, &y)
         } else {
-            let lower_gamma = u.constant(&edge.one()) - regularized_upper_gamma(order, &scaled_gap);
-            BinaryScaled::exp(-gaussian)?.times(lower_gamma)
+            let scaled = u.clone() * &WideFloat::new(ratio.clone());
+            let lower_gamma = one - &regularized_upper_gamma(order, &y);
+            (-(scaled.clone() * &scaled)).exp() * &lower_gamma
         };
-        Some(numerator.div_scalar(&normalization))
+        let value = numerator / &normalization;
+        let bracket = if order == 0 {
+            value.clone()
+        } else {
+            value.clone() + &(tail / &normalization)
+        };
+        let slope = minus_two_u * &wide_edge * &bracket;
+        ProfileTaylor { value, slope }
     }
 }
 
@@ -963,13 +651,14 @@ impl<'a> ThresholdDamperProfile<'a> {
     /// `η = uζ`, `H_k(u) = Σ_{j<k} [ζ^j] φ(u(1-ζ)/(1 + suζ))`: the first `k` Taylor coefficients of
     /// a function of `ζ` that is one at `ζ = 1`.
     ///
-    /// Those coefficients are evaluated in a normalized Taylor arithmetic at the scalar position
-    /// and composed with the dual offset of the position, see [`SliverPosition::pole_dampers`],
-    /// exactly as the simple-pole damper of a hard sliver: no intermediate carries the scale of the
-    /// dual derivatives, of the edge ratio or of the dynamic-width setting, and the binary
-    /// exponents of the profile come back in exact powers of two. `H_k` keeps every finite
-    /// derivative that the derivatives of `u` give it, even where its exponential underflows at the
-    /// scalar position or the separate terms of its sum overflow.
+    /// Those coefficients are evaluated at the scalar position and composed with the dual offset
+    /// of the position through `H_k'(u) = [ζ^(k-1)] φ'(m)/(1 + suζ)²`, see
+    /// [`SliverPosition::pole_dampers`], exactly as the simple-pole damper of a hard sliver. Every
+    /// Taylor coefficient carries a binary exponent of its own, so no intermediate overflows or
+    /// underflows with the scale of the dual derivatives, of the edge ratio or of the
+    /// dynamic-width setting, and the derivatives take no difference of the terms of the sum.
+    /// `H_k` keeps every finite derivative that the derivatives of `u` give it, even where its
+    /// exponential underflows at the scalar position or the separate terms of its sum overflow.
     pub(crate) fn raised_pole_dampers<T: FloatLike, X: DamperNumber<T>>(
         &self,
         radius: &X,
@@ -2699,9 +2388,49 @@ mod tests {
         );
     }
 
+    /// Asserts `|actual - expected| ≤ tolerance |expected|` in the precision `T`, so a vanishing
+    /// `expected` requires an exact zero.
+    fn assert_relative_in<T: FloatLike>(
+        actual: &F<T>,
+        expected: &F<T>,
+        tolerance: f64,
+        context: &str,
+    ) {
+        assert!(
+            (actual.clone() - expected).abs() <= expected.abs() * exact::<T>(tolerance),
+            "{context}: {actual} is not {expected}"
+        );
+    }
+
     /// The dampers `[h_{-1}, …, h_{-p_max}]` of a side at the LU derivative order `n > 0`, in the
-    /// precision `T`, along the radius `r(t) = r₀ + r₁ t` of `line = [r₀, r₁, a]` around the
-    /// fixed threshold `a`. The simple-pole damper is that of the runtime.
+    /// precision `T`, at the radius and threshold of the Taylor coefficients `radius` and
+    /// `threshold` in `t`, which zeros complete to the order `n`. The simple-pole damper is that of
+    /// the runtime.
+    fn taylor_dampers<T: FloatLike>(
+        settings: &UVLocalisationSettings,
+        lu_derivative_order: usize,
+        max_pole_order: usize,
+        [radius, threshold]: [&[F<T>]; 2],
+        e_cm: &F<T>,
+    ) -> Vec<HyperDual<F<T>>> {
+        let shape = HyperDual::<F<T>>::new(simple_n_deriv_shape(lu_derivative_order));
+        let series = |coefficients: &[F<T>]| {
+            let mut values = vec![e_cm.zero(); lu_derivative_order + 1];
+            values[..coefficients.len()].clone_from_slice(coefficients);
+            new_from_values(&shape, &values)
+        };
+        let (radius, threshold) = (series(radius), series(threshold));
+        let profile = ThresholdDamperProfile::new(settings, lu_derivative_order, max_pole_order);
+        let dampers = pole_dampers(&profile, &radius, &threshold, e_cm);
+        assert_eq!(
+            dampers[0].values,
+            profile.simple_pole_damper(&radius, &threshold, e_cm).values
+        );
+        dampers
+    }
+
+    /// The [`taylor_dampers`] along the radius `r(t) = r₀ + r₁ t` of `line = [r₀, r₁, a]` around
+    /// the fixed threshold `a`.
     fn line_dampers<T: FloatLike>(
         settings: &UVLocalisationSettings,
         lu_derivative_order: usize,
@@ -2709,22 +2438,13 @@ mod tests {
         [radius, slope, threshold]: [f64; 3],
         e_cm: f64,
     ) -> Vec<HyperDual<F<T>>> {
-        let shape = HyperDual::<F<T>>::new(simple_n_deriv_shape(lu_derivative_order));
-        let mut values = vec![exact(0.0); lu_derivative_order + 1];
-        values[0] = exact(radius);
-        values[1] = exact(slope);
-        let radius = new_from_values(&shape, &values);
-        let threshold = new_constant(&radius, &exact(threshold));
-        let e_cm = exact(e_cm);
-        let profile = ThresholdDamperProfile::new(settings, lu_derivative_order, max_pole_order);
-        let dampers = pole_dampers(&profile, &radius, &threshold, &e_cm);
-        assert_eq!(
-            dampers[0].values,
-            profile
-                .simple_pole_damper(&radius, &threshold, &e_cm)
-                .values
-        );
-        dampers
+        taylor_dampers(
+            settings,
+            lu_derivative_order,
+            max_pole_order,
+            [&[exact(radius), exact(slope)], &[exact(threshold)]],
+            &exact(e_cm),
+        )
     }
 
     /// The dampers `[h_{-1}, …, h_{-p_max}]` of a side at the LU derivative order zero, in the
@@ -2826,44 +2546,66 @@ mod tests {
         assert_reported(binary64[1].values[3].0, -19_839.197_72, 1.0e-5, "h_-2");
     }
 
-    /// The offset of the dual position takes binary exponents of its own, so its derivative
-    /// `u' = 1/W` stays finite where `R u' = 1/σ` overflows. Along `r(t) = 4σ + t` around
-    /// `a = σ = 2^-1025`, a fixed hard sliver of `W = 32σ` at `n = 1` and `p_max = 2` has
-    /// `v = 3 + 2^1025 t`, `h_{-1} = e^(-v²)` and `h_{-2} = e^(-v²)(1 + 2v²)`, so
-    /// `h_{-1} = [1, -6 · 2^1025] e^(-9)` and `h_{-2} = [19, -102 · 2^1025] e^(-9)`, with
-    /// `h_{-2}' = -4.5258003e306`.
+    /// Each Taylor coefficient of the dual position takes a binary exponent of its own, so its
+    /// derivative `u' = 1/W` stays finite where `u'` or `R u' = 1/σ` overflows binary64. Along
+    /// `r(t) = (v₀ + 1)σ + t` around `a = σ`, a fixed hard sliver of `W = 32σ` at `n = 1` and
+    /// `p_max = 2` has `v = v₀ + t/σ`, `h_{-1} = e^(-v²)` and `h_{-2} = e^(-v²)(1 + 2v²)`, so
+    /// - at `σ = 2^-1025` and `v₀ = 3`, `h_{-1} = [1, -6 · 2^1025] e^(-9)` and
+    ///   `h_{-2} = [19, -102 · 2^1025] e^(-9)`, with `h_{-2}' = -4.5258003e306`;
+    /// - at the subnormal `σ = 2^-1030` and `v₀ = 4`, where `u' = 2^1025`,
+    ///   `h_{-1} = [1, -8 · 2^1030] e^(-16)` and `h_{-2} = [33, -248 · 2^1030] e^(-16)`, with
+    ///   `h_{-2}' = -3.2109645e305`.
     #[test]
     fn dampers_keep_derivatives_beyond_the_inverse_gaussian_width() {
-        let sigma = pow2(-1025);
-        let reported = UVLocalisationSettings {
-            sliver_width: 32.0 * sigma,
-            gaussian_width: sigma,
-            ..Default::default()
-        };
         let scaled = UVLocalisationSettings {
             sliver_width: 32.0,
             gaussian_width: 1.0,
             ..Default::default()
         };
-        let line = [4.0 * sigma, 1.0, sigma];
-        let binary64 = line_dampers::<f64>(&scaled, 1, 2, line, sigma);
-        let quad = line_dampers::<Q>(&scaled, 1, 2, line, sigma);
-        let reported_dampers = line_dampers::<f64>(&reported, 1, 2, line, 1.0);
-        for (damper, reported_damper) in binary64.iter().zip(&reported_dampers) {
-            assert_eq!(damper.values, reported_damper.values);
-        }
-
-        let ln2 = q(2.0).ln();
-        for (index, coefficients) in [[1.0, -6.0], [19.0, -102.0]].iter().enumerate() {
-            for (order, coefficient) in coefficients.iter().enumerate() {
-                let expected = (q(1025.0 * order as f64) * ln2 - q(9.0)).exp() * q(*coefficient);
-                let context = format!("h_-{}, order {order}", index + 1);
-                let binary64 = exact(binary64[index].values[order].0);
-                assert_relative(binary64, expected, 1.0e-14, &context);
-                assert_relative(quad[index].values[order], expected, 1.0e-28, &context);
+        let cases = [
+            (
+                1025,
+                3.0,
+                [[1.0, -6.0], [19.0, -102.0]],
+                [-4.525_800_3e306, 1.0e299],
+            ),
+            (
+                1030,
+                4.0,
+                [[1.0, -8.0], [33.0, -248.0]],
+                [-3.210_964_5e305, 1.0e298],
+            ),
+        ];
+        for (exponent, position, coefficients, [reported_slope, digit]) in cases {
+            let sigma = pow2(-exponent);
+            let reported = UVLocalisationSettings {
+                sliver_width: 32.0 * sigma,
+                gaussian_width: sigma,
+                ..Default::default()
+            };
+            let line = [(position + 1.0) * sigma, 1.0, sigma];
+            let binary64 = line_dampers::<f64>(&scaled, 1, 2, line, sigma);
+            let quad = line_dampers::<Q>(&scaled, 1, 2, line, sigma);
+            let reported_dampers = line_dampers::<f64>(&reported, 1, 2, line, 1.0);
+            for (damper, reported_damper) in binary64.iter().zip(&reported_dampers) {
+                assert_eq!(damper.values, reported_damper.values, "σ = 2^-{exponent}");
             }
+
+            let ln2 = q(2.0).ln();
+            let gaussian = -q(position) * q(position);
+            for (index, coefficients) in coefficients.iter().enumerate() {
+                for (order, coefficient) in coefficients.iter().enumerate() {
+                    let expected = (q(f64::from(exponent) * order as f64) * ln2 + gaussian).exp()
+                        * q(*coefficient);
+                    let context = format!("σ = 2^-{exponent}, h_-{}, order {order}", index + 1);
+                    let binary64 = exact(binary64[index].values[order].0);
+                    assert_relative(binary64, expected, 1.0e-14, &context);
+                    assert_relative(quad[index].values[order], expected, 1.0e-28, &context);
+                }
+            }
+            let context = format!("σ = 2^-{exponent}, h_-2'");
+            assert_reported(binary64[1].values[1].0, reported_slope, digit, &context);
         }
-        assert_reported(binary64[1].values[1].0, -4.525_800_3e306, 1.0e299, "h_-2'");
     }
 
     /// [`DamperNumber::taylor_exp`] weights each term by `|j|/|p| ≤ 1` before its product, so no
@@ -2923,33 +2665,85 @@ mod tests {
         assert_reported(binary64[0].values[2].0, -8.219_864_3e307, 1.0e300, "h_-1");
     }
 
-    /// The threshold shift `ζ = 2^-Z ξ` takes a binary exponent of its own, so the raised dampers
-    /// of a dynamic width stay finite where the derivatives of `su(ζ)` overflow. Around
-    /// `a = 2^-520` with `s = 2^525` and `σ = 2^520 a`, so `W = 32`, `R = 32` and `R²u² = 100` at
-    /// `r = 10`, `u = 0.3125`, a hard sliver of `p_max = 3` has the profile `φ = e^(-R²u²)`, whose
-    /// `P`-ratio is one to `e^(-924)` at the edge orders `N = 2` and `3`. With `c = su = Δ/a`,
-    /// `u(ζ) = u(1 - ζ)/(1 + cζ) = u(1 - (1+c)ζ + c(1+c)ζ² + …)`, so
-    /// `[ζ¹] φ(u(ζ)) = 2R²u²(1+c) φ` and
-    /// `[ζ²] φ(u(ζ)) = u²(1+c)((2R⁴u² - R²)(1+c) - 2R²c) φ`, which gives
-    /// `h_{-3} = 8.6340295e275`. The same closed forms hold along `r(t) = 10 + t` at `n = 1`,
-    /// where `u' = 1/W`.
+    /// Each Taylor coefficient takes a binary exponent of its own, so the coefficients of one
+    /// variable keep their precision however far apart their scales lie. Along
+    /// `r(t) = 1.25 + 2^-620 t + 2^1000 t²` around `a = 1`, a fixed hard sliver of `W = 32` and
+    /// `σ = 1` at `n = 2` and `p_max = 2` has `v = 0.25 + 2^-620 t + 2^1000 t²`, so with
+    /// `E = e^(-1/16)`, `h_{-1} = e^(-v²) = [1, -2^-621, -2^999 - 0.875 · 2^-1240] E` and
+    /// `h_{-2} = e^(-v²)(1 + 2v²) = [1.125, 0.4375 · 2^-620, 0.4375 · 2^1000 + 0.515625 · 2^-1240] E`,
+    /// with `h_{-1}' = -1.0795165e-187`. The terms in `2^-1240` lie `2^-2240` below the others.
     #[test]
-    fn dynamic_raised_pole_dampers_keep_coefficients_beyond_their_threshold_shift() {
-        let threshold = pow2(-520);
+    fn dampers_keep_taylor_coefficients_of_spread_scales() {
         let settings = UVLocalisationSettings {
-            sliver_width: pow2(525),
-            gaussian_width: pow2(520),
-            dynamic_width: true,
+            sliver_width: 32.0,
+            gaussian_width: 1.0,
             ..Default::default()
         };
-        // `[h_{-1}, h_{-2}, h_{-3}]` along `r(t) = 10 + t` with the settings `s` and `g`, ordered
-        // so that no intermediate overflows.
-        let closed_forms = |s: F<Q>, g: F<Q>| {
-            let width = s * exact(threshold);
-            let u0 = (q(10.0) - exact(threshold)) / width;
+        let radius = [1.25, pow2(-620), pow2(1000)];
+        let binary64 = taylor_dampers::<f64>(
+            &settings,
+            2,
+            2,
+            [&radius.map(exact), &[exact(1.0)]],
+            &exact(1.0),
+        );
+        let quad = taylor_dampers::<Q>(
+            &settings,
+            2,
+            2,
+            [&radius.map(exact), &[exact(1.0)]],
+            &exact(1.0),
+        );
+        let [slope, curvature] = [radius[1], radius[2]].map(exact::<Q>);
+        let gaussian = (-q(0.0625)).exp();
+        let expected = [
+            [q(1.0), -q(0.5) * slope, -q(0.5) * curvature],
+            [q(1.125), q(0.4375) * slope, q(0.4375) * curvature],
+        ];
+        for (index, expected) in expected.iter().enumerate() {
+            for (order, expected) in expected.iter().enumerate() {
+                let expected = gaussian * *expected;
+                let context = format!("h_-{}, order {order}", index + 1);
+                assert_relative(
+                    exact(binary64[index].values[order].0),
+                    expected,
+                    1.0e-14,
+                    &context,
+                );
+                assert_relative(quad[index].values[order], expected, 1.0e-28, &context);
+            }
+        }
+        assert_reported(
+            binary64[0].values[1].0,
+            -1.079_516_5e-187,
+            1.0e-194,
+            "h_-1'",
+        );
+    }
+
+    /// Each Taylor coefficient in the threshold shift `ζ` takes a binary exponent of its own, so
+    /// the raised dampers of a dynamic width stay finite where the coefficients of `su(ζ)`
+    /// overflow, and keep each coefficient where a common scale would underflow the others. Around
+    /// the threshold `a` with the width `W = sa` and the edge ratio `R = s/g`, a hard sliver of
+    /// `p_max = 3` whose `P`-ratio is one to `e^(-900)` at its edge orders has the profile
+    /// `φ = e^(-R²u²)`. With `c = su = Δ/a`, `u(ζ) = u(1 - ζ)/(1 + cζ) = u(1 - (1+c)ζ + c(1+c)ζ²
+    /// + …)`, so `[ζ¹] φ(u(ζ)) = 2R²u²(1+c) φ` and
+    /// `[ζ²] φ(u(ζ)) = u²(1+c)((2R⁴u² - R²)(1+c) - 2R²c) φ`. The same closed forms hold along
+    /// `r(t) = r + t` at `n = 1`, where `u' = 1/W`.
+    /// - At `a = 2^-520`, `s = 2^525` and `g = 2^520`, so `W = 32` and `R = 32`, the radius
+    ///   `r = 10` has `u = 0.3125`, `R²u² = 100` and `h_{-3} = 8.6340295e275`.
+    /// - At `a = 2^-600`, `s = 2^600` and `g = 2^595`, so `W = 1` and `R = 32`, the radius
+    ///   `r = 2^-300` has `u = 2^-300 - 2^-600` and `1 + c = 2^300`, so
+    ///   `h_{-3} = 1 - 3R²(1 - 2^-300)² + O(2^-290) = -3071`.
+    #[test]
+    fn dynamic_raised_pole_dampers_keep_coefficients_beyond_their_threshold_shift() {
+        // `[h_{-1}, h_{-2}, h_{-3}]` along `r(t) = radius + t` around `threshold` with the
+        // settings `s` and `g`, ordered so that no intermediate overflows.
+        let closed_forms = |s: F<Q>, g: F<Q>, radius: F<Q>, threshold: F<Q>| {
+            let width = s * threshold;
             let u = new_from_values(
                 &HyperDual::new(simple_n_deriv_shape(1)),
-                &[u0, q(1.0) / width],
+                &[(radius - threshold) / width, q(1.0) / width],
             );
             let one = new_constant(&u, &q(1.0));
             let r2 = s / g * (s / g);
@@ -2964,40 +2758,217 @@ mod tests {
             let h2 = gaussian.clone() + gaussian.clone() * first;
             [gaussian, h2.clone(), h2 + second]
         };
-        let exact_settings =
-            closed_forms(exact(settings.sliver_width), exact(settings.gaussian_width));
-        // Quad precision takes the decimal value of each setting, see [`F::from_f64`].
-        let decimal_settings = closed_forms(
-            F::from_f64(settings.sliver_width),
-            F::from_f64(settings.gaussian_width),
-        );
+        let cases = [
+            ([525, 520, -520], 10.0, [8.634_029_5e275, 1.0e268]),
+            ([600, 595, -600], pow2(-300), [-3071.0, 1.0e-9]),
+        ];
+        for ([sliver, gaussian, threshold], radius, [reported, digit]) in cases {
+            let threshold = pow2(threshold);
+            let settings = UVLocalisationSettings {
+                sliver_width: pow2(sliver),
+                gaussian_width: pow2(gaussian),
+                dynamic_width: true,
+                ..Default::default()
+            };
+            let (s, g) = (settings.sliver_width, settings.gaussian_width);
+            let exact_settings = closed_forms(exact(s), exact(g), exact(radius), exact(threshold));
+            // Quad precision takes the decimal value of each setting, see [`F::from_f64`].
+            let decimal_settings = closed_forms(
+                F::from_f64(s),
+                F::from_f64(g),
+                exact(radius),
+                exact(threshold),
+            );
 
-        let binary64 = scalar_dampers::<f64>(&settings, 3, 10.0, threshold);
-        let quad = scalar_dampers::<Q>(&settings, 3, 10.0, threshold);
-        for index in 0..3 {
-            let context = format!("h_-{}", index + 1);
-            let expected = exact_settings[index].values[0];
-            assert_relative(exact(binary64[index].0), expected, 1.0e-13, &context);
-            let expected = decimal_settings[index].values[0];
-            assert_relative(quad[index], expected, 1.0e-26, &context);
+            let binary64 = scalar_dampers::<f64>(&settings, 3, radius, threshold);
+            let quad = scalar_dampers::<Q>(&settings, 3, radius, threshold);
+            for index in 0..3 {
+                let context = format!("s = 2^{sliver}, h_-{}", index + 1);
+                let expected = exact_settings[index].values[0];
+                assert_relative(exact(binary64[index].0), expected, 1.0e-13, &context);
+                let expected = decimal_settings[index].values[0];
+                assert_relative(quad[index], expected, 1.0e-26, &context);
+            }
+            let context = format!("s = 2^{sliver}, h_-3");
+            assert_reported(binary64[2].0, reported, digit, &context);
+
+            let line = [radius, 1.0, threshold];
+            let binary64 = line_dampers::<f64>(&settings, 1, 3, line, 1.0);
+            let quad = line_dampers::<Q>(&settings, 1, 3, line, 1.0);
+            for index in 0..3 {
+                for order in 0..2 {
+                    let context =
+                        format!("s = 2^{sliver}, h_-{} at n = 1, order {order}", index + 1);
+                    let expected = exact_settings[index].values[order];
+                    assert_relative(
+                        exact(binary64[index].values[order].0),
+                        expected,
+                        1.0e-13,
+                        &context,
+                    );
+                    let expected = decimal_settings[index].values[order];
+                    assert_relative(quad[index].values[order], expected, 1.0e-26, &context);
+                }
+            }
         }
-        assert_reported(binary64[2].0, 8.634_029_5e275, 1.0e268, "h_-3");
+    }
 
-        let line = [10.0, 1.0, threshold];
-        let binary64 = line_dampers::<f64>(&settings, 1, 3, line, 1.0);
-        let quad = line_dampers::<Q>(&settings, 1, 3, line, 1.0);
-        for index in 0..3 {
-            for order in 0..2 {
-                let context = format!("h_-{} at n = 1, order {order}", index + 1);
-                let expected = exact_settings[index].values[order];
-                assert_relative(
-                    exact(binary64[index].values[order].0),
-                    expected,
-                    1.0e-13,
-                    &context,
-                );
-                let expected = decimal_settings[index].values[order];
-                assert_relative(quad[index].values[order], expected, 1.0e-26, &context);
+    /// A dynamic width divides the Taylor series of the sliver position `u = Δ/(sa)` by long
+    /// division, whose coefficients take binary exponents of their own, rather than multiplying by
+    /// a reciprocal of `sa` whose derivatives overflow. Along `a(t) = 1 + 2^600 t` and
+    /// `r(t) = 2a(t)`, a dynamic hard sliver of `s = 32` and `g = 1` keeps `u = 1/32` and
+    /// `R²u² = 1`, so at `n = 2` and `p_max = 2` the dampers `h_{-1} = φ = e^(-1)` and
+    /// `h_{-2} = φ + 2R²u²(1 + su) φ = 5e^(-1)` have exactly vanishing derivatives.
+    #[test]
+    fn dynamic_sliver_positions_divide_their_taylor_series() {
+        fn check<T: FloatLike>(tolerance: f64) {
+            let settings = UVLocalisationSettings {
+                sliver_width: 32.0,
+                gaussian_width: 1.0,
+                dynamic_width: true,
+                ..Default::default()
+            };
+            let one = exact::<T>(1.0);
+            let radius = [exact(2.0), exact(pow2(601))];
+            let threshold = [one.clone(), exact(pow2(600))];
+            let dampers = taylor_dampers(&settings, 2, 2, [&radius, &threshold], &one);
+            let gaussian = (-one.clone()).exp();
+            for (index, factor) in [1, 5].into_iter().enumerate() {
+                let context = format!("h_-{}", index + 1);
+                let values = &dampers[index].values;
+                let expected = gaussian.clone() * one.from_usize(factor);
+                assert_relative_in(&values[0], &expected, tolerance, &context);
+                assert_eq!(values[1..], [one.zero(), one.zero()], "{context}");
+            }
+        }
+        check::<f64>(1.0e-15);
+        check::<Q>(1.0e-28);
+        check::<ArbPrec>(pow2(-990));
+    }
+
+    /// The derivatives of the raised dampers follow from `H_k'(u) = [ζ^(k-1)] φ'(m)/(1 + suζ)²`
+    /// rather than from the sum of the derivatives of their terms, which cancel near the pole.
+    /// Along `r(t) = 1 + 2^-b + 2^(3b) t` around `a = σ = 1`, a fixed hard sliver of `W = 64` at
+    /// `p_max = 3` has the Gaussian position `v = 2^-b + 2^(3b) t`, where `h_{-1} = e^(-v²)`,
+    /// `h_{-2} = e^(-v²)(1 + 2v²)` and `h_{-3} = e^(-v²)(1 + v² + 2v⁴)`. Their first coefficients
+    /// `h_{-1}' = -2^(2b+1) e^(-v²)`, `h_{-2}' = (2^(2b+1) - 4) e^(-v²)` and
+    /// `h_{-3}' = (6 - 4v²) e^(-v²) ≈ 6` hold at `n = 1` and `2`, and the second ones
+    /// `[t²] h_{-k} = 2^(6b) e^(-v²) [2v² - 1, 1 - 8v² + 4v⁴, 9v² - 16v⁴ + 4v⁶]` at `n = 2`.
+    /// Binary64 and double-double precision keep them at `b = 30`, and 1000-bit precision at
+    /// `b = 600`, whose rate `2^(3b)` exceeds the binary64 range.
+    #[test]
+    fn raised_pole_dampers_keep_their_derivatives_near_the_pole() {
+        /// The slope `h_{-3}'` at `n = 1`, after checking every coefficient.
+        fn check<T: FloatLike>(b: i32, tolerance: f64) -> f64 {
+            let settings = UVLocalisationSettings {
+                sliver_width: 64.0,
+                gaussian_width: 1.0,
+                ..Default::default()
+            };
+            let one = exact::<T>(1.0);
+            let int = |value: usize| one.from_usize(value);
+            let v = exact::<T>(pow2(-b));
+            let scale = exact::<T>(pow2(b));
+            let rate = scale.clone() * &scale * &scale;
+            let radius = [one.clone() + &v, rate.clone()];
+            let v2 = v.clone() * &v;
+            let v4 = v2.clone() * &v2;
+            let v6 = v4.clone() * &v2;
+            let pole = scale.clone() * &scale;
+            let curvature = rate.clone() * &rate;
+            let expected = [
+                [
+                    one.clone(),
+                    -(pole.clone() * int(2)),
+                    (v2.clone() * int(2) - &one) * &curvature,
+                ],
+                [
+                    one.clone() + &(v2.clone() * int(2)),
+                    pole.clone() * int(2) - &int(4),
+                    (one.clone() - &(v2.clone() * int(8)) + &(v4.clone() * int(4))) * &curvature,
+                ],
+                [
+                    one.clone() + &v2 + &(v4.clone() * int(2)),
+                    int(6) - &(v2.clone() * int(4)),
+                    (v2.clone() * int(9) - &(v4.clone() * int(16)) + &(v6 * int(4))) * &curvature,
+                ],
+            ];
+            let gaussian = (-v2).exp();
+            let mut slope = 0.0;
+            for n in [1, 2] {
+                let dampers =
+                    taylor_dampers(&settings, n, 3, [&radius, std::slice::from_ref(&one)], &one);
+                for (index, expected) in expected.iter().enumerate() {
+                    for (order, expected) in expected.iter().enumerate().take(n + 1) {
+                        let context = format!("b = {b}, n = {n}, h_-{}, order {order}", index + 1);
+                        let expected = gaussian.clone() * expected;
+                        let actual = &dampers[index].values[order];
+                        assert_relative_in(actual, &expected, tolerance, &context);
+                    }
+                }
+                if n == 1 {
+                    slope = dampers[2].values[1].into_ff64().0;
+                }
+            }
+            slope
+        }
+        assert_reported(check::<f64>(30, 1.0e-14), 6.0, 1.0e-13, "b = 30, h_-3'");
+        check::<Q>(30, 1.0e-28);
+        assert_reported(
+            check::<ArbPrec>(600, pow2(-990)),
+            6.0,
+            1.0e-13,
+            "b = 600, h_-3'",
+        );
+    }
+
+    /// The Taylor coefficients of every raised damper are those of `H_k'(u) = [ζ^(k-1)] F(u, ζ)`
+    /// with `F = φ'(m)/(1 + suζ)²`, which no cancellation between the orders of `ζ` degrades.
+    /// Hard and smooth slivers with a fixed and a dynamic width at `n = 2` and `p_max = 3`, with
+    /// the edge ratios `R = 1/2` and `5/2` on both branches of the hard profile and the Gaussian
+    /// `R = 64`, have in binary64 the central finite differences of their 1000-bit dampers, near
+    /// the pole `u = ±2^-30` and away from it. The step `2^-200` keeps the differences exact far
+    /// below binary64 precision.
+    #[test]
+    fn raised_pole_dampers_take_the_finite_differences_of_their_profiles() {
+        let one = exact::<ArbPrec>(1.0);
+        let two = one.from_usize(2);
+        let step = exact::<ArbPrec>(pow2(-200));
+        for edge_ratio in [0.5, 2.5, 64.0] {
+            for settings in sliver_combinations(edge_ratio, 1.0) {
+                let profile = ThresholdDamperProfile::new(&settings, 2, 3);
+                let dampers = |radius: F<ArbPrec>| pole_dampers(&profile, &radius, &one, &one);
+                // At `a = σ = 1`, fixed and dynamic widths alike are `W = R`.
+                for position in [pow2(-30), -pow2(-30), pow2(-8), 0.3125, 0.75] {
+                    let radius = 1.0 + edge_ratio * position;
+                    let binary64 = line_dampers::<f64>(&settings, 2, 3, [radius, 1.0, 1.0], 1.0);
+                    let center = exact::<ArbPrec>(radius);
+                    let [minus, value, plus] =
+                        [center.clone() - &step, center.clone(), center + &step].map(&dampers);
+                    for (index, binary64) in binary64.iter().enumerate() {
+                        let slope = (plus[index].clone() - &minus[index]) / (two.clone() * &step);
+                        let curvature = (plus[index].clone() - &(value[index].clone() * &two)
+                            + &minus[index])
+                            / (two.clone() * &step * &step);
+                        for (order, expected) in
+                            [&value[index], &slope, &curvature].into_iter().enumerate()
+                        {
+                            let context = format!(
+                                "smooth = {}, dynamic = {}, R = {edge_ratio}, u = {position:e}, \
+                                 h_-{}, order {order}",
+                                settings.smooth_sliver,
+                                settings.dynamic_width,
+                                index + 1
+                            );
+                            let actual = binary64.values[order].0;
+                            let expected = expected.into_ff64().0;
+                            assert!(
+                                (actual - expected).abs() <= 1.0e-13 * expected.abs(),
+                                "{context}: {actual:e} is not {expected:e}"
+                            );
+                        }
+                    }
+                }
             }
         }
     }
@@ -3014,7 +2985,7 @@ mod tests {
             let one = exact::<T>(1.0);
             let digits = -one.epsilon().into_ff64().0.ln();
             for order in [1, 10, 178, 1000] {
-                let terms = gamma_series_terms(order, &one);
+                let terms = gamma_series_terms(order, &gamma_series_bound(order, &one), 0);
                 let bound = 16.0 + 2.0 * ((order + 1) as f64 * digits).sqrt();
                 assert!(
                     terms as f64 <= bound,
@@ -3052,6 +3023,100 @@ mod tests {
                 index + 1
             );
         }
+    }
+
+    /// [`gamma_series`] sums as many terms as the Taylor coefficient of the highest total degree
+    /// `D` of its argument needs: the derivatives `S_N^(D) ∝ S_(N+D)` converge as slowly as the
+    /// order `N + D`, so the degree `D` takes its first `D` terms on top of those of the value. At
+    /// `σ = a = 1` and `W = 15.921875`, so that `R² = 253.506… > N - 1/2` at the edge order
+    /// `N = 254` of `n = 0` and `p_max = 255`, the radius `r = 1 + W/2`, so `u = 1/2`, has the
+    /// profile `φ(m) = g^N S_N(R²g)/S_N(R²)` of `g = 1 - m² = 3/4 + ζ/2 - ζ²/4` along
+    /// `m = u(1 - ζ)`, so that `h_{-255} = Σ_i N! R^(2i) Σ_(j<255) [ζ^j] g^(N+i)/((N+i)! S_N(R²))
+    /// = -26.29340076`, summed here in 1000-bit precision. Its terms `[ζ^j] φ` reach `8·10^13`
+    /// with `Σ_j |[ζ^j] φ| = 1.6·10^15`, a condition of `6·10^13` that leaves binary64 with
+    /// `-26.70`: each precision keeps `h_{-255}` to the rounding of those terms.
+    #[test]
+    fn hard_profiles_sum_their_gamma_series_to_the_degree_of_their_argument() {
+        let order = 254;
+        let y0 = exact::<f64>(0.75 * 15.921_875 * 15.921_875);
+        let value_terms = gamma_series_terms(order, &y0, 0);
+        for degree in [1, 10, 100, 254] {
+            let terms = gamma_series_terms(order, &y0, degree);
+            assert!(
+                terms >= degree + value_terms,
+                "{terms} terms of S_{order} at the degree {degree}, {value_terms} at zero"
+            );
+        }
+
+        let one = exact::<ArbPrec>(1.0);
+        let edge = exact::<ArbPrec>(15.921_875);
+        let y = edge.clone() * &edge;
+        let gap = [0.75, 0.5, -0.25].map(exact::<ArbPrec>);
+        // `g^(N+i)` up to `ζ^N`, whose coefficients stay below `1.5^(N+i)` in magnitude.
+        let times_gap = |power: &[F<ArbPrec>]| -> Vec<F<ArbPrec>> {
+            (0..=order)
+                .map(|j| {
+                    (0..=j.min(2))
+                        .fold(one.zero(), |sum, l| sum + &(power[j - l].clone() * &gap[l]))
+                })
+                .collect()
+        };
+        let mut power = vec![one.zero(); order + 1];
+        power[0] = one.clone();
+        for _ in 0..order {
+            power = times_gap(&power);
+        }
+        // The terms `i ≥ 1500` lie below `1.5^(N+i) N! R^(2i)/(N+i)! < 2^-1700`.
+        let mut weight = one.clone();
+        let mut normalization = one.zero();
+        let mut coefficients = vec![one.zero(); order + 1];
+        for i in 1..=1500 {
+            normalization += &weight;
+            for (coefficient, power) in coefficients.iter_mut().zip(&power) {
+                *coefficient += &(power.clone() * &weight);
+            }
+            weight = weight * &y / one.from_usize(order + i);
+            power = times_gap(&power);
+        }
+        let sum = |terms: &mut dyn Iterator<Item = F<ArbPrec>>| {
+            terms.fold(one.zero(), |sum, term| sum + &term) / &normalization
+        };
+        let reference = sum(&mut coefficients.iter().cloned());
+        let magnitude = sum(&mut coefficients.iter().map(|c| c.abs()));
+
+        let settings = UVLocalisationSettings {
+            sliver_width: 15.921_875,
+            gaussian_width: 1.0,
+            ..Default::default()
+        };
+        let radius = 1.0 + 15.921_875 / 2.0;
+        let binary64 = scalar_dampers::<f64>(&settings, order + 1, radius, 1.0)[order];
+        let quad = scalar_dampers::<Q>(&settings, order + 1, radius, 1.0)[order];
+        let arbitrary = scalar_dampers::<ArbPrec>(&settings, order + 1, radius, 1.0)[order].clone();
+        // The reference in double-double parts, far below the quad-precision rounding.
+        let leading = reference.into_ff64().0;
+        let trailing = (reference.clone() - &exact(leading)).into_ff64().0;
+        let errors = [
+            ((binary64 - exact(leading)).0, binary64.epsilon().0),
+            (
+                (quad - exact(leading) - exact(trailing)).into_ff64().0,
+                quad.epsilon().into_ff64().0,
+            ),
+        ];
+        let magnitude64 = magnitude.into_ff64().0;
+        for (precision, (error, epsilon)) in ["binary64", "quad"].into_iter().zip(errors) {
+            assert!(
+                error.abs() <= 64.0 * epsilon * magnitude64,
+                "{precision}: h_-255 is off by {error:e}"
+            );
+        }
+        assert!(
+            (arbitrary.clone() - &reference).abs()
+                <= one.from_usize(64) * one.epsilon() * &magnitude,
+            "h_-255: {arbitrary} is not {reference}"
+        );
+        assert_reported(quad.into_ff64().0, -26.293_400_76, 1.0e-8, "h_-255");
+        assert_reported(arbitrary.into_ff64().0, -26.293_400_76, 1.0e-8, "h_-255");
     }
 
     /// A hard profile keeps the finite derivatives of its powers and regularized gamma functions
@@ -3126,45 +3191,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// Exact binary scalings keep within the exponent range of each precision: binary64 flushes a
-    /// shift by `-10^5` to zero, while the wide exponent range of [`ArbPrec`] scales there and back
-    /// exactly. [`BinaryScaled::exp`] clamps its binary exponent at `-2^20` and keeps the rest
-    /// `e^(x₀ + 2^20 ln 2)` of `x₀ = -10^6` in its mantissa, while binary64 gives `None` for
-    /// `x₀ = -10^308`, far beyond the `i32` range of `x₀/ln 2`, and keeps `e^(-2000)` as
-    /// `2^-2885 e^(-2000 + 2885 ln 2)`.
-    #[test]
-    fn binary_scalings_respect_the_exponent_range_of_each_precision() {
-        let mut flushed = F(1.5);
-        scale_pow2_in_place(&mut flushed, -100_000);
-        assert_eq!(flushed, F(0.0));
-
-        let wide = exact::<ArbPrec>(1.5);
-        let mut scaled = wide.clone();
-        scale_pow2_in_place(&mut scaled, 100_000);
-        assert_eq!(binary_exponent(&scaled), None);
-        scale_pow2_in_place(&mut scaled, -100_000);
-        assert_eq!(scaled, wide);
-
-        let x0 = exact::<ArbPrec>(-1.0e6);
-        let scaled = BinaryScaled::exp::<ArbPrec>(x0.clone())
-            .expect("the wide exponent range keeps e^(-10^6)");
-        assert_eq!(scaled.exponent, -MAX_EXPONENTIAL_POW2);
-        let mut value = scaled.mantissa;
-        scale_pow2_in_place(&mut value, scaled.exponent);
-        let expected = x0.exp();
-        assert!(
-            ((value.clone() - &expected) / &expected).abs() <= exact(1.0e-290),
-            "{value} is not {expected}"
-        );
-
-        assert!(BinaryScaled::exp::<f64>(F(-1.0e308)).is_none());
-        let scaled = BinaryScaled::exp::<f64>(F(-2000.0)).expect("e^(-2000) has a mantissa");
-        assert_eq!(scaled.exponent, -2885);
-        assert!(scaled.mantissa > F(0.5) && scaled.mantissa <= F(1.0));
-        let exponent = scaled.mantissa.ln() + F(f64::from(scaled.exponent)) * F(2.0).ln();
-        assert!((exponent.0 + 2000.0).abs() <= 1.0e-12, "{exponent}");
     }
 
     #[test]
@@ -3794,7 +3820,7 @@ mod tests {
                     &radius_star,
                     &F(1.0),
                 );
-                (position.map(|position| position.u.values[0].0), damper)
+                (position.map(|position| position.u[0].to_float().0), damper)
             };
 
         // W = 105/128 r* with r* = 1 and r = r' = 23/128 + 2^-53, so u = -1 + 2^-46/105 rounds to
@@ -3952,19 +3978,20 @@ mod tests {
                 gaussian_width,
                 ..Default::default()
             };
-            let position = |u: f64| {
+            let damper = |u: f64, order: usize| {
                 let shape = HyperDual::new(simple_n_deriv_shape(1));
                 let radius = new_from_values(&shape, &[radius_star + q(u), q(1.0)]);
                 let fixed_star = new_constant(&radius, &radius_star);
                 SliverPosition::new(&radius, &fixed_star, &e_cm, &settings)
                     .expect("every sampled position lies inside the sliver")
+                    .damp(SliverProfile::Hard(order))
+                    .values[0]
             };
             for order in 0..=4 {
-                let center = position(0.0).damp(SliverProfile::Hard(order)).values[0];
+                let center = damper(0.0, order);
                 assert!((center - q(1.0)).abs().into_ff64().0 < 1.0e-30, "{center}");
                 if order >= 1 {
-                    let [near, nearer] = [2.0e-8, 1.0e-8]
-                        .map(|gap| position(1.0 - gap).damp(SliverProfile::Hard(order)).values[0]);
+                    let [near, nearer] = [2.0e-8, 1.0e-8].map(|gap| damper(1.0 - gap, order));
                     let ratio = (nearer / near).into_ff64().0;
                     let expected = 0.5_f64.powi(order as i32);
                     assert!(
