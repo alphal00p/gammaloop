@@ -290,18 +290,22 @@ pub struct GammaloopSymbols {
     pub radius_star_left: Symbol,
     pub uv_damp_plus_left: Symbol,
     pub uv_damp_minus_left: Symbol,
+    /// The damper `raised_damp_plus_left(k)` of the raised threshold pole of order `k` at the
+    /// positive radius of the left LU threshold side.
     pub raised_damp_plus_left: Symbol,
+    /// The damper `raised_damp_minus_left(k)` of the raised threshold pole of order `k` at the
+    /// mirrored radius of the left LU threshold side.
     pub raised_damp_minus_left: Symbol,
-    pub raised_damp_slope_plus_left: Symbol,
-    pub raised_damp_slope_minus_left: Symbol,
     pub radius_right: Symbol,
     pub radius_star_right: Symbol,
     pub uv_damp_plus_right: Symbol,
     pub uv_damp_minus_right: Symbol,
+    /// The damper `raised_damp_plus_right(k)` of the raised threshold pole of order `k` at the
+    /// positive radius of the right LU threshold side.
     pub raised_damp_plus_right: Symbol,
+    /// The damper `raised_damp_minus_right(k)` of the raised threshold pole of order `k` at the
+    /// mirrored radius of the right LU threshold side.
     pub raised_damp_minus_right: Symbol,
-    pub raised_damp_slope_plus_right: Symbol,
-    pub raised_damp_slope_minus_right: Symbol,
     pub thermal_distribution: Symbol,
     pub thermal_weight_wrapper: Symbol,
     pub inverse_temperature: Symbol,
@@ -1012,16 +1016,12 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     uv_damp_minus_left: symbol!("damp_minus_left"),
     raised_damp_plus_left: symbol!("raised_damp_plus_left"),
     raised_damp_minus_left: symbol!("raised_damp_minus_left"),
-    raised_damp_slope_plus_left: symbol!("raised_damp_slope_plus_left"),
-    raised_damp_slope_minus_left: symbol!("raised_damp_slope_minus_left"),
     radius_right: symbol!("r_right"),
     radius_star_right: symbol!("r⃰_right"),
     uv_damp_plus_right: symbol!("damp_plus_right"),
     uv_damp_minus_right: symbol!("damp_minus_right"),
     raised_damp_plus_right: symbol!("raised_damp_plus_right"),
     raised_damp_minus_right: symbol!("raised_damp_minus_right"),
-    raised_damp_slope_plus_right: symbol!("raised_damp_slope_plus_right"),
-    raised_damp_slope_minus_right: symbol!("raised_damp_slope_minus_right"),
     thermal_distribution: three_dimensional_reps::symbols::thermal_distribution_symbol(),
     thermal_weight_wrapper: *three_dimensional_reps::symbols::THERMAL_WEIGHT_WRAPPER,
     inverse_temperature: symbol!("β"),

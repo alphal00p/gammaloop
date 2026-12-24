@@ -38,7 +38,7 @@ use crate::{
     },
     utils::{
         self, F, FloatLike, GS,
-        hyperdual_utils::{DualOrNot, new_constant, simple_n_deriv_shape},
+        hyperdual_utils::{DualOrNot, mixed_derivative_shape, new_constant, simple_n_deriv_shape},
     },
 };
 
@@ -82,27 +82,27 @@ fn evaluate_uv_damper<T: FloatLike>(
     exponent.exp()
 }
 
-/// The simple-pole damper `b` of [`evaluate_uv_damper`] at dual radii, on an LU threshold whose
-/// counterterm is differentiated `lu_derivative_order` times in the LU rescaling `t`.
+/// The simple-pole damper `b` of [`evaluate_uv_damper`] at dual radii, whose hard-sliver profile
+/// vanishes to order `hard_edge_order` at the sliver edge.
 ///
-/// A hard sliver then takes the profile `b̃_n` of [`SliverPosition::hard_damp`], with `n` the LU
-/// derivative order. It is `b` itself for `n = 0`, and vanishes to order `n` at the sliver edge
-/// otherwise, which keeps the `t`-derivatives of the simple pole free of moving-boundary terms.
-/// Smooth slivers are flat at their edge and keep `b` at every order.
+/// A hard sliver takes the profile `b̃_N` of [`SliverPosition::hard_damp`] with
+/// `N = hard_edge_order`, which is `b` itself for `N = 0`, see [`ThresholdDamperProfile`] for the
+/// order the LU threshold counterterms need. Smooth slivers are flat at their edge and keep `b`
+/// at every order.
 fn evaluate_uv_damper_dual<T: FloatLike>(
     radius: &HyperDual<F<T>>,
     radius_star: &HyperDual<F<T>>,
     e_cm: &F<T>,
     settings: &UVLocalisationSettings,
-    lu_derivative_order: usize,
+    hard_edge_order: usize,
 ) -> HyperDual<F<T>> {
     if settings.force_uv_dampers_to_one {
         return new_constant(radius, &radius.values[0].one());
     }
-    if !settings.smooth_sliver && lu_derivative_order > 0 {
+    if !settings.smooth_sliver && hard_edge_order > 0 {
         return SliverPosition::new(radius, radius_star, e_cm, settings).map_or_else(
             || new_constant(radius, &radius.values[0].zero()),
-            |position| position.hard_damp(lu_derivative_order),
+            |position| position.hard_damp(hard_edge_order),
         );
     }
 
@@ -150,6 +150,9 @@ pub(crate) trait DamperNumber<T: FloatLike>: Real {
 
     /// Replaces the scalar value while preserving every derivative component.
     fn with_value(self, value: F<T>) -> Self;
+
+    /// The highest total order of the derivatives carried: zero for a float.
+    fn taylor_order(&self) -> usize;
 }
 
 impl<T: FloatLike> DamperNumber<T> for F<T> {
@@ -167,6 +170,10 @@ impl<T: FloatLike> DamperNumber<T> for F<T> {
 
     fn with_value(self, value: F<T>) -> Self {
         value
+    }
+
+    fn taylor_order(&self) -> usize {
+        0
     }
 }
 
@@ -190,23 +197,13 @@ impl<T: FloatLike> DamperNumber<T> for HyperDual<F<T>> {
         self.values[0] = value;
         self
     }
-}
 
-/// The base damper `B` of the raised threshold poles and its slope `S = Δ·∂_Δ B`, see
-/// [`evaluate_raised_pole_damper`].
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RaisedPoleDamper<N> {
-    pub(crate) damp: N,
-    pub(crate) slope: N,
-}
-
-impl<N> RaisedPoleDamper<N> {
-    /// Applies `f` to the damper and to its slope.
-    pub(crate) fn map<M>(self, f: impl Fn(N) -> M) -> RaisedPoleDamper<M> {
-        RaisedPoleDamper {
-            damp: f(self.damp),
-            slope: f(self.slope),
-        }
+    fn taylor_order(&self) -> usize {
+        self.get_shape()
+            .iter()
+            .map(|orders| orders.iter().sum())
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -387,19 +384,19 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
         })
     }
 
-    /// The smooth-sliver bump `b = exp(-u²R² - u²/(1-u²))` and its slope `u·∂_u b`, which are flat
-    /// at the sliver edge.
-    fn smooth(&self) -> RaisedPoleDamper<X> {
+    /// The smooth-sliver bump `b = exp(-u²R² - u²/(1-u²))`, which is flat at the sliver edge.
+    ///
+    /// Where it underflows, its derivatives, the exponential times powers of `1/(1-u²)`, are
+    /// returned as zero too rather than as `0·∞`.
+    fn smooth_damp(&self) -> X {
         let Self { u, gap, ratio } = self;
         let gaussian = (u.clone() * u.constant(ratio)).pow(2);
         let sliver = u.clone() * u / gap;
-        let damp = (-(gaussian.clone() + &sliver)).exp();
+        let damp = (-(gaussian + sliver)).exp();
         if damp.value().is_zero() {
-            // The logarithmic slope may overflow where the damper underflows.
-            return self.zero();
+            return u.zero();
         }
-        let slope = -(damp.clone() * u.from_usize(2)) * (gaussian + sliver / gap);
-        RaisedPoleDamper { damp, slope }
+        damp
     }
 
     /// The hard-sliver profile of edge order `N`,
@@ -417,7 +414,7 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
     /// distributional terms of its edge discontinuities unless the term is `C^(n-1)` across the
     /// edge, that is, unless its damper vanishes to order `n` there. Without them, the LU
     /// integration by parts against `δ^(n)(t - t*)` leaves an edge contribution, see
-    /// [`raised_threshold_damper_atom`].
+    /// [`ThresholdDamperProfile`] for the edge order this requires.
     ///
     /// Below `R² = 1/2` it evaluates the equivalent `x^N S_N(xR²) / S_N(R²)` with `x = 1-u²` and
     /// [`gamma_series`], so `R → 0` stays finite, where `b̃_N → (1-u²)^N`.
@@ -451,57 +448,6 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
         let normalization = regularized_lower_gamma(order, &edge);
         (gaussian_damp * regularized_lower_gamma(order, &scaled_gap)).div_scalar(&normalization)
     }
-
-    /// The slope `u·∂_u b̃_N` of [`Self::hard_damp`] for `N ≥ 1`,
-    /// `-2u²R² exp(-u²R²) P(N-1, (1-u²)R²) / P(N, R²)`, or `-2N u² x^(N-1) S_(N-1)(xR²) / S_N(R²)`
-    /// with `x = 1-u²` below `R² = 1/2`, where it tends to `-2N u² (1-u²)^(N-1)` as `R → 0`.
-    fn hard_slope(&self, order: usize) -> X {
-        assert!(
-            order >= 1,
-            "the slope is only needed for raised-pole base dampers"
-        );
-        let Self { u, gap, ratio } = self;
-        let edge = ratio.square();
-        let scaled_gap = gap.clone() * u.constant(&edge);
-        let u_sq = u.clone() * u;
-        if edge < edge.one() / edge.from_usize(2) {
-            let normalization = gamma_series(order, &edge);
-            let headroom = if order >= 2 {
-                (order + 1).next_power_of_two().trailing_zeros() as i32
-            } else {
-                0
-            };
-            let mut value = scale_pow2(
-                gamma_series(order - 1, &scaled_gap).div_scalar(&normalization),
-                -headroom,
-            );
-            if order >= 2 {
-                value *= u_sq * gap;
-                for _ in 2..order {
-                    value *= gap;
-                }
-            } else {
-                value *= u_sq;
-            }
-            return scale_pow2(-(value * u.from_usize(2 * order)), headroom);
-        }
-        let gaussian = (u.clone() * u.constant(ratio)).pow(2);
-        let gaussian_damp = (-gaussian.clone()).exp();
-        if gaussian_damp.value().is_zero() {
-            return u.zero();
-        }
-        let normalization = regularized_lower_gamma(order, &edge);
-        -((gaussian_damp * gaussian * regularized_lower_gamma(order - 1, &scaled_gap))
-            .div_scalar(&normalization)
-            * u.from_usize(2))
-    }
-
-    fn zero(&self) -> RaisedPoleDamper<X> {
-        RaisedPoleDamper {
-            damp: self.u.zero(),
-            slope: self.u.zero(),
-        }
-    }
 }
 
 /// The dimensionless edge ratio `R = W/σ` of a UV sliver of width `W` around a Gaussian of width
@@ -518,77 +464,211 @@ fn uv_sliver_edge_ratio<T: FloatLike>(reference: &F<T>, settings: &UVLocalisatio
     reference.one() * F::from_f64(settings.sliver_width) / F::from_f64(settings.gaussian_width)
 }
 
-/// The base damper `B` of the raised threshold poles at `Δ = radius - radius_star`, and its slope
-/// `S = Δ·∂_Δ B` with `radius_star`, and so both widths, held fixed, on an LU threshold whose
-/// counterterm is differentiated `lu_derivative_order` times in the LU rescaling `t`.
+/// The damper profile `h_{-1}(r, r*)` that every pole of the LU threshold counterterms on one
+/// threshold side shares, and the dampers `h_{-k}` of their raised poles.
 ///
-/// [`raised_threshold_damper_atom`] needs `B = 1 + O(Δ²)` at the pole, `B` even in `Δ`, and a
-/// `B` that vanishes continuously at the sliver edge: a profile that jumps from `P(W⁻)` to zero
-/// there adds `-2 P(W⁻) / ((k-1) W^(k-1))` to the Hadamard finite part of an even raised pole
-/// `1/Δ^k`. Its `n` LU derivatives also need `D_k` to vanish to order `n` at the edge, so `B` to
-/// order `n + 1`, see [`SliverPosition::hard_damp`].
+/// A threshold counterterm of order `p` subtracts
+/// `Σ_{k=1}^{p} a_{-k} J [h_{-k}(r, r*)/(r-r*)^k + h_{-k}(-r, r*)/(-r-r*)^k]`. The simple-pole
+/// damper `h_{-1} = φ(u)` is an even profile of the dimensionless position `u = (r-a)/W(a)` in
+/// the sliver around the threshold `a = r*`, whose width `W` follows `a` for a dynamic width. A
+/// raised pole takes `h_{-k}(r, a) = Σ_{j<k} (r-a)^j/j! ∂_a^j h_{-1}(r, a)` at fixed `r`, which
+/// makes it the confluent divided difference
+/// `h_{-k}(r, a)/(r-a)^k = ∂_a^(k-1) [h_{-1}(r, a)/(r-a)]/(k-1)!`:
+/// - `h_{-k}` is the degree-`(k-1)` Taylor polynomial of `a' ↦ h_{-1}(r, a')` around `a`,
+///   evaluated at `a' = r`, where `h_{-1}(r, r) = 1`. So `h_{-k} = 1 + O((r-a)^k)` keeps every
+///   subtracted Laurent coefficient.
+/// - Its Hadamard finite part over the mirrored radial line, which is the real line in `r`, is
+///   `∂_a^(k-1) PV ∫ φ(u)/u du/(k-1)!`. It vanishes for the even `φ`, so the raised poles need no
+///   integrated counterpart.
+/// - The counterterms of the thresholds of an integrand contract its Laurent coefficients with
+///   the confluent divided differences of the one kernel `a ↦ h_{-1}(r, a)/(r-a)`. Like the
+///   integrand, their sum stays regular as two thresholds coalesce, `a → b`: the spurious poles in
+///   `a - b` of the separate counterterms cancel.
 ///
-/// A smooth sliver is flat at its edge and takes the simple-pole damper `b` and its slope at every
-/// LU order. A hard sliver takes the profile `b̃_(n+1)` of [`SliverPosition::hard_damp`], with `n`
-/// the LU derivative order; `b̃_1 = (b - b(W⁻))/(1 - b(W⁻))` renormalizes the simple-pole damper
-/// `b` of [`evaluate_uv_damper`]. Forced unit dampers leave the raised poles undamped.
-pub(crate) fn evaluate_raised_pole_damper<T: FloatLike, X: DamperNumber<T>>(
-    radius: &X,
-    radius_star: &X,
-    e_cm: &F<T>,
-    settings: &UVLocalisationSettings,
-    lu_derivative_order: usize,
-) -> RaisedPoleDamper<X> {
-    if settings.force_uv_dampers_to_one {
-        return RaisedPoleDamper {
-            damp: radius.one(),
-            slope: radius.zero(),
-        };
-    }
-    let Some(position) = SliverPosition::new(radius, radius_star, e_cm, settings) else {
-        return RaisedPoleDamper {
-            damp: radius.zero(),
-            slope: radius.zero(),
-        };
-    };
-    if settings.smooth_sliver {
-        return position.smooth();
-    }
-    let order = lu_derivative_order + 1;
-    RaisedPoleDamper {
-        damp: position.hard_damp(order),
-        slope: position.hard_slope(order),
-    }
+/// The last property needs one `h_{-1}` for all thresholds whose counterterms are summed: those
+/// on one side of an LU cut group at one LU derivative order `n`, where `p_max` is the highest
+/// threshold order, see
+/// [`LUThresholdHelperEvaluators::max_threshold_orders`](lu_counterterm::LUThresholdHelperEvaluators::max_threshold_orders).
+/// A hard sliver takes the profile `b̃_N` of [`SliverPosition::hard_damp`]. Then `∂_a^j h_{-1}`
+/// vanishes to order `N - j` at the sliver edge, and `h_{-k}` to order `N - k + 1`. The
+/// hyperduals take the `n` LU derivatives pointwise, which moves the edge, and so need every
+/// damped pole to be `C^(n-1)` across it: `N = n + p_max - 1`, which is `N = n` on sides with
+/// simple poles alone. Smooth slivers are flat at their edge for every order, and forced unit
+/// dampers give `h_{-k} = 1`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ThresholdDamperProfile<'a> {
+    settings: &'a UVLocalisationSettings,
+    /// The order `N` to which a hard-sliver profile vanishes at the sliver edge.
+    hard_edge_order: usize,
+    /// The highest pole order `p_max` of the side.
+    max_pole_order: usize,
 }
 
-/// The localizing damper `D_k` of a raised threshold pole `1/Δ^k`, `k ≥ 2`, from the even base
-/// damper `B(Δ)` of [`evaluate_raised_pole_damper`] and its slope `S = Δ·∂_Δ B`.
-///
-/// With `m = ⌈(k-1)/2⌉` and `P = 1 - (1-B)^m = 1 + O(Δ^(2m))`, the damper
-/// `D_k = P - Δ·P'/(k-1) = 1 - (1-B)^m - m (1-B)^(m-1) S/(k-1)` turns the pole into the exact
-/// derivative `D_k/Δ^k = -d/dΔ [P / ((k-1) Δ^(k-1))]`:
-/// - `D_k = 1 + O(Δ^k)` keeps every Laurent coefficient of the subtracted pole;
-/// - since `P` vanishes continuously with `B` at the sliver edge, the Hadamard finite part of
-///   `D_k/Δ^k` over the mirrored radial line vanishes, as it did for the undamped pole, so the
-///   raised pole still has no integrated counterpart;
-/// - where `B` vanishes to order `n + 1` at the edge, so does `P`, and `D_k` to order `n`: the
-///   damped pole is `C^(n-1)` across the moving edge, and its first `n` LU derivatives keep the
-///   zero finite part when the hyperduals differentiate it pointwise;
-/// - `D_k` vanishes wherever `B` does.
-pub(crate) fn raised_threshold_damper_atom(pole_order: u8, damp: &Atom, slope: &Atom) -> Atom {
-    assert!(
-        pole_order >= 2,
-        "raised threshold poles start at order 2, not {pole_order}"
-    );
-    let m = i64::from(pole_order / 2);
-    let complement = Atom::one() - damp;
-    // Spelled out for m = 1, where (1-b)^0 would read 0^0 at a forced unit damper.
-    let slope_factor = if m == 1 {
-        Atom::one()
-    } else {
-        Atom::num(m) * complement.pow(m - 1)
-    };
-    Atom::one() - complement.pow(m) - slope_factor * slope / Atom::num(i64::from(pole_order) - 1)
+impl<'a> ThresholdDamperProfile<'a> {
+    /// The profile of a side whose counterterms carry `lu_derivative_order` LU derivatives and
+    /// whose highest threshold order is `max_pole_order`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `max_pole_order` is zero: every threshold pole starts at order one.
+    pub(crate) fn new(
+        settings: &'a UVLocalisationSettings,
+        lu_derivative_order: usize,
+        max_pole_order: usize,
+    ) -> Self {
+        assert!(
+            max_pole_order >= 1,
+            "threshold poles start at order one, not {max_pole_order}"
+        );
+        Self {
+            settings,
+            hard_edge_order: lu_derivative_order + max_pole_order - 1,
+            max_pole_order,
+        }
+    }
+
+    /// The simple-pole damper `h_{-1}` at scalar radii.
+    ///
+    /// For `N = 0`, smooth slivers and forced dampers, it is [`evaluate_uv_damper`] itself.
+    pub(crate) fn simple_pole_damper<T: FloatLike>(
+        &self,
+        radius: &F<T>,
+        radius_star: &F<T>,
+        e_cm: &F<T>,
+    ) -> F<T> {
+        let settings = self.settings;
+        if self.hard_edge_order == 0 || settings.smooth_sliver || settings.force_uv_dampers_to_one {
+            return evaluate_uv_damper(radius, radius_star, e_cm, settings);
+        }
+        SliverPosition::new(radius, radius_star, e_cm, settings).map_or_else(
+            || radius.zero(),
+            |position| position.hard_damp(self.hard_edge_order),
+        )
+    }
+
+    /// The simple-pole damper `h_{-1}` at dual radii, see [`evaluate_uv_damper_dual`].
+    pub(crate) fn simple_pole_damper_dual<T: FloatLike>(
+        &self,
+        radius: &HyperDual<F<T>>,
+        radius_star: &HyperDual<F<T>>,
+        e_cm: &F<T>,
+    ) -> HyperDual<F<T>> {
+        evaluate_uv_damper_dual(
+            radius,
+            radius_star,
+            e_cm,
+            self.settings,
+            self.hard_edge_order,
+        )
+    }
+
+    /// The raised-pole dampers `[h_{-2}, …, h_{-p_max}]` at `radius` around `radius_star`; the
+    /// mirrored dampers are those at `-radius`.
+    ///
+    /// Each is a function `H_k(u)` of the sliver position alone. Moving the threshold to
+    /// `a' = a + W(a) η` moves the position to `u' = (u - η)/(1 + sη)` for a dynamic width
+    /// `W(a) = s a`, or to `u' = u - η` for a fixed one, and reaches `a' = r` at `η = u`. With
+    /// `η = uζ`, `H_k(u) = Σ_{j<k} [ζ^j] φ(u(1-ζ)/(1 + suζ))`: the first `k` Taylor coefficients of
+    /// a function of `ζ` that is one at `ζ = 1`.
+    ///
+    /// Those coefficients are evaluated in a scalar Taylor arithmetic of unit scale, in `ζ` and in
+    /// the offset `ν = u - u₀` from the scalar position `u₀`, and then composed with the dual
+    /// offset `u - u₀` at `radius`. No intermediate therefore carries the scale of the dual
+    /// derivatives, which only the final composition multiplies in: `H_k` keeps every finite
+    /// derivative that the derivatives of `u` give it, even where the separate terms of its sum
+    /// would overflow.
+    pub(crate) fn raised_pole_dampers<T: FloatLike, X: DamperNumber<T>>(
+        &self,
+        radius: &X,
+        radius_star: &X,
+        e_cm: &F<T>,
+    ) -> Vec<X> {
+        let count = self.max_pole_order - 1;
+        if self.settings.force_uv_dampers_to_one {
+            return vec![radius.one(); count];
+        }
+        if count == 0 {
+            return Vec::new();
+        }
+        let Some(position) = SliverPosition::new(radius, radius_star, e_cm, self.settings) else {
+            return vec![radius.zero(); count];
+        };
+        let u0 = position.u.value();
+        let offset = position.u.clone() - position.u.constant(u0);
+        self.raised_pole_taylor_coefficients(u0, &position.ratio, position.u.taylor_order())
+            .iter()
+            .map(|coefficients| {
+                coefficients
+                    .iter()
+                    .rev()
+                    .fold(offset.zero(), |sum, coefficient| {
+                        sum * &offset + offset.constant(coefficient)
+                    })
+            })
+            .collect()
+    }
+
+    /// The Taylor coefficients `H_k^(i)(u₀)/i!`, `i ≤ taylor_order`, of the raised-pole dampers
+    /// `H_k`, `k = 2..=p_max`, of [`Self::raised_pole_dampers`] at the scalar sliver position `u₀`
+    /// with the edge ratio `ratio`.
+    fn raised_pole_taylor_coefficients<T: FloatLike>(
+        &self,
+        u0: &F<T>,
+        ratio: &F<T>,
+        taylor_order: usize,
+    ) -> Vec<Vec<F<T>>> {
+        let degree = self.max_pole_order - 1;
+        let shape = mixed_derivative_shape(&[taylor_order, degree]);
+        let unit = HyperDual::from_values(shape.clone(), vec![u0.zero(); shape.len()]);
+        let one = new_constant(&unit, &u0.one());
+        let u = if taylor_order > 0 {
+            unit.variable(0, u0.clone())
+        } else {
+            new_constant(&unit, u0)
+        };
+        let zeta = unit.variable(1, u0.zero());
+        let shifted = if self.settings.dynamic_width {
+            let width_setting = u0.one() * F::from_f64(self.settings.sliver_width);
+            u.clone() * (one.clone() - &zeta) / (one.clone() + u * zeta * &width_setting)
+        } else {
+            u * (one.clone() - zeta)
+        };
+        // The shift leaves the scalar position, and its factored gap, unchanged.
+        let scalar_gap = (u0.one() - u0) * (u0.one() + u0);
+        let gap = (one - shifted.clone() * &shifted).with_value(scalar_gap);
+        let profile = self.profile(&SliverPosition {
+            u: shifted,
+            gap,
+            ratio: ratio.clone(),
+        });
+        let coefficient = |orders: [usize; 2]| {
+            let index = shape
+                .iter()
+                .position(|component| component[..] == orders[..])
+                .expect("the rectangular shape has every Taylor coefficient");
+            profile.values[index].clone()
+        };
+        let mut partial_sums = (0..=taylor_order)
+            .map(|order| coefficient([order, 0]))
+            .collect_vec();
+        (1..=degree)
+            .map(|power| {
+                for (order, sum) in partial_sums.iter_mut().enumerate() {
+                    *sum += coefficient([order, power]);
+                }
+                partial_sums.clone()
+            })
+            .collect()
+    }
+
+    /// The profile `φ` at `position`.
+    fn profile<T: FloatLike, X: DamperNumber<T>>(&self, position: &SliverPosition<T, X>) -> X {
+        if self.settings.smooth_sliver {
+            position.smooth_damp()
+        } else {
+            position.hard_damp(self.hard_edge_order)
+        }
+    }
 }
 
 fn evaluate_integrated_ct_normalisation<T: FloatLike>(
@@ -1224,41 +1304,491 @@ mod tests {
         assert!(!evaluator.supports_t_derivatives());
     }
 
-    /// `D_k` of [`raised_threshold_damper_atom`], from the damper `b` and its slope `s`.
-    fn raised_threshold_damper<T: FloatLike, X: DamperNumber<T>>(
-        pole_order: u8,
-        damp: &X,
-        slope: &X,
-    ) -> X {
-        let m = pole_order / 2;
-        let complement = damp.one() - damp;
-        let mut complement_power = damp.one();
-        for _ in 1..m {
-            complement_power *= &complement;
+    /// A profile of the hard-sliver edge order `hard_edge_order`, whatever the LU order, for the
+    /// profiles of too low an edge order which the runtime never builds.
+    fn profile_with_edge_order(
+        settings: &UVLocalisationSettings,
+        hard_edge_order: usize,
+        max_pole_order: usize,
+    ) -> ThresholdDamperProfile<'_> {
+        ThresholdDamperProfile {
+            settings,
+            hard_edge_order,
+            max_pole_order,
         }
-        damp.one()
-            - complement_power.clone() * &complement
-            - complement_power * slope * damp.from_usize(usize::from(m))
-                / damp.from_usize(usize::from(pole_order - 1))
     }
 
+    /// The dampers `[h_{-1}, …, h_{-p_max}]` of `profile` at scalar or dual radii.
+    fn pole_dampers<T: FloatLike, X: DamperNumber<T>>(
+        profile: &ThresholdDamperProfile<'_>,
+        radius: &X,
+        radius_star: &X,
+        e_cm: &F<T>,
+    ) -> Vec<X> {
+        let simple = if profile.settings.force_uv_dampers_to_one {
+            radius.one()
+        } else {
+            SliverPosition::new(radius, radius_star, e_cm, profile.settings)
+                .map_or_else(|| radius.zero(), |position| profile.profile(&position))
+        };
+        std::iter::once(simple)
+            .chain(profile.raised_pole_dampers(radius, radius_star, e_cm))
+            .collect()
+    }
+
+    /// The hard and smooth slivers, each with a fixed and a dynamic width, of the edge ratio
+    /// `R = sliver_width/gaussian_width`.
+    fn sliver_combinations(sliver_width: f64, gaussian_width: f64) -> [UVLocalisationSettings; 4] {
+        [(false, false), (false, true), (true, false), (true, true)].map(
+            |(smooth_sliver, dynamic_width)| UVLocalisationSettings {
+                sliver_width,
+                gaussian_width,
+                smooth_sliver,
+                dynamic_width,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// The half-width `W` of the sliver around `radius_star`.
+    fn sliver_half_width<T: FloatLike>(
+        settings: &UVLocalisationSettings,
+        radius_star: &F<T>,
+        e_cm: &F<T>,
+    ) -> F<T> {
+        let scale = if settings.dynamic_width {
+            radius_star
+        } else {
+            e_cm
+        };
+        scale.clone() * F::from_f64(settings.sliver_width)
+    }
+
+    /// In the limit `R → 0`, `b̃_N = (1-u²)^N` gives the raised dampers in closed form: with a fixed
+    /// width `h_{-2} = φ - uφ'` and `h_{-3} = h_{-2} + u²φ''/2`, and with a dynamic width `W = s r*`
+    /// `h_{-2} = φ - u(1+su)φ'`. Every damper is one at the pole, zero outside the sliver and one
+    /// everywhere when forced, and the simple-pole damper of a profile is that of the runtime.
     #[test]
-    fn raised_threshold_damper_atom_matches_its_closed_form() {
-        // b=1/3 and s=-1/5 give 1-(2/3)^m-m(2/3)^(m-1)(-1/5)/(k-1) with m=floor(k/2).
-        for (pole_order, expected) in [(2, (8, 15)), (3, (13, 30)), (4, (29, 45)), (5, (28, 45))] {
-            assert_eq!(
-                raised_threshold_damper_atom(pole_order, &Atom::num((1, 3)), &Atom::num((-1, 5))),
-                Atom::num(expected),
-                "order {pole_order}"
-            );
+    fn raised_pole_dampers_have_their_closed_forms() {
+        let radius_star = 1.3;
+        let e_cm = F(1.0);
+        let at = |settings: &UVLocalisationSettings,
+                  lu_derivative_order: usize,
+                  max_pole_order: usize,
+                  u: f64| {
+            let profile =
+                ThresholdDamperProfile::new(settings, lu_derivative_order, max_pole_order);
+            let width = sliver_half_width(settings, &F(radius_star), &e_cm).0;
+            pole_dampers(
+                &profile,
+                &F(radius_star + u * width),
+                &F(radius_star),
+                &e_cm,
+            )
+            .into_iter()
+            .map(|damper| damper.0)
+            .collect_vec()
+        };
+        let fixed = UVLocalisationSettings {
+            sliver_width: 1.0,
+            gaussian_width: 2.0_f64.powi(30),
+            ..Default::default()
+        };
+        let dynamic = UVLocalisationSettings {
+            dynamic_width: true,
+            ..fixed.clone()
+        };
+        for u in [-0.6, 0.3, 0.5] {
+            let u2 = u * u;
+            for (settings, lu_derivative_order, max_pole_order, expected) in [
+                // N = 1, φ = 1 - u².
+                (&fixed, 0, 2, vec![1.0 - u2, 1.0 + u2]),
+                // N = 2, φ = (1 - u²)².
+                (
+                    &fixed,
+                    0,
+                    3,
+                    vec![
+                        (1.0 - u2).powi(2),
+                        (1.0 - u2) * (1.0 + 3.0 * u2),
+                        1.0 + 3.0 * u2 * u2,
+                    ],
+                ),
+                (
+                    &fixed,
+                    1,
+                    2,
+                    vec![(1.0 - u2).powi(2), (1.0 - u2) * (1.0 + 3.0 * u2)],
+                ),
+                // N = 1 and s = 1.
+                (&dynamic, 0, 2, vec![1.0 - u2, 1.0 + u2 + 2.0 * u2 * u]),
+            ] {
+                let actual = at(settings, lu_derivative_order, max_pole_order, u);
+                assert_eq!(actual.len(), expected.len());
+                for (index, (actual, expected)) in actual.into_iter().zip(expected).enumerate() {
+                    assert!(
+                        (actual - expected).abs() < 1.0e-12,
+                        "{settings:?}, n = {lu_derivative_order}, p = {max_pole_order}: \
+                         h_-{} at u = {u} is {actual}, not {expected}",
+                        index + 1
+                    );
+                }
+            }
         }
-        // Forcing the dampers to one leaves the raised poles undamped.
-        for pole_order in 2..=5 {
-            assert_eq!(
-                raised_threshold_damper_atom(pole_order, &Atom::one(), &Atom::zero()),
-                Atom::one()
-            );
+
+        let shape = HyperDual::new(simple_n_deriv_shape(2));
+        for settings in sliver_combinations(1.5, 1.0)
+            .iter()
+            .chain(&sliver_combinations(0.5, 1.0))
+        {
+            let width = sliver_half_width(settings, &F(radius_star), &e_cm).0;
+            let forced = UVLocalisationSettings {
+                force_uv_dampers_to_one: true,
+                ..settings.clone()
+            };
+            for lu_derivative_order in 0..=2 {
+                for max_pole_order in 1..=4 {
+                    let at = |settings, u| at(settings, lu_derivative_order, max_pole_order, u);
+                    for damper in at(settings, 0.0) {
+                        assert!((damper - 1.0).abs() < 1.0e-15, "{settings:?}: {damper}");
+                    }
+                    for u in [-1.5, 1.01, 1.2] {
+                        assert!(at(settings, u).iter().all(|damper| *damper == 0.0));
+                    }
+                    for u in [-1.5, -0.4, 0.0, 0.7] {
+                        assert!(at(&forced, u).iter().all(|damper| *damper == 1.0));
+                    }
+
+                    let profile =
+                        ThresholdDamperProfile::new(settings, lu_derivative_order, max_pole_order);
+                    for u in [-0.9, -0.2, 0.4, 0.99] {
+                        let radius = radius_star + u * width;
+                        let scalar = profile.simple_pole_damper(&F(radius), &F(radius_star), &e_cm);
+                        let [radius, fixed_star] = [[radius, 0.4, 0.1], [radius_star, 0.7, 0.0]]
+                            .map(|values| new_from_values(&shape, &values.map(F)));
+                        let dual = profile.simple_pole_damper_dual(&radius, &fixed_star, &e_cm);
+                        let model = pole_dampers(&profile, &radius, &fixed_star, &e_cm).remove(0);
+                        for (actual, expected) in std::iter::once(&scalar)
+                            .chain(&dual.values)
+                            .zip(model.values.iter().take(1).chain(&model.values))
+                        {
+                            assert!(
+                                (actual.0 - expected.0).abs()
+                                    <= 1.0e-14 * expected.0.abs().max(1.0),
+                                "{settings:?} at u = {u}: {actual} != {expected}"
+                            );
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    /// `h_{-k}(r, a)/(r-a)^k = ∂_a^(k-1) [h_{-1}(r, a)/(r-a)]/(k-1)!`, which the runtime simple-pole
+    /// damper gives independently when `r*` is the dual variable, including the `r*`-dependence of
+    /// a dynamic width. Each `h_{-k} = 1 + O((r-a)^k)` keeps the Laurent coefficients: at a tenth
+    /// of the distance, `h_{-k} - 1` shrinks at least `10^k/2`-fold.
+    #[test]
+    fn raised_pole_dampers_are_divided_differences_of_the_simple_pole_damper() {
+        let radius_star = q(1.3);
+        let e_cm = q(1.0);
+        for settings in [
+            sliver_combinations(0.5, 1.0),
+            sliver_combinations(1.5, 1.0),
+            sliver_combinations(10.0, 1.0),
+        ]
+        .iter()
+        .flatten()
+        {
+            let width = sliver_half_width(settings, &radius_star, &e_cm);
+            // The profile varies over min(W, σ).
+            let profile_scale = width * q(settings.gaussian_width.min(settings.sliver_width))
+                / q(settings.sliver_width);
+            for lu_derivative_order in 0..=2 {
+                for max_pole_order in [2, 3, 5] {
+                    let profile =
+                        ThresholdDamperProfile::new(settings, lu_derivative_order, max_pole_order);
+                    let shape = HyperDual::new(simple_n_deriv_shape(max_pole_order - 1));
+                    let moving_star = shape.variable(0, radius_star);
+                    for u in [-0.9, -0.45, 0.2, 0.7, 0.97] {
+                        let radius = radius_star + q(u) * width;
+                        let dampers = pole_dampers(&profile, &radius, &radius_star, &e_cm);
+                        let fixed_radius = new_constant(&moving_star, &radius);
+                        let kernel =
+                            profile.simple_pole_damper_dual(&fixed_radius, &moving_star, &e_cm)
+                                / (fixed_radius - moving_star.clone());
+                        for (index, damper) in dampers.iter().enumerate() {
+                            let expected =
+                                kernel.values[index] * power(radius - radius_star, index as u8 + 1);
+                            assert!(
+                                (*damper - expected).abs().into_ff64().0
+                                    <= 1.0e-25 * expected.abs().into_ff64().0.max(1.0),
+                                "{settings:?}, n = {lu_derivative_order}, p = {max_pole_order}: \
+                                 h_-{} at u = {u} is {damper}, not {expected}",
+                                index + 1
+                            );
+                        }
+                    }
+                    for sign in [-1.0, 1.0] {
+                        let shifted = [1.0e-2, 1.0e-3, 1.0e-4].map(|fraction| {
+                            let radius = radius_star + q(sign * fraction) * profile_scale;
+                            pole_dampers(&profile, &radius, &radius_star, &e_cm)
+                                .into_iter()
+                                .map(|damper| (damper - q(1.0)).abs().into_ff64().0)
+                                .collect_vec()
+                        });
+                        for pole_order in 2..=max_pole_order {
+                            for pair in shifted.windows(2) {
+                                let [near, nearer] =
+                                    [&pair[0], &pair[1]].map(|shifted| shifted[pole_order - 1]);
+                                assert!(
+                                    nearer
+                                        <= 2.0 * 0.1_f64.powi(pole_order as i32) * near + 1.0e-30,
+                                    "{settings:?}, n = {lu_derivative_order}, p = {max_pole_order}: \
+                                     h_-{pole_order} - 1 falls from {near} to {nearer} only"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A numerator `G` of the threshold poles, at dual radii.
+    type DualNumerator<'a, T> = dyn Fn(&HyperDual<F<T>>) -> HyperDual<F<T>> + 'a;
+
+    /// The counterterm terms `c_{-k}^x h_{-k}(r, x)/(r-x)^k` of the pole `G(r)/Π_x (r-x)^(m_x)` at
+    /// each threshold `x` of multiplicity `m_x` in `thresholds`, damped by its profile, at the
+    /// `t`-dual radius `radius`.
+    fn threshold_counterterm_terms<T: FloatLike>(
+        thresholds: &[(F<T>, usize, ThresholdDamperProfile<'_>)],
+        numerator: &DualNumerator<'_, T>,
+        radius: &HyperDual<F<T>>,
+        e_cm: &F<T>,
+    ) -> Vec<HyperDual<F<T>>> {
+        let mut terms = Vec::new();
+        for (index, (threshold, multiplicity, profile)) in thresholds.iter().enumerate() {
+            // c_{-k} = [ε^(m-k)] G(x+ε)/Π_{y≠x} (x+ε-y)^(m_y).
+            let node =
+                HyperDual::new(simple_n_deriv_shape(*multiplicity)).variable(0, threshold.clone());
+            let regular = thresholds
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .fold(numerator(&node), |regular, (_, (other, power, _))| {
+                    let gap = node.clone() - new_constant(&node, other);
+                    (0..*power).fold(regular, |regular, _| regular / gap.clone())
+                });
+            let fixed_threshold = new_constant(radius, threshold);
+            let distance = radius.clone() - fixed_threshold.clone();
+            let dampers = pole_dampers(profile, radius, &fixed_threshold, e_cm);
+            let mut pole = new_constant(radius, &threshold.one());
+            for (order, damper) in dampers.into_iter().enumerate().take(*multiplicity) {
+                pole /= distance.clone();
+                let coefficient = new_constant(radius, &regular.values[multiplicity - order - 1]);
+                terms.push(damper * pole.clone() * coefficient);
+            }
+        }
+        terms
+    }
+
+    /// The radius `t r` as a Taylor series in the LU rescaling `t` around `t = 1`, to order
+    /// `lu_derivative_order`, in any precision.
+    fn rescaled_radius<T: FloatLike>(radius: &F<T>, lu_derivative_order: usize) -> HyperDual<F<T>> {
+        let mut values = vec![radius.zero(); lu_derivative_order + 1];
+        values[0] = radius.clone();
+        if let Some(slope) = values.get_mut(1) {
+            *slope = radius.clone();
+        }
+        new_from_values(
+            &HyperDual::new(simple_n_deriv_shape(lu_derivative_order)),
+            &values,
+        )
+    }
+
+    /// The `t`-Taylor coefficients of `[ε^order] (G K)(a+ε)` and of the next order, at the radius
+    /// `t r` of [`rescaled_radius`], for the kernel `K(x) = h_{-1}(r, x)/(r-x)` of `profile`:
+    /// the limit of the confluent divided differences of `G K` over `order + 1` nodes that
+    /// coalesce at `a`.
+    fn coalesced_kernel_coefficients<T: FloatLike>(
+        profile: &ThresholdDamperProfile<'_>,
+        numerator: &DualNumerator<'_, T>,
+        radius: &F<T>,
+        threshold: &F<T>,
+        e_cm: &F<T>,
+        lu_derivative_order: usize,
+        order: usize,
+    ) -> [Vec<F<T>>; 2] {
+        let shape = mixed_derivative_shape(&[lu_derivative_order, order + 1]);
+        let unit = HyperDual::from_values(shape.clone(), vec![radius.zero(); shape.len()]);
+        let rescaled = if lu_derivative_order > 0 {
+            unit.variable(0, radius.one()) * new_constant(&unit, radius)
+        } else {
+            new_constant(&unit, radius)
+        };
+        let moving = unit.variable(1, threshold.clone());
+        let kernel =
+            profile.simple_pole_damper_dual(&rescaled, &moving, e_cm) / (rescaled - moving.clone());
+        let product = numerator(&moving) * kernel;
+        [order, order + 1].map(|power| {
+            (0..=lu_derivative_order)
+                .map(|j| {
+                    let index = shape
+                        .iter()
+                        .position(|component| component[..] == [j, power])
+                        .expect("the rectangular shape has every coefficient");
+                    product.values[index].clone()
+                })
+                .collect()
+        })
+    }
+
+    /// The counterterms of the thresholds of `G(r)/((r-a)^(m_a) (r-b)^(m_b))` contract its
+    /// Laurent coefficients with the dampers of one kernel `K(x) = h_{-1}(r, x)/(r-x)`, so they
+    /// add up to the confluent divided difference of `G K` over the nodes `a` and `b`. Its limit
+    /// `[ε^(m_a+m_b-1)] (G K)(a+ε)` is regular as `b → a`, while the separate terms grow like
+    /// `|a-b|^(1-m_a-m_b)`. The sum matches the limit to `O(|a-b|)` plus the rounding of its
+    /// terms, in double and quad precision, for `|a-b| = 1e-3, 1e-6, 1e-9`, raised poles of both
+    /// thresholds, a numerator from nonlinear E-surfaces `√(r²+μ²) - √(x²+μ²)`, every
+    /// `t`-derivative to LU cut order 3, hard and smooth slivers with a fixed and a dynamic width,
+    /// and radii on the mirrored side `r < 0`. A hard sliver needs one profile for both thresholds:
+    /// for a moderate `R`, the edge order of the simple pole of `b` alone leaves a spurious pole in
+    /// `a - b`.
+    #[test]
+    fn coalescing_thresholds_keep_their_counterterm_sum_regular() {
+        fn check<T: FloatLike>() {
+            let e_cm = F::<T>::from_f64(1.0);
+            let a = F::<T>::from_f64(1.3);
+            let mass_squared = F::<T>::from_f64(0.49);
+            let epsilon = e_cm.epsilon();
+            for settings in [
+                sliver_combinations(1.5, 1.0),
+                sliver_combinations(0.5, 1.0),
+                sliver_combinations(10.0, 1.0),
+            ]
+            .iter()
+            .flatten()
+            {
+                let width = sliver_half_width(settings, &a, &e_cm);
+                // For R = 10 the profiles of different edge orders differ by O(exp(-R²)) alone.
+                let moderate_hard_sliver = !settings.smooth_sliver
+                    && settings.sliver_width <= 1.5 * settings.gaussian_width;
+                for (m_a, m_b) in [(2, 1), (3, 1), (2, 2)] {
+                    let order = m_a + m_b - 1;
+                    for lu_derivative_order in 0..=2 {
+                        let shared = ThresholdDamperProfile::new(
+                            settings,
+                            lu_derivative_order,
+                            m_a.max(m_b),
+                        );
+                        let own = ThresholdDamperProfile::new(settings, lu_derivative_order, m_b);
+                        for separation in [1.0e-3, 1.0e-6, 1.0e-9] {
+                            let b = a.clone() + F::from_f64(separation);
+                            for nonlinear in [false, true] {
+                                // G = (1 + x/3) Π_y ((x-y)/η_y(x))^(m_y), η_y = E(x) - E(y).
+                                let numerator = |x: &HyperDual<F<T>>| {
+                                    let one = new_constant(x, &e_cm);
+                                    if !nonlinear {
+                                        return one;
+                                    }
+                                    let energy = |y: &HyperDual<F<T>>| {
+                                        (y.clone() * y.clone() + new_constant(y, &mass_squared))
+                                            .sqrt()
+                                    };
+                                    let mut numerator =
+                                        one + x.clone() * new_constant(x, &F::from_f64(1.0 / 3.0));
+                                    for (threshold, power) in [(&a, m_a), (&b, m_b)] {
+                                        let threshold = new_constant(x, threshold);
+                                        let factor = (energy(x) + energy(&threshold))
+                                            / (x.clone() + threshold);
+                                        for _ in 0..power {
+                                            numerator *= factor.clone();
+                                        }
+                                    }
+                                    numerator
+                                };
+                                let mut largest_mismatch = 0.0_f64;
+                                for u in [-0.95, -0.6, -0.3, 0.3, 0.7] {
+                                    let radius_value = a.clone() + F::from_f64(u) * &width;
+                                    let radius =
+                                        rescaled_radius(&radius_value, lu_derivative_order);
+                                    let [expected, next] = coalesced_kernel_coefficients(
+                                        &shared,
+                                        &numerator,
+                                        &radius_value,
+                                        &a,
+                                        &e_cm,
+                                        lu_derivative_order,
+                                        order,
+                                    );
+                                    let sum_and_tolerance = |profile_b| {
+                                        let terms = threshold_counterterm_terms(
+                                            &[
+                                                (a.clone(), m_a, shared),
+                                                (b.clone(), m_b, profile_b),
+                                            ],
+                                            &numerator,
+                                            &radius,
+                                            &e_cm,
+                                        );
+                                        (0..=lu_derivative_order)
+                                            .map(|j| {
+                                                let (sum, magnitude) = terms.iter().fold(
+                                                    (e_cm.zero(), e_cm.zero()),
+                                                    |(sum, magnitude), term| {
+                                                        (
+                                                            sum + &term.values[j],
+                                                            magnitude + term.values[j].abs(),
+                                                        )
+                                                    },
+                                                );
+                                                let tolerance =
+                                                    F::<T>::from_f64(4.0 * m_b as f64 * separation)
+                                                        * (expected[j].abs() + next[j].abs())
+                                                        + F::<T>::from_f64(1.0e3)
+                                                            * &epsilon
+                                                            * magnitude;
+                                                (sum, tolerance)
+                                            })
+                                            .collect_vec()
+                                    };
+                                    for (j, (sum, tolerance)) in
+                                        sum_and_tolerance(shared).into_iter().enumerate()
+                                    {
+                                        let error = (sum.clone() - &expected[j]).abs();
+                                        assert!(
+                                            error <= tolerance,
+                                            "{settings:?}, ({m_a}, {m_b}), n = \
+                                             {lu_derivative_order}, |a-b| = {separation}, \
+                                             nonlinear {nonlinear}, u = {u}: coefficient {j} \
+                                             is {sum}, not {}",
+                                            expected[j]
+                                        );
+                                    }
+                                    if moderate_hard_sliver && m_b < m_a {
+                                        let (sum, tolerance) = sum_and_tolerance(own).remove(0);
+                                        let mismatch =
+                                            ((sum - &expected[0]).abs() / tolerance).into_ff64().0;
+                                        largest_mismatch = largest_mismatch.max(mismatch);
+                                    }
+                                }
+                                if moderate_hard_sliver && m_b < m_a {
+                                    assert!(
+                                        largest_mismatch > 1.0e3,
+                                        "{settings:?}, ({m_a}, {m_b}), n = {lu_derivative_order}, \
+                                         |a-b| = {separation}: the profile of b alone only \
+                                         misses by {largest_mismatch} tolerances"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        check::<f64>();
+        check::<Q>();
     }
 
     pub(super) type Q = crate::utils::f128;
@@ -1303,20 +1833,46 @@ mod tests {
         integral
     }
 
+    /// The panels of `[-W, W]` around a pole at zero, for a damper that varies over
+    /// `profile_scale ≤ W`. Few and odd central panels within a quarter of that scale put the pole
+    /// at a panel center, which keeps every node at least `profile_scale/140` from the cancellation
+    /// in `D - 1`, and fine panels resolve the peaks that the high derivatives of a smooth sliver
+    /// take near its edge.
+    fn pole_windows(half_line: F<Q>, profile_scale: F<Q>) -> [(F<Q>, F<Q>, usize); 5] {
+        let center = profile_scale / q(4.0);
+        let inner_edge = half_line * q(0.85);
+        [
+            (-half_line, -inner_edge, 100),
+            (-inner_edge, -center, 80),
+            (-center, center, 5),
+            (center, inner_edge, 80),
+            (inner_edge, half_line, 100),
+        ]
+    }
+
     /// The Hadamard finite parts of `∫_R D(t)/t^k dt` for the dampers `D` of `dampers` and their
-    /// pole orders `k` in `orders`, when every `D = 1 + O(t^k)` vanishes beyond `|t| = half_line`.
+    /// pole orders `k` in `orders`, when every `D = 1 + O(t^k)` vanishes beyond `|t| = half_line`
+    /// and varies over `profile_scale`, see [`pole_windows`].
     ///
     /// The finite part of `∫_{-W}^{W} dt/t^k` is `-2/((k-1) W^(k-1))` for even `k` and zero for odd
     /// `k`; the rest, `∫_{-W}^{W} (D(t)-1)/t^k dt`, converges and is integrated in quad precision.
     fn hadamard_finite_parts<const N: usize>(
         half_line: F<Q>,
+        profile_scale: F<Q>,
         orders: [u8; N],
         dampers: impl Fn(F<Q>) -> [F<Q>; N],
     ) -> [f64; N] {
-        let integrals: [F<Q>; N] = gauss_legendre(-half_line, half_line, 4000, |t| {
+        let integrand = |t: F<Q>| {
             let dampers = dampers(t);
             std::array::from_fn(|index| (dampers[index] - q(1.0)) / power(t, orders[index]))
-        });
+        };
+        let mut integrals = [q(0.0); N];
+        for (a, b, panels) in pole_windows(half_line, profile_scale) {
+            let piece: [F<Q>; N] = gauss_legendre(a, b, panels, integrand);
+            for (sum, piece) in integrals.iter_mut().zip(piece) {
+                *sum += piece;
+            }
+        }
         std::array::from_fn(|index| {
             let order = orders[index];
             let mut finite_part = integrals[index];
@@ -1327,261 +1883,183 @@ mod tests {
         })
     }
 
-    /// The Hadamard finite part a raised pole gains from a damper that jumps from `P(W⁻)` to zero
-    /// at the sliver edge, for the simple-pole damper `edge_damp = b(W⁻)` used as `b̃`.
-    fn sliver_edge_bias(pole_order: u8, edge_damp: F<Q>, half_line: F<Q>) -> F<Q> {
-        if !pole_order.is_multiple_of(2) {
-            return q(0.0);
-        }
-        let edge_value = q(1.0) - power(q(1.0) - edge_damp, pole_order / 2);
-        -(q(2.0) * edge_value) / (q(f64::from(pole_order - 1)) * power(half_line, pole_order - 1))
-    }
-
-    /// The mirrored raised counterterm `∫_0^∞ dr [D_k(r-r*)/(r-r*)^k + D_k(-r-r*)/(-r-r*)^k]`
-    /// is the Hadamard finite part of `∫_R dt D_k(t)/t^k`, which the undamped `D_k = 1`
-    /// sets to zero. The base damper `b̃` of the hard sliver vanishes at its edge for every
-    /// `R = W/σ`, while `b` itself keeps `exp(-R²)` there: the latter's finite parts are the edge
-    /// bias.
+    /// The mirrored radial integral of a damped pole `h_{-k}(Δ)/Δ^k` is its Hadamard finite part
+    /// over the whole line `FP ∫_R dΔ h_{-k}(Δ)/Δ^k`, which vanishes with that of `1/Δ^k` for the
+    /// even profile `φ`. The `n`-th LU derivative moves the sliver edge, which the hyperduals
+    /// differentiate through pointwise, so every Taylor coefficient keeps the zero finite part only
+    /// if each damped pole is `C^(n-1)` across the edge: `N = n + k - 1` for a hard sliver on a
+    /// side whose highest pole order is `k`. This holds for every pole order through five, hard
+    /// and smooth slivers with a fixed and a dynamic width, both `R² < 1/2` and the default
+    /// `R = 10`, and LU cut orders one to four. A dynamic sliver of the default width reaches
+    /// across `r = 0`, onto the mirrored pole. One edge order fewer leaves a moving-boundary term:
+    /// `-2φ(1)/W` for `h_{-2}` at the zeroth LU order, and `2 r* b(W⁻)/W` and `2 h_{-2}(W⁻)/W` in the
+    /// first coefficient at the first one.
     #[test]
-    fn raised_threshold_dampers_keep_a_zero_hadamard_finite_part_and_the_laurent_coefficients() {
+    fn damped_threshold_poles_keep_a_zero_hadamard_finite_part_in_every_lu_derivative() {
         let radius_star = q(1.3);
         let e_cm = q(1.0);
-        let shape = HyperDual::new(simple_n_deriv_shape(1));
-        let hard_dynamic = |sliver_width, gaussian_width| UVLocalisationSettings {
-            dynamic_width: true,
-            sliver_width,
-            gaussian_width,
-            ..Default::default()
-        };
-        for settings in [
-            UVLocalisationSettings::default(),
-            UVLocalisationSettings {
-                dynamic_width: true,
-                sliver_width: 0.5,
-                smooth_sliver: true,
-                ..Default::default()
-            },
-            hard_dynamic(10.0, 0.3),
-            hard_dynamic(0.5, 1.0),
-            hard_dynamic(1.0, 1.0),
-            UVLocalisationSettings {
-                sliver_width: 0.01,
-                gaussian_width: 10.0,
-                ..Default::default()
-            },
-        ] {
-            let scale = if settings.dynamic_width {
-                radius_star
-            } else {
-                e_cm
-            };
-            let width = q(settings.gaussian_width.min(settings.sliver_width)) * scale;
-            let half_line = q(settings.sliver_width) * scale;
-            let scalar = |t: F<Q>| {
-                evaluate_raised_pole_damper(&(radius_star + t), &radius_star, &e_cm, &settings, 0)
-            };
-            // The radius is the dual variable, so its derivative gives the slope at fixed r*.
-            let dual = |t: F<Q>| {
-                let radius = new_from_values(&shape, &[radius_star + t, q(1.0)]);
-                let fixed_star = new_from_values(&shape, &[radius_star, q(0.0)]);
-                evaluate_raised_pole_damper(&radius, &fixed_star, &e_cm, &settings, 0)
-            };
-
-            for u in [-0.99, -0.6, -0.1, 0.0, 0.05, 0.4, 0.9, 1.0 - 1.0e-9] {
-                let t = q(u) * half_line;
-                let (scalar, dual) = (scalar(t), dual(t));
-                let tolerance = |value: F<Q>| 1.0e-28 * value.abs().into_ff64().0.max(1.0);
-                for (actual, expected) in [
-                    (dual.damp.values[0], scalar.damp),
-                    (dual.slope.values[0], scalar.slope),
-                    (dual.damp.values[1] * t, scalar.slope),
-                ] {
-                    assert!(
-                        (actual - expected).abs().into_ff64().0 <= tolerance(expected),
-                        "{settings:?} at u={u}: {actual} != {expected}"
-                    );
-                }
-            }
-            // b̃ is continuous at the edge of either sliver.
-            let near_edge = scalar(q(1.0 - 1.0e-10) * half_line);
-            assert!(
-                near_edge.damp.into_ff64().0.abs() < 1.0e-8,
-                "{settings:?}: {near_edge:?}"
-            );
-
-            // Scalar dampers first, then the values of the dual ones.
-            let orders = [2, 3, 4, 5, 2, 3, 4, 5];
-            let dampers = |t: F<Q>| {
-                let (scalar, dual) = (scalar(t), dual(t));
-                let [damp, slope] = [dual.damp.values[0], dual.slope.values[0]];
-                std::array::from_fn(|index| {
-                    if index < 4 {
-                        raised_threshold_damper(orders[index], &scalar.damp, &scalar.slope)
-                    } else {
-                        raised_threshold_damper(orders[index], &damp, &slope)
-                    }
-                })
-            };
-            let finite_parts = hadamard_finite_parts(half_line, orders, dampers);
-            for (finite_part, order) in finite_parts.into_iter().zip(orders) {
-                let scale = power(width, order - 1).into_ff64().0;
-                assert!(
-                    finite_part.abs() * scale < 1.0e-12,
-                    "{settings:?}: order {order} has finite part {finite_part}"
-                );
-            }
-
-            // The bare simple-pole damper would shift the finite part of 1/t^2.
-            let [bare] = hadamard_finite_parts(half_line, [2], |t| {
-                [evaluate_uv_damper(
-                    &(radius_star + t),
-                    &radius_star,
-                    &e_cm,
-                    &settings,
-                )]
-            });
-            assert!(
-                bare.abs() > 0.1 / width.into_ff64().0,
-                "{settings:?}: {bare}"
-            );
-            if !settings.smooth_sliver {
-                // The raised dampers built from b rather than b̃ keep the edge bias.
-                let ratio = settings.sliver_width / settings.gaussian_width;
-                let edge_damp = q(-ratio * ratio).exp();
-                let unnormalized = hadamard_finite_parts(half_line, [2, 3, 4, 5], |t| {
-                    let b = evaluate_uv_damper(&(radius_star + t), &radius_star, &e_cm, &settings);
-                    let slope = (q(1.0) - edge_damp) * scalar(t).slope;
-                    [2, 3, 4, 5].map(|order| raised_threshold_damper(order, &b, &slope))
+        for settings in sliver_combinations(0.5, 1.0)
+            .iter()
+            .chain(&sliver_combinations(10.0, 1.0))
+        {
+            let half_line = sliver_half_width(settings, &radius_star, &e_cm);
+            let profile_scale = half_line
+                * q(settings.gaussian_width.min(settings.sliver_width) / settings.sliver_width);
+            for pole_order in 1..=5_u8 {
+                let index = usize::from(pole_order) - 1;
+                // The scalar dampers, as at the zeroth LU order.
+                let profile = ThresholdDamperProfile::new(settings, 0, index + 1);
+                let [scalar] = hadamard_finite_parts(half_line, profile_scale, [pole_order], |t| {
+                    [pole_dampers(&profile, &(radius_star + t), &radius_star, &e_cm)[index]]
                 });
-                for (finite_part, order) in unnormalized.into_iter().zip([2, 3, 4, 5]) {
-                    let expected = sliver_edge_bias(order, edge_damp, half_line).into_ff64().0;
-                    let scale = power(width, order - 1).into_ff64().0;
-                    assert!(
-                        (finite_part - expected).abs() * scale < 1.0e-12,
-                        "{settings:?}: unnormalized order {order}: {finite_part} != {expected}"
-                    );
-                }
-            }
+                let width_scale = power(half_line, pole_order - 1).into_ff64().0;
+                assert!(
+                    scalar.abs() * width_scale < 1.0e-12,
+                    "{settings:?}: order {pole_order} has scalar finite part {scalar}"
+                );
 
-            for pole_order in 2..=5 {
-                let damper = |t: F<Q>| {
-                    let damper = scalar(t);
-                    raised_threshold_damper(pole_order, &damper.damp, &damper.slope)
-                };
-                // D_k = 1 + O(t^k): a lower power would grow against t^k as t -> 0.
-                for fraction in [1.0e-2, 1.0e-3, 1.0e-4] {
-                    for sign in [-1.0, 1.0] {
-                        let t = q(sign * fraction) * width;
-                        let shifted = (damper(t) - q(1.0)).abs().into_ff64().0;
+                for lu_derivative_order in 1..=3 {
+                    let profile =
+                        ThresholdDamperProfile::new(settings, lu_derivative_order, index + 1);
+                    let finite_parts = lu_rescaled_finite_parts(
+                        pole_order,
+                        lu_derivative_order,
+                        radius_star,
+                        half_line,
+                        profile_scale,
+                        |radius, radius_star| {
+                            pole_dampers(&profile, radius, radius_star, &e_cm).swap_remove(index)
+                        },
+                    );
+                    for (j, [finite_part, scale]) in finite_parts.into_iter().enumerate() {
                         assert!(
-                            shifted <= 1.0e2 * fraction.powi(i32::from(pole_order)),
-                            "{settings:?}: order {pole_order} at t/w={}: {shifted}",
-                            sign * fraction
+                            finite_part.abs() < 1.0e-12 * scale,
+                            "{settings:?}: order {pole_order} at LU order {lu_derivative_order} \
+                             has finite part {finite_part} in coefficient {j} of scale {scale}"
                         );
                     }
                 }
-                // The damper still localizes: it vanishes with b̃ outside the sliver.
-                for edge in [-1.01, 1.01, 2.0] {
-                    assert_eq!(damper(q(edge) * half_line).into_ff64().0, 0.0);
-                }
             }
+        }
+
+        // R = 1 and W = 1.5 > r*, so the lower edge s = r* - W of the reproducer is mirrored.
+        let reproducer = UVLocalisationSettings {
+            sliver_width: 1.5,
+            gaussian_width: 1.5,
+            ..Default::default()
+        };
+        let half_line = q(1.5);
+        let edge_damp = (-1.0_f64).exp();
+        // N = 0 takes φ = exp(-u²R²), which jumps from φ(1) = exp(-R²) to zero at the edge.
+        let low = profile_with_edge_order(&reproducer, 0, 2);
+        let [biased] = hadamard_finite_parts(half_line, half_line, [2], |t| {
+            [pole_dampers(&low, &(radius_star + t), &radius_star, &e_cm)[1]]
+        });
+        let expected = -2.0 * edge_damp / 1.5;
+        assert!(
+            (biased - expected).abs() * 1.5 < 1.0e-12,
+            "{biased} != {expected}"
+        );
+        // At the first LU order, N = k - 1 leaves b(W⁻) = exp(-R²) of b̃_0 at the edge, and
+        // h_{-2}(W⁻) = -φ'(1) = 2R²/(exp(R²) - 1) of b̃_1.
+        let raised_edge_damp = 2.0 / (1.0_f64.exp() - 1.0);
+        assert!((2.0 * raised_edge_damp / 1.5 - 1.552).abs() < 1.0e-3);
+        for (pole_order, expected) in [
+            (1, 2.0 * 1.3 * edge_damp / 1.5),
+            (2, 2.0 * raised_edge_damp / 1.5),
+        ] {
+            let index = usize::from(pole_order) - 1;
+            let low = profile_with_edge_order(&reproducer, index, index + 1);
+            let finite_parts = lu_rescaled_finite_parts(
+                pole_order,
+                1,
+                radius_star,
+                half_line,
+                half_line,
+                |radius, star| pole_dampers(&low, radius, star, &e_cm).swap_remove(index),
+            );
+            let [[value, value_scale], [slope, slope_scale]] = finite_parts[..] else {
+                unreachable!("the first LU order has two coefficients")
+            };
+            assert!(value.abs() < 1.0e-12 * value_scale, "{value}");
+            assert!(
+                (slope - expected).abs() < 1.0e-12 * slope_scale,
+                "order {pole_order}: {slope} != {expected}"
+            );
         }
     }
 
-    /// `b̃` and `s̃` depend on `Δ/W` and `R = W/σ` alone, at every scale and in every dual
+    /// The raised dampers depend on `Δ/W` and `R = W/σ` alone, at every scale and in every dual
     /// component, and stay finite where an exponential underflows or `R` is extreme.
     #[test]
     fn raised_pole_dampers_are_dimensionless_and_finite_at_extreme_scales() {
         let shape = HyperDual::new(simple_n_deriv_shape(2));
-        let settings_list = [
-            UVLocalisationSettings {
-                dynamic_width: true,
-                sliver_width: 0.5,
-                ..Default::default()
-            },
-            UVLocalisationSettings {
-                sliver_width: 2.0,
-                gaussian_width: 1.0,
-                ..Default::default()
-            },
-            UVLocalisationSettings {
-                dynamic_width: true,
-                sliver_width: 0.5,
-                smooth_sliver: true,
-                ..Default::default()
-            },
-            UVLocalisationSettings {
-                sliver_width: 1.5,
-                smooth_sliver: true,
-                ..Default::default()
-            },
-        ];
         let fractions = [-0.95, -0.5, 0.0, 0.3, 0.9];
         // Radius and r* move with their scale, so every dual component is scale-free.
-        let sample = |settings: &UVLocalisationSettings, fraction: f64, scale: f64| {
+        let sample = |settings: &UVLocalisationSettings,
+                      lu_derivative_order: usize,
+                      fraction: f64,
+                      scale: f64| {
+            let profile = ThresholdDamperProfile::new(settings, lu_derivative_order, 4);
             let radius_star = 1.3 * scale;
-            let width = settings.sliver_width
-                * if settings.dynamic_width {
-                    radius_star
-                } else {
-                    scale
-                };
-            let radius = radius_star + fraction * width;
             let e_cm = F(scale);
-            let scalar =
-                evaluate_raised_pole_damper(&F(radius), &F(radius_star), &e_cm, settings, 0);
-            let dual = evaluate_raised_pole_damper(
+            let radius =
+                radius_star + fraction * sliver_half_width(settings, &F(radius_star), &e_cm).0;
+            let scalar = profile.raised_pole_dampers(&F(radius), &F(radius_star), &e_cm);
+            let dual = profile.raised_pole_dampers(
                 &new_from_values(&shape, &[F(radius), F(0.4 * scale), F(0.0)]),
                 &new_from_values(&shape, &[F(radius_star), F(0.7 * scale), F(0.0)]),
                 &e_cm,
-                settings,
-                0,
             );
+            let dual = dual
+                .into_iter()
+                .flat_map(|damper| damper.values)
+                .collect_vec();
             (scalar, dual)
         };
-        for settings in &settings_list {
-            for fraction in fractions {
-                let (scalar, dual) = sample(settings, fraction, 1.0);
-                for scale in [1.0e-150, 1.0e150] {
-                    let (scaled_scalar, scaled_dual) = sample(settings, fraction, scale);
-                    let close = |actual: F<f64>, expected: F<f64>| {
-                        assert!(
-                            actual.0.is_finite()
-                                && (actual.0 - expected.0).abs()
-                                    <= 1.0e-12 * expected.0.abs().max(1.0e-300),
-                            "{settings:?} at u={fraction}, scale {scale}: {actual} != {expected}"
-                        );
-                    };
-                    close(scaled_scalar.damp, scalar.damp);
-                    close(scaled_scalar.slope, scalar.slope);
-                    for (actual, expected) in scaled_dual
-                        .damp
-                        .values
-                        .iter()
-                        .chain(&scaled_dual.slope.values)
-                        .zip(dual.damp.values.iter().chain(&dual.slope.values))
-                    {
-                        close(*actual, *expected);
+        for settings in sliver_combinations(0.5, 1.0)
+            .iter()
+            .chain(&sliver_combinations(2.0, 1.0))
+        {
+            for lu_derivative_order in [0, 2] {
+                for fraction in fractions {
+                    let (scalar, dual) = sample(settings, lu_derivative_order, fraction, 1.0);
+                    for scale in [1.0e-150, 1.0e150] {
+                        let (scaled_scalar, scaled_dual) =
+                            sample(settings, lu_derivative_order, fraction, scale);
+                        for (actual, expected) in scaled_scalar
+                            .iter()
+                            .zip(&scalar)
+                            .chain(scaled_dual.iter().zip(&dual))
+                        {
+                            assert!(
+                                actual.0.is_finite()
+                                    && (actual.0 - expected.0).abs()
+                                        <= 1.0e-12 * expected.0.abs().max(1.0e-300),
+                                "{settings:?} at u = {fraction}, scale {scale}: {actual} != \
+                                 {expected}"
+                            );
+                        }
                     }
                 }
-            }
-            // A smooth damper underflows before the sliver edge; a hard one stays finite.
-            for fraction in [0.99, 1.0 - 1.0e-6, 1.0 - 1.0e-12, 1.0 - 1.0e-15] {
-                for scale in [1.0e-150, 1.0, 1.0e150] {
-                    let (scalar, dual) = sample(settings, fraction, scale);
-                    for value in [scalar.damp, scalar.slope]
-                        .into_iter()
-                        .chain(dual.damp.values)
-                        .chain(dual.slope.values)
-                    {
-                        assert!(value.0.is_finite(), "{settings:?} at u={fraction}: {value}");
+                // A smooth damper underflows before the sliver edge; a hard one stays finite.
+                for fraction in [0.99, 1.0 - 1.0e-6, 1.0 - 1.0e-12, 1.0 - 1.0e-15] {
+                    for scale in [1.0e-150, 1.0, 1.0e150] {
+                        let (scalar, dual) = sample(settings, lu_derivative_order, fraction, scale);
+                        for value in scalar.iter().chain(&dual) {
+                            assert!(
+                                value.0.is_finite(),
+                                "{settings:?} at u = {fraction}: {value}"
+                            );
+                        }
                     }
                 }
             }
         }
 
-        // R = 1e-160 leaves R² subnormal, at the R -> 0 limit b̃ = 1 - u² and s̃ = -2u², while
-        // R = 1e150 confines b̃ to the pole.
+        // R = 1e-160 leaves R² subnormal, at the limit R → 0 of N = 3: φ = (1-u²)³,
+        // h_{-2} = (1-u²)²(1+5u²), h_{-3} = 1+9u⁴-10u⁶ and h_{-4} = 1-3u⁴+10u⁶, while R = 1e150
+        // confines every damper to the pole.
         for gaussian_width in [1.0e160, 1.0e-150] {
             let settings = UVLocalisationSettings {
                 sliver_width: 1.0,
@@ -1589,22 +2067,27 @@ mod tests {
                 ..Default::default()
             };
             for fraction in [-0.5, 0.0, 0.25] {
-                let (scalar, dual) = sample(&settings, fraction, 1.0);
+                let (scalar, dual) = sample(&settings, 0, fraction, 1.0);
+                let u2 = fraction * fraction;
                 let expected = if gaussian_width > 1.0 {
-                    [1.0 - fraction * fraction, -2.0 * fraction * fraction]
+                    vec![
+                        (1.0 - u2).powi(2) * (1.0 + 5.0 * u2),
+                        1.0 + 9.0 * u2 * u2 - 10.0 * u2 * u2 * u2,
+                        1.0 - 3.0 * u2 * u2 + 10.0 * u2 * u2 * u2,
+                    ]
                 } else if fraction == 0.0 {
-                    [1.0, 0.0]
+                    vec![1.0; 3]
                 } else {
-                    [0.0, 0.0]
+                    vec![0.0; 3]
                 };
-                for (actual, expected) in [scalar.damp, scalar.slope].into_iter().zip(expected) {
+                for (actual, expected) in scalar.iter().zip(expected) {
                     assert!(
                         (actual.0 - expected).abs() < 1.0e-15,
-                        "σ={gaussian_width} at u={fraction}: {actual} != {expected}"
+                        "σ = {gaussian_width} at u = {fraction}: {actual} != {expected}"
                     );
                 }
-                for value in dual.damp.values.iter().chain(&dual.slope.values) {
-                    assert!(value.0.is_finite(), "σ={gaussian_width}: {dual:?}");
+                for value in &dual {
+                    assert!(value.0.is_finite(), "σ = {gaussian_width}: {dual:?}");
                 }
             }
         }
@@ -1656,7 +2139,7 @@ mod tests {
             })
         };
         let order = usize::from(pole_order);
-        let raised = CrossSectionGraph::raised_pole_damper_symbols(false).map(Atom::var);
+        let raised = CrossSectionGraph::raised_pole_damper_params(pole_order, false);
         CrossSectionGraph::single_th_prefactor_helper_params(pole_order, false)
             .iter()
             .map(|parameter| {
@@ -1684,12 +2167,14 @@ mod tests {
     }
 
     /// The generated LU threshold helper of a pole `f/η^p` with `η = r - r*` and
-    /// `f = (r - r*)^(p-k)` subtracts `a_{-k} J [D_k/(r-r*)^k + D_k/(-r-r*)^k]` with `a_{-k} = 1`.
-    /// Over `r ≥ 0` its Hadamard finite part is that of `D_k(t)/t^k` over the whole line, so it
-    /// vanishes as for the undamped `D_k = 1`. A sliver wider than `r*` puts the sliver edge of
-    /// the mirrored pole at `r = W - r* > 0`, so the mirrored term is essential. Order four is
-    /// left out: its generated Laurent coefficients still contain `feynkit_cff::residue_delta`, so
-    /// its helper fails to build; the scalar finite-part test covers `D_4` and `D_5`.
+    /// `f = (r - r*)^(p-k)` subtracts `a_{-k} J [h_{-k}(r, r*)/(r-r*)^k + h_{-k}(-r, r*)/(-r-r*)^k]`
+    /// with `a_{-k} = 1`. Over `r ≥ 0` its Hadamard finite part is that of `h_{-k}(t)/t^k` over the
+    /// whole line, so it vanishes as for the undamped `h_{-k} = 1`. A sliver wider than `r*` puts
+    /// the sliver edge of the mirrored pole at `r = W - r* > 0`, so the mirrored term is essential.
+    /// Order four is left out: its generated Laurent coefficients still contain
+    /// `feynkit_cff::residue_delta`, so its helper fails to build; the scalar finite-part test
+    /// covers `h_{-4}` and `h_{-5}`. The hard-sliver profile `b̃_0`, one edge order too low for
+    /// `h_{-2}`, keeps `b(W⁻) = exp(-R²)` at the edge and so the finite part `-2 b(W⁻)/W`.
     #[test]
     fn raised_threshold_helpers_keep_a_zero_radial_finite_part() {
         crate::initialisation::test_initialise().unwrap();
@@ -1718,34 +2203,24 @@ mod tests {
                     ..Default::default()
                 };
                 let half_line = q(settings.sliver_width) * e_cm;
-                let edge_damp = if smooth_sliver { q(0.0) } else { q(-1.0).exp() };
-                let damped = |radius: F<Q>| {
-                    let [plus, minus] = [radius, -radius].map(|radius| {
-                        evaluate_raised_pole_damper(&radius, &radius_star, &e_cm, &settings, 0)
-                    });
-                    [plus.damp, minus.damp, plus.slope, minus.slope]
+                let profile = ThresholdDamperProfile::new(&settings, 0, usize::from(pole_order));
+                let low = profile_with_edge_order(&settings, 0, usize::from(pole_order));
+                // `h_{-k}^±` at ±r for k = 1, …, p, of `profile`, or none.
+                let dampers = |radius: F<Q>, profile: Option<&ThresholdDamperProfile<'_>>| {
+                    let Some(profile) = profile else {
+                        return vec![q(1.0); 2 * usize::from(pole_order)];
+                    };
+                    let [plus, minus] = [radius, -radius]
+                        .map(|radius| pole_dampers(profile, &radius, &radius_star, &e_cm));
+                    plus.into_iter()
+                        .zip(minus)
+                        .flat_map(|(plus, minus)| [plus, minus])
+                        .collect_vec()
                 };
-                // The raised dampers of b, whose slope is that of b̃ scaled by 1 - b(W⁻).
-                let unnormalized = |radius: F<Q>| {
-                    let [_, _, slope_plus, slope_minus] = damped(radius);
-                    let [b_plus, b_minus] = [radius, -radius]
-                        .map(|radius| evaluate_uv_damper(&radius, &radius_star, &e_cm, &settings));
-                    let complement = q(1.0) - edge_damp;
-                    [
-                        b_plus,
-                        b_minus,
-                        complement * slope_plus,
-                        complement * slope_minus,
-                    ]
-                };
-                let undamped = |_: F<Q>| [q(1.0), q(1.0), q(0.0), q(0.0)];
 
                 for laurent_order in 2..=pole_order {
                     let jet = usize::from(pole_order - laurent_order);
-                    let mut evaluate = |radius: F<Q>, raised: [F<Q>; 4]| {
-                        let [b_plus, b_minus] = [radius, -radius].map(|radius| {
-                            evaluate_uv_damper(&radius, &radius_star, &e_cm, &settings)
-                        });
+                    let mut evaluate = |radius: F<Q>, dampers: &[F<Q>]| {
                         let params = inputs
                             .iter()
                             .map(|input| {
@@ -1759,10 +2234,9 @@ mod tests {
                                     }
                                     HelperInput::Radius => radius,
                                     HelperInput::RadiusStar => radius_star,
-                                    HelperInput::Damp(0) => b_plus,
-                                    HelperInput::Damp(_) => b_minus,
+                                    HelperInput::Damp(side) => dampers[side],
                                     HelperInput::HFunction => q(0.0),
-                                    HelperInput::Raised(index) => raised[index],
+                                    HelperInput::Raised(index) => dampers[2 + index],
                                 })
                             })
                             .collect::<Vec<_>>();
@@ -1774,7 +2248,7 @@ mod tests {
                     let probe = radius_star + half_line / q(2.0);
                     let bare = q(1.0) / power(probe - radius_star, laurent_order)
                         + q(1.0) / power(-probe - radius_star, laurent_order);
-                    let undamped_probe = evaluate(probe, undamped(probe));
+                    let undamped_probe = evaluate(probe, &dampers(probe, None));
                     assert!(
                         ((undamped_probe - bare) / bare).abs().into_ff64().0 < 1.0e-28,
                         "order {pole_order}/{laurent_order}: {undamped_probe} != {bare}"
@@ -1785,82 +2259,40 @@ mod tests {
                     // edges and at the pole.
                     let outer = radius_star + half_line;
                     let breakpoints = [q(0.0), radius_star, half_line - radius_star, outer];
-                    let radial_finite_part =
-                        |raised: &dyn Fn(F<Q>) -> [F<Q>; 4],
-                         evaluate: &mut dyn FnMut(F<Q>, [F<Q>; 4]) -> F<Q>| {
-                            let mut finite_part = q(0.0);
-                            for window in breakpoints.windows(2) {
-                                let [piece] = gauss_legendre(window[0], window[1], 400, |radius| {
-                                    [evaluate(radius, raised(radius))
-                                        - evaluate(radius, undamped(radius))]
-                                });
-                                finite_part += piece;
-                            }
-                            // r = (r* + W)/y maps the undamped tail onto y in (0, 1].
-                            let [tail] = gauss_legendre(q(0.0), q(1.0), 400, |y| {
-                                let radius = outer / y;
-                                [evaluate(radius, undamped(radius)) * radius / y]
+                    let mut radial_finite_part = |profile: &ThresholdDamperProfile<'_>| {
+                        let mut finite_part = q(0.0);
+                        for window in breakpoints.windows(2) {
+                            let [piece] = gauss_legendre(window[0], window[1], 400, |radius| {
+                                [evaluate(radius, &dampers(radius, Some(profile)))
+                                    - evaluate(radius, &dampers(radius, None))]
                             });
-                            (finite_part - tail).into_ff64().0
-                        };
+                            finite_part += piece;
+                        }
+                        // r = (r* + W)/y maps the undamped tail onto y in (0, 1].
+                        let [tail] = gauss_legendre(q(0.0), q(1.0), 400, |y| {
+                            let radius = outer / y;
+                            [evaluate(radius, &dampers(radius, None)) * radius / y]
+                        });
+                        (finite_part - tail).into_ff64().0
+                    };
                     let scale = power(half_line, laurent_order - 1).into_ff64().0;
-                    let finite_part = radial_finite_part(&damped, &mut evaluate);
+                    let finite_part = radial_finite_part(&profile);
                     assert!(
                         finite_part.abs() * scale < 1.0e-12,
                         "order {pole_order}/{laurent_order}, smooth {smooth_sliver}: {finite_part}"
                     );
-                    if !smooth_sliver {
-                        let expected = sliver_edge_bias(laurent_order, edge_damp, half_line)
-                            .into_ff64()
-                            .0;
-                        let biased = radial_finite_part(&unnormalized, &mut evaluate);
+                    if !smooth_sliver && laurent_order == 2 {
+                        let expected = -2.0 * (-1.0_f64).exp() / settings.sliver_width;
+                        let biased = radial_finite_part(&low);
                         assert!(
                             (biased - expected).abs() * scale < 1.0e-12,
-                            "order {pole_order}/{laurent_order}: unnormalized {biased} != {expected}"
+                            "order {pole_order}/{laurent_order}: b̃_0 gives {biased}, not {expected}"
                         );
-                        if laurent_order.is_multiple_of(2) {
-                            assert!(expected.abs() * scale > 0.1, "{expected}");
-                        }
+                        assert!(expected.abs() * scale > 0.1, "{expected}");
                     }
                 }
             }
         }
-    }
-
-    /// The radius `t s` as a Taylor series in the LU rescaling `t` around `t = 1`, to order
-    /// `lu_derivative_order`.
-    fn lu_rescaled(s: F<Q>, lu_derivative_order: usize) -> HyperDual<F<Q>> {
-        let shape = HyperDual::new(simple_n_deriv_shape(lu_derivative_order));
-        let mut values = vec![q(0.0); lu_derivative_order + 1];
-        values[0] = s;
-        values[1] = s;
-        new_from_values(&shape, &values)
-    }
-
-    /// The damper of a threshold pole `1/Δ^k` whose hard-sliver profiles are those of the LU
-    /// derivative order `profile_order`: the simple-pole damper for `k = 1`, and `D_k` of the
-    /// raised-pole damper otherwise.
-    fn pole_damper<X: DamperNumber<Q>>(
-        pole_order: u8,
-        profile_order: usize,
-        radius: &X,
-        radius_star: &X,
-        e_cm: &F<Q>,
-        settings: &UVLocalisationSettings,
-    ) -> X {
-        if pole_order == 1 {
-            let Some(position) = SliverPosition::new(radius, radius_star, e_cm, settings) else {
-                return radius.zero();
-            };
-            return if settings.smooth_sliver {
-                position.smooth().damp
-            } else {
-                position.hard_damp(profile_order)
-            };
-        }
-        let damper =
-            evaluate_raised_pole_damper(radius, radius_star, e_cm, settings, profile_order);
-        raised_threshold_damper(pole_order, &damper.damp, &damper.slope)
     }
 
     /// `C(n, j)`.
@@ -1873,7 +2305,8 @@ mod tests {
     /// The Taylor coefficients in `t` at `t = 1`, to order `lu_derivative_order`, that the
     /// hyperduals give the mirrored radial integral `FP ∫_R ds D(ts - r*)/(ts - r*)^k` of an
     /// LU-rescaled threshold pole, with `s = ±|k|` and a damper `D` that vanishes beyond the sliver
-    /// `|ts - r*| < W`. Each comes with the scale of its undamped part.
+    /// `|ts - r*| < W` and varies over `profile_scale`, see [`pole_windows`]. Each comes with the
+    /// scale of its undamped part.
     ///
     /// The hyperduals differentiate `D(ts - r*)/(ts - r*)^k` pointwise, without the moving-boundary
     /// terms of its discontinuities at the sliver edges `ts = r* ± W`. The integral is
@@ -1889,11 +2322,12 @@ mod tests {
         lu_derivative_order: usize,
         radius_star: F<Q>,
         half_line: F<Q>,
+        profile_scale: F<Q>,
         damper: impl Fn(&HyperDual<F<Q>>, &HyperDual<F<Q>>) -> HyperDual<F<Q>>,
     ) -> Vec<[f64; 2]> {
         let k = usize::from(pole_order);
         let integrand = |delta: F<Q>| {
-            let radius = lu_rescaled(radius_star + delta, lu_derivative_order);
+            let radius = rescaled_radius(&(radius_star + delta), lu_derivative_order);
             let fixed_star = new_constant(&radius, &radius_star);
             let diff = radius.clone() - &fixed_star;
             let one = new_constant(&radius, &q(1.0));
@@ -1901,14 +2335,8 @@ mod tests {
             let shifted = (damper(&radius, &fixed_star) - one) / pole;
             std::array::from_fn(|j| shifted.values.get(j).copied().unwrap_or(q(0.0)))
         };
-        // Coarse panels around the pole keep the nodes away from the cancellation in D - 1.
-        let quarter = half_line / q(4.0);
         let mut integrals = [q(0.0); 4];
-        for (a, b, panels) in [
-            (-half_line, -quarter, 300),
-            (-quarter, quarter, 25),
-            (quarter, half_line, 300),
-        ] {
+        for (a, b, panels) in pole_windows(half_line, profile_scale) {
             let piece: [F<Q>; 4] = gauss_legendre(a, b, panels, integrand);
             for (sum, piece) in integrals.iter_mut().zip(piece) {
                 *sum += piece;
@@ -1932,140 +2360,6 @@ mod tests {
                 [(integrals[j] + undamped).into_ff64().0, scale.into_ff64().0]
             })
             .collect()
-    }
-
-    /// The `n`-th LU derivative of a threshold counterterm moves the sliver edge, which the
-    /// hyperduals differentiate through pointwise. Its damped poles are `C^(n-1)` across the edge,
-    /// so the mirrored radial integral keeps its zero finite part in every Taylor coefficient, for
-    /// simple and raised poles, smooth and hard slivers, small, unit and large `R = W/σ`, and widths
-    /// on either side of `r*`. The profiles of a lower LU order do not: the simple pole's
-    /// hard-sliver `b` keeps `b(W⁻) = exp(-R²)` at the edge and `D_2` of `b̃_1` keeps
-    /// `D_2(W⁻) = 2R²/(exp(R²) - 1)`, which shift the first coefficient by `2 r* b(W⁻)/W` and
-    /// `2 D_2(W⁻)/W`.
-    #[test]
-    fn lu_derivatives_of_damped_threshold_poles_need_no_moving_boundary_terms() {
-        let radius_star = q(1.3);
-        let e_cm = q(1.0);
-        let hard = |sliver_width, gaussian_width| UVLocalisationSettings {
-            sliver_width,
-            gaussian_width,
-            ..Default::default()
-        };
-        let reproducer = hard(1.5, 1.5);
-        for settings in [
-            reproducer.clone(),
-            hard(0.5, 1.0),
-            hard(4.0, 0.5),
-            hard(0.01, 10.0),
-            UVLocalisationSettings {
-                sliver_width: 1.5,
-                smooth_sliver: true,
-                ..Default::default()
-            },
-            UVLocalisationSettings {
-                dynamic_width: true,
-                sliver_width: 0.5,
-                smooth_sliver: true,
-                ..Default::default()
-            },
-        ] {
-            let scale = if settings.dynamic_width {
-                radius_star
-            } else {
-                e_cm
-            };
-            let half_line = q(settings.sliver_width) * scale;
-            for pole_order in 1..=3_u8 {
-                // The scalar dampers, as at the zeroth LU order.
-                let [scalar] = hadamard_finite_parts(half_line, [pole_order], |t| {
-                    [pole_damper(
-                        pole_order,
-                        0,
-                        &(radius_star + t),
-                        &radius_star,
-                        &e_cm,
-                        &settings,
-                    )]
-                });
-                let width_scale = power(half_line, pole_order - 1).into_ff64().0;
-                assert!(
-                    scalar.abs() * width_scale < 1.0e-12,
-                    "{settings:?}: order {pole_order} has scalar finite part {scalar}"
-                );
-
-                for lu_derivative_order in 1..=3 {
-                    let damper = |radius: &HyperDual<F<Q>>, radius_star: &HyperDual<F<Q>>| {
-                        pole_damper(
-                            pole_order,
-                            lu_derivative_order,
-                            radius,
-                            radius_star,
-                            &e_cm,
-                            &settings,
-                        )
-                    };
-                    // The simple-pole dampers are those of the runtime.
-                    if pole_order == 1 {
-                        for u in [-0.9, -0.2, 0.3, 0.99] {
-                            let radius = lu_rescaled(radius_star + q(u) * half_line, 3);
-                            let fixed_star = new_constant(&radius, &radius_star);
-                            let runtime = evaluate_uv_damper_dual(
-                                &radius,
-                                &fixed_star,
-                                &e_cm,
-                                &settings,
-                                lu_derivative_order,
-                            );
-                            let model = damper(&radius, &fixed_star);
-                            for (runtime, model) in runtime.values.iter().zip(&model.values) {
-                                assert!(
-                                    (*runtime - *model).abs().into_ff64().0
-                                        <= 1.0e-28 * model.abs().into_ff64().0.max(1.0),
-                                    "{settings:?} at u={u}: {runtime} != {model}"
-                                );
-                            }
-                        }
-                    }
-                    let finite_parts = lu_rescaled_finite_parts(
-                        pole_order,
-                        lu_derivative_order,
-                        radius_star,
-                        half_line,
-                        damper,
-                    );
-                    for (j, [finite_part, scale]) in finite_parts.into_iter().enumerate() {
-                        assert!(
-                            finite_part.abs() < 1.0e-12 * scale,
-                            "{settings:?}: order {pole_order} at LU order {lu_derivative_order} \
-                             has finite part {finite_part} in coefficient {j} of scale {scale}"
-                        );
-                    }
-                }
-            }
-        }
-
-        // R = 1 and W = 1.5 > r*, so the lower edge s = r* - W of the reproducer is mirrored.
-        let half_line = q(1.5);
-        let edge_damp = (-1.0_f64).exp();
-        let raised_edge_damp = 2.0 / (1.0_f64.exp() - 1.0);
-        assert!((2.0 * raised_edge_damp / 1.5 - 1.552).abs() < 1.0e-3);
-        for (pole_order, expected) in [
-            (1, 2.0 * 1.3 * edge_damp / 1.5),
-            (2, 2.0 * raised_edge_damp / 1.5),
-        ] {
-            let finite_parts =
-                lu_rescaled_finite_parts(pole_order, 1, radius_star, half_line, |radius, star| {
-                    pole_damper(pole_order, 0, radius, star, &e_cm, &reproducer)
-                });
-            let [[value, value_scale], [slope, slope_scale]] = finite_parts[..] else {
-                unreachable!("the first LU order has two coefficients")
-            };
-            assert!(value.abs() < 1.0e-12 * value_scale, "{value}");
-            assert!(
-                (slope - expected).abs() < 1.0e-12 * slope_scale,
-                "order {pole_order}: {slope} != {expected}"
-            );
-        }
     }
 
     /// The values and every dual component of `f` at `R² = 1/2 - δ`, `1/2` and `1/2 + δ`, with
@@ -2125,10 +2419,10 @@ mod tests {
         })
     }
 
-    /// Below `R² = 1/2` the hard-sliver profiles and their slopes take the series form, and the
-    /// closed form from there on. Both forms agree across the switch in the scalar path and in
-    /// every dual component through fourth order, in double and quad precision: the second
-    /// differences over `δ = 1e-8` are those of a smooth function, `O(δ²)`.
+    /// Below `R² = 1/2` the hard-sliver profiles take the series form, and the closed form from
+    /// there on. Both forms agree across the switch in the scalar path and in every dual component
+    /// through fourth order, in double and quad precision: the second differences over `δ = 1e-8`
+    /// are those of a smooth function, `O(δ²)`.
     #[test]
     fn hard_sliver_profiles_are_continuous_across_their_branch_switch() {
         fn check<T: FloatLike>(tolerance: f64) {
@@ -2137,18 +2431,11 @@ mod tests {
                     type DualProfile<T> =
                         Box<dyn Fn(&SliverPosition<T, HyperDual<F<T>>>) -> HyperDual<F<T>>>;
                     type ScalarProfile<T> = Box<dyn Fn(&SliverPosition<T, F<T>>) -> F<T>>;
-                    let mut functions: Vec<(&str, ScalarProfile<T>, DualProfile<T>)> = vec![(
+                    let functions: [(&str, ScalarProfile<T>, DualProfile<T>); 1] = [(
                         "damp",
                         Box::new(move |position| position.hard_damp(order)),
                         Box::new(move |position| position.hard_damp(order)),
                     )];
-                    if order >= 1 {
-                        functions.push((
-                            "slope",
-                            Box::new(move |position| position.hard_slope(order)),
-                            Box::new(move |position| position.hard_slope(order)),
-                        ));
-                    }
                     for (name, scalar_fn, dual_fn) in functions {
                         let [s_below, s_at, s_above] =
                             across_the_branch_switch_scalar(u, scalar_fn);
@@ -2238,26 +2525,29 @@ mod tests {
             simple_dual.values[1].0
         );
 
-        // Raised-pole path (scalar and HyperDual) at LU derivative order 0 (b̃_1) and 1 (b̃_2).
-        let raised_scalar = evaluate_raised_pole_damper(&r_val, &r_star_val, &e_cm, &settings, 0);
-        let raised_dual =
-            evaluate_raised_pole_damper(&radius_dual, &star_dual, &e_cm, &settings, 0);
-        assert!((raised_scalar.damp.0 - 0.75).abs() < 1.0e-12);
-        assert!((raised_scalar.slope.0 + 0.5).abs() < 1.0e-12);
-        assert!((raised_dual.damp.values[0].0 - 0.75).abs() < 1.0e-12);
-        assert!((raised_dual.slope.values[0].0 + 0.5).abs() < 1.0e-12);
-        assert!(
-            (raised_dual.damp.values[1].0 - expected_deriv).abs() <= 1.0e-12 * expected_deriv.abs()
-        );
-
-        let raised_n1_scalar =
-            evaluate_raised_pole_damper(&r_val, &r_star_val, &e_cm, &settings, 1);
-        let raised_n1 = evaluate_raised_pole_damper(&radius_dual, &star_dual, &e_cm, &settings, 1);
-        // b̃_2(1/2) -> (1 - u²)² = 9/16 = 0.5625, slope -> -4 u² (1 - u²) = -3/4 = -0.75.
-        assert!((raised_n1_scalar.damp.0 - 0.5625).abs() < 1.0e-12);
-        assert!((raised_n1_scalar.slope.0 + 0.75).abs() < 1.0e-12);
-        assert!((raised_n1.damp.values[0].0 - 0.5625).abs() < 1.0e-12);
-        assert!((raised_n1.slope.values[0].0 + 0.75).abs() < 1.0e-12);
+        // The order-two raised pole of LU derivative order 0 takes N = 1, φ = 1 - u² and
+        // h_{-2} = φ - uφ' = 1 + u² = 5/4, whose derivative is 2uu' = 2^30 + 1/2. At LU derivative
+        // order 1, N = 2 gives h_{-2} = (1 - u²)(1 + 3u²) = 21/16, whose derivative is u'/2.
+        for (lu_derivative_order, value, slope) in [(0, 1.25, 1.0), (1, 1.3125, 0.5)] {
+            let profile = ThresholdDamperProfile::new(&settings, lu_derivative_order, 2);
+            let scalar = profile
+                .raised_pole_dampers(&r_val, &r_star_val, &e_cm)
+                .remove(0);
+            let dual = profile
+                .raised_pole_dampers(&radius_dual, &star_dual, &e_cm)
+                .remove(0);
+            let expected_slope = -slope * expected_deriv;
+            assert!(
+                (scalar.0 - value).abs() < 1.0e-12 && (dual.values[0].0 - value).abs() < 1.0e-12,
+                "n = {lu_derivative_order}: h_-2 is {scalar} and {}, not {value}",
+                dual.values[0]
+            );
+            assert!(
+                (dual.values[1].0 - expected_slope).abs() <= 1.0e-12 * expected_slope.abs(),
+                "n = {lu_derivative_order}: expected {expected_slope:e}, got {:e}",
+                dual.values[1].0
+            );
+        }
 
         // Derivative-headroom reproducer: W = (1.5 * 2^-24) * (1.5 * 2^-1000) = 2.25 * 2^-1024,
         // r* = 2^-1000, r = r* + W/2, r' = r, r*' = 1. Scaling Δ' ≈ -1 by 2^1024 would overflow
@@ -2355,33 +2645,25 @@ mod tests {
             "dynamic headroom deriv: expected {expected_dyn_h_deriv:e}, got {:e}",
             dyn_h_simple.values[1].0
         );
-        // At LU derivative order 1, the raised base damper uses N = 2 (b̃_2 = (1 - u²)² + O(R²),
-        // slope = -4 u² (1 - u²) + O(R²)). Multiplying u² by (1 - u²) before the constant 4
-        // keeps both the slope derivative (+3 * 2^1022) and D₂ = b̃_2 - slope derivative
-        // (-0.75 * 2^1022) finite instead of overflowing `-6 * 2^1022`.
-        let dyn_h_raised = evaluate_raised_pole_damper(
-            &dyn_h_r_dual,
-            &dyn_h_star_dual,
-            &F(1.0),
-            &dyn_headroom_settings,
-            1,
-        );
-        let expected_slope_deriv = 3.0 * 2.0_f64.powi(1022);
+        // At LU derivative order 1, an order-two raised pole takes N = 2, φ = (1 - u²)² + O(R²) and,
+        // for s = 1, h_{-2} = φ - u(1 + u)φ' = 27/16 at u = 1/2, whose slope 9/4 in u gives the
+        // finite derivative (9/4)u' ≈ -3.375 * 2^1022. The t-duals of φ - u(1 + su)φ' itself would
+        // overflow at its second term, whose derivative is (15/4)u' ≈ -5.625 * 2^1022.
+        let dyn_h_raised = ThresholdDamperProfile::new(&dyn_headroom_settings, 1, 2)
+            .raised_pole_dampers(&dyn_h_r_dual, &dyn_h_star_dual, &F(1.0))
+            .remove(0);
         assert!(
-            dyn_h_raised.slope.values[1].0.is_finite()
-                && (dyn_h_raised.slope.values[1].0 - expected_slope_deriv).abs()
-                    <= 1.0e-12 * expected_slope_deriv,
-            "dynamic headroom raised slope deriv: expected {expected_slope_deriv:e}, got {:e}",
-            dyn_h_raised.slope.values[1].0
+            (dyn_h_raised.values[0].0 - 1.6875).abs() < 1.0e-12,
+            "dynamic headroom h_-2: expected 27/16, got {}",
+            dyn_h_raised.values[0].0
         );
-        let dyn_h_d2 = raised_threshold_damper(2, &dyn_h_raised.damp, &dyn_h_raised.slope);
-        let expected_d2_deriv = -0.75 * 2.0_f64.powi(1022);
+        let expected_raised_deriv = -3.375 * 2.0_f64.powi(1022);
         assert!(
-            dyn_h_d2.values[1].0.is_finite()
-                && (dyn_h_d2.values[1].0 - expected_d2_deriv).abs()
-                    <= 1.0e-12 * expected_d2_deriv.abs(),
-            "dynamic headroom D2 deriv: expected {expected_d2_deriv:e}, got {:e}",
-            dyn_h_d2.values[1].0
+            dyn_h_raised.values[1].0.is_finite()
+                && (dyn_h_raised.values[1].0 - expected_raised_deriv).abs()
+                    <= 1.0e-12 * expected_raised_deriv.abs(),
+            "dynamic headroom h_-2 deriv: expected {expected_raised_deriv:e}, got {:e}",
+            dyn_h_raised.values[1].0
         );
 
         // Dynamic-width exact-unit-scalar reproducer: sliver_width = 49/64, r* = 1, r*' = 0,
@@ -2490,7 +2772,8 @@ mod tests {
 
         // With gaussian_width = 2.25 (R = 2/3, R² = 4/9 < 1/2), dividing the gamma series by
         // S_N(R²) > 1 before multiplying by gap^N avoids overflowing > 2 * 2^1023 on both the
-        // simple damper (N = 1) and the raised base damper (N = 2).
+        // simple-pole damper of a side with simple poles alone (N = 1) and that of a side with
+        // order-two poles (N = 2).
         let mid_edge_settings = UVLocalisationSettings {
             gaussian_width: 2.25,
             ..settings.clone()
@@ -2504,13 +2787,9 @@ mod tests {
             &mid_edge_settings,
             1,
         );
-        let raised_mid = evaluate_raised_pole_damper(
-            &radius_gap_dual,
-            &radius_star_dual,
-            &F(1.0),
-            &mid_edge_settings,
-            1,
-        );
+        let raised_side = ThresholdDamperProfile::new(&mid_edge_settings, 1, 2);
+        let raised_mid =
+            raised_side.simple_pole_damper_dual(&radius_gap_dual, &radius_star_dual, &F(1.0));
         let r_sq = (1.5_f64 / 2.25_f64).powi(2);
         let u_val = 5.0_f64 / 8.0_f64;
         let u_prime_over_2_1023 = -31.0_f64 / 24.0_f64;
@@ -2531,46 +2810,39 @@ mod tests {
             simple_mid.values[1].0
         );
         assert!(
-            raised_mid.damp.values[1].0.is_finite()
-                && (raised_mid.damp.values[1].0 - expected_raised_mid).abs()
+            raised_mid.values[1].0.is_finite()
+                && (raised_mid.values[1].0 - expected_raised_mid).abs()
                     <= 1.0e-12 * expected_raised_mid,
-            "mid-edge raised base damper deriv: expected {expected_raised_mid:e}, got {:e}",
-            raised_mid.damp.values[1].0
+            "mid-edge N = 2 damper deriv: expected {expected_raised_mid:e}, got {:e}",
+            raised_mid.values[1].0
         );
 
         // Raising r*' from 1.5 to 1.53125 pushes (gap²)' above 2 * 2^1023, so multiplying the
         // normalized gamma series by `gap` one factor at a time avoids overflowing before
         // normalization takes effect.
         let radius_star_tight = new_from_values(&shape, &[F(radius_star), F(1.53125)]);
-        let raised_tight = evaluate_raised_pole_damper(
-            &radius_gap_dual,
-            &radius_star_tight,
-            &F(1.0),
-            &mid_edge_settings,
-            1,
-        );
+        let raised_tight =
+            raised_side.simple_pole_damper_dual(&radius_gap_dual, &radius_star_tight, &F(1.0));
         let expected_raised_tight = expected_raised_mid * (1.53125 / 1.5);
         assert!(
-            raised_tight.damp.values[1].0.is_finite()
-                && (raised_tight.damp.values[1].0 - expected_raised_tight).abs()
+            raised_tight.values[1].0.is_finite()
+                && (raised_tight.values[1].0 - expected_raised_tight).abs()
                     <= 1.0e-12 * expected_raised_tight,
-            "mid-edge tight raised base damper deriv: expected {expected_raised_tight:e}, got {:e}",
-            raised_tight.damp.values[1].0
+            "mid-edge tight N = 2 damper deriv: expected {expected_raised_tight:e}, got {:e}",
+            raised_tight.values[1].0
         );
 
         // At r = r' = (523/256) r* (u = 89/128) and r*' = 3243/2048, even the first `value *= gap`
         // step would reach ~2.0009 * 2^1023 without power-of-two headroom, though the final N = 2
-        // raised base derivative (~1.9910 * 2^1023) is finite.
+        // derivative (~1.9910 * 2^1023) is finite.
         let radius_headroom = (523.0 / 256.0) * radius_star;
         let radius_headroom_dual =
             new_from_values(&shape, &[F(radius_headroom), F(radius_headroom)]);
         let radius_star_headroom = new_from_values(&shape, &[F(radius_star), F(3243.0 / 2048.0)]);
-        let raised_headroom = evaluate_raised_pole_damper(
+        let raised_headroom = raised_side.simple_pole_damper_dual(
             &radius_headroom_dual,
             &radius_star_headroom,
             &F(1.0),
-            &mid_edge_settings,
-            1,
         );
         let u_headroom = 89.0_f64 / 128.0_f64;
         let u_prime_headroom_over_2_1023 =
@@ -2582,18 +2854,17 @@ mod tests {
                 * u_prime_headroom_over_2_1023
                 * 2.0_f64.powi(1023);
         assert!(
-            raised_headroom.damp.values[1].0.is_finite()
-                && (raised_headroom.damp.values[1].0 - expected_raised_headroom).abs()
+            raised_headroom.values[1].0.is_finite()
+                && (raised_headroom.values[1].0 - expected_raised_headroom).abs()
                     <= 1.0e-12 * expected_raised_headroom,
-            "mid-edge headroom raised base damper deriv: expected {expected_raised_headroom:e}, got {:e}",
-            raised_headroom.damp.values[1].0
+            "mid-edge headroom N = 2 damper deriv: expected {expected_raised_headroom:e}, got {:e}",
+            raised_headroom.values[1].0
         );
     }
 
-    /// `b̃_N` is one at the pole and vanishes to order `N` at the sliver edge, and `u ∂_u b̃_N` of
-    /// its dual derivative is the slope.
+    /// `b̃_N` is one at the pole and vanishes to order `N` at the sliver edge.
     #[test]
-    fn hard_sliver_profiles_vanish_to_their_order_and_match_their_slopes() {
+    fn hard_sliver_profiles_vanish_to_their_order() {
         let e_cm = q(1.0);
         let radius_star = q(1.3);
         for gaussian_width in [2.0, 1.0, 0.125] {
@@ -2622,30 +2893,18 @@ mod tests {
                         "{settings:?}: order {order} has edge ratio {ratio}"
                     );
                 }
-                for u in [-0.8, -0.3, 0.1, 0.5, 0.9] {
-                    if order == 0 {
-                        continue;
-                    }
-                    let position = position(u);
-                    let derivative = position.hard_damp(order).values[1] * q(u);
-                    let slope = position.hard_slope(order).values[0];
-                    assert!(
-                        (derivative - slope).abs().into_ff64().0
-                            <= 1.0e-28 * slope.abs().into_ff64().0.max(1.0),
-                        "{settings:?}: order {order} at u={u}: {derivative} != {slope}"
-                    );
-                }
             }
         }
     }
 
     /// The generated LU threshold helpers with the dual shape of LU order `n + 1`, evaluated at the
     /// Taylor coefficients in the LU rescaling `t` of radius `t r`, fixed `r*` and the runtime
-    /// dampers of LU derivative order `n`. Each Taylor coefficient of `r² H` is that of the mirrored pole
-    /// `a_{-k} [D_k(tr - r*)/(tr - r*)^k + D_k(-tr - r*)/(-tr - r*)^k]`, so its radial integral is
-    /// `FP ∫_R dΔ D_k(Δ)/Δ^k / t`. It vanishes in every coefficient on hard and smooth slivers,
-    /// for the simple and raised poles, while the hard-sliver profiles of the zeroth LU order
-    /// leave the moving-boundary terms `2 r* b(W⁻)/W` and `2 D_2(W⁻)/W` in the first one.
+    /// dampers of LU derivative order `n`. Each Taylor coefficient of `r² H` is that of the
+    /// mirrored pole `a_{-k} [h_{-k}(tr, r*)/(tr - r*)^k + h_{-k}(-tr, r*)/(-tr - r*)^k]`, so its
+    /// radial integral is `FP ∫_R dΔ h_{-k}(Δ)/Δ^k / t`. It vanishes in every coefficient on hard
+    /// and smooth slivers, for the simple and raised poles, while the hard-sliver profiles of one
+    /// edge order fewer, `N = k - 1`, leave the moving-boundary terms `2 r* b(W⁻)/W` and
+    /// `2 h_{-2}(W⁻)/W` in the first one.
     #[test]
     fn lu_threshold_helpers_keep_a_zero_radial_finite_part_in_every_lu_derivative() {
         crate::initialisation::test_initialise().unwrap();
@@ -2679,89 +2938,80 @@ mod tests {
                         ..Default::default()
                     };
                     let half_line = q(settings.sliver_width) * e_cm;
-                    // The simple-pole and raised-pole dampers at ±tr, from the profiles of
-                    // `profile_order`, or none.
-                    let dampers = |radius: &HyperDual<F<Q>>, profile_order: Option<usize>| {
-                        let fixed_star = constant(radius_star);
-                        let [plus, minus] = [radius.clone(), -radius.clone()];
-                        let Some(profile_order) = profile_order else {
-                            return [1.0, 1.0, 1.0, 1.0, 0.0, 0.0].map(|value| constant(q(value)));
+                    // `h_{-k}^±` at ±tr for k = 1, …, p, of `profile`, or none. The simple-pole
+                    // dampers are those of the runtime.
+                    let dampers =
+                        |radius: &HyperDual<F<Q>>, profile: Option<&ThresholdDamperProfile<'_>>| {
+                            let fixed_star = constant(radius_star);
+                            let Some(profile) = profile else {
+                                return vec![constant(q(1.0)); 2 * usize::from(pole_order)];
+                            };
+                            let [plus, minus] = [radius.clone(), -radius.clone()].map(|radius| {
+                                let simple =
+                                    profile.simple_pole_damper_dual(&radius, &fixed_star, &e_cm);
+                                std::iter::once(simple)
+                                    .chain(profile.raised_pole_dampers(&radius, &fixed_star, &e_cm))
+                                    .collect_vec()
+                            });
+                            plus.into_iter()
+                                .zip(minus)
+                                .flat_map(|(plus, minus)| [plus, minus])
+                                .collect_vec()
                         };
-                        let simple = |radius| {
-                            evaluate_uv_damper_dual(
-                                radius,
-                                &fixed_star,
-                                &e_cm,
-                                &settings,
-                                profile_order,
-                            )
-                        };
-                        let raised = |radius| {
-                            evaluate_raised_pole_damper(
-                                radius,
-                                &fixed_star,
-                                &e_cm,
-                                &settings,
-                                profile_order,
-                            )
-                        };
-                        let [raised_plus, raised_minus] = [raised(&plus), raised(&minus)];
-                        [
-                            simple(&plus),
-                            simple(&minus),
-                            raised_plus.damp,
-                            raised_minus.damp,
-                            raised_plus.slope,
-                            raised_minus.slope,
-                        ]
-                    };
+                    let profile = ThresholdDamperProfile::new(
+                        &settings,
+                        lu_derivative_order,
+                        usize::from(pole_order),
+                    );
 
                     for laurent_order in 1..=pole_order {
                         let jet = usize::from(pole_order - laurent_order);
                         // The Taylor coefficients of r² H at the radius r.
-                        let mut evaluate = |radius: F<Q>, profile_order: Option<usize>| {
-                            let radius = lu_rescaled(radius, lu_derivative_order);
-                            let [b_plus, b_minus, raised @ ..] = dampers(&radius, profile_order);
-                            let params = inputs
-                                .iter()
-                                .flat_map(|input| {
-                                    let value = match *input {
-                                        HelperInput::F(order) if order == jet => {
-                                            constant(q((1..=jet).product::<usize>() as f64))
-                                        }
-                                        HelperInput::F(_) => constant(q(0.0)),
-                                        HelperInput::Eta(order) => {
-                                            constant(q(if order == 1 { 1.0 } else { 0.0 }))
-                                        }
-                                        HelperInput::Radius => radius.clone(),
-                                        HelperInput::RadiusStar => constant(radius_star),
-                                        HelperInput::Damp(0) => b_plus.clone(),
-                                        HelperInput::Damp(_) => b_minus.clone(),
-                                        HelperInput::HFunction => constant(q(0.0)),
-                                        HelperInput::Raised(index) => raised[index].clone(),
-                                    };
-                                    // The helper evaluates in Taylor arithmetic.
-                                    value.values.into_iter().map(Complex::new_re)
-                                })
-                                .collect::<Vec<_>>();
-                            let [output] = &Q::get_evaluator(&mut helper)(&params)[..] else {
-                                unreachable!("the helper has one output")
-                            };
-                            let DualOrNot::Dual(output) = output else {
-                                unreachable!("the helper is dual")
-                            };
-                            let output = new_from_values(
-                                &shape,
-                                &output
-                                    .values
+                        let mut evaluate =
+                            |radius: F<Q>, profile: Option<&ThresholdDamperProfile<'_>>| {
+                                let radius = rescaled_radius(&radius, lu_derivative_order);
+                                let dampers = dampers(&radius, profile);
+                                let params = inputs
                                     .iter()
-                                    .map(|value| value.re)
-                                    .collect::<Vec<_>>(),
-                            );
-                            // r^(3L-1) cancels the helper's measure ratio.
-                            let measured = output * &radius * &radius;
-                            measured.values
-                        };
+                                    .flat_map(|input| {
+                                        let value = match *input {
+                                            HelperInput::F(order) if order == jet => {
+                                                constant(q((1..=jet).product::<usize>() as f64))
+                                            }
+                                            HelperInput::F(_) => constant(q(0.0)),
+                                            HelperInput::Eta(order) => {
+                                                constant(q(if order == 1 { 1.0 } else { 0.0 }))
+                                            }
+                                            HelperInput::Radius => radius.clone(),
+                                            HelperInput::RadiusStar => constant(radius_star),
+                                            HelperInput::Damp(side) => dampers[side].clone(),
+                                            HelperInput::HFunction => constant(q(0.0)),
+                                            HelperInput::Raised(index) => {
+                                                dampers[2 + index].clone()
+                                            }
+                                        };
+                                        // The helper evaluates in Taylor arithmetic.
+                                        value.values.into_iter().map(Complex::new_re)
+                                    })
+                                    .collect::<Vec<_>>();
+                                let [output] = &Q::get_evaluator(&mut helper)(&params)[..] else {
+                                    unreachable!("the helper has one output")
+                                };
+                                let DualOrNot::Dual(output) = output else {
+                                    unreachable!("the helper is dual")
+                                };
+                                let output = new_from_values(
+                                    &shape,
+                                    &output
+                                        .values
+                                        .iter()
+                                        .map(|value| value.re)
+                                        .collect::<Vec<_>>(),
+                                );
+                                // r^(3L-1) cancels the helper's measure ratio.
+                                let measured = output * &radius * &radius;
+                                measured.values
+                            };
 
                         // The windows end at both sliver edges, with coarse panels around the
                         // pole that keep the nodes away from the cancellation of the poles.
@@ -2773,11 +3023,11 @@ mod tests {
                             (radius_star + pole_window, half_line - radius_star, 200),
                             (half_line - radius_star, outer, 400),
                         ];
-                        let mut radial_finite_parts = |profile_order: Option<usize>| {
+                        let mut radial_finite_parts = |profile: &ThresholdDamperProfile<'_>| {
                             let mut finite_parts = [q(0.0); 3];
                             for (a, b, panels) in windows {
                                 let pieces: [F<Q>; 3] = gauss_legendre(a, b, panels, |radius| {
-                                    let damped = evaluate(radius, profile_order);
+                                    let damped = evaluate(radius, Some(profile));
                                     let undamped = evaluate(radius, None);
                                     std::array::from_fn(|j| {
                                         if j < components {
@@ -2813,7 +3063,7 @@ mod tests {
                             power(half_line, laurent_order - 1).into_ff64().0
                                 / (outer / half_line).into_ff64().0.powi(j as i32)
                         };
-                        let finite_parts = radial_finite_parts(Some(lu_derivative_order));
+                        let finite_parts = radial_finite_parts(&profile);
                         for (j, finite_part) in finite_parts.iter().take(components).enumerate() {
                             assert!(
                                 finite_part.abs() * scale(j) < 1.0e-12,
@@ -2829,7 +3079,11 @@ mod tests {
                             } else {
                                 2.0 * (2.0 / (1.0_f64.exp() - 1.0)) / 1.5
                             };
-                            let biased = radial_finite_parts(Some(0));
+                            let biased = radial_finite_parts(&profile_with_edge_order(
+                                &settings,
+                                usize::from(laurent_order) - 1,
+                                usize::from(pole_order),
+                            ));
                             assert!(
                                 biased[0].abs() * scale(0) < 1.0e-12
                                     && (biased[1] - expected).abs() * scale(1) < 1.0e-12,

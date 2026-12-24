@@ -2211,12 +2211,15 @@ cross-section version 20.
   incompatible predecessors and are rejected before model parsing, Symbolica
   import or process decoding; regenerate states from their run cards or source
   recipes. Version-30 cross-section integrands whose LU threshold helpers use
-  the `appended_raised_dampers` layout also save `integrand/format.toml`
-  recording that layout; original-layout integrands (including resaved
-  original-layout raised-pole helpers) omit it. Loading a version-30 state
-  without `integrand/format.toml` selects the original layout, so existing
-  original-layout states load unchanged while appended-layout states without
-  `integrand/format.toml` are rejected.
+  the `divided_difference_raised_dampers` layout also save
+  `integrand/format.toml` recording that layout; original-layout integrands
+  (including resaved original-layout raised-pole helpers) omit it. Loading a
+  version-30 state without `integrand/format.toml` selects the original layout,
+  so existing original-layout states load unchanged while raised-damper states
+  without `integrand/format.toml` are rejected. The superseded
+  `appended_raised_dampers` tag, whose dampers were not divided differences
+  of one simple-pole damper and so left uncancelled spurious poles between
+  coalescing thresholds, no longer parses: regenerate those states.
 - Version 29 moved to Idenso tensor archive v4 (dropping persisted
   `ExplicitIndexOccurrences` index history in favor of live public/private
   bindings and regional/raw leaf facts) on top of version 28's

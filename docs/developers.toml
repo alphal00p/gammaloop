@@ -131,6 +131,10 @@ anchor = "fn load_selected_at_revision("
 # it; untagged states default to the original layout, so existing original-layout states
 # load unchanged while untagged appended-layout states fail to load). State::load and
 # the version-30 manifest rejection boundary are unchanged.
+# Reviewed 2026-12-24: the `divided_difference_raised_dampers` layout supersedes
+# `appended_raised_dampers`; architecture-current records that the new tag takes its place
+# in `integrand/format.toml` and that states with the superseded tag no longer parse and
+# must be regenerated. state.rs, State::load and the version-30 manifest are unchanged.
 digest = "eb8f05c0c93c6ff22d88ee86960425ef4e92f116"
 
 [[section.note.scope]]
