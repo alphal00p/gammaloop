@@ -24,9 +24,9 @@ pub use requests::{PyAmplitudeRequest, PyCrossSectionRequest};
 use requests::{RequestCore, RequestKeywords};
 pub use results::{PyDiagramSet, PyFeynmanDiagramSet, PyPreparedDiagram, PySkeleton};
 use specs::{
-    BridgesInput, InlineTopology, LoopMomentumBases, LoopsInput, NamingInput, NonNegativeInt,
-    NumeratorFields, OnePiInput, OrdersInput, QgrafOptionsInput, RangeInput, RestrictFields,
-    TopologyFields, VetoInput,
+    BridgesInput, GroupingInput, InlineTopology, LoopMomentumBases, LoopsInput, NamingInput,
+    NonNegativeInt, NumeratorFields, OnePiInput, OrdersInput, QgrafOptionsInput, RangeInput,
+    RestrictFields, TopologyFields, VetoInput,
 };
 pub use specs::{
     PyAmplitudeOptions, PyCutAmplitude, PyCuts, PyGrouping, PyLoops, PyNaming, PyNumeratorOptions,
@@ -581,20 +581,19 @@ prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
     Generation hooks.
 numerators : bool
     True (the default) to apply the Feynman rules, False for compact diagrams.
-options : NumeratorOptions | None
-    Complete numerator settings; requires numerators=True and is mutually exclusive with
-    the inline fields below.
 prefactor : Expression | None
-    Inline NumeratorOptions field: global numerator prefactor.
+    NumeratorOptions field: global numerator prefactor. Requires numerators=True.
 projector : Expression | None
-    Inline NumeratorOptions field: optional numerator projector.
+    NumeratorOptions field: optional numerator projector. Requires numerators=True.
 name_prefix : Naming | str | None
-    Inline NumeratorOptions field: diagram-name prefix such as ``\"D\"``, or a naming
-    policy; None requests no names.
-filter_zero_color : bool | None
-    Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    NumeratorOptions field: diagram-name prefix such as ``\"D\"``, or a naming policy;
+    None requests no names. Requires numerators=True.
+filter_zero_color : bool
+    NumeratorOptions field: True removes diagrams whose color numerator vanishes and
+    requires numerators=True. Defaults to False.
 loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+    NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
+    numerators=True.
 run : Run | None
     Execution settings, cancellation, and progress. Mutually exclusive with threads.
 threads : int | None
@@ -603,9 +602,9 @@ threads : int | None
 Raises
 ------
 TypeError
-    For conflicting request keywords as in ``amplitude_request``, if a numerator setting is
-    given with numerators=False, if options is combined with an inline field, or run with
-    threads.
+    For conflicting request keywords as in ``amplitude_request``, if a numerator setting
+    (including filter_zero_color=True) is given with numerators=False, or if run is
+    combined with threads.
 ValueError
     If qgraf names a QGRAF option without a topology-rule equivalent."
     };
@@ -645,20 +644,19 @@ prune_skeletons, prune_dressings, select : see ``Process.cross_section_request``
     Generation hooks.
 numerators : bool
     True (the default) to apply the Feynman rules, False for compact graphs.
-options : NumeratorOptions | None
-    Complete numerator settings; requires numerators=True and is mutually exclusive with
-    the inline fields below.
 prefactor : Expression | None
-    Inline NumeratorOptions field: global numerator prefactor.
+    NumeratorOptions field: global numerator prefactor. Requires numerators=True.
 projector : Expression | None
-    Inline NumeratorOptions field: optional numerator projector.
+    NumeratorOptions field: optional numerator projector. Requires numerators=True.
 name_prefix : Naming | str | None
-    Inline NumeratorOptions field: graph-name prefix such as ``\"S\"``, or a naming policy;
-    None requests no names.
-filter_zero_color : bool | None
-    Inline NumeratorOptions field: remove graphs whose color numerator vanishes.
+    NumeratorOptions field: graph-name prefix such as ``\"S\"``, or a naming policy; None
+    requests no names. Requires numerators=True.
+filter_zero_color : bool
+    NumeratorOptions field: True removes graphs whose color numerator vanishes and
+    requires numerators=True. Defaults to False.
 loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    Inline NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name.
+    NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name. Requires
+    numerators=True.
 run : Run | None
     Execution settings, cancellation, and progress. Mutually exclusive with threads.
 threads : int | None
@@ -668,8 +666,8 @@ Raises
 ------
 TypeError
     For conflicting request keywords as in ``cross_section_request``, if a numerator
-    setting is given with numerators=False, if options is combined with an inline field, or
-    run with threads.
+    setting (including filter_zero_color=True) is given with numerators=False, or if run is
+    combined with threads.
 ValueError
     If qgraf names a QGRAF option without a topology-rule equivalent."
     };
@@ -1107,7 +1105,7 @@ impl PyProcess {
 
     #[doc = process_generate_diagrams_doc!()]
     #[gen_stub(skip)]
-    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, one_pi=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, numerators=true, options=None, prefactor=None, projector=None, name_prefix=None, filter_zero_color=None, loop_momentum_bases=None, run=None, threads=None))]
+    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, one_pi=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, numerators=true, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None, run=None, threads=None))]
     #[allow(
         clippy::too_many_arguments,
         reason = "Python accepts the request and NumeratorOptions fields as keyword-only arguments"
@@ -1141,11 +1139,10 @@ impl PyProcess {
         prune_dressings: Option<DressingPredicate>,
         select: Option<DiagramPredicate>,
         numerators: bool,
-        options: Option<&PyNumeratorOptions>,
         prefactor: Option<PythonExpression>,
         projector: Option<PythonExpression>,
         name_prefix: Option<NamingInput>,
-        filter_zero_color: Option<bool>,
+        filter_zero_color: bool,
         loop_momentum_bases: Option<LoopMomentumBases>,
         run: Option<&PyRun>,
         threads: Option<NonNegativeInt>,
@@ -1177,16 +1174,14 @@ impl PyProcess {
             prune_dressings,
             select,
         )?;
-        let fields = NumeratorFields {
+        let fields = NumeratorFields::shorthand(
             prefactor,
             projector,
             name_prefix,
             filter_zero_color,
             loop_momentum_bases,
-        };
-        request
-            .core
-            .generate(py, numerators, options, fields, run, threads)
+        );
+        request.core.generate(py, numerators, fields, run, threads)
     }
 
     /// Generate this process's amplitude diagrams, apply the Feynman rules and sum them
@@ -1194,9 +1189,10 @@ impl PyProcess {
     ///
     /// Equal to ``amplitude_request(...).amplitude(...)``, or to
     /// ``generate_diagrams(...).to_amplitude(...)`` under one Run. The keywords describing
-    /// what to generate are those of ``amplitude_request``; amplitude settings go either in
-    /// ``amplitude_options=AmplitudeOptions(...)`` or inline as ``dimension=`` and ``real=``,
-    /// and numerator settings as in ``generate_diagrams``.
+    /// what to generate are those of ``amplitude_request``; amplitude settings go inline as
+    /// ``dimension=`` and ``real=``, and numerator settings as in ``generate_diagrams``. For
+    /// complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
+    /// ``amplitude_request(...).generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
     ///
     /// Examples
     /// --------
@@ -1218,26 +1214,23 @@ impl PyProcess {
     ///     Further inline topology fields.
     /// prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
     ///     Generation hooks.
-    /// dimension : Expression | int | str | None
-    ///     Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
+    /// dimension : Expression | int | None
+    ///     AmplitudeOptions field: Lorentz dimension; None keeps the default.
     /// real : sequence[Expression] | None
-    ///     Inline AmplitudeOptions field: additional expressions treated as real under
-    ///     complex conjugation.
-    /// amplitude_options : AmplitudeOptions | None
-    ///     Complete amplitude settings; mutually exclusive with dimension and real.
-    /// options : NumeratorOptions | None
-    ///     Complete numerator settings; mutually exclusive with the inline fields below.
+    ///     AmplitudeOptions field: additional expressions treated as real under complex
+    ///     conjugation.
     /// prefactor : Expression | None
-    ///     Inline NumeratorOptions field: global numerator prefactor.
+    ///     NumeratorOptions field: global numerator prefactor.
     /// projector : Expression | None
-    ///     Inline NumeratorOptions field: optional numerator projector.
+    ///     NumeratorOptions field: optional numerator projector.
     /// name_prefix : Naming | str | None
-    ///     Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-    ///     policy; None requests no names.
-    /// filter_zero_color : bool | None
-    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    ///     NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+    ///     None requests no names.
+    /// filter_zero_color : bool
+    ///     NumeratorOptions field: True removes diagrams whose color numerator vanishes.
+    ///     Defaults to False.
     /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+    ///     NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
     /// run : Run | None
     ///     Execution settings, cancellation, and progress. Mutually exclusive with threads.
     /// threads : int | None
@@ -1246,12 +1239,11 @@ impl PyProcess {
     /// Raises
     /// ------
     /// TypeError
-    ///     For conflicting request keywords as in ``amplitude_request``, or if
-    ///     amplitude_options is combined with dimension or real, options with an inline
-    ///     NumeratorOptions field, or run with threads.
+    ///     For conflicting request keywords as in ``amplitude_request``, or if run is
+    ///     combined with threads.
     /// ValueError
     ///     If qgraf names a QGRAF option without a topology-rule equivalent.
-    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, one_pi=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, dimension=None, real=None, amplitude_options=None, options=None, prefactor=None, projector=None, name_prefix=None, filter_zero_color=None, loop_momentum_bases=None, run=None, threads=None))]
+    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, one_pi=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, dimension=None, real=None, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None, run=None, threads=None))]
     #[allow(
         clippy::too_many_arguments,
         reason = "Python accepts the request, AmplitudeOptions and NumeratorOptions fields as keyword-only arguments"
@@ -1286,17 +1278,15 @@ impl PyProcess {
         select: Option<DiagramPredicate>,
         dimension: Option<ConvertibleToExpression>,
         real: Option<Vec<PythonExpression>>,
-        amplitude_options: Option<&PyAmplitudeOptions>,
-        options: Option<&PyNumeratorOptions>,
         prefactor: Option<PythonExpression>,
         projector: Option<PythonExpression>,
         name_prefix: Option<NamingInput>,
-        filter_zero_color: Option<bool>,
+        filter_zero_color: bool,
         loop_momentum_bases: Option<LoopMomentumBases>,
         run: Option<&PyRun>,
         threads: Option<NonNegativeInt>,
     ) -> PyResult<PyAmplitude> {
-        let amplitude_options = PyAmplitudeOptions::resolve(amplitude_options, dimension, real)?;
+        let amplitude_options = PyAmplitudeOptions::resolve(None, dimension, real)?;
         let request = self.amplitude_request(
             loops,
             orders,
@@ -1324,16 +1314,16 @@ impl PyProcess {
             prune_dressings,
             select,
         )?;
-        let fields = NumeratorFields {
+        let fields = NumeratorFields::shorthand(
             prefactor,
             projector,
             name_prefix,
             filter_zero_color,
             loop_momentum_bases,
-        };
+        );
         request
             .core
-            .amplitude(py, amplitude_options, options, fields, run, threads)
+            .amplitude(py, amplitude_options, fields, run, threads)
     }
 
     /// Create a reusable request for this process's cross-section graphs.
@@ -1509,7 +1499,7 @@ impl PyProcess {
 
     #[doc = process_cross_section_doc!()]
     #[gen_stub(skip)]
-    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, cuts=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, numerators=true, options=None, prefactor=None, projector=None, name_prefix=None, filter_zero_color=None, loop_momentum_bases=None, run=None, threads=None))]
+    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, cuts=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, numerators=true, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None, run=None, threads=None))]
     #[allow(
         clippy::too_many_arguments,
         reason = "Python accepts the request and NumeratorOptions fields as keyword-only arguments"
@@ -1543,11 +1533,10 @@ impl PyProcess {
         prune_dressings: Option<DressingPredicate>,
         select: Option<DiagramPredicate>,
         numerators: bool,
-        options: Option<&PyNumeratorOptions>,
         prefactor: Option<PythonExpression>,
         projector: Option<PythonExpression>,
         name_prefix: Option<NamingInput>,
-        filter_zero_color: Option<bool>,
+        filter_zero_color: bool,
         loop_momentum_bases: Option<LoopMomentumBases>,
         run: Option<&PyRun>,
         threads: Option<NonNegativeInt>,
@@ -1579,16 +1568,14 @@ impl PyProcess {
             prune_dressings,
             select,
         )?;
-        let fields = NumeratorFields {
+        let fields = NumeratorFields::shorthand(
             prefactor,
             projector,
             name_prefix,
             filter_zero_color,
             loop_momentum_bases,
-        };
-        request
-            .core
-            .generate(py, numerators, options, fields, run, threads)
+        );
+        request.core.generate(py, numerators, fields, run, threads)
     }
 }
 
@@ -1603,11 +1590,10 @@ submit_overloads!(
             PyFeynmanDiagramSet,
             amplitude_request_stub_params!(
                 stub_param!(KeywordOnly numerators: Literal<true> = "True"),
-                stub_param!(KeywordOnly options: Option<PyNumeratorOptions> = "None"),
                 stub_param!(KeywordOnly prefactor: Option<PythonExpression> = "None"),
                 stub_param!(KeywordOnly projector: Option<PythonExpression> = "None"),
                 stub_param!(KeywordOnly name_prefix: Option<NamingInput> = "None"),
-                stub_param!(KeywordOnly filter_zero_color: Option<bool> = "None"),
+                stub_param!(KeywordOnly filter_zero_color: bool = "False"),
                 stub_param!(KeywordOnly loop_momentum_bases: Option<LoopMomentumBases> = "None"),
                 stub_param!(KeywordOnly run: Option<PyRun> = "None"),
                 stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
@@ -1619,11 +1605,10 @@ submit_overloads!(
             PyDiagramSet,
             amplitude_request_stub_params!(
                 stub_param!(KeywordOnly numerators: Literal<false>),
-                stub_param!(KeywordOnly options: NoneArgument = "None"),
                 stub_param!(KeywordOnly prefactor: NoneArgument = "None"),
                 stub_param!(KeywordOnly projector: NoneArgument = "None"),
                 stub_param!(KeywordOnly name_prefix: NoneArgument = "None"),
-                stub_param!(KeywordOnly filter_zero_color: NoneArgument = "None"),
+                stub_param!(KeywordOnly filter_zero_color: Literal<false> = "False"),
                 stub_param!(KeywordOnly loop_momentum_bases: NoneArgument = "None"),
                 stub_param!(KeywordOnly run: Option<PyRun> = "None"),
                 stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
@@ -1635,11 +1620,10 @@ submit_overloads!(
             PyFeynmanDiagramSet,
             cross_section_request_stub_params!(
                 stub_param!(KeywordOnly numerators: Literal<true> = "True"),
-                stub_param!(KeywordOnly options: Option<PyNumeratorOptions> = "None"),
                 stub_param!(KeywordOnly prefactor: Option<PythonExpression> = "None"),
                 stub_param!(KeywordOnly projector: Option<PythonExpression> = "None"),
                 stub_param!(KeywordOnly name_prefix: Option<NamingInput> = "None"),
-                stub_param!(KeywordOnly filter_zero_color: Option<bool> = "None"),
+                stub_param!(KeywordOnly filter_zero_color: bool = "False"),
                 stub_param!(KeywordOnly loop_momentum_bases: Option<LoopMomentumBases> = "None"),
                 stub_param!(KeywordOnly run: Option<PyRun> = "None"),
                 stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
@@ -1651,11 +1635,10 @@ submit_overloads!(
             PyDiagramSet,
             cross_section_request_stub_params!(
                 stub_param!(KeywordOnly numerators: Literal<false>),
-                stub_param!(KeywordOnly options: NoneArgument = "None"),
                 stub_param!(KeywordOnly prefactor: NoneArgument = "None"),
                 stub_param!(KeywordOnly projector: NoneArgument = "None"),
                 stub_param!(KeywordOnly name_prefix: NoneArgument = "None"),
-                stub_param!(KeywordOnly filter_zero_color: NoneArgument = "None"),
+                stub_param!(KeywordOnly filter_zero_color: Literal<false> = "False"),
                 stub_param!(KeywordOnly loop_momentum_bases: NoneArgument = "None"),
                 stub_param!(KeywordOnly run: Option<PyRun> = "None"),
                 stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),

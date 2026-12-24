@@ -140,11 +140,10 @@ assert request.amplitude(name_prefix="D").expression() == amplitude.expression()
 eager_dimensional = diphoton.amplitude(**criteria, dimension=D, name_prefix="D")
 assert eager_dimensional.expression() == dimensional.expression()
 assert (
-    diphoton.amplitude(
-        **criteria,
-        amplitude_options=hep.amplitude.AmplitudeOptions(dimension=D),
-        name_prefix="D",
-    ).expression()
+    request.generate()
+    .apply_feynman_rules(hep.diagram.NumeratorOptions(name_prefix="D"))
+    .to_amplitude(hep.amplitude.AmplitudeOptions(dimension=D))
+    .expression()
     == dimensional.expression()
 )
 assert generated.to_amplitude(dimension=D).expression() == dimensional.expression()

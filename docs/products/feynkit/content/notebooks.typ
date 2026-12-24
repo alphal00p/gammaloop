@@ -25,7 +25,7 @@ collection. Every staged object — `Process`, `AmplitudeRequest`, `CrossSection
 compact notebook display automatically. Compact `DiagramSet` results expose prepared
 assignments and skeletons before numerator construction; call `apply_feynman_rules()`
 explicitly for the physics diagram display. Names remain absent unless generation requests
-`name_prefix="D"` (or `NumeratorOptions(name_prefix=Naming.named(...))`).
+`name_prefix="D"` (or `apply_feynman_rules(NumeratorOptions(name_prefix=Naming.named(...)))`).
 Single-diagram SVG and Typst exports remain available independently.
 
 For complete executable examples, open the #link("guides/showcases/")[FeynKit showcase gallery].

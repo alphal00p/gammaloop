@@ -690,6 +690,7 @@ request = amplitude.amplitude_request(loops=0, restrict=restriction, topology=to
 assert request.generate().report.completed
 for mode in ("none","identical","up_to_sign","up_to_scalar"):
     assert request.generate_diagrams().group(fk.diagram.Grouping(mode,**grouping_arguments)).report.completed
+    assert request.generate_diagrams().group(mode).report.completed
 # Contradictory constraints remain explicit empty requests, rather than clearing filters.
 for empty_topology in (
     fk.diagram.TopologyRules(max_vertices=3, fermion_loops=fk.diagram.Range.between(2,1)),

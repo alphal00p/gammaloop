@@ -527,14 +527,15 @@ class AmplitudeRequest:
         >>> report = request.explain()
         >>> criteria = report.criteria
         """
-    def generate_diagrams(self, *, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+    def generate_diagrams(self, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
         r"""
         Generate the diagrams and apply the Feynman rules: the usual way to obtain
         diagrams with numerators.
 
         Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
         ``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
-        to name the diagrams ``D0``, ``D1``, ...
+        to name the diagrams ``D0``, ``D1``, ... For a complete ``NumeratorOptions``
+        object, use ``generate().apply_feynman_rules(options)``.
 
         Examples
         --------
@@ -546,19 +547,18 @@ class AmplitudeRequest:
 
         Parameters
         ----------
-        options : NumeratorOptions | None
-            Complete numerator settings; mutually exclusive with the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a
-            naming policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator
+            vanishes. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
             Execution settings, cancellation, and progress for generation and
             construction. Mutually exclusive with threads.
@@ -568,8 +568,7 @@ class AmplitudeRequest:
         Raises
         ------
         TypeError
-            If options is combined with any non-None inline NumeratorOptions field
-            (including filter_zero_color=False), or run with threads.
+            If run is combined with threads.
         """
     def _repr_html_(self) -> builtins.str:
         r"""
@@ -613,14 +612,15 @@ class AmplitudeRequest:
         mode : bool | 'loops'
             True for 1PI at every loop order, ``"loops"`` for 1PI from one loop on.
         """
-    def amplitude(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, amplitude_options: typing.Optional[AmplitudeOptions] = None, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Amplitude:
+    def amplitude(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Amplitude:
         r"""
         Generate the diagrams, apply the Feynman rules and sum them coherently into an
         ``Amplitude``.
 
-        Equal to ``generate_diagrams(...).to_amplitude(...)``: amplitude settings go either
-        in ``amplitude_options=AmplitudeOptions(...)`` or inline as ``dimension=`` and
-        ``real=``; numerator settings as in ``generate_diagrams``.
+        Equal to ``generate_diagrams(...).to_amplitude(...)``: amplitude settings go inline as
+        ``dimension=`` and ``real=``; numerator settings as in ``generate_diagrams``. For
+        complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
+        ``generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
 
         Examples
         --------
@@ -632,26 +632,23 @@ class AmplitudeRequest:
 
         Parameters
         ----------
-        dimension : Expression | int | str | None
-            Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
+        dimension : Expression | int | None
+            AmplitudeOptions field: Lorentz dimension; None keeps the default.
         real : sequence[Expression] | None
-            Inline AmplitudeOptions field: additional expressions treated as real under
-            complex conjugation.
-        amplitude_options : AmplitudeOptions | None
-            Complete amplitude settings; mutually exclusive with dimension and real.
-        options : NumeratorOptions | None
-            Complete numerator settings; mutually exclusive with the inline fields below.
+            AmplitudeOptions field: additional expressions treated as real under complex
+            conjugation.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+            None requests no names.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator vanishes.
+            Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -660,8 +657,7 @@ class AmplitudeRequest:
         Raises
         ------
         TypeError
-            If amplitude_options is combined with dimension or real, options with an inline
-            NumeratorOptions field, or run with threads.
+            If run is combined with threads.
         """
     @overload
     def prune_skeletons(self, callback: collections.abc.Callable[[SkeletonView], builtins.bool], *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[SkeletonView], builtins.bool]:
@@ -1016,7 +1012,7 @@ class AmplitudeRequest:
             Replacement symmetrization. None returns the current choice.
         """
     @overload
-    def generate(self, *, numerators: typing.Literal[False] = False, options: None = None, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: None = None, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
+    def generate(self, *, numerators: typing.Literal[False] = False, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: typing.Literal[False] = False, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
         r"""
         Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
 
@@ -1043,20 +1039,19 @@ class AmplitudeRequest:
         ----------
         numerators : bool
             False for compact diagrams without numerators, True to apply the Feynman rules.
-        options : NumeratorOptions | None
-            Complete numerator settings; requires numerators=True and is mutually exclusive with
-            the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector. Requires numerators=True.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+            None requests no names. Requires numerators=True.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
+            requires numerators=True. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
+            numerators=True.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -1065,11 +1060,11 @@ class AmplitudeRequest:
         Raises
         ------
         TypeError
-            If a numerator setting is given with numerators=False, if options is combined with
-            an inline field (including filter_zero_color=False), or run with threads.
+            If a numerator setting (including filter_zero_color=True) is given with
+            numerators=False, or run is combined with threads.
         """
     @overload
-    def generate(self, *, numerators: typing.Literal[True], options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+    def generate(self, *, numerators: typing.Literal[True], prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
         r"""
         Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
 
@@ -1096,20 +1091,19 @@ class AmplitudeRequest:
         ----------
         numerators : bool
             False for compact diagrams without numerators, True to apply the Feynman rules.
-        options : NumeratorOptions | None
-            Complete numerator settings; requires numerators=True and is mutually exclusive with
-            the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector. Requires numerators=True.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+            None requests no names. Requires numerators=True.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
+            requires numerators=True. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
+            numerators=True.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -1118,8 +1112,8 @@ class AmplitudeRequest:
         Raises
         ------
         TypeError
-            If a numerator setting is given with numerators=False, if options is combined with
-            an inline field (including filter_zero_color=False), or run with threads.
+            If a numerator setting (including filter_zero_color=True) is given with
+            numerators=False, or run is combined with threads.
         """
 
 @typing.final
@@ -1748,14 +1742,15 @@ class CrossSectionRequest:
         >>> report = request.explain()
         >>> criteria = report.criteria
         """
-    def generate_diagrams(self, *, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+    def generate_diagrams(self, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
         r"""
         Generate the diagrams and apply the Feynman rules: the usual way to obtain
         diagrams with numerators.
 
         Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
         ``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
-        to name the diagrams ``D0``, ``D1``, ...
+        to name the diagrams ``D0``, ``D1``, ... For a complete ``NumeratorOptions``
+        object, use ``generate().apply_feynman_rules(options)``.
 
         Examples
         --------
@@ -1767,19 +1762,18 @@ class CrossSectionRequest:
 
         Parameters
         ----------
-        options : NumeratorOptions | None
-            Complete numerator settings; mutually exclusive with the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a
-            naming policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
+            policy; None requests no names.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator
+            vanishes. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
             Execution settings, cancellation, and progress for generation and
             construction. Mutually exclusive with threads.
@@ -1789,8 +1783,7 @@ class CrossSectionRequest:
         Raises
         ------
         TypeError
-            If options is combined with any non-None inline NumeratorOptions field
-            (including filter_zero_color=False), or run with threads.
+            If run is combined with threads.
         """
     def _repr_html_(self) -> builtins.str:
         r"""
@@ -2166,7 +2159,7 @@ class CrossSectionRequest:
             Replacement symmetrization. None returns the current choice.
         """
     @overload
-    def generate(self, *, numerators: typing.Literal[False] = False, options: None = None, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: None = None, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
+    def generate(self, *, numerators: typing.Literal[False] = False, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: typing.Literal[False] = False, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
         r"""
         Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
 
@@ -2193,20 +2186,19 @@ class CrossSectionRequest:
         ----------
         numerators : bool
             False for compact diagrams without numerators, True to apply the Feynman rules.
-        options : NumeratorOptions | None
-            Complete numerator settings; requires numerators=True and is mutually exclusive with
-            the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector. Requires numerators=True.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+            None requests no names. Requires numerators=True.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
+            requires numerators=True. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
+            numerators=True.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -2215,11 +2207,11 @@ class CrossSectionRequest:
         Raises
         ------
         TypeError
-            If a numerator setting is given with numerators=False, if options is combined with
-            an inline field (including filter_zero_color=False), or run with threads.
+            If a numerator setting (including filter_zero_color=True) is given with
+            numerators=False, or run is combined with threads.
         """
     @overload
-    def generate(self, *, numerators: typing.Literal[True], options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+    def generate(self, *, numerators: typing.Literal[True], prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
         r"""
         Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
 
@@ -2246,20 +2238,19 @@ class CrossSectionRequest:
         ----------
         numerators : bool
             False for compact diagrams without numerators, True to apply the Feynman rules.
-        options : NumeratorOptions | None
-            Complete numerator settings; requires numerators=True and is mutually exclusive with
-            the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector. Requires numerators=True.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+            None requests no names. Requires numerators=True.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
+            requires numerators=True. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
+            numerators=True.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -2268,8 +2259,8 @@ class CrossSectionRequest:
         Raises
         ------
         TypeError
-            If a numerator setting is given with numerators=False, if options is combined with
-            an inline field (including filter_zero_color=False), or run with threads.
+            If a numerator setting (including filter_zero_color=True) is given with
+            numerators=False, or run is combined with threads.
         """
     @overload
     def cuts(self, cuts: None = None) -> Cuts:
@@ -5198,7 +5189,7 @@ class FeynmanDiagramSet:
         TypeError
             If run and threads are both given.
         """
-    def group(self, grouping: Grouping, *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+    def group(self, grouping: Grouping | typing.Literal['none', 'identical', 'up_to_sign', 'up_to_scalar'], *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
         r"""
         Return numerator-equivalence groups under the requested comparison relation.
 
@@ -5209,14 +5200,16 @@ class FeynmanDiagramSet:
         --------
         Using the setup in this class example:
 
-        >>> grouped = built.group(hep.diagram.Grouping("identical"))
+        >>> grouped = built.group("identical")
         >>> grouped.validate_groups()
         >>> assert len(built.group(hep.diagram.Grouping("identical"), threads=1)) == len(grouped)
+        >>> built.group("up_to_sign").validate_groups()
 
         Parameters
         ----------
-        grouping : Grouping
-            Numerator equivalence relation and comparison settings.
+        grouping : Grouping | 'none' | 'identical' | 'up_to_sign' | 'up_to_scalar'
+            Numerator equivalence relation and comparison settings; a mode string means
+            ``Grouping(mode)`` with the default comparison settings.
         run : Run | None
             Execution settings, cancellation, and progress callback for grouping. Mutually
             exclusive with threads.
@@ -5226,7 +5219,9 @@ class FeynmanDiagramSet:
         Raises
         ------
         TypeError
-            If run and threads are both given.
+            If grouping is neither a Grouping nor a string, or run and threads are both given.
+        ValueError
+            If grouping is a string other than the four grouping modes.
         """
     def validate_groups(self) -> None:
         r"""
@@ -5262,7 +5257,7 @@ class FeynmanDiagramSet:
         options : AmplitudeOptions | None
             Lorentz dimension and additional real expressions. Mutually exclusive with
             dimension and real.
-        dimension : Expression | int | str | None
+        dimension : Expression | int | None
             Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
         real : sequence[Expression] | None
             Inline AmplitudeOptions field: additional expressions treated as real under
@@ -5633,8 +5628,11 @@ class Grouping:
     >>> from symbolica.community import hepkit as hep
     >>> grouping = hep.diagram.Grouping("up_to_sign", number_of_numerical_samples=7)
     >>> assert "UpToSign" in repr(grouping)
+
+    ``FeynmanDiagramSet.group`` also accepts the mode string alone, as in
+    ``diagrams.group("identical")``, for the default comparison settings.
     """
-    def __new__(cls, mode: builtins.str = 'none', *, numerical_sample_seed: builtins.int = 3, number_of_numerical_samples: builtins.int = 5, differentiate_particle_masses_only: builtins.bool = True, fully_numerical_substitution: builtins.bool = False, check_canonical_numerator: builtins.bool = False, symmetric_polarizations: builtins.bool = False, identify_equal_denominators: builtins.bool = True) -> Grouping:
+    def __new__(cls, mode: typing.Literal['none', 'identical', 'up_to_sign', 'up_to_scalar'] = 'none', *, numerical_sample_seed: builtins.int = 3, number_of_numerical_samples: builtins.int = 5, differentiate_particle_masses_only: builtins.bool = True, fully_numerical_substitution: builtins.bool = False, check_canonical_numerator: builtins.bool = False, symmetric_polarizations: builtins.bool = False, identify_equal_denominators: builtins.bool = True) -> Grouping:
         r"""
         Select the numerator equivalence relation and comparison settings.
 
@@ -5644,8 +5642,9 @@ class Grouping:
 
         Parameters
         ----------
-        mode : str
-            One of none, identical, up_to_sign, or up_to_scalar.
+        mode : 'none' | 'identical' | 'up_to_sign' | 'up_to_scalar'
+            Numerator equivalence relation; ``"none"`` (the default) keeps every diagram in
+            its own group.
         numerical_sample_seed : int
             Seed for deterministic numerical comparison samples.
         number_of_numerical_samples : int
@@ -5665,6 +5664,13 @@ class Grouping:
             Let lines of uncut diagrams with equal propagator denominators share a class
             whatever their species. Turn it off when line weights depend on more than the
             denominator, as in a thermal medium.
+
+        Raises
+        ------
+        TypeError
+            If mode is not a string.
+        ValueError
+            If mode is not one of the four grouping modes.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -7185,16 +7191,17 @@ class Process:
         ValueError
             If qgraf names a QGRAF option without a topology-rule equivalent.
         """
-    def amplitude(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, amplitude_options: typing.Optional[AmplitudeOptions] = None, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Amplitude:
+    def amplitude(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Amplitude:
         r"""
         Generate this process's amplitude diagrams, apply the Feynman rules and sum them
         coherently into an ``Amplitude``.
 
         Equal to ``amplitude_request(...).amplitude(...)``, or to
         ``generate_diagrams(...).to_amplitude(...)`` under one Run. The keywords describing
-        what to generate are those of ``amplitude_request``; amplitude settings go either in
-        ``amplitude_options=AmplitudeOptions(...)`` or inline as ``dimension=`` and ``real=``,
-        and numerator settings as in ``generate_diagrams``.
+        what to generate are those of ``amplitude_request``; amplitude settings go inline as
+        ``dimension=`` and ``real=``, and numerator settings as in ``generate_diagrams``. For
+        complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
+        ``amplitude_request(...).generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
 
         Examples
         --------
@@ -7216,26 +7223,23 @@ class Process:
             Further inline topology fields.
         prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
             Generation hooks.
-        dimension : Expression | int | str | None
-            Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
+        dimension : Expression | int | None
+            AmplitudeOptions field: Lorentz dimension; None keeps the default.
         real : sequence[Expression] | None
-            Inline AmplitudeOptions field: additional expressions treated as real under
-            complex conjugation.
-        amplitude_options : AmplitudeOptions | None
-            Complete amplitude settings; mutually exclusive with dimension and real.
-        options : NumeratorOptions | None
-            Complete numerator settings; mutually exclusive with the inline fields below.
+            AmplitudeOptions field: additional expressions treated as real under complex
+            conjugation.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+            None requests no names.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator vanishes.
+            Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -7244,9 +7248,8 @@ class Process:
         Raises
         ------
         TypeError
-            For conflicting request keywords as in ``amplitude_request``, or if
-            amplitude_options is combined with dimension or real, options with an inline
-            NumeratorOptions field, or run with threads.
+            For conflicting request keywords as in ``amplitude_request``, or if run is
+            combined with threads.
         ValueError
             If qgraf names a QGRAF option without a topology-rule equivalent.
         """
@@ -7355,7 +7358,7 @@ class Process:
             If qgraf names a QGRAF option without a topology-rule equivalent.
         """
     @overload
-    def generate_diagrams(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[True] = True, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+    def generate_diagrams(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[True] = True, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
         r"""
         Generate this process's amplitude diagrams and apply the Feynman rules: the usual way
         to obtain diagrams.
@@ -7390,20 +7393,19 @@ class Process:
             Generation hooks.
         numerators : bool
             True (the default) to apply the Feynman rules, False for compact diagrams.
-        options : NumeratorOptions | None
-            Complete numerator settings; requires numerators=True and is mutually exclusive with
-            the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector. Requires numerators=True.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+            None requests no names. Requires numerators=True.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
+            requires numerators=True. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
+            numerators=True.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -7412,14 +7414,14 @@ class Process:
         Raises
         ------
         TypeError
-            For conflicting request keywords as in ``amplitude_request``, if a numerator setting is
-            given with numerators=False, if options is combined with an inline field, or run with
-            threads.
+            For conflicting request keywords as in ``amplitude_request``, if a numerator setting
+            (including filter_zero_color=True) is given with numerators=False, or if run is
+            combined with threads.
         ValueError
             If qgraf names a QGRAF option without a topology-rule equivalent.
         """
     @overload
-    def generate_diagrams(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[False], options: None = None, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: None = None, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
+    def generate_diagrams(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, one_pi: typing.Optional[builtins.bool | typing.Literal['loops']] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[False], prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: typing.Literal[False] = False, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
         r"""
         Generate this process's amplitude diagrams and apply the Feynman rules: the usual way
         to obtain diagrams.
@@ -7454,20 +7456,19 @@ class Process:
             Generation hooks.
         numerators : bool
             True (the default) to apply the Feynman rules, False for compact diagrams.
-        options : NumeratorOptions | None
-            Complete numerator settings; requires numerators=True and is mutually exclusive with
-            the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector. Requires numerators=True.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+            None requests no names. Requires numerators=True.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
+            requires numerators=True. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
+            numerators=True.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -7476,14 +7477,14 @@ class Process:
         Raises
         ------
         TypeError
-            For conflicting request keywords as in ``amplitude_request``, if a numerator setting is
-            given with numerators=False, if options is combined with an inline field, or run with
-            threads.
+            For conflicting request keywords as in ``amplitude_request``, if a numerator setting
+            (including filter_zero_color=True) is given with numerators=False, or if run is
+            combined with threads.
         ValueError
             If qgraf names a QGRAF option without a topology-rule equivalent.
         """
     @overload
-    def cross_section(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[True] = True, options: typing.Optional[NumeratorOptions] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: typing.Optional[builtins.bool] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+    def cross_section(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[True] = True, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
         r"""
         Generate this process's cross-section graphs and apply the Feynman rules.
 
@@ -7517,20 +7518,19 @@ class Process:
             Generation hooks.
         numerators : bool
             True (the default) to apply the Feynman rules, False for compact graphs.
-        options : NumeratorOptions | None
-            Complete numerator settings; requires numerators=True and is mutually exclusive with
-            the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector. Requires numerators=True.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: graph-name prefix such as ``"S"``, or a naming policy;
-            None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove graphs whose color numerator vanishes.
+            NumeratorOptions field: graph-name prefix such as ``"S"``, or a naming policy; None
+            requests no names. Requires numerators=True.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes graphs whose color numerator vanishes and
+            requires numerators=True. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name. Requires
+            numerators=True.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -7540,13 +7540,13 @@ class Process:
         ------
         TypeError
             For conflicting request keywords as in ``cross_section_request``, if a numerator
-            setting is given with numerators=False, if options is combined with an inline field, or
-            run with threads.
+            setting (including filter_zero_color=True) is given with numerators=False, or if run is
+            combined with threads.
         ValueError
             If qgraf names a QGRAF option without a topology-rule equivalent.
         """
     @overload
-    def cross_section(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[False], options: None = None, prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: None = None, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
+    def cross_section(self, *, loops: Loops | builtins.int | tuple[builtins.int, builtins.int], orders: typing.Optional[Orders | typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, restrict: typing.Optional[Restrict] = None, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, topology: typing.Optional[TopologyRules] = None, amputated: typing.Optional[builtins.bool] = None, qgraf: typing.Optional[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail'] | typing.Sequence[typing.Literal['onepi', 'onshell', 'notadpole', 'nosnail']]] = None, bridges: typing.Optional[Bridges | typing.Literal['any', 'one_pi', 'one_pi_in_loops'] | builtins.int] = None, self_loops: typing.Optional[builtins.bool] = None, zero_flow_edges: typing.Optional[builtins.bool] = None, max_vertices: typing.Optional[builtins.int] = None, self_energies: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, leg_insertions: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, tadpoles: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, snails: typing.Optional[Veto | typing.Literal['all', 'massless', 'massive', 'none']] = None, fermion_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, factorized_loops: typing.Optional[Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]] = None, cuts: typing.Optional[Cuts] = None, symmetrize: typing.Optional[Symmetrize] = None, prune_skeletons: typing.Optional[collections.abc.Callable[[SkeletonView], builtins.bool]] = None, prune_dressings: typing.Optional[collections.abc.Callable[[DressingView], builtins.bool]] = None, select: typing.Optional[collections.abc.Callable[[GenerationDiagramView], builtins.bool]] = None, numerators: typing.Literal[False], prefactor: None = None, projector: None = None, name_prefix: None = None, filter_zero_color: typing.Literal[False] = False, loop_momentum_bases: None = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> DiagramSet:
         r"""
         Generate this process's cross-section graphs and apply the Feynman rules.
 
@@ -7580,20 +7580,19 @@ class Process:
             Generation hooks.
         numerators : bool
             True (the default) to apply the Feynman rules, False for compact graphs.
-        options : NumeratorOptions | None
-            Complete numerator settings; requires numerators=True and is mutually exclusive with
-            the inline fields below.
         prefactor : Expression | None
-            Inline NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
         projector : Expression | None
-            Inline NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: optional numerator projector. Requires numerators=True.
         name_prefix : Naming | str | None
-            Inline NumeratorOptions field: graph-name prefix such as ``"S"``, or a naming policy;
-            None requests no names.
-        filter_zero_color : bool | None
-            Inline NumeratorOptions field: remove graphs whose color numerator vanishes.
+            NumeratorOptions field: graph-name prefix such as ``"S"``, or a naming policy; None
+            requests no names. Requires numerators=True.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes graphs whose color numerator vanishes and
+            requires numerators=True. Defaults to False.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Inline NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name.
+            NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name. Requires
+            numerators=True.
         run : Run | None
             Execution settings, cancellation, and progress. Mutually exclusive with threads.
         threads : int | None
@@ -7603,8 +7602,8 @@ class Process:
         ------
         TypeError
             For conflicting request keywords as in ``cross_section_request``, if a numerator
-            setting is given with numerators=False, if options is combined with an inline field, or
-            run with threads.
+            setting (including filter_zero_color=True) is given with numerators=False, or if run is
+            combined with threads.
         ValueError
             If qgraf names a QGRAF option without a topology-rule equivalent.
         """

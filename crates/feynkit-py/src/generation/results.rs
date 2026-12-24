@@ -1,9 +1,9 @@
 use super::{
-    Arc, Bound, LoopMomentumBases, Model, NamingInput, NonNegativeInt, NumeratorFields, Py,
-    PyAmplitudeOptions, PyAny, PyDiagramGroup, PyDiagramStyle, PyDiagramView, PyFeynmanDiagram,
-    PyGenerationReport, PyGrouping, PyModule, PyNumeratorOptions, PyParticle, PyRenderSettings,
-    PyResult, PyRun, PySelection, PyVertexRule, Python, PythonExpression, display, error,
-    execution, pyclass, pymethods,
+    Arc, Bound, GroupingInput, LoopMomentumBases, Model, NamingInput, NonNegativeInt,
+    NumeratorFields, Py, PyAmplitudeOptions, PyAny, PyDiagramGroup, PyDiagramStyle, PyDiagramView,
+    PyFeynmanDiagram, PyGenerationReport, PyModule, PyNumeratorOptions, PyParticle,
+    PyRenderSettings, PyResult, PyRun, PySelection, PyVertexRule, Python, PythonExpression,
+    display, error, execution, pyclass, pymethods,
 };
 use crate::amplitude::PyAmplitude;
 use crate::display::PREVIEW_LIMIT;
@@ -15,8 +15,8 @@ use crate::staged_scenes::{
 };
 use feynkit_amplitude::AmplitudeOptions;
 use feynkit_generator::{
-    BuiltDiagramSet, DiagramSet, ExternalLabel, ExternalNode, GenerationError, PreparedDiagram,
-    PreparedEdge, PreparedEndpoint, RoutedSet, SignedRoutedDiagram,
+    BuiltDiagramSet, DiagramSet, ExternalLabel, ExternalNode, GenerationError, Grouping,
+    PreparedDiagram, PreparedEdge, PreparedEndpoint, RoutedSet, SignedRoutedDiagram,
 };
 use feynkit_model::ParticleId;
 use linnet::half_edge::generate::SkeletonSnapshot;
@@ -1471,14 +1471,16 @@ impl PyFeynmanDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> grouped = built.group(hep.diagram.Grouping("identical"))
+    /// >>> grouped = built.group("identical")
     /// >>> grouped.validate_groups()
     /// >>> assert len(built.group(hep.diagram.Grouping("identical"), threads=1)) == len(grouped)
+    /// >>> built.group("up_to_sign").validate_groups()
     ///
     /// Parameters
     /// ----------
-    /// grouping : Grouping
-    ///     Numerator equivalence relation and comparison settings.
+    /// grouping : Grouping | 'none' | 'identical' | 'up_to_sign' | 'up_to_scalar'
+    ///     Numerator equivalence relation and comparison settings; a mode string means
+    ///     ``Grouping(mode)`` with the default comparison settings.
     /// run : Run | None
     ///     Execution settings, cancellation, and progress callback for grouping. Mutually
     ///     exclusive with threads.
@@ -1488,18 +1490,20 @@ impl PyFeynmanDiagramSet {
     /// Raises
     /// ------
     /// TypeError
-    ///     If run and threads are both given.
+    ///     If grouping is neither a Grouping nor a string, or run and threads are both given.
+    /// ValueError
+    ///     If grouping is a string other than the four grouping modes.
     #[pyo3(signature=(grouping, *, run=None, threads=None))]
     fn group(
         &self,
         py: Python<'_>,
-        grouping: &PyGrouping,
+        grouping: GroupingInput,
         run: Option<&PyRun>,
         threads: Option<NonNegativeInt>,
     ) -> PyResult<Self> {
         let inline_run = PyRun::inline(py, run, threads)?;
         let set = self.inner.clone();
-        let grouping = grouping.inner.clone();
+        let grouping = Grouping::from(grouping);
         if let Some(warning) = grouping.single_sample_warning() {
             let warning = CString::new(warning).expect("the grouping warning has no interior NUL");
             PyErr::warn(py, &py.get_type::<PyUserWarning>(), &warning, 1)?;
@@ -1549,7 +1553,7 @@ impl PyFeynmanDiagramSet {
     /// options : AmplitudeOptions | None
     ///     Lorentz dimension and additional real expressions. Mutually exclusive with
     ///     dimension and real.
-    /// dimension : Expression | int | str | None
+    /// dimension : Expression | int | None
     ///     Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
     /// real : sequence[Expression] | None
     ///     Inline AmplitudeOptions field: additional expressions treated as real under

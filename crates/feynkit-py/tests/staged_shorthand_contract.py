@@ -1,5 +1,6 @@
 """Native contract for plain Python shorthands of the typed staged-generation inputs."""
 
+import inspect
 from collections import UserDict
 
 
@@ -224,9 +225,17 @@ def check_inline_numerator_options(fk):
         discovered.apply_feynman_rules(name_prefix=fk.diagram.Naming.named("D"))
     ) == summary(typed)
     assert summary(request.generate_diagrams(name_prefix="D")) == summary(typed)
-    assert summary(
-        request.generate_diagrams(options=fk.diagram.NumeratorOptions(name_prefix="D"))
-    ) == summary(typed)
+    # Shorthand methods take only the inline fields; complete NumeratorOptions objects go
+    # through the staged DiagramSet.apply_feynman_rules or route.
+    for shorthand in (request.generate_diagrams, request.generate, request.amplitude):
+        expect(
+            TypeError, shorthand, options=fk.diagram.NumeratorOptions(name_prefix="D")
+        )
+    expect(
+        TypeError,
+        request.amplitude,
+        amplitude_options=fk.amplitude.AmplitudeOptions(dimension=4),
+    )
     routed = discovered.route(name_prefix="D").apply_feynman_rules()
     assert summary(routed) == summary(typed)
     # Inline route() forwards numerator fields such as prefactor observably to construction.
@@ -271,7 +280,6 @@ def check_inline_numerator_options(fk):
         for build in (
             discovered.apply_feynman_rules,
             discovered.route,
-            request.generate_diagrams,
         ):
             try:
                 build(options=options, **fields)
@@ -284,8 +292,15 @@ def check_inline_numerator_options(fk):
         discovered.apply_feynman_rules(options, name_prefix=None)
     ) == summary(typed)
     assert summary(
-        request.generate_diagrams(options=options, run=fk.diagram.Run(threads=1))
+        discovered.route(options, run=fk.diagram.Run(threads=1)).apply_feynman_rules()
     ) == summary(typed)
+    # filter_zero_color is a plain bool on the shorthand methods; None is not a bool.
+    assert summary(
+        request.generate_diagrams(name_prefix="D", filter_zero_color=True)
+    ) == summary(
+        discovered.apply_feynman_rules(name_prefix="D", filter_zero_color=True)
+    )
+    expect(TypeError, request.generate_diagrams, filter_zero_color=None)
 
 
 def check_request_build_execution(fk):
@@ -407,6 +422,56 @@ def expect_message(error, fragments, make, *args, **kwargs):
         assert all(fragment in message for fragment in fragments), (fragments, message)
     else:
         raise AssertionError(f"{error.__name__} not raised for {args!r} {kwargs!r}")
+
+
+def check_grouping_shorthand(fk):
+    built = (
+        fk.Model.qed()
+        .process(["e-", "e+"], ["a", "a"])
+        .generate_diagrams(loops=0, name_prefix="D")
+    )
+
+    def groups(grouped):
+        grouped.validate_groups()
+        return [
+            (
+                group.master,
+                [
+                    (
+                        member.source_diagram,
+                        member.diagram,
+                        member.source_name,
+                        member.ratio,
+                    )
+                    for member in group.members
+                ],
+            )
+            for group in grouped.groups
+        ]
+
+    # A mode string means Grouping(mode) with the default comparison settings.
+    modes = ("none", "identical", "up_to_sign", "up_to_scalar")
+    for mode in modes:
+        typed = fk.diagram.Grouping(mode)
+        assert repr(typed) == repr(fk.diagram.Grouping(mode=mode))
+        assert groups(built.group(mode)) == groups(built.group(typed))
+        assert groups(built.group(mode, threads=1)) == groups(built.group(typed))
+    assert repr(fk.diagram.Grouping()) == repr(fk.diagram.Grouping("none"))
+    assert inspect.signature(fk.diagram.Grouping).parameters["mode"].default == "none"
+    message = (
+        "grouping mode must be 'none', 'identical', 'up_to_sign', or 'up_to_scalar'"
+    )
+    for bad_mode in ("zeroes", "Identical", "up-to-sign", ""):
+        expect_message(ValueError, [message], built.group, bad_mode)
+        expect_message(ValueError, [message], fk.diagram.Grouping, bad_mode)
+    for bad_type in (None, True, 1, ["identical"], fk.diagram.Selection()):
+        expect_message(
+            TypeError, ["grouping must be a Grouping"], built.group, bad_type
+        )
+    for bad_type in (None, True, 1, ["identical"]):
+        expect_message(
+            TypeError, ["grouping mode must be"], fk.diagram.Grouping, bad_type
+        )
 
 
 def check_restrict_keywords(fk, model_json):
@@ -836,6 +901,9 @@ def check_inline_threads(fk):
     assert len(built.select(selection, threads=1)) == len(built)
     grouping = fk.diagram.Grouping("identical")
     assert len(built.group(grouping, threads=1)) == len(built.group(grouping, run=run))
+    assert len(built.group("identical", threads=1)) == len(
+        built.group(grouping, run=run)
+    )
 
     staged = (
         (request.generate, ()),
@@ -980,12 +1048,21 @@ def check_eager_process_methods(fk):
     assert type(compact) is fk.diagram.DiagramSet and len(compact) == 2
     assert type(request.generate()) is fk.diagram.DiagramSet
     assert type(request.generate(numerators=False)) is fk.diagram.DiagramSet
-    # Numerator settings only make sense when numerators are constructed.
+    # Numerator settings only make sense when numerators are constructed; the default
+    # filter_zero_color=False is no setting.
+    assert type(request.generate(filter_zero_color=False)) is fk.diagram.DiagramSet
+    assert (
+        type(
+            process.generate_diagrams(
+                loops=0, numerators=False, filter_zero_color=False
+            )
+        )
+        is fk.diagram.DiagramSet
+    )
     numerator_fields = (
         {"name_prefix": "D"},
-        {"filter_zero_color": False},
+        {"filter_zero_color": True},
         {"loop_momentum_bases": []},
-        {"options": fk.diagram.NumeratorOptions()},
         {"prefactor": fk.diagram.NumeratorOptions().prefactor},
         {"projector": fk.diagram.NumeratorOptions().prefactor},
     )
@@ -1000,6 +1077,10 @@ def check_eager_process_methods(fk):
         )
         expect_message(TypeError, ["numerators=True"], request.generate, **fields)
     expect(TypeError, process.generate_diagrams, loops=0, numerators=1)
+    # The shorthand methods take inline fields only, never option objects.
+    numerator_options = fk.diagram.NumeratorOptions()
+    expect(TypeError, process.generate_diagrams, loops=0, options=numerator_options)
+    expect(TypeError, request.generate, numerators=True, options=numerator_options)
 
     amplitude = process.amplitude(loops=0, name_prefix="D")
     assert type(amplitude) is fk.Amplitude
@@ -1010,24 +1091,16 @@ def check_eager_process_methods(fk):
     assert (
         process.amplitude(loops=0, dimension=4).expression().to_expression()
         == diagrams.to_amplitude(dimension=4).expression().to_expression()
-        == request.amplitude(
-            amplitude_options=fk.amplitude.AmplitudeOptions(dimension=4)
-        )
+        == request.amplitude(dimension=4).expression().to_expression()
+        == diagrams.to_amplitude(fk.amplitude.AmplitudeOptions(dimension=4))
         .expression()
         .to_expression()
     )
     options = fk.amplitude.AmplitudeOptions(dimension=4)
     for make in (process.amplitude, request.amplitude):
         kwargs = {"loops": 0} if make == process.amplitude else {}
-        for fields in ({"dimension": 4}, {"real": []}):
-            expect_message(
-                TypeError,
-                ["AmplitudeOptions", "not both"],
-                make,
-                amplitude_options=options,
-                **kwargs,
-                **fields,
-            )
+        expect(TypeError, make, amplitude_options=options, **kwargs)
+        expect(TypeError, make, options=fk.diagram.NumeratorOptions(), **kwargs)
 
     # Cross sections build Feynman diagrams by default; one_pi= stays amplitude-only.
     scalar = fk.Model.qed(fermions=["e-"]).process(["e-", "e+"], ["a", "a"])

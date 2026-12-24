@@ -305,15 +305,15 @@ selections, vetoes, and named momentum-basis requests defer, even after grouping
 IDs remain usable. If only numerator construction was interrupted, retained names are
 canonical and a mismatching pin is still an error, even when its ID target is absent.
 
-Names are absent by default. Generate with `name_prefix="D"` (or
-`hep.diagram.NumeratorOptions(name_prefix=hep.diagram.Naming.named("D"))`) when names are
-required; the no-argument `Naming.named()` constructor uses prefix `GL`. Name selection
+Names are absent by default. Generate with `name_prefix="D"` (or stage
+`apply_feynman_rules(hep.diagram.NumeratorOptions(name_prefix=hep.diagram.Naming.named("D")))`)
+when names are required; the no-argument `Naming.named()` constructor uses prefix `GL`. Name selection
 and named momentum-basis overrides require that demand. Stable IDs are computed only
 when requested. Selector strings of exactly 32 hexadecimal digits denote IDs; other strings
 denote names. `diagrams.select(hep.diagram.Selection(select=[]))` keeps no diagrams. Optional
-numerator comparison is a later `diagrams.group(hep.diagram.Grouping("identical"))` operation,
-not a generation
-setting. Grouping checks equal factored expressions first and expands only when comparison
+numerator comparison is a later `diagrams.group("identical")` operation (or
+`diagrams.group(hep.diagram.Grouping("identical", ...))` for custom comparison settings), not a
+generation setting. Grouping checks equal factored expressions first and expands only when comparison
 requires it. Graph generation and construction do not create an evaluable integrand.
 
 Pass `Run` to each execution stage, including `diagrams.select(selection, run=run)`, for
@@ -867,7 +867,7 @@ Generation performs topology expansion, interaction assignment, pruning, and phy
 preparation, including cuts, signs, and process weights. Count-only execution includes those
 same decisions. `apply_feynman_rules()` then constructs numerator fragments, projectors, and
 routing;
-zero-color removal is requested through `NumeratorOptions`. Selection and grouping are
+zero-color removal is requested with `filter_zero_color=True` or through `NumeratorOptions`. Selection and grouping are
 explicit subsequent operations. Canonical diagram IDs and names are computed only when
 an operation requests them. Compact traversal is deterministic, while grouping retains its
 canonical comparison order. Requested names can change between revisions; select using

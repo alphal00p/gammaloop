@@ -295,8 +295,9 @@ changes the process or request.
 
 Shared defaults apply no particle, coupling-order, bridge, or cyclic-subgraph restriction.
 Self-loops are allowed and zero-flow edges are rejected. Names are not computed by default:
-pass `name_prefix="D"` (or `hep.diagram.NumeratorOptions(name_prefix="D")`) to
-`generate_diagrams`, `amplitude`, `route` or `apply_feynman_rules` when names are needed;
+pass `name_prefix="D"` to `generate_diagrams`, `amplitude`, `route` or `apply_feynman_rules`
+(or `hep.diagram.NumeratorOptions(name_prefix="D")` to `route` or `apply_feynman_rules`) when
+names are needed;
 without it `diagram.name` is `None`, including after serialization.
 
 In notebooks, displaying a `Process` renders a compact card pairing the reaction schematic

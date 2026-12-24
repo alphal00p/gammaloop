@@ -378,8 +378,12 @@ options without an equivalent rule. Python accepts plain shorthands that desugar
 values: a loop count or `(min, max)` pair takes the request's own domain (`Loops.total` for
 amplitudes, `Loops.forward` for cross sections; explicit `Loops` keep theirs and are
 validated), a count or `(min, max | None)` pair is the matching `Range`, an order mapping is
-`Orders(plain=...)`, and a `name_prefix` string is a native `Naming::prefix`. Numerator stages
-accept either a `NumeratorOptions` or its non-`None` fields as keywords, never both. Python
+`Orders(plain=...)`, and a `name_prefix` string is a native `Naming::prefix`. The staged
+`DiagramSet.route` and `apply_feynman_rules` accept either a `NumeratorOptions` or its
+non-`None` fields as keywords, never both; the shorthand generation methods (`generate`,
+`generate_diagrams`, `amplitude` and `cross_section`) take only the keyword fields, with
+`filter_zero_color: bool = False`, and `FeynmanDiagramSet.group` also accepts a bare mode
+string such as `"identical"` for `Grouping(mode)`. Python
 count inputs reject booleans in scalar and container forms, and particle inputs reject them in
 place of PDG codes.
 

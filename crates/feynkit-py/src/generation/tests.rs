@@ -1812,6 +1812,11 @@ fn concise_standard_model_amplitude_matches_typed_form() {
 }
 
 #[test]
+fn grouping_accepts_mode_strings_and_rejects_other_inputs() {
+    check_staged_shorthands("check_grouping_shorthand", false);
+}
+
+#[test]
 fn restrict_keywords_match_chained_clauses_and_exclude_restrict() {
     check_staged_shorthands("check_restrict_keywords", true);
 }

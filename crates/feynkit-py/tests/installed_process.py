@@ -267,7 +267,7 @@ assert {
         restrict=restriction,
         topology=xs_topology,
         cuts=xs_cuts,
-        options=named,
+        name_prefix=hep.diagram.Naming.named("D"),
     )
 } == {d.id for d in cross_section}
 vetoed = restriction.exclude_particles(["e-"]).exclude_vertices([qed_vertex])
@@ -362,9 +362,12 @@ assert repr(inline_vertices.restrict()) == repr(restriction)
 assert repr(inline_vertices.restrict()) == repr(
     hep.diagram.Restrict(only_vertices=[qed_vertex])
 )
-assert {d.id for d in inline_vertices.generate_diagrams(options=named, threads=1)} == {
-    d.id for d in result
-}
+assert {
+    d.id
+    for d in inline_vertices.generate_diagrams(
+        name_prefix=hep.diagram.Naming.named("D"), threads=1
+    )
+} == {d.id for d in result}
 inline_excluded = process.amplitude_request(loops=0, exclude_particles=["mu-"])
 assert repr(inline_excluded.restrict()) == repr(
     hep.diagram.Restrict(exclude_particles=["mu-"])

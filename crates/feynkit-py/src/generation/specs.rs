@@ -2614,6 +2614,27 @@ pub(super) struct NumeratorFields {
 }
 
 impl NumeratorFields {
+    /// The numerator fields of a shorthand generation method, whose `filter_zero_color` is a
+    /// plain `bool` defaulting to `False`.
+    ///
+    /// `False` is the `NumeratorOptions()` default, so it is stored as unset: it neither
+    /// demands Feynman rules nor counts as a numerator setting under `numerators=False`.
+    pub(super) fn shorthand(
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        name_prefix: Option<NamingInput>,
+        filter_zero_color: bool,
+        loop_momentum_bases: Option<LoopMomentumBases>,
+    ) -> Self {
+        Self {
+            prefactor,
+            projector,
+            name_prefix,
+            filter_zero_color: filter_zero_color.then_some(true),
+            loop_momentum_bases,
+        }
+    }
+
     /// Whether every field is None, so the fields neither conflict with `options=` nor demand
     /// Feynman rules.
     pub(super) fn is_empty(&self) -> bool {
@@ -2622,6 +2643,18 @@ impl NumeratorFields {
             && self.name_prefix.is_none()
             && self.filter_zero_color.is_none()
             && self.loop_momentum_bases.is_none()
+    }
+
+    /// The `NumeratorOptions(...)` these fields construct, with unset fields at their defaults.
+    pub(super) fn into_options(self) -> PyResult<NumeratorOptions> {
+        PyNumeratorOptions::new(
+            self.prefactor,
+            self.projector,
+            self.name_prefix,
+            self.filter_zero_color.unwrap_or_default(),
+            self.loop_momentum_bases,
+        )
+        .map(|options| options.inner)
     }
 }
 
@@ -2642,14 +2675,7 @@ impl PyNumeratorOptions {
                  fields, not both",
             )),
             Some(options) => Ok(options.inner.clone()),
-            None => Self::new(
-                fields.prefactor,
-                fields.projector,
-                fields.name_prefix,
-                fields.filter_zero_color.unwrap_or_default(),
-                fields.loop_momentum_bases,
-            )
-            .map(|options| options.inner),
+            None => fields.into_options(),
         }
     }
 }
@@ -2893,6 +2919,139 @@ impl PySelection {
     }
 }
 
+/// The grouping modes, in the order the stubs list them.
+#[cfg(feature = "python-stubs")]
+const GROUPING_MODES: [&str; 4] = ["none", "identical", "up_to_sign", "up_to_scalar"];
+
+/// The error message for an unknown grouping mode string.
+const GROUPING_MODE_ERROR: &str =
+    "grouping mode must be 'none', 'identical', 'up_to_sign', or 'up_to_scalar'";
+
+/// Numerator equivalence relation of a `Grouping`: `"none"`, `"identical"`, `"up_to_sign"` or
+/// `"up_to_scalar"`.
+#[derive(Clone, Copy, Default)]
+pub(super) enum GroupingMode {
+    /// No grouping: every diagram is its own group.
+    #[default]
+    None,
+    /// Group numerators that agree exactly.
+    Identical,
+    /// Group numerators that agree up to a sign.
+    UpToSign,
+    /// Group numerators that agree up to a scalar factor.
+    UpToScalar,
+}
+
+impl GroupingMode {
+    /// The mode named `choice`, raising ValueError for any other string.
+    fn parse(choice: &str) -> PyResult<Self> {
+        match choice {
+            "none" => Ok(Self::None),
+            "identical" => Ok(Self::Identical),
+            "up_to_sign" => Ok(Self::UpToSign),
+            "up_to_scalar" => Ok(Self::UpToScalar),
+            _ => Err(PyValueError::new_err(GROUPING_MODE_ERROR)),
+        }
+    }
+
+    /// The Python spelling of the mode.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Identical => "identical",
+            Self::UpToSign => "up_to_sign",
+            Self::UpToScalar => "up_to_scalar",
+        }
+    }
+
+    /// The grouping that compares numerators under this mode with `options`.
+    fn grouping(self, options: GraphGroupingOptions) -> Grouping {
+        match self {
+            Self::None => Grouping::None,
+            Self::Identical => Grouping::Identical(options),
+            Self::UpToSign => Grouping::UpToSign(options),
+            Self::UpToScalar => Grouping::UpToScalar(options),
+        }
+    }
+}
+
+/// The mode as its Python string, which renders the stub default.
+impl<'py> IntoPyObject<'py> for GroupingMode {
+    type Target = PyString;
+    type Output = Bound<'py, PyString>;
+    type Error = Infallible;
+
+    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+        Ok(PyString::new(py, self.name()))
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for GroupingMode {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        match string_choice(&value)? {
+            Some(choice) => Self::parse(&choice),
+            None => Err(PyTypeError::new_err(format!(
+                "grouping mode must be 'none', 'identical', 'up_to_sign', or 'up_to_scalar', \
+                 not {}",
+                value.get_type().name()?
+            ))),
+        }
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl PyStubType for GroupingMode {
+    fn type_input() -> TypeInfo {
+        string_literal(&GROUPING_MODES)
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
+    }
+}
+
+/// Grouping input: a `Grouping`, or a mode string for `Grouping(mode)` with the default
+/// comparison settings.
+pub(super) struct GroupingInput(Grouping);
+
+impl From<GroupingInput> for Grouping {
+    fn from(value: GroupingInput) -> Self {
+        value.0
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for GroupingInput {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(grouping) = value.cast::<PyGrouping>() {
+            return Ok(Self(grouping.get().inner.clone()));
+        }
+        match string_choice(&value)? {
+            Some(choice) => GroupingMode::parse(&choice)
+                .map(|mode| Self(mode.grouping(GraphGroupingOptions::default()))),
+            None => Err(PyTypeError::new_err(format!(
+                "grouping must be a Grouping or 'none' | 'identical' | 'up_to_sign' | \
+                 'up_to_scalar', not {}",
+                value.get_type().name()?
+            ))),
+        }
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl PyStubType for GroupingInput {
+    fn type_input() -> TypeInfo {
+        PyGrouping::type_input() | GroupingMode::type_input()
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
+    }
+}
+
 /// Compare completed numerators exactly, up to a sign, or up to a scalar.
 ///
 /// Examples
@@ -2900,6 +3059,9 @@ impl PySelection {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> grouping = hep.diagram.Grouping("up_to_sign", number_of_numerical_samples=7)
 /// >>> assert "UpToSign" in repr(grouping)
+///
+/// ``FeynmanDiagramSet.group`` also accepts the mode string alone, as in
+/// ``diagrams.group("identical")``, for the default comparison settings.
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Grouping",
@@ -2924,8 +3086,9 @@ impl PyGrouping {
     ///
     /// Parameters
     /// ----------
-    /// mode : str
-    ///     One of none, identical, up_to_sign, or up_to_scalar.
+    /// mode : 'none' | 'identical' | 'up_to_sign' | 'up_to_scalar'
+    ///     Numerator equivalence relation; ``"none"`` (the default) keeps every diagram in
+    ///     its own group.
     /// numerical_sample_seed : int
     ///     Seed for deterministic numerical comparison samples.
     /// number_of_numerical_samples : int
@@ -2945,11 +3108,21 @@ impl PyGrouping {
     ///     Let lines of uncut diagrams with equal propagator denominators share a class
     ///     whatever their species. Turn it off when line weights depend on more than the
     ///     denominator, as in a thermal medium.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If mode is not a string.
+    /// ValueError
+    ///     If mode is not one of the four grouping modes.
     #[new]
-    #[pyo3(signature = (mode="none", *, numerical_sample_seed=3, number_of_numerical_samples=5, differentiate_particle_masses_only=true, fully_numerical_substitution=false, check_canonical_numerator=false, symmetric_polarizations=false, identify_equal_denominators=true))]
+    #[pyo3(
+        signature = (mode=GroupingMode::None, *, numerical_sample_seed=3, number_of_numerical_samples=5, differentiate_particle_masses_only=true, fully_numerical_substitution=false, check_canonical_numerator=false, symmetric_polarizations=false, identify_equal_denominators=true),
+        text_signature = "($cls, mode='none', *, numerical_sample_seed=3, number_of_numerical_samples=5, differentiate_particle_masses_only=True, fully_numerical_substitution=False, check_canonical_numerator=False, symmetric_polarizations=False, identify_equal_denominators=True)"
+    )]
     #[allow(clippy::too_many_arguments)]
     fn new(
-        mode: &str,
+        mode: GroupingMode,
         numerical_sample_seed: u16,
         number_of_numerical_samples: usize,
         differentiate_particle_masses_only: bool,
@@ -2967,18 +3140,9 @@ impl PyGrouping {
             symmetric_polarizations,
             identify_equal_denominators,
         };
-        let inner = match mode {
-            "none" => Grouping::None,
-            "identical" => Grouping::Identical(options),
-            "up_to_sign" => Grouping::UpToSign(options),
-            "up_to_scalar" => Grouping::UpToScalar(options),
-            _ => {
-                return Err(PyValueError::new_err(
-                    "grouping mode must be 'none', 'identical', 'up_to_sign', or 'up_to_scalar'",
-                ));
-            }
-        };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: mode.grouping(options),
+        })
     }
 
     /// Return a compact representation of the configured options.
