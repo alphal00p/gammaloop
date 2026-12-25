@@ -2181,6 +2181,11 @@ impl FloatLike for f128 {
         )
     }
 
+    fn double_double_limbs(&self) -> Option<[f64; 2]> {
+        let limbs = self.0.into_inner();
+        Some([limbs.hi(), limbs.lo()])
+    }
+
     fn E(&self) -> Self {
         Self::E()
     }
@@ -2770,6 +2775,15 @@ pub trait FloatLike:
     /// precision. Directed rounding includes both separated Quad limbs; this
     /// is a certificate boundary, unlike ordinary nearest-rounded conversion.
     fn mpfr_enclosure(&self, precision: u32) -> (Float, Float);
+
+    /// The binary64 limbs `[hi, lo]` whose exact sum is this double-double value, or `None` in a
+    /// precision whose sums, products and `mul_add` round once to nearest.
+    ///
+    /// Double-double arithmetic rounds its limbs more than once, also in a `mul_add` that rounds
+    /// its product, so error-free transformations take these limbs into binary64 instead.
+    fn double_double_limbs(&self) -> Option<[f64; 2]> {
+        None
+    }
 
     /// Native sampling lane, distinct from the allowed physical stability levels.
     fn sampling_precision() -> SamplingPrecision;

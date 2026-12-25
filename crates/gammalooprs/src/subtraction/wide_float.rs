@@ -159,6 +159,19 @@ impl<T: FloatLike> WideFloat<T> {
         self.mantissa < self.mantissa.zero()
     }
 
+    /// The binary64 limbs whose exact sum is this double-double value, each a [`WideFloat`] of its
+    /// own, or `None` in a precision whose sums, products and `mul_add` round once to nearest, see
+    /// [`FloatLike::double_double_limbs`].
+    fn binary64_limbs(&self) -> Option<[WideFloat<f64>; 2]> {
+        let limbs = self.mantissa.0.double_double_limbs()?;
+        Some(limbs.map(|limb| WideFloat::normalized(F(limb), self.exponent)))
+    }
+
+    /// The binary64 `limb` in the precision of the mantissas, exactly.
+    fn from_binary64(limb: &WideFloat<f64>) -> Self {
+        Self::normalized(F(T::from_f64_exact_binary(limb.mantissa.0)), limb.exponent)
+    }
+
     /// The error-free sum `self + rhs = s + e` of the rounded sum `s` and its rounding error `e`
     /// (TwoSum).
     ///
@@ -166,8 +179,9 @@ impl<T: FloatLike> WideFloat<T> {
     /// overflow or underflow, so `e` is exact wherever the mantissas round to nearest, as in
     /// binary64 and in arbitrary precision, whatever the exponents of the summands: even the
     /// finite `±f64::MAX` of binary64 have the exact sum `±2^1025 (1 - 2^-53)`. Double-double
-    /// precision keeps the error of its limbs.
-    pub(super) fn two_sum(&self, rhs: &Self) -> (Self, Self) {
+    /// arithmetic rounds its limbs more than once, so there [`Self::sum_of_products`] takes the
+    /// sums of binary64 limbs instead.
+    fn two_sum(&self, rhs: &Self) -> (Self, Self) {
         let sum = self + rhs;
         let rhs_part = &sum - self;
         let self_part = &sum - &rhs_part;
@@ -188,9 +202,10 @@ impl<T: FloatLike> WideFloat<T> {
     ///
     /// `e` is exact wherever `mul_add` rounds once to nearest, as for binary64 and arbitrary
     /// precision: it is a multiple of the square of the ulp of `[1, 2)`, below half an ulp of `p`,
-    /// and never underflows. Double-double precision rounds its product and `mul_add` alike,
-    /// which leaves `e = 0`, the error of its limbs.
-    pub(super) fn two_product(&self, rhs: &Self) -> (Self, Self) {
+    /// and never underflows. Double-double precision rounds the product in its `mul_add` too,
+    /// which leaves `e = 0`, so there [`Self::sum_of_products`] takes the products of binary64
+    /// limbs instead.
+    fn two_product(&self, rhs: &Self) -> (Self, Self) {
         let product = self.mantissa.clone() * &rhs.mantissa;
         let error = self.mantissa.mul_add(&rhs.mantissa, &-&product);
         let exponent = self.exponent + rhs.exponent;
@@ -200,20 +215,14 @@ impl<T: FloatLike> WideFloat<T> {
         )
     }
 
-    /// The sum of `terms` within an ulp of itself, which carries the exact sign of the exact sum.
+    /// The nonoverlapping expansion of the exact sum of `terms`, in order of increasing magnitude,
+    /// whose largest component approximates that sum within an ulp of itself: none for no terms.
     ///
     /// The terms grow a nonoverlapping expansion of their exact sum by [`Self::two_sum`]
-    /// (Grow-Expansion), which Compress renormalizes so that its largest component approximates
-    /// the exact sum within an ulp of that component, see J. R. Shewchuk, Adaptive precision
+    /// (Grow-Expansion), which Compress renormalizes, see J. R. Shewchuk, Adaptive precision
     /// floating-point arithmetic and fast robust geometric predicates, Discrete Comput. Geom. 18
-    /// (1997) 305, Theorem 23. That component is zero only for a vanishing sum, unlike a sum
-    /// rounded term by term, which can round a cancellation of the leading terms onto zero or past
-    /// it.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `terms` is empty.
-    pub(super) fn exact_sum(terms: impl IntoIterator<Item = Self>) -> Self {
+    /// (1997) 305, Theorem 23. Its components are exact wherever [`Self::two_sum`] is.
+    fn exact_expansion(terms: impl IntoIterator<Item = Self>) -> Vec<Self> {
         let mut expansion: Vec<Self> = Vec::new();
         for term in terms {
             let carry = expansion.iter_mut().fold(term, |carry, component| {
@@ -223,7 +232,9 @@ impl<T: FloatLike> WideFloat<T> {
             });
             expansion.push(carry);
         }
-        let mut carry = expansion.pop().expect("an exact sum has at least one term");
+        let Some(mut carry) = expansion.pop() else {
+            return expansion;
+        };
         let mut compressed = Vec::with_capacity(expansion.len());
         for component in expansion.iter().rev() {
             let (sum, error) = carry.fast_two_sum(component);
@@ -234,18 +245,79 @@ impl<T: FloatLike> WideFloat<T> {
                 carry = error;
             }
         }
-        compressed
-            .iter()
-            .rev()
-            .fold(carry, |carry, component| component.fast_two_sum(&carry).0)
+        let mut components = Vec::with_capacity(compressed.len() + 1);
+        for component in compressed.iter().rev() {
+            let (sum, error) = component.fast_two_sum(&carry);
+            if !error.is_zero() {
+                components.push(error);
+            }
+            carry = sum;
+        }
+        components.push(carry);
+        components
     }
 
-    /// `a b - c d` within an ulp of itself, with the exact sign of the exact difference: the
-    /// [`Self::exact_sum`] of the [`Self::two_product`]s.
+    /// The sum of `terms` within an ulp of itself, which carries the exact sign of the exact sum:
+    /// the largest component of their [`Self::exact_expansion`], which is zero only for a
+    /// vanishing sum, unlike a sum rounded term by term, which can round a cancellation of the
+    /// leading terms onto zero or past it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `terms` is empty.
+    fn exact_sum(terms: impl IntoIterator<Item = Self>) -> Self {
+        Self::exact_expansion(terms)
+            .pop()
+            .expect("an exact sum has at least one term")
+    }
+
+    /// The sum `Σ x y` of the products of the factors `(x, y)` of `products` within an ulp of
+    /// itself, with the exact sign of the exact sum.
+    ///
+    /// Wherever the mantissas round once to nearest, it is the [`Self::exact_sum`] of the
+    /// [`Self::two_product`]s. Double-double arithmetic rounds its limbs more than once, so
+    /// neither its sums nor its products are error-free: there the factors split into their
+    /// binary64 limbs, see [`FloatLike::double_double_limbs`], whose products and sums binary64
+    /// keeps exactly in an [`Self::exact_expansion`]. Its components, added in order of increasing
+    /// magnitude, give the sum within an ulp of double-double precision, with the sign of their
+    /// largest one. At `a = 1 + 2^-54 + 2^-106`, the product `3a` takes 107 bits, so
+    /// double-double precision rounds it by `2^-106`, which a `mul_add` rounding its product
+    /// loses, and `3a - 3a` would not vanish.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `products` is empty.
+    pub(super) fn sum_of_products(products: &[(&Self, &Self)]) -> Self {
+        let (like, _) = products
+            .first()
+            .expect("a sum of products has at least one term");
+        let limbs: Option<Vec<_>> = products
+            .iter()
+            .map(|(x, y)| Some((x.binary64_limbs()?, y.binary64_limbs()?)))
+            .collect();
+        let Some(limbs) = limbs else {
+            return Self::exact_sum(
+                products
+                    .iter()
+                    .flat_map(|(x, y)| <[Self; 2]>::from(x.two_product(y))),
+            );
+        };
+        let terms = limbs
+            .iter()
+            .flat_map(|(x, y)| x.iter().cartesian_product(y))
+            .flat_map(|(x, y)| <[WideFloat<f64>; 2]>::from(x.two_product(y)))
+            .filter(|term| !term.is_zero());
+        WideFloat::exact_expansion(terms)
+            .iter()
+            .fold(like.zero(), |sum, component| {
+                &sum + &Self::from_binary64(component)
+            })
+    }
+
+    /// `a b - c d` within an ulp of itself, with the exact sign of the exact difference, see
+    /// [`Self::sum_of_products`].
     pub(super) fn difference_of_products(a: &Self, b: &Self, c: &Self, d: &Self) -> Self {
-        let (left, left_error) = a.two_product(b);
-        let (right, right_error) = c.two_product(d);
-        Self::exact_sum([left, left_error, -right, -right_error])
+        Self::sum_of_products(&[(a, b), (&-c.clone(), d)])
     }
 
     /// The value in the precision of the mantissa, which rounds only where it leaves the exponent
@@ -715,7 +787,7 @@ impl<'s, T: FloatLike> Div<&WideFloat<T>> for WideSeries<'s, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::ArbPrec;
+    use crate::utils::{ArbPrec, f128};
 
     /// `x` in the precision `T`, without the decimal rounding of [`F::from_f64`].
     fn exact<T: FloatLike>(x: f64) -> F<T> {
@@ -818,5 +890,37 @@ mod tests {
             (&wide(f64::NEG_INFINITY) + &large).to_float(),
             F(f64::NEG_INFINITY)
         );
+    }
+
+    /// Double-double arithmetic rounds its limbs more than once, so a sum of products takes the
+    /// exact products and sums of their binary64 limbs. At `a = 1 + 2^-54 + 2^-106`, the product
+    /// `3a` takes 107 bits, which double-double precision rounds by `2^-106`, an error that a
+    /// `mul_add` rounding its product loses, while `3a - 3a` vanishes exactly. The sum
+    /// `(2^60 + 1) + (1 + 2^-60)` of sparse limbs takes 121 bits, and its rounding error is exact
+    /// too.
+    #[test]
+    fn double_double_sums_of_products_take_their_binary64_limbs() {
+        let pow2 = |exponent: i32| 2.0_f64.powi(exponent);
+        let limbs = |hi: f64, lo: f64| {
+            WideFloat::new(F(f128::from_f64_exact_binary(hi)) + F(f128::from_f64_exact_binary(lo)))
+        };
+        let arbitrary =
+            |value: &WideFloat<f128>| F(ArbPrec::from(value.to_float().0.mpfr_enclosure(1000).0));
+        let one = limbs(1.0, 0.0);
+        let a = limbs(1.0, pow2(-54) + pow2(-106));
+        let three = limbs(3.0, 0.0);
+        let product = &a * &three;
+        let error = WideFloat::difference_of_products(&a, &three, &product, &one);
+        let expected = arbitrary(&a) * arbitrary(&three) - arbitrary(&product);
+        assert_eq!(expected.abs(), exact(pow2(-106)));
+        assert_eq!(arbitrary(&error), expected);
+        assert!(WideFloat::difference_of_products(&a, &three, &three, &a).is_zero());
+
+        let (x, y) = (limbs(pow2(60), 1.0), limbs(1.0, pow2(-60)));
+        let sum = &x + &y;
+        let residual = WideFloat::sum_of_products(&[(&x, &one), (&y, &one), (&-sum.clone(), &one)]);
+        let expected = arbitrary(&x) + arbitrary(&y) - arbitrary(&sum);
+        assert!(!expected.is_zero());
+        assert_eq!(arbitrary(&residual), expected);
     }
 }
