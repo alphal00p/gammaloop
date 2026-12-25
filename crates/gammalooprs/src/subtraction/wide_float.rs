@@ -89,6 +89,50 @@ pub(super) fn scale_pow2_in_place<T: FloatLike>(value: &mut F<T>, mut shift: i64
 /// binary exponent of its own.
 type Binary64Limbs = [WideFloat<f64>; 2];
 
+/// A factor of an exact sum of products, see [`WideFloat::sum_of_products`]: a raw float, whose
+/// double-double limbs split before any scaling, see [`WideFloat::float_limbs`], or a
+/// [`WideFloat`].
+enum Factor<'a, T: FloatLike> {
+    Float(&'a F<T>),
+    Wide(&'a WideFloat<T>),
+}
+
+// A derived `Clone` and `Copy` would require `T: Copy`, which the references never need.
+impl<T: FloatLike> Clone for Factor<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: FloatLike> Copy for Factor<'_, T> {}
+
+impl<T: FloatLike> Factor<'_, T> {
+    /// The binary64 limbs whose exact sum is this double-double factor, or `None` in a precision
+    /// whose sums, products and `mul_add` round once to nearest.
+    fn binary64_limbs(self) -> Option<Binary64Limbs> {
+        match self {
+            Self::Float(value) => WideFloat::float_limbs(value),
+            Self::Wide(value) => value.binary64_limbs(),
+        }
+    }
+
+    /// This factor as a [`WideFloat`], exactly outside double-double precision.
+    fn wide(self) -> WideFloat<T> {
+        match self {
+            Self::Float(value) => WideFloat::new(value.clone()),
+            Self::Wide(value) => value.clone(),
+        }
+    }
+
+    /// Zero, in the precision of this factor.
+    fn zero(self) -> WideFloat<T> {
+        match self {
+            Self::Float(value) => WideFloat::new(value.zero()),
+            Self::Wide(value) => value.zero(),
+        }
+    }
+}
+
 /// A real number `mantissa · 2^exponent` with an integer binary exponent beyond the range of the
 /// precision of its mantissa.
 ///
@@ -183,8 +227,8 @@ impl<T: FloatLike> WideFloat<T> {
     /// Every cancellation of raw inputs therefore takes their limbs from here, through
     /// [`Self::sum_of_float_products`]: the edge distance of a sliver position, the offsets
     /// `r_p - r*_p` of a fixed width and the scalar offset `r₀ - r*₀` of a dynamic one, see
-    /// [`Self::difference_of_floats`] and [`WideSeries::float_difference`], and the determinants
-    /// `n_p d₀ - n₀ d_p` of the long division `r/r*` of a dynamic width, see
+    /// [`Self::difference_of_floats`] and [`WideSeries::float_difference`], and the remainders
+    /// `n_p d₀ - Σ_{i·j=p, j≠0} u_i d_j` of the long division `r/r*` of a dynamic width, see
     /// [`WideSeries::float_quotient`]. Elsewhere, [`Self::new`] rounds a raw input only below
     /// double-double precision of the value itself, before the products and quotients that round
     /// there anyway.
@@ -314,21 +358,12 @@ impl<T: FloatLike> WideFloat<T> {
     ///
     /// Panics if `products` is empty.
     pub(super) fn sum_of_products(products: &[(&Self, &Self)]) -> Self {
-        let (like, _) = products
-            .first()
-            .expect("a sum of products has at least one term");
-        let limbs: Option<Vec<_>> = products
-            .iter()
-            .map(|(x, y)| Some((x.binary64_limbs()?, y.binary64_limbs()?)))
-            .collect();
-        match limbs {
-            Some(limbs) => like.sum_of_limb_products(&limbs),
-            None => Self::exact_sum(
-                products
-                    .iter()
-                    .flat_map(|(x, y)| <[Self; 2]>::from(x.two_product(y))),
-            ),
-        }
+        Self::sum_of_factor_products(
+            &products
+                .iter()
+                .map(|&(x, y)| (Factor::Wide(x), Factor::Wide(y)))
+                .collect_vec(),
+        )
     }
 
     /// The [`Self::sum_of_products`] of the floats `products`, exact in its sign for every input
@@ -343,19 +378,37 @@ impl<T: FloatLike> WideFloat<T> {
     ///
     /// Panics if `products` is empty.
     pub(super) fn sum_of_float_products(products: &[(&F<T>, &F<T>)]) -> Self {
+        Self::sum_of_factor_products(
+            &products
+                .iter()
+                .map(|&(x, y)| (Factor::Float(x), Factor::Float(y)))
+                .collect_vec(),
+        )
+    }
+
+    /// The [`Self::sum_of_products`] of the [`Factor`]s `products`, raw floats or [`WideFloat`]s,
+    /// whose double-double limbs split before any scaling of a raw float, see
+    /// [`Self::sum_of_float_products`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `products` is empty.
+    fn sum_of_factor_products(products: &[(Factor<'_, T>, Factor<'_, T>)]) -> Self {
         let (like, _) = products
             .first()
             .expect("a sum of products has at least one term");
         let limbs: Option<Vec<_>> = products
             .iter()
-            .map(|(x, y)| Some((Self::float_limbs(x)?, Self::float_limbs(y)?)))
+            .map(|(x, y)| Some((x.binary64_limbs()?, y.binary64_limbs()?)))
             .collect();
-        if let Some(limbs) = limbs {
-            return Self::new(like.zero()).sum_of_limb_products(&limbs);
+        match limbs {
+            Some(limbs) => like.zero().sum_of_limb_products(&limbs),
+            None => Self::exact_sum(
+                products
+                    .iter()
+                    .flat_map(|(x, y)| <[Self; 2]>::from(x.wide().two_product(&y.wide()))),
+            ),
         }
-        Self::exact_sum(products.iter().flat_map(|&(x, y)| {
-            <[Self; 2]>::from(Self::new(x.clone()).two_product(&Self::new(y.clone())))
-        }))
     }
 
     /// The difference `x - y` of the floats `x` and `y` within an ulp of itself, with the exact
@@ -378,12 +431,6 @@ impl<T: FloatLike> WideFloat<T> {
             .fold(self.zero(), |sum, component| {
                 &sum + &Self::from_binary64(component)
             })
-    }
-
-    /// `a b - c d` within an ulp of itself, with the exact sign of the exact difference, see
-    /// [`Self::sum_of_products`].
-    pub(super) fn difference_of_products(a: &Self, b: &Self, c: &Self, d: &Self) -> Self {
-        Self::sum_of_products(&[(a, b), (&-c.clone(), d)])
     }
 
     /// The value in the precision of the mantissa, which rounds only where it leaves the exponent
@@ -620,47 +667,77 @@ impl<'s, T: FloatLike> WideSeries<'s, T> {
     }
 
     /// The quotient of the series of the floats `numerator` and `denominator` by long division,
-    /// see [`WideSeries`], whose determinants `n_p d₀ - n₀ d_p` take the raw limbs of their
-    /// inputs, see [`WideFloat::sum_of_float_products`], rather than those of the
-    /// [`Self::from_floats`] of each series, which round the low limb of a double-double
-    /// coefficient far below its leading one before the cancellation.
+    /// see [`WideSeries`], whose remainders `n_p d₀ - Σ_{i·j=p, j≠0} u_i d_j` take the raw limbs
+    /// of the input coefficients `n_p`, `u₀ = n₀`, `d₀` and `d_j`, see
+    /// [`WideFloat::sum_of_float_products`], rather than those of the [`Self::from_floats`] of
+    /// each series, which round the low limb of a double-double coefficient far below its leading
+    /// one before the cancellation.
     pub(super) fn float_quotient(
         shape: &'s TaylorShape<'s>,
         numerator: &[F<T>],
         denominator: &[F<T>],
     ) -> Self {
         let divisor = Self::from_floats(shape, denominator);
-        Self::from_floats(shape, numerator).long_division(&divisor, |p, j| {
-            WideFloat::sum_of_float_products(&[
-                (&numerator[p], &denominator[0]),
-                (&-numerator[0].clone(), &denominator[j]),
-            ])
+        let leading = -numerator[0].clone();
+        Self::from_floats(shape, numerator).long_division(&divisor, |p, constant, terms| {
+            let negated = terms.iter().map(|&(u, j)| (-u.clone(), j)).collect_vec();
+            let mut products = vec![(Factor::Float(&numerator[p]), Factor::Float(&denominator[0]))];
+            products.extend(
+                constant.map(|j| (Factor::Float(&leading), Factor::Float(&denominator[j]))),
+            );
+            products.extend(
+                negated
+                    .iter()
+                    .map(|(u, j)| (Factor::Wide(u), Factor::Float(&denominator[*j]))),
+            );
+            WideFloat::sum_of_factor_products(&products)
         })
     }
 
-    /// The quotient `self / rhs` by long division, see [`WideSeries`], whose term `q₀ d_j` of the
-    /// component `p = j` takes the `determinant(p, j) = n_p d₀ - n₀ d_j` wherever neither `n₀`
-    /// nor `d_j` vanishes.
-    fn long_division(self, rhs: &Self, determinant: impl Fn(usize, usize) -> WideFloat<T>) -> Self {
+    /// The quotient `q = self / rhs` by long division, see [`WideSeries`], through the scaled
+    /// quotient `u = d₀ q` of `d₀ n = d u`, whose constant is `u₀ = n₀`.
+    ///
+    /// Each higher component `p`, in order of increasing degree, is
+    /// `u_p = (n_p d₀ - Σ_{i·j=p, j≠0} u_i d_j) / d₀`, whose numerator
+    /// `remainder(p, constant, terms)` takes as one exact sum the products of the component
+    /// `constant` of `d` that multiplies `u₀ = n₀`, unless `n₀` or `d_j` vanishes, and those of the
+    /// `terms` `(u_i, j)` of every other non-vanishing `u_i` and `d_j`. Each `u_p` therefore
+    /// rounds once, after every cancellation, rather than after the determinant
+    /// `n_p d₀ - n₀ d_p` of its constant term alone, whose rounding a later term `u_i d_j` of
+    /// second or higher degree can cancel.
+    fn long_division(
+        self,
+        rhs: &Self,
+        remainder: impl Fn(usize, Option<usize>, &[(&WideFloat<T>, usize)]) -> WideFloat<T>,
+    ) -> Self {
         let denominator = &rhs.coefficients[0];
-        let leading = self.coefficients[0].clone();
-        let mut quotient = self.coefficients;
+        let mut scaled = self.coefficients;
         for &p in &self.shape.by_degree {
-            let products = &self.shape.products[p];
-            let mut remainder = match products.iter().find(|&&(i, _)| i == 0) {
-                Some(&(_, j)) if !leading.is_zero() && !rhs.coefficients[j].is_zero() => {
-                    &determinant(p, j) / denominator
-                }
-                _ => quotient[p].clone(),
-            };
-            for &(i, j) in products {
-                if i == 0 || quotient[i].is_zero() || rhs.coefficients[j].is_zero() {
-                    continue;
-                }
-                remainder -= &(&quotient[i] * &rhs.coefficients[j]);
+            if p == 0 {
+                continue;
             }
-            quotient[p] = &remainder / denominator;
+            let products = &self.shape.products[p];
+            let numerator = {
+                let constant = products
+                    .iter()
+                    .find(|&&(i, _)| i == 0)
+                    .map(|&(_, j)| j)
+                    .filter(|&j| !scaled[0].is_zero() && !rhs.coefficients[j].is_zero());
+                let terms = products
+                    .iter()
+                    .filter(|&&(i, j)| {
+                        i != 0 && !scaled[i].is_zero() && !rhs.coefficients[j].is_zero()
+                    })
+                    .map(|&(i, j)| (&scaled[i], j))
+                    .collect_vec();
+                remainder(p, constant, &terms)
+            };
+            scaled[p] = &numerator / denominator;
         }
+        let quotient = scaled
+            .iter()
+            .map(|coefficient| coefficient / denominator)
+            .collect();
         Self::new(self.shape, quotient)
     }
 
@@ -858,25 +935,29 @@ impl<'s, T: FloatLike> Mul<&WideFloat<T>> for WideSeries<'s, T> {
 /// directly, so `q₀ = n₀/d₀` is correctly rounded, and it never forms the powers of the
 /// derivatives of the denominator that a reciprocal carries.
 ///
-/// The term `q₀ d_p` of the constant `i = 0` takes the exact `n₀/d₀` rather than its rounding `q₀`,
-/// `n_p - (n₀/d₀) d_p = (n_p d₀ - n₀ d_p)/d₀`, whose
-/// [`difference_of_products`](WideFloat::difference_of_products) keeps the exact sign and the
+/// The term `q₀ d_p` of the constant `i = 0` takes the exact `n₀/d₀` rather than its rounding `q₀`
+/// through the scaled quotient `u = d₀ q`, whose components
+/// `u_p = (n_p d₀ - n₀ d_p - Σ_{i·j=p, i≠0, j≠0} u_i d_j)/d₀` take every product of the numerator
+/// in one [`sum_of_products`](WideFloat::sum_of_products), which keeps the exact sign and the
 /// leading digits of the cancellation. A quotient of proportional series, `n = c d`, then keeps
 /// exactly vanishing derivatives wherever `n_p d₀` and `n₀ d_p` are equal products, also where
 /// `c` has no finite binary expansion: along `d = 22(1 + 2^600 t)` and `n = -15(1 + 2^600 t)`, the
-/// rounded `q₀ = -15/22` would leave `q₁ = 2^600 (n₀/d₀ - q₀) = -5·2^547/11` in binary64.
+/// rounded `q₀ = -15/22` would leave `q₁ = 2^600 (n₀/d₀ - q₀) = -5·2^547/11` in binary64. Nor does
+/// a second-order `u₂` round the determinant `n₂ d₀ - n₀ d₂` before its term `u₁ d₁` cancels it:
+/// along `d = 1 + 2^100 t + 2^100 t²` and `n = 2^-100 + 2t + 2^100 t²`, binary64 would round
+/// `n₂ d₀ - n₀ d₂ = 2^100 - 1` to `u₁ d₁ = 2^100`, which leaves `q₂ = 0` rather than `-1`.
 impl<'s, T: FloatLike> Div<&WideSeries<'s, T>> for WideSeries<'s, T> {
     type Output = Self;
 
     fn div(self, rhs: &Self) -> Self {
         let numerator = self.coefficients.clone();
-        self.long_division(rhs, |p, j| {
-            WideFloat::difference_of_products(
-                &numerator[p],
-                &rhs.coefficients[0],
-                &numerator[0],
-                &rhs.coefficients[j],
-            )
+        let leading = -numerator[0].clone();
+        self.long_division(rhs, |p, constant, terms| {
+            let negated = terms.iter().map(|&(u, j)| (-u.clone(), j)).collect_vec();
+            let mut products = vec![(&numerator[p], &rhs.coefficients[0])];
+            products.extend(constant.map(|j| (&leading, &rhs.coefficients[j])));
+            products.extend(negated.iter().map(|(u, j)| (u, &rhs.coefficients[*j])));
+            WideFloat::sum_of_products(&products)
         })
     }
 }
@@ -1021,11 +1102,11 @@ mod tests {
         let a = limbs(1.0, pow2(-54) + pow2(-106));
         let three = limbs(3.0, 0.0);
         let product = &a * &three;
-        let error = WideFloat::difference_of_products(&a, &three, &product, &one);
+        let error = WideFloat::sum_of_products(&[(&a, &three), (&-product.clone(), &one)]);
         let expected = arbitrary(&a) * arbitrary(&three) - arbitrary(&product);
         assert_eq!(expected.abs(), exact(pow2(-106)));
         assert_eq!(arbitrary(&error), expected);
-        assert!(WideFloat::difference_of_products(&a, &three, &three, &a).is_zero());
+        assert!(WideFloat::sum_of_products(&[(&a, &three), (&-three.clone(), &a)]).is_zero());
 
         let (x, y) = (limbs(pow2(60), 1.0), limbs(1.0, pow2(-60)));
         let sum = &x + &y;
