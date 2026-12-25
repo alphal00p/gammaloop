@@ -349,24 +349,24 @@ impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
     /// from `(r - r*)'` with the rounded `u₀`, which leaves `u' = 2^-53 (r - r*)'/W₀` at `s = 49`,
     /// where `49 u₀` rounds to `1 - 2^-53`.
     ///
-    /// The ratio `(r - r*)/r* = r/r* - 1` has the derivatives of `r/r*`, which its long division
-    /// takes from the exact remainders `r_p r*₀ - r₀ r*_p - Σ_{i·j=p, i≠0, j≠0} u_i r*_j` of the
-    /// input coefficients and the scaled quotient `u = r*₀ r/r*`, each one sum of products, and
-    /// only its constant `(r₀ - r*₀)/r*₀` from the offset, which keeps the cancellation of
-    /// `r₀ ≈ r*₀`. A series `r - r*` would first round the derivatives `r_p - r*_p` of the offset,
-    /// whose error no remainder cancels: along `r* = 1 + 3·2^600 t` and `r = (1/4 + 2^-53) r*`, where
-    /// `r₁ - r*₁ = -9·2^598 + 3·2^547` takes 55 bits, binary64 would leave `u' = 2^542` at
+    /// The ratio `(r - r*)/r* = r/r* - 1` has the derivatives of `r/r*`, which its division
+    /// takes from the exact scaled quotient `w_p = r*₀^{|p|+1} (r/r*)_p` of the input
+    /// coefficients, see [`WideSeries::float_quotient`], each component rounded once, and only
+    /// its constant `(r₀ - r*₀)/r*₀` from the offset, which keeps the cancellation of `r₀ ≈ r*₀`.
+    /// A series `r - r*` would first round the derivatives `r_p - r*_p` of the offset, whose
+    /// error no exact quotient recovers: along `r* = 1 + 3·2^600 t` and `r = (1/4 + 2^-53) r*`,
+    /// where `r₁ - r*₁ = -9·2^598 + 3·2^547` takes 55 bits, binary64 would leave `u' = 2^542` at
     /// `s = 32`.
     ///
     /// Every cancellation of the input coefficients takes their raw binary64 limbs in
     /// double-double precision, see [`WideFloat::sum_of_float_products`]: the offsets
     /// `r_p - r*_p` of a fixed width, the scalar offset `r₀ - r*₀` of a dynamic one, and the
-    /// remainders of its long division. A [`WideFloat::new`] of a coefficient scales it into
+    /// scaled quotient of its division. A [`WideFloat::new`] of a coefficient scales it into
     /// `[1, 2)` first, which flushes a low limb more than `2^1074` below its leading one: the
     /// radius `r = 2^100 - 2^-1000` around `a = 2^100` would lose its offset `-2^-1000`, and
     /// `r₁ = 1.5·2^100 + 2^-1000` against `a₀ = 2^-1000` the determinant `r₁a₀ - r₀a₁ = 2^-2000`.
     ///
-    /// The constant `r₀/r*₀` of the long division is the factor `1 + su₀` of the threshold shift
+    /// The constant `r₀/r*₀` of the division is the factor `1 + su₀` of the threshold shift
     /// of a dynamic width, see [`DynamicWidth`].
     fn new(
         radius: &'a X,
@@ -4640,7 +4640,7 @@ mod tests {
         }
     }
 
-    /// The long division `r/a` of a dynamic width takes its remainders `r₁a₀ - r₀a₁` from
+    /// The division `r/a` of a dynamic width takes its scaled quotient `w₁ = r₁a₀ - r₀a₁` from
     /// the raw binary64 limbs of double-double coefficients, see [`WideSeries::float_quotient`],
     /// so a low limb far below its leading one keeps its sign. Along `a(t) = 2^-1000 + 2^100 t`
     /// and `r(t) = 1.5 a(t) + 2^-1000 t`, whose `r₁ = 1.5·2^100 + 2^-1000` has separated limbs,
@@ -4720,70 +4720,112 @@ mod tests {
         }
     }
 
-    /// The long division `r/a` of a dynamic width takes each remainder
-    /// `r_p a₀ - r₀ a_p - Σ_{i·j=p, i≠0, j≠0} u_i a_j` of its scaled quotient `u = a₀ r/a` as one
-    /// exact sum of products, see [`WideSeries::float_quotient`], so the determinant
-    /// `r_p a₀ - r₀ a_p` never rounds before a product `u_i a_j` of second or higher degree
+    /// The coefficient of `t²` of `h_{-1}` at `p_max = 1` of a dynamic hard sliver of `s = g = 2`
+    /// at `n = 2`, along the `radius` around the `threshold`, in the precision `T`, whose dampers
+    /// at `p_max = 1` and `p_max = 2` match within the relative `tolerance` those along the
+    /// radius `line` around `a = 1`, the quotient `r/a` up to `O(t³)`.
+    fn dynamic_quotient_coefficient<T: FloatLike>(
+        [radius, threshold, line]: [[f64; 3]; 3],
+        tolerance: f64,
+    ) -> F<T> {
+        let settings = UVLocalisationSettings {
+            sliver_width: 2.0,
+            gaussian_width: 2.0,
+            dynamic_width: true,
+            ..Default::default()
+        };
+        let [radius, threshold, line] =
+            [radius, threshold, line].map(|series| series.map(exact::<T>));
+        let one = exact::<T>(1.0);
+        let mut coefficient = None;
+        for max_pole_order in [1, 2] {
+            let dampers = taylor_dampers(&settings, 2, max_pole_order, [&radius, &threshold], &one);
+            let reference = taylor_dampers(
+                &settings,
+                2,
+                max_pole_order,
+                [&line, std::slice::from_ref(&one)],
+                &one,
+            );
+            for (index, (damper, expected)) in dampers.iter().zip_eq(&reference).enumerate() {
+                for (order, (actual, expected)) in
+                    damper.values.iter().zip_eq(&expected.values).enumerate()
+                {
+                    let context = format!(
+                        "p_max = {max_pole_order}, h_-{} at order {order}",
+                        index + 1
+                    );
+                    assert_relative_in(actual, expected, tolerance, &context);
+                }
+            }
+            if max_pole_order == 1 {
+                coefficient = Some(dampers[0].values[2].clone());
+            }
+        }
+        coefficient.expect("p_max = 1 has a simple-pole damper")
+    }
+
+    /// Asserts the [`dynamic_quotient_coefficient`] of `series` in binary64, double-double and
+    /// 1000-bit precision, and that each is the reported `expected`.
+    fn assert_dynamic_quotient_coefficient(series: [[f64; 3]; 3], expected: f64) {
+        let coefficients = [
+            dynamic_quotient_coefficient::<f64>(series, 1.0e-15)
+                .into_ff64()
+                .0,
+            dynamic_quotient_coefficient::<Q>(series, 1.0e-28)
+                .into_ff64()
+                .0,
+            dynamic_quotient_coefficient::<ArbPrec>(series, pow2(-990))
+                .into_ff64()
+                .0,
+        ];
+        for (coefficient, precision) in coefficients.into_iter().zip(["f64", "f128", "1000 bits"]) {
+            let context = format!("{precision}, h_-1 at t²");
+            assert_reported(coefficient, expected, 1.0e-11, &context);
+        }
+    }
+
+    /// The division `r/a` of a dynamic width takes the exact scaled quotient
+    /// `w_p = a₀^{|p|+1} (r/a)_p`, see [`WideSeries::float_quotient`], so the determinant
+    /// `r_p a₀ - r₀ a_p` never rounds before a product `w_i a_j` of second or higher degree
     /// cancels it. Along `a(t) = 1 + 2^100 t + 2^100 t²` and `r(t) = 2^-100 + 2t + 2^100 t²`, the
-    /// quotient is `r/a = 2^-100 + t - t² + O(t³)`, whose `u₂ = (2^100 - 1) - 2^100 = -1`.
+    /// quotient is `r/a = 2^-100 + t - t² + O(t³)`, whose `w₂ = (2^100 - 1) - 2^100 = -1`.
     /// - A dynamic hard sliver of `s = g = 2` at `n = 2` has the dampers along the radius
     ///   `r(t) = 2^-100 + t - t²` around `a = 1`, which round nowhere, at `p_max = 1` and
     ///   `p_max = 2`, in binary64, double-double and 1000-bit precision.
     /// - At `p_max = 1`, the coefficient of `t²` of `h_{-1}` is `-0.79791105340…`.
     ///
-    /// A determinant `r₂a₀ - r₀a₂ = 2^100 - 1` rounded before the term `u₁a₁ = 2^100` was `2^100` in
+    /// A determinant `r₂a₀ - r₀a₂ = 2^100 - 1` rounded before the term `w₁a₁ = 2^100` was `2^100` in
     /// binary64, which left `q₂ = 0` and the coefficient `-0.02036109156…` of `h_{-1}`.
     #[test]
     fn dynamic_long_divisions_round_each_remainder_once() {
-        fn check<T: FloatLike>(tolerance: f64) -> F<T> {
-            let settings = UVLocalisationSettings {
-                sliver_width: 2.0,
-                gaussian_width: 2.0,
-                dynamic_width: true,
-                ..Default::default()
-            };
-            let [step, rate] = [pow2(-100), pow2(100)];
-            let threshold = [1.0, rate, rate].map(exact::<T>);
-            let radius = [step, 2.0, rate].map(exact::<T>);
-            let line = [step, 1.0, -1.0].map(exact::<T>);
-            let one = exact::<T>(1.0);
-            let mut coefficient = None;
-            for max_pole_order in [1, 2] {
-                let dampers =
-                    taylor_dampers(&settings, 2, max_pole_order, [&radius, &threshold], &one);
-                let reference = taylor_dampers(
-                    &settings,
-                    2,
-                    max_pole_order,
-                    [&line, std::slice::from_ref(&one)],
-                    &one,
-                );
-                for (index, (damper, expected)) in dampers.iter().zip_eq(&reference).enumerate() {
-                    for (order, (actual, expected)) in
-                        damper.values.iter().zip_eq(&expected.values).enumerate()
-                    {
-                        let context = format!(
-                            "p_max = {max_pole_order}, h_-{} at order {order}",
-                            index + 1
-                        );
-                        assert_relative_in(actual, expected, tolerance, &context);
-                    }
-                }
-                if max_pole_order == 1 {
-                    coefficient = Some(dampers[0].values[2].clone());
-                }
-            }
-            coefficient.expect("p_max = 1 has a simple-pole damper")
-        }
-        let coefficients = [
-            check::<f64>(1.0e-15).into_ff64().0,
-            check::<Q>(1.0e-28).into_ff64().0,
-            check::<ArbPrec>(pow2(-990)).into_ff64().0,
+        let [step, rate] = [pow2(-100), pow2(100)];
+        let series = [[step, 2.0, rate], [1.0, rate, rate], [step, 1.0, -1.0]];
+        assert_dynamic_quotient_coefficient(series, -0.797_911_053_40);
+    }
+
+    /// The division `r/a` of a dynamic width never rounds a lower component of its scaled quotient
+    /// `w_p = a₀^{|p|+1} (r/a)_p`, see [`WideSeries::float_quotient`], nor divides it by `a₀`
+    /// before the last step. Along `a(t) = 3 + 2^52 t` and
+    /// `r(t) = 3·2^-104 + (3 + 2^-50) t + (2^52 + 1) t²`, the quotient is
+    /// `r/a = 2^-104 + (1 + 2^-52) t + O(t³)`, whose `w₁ = 9(1 + 2^-52)` takes two binary64
+    /// components and `w₂ = 9(2^52 + 1) - 2^52 w₁` vanishes exactly.
+    /// - A dynamic hard sliver of `s = g = 2` at `n = 2` has the dampers along the radius
+    ///   `r(t) = 2^-104 + (1 + 2^-52) t` around `a = 1`, which round nowhere, at `p_max = 1` and
+    ///   `p_max = 2`, in binary64, double-double and 1000-bit precision.
+    /// - At `p_max = 1`, the coefficient of `t²` of `h_{-1}` is `-0.02036109156…`.
+    ///
+    /// A long division that rounds the scaled quotient `u₁ = 3(1 + 2^-52)` of `u = a₀ r/a` loses
+    /// the remainder `3·2^-52` of its division by `a₀ = 3` in binary64, which left `q₂ = 1/9` and
+    /// the coefficient `0.06603334864…` of `h_{-1}`.
+    #[test]
+    fn dynamic_divisions_keep_their_scaled_quotients_exact() {
+        let series = [
+            [3.0 * pow2(-104), 3.0 + pow2(-50), pow2(52) + 1.0],
+            [3.0, pow2(52), 0.0],
+            [pow2(-104), 1.0 + pow2(-52), 0.0],
         ];
-        for (coefficient, precision) in coefficients.into_iter().zip(["f64", "f128", "1000 bits"]) {
-            let context = format!("{precision}, h_-1 at t²");
-            assert_reported(coefficient, -0.797_911_053_40, 1.0e-11, &context);
-        }
+        assert_dynamic_quotient_coefficient(series, -0.020_361_091_56);
     }
 
     /// The [`edge_distance`] takes the offset `r - a` and the width as [`WideFloat`]s, which never

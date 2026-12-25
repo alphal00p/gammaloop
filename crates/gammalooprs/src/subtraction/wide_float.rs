@@ -224,11 +224,11 @@ impl<T: FloatLike> WideFloat<T> {
     /// value: far below double-double precision, but not exact. At `2^100 - 2^-1000`, it scales
     /// the low limb `-2^-1000` by `2^-100`, which flushes it to zero.
     ///
-    /// Every cancellation of raw inputs therefore takes their limbs from here, through
-    /// [`Self::sum_of_float_products`]: the edge distance of a sliver position, the offsets
+    /// Every cancellation of raw inputs therefore takes their limbs from here: through
+    /// [`Self::sum_of_float_products`] the edge distance of a sliver position, the offsets
     /// `r_p - r*_p` of a fixed width and the scalar offset `r₀ - r*₀` of a dynamic one, see
-    /// [`Self::difference_of_floats`] and [`WideSeries::float_difference`], and the remainders
-    /// `n_p d₀ - Σ_{i·j=p, j≠0} u_i d_j` of the long division `r/r*` of a dynamic width, see
+    /// [`Self::difference_of_floats`] and [`WideSeries::float_difference`], and as exact
+    /// [`Expansion`]s the scaled quotient of the division `r/r*` of a dynamic width, see
     /// [`WideSeries::float_quotient`]. Elsewhere, [`Self::new`] rounds a raw input only below
     /// double-double precision of the value itself, before the products and quotients that round
     /// there anyway.
@@ -557,6 +557,57 @@ impl<T: FloatLike> SubAssign<&WideFloat<T>> for WideFloat<T> {
     }
 }
 
+/// A real number kept exactly as the nonoverlapping expansion of its non-zero components, in
+/// order of increasing magnitude, see [`WideFloat::exact_expansion`]: none for zero.
+///
+/// Its sums and products are exact wherever [`WideFloat::two_sum`] and [`WideFloat::two_product`]
+/// are, as for binary64 and arbitrary precision, and so for the binary64 limbs of double-double
+/// values, see [`WideFloat::float_limbs`].
+#[derive(Clone, Debug)]
+struct Expansion<U: FloatLike>(Vec<WideFloat<U>>);
+
+impl<U: FloatLike> Expansion<U> {
+    /// The exact sum of `terms`.
+    fn sum(terms: impl IntoIterator<Item = WideFloat<U>>) -> Self {
+        let mut components =
+            WideFloat::exact_expansion(terms.into_iter().filter(|term| !term.is_zero()));
+        components.retain(|component| !component.is_zero());
+        Self(components)
+    }
+
+    /// Whether this is zero.
+    fn is_zero(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The exact product `self · rhs`.
+    fn product(&self, rhs: &Self) -> Self {
+        Self::sum(
+            self.0
+                .iter()
+                .cartesian_product(&rhs.0)
+                .flat_map(|(x, y)| <[WideFloat<U>; 2]>::from(x.two_product(y))),
+        )
+    }
+
+    /// The components of `-self`.
+    fn negated(&self) -> impl Iterator<Item = WideFloat<U>> + '_ {
+        self.0.iter().map(|component| -component.clone())
+    }
+
+    /// The value within an ulp of the precision of `zero`, from the components `lift`ed into it
+    /// and added in order of increasing magnitude: exactly zero for a vanishing expansion.
+    fn approximate<T: FloatLike>(
+        &self,
+        zero: &WideFloat<T>,
+        lift: impl Fn(&WideFloat<U>) -> WideFloat<T>,
+    ) -> WideFloat<T> {
+        self.0
+            .iter()
+            .fold(zero.clone(), |sum, component| &sum + &lift(component))
+    }
+}
+
 /// The monomials `t^α` of truncated Taylor series in the variables `t`, with their multiplication
 /// table.
 #[derive(Clone, Debug)]
@@ -666,79 +717,99 @@ impl<'s, T: FloatLike> WideSeries<'s, T> {
         )
     }
 
-    /// The quotient of the series of the floats `numerator` and `denominator` by long division,
-    /// see [`WideSeries`], whose remainders `n_p d₀ - Σ_{i·j=p, j≠0} u_i d_j` take the raw limbs
-    /// of the input coefficients `n_p`, `u₀ = n₀`, `d₀` and `d_j`, see
-    /// [`WideFloat::sum_of_float_products`], rather than those of the [`Self::from_floats`] of
-    /// each series, which round the low limb of a double-double coefficient far below its leading
-    /// one before the cancellation.
+    /// The quotient `q = n/d` of the series of the floats `numerator` and `denominator`, from the
+    /// division-free scaled quotient `w_p = d₀^{|p|+1} q_p` of each component `p` of total degree
+    /// `|p|`, kept as an exact [`Expansion`].
+    ///
+    /// `n = d q` gives `w₀ = n₀` and, in order of increasing degree,
+    /// `w_p = d₀^{|p|} n_p - Σ_{i·j=p, j≠0} d₀^{|p|-1-|i|} d_j w_i`, whose products and sums of
+    /// input coefficients and lower components are exact: neither a remainder nor a lower
+    /// component rounds before a later term cancels it, and the quotient of proportional series
+    /// keeps exactly vanishing derivatives. Each `q_p` then rounds once, as the quotient of the
+    /// approximations of `w_p` and `d₀^{|p|+1}`, each within an ulp of itself. Double-double
+    /// coefficients split into their raw binary64 limbs, see [`WideFloat::float_limbs`], whose
+    /// products and sums binary64 keeps exactly, rather than the [`Self::from_floats`] of each
+    /// series, which round the low limb of a double-double coefficient far below its leading one
+    /// before the cancellation.
+    ///
+    /// A long division that rounds the scaled quotient `u = d₀ q` loses the remainders of its
+    /// division by `d₀`: along `d = 3 + 2^52 t` and `n = 3·2^-104 + (3 + 2^-50) t + (2^52 + 1) t²`,
+    /// with `q = 2^-104 + (1 + 2^-52) t + O(t³)`, binary64 would round `u₁ = 3(1 + 2^-52)` and
+    /// leave `q₂ = 1/9`, where `w₁ = 9(1 + 2^-52)` takes two binary64 components and
+    /// `w₂ = 9(2^52 + 1) - 2^52 w₁` vanishes exactly.
     pub(super) fn float_quotient(
         shape: &'s TaylorShape<'s>,
         numerator: &[F<T>],
         denominator: &[F<T>],
     ) -> Self {
-        let divisor = Self::from_floats(shape, denominator);
-        let leading = -numerator[0].clone();
-        Self::from_floats(shape, numerator).long_division(&divisor, |p, constant, terms| {
-            let negated = terms.iter().map(|&(u, j)| (-u.clone(), j)).collect_vec();
-            let mut products = vec![(Factor::Float(&numerator[p]), Factor::Float(&denominator[0]))];
-            products.extend(
-                constant.map(|j| (Factor::Float(&leading), Factor::Float(&denominator[j]))),
+        let limbs = |values: &[F<T>]| -> Option<Vec<_>> {
+            values
+                .iter()
+                .map(|value| WideFloat::float_limbs(value).map(Expansion::sum))
+                .collect()
+        };
+        let zero = WideFloat::new(numerator[0].zero());
+        if let (Some(numerator), Some(denominator)) = (limbs(numerator), limbs(denominator)) {
+            let one = WideFloat::new(F(1.0));
+            return Self::scaled_quotient(
+                shape,
+                [&numerator, &denominator],
+                &one,
+                &zero,
+                WideFloat::from_binary64,
             );
-            products.extend(
-                negated
-                    .iter()
-                    .map(|(u, j)| (Factor::Wide(u), Factor::Float(&denominator[*j]))),
-            );
-            WideFloat::sum_of_factor_products(&products)
-        })
+        }
+        let exact = |values: &[F<T>]| {
+            values
+                .iter()
+                .map(|value| Expansion::sum([WideFloat::new(value.clone())]))
+                .collect_vec()
+        };
+        Self::scaled_quotient(
+            shape,
+            [&exact(numerator), &exact(denominator)],
+            &zero.one(),
+            &zero,
+            WideFloat::clone,
+        )
     }
 
-    /// The quotient `q = self / rhs` by long division, see [`WideSeries`], through the scaled
-    /// quotient `u = d₀ q` of `d₀ n = d u`, whose constant is `u₀ = n₀`.
-    ///
-    /// Each higher component `p`, in order of increasing degree, is
-    /// `u_p = (n_p d₀ - Σ_{i·j=p, j≠0} u_i d_j) / d₀`, whose numerator
-    /// `remainder(p, constant, terms)` takes as one exact sum the products of the component
-    /// `constant` of `d` that multiplies `u₀ = n₀`, unless `n₀` or `d_j` vanishes, and those of the
-    /// `terms` `(u_i, j)` of every other non-vanishing `u_i` and `d_j`. Each `u_p` therefore
-    /// rounds once, after every cancellation, rather than after the determinant
-    /// `n_p d₀ - n₀ d_p` of its constant term alone, whose rounding a later term `u_i d_j` of
-    /// second or higher degree can cancel.
-    fn long_division(
-        self,
-        rhs: &Self,
-        remainder: impl Fn(usize, Option<usize>, &[(&WideFloat<T>, usize)]) -> WideFloat<T>,
+    /// The [`Self::float_quotient`] of the exact `numerator` and `denominator`, whose components
+    /// `lift` exactly into the precision of `zero`, with the `one` of their own precision.
+    fn scaled_quotient<U: FloatLike>(
+        shape: &'s TaylorShape<'s>,
+        [numerator, denominator]: [&[Expansion<U>]; 2],
+        one: &WideFloat<U>,
+        zero: &WideFloat<T>,
+        lift: impl Fn(&WideFloat<U>) -> WideFloat<T>,
     ) -> Self {
-        let denominator = &rhs.coefficients[0];
-        let mut scaled = self.coefficients;
-        for &p in &self.shape.by_degree {
-            if p == 0 {
-                continue;
+        let leading = &denominator[0];
+        let mut powers = vec![Expansion::sum([one.clone()])];
+        for degree in 0..=shape.degree() {
+            powers.push(powers[degree].product(leading));
+        }
+        let mut scaled = vec![Expansion(Vec::new()); shape.monomials.len()];
+        for &p in &shape.by_degree {
+            let degree = shape.degrees[p];
+            let mut terms = numerator[p].product(&powers[degree]).0;
+            for &(i, j) in &shape.products[p] {
+                if scaled[i].is_zero() || denominator[j].is_zero() {
+                    continue;
+                }
+                // `i·j = p` with a non-constant `j` has `|i| < |p|`.
+                let factor = powers[degree - 1 - shape.degrees[i]].product(&denominator[j]);
+                terms.extend(factor.product(&scaled[i]).negated());
             }
-            let products = &self.shape.products[p];
-            let numerator = {
-                let constant = products
-                    .iter()
-                    .find(|&&(i, _)| i == 0)
-                    .map(|&(_, j)| j)
-                    .filter(|&j| !scaled[0].is_zero() && !rhs.coefficients[j].is_zero());
-                let terms = products
-                    .iter()
-                    .filter(|&&(i, j)| {
-                        i != 0 && !scaled[i].is_zero() && !rhs.coefficients[j].is_zero()
-                    })
-                    .map(|&(i, j)| (&scaled[i], j))
-                    .collect_vec();
-                remainder(p, constant, &terms)
-            };
-            scaled[p] = &numerator / denominator;
+            scaled[p] = Expansion::sum(terms);
         }
         let quotient = scaled
             .iter()
-            .map(|coefficient| coefficient / denominator)
+            .zip(&shape.degrees)
+            .map(|(scaled, &degree)| {
+                &scaled.approximate(zero, &lift) / &powers[degree + 1].approximate(zero, &lift)
+            })
             .collect();
-        Self::new(self.shape, quotient)
+        Self::new(shape, quotient)
     }
 
     /// The constant `value`.
@@ -946,19 +1017,43 @@ impl<'s, T: FloatLike> Mul<&WideFloat<T>> for WideSeries<'s, T> {
 /// a second-order `u₂` round the determinant `n₂ d₀ - n₀ d₂` before its term `u₁ d₁` cancels it:
 /// along `d = 1 + 2^100 t + 2^100 t²` and `n = 2^-100 + 2t + 2^100 t²`, binary64 would round
 /// `n₂ d₀ - n₀ d₂ = 2^100 - 1` to `u₁ d₁ = 2^100`, which leaves `q₂ = 0` rather than `-1`.
+///
+/// Each `u_p` rounds once, after every cancellation, and keeps a single [`WideFloat`] at every
+/// degree, unlike the exact components of [`WideSeries::float_quotient`], whose expansions grow
+/// with the degree.
 impl<'s, T: FloatLike> Div<&WideSeries<'s, T>> for WideSeries<'s, T> {
     type Output = Self;
 
     fn div(self, rhs: &Self) -> Self {
-        let numerator = self.coefficients.clone();
+        let denominator = &rhs.coefficients[0];
+        let numerator = self.coefficients;
         let leading = -numerator[0].clone();
-        self.long_division(rhs, |p, constant, terms| {
-            let negated = terms.iter().map(|&(u, j)| (-u.clone(), j)).collect_vec();
-            let mut products = vec![(&numerator[p], &rhs.coefficients[0])];
-            products.extend(constant.map(|j| (&leading, &rhs.coefficients[j])));
-            products.extend(negated.iter().map(|(u, j)| (u, &rhs.coefficients[*j])));
-            WideFloat::sum_of_products(&products)
-        })
+        let mut scaled = numerator.clone();
+        for &p in &self.shape.by_degree {
+            if p == 0 {
+                continue;
+            }
+            let products = &self.shape.products[p];
+            let constant = products
+                .iter()
+                .find(|&&(i, _)| i == 0)
+                .map(|&(_, j)| j)
+                .filter(|&j| !leading.is_zero() && !rhs.coefficients[j].is_zero());
+            let negated = products
+                .iter()
+                .filter(|&&(i, j)| i != 0 && !scaled[i].is_zero() && !rhs.coefficients[j].is_zero())
+                .map(|&(i, j)| (-scaled[i].clone(), j))
+                .collect_vec();
+            let mut remainder = vec![(&numerator[p], denominator)];
+            remainder.extend(constant.map(|j| (&leading, &rhs.coefficients[j])));
+            remainder.extend(negated.iter().map(|(u, j)| (u, &rhs.coefficients[*j])));
+            scaled[p] = &WideFloat::sum_of_products(&remainder) / denominator;
+        }
+        let quotient = scaled
+            .iter()
+            .map(|coefficient| coefficient / denominator)
+            .collect();
+        Self::new(self.shape, quotient)
     }
 }
 
@@ -1126,5 +1221,48 @@ mod tests {
         assert_eq!((difference.mantissa, difference.exponent), (-unit, -1000));
         let rounded = WideFloat::new(sparse);
         assert_eq!((rounded.mantissa, rounded.exponent), (unit, 100));
+    }
+
+    /// [`WideSeries::float_quotient`] keeps its scaled quotient `w_p = d₀^{p+1} q_p` exact, so
+    /// neither a determinant nor the remainder of a division by `d₀` rounds before a later term
+    /// cancels it, in binary64, double-double and 1000-bit precision:
+    /// - along `d = 3 + 2^52 t` and `n = 3·2^-104 + (3 + 2^-50) t + (2^52 + 1) t²`, the quotient
+    ///   is `q = 2^-104 + (1 + 2^-52) t + 0 t²`, whose `w₁ = 9(1 + 2^-52)` takes two binary64
+    ///   components and `w₂ = 9(2^52 + 1) - 2^52 w₁` vanishes, where a rounded `u₁ = 3(1 + 2^-52)`
+    ///   left `q₂ = 1/9`;
+    /// - along `d = 1 + 2^100 (t + t²)` and `n = 2^-100 + 2t + 2^100 t²`, the quotient is
+    ///   `q = 2^-100 + t - t²`, where a rounded determinant `n₂d₀ - n₀d₂ = 2^100 - 1` left `q₂ = 0`.
+    #[test]
+    fn float_quotients_keep_their_scaled_quotients_exact() {
+        fn check<T: FloatLike>(numerator: [f64; 3], denominator: [f64; 3], expected: [f64; 3]) {
+            let monomials: Vec<&[usize]> = vec![&[0], &[1], &[2]];
+            let shape = TaylorShape::from_parts(monomials, &[(0, 1, 1), (0, 2, 2), (1, 1, 2)]);
+            let [numerator, denominator] = [numerator, denominator].map(|series| series.map(exact));
+            let quotient = WideSeries::<T>::float_quotient(&shape, &numerator, &denominator);
+            for (order, (actual, expected)) in quotient
+                .into_coefficients()
+                .iter()
+                .zip_eq(expected)
+                .enumerate()
+            {
+                assert_eq!(actual.to_float(), exact::<T>(expected), "q_{order}");
+            }
+        }
+        fn check_all(numerator: [f64; 3], denominator: [f64; 3], expected: [f64; 3]) {
+            check::<f64>(numerator, denominator, expected);
+            check::<f128>(numerator, denominator, expected);
+            check::<ArbPrec>(numerator, denominator, expected);
+        }
+        let pow2 = |exponent: i32| 2.0_f64.powi(exponent);
+        check_all(
+            [3.0 * pow2(-104), 3.0 + pow2(-50), pow2(52) + 1.0],
+            [3.0, pow2(52), 0.0],
+            [pow2(-104), 1.0 + pow2(-52), 0.0],
+        );
+        check_all(
+            [pow2(-100), 2.0, pow2(100)],
+            [1.0, pow2(100), pow2(100)],
+            [pow2(-100), 1.0, -1.0],
+        );
     }
 }
