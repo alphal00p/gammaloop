@@ -199,7 +199,7 @@ class Float:
     def __str__(self) -> str:
         """Return a decimal display using significant digits appropriate to the precision."""
     def _repr_html_(self) -> str:
-        """Return HTML with the same significant digits as str(self)."""
+        """Return native MathML with the same significant digits as str(self)."""
     def _repr_latex_(self) -> str:
         """Return LaTeX with the same significant digits as str(self), using powers of ten for scientific notation."""
     def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:
@@ -850,7 +850,7 @@ class ComplexFloat:
     def __str__(self) -> str:
         """Return a decimal display using significant digits appropriate to the precision."""
     def _repr_html_(self) -> str:
-        """Return HTML with the same significant digits as str(self)."""
+        """Return native MathML with the same significant digits as str(self)."""
     def _repr_latex_(self) -> str:
         """Return LaTeX preserving each component's displayed precision, using i for the imaginary unit."""
     def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:
@@ -3129,6 +3129,9 @@ class MathMLViewer:
     def javascript() -> str:
         """Return the pager ES module with a dependency-free mount() export."""
         ...
+    def _display_(self) -> Any:
+        """Return an interactive marimo pager when available, otherwise static HTML."""
+        ...
     def _repr_html_(self) -> str: ...
     def _repr_mimebundle_(self, include: list[str] | None = None,
                          exclude: list[str] | None = None) -> dict[str, Any]: ...
@@ -5022,7 +5025,8 @@ class Expression:
     ) -> FormattedOutput:
         """
         Display native MathML with bounded pagination. Use mathml=False for the
-        highlighted text view. Install symbolica[notebook] for zoom and live navigation.
+        highlighted text view. Marimo provides native navigation. For Jupyter,
+        install symbolica[notebook].
         page_size (1–500) sets the initial preview and popup page size. The default,
         None, shows 25 items and lets a compact product extend that preview when it
         fits, as in automatic display. font_size sets the MathML font size in CSS
@@ -6867,8 +6871,9 @@ class Expression:
         complex: bool
             If `True`, factor over the complex rationals.
         extension: Sequence[Expression] | None
-            Algebraic generators to adjoin. Algebraic numbers already present
-            in the expression define the initial field.
+            Algebraic generators of the field, adjoined in the given order.
+            Algebraic numbers in the expression that the field does not contain
+            yet are adjoined afterwards.
         """
 
     @overload
@@ -6881,14 +6886,16 @@ class Expression:
         """
         Convert the expression to a polynomial over an automatically constructed algebraic number field.
 
-        An empty `extensions` sequence discovers algebraic coefficients already in the
-        expression. Any supplied generators are adjoined to the discovered field.
+        The supplied generators are adjoined first, in the given order, followed by the
+        algebraic coefficients of the expression that the field does not contain yet.
+        An empty `extensions` sequence uses the algebraic coefficients of the
+        expression only.
 
         Parameters
         ----------
         extensions: Sequence[Expression]
-            Additional algebraic generators to adjoin. Use an empty sequence for
-            automatic discovery only.
+            Algebraic generators of the field, adjoined in the given order. Use an
+            empty sequence for the algebraic coefficients of the expression only.
         vars: Sequence[Expression] | None
             The variables treated as polynomial variables, in the given order.
         """
@@ -9310,6 +9317,17 @@ class Series:
     >>> print(s)
     """
 
+    def rescale(
+        self, scale: Expression | int, *, variable: Expression | None = None
+    ) -> Series:
+        """Substitute `x = expansion_point + scale*variable` and expand about zero.
+        The variable defaults to `x`. The scale must be nonzero and independent
+        of the original and new variables. Fractional powers use a common
+        symbolic root of the scale."""
+
+    def inv(self) -> Series:
+        """Return the reciprocal with the same relative precision. Raises ValueError for a pure remainder."""
+
     def rational_reconstruct(self) -> tuple[Expression, Expression, int]:
         """Return numerator and denominator in the original variable, and surplus after removing the Laurent shift. Raises ValueError for ramified series or insufficient precision."""
 
@@ -9957,6 +9975,12 @@ class IsolatedRoot:
 
 class Polynomial:
     """A Symbolica polynomial with rational coefficients."""
+
+    def inverse_mod_pow(self, order: int) -> Polynomial | None:
+        """Invert a univariate polynomial modulo `x**order`, or return None for a zero constant term."""
+
+    def div_mod_pow(self, den: Polynomial, order: int) -> Polynomial | None:
+        """Divide univariate polynomials modulo `x**order`, or return None if `den(0) == 0`."""
 
     def rational_reconstruct_mod_pow(self, order: int) -> tuple[Polynomial, Polynomial, int] | None:
         """Reconstruct from coefficients below x**order. Return numerator, denominator with constant term one, and unused orders, or None at order zero."""
@@ -10726,6 +10750,11 @@ class Polynomial:
         system: Sequence[Polynomial],
         grevlex: bool = True,
         print_stats: bool = False,
+        *,
+        modular: bool = True,
+        certified: bool = False,
+        verification_primes: int = 2,
+        use_fglm: bool = False,
     ) -> list[Polynomial]:
         """
         Compute the Groebner basis of a polynomial system.
@@ -10734,6 +10763,10 @@ class Polynomial:
         otherwise the ordering is lexicographical.
 
         If `print_stats=True` intermediate statistics will be printed.
+
+        By default, modular F4 checks the reconstructed basis against two
+        fresh random primes. For exact results, use `certified=True` for
+        certified modular F4 or `modular=False` for direct rational F4.
 
         Examples
         --------
@@ -10748,6 +10781,12 @@ class Polynomial:
         >>> for p in basis:
         >>>     print(p)
 
+        >>> ideal = [E("x^2-y").to_polynomial(), E("x*y-1").to_polynomial()]
+        >>> lex = Polynomial.groebner_basis(ideal, grevlex=False, use_fglm=True)
+        >>> checked = Polynomial.groebner_basis(ideal, verification_primes=4)
+        >>> exact = Polynomial.groebner_basis(ideal, certified=True)
+        >>> direct = Polynomial.groebner_basis(ideal, modular=False)
+
         Parameters
         ----------
         system: Sequence[Polynomial]
@@ -10756,6 +10795,18 @@ class Polynomial:
             Whether graded reverse lexicographic ordering should be used.
         print_stats: bool
             Whether Groebner basis statistics should be printed during computation.
+        modular: bool
+            Use modular F4 by default. Set `modular=False` for direct rational F4.
+        certified: bool
+            Certify each reconstructed F4 batch over the rationals (default False).
+            Ignored when `modular=False`.
+        verification_primes: int
+            Number of fresh primes used for probabilistic verification (default 2).
+            Must be positive. Ignored when `certified=True` or `modular=False`.
+        use_fglm: bool
+            With `grevlex=False`, compute in grevlex order first and convert
+            to lex with FGLM for zero-dimensional systems. If conversion fails,
+            compute in lex order instead. Ignored when `grevlex=True`.
         """
 
     def reduce(self, gs: Sequence[Polynomial], grevlex: bool = True) -> Polynomial:
@@ -12283,6 +12334,12 @@ class Polynomial:
 class NumberFieldPolynomial:
     """A Symbolica polynomial with rational coefficients."""
 
+    def inverse_mod_pow(self, order: int) -> NumberFieldPolynomial | None:
+        """Invert a univariate polynomial modulo `x**order`, or return None for a zero constant term."""
+
+    def div_mod_pow(self, den: NumberFieldPolynomial, order: int) -> NumberFieldPolynomial | None:
+        """Divide univariate polynomials modulo `x**order`, or return None if `den(0) == 0`."""
+
     def rational_reconstruct_mod_pow(self, order: int) -> tuple[NumberFieldPolynomial, NumberFieldPolynomial, int] | None:
         """Reconstruct from coefficients below x**order. Return numerator, denominator with constant term one, and unused orders, or None at order zero."""
 
@@ -12921,6 +12978,8 @@ class NumberFieldPolynomial:
         system: list[NumberFieldPolynomial],
         grevlex: bool = True,
         print_stats: bool = False,
+        *,
+        use_fglm: bool = False,
     ) -> list[NumberFieldPolynomial]:
         """
         Compute the Groebner basis of a polynomial system.
@@ -12938,6 +12997,10 @@ class NumberFieldPolynomial:
             Whether graded reverse lexicographic ordering should be used.
         print_stats: bool
             Whether Groebner basis statistics should be printed during computation.
+        use_fglm: bool
+            With `grevlex=False`, compute in grevlex order first and convert
+            to lex with FGLM for zero-dimensional systems. If conversion fails,
+            compute in lex order instead. Ignored when `grevlex=True`.
         """
 
     def reduce(
@@ -13011,6 +13074,12 @@ class NumberFieldPolynomial:
 
 class FiniteFieldPolynomial:
     """A Symbolica polynomial with finite field coefficients."""
+
+    def inverse_mod_pow(self, order: int) -> FiniteFieldPolynomial | None:
+        """Invert a univariate polynomial modulo `x**order`, or return None for a zero constant term."""
+
+    def div_mod_pow(self, den: FiniteFieldPolynomial, order: int) -> FiniteFieldPolynomial | None:
+        """Divide univariate polynomials modulo `x**order`, or return None if `den(0) == 0`."""
 
     def rational_reconstruct_mod_pow(self, order: int) -> tuple[FiniteFieldPolynomial, FiniteFieldPolynomial, int] | None:
         """Reconstruct from coefficients below x**order. Return numerator, denominator with constant term one, and unused orders, or None at order zero."""
@@ -13643,6 +13712,8 @@ class FiniteFieldPolynomial:
         system: list[FiniteFieldPolynomial],
         grevlex: bool = True,
         print_stats: bool = False,
+        *,
+        use_fglm: bool = False,
     ) -> list[FiniteFieldPolynomial]:
         """
         Compute the Groebner basis of a polynomial system.
@@ -13666,6 +13737,10 @@ class FiniteFieldPolynomial:
             If `True`, reverse graded lexicographical ordering is used, otherwise the ordering is lexicographical.
         print_stats: bool
             If `True`, intermediate statistics will be printed.
+        use_fglm: bool
+            With `grevlex=False`, compute in grevlex order first and convert
+            to lex with FGLM for zero-dimensional systems. If conversion fails,
+            compute in lex order instead. Ignored when `grevlex=True`.
         """
 
     def reduce(
@@ -15459,6 +15534,34 @@ class RationalPolynomial:
         ----------
         x: Expression | None
             The variable with respect to which to perform the partial-fraction decomposition.
+        """
+
+    @classmethod
+    def interpolate(
+        _cls,
+        x: Expression,
+        sample_points: Sequence[Expression | int],
+        values: Sequence[Expression | int | Polynomial | RationalPolynomial],
+    ) -> RationalPolynomial:
+        """
+        Interpolate a rational function of `x` from exact samples using Thiele's
+        continued fraction. The sample points must be distinct rational numbers.
+        Values may depend on parameters other than `x`.
+
+        The result agrees with every sample. The interpolant can depend on the
+        order of the samples. If a singularity prevents interpolation, try more
+        points or a different order.
+
+        Examples
+        --------
+        >>> x = S("x")
+        >>> f = RationalPolynomial.interpolate(x, [0, 1, 2], [1, N(3)/2, N(5)/3])
+        >>> assert f == ((2*x + 1)/(x + 1)).to_rational_polynomial()
+
+        Raises
+        ------
+        ValueError
+            If the samples are empty, mismatched, invalid or singular.
         """
 
     @overload

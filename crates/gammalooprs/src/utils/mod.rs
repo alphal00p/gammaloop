@@ -1783,8 +1783,10 @@ impl<const N: u32> SymFloatLike for VarFloat<N> {
     fn fixed_precision(&self) -> bool {
         true
     }
+}
 
-    fn conj(&self) -> Self {
+impl<const N: u32> Conjugate for VarFloat<N> {
+    fn conjugate(&self) -> Self {
         self.clone()
     }
 }
@@ -1842,6 +1844,11 @@ impl<const N: u32> RealLike for VarFloat<N> {
 impl<const N: u32> Real for VarFloat<N> {
     fn i(&self) -> Option<Self> {
         None
+    }
+
+    // Required by the deprecated trait item; prefer Conjugate::conjugate.
+    fn conj(&self) -> Self {
+        self.conjugate()
     }
 
     #[inline(always)]
@@ -2034,8 +2041,10 @@ impl SymFloatLike for QuadFloat {
     fn fixed_precision(&self) -> bool {
         self.0.fixed_precision()
     }
+}
 
-    fn conj(&self) -> Self {
+impl Conjugate for QuadFloat {
+    fn conjugate(&self) -> Self {
         *self
     }
 }
@@ -2079,6 +2088,11 @@ impl RealLike for QuadFloat {
 impl Real for QuadFloat {
     fn i(&self) -> Option<Self> {
         None
+    }
+
+    // Required by the deprecated trait item; prefer Conjugate::conjugate.
+    fn conj(&self) -> Self {
+        self.conjugate()
     }
 
     #[inline(always)]
@@ -2705,6 +2719,7 @@ pub trait PrecisionUpgradable {
 
 pub trait FloatLike:
     Real
+    + Conjugate
     + Send
     + Sync
     + 'static
@@ -3271,9 +3286,11 @@ impl<T: FloatLike> SymFloatLike for F<T> {
     fn fixed_precision(&self) -> bool {
         self.0.fixed_precision()
     }
+}
 
-    fn conj(&self) -> Self {
-        F(self.0.conj())
+impl<T: FloatLike> Conjugate for F<T> {
+    fn conjugate(&self) -> Self {
+        F(self.0.conjugate())
     }
 }
 
@@ -3296,6 +3313,11 @@ impl<T: FloatLike + Constructible> Constructible for F<T> {
 }
 
 impl<T: FloatLike> Real for F<T> {
+    // Required by the deprecated trait item; prefer Conjugate::conjugate.
+    fn conj(&self) -> Self {
+        self.conjugate()
+    }
+
     fn atan2(&self, x: &Self) -> Self {
         F(self.0.atan2(&x.0))
     }

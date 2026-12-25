@@ -70,7 +70,7 @@ spenso-hep-lib = { path = "crates/spenso-hep-lib/", default-features = false }
 spenso-macros = { path = "crates/spenso-macros/", default-features = false }
 symbolica-notation = { path = "crates/symbolica-notation/", default-features = false }
 symbolica-utils = { path = "crates/symbolica-utils/", default-features = false }
-symbolica = { version = "3.0.2", default-features = false }
+symbolica = { version = "3.1.0", default-features = false }
 sysinfo = { version = "0.33.1", default-features = false, features = ["system"] }
 tabled = { version = "0.22.0", default-features = false, features = ["std"] }
 three-dimensional-reps = { path = "crates/three-dimensional-reps/", default-features = false }
@@ -90,11 +90,6 @@ which = "8.0.0"
 
 # Consuming workspaces select the Typst payload through their own root patch.
 [patch.crates-io]
-# Shared lazy FormattedOutput; see examples/reproducers/symbolic-display in Feynkit.
-# Share the community kernel that supplies extension registration and resource budgets.
-symbolica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
-numerica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
-graphica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
 symbolica-typst-plugin = { git = "https://github.com/symbolica-dev/symbolica-typst-plugin", rev = "57b7455b37c30f4f87353c0073e49f5225e937ab" }
 
 # Reuse optimized Symbolica while keeping workspace debug builds inexpensive.

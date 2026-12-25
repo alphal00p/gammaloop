@@ -6079,7 +6079,7 @@ mod tests {
                     .as_ref()
                     .unwrap()
                     .clone()
-                    .map_to_ring(&Q)
+                    .into_ring_evaluator(&Q)
                     .unwrap();
                 for (i, ((a, b), id)) in rows.iter().zip(&production_ids).enumerate() {
                     let mut values = vec![
@@ -6090,12 +6090,11 @@ mod tests {
                         Rational::from(id.0 as i64);
                     values[builder.pairs.orientations.value_range.start].re = Rational::from(1);
                     let mut result = [SymComplex::new(Rational::from(0), Rational::from(0))];
-                    result[0].re = exact_evaluator.evaluate_single_in_ring(
+                    result[0].re = exact_evaluator.evaluate_single(
                         &values
                             .iter()
                             .map(|value| value.re.clone())
                             .collect::<Vec<_>>(),
-                        &Q,
                     );
                     assert_eq!(
                         result[0],

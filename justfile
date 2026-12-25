@@ -111,16 +111,12 @@ check-symbolica-feature-isolation:
       fi
     done
     if [[ "${GAMMALOOP_SKIP_SYMBOLICA_PIN_GUARD:-}" != "1" ]]; then
-      symbolica_source="$(sed -n '/^name = "symbolica"$/,/^\[\[package\]\]/s/^source = "\(.*\)"$/\1/p' "$root/Cargo.lock")"
-      if ! [[ "$symbolica_source" =~ ^git\+https://github\.com/symbolica-dev/symbolica\?branch=community#[0-9a-f]{40}$ ]]; then
-        echo "the root lock must select one Symbolica revision from the official community branch" >&2
-        exit 1
-      fi
+      # Every build root selects the same published crates.io kernel release.
+      source="registry+https://github.com/rust-lang/crates.io-index"
       for lock in "$root/Cargo.lock" "$root/tydenso/Cargo.lock" "$root/examples/notebooks/symbolica-host/Cargo.lock"; do
-        for specification in symbolica:3.0.2 numerica:3.1.0 graphica:3.0.1; do
+        for specification in symbolica:3.1.0 numerica:3.1.0 graphica:3.0.1; do
           package="${specification%:*}"
           version="${specification#*:}"
-          source="$symbolica_source"
           expected="$(printf 'version = "%s"\nsource = "%s"\n' "$version" "$source")"
           resolved="$(sed -n "/^name = \"$package\"$/,/^\[\[package\]\]/p" "$lock" | grep -E '^(version|source) = ')"
           if [ "$resolved" != "$expected" ]; then

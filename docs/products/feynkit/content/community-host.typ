@@ -31,27 +31,27 @@ host enables this feature for its native numerical showcase. Browser builds omit
 only the independent OneLOop reference; the symbolic and numerical CFF/LTD
 showcase runs without it.
 
-The 3.0.1 dependency versions alone do not select the Community extension and
-resource-budget APIs used by this checkout. Pin Symbolica, Numerica and Graphica together to the
-compatible public Symbolica revision below, alongside the Typst atom payload.
-These are the patches used by both this repository's root manifest and
-`examples/notebooks/symbolica-host/Cargo.toml`. Put them in the consuming host's
-root manifest so they apply to FeynKit and Spenso transitively, and retain the
+This checkout uses the Community extension and resource-budget APIs published
+in the crates.io releases Symbolica 3.1.0, Numerica 3.1.0 and Graphica 3.0.1.
+Resolve all three from crates.io at those versions, and patch only the Typst
+atom payload. This is the patch used by both this repository's root manifest and
+`examples/notebooks/symbolica-host/Cargo.toml`. Put it in the consuming host's
+root manifest so it applies to FeynKit and Spenso transitively, and retain the
 resolved Cargo lockfile with the host release:
 
 // docs-example: syntax
 ```toml
+[dependencies]
+symbolica = { version = "=3.1.0", default-features = false, features = ["python_export"] }
+
 [patch.crates-io]
-symbolica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
-numerica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
-graphica = { git = "https://github.com/symbolica-dev/symbolica", branch = "community" }
 symbolica-typst-plugin = { git = "https://github.com/symbolica-dev/symbolica-typst-plugin", rev = "57b7455b37c30f4f87353c0073e49f5225e937ab" }
 ```
 
 Only the top-level workspace's patches apply; dependency workspaces do not
 forward their patch tables. The root, notebook host and separate `tydenso/`
 Typst WASM workspace each own their patch selection. When building a separate
-Typst plugin, align its resolved kernel and payload revisions with the host in
+Typst plugin, align its resolved kernel release and payload revision with the host in
 that build root too, then rebuild both artifacts.
 Changing a Cargo patch does not update an already compiled Typst plugin or
 native renderer. The notebook MathML path does not use the plugin.
