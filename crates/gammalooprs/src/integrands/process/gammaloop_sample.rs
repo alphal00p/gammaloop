@@ -17,8 +17,8 @@ use crate::{
 };
 use color_eyre::Result;
 use eyre::eyre;
+use feynkit_tropical::vector::Vector;
 use itertools::Itertools;
-use momtrop::vector::Vector;
 use symbolica::numerical_integration::Sample;
 
 use super::{

@@ -2593,8 +2593,8 @@ impl Default for GammaloopTropicalSamplingSettings {
 }
 
 impl GammaloopTropicalSamplingSettings {
-    pub fn into_tropical_sampling_settings(&self) -> momtrop::TropicalSamplingSettings {
-        momtrop::TropicalSamplingSettings {
+    pub fn into_tropical_sampling_settings(&self) -> feynkit_tropical::TropicalSamplingSettings {
+        feynkit_tropical::TropicalSamplingSettings {
             matrix_stability_test: self.matrix_stability_test,
             print_debug_info: false,
             return_metadata: false,

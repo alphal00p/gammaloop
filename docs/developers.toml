@@ -264,7 +264,10 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-21: rebased over the 2026-12-18 LMB multi-channeling change; native-event retention and `os_soft_carrier_edges` coexist, and warm-up and evaluation boundaries are unchanged.
 # Reviewed 2026-12-21: Guarded 256-bit canonical overlap preparation for initial `Double` evaluations and unconditional full-precision replacement before non-`Double` dispatch are documented in `architecture-current.typ`; warm-up and runtime ownership boundaries are unchanged.
 # Reviewed 2026-12-23: runtime-settings validation also rejects non-positive or non-finite UV-localisation widths and a non-finite squared width ratio; warm-up and runtime ownership boundaries are unchanged.
-digest = "cb52351b09b84f05dec922886b0419978917e179"
+# No-impact attestation 2026-12-25: the tropical sample generator is imported
+# from the vendored feynkit-tropical crate instead of momtrop; warm-up and
+# runtime ownership boundaries are unchanged.
+digest = "f29fe0bff49c3e1437b45e27e0bcbcd40cb143e3"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"

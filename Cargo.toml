@@ -29,6 +29,7 @@ feynkit-model = { version = "0.1.0", path = "crates/feynkit-model/", default-fea
 feynkit-observables = { version = "0.1.0", path = "crates/feynkit-observables/" }
 feynkit-py = { version = "0.1.0", path = "crates/feynkit-py/" }
 feynkit-tensor = { version = "0.1.0", path = "crates/feynkit-tensor/" }
+feynkit-tropical = { version = "0.1.0", path = "crates/feynkit-tropical/", default-features = false }
 feynkit-ufo = { version = "0.1.0", path = "crates/feynkit-ufo/", default-features = false }
 gammaloop-api = { path = "crates/gammaloop-api/" }
 gammaloop-tracing-filter = { path = "crates/gammaloop-tracing-filter/" }
@@ -44,7 +45,6 @@ json5 = "0.4.1"
 linnest = { path = "crates/linnest/" }
 linnet = { path = "crates/linnet/", default-features = false }
 linnet-render-py = { path = "crates/linnet-render-py/", default-features = false }
-momtrop = { git = "https://github.com/alphal00p/momtrop", rev = "2c80fae4dfb0f136ee07f750efd225d84feff072", default-features = false }
 ndarray = "0.17.2"
 notify = "8.2.0"
 numerica = { version = "3.1.0", default-features = false }

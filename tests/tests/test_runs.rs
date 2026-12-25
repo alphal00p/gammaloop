@@ -3,6 +3,7 @@
 
 pub(crate) use color_eyre::Result;
 pub(crate) use colored::{ColoredString, Colorize};
+pub(crate) use feynkit_tropical::assert_approx_eq;
 pub(crate) use gammaloop_api::{
     commands::{
         Profile, Renormalize,
@@ -26,7 +27,6 @@ pub(crate) use gammalooprs::{
 };
 pub(crate) use insta::assert_snapshot;
 pub(crate) use itertools::Itertools;
-pub(crate) use momtrop::assert_approx_eq;
 pub(crate) use ndarray::arr2;
 pub(crate) use serde_json::Value as JsonValue;
 pub(crate) use spenso::algebra::complex::Complex;

@@ -6350,7 +6350,7 @@ pub fn vakint() -> Result<&'static Vakint> {
     }
 }
 
-impl<T: FloatLike> momtrop::float::MomTropFloat for F<T> {
+impl<T: FloatLike> feynkit_tropical::float::MomTropFloat for F<T> {
     #[inline]
     fn PI(&self) -> Self {
         self.PI()

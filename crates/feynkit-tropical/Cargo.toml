@@ -1,0 +1,27 @@
+[package]
+name = "feynkit-tropical"
+version = "0.1.0"
+edition.workspace = true
+description = "Tropical sampling in momentum space for Feynman loop integrals"
+repository = "https://github.com/alphal00p/gammaloop"
+license = "MIT"
+readme = "README.md"
+keywords = ["monte-carlo", "high-energy-physics", "feynman"]
+categories = ["science"]
+
+[dependencies]
+ahash = { workspace = true }
+bincode = { workspace = true }
+clarabel = "0.11.1"
+dot-parser = { version = "0.6.0", optional = true }
+itertools = { workspace = true }
+rand = "0.8.5"
+ref-ops = "0.2.5"
+serde = { workspace = true, features = ["derive"] }
+smallvec = "1.13.2"
+statrs = "0.16.0"
+
+[features]
+default = []
+# DOT string and file constructors for sampler graphs.
+dot = ["dep:dot-parser"]
