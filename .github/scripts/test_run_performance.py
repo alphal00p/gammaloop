@@ -1453,7 +1453,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 20)
+        self.assertEqual(len(main_cases), 22)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -1493,7 +1493,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 21)
+        self.assertEqual(len(names), 23)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
