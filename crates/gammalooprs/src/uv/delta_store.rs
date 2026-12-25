@@ -391,8 +391,32 @@ pub(crate) struct Exported {
     pub text: String,
 }
 
-/// The export of a canonical value, or why it is not stored.
+/// The stored form of a canonical value (F38): its expansion.
+///
+/// The occurrences of one key reach the canonical frame with opposite
+/// orientation signs σ, and the transport multiplies by σ
+/// (`GraphTransport::to_canonical`): a child Δ computed as `(Σ)*-1` stays
+/// that product for a σ = +1 writer and becomes the distributed sum for a
+/// σ = −1 writer. The values are equal, the canonical strings are not, so
+/// the text a store held depended on which occurrence wrote the key first.
+/// The expansion is one text per value (Δ is a Laurent polynomial in ε over
+/// monomials in symbols and functions; arguments are left as they are), and
+/// its canonical string does not depend on the symbol registration order
+/// (output of `together()` or `factor()` does, so it is never stored as is).
+///
+/// Only the stored row changes: the key bytes and the context
+/// (`DELTA_SEMANTICS`, `value_format`) stay as they are, `import` checks a row
+/// against its own text, so a row written before this form stays readable,
+/// and a writer compares its value with such a row by value (`verify_agree`).
+/// The in-process value of the writer is not changed either.
+pub(crate) fn stored_form(value: &Atom) -> Atom {
+    value.expand()
+}
+
+/// The export of a canonical value in its [`stored_form`], or why it is not
+/// stored.
 pub(crate) fn export(value: &Atom) -> std::result::Result<Exported, &'static str> {
+    let value = stored_form(value);
     let text = value.to_canonical_string();
     if text.contains("UNKNOWN") {
         return Err("unknown");

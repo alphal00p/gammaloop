@@ -266,19 +266,49 @@ fn cross_integral_cancellation_precedes_master_coefficient_availability() {
     let mut config = settings(RustRedMasterMode::Numerical);
     config.epsilon_symbol = "ep".into();
     // Terms from ep^-1 through at least ep^6, and always one order beyond the
-    // vendored data: each term alone needs a coefficient above it, but the
-    // exact IBP identity makes the combined result zero at every order.
+    // vendored rows: each term alone needs a coefficient above them, which
+    // the tadpole's Gamma closed form supplies, and the exact IBP identity
+    // makes the combined result zero at every order.
     config.number_of_terms_in_epsilon_expansion = std::cmp::max(8, known_through + 3);
-    let unavailable = engine
+    let past_rows = engine
         .evaluate_integral(&config, vakint_parse!("topo(I1L(1,1))").unwrap().as_view())
+        .unwrap();
+    assert!(!past_rows.is_zero());
+    let input = vakint_parse!("topo(I1L(1,2))-(1-ep)*topo(I1L(1,1))").unwrap();
+    assert!(
+        engine
+            .evaluate_integral(&config, input.as_view())
+            .unwrap()
+            .is_zero()
+    );
+
+    // The two-loop sunset has no Gamma closed form: one order past its rows
+    // it alone is refused, and the exact identity 3·I2L(1,2,1,1) =
+    // (1-2ep)·I2L(1,1,1,1) (at unit mass; the sunset is homogeneous of degree
+    // d-3 in the mass squared) cancels it before any coefficient is needed.
+    let sunset_through = engine.rustred_data().unwrap().loops[&2]
+        .manifest
+        .masters
+        .iter()
+        .find(|master| master["powers"] == serde_json::json!([1, 1, 1]))
+        .and_then(|master| master["available_epsilon_powers"].as_array())
+        .and_then(|orders| orders.last())
+        .and_then(serde_json::Value::as_i64)
+        .expect("the vendored sunset lists its Laurent orders");
+    config.number_of_terms_in_epsilon_expansion = sunset_through + 4;
+    let unavailable = engine
+        .evaluate_integral(
+            &config,
+            vakint_parse!("topo(I2L(1,1,1,1))").unwrap().as_view(),
+        )
         .unwrap_err();
     let unavailable = crate::truncation_guard::expect_missing_orders(unavailable);
     assert_eq!(
         unavailable.masters[0].first_missing_order,
-        known_through + 1,
+        sunset_through + 1,
         "{unavailable}"
     );
-    let input = vakint_parse!("topo(I1L(1,2))-(1-ep)*topo(I1L(1,1))").unwrap();
+    let input = vakint_parse!("3*topo(I2L(1,2,1,1))-(1-2*ep)*topo(I2L(1,1,1,1))").unwrap();
     assert!(
         engine
             .evaluate_integral(&config, input.as_view())

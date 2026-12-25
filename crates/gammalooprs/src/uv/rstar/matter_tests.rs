@@ -26,6 +26,7 @@ use super::{
     RStarPlan, auxiliary_mass_squared,
     expression::RStarIntegrand,
     tests::{assert_same_counterterm, canonical_tensor, massive_oracle, settings},
+    uncontracted::{Switch, with_capture, with_switch},
 };
 
 /// Select a ghost line through 2L vertices with L nested gluon chords.
@@ -331,5 +332,66 @@ fn four_loop_nested_ghost_hard_taylor_is_hard_line_independent() -> Result<()> {
         &automatic, &graph, &model, &vakint, &settings,
     )?);
     assert_same_counterterm(&automatic_result, &repeated)?;
+    Ok(())
+}
+
+/// A two-loop d-quark self-energy with gluon exchange only (SM rule V_74),
+/// its colour left in its vertex and propagator rules as generated.
+fn two_loop_quark_self_energy(model: &Model) -> Result<Graph> {
+    let options = GenerationOptions::default()
+        .with_loop_count(2, 2)?
+        .max_vertices(4)
+        .allow_self_loops(false)
+        .projector(Atom::one())
+        .numerator_grouping(NumeratorGrouping::None)
+        .with_graph_filter(GenerationFilter::VertexAllow(vec![VertexSelector::Name(
+            "V_74".into(),
+        )]))
+        .with_graph_filter(GenerationFilter::LoopOneParticleIrreducible)
+        .threads(1);
+    let generated =
+        Process::new(["d"], ["d"]).generate_diagrams(Arc::new(model.clone()), &options)?;
+    let diagram = generated
+        .diagrams
+        .into_iter()
+        .next()
+        .ok_or_else(|| eyre!("no two-loop SM d-quark self-energy was generated"))?;
+    Ok(diagram.to_gamma_loop_graph(None, true)?)
+}
+
+/// The uncontracted numerator route at its default takes colour-free
+/// numerators only (vakint's factorised entry refuses a colour tensor in a
+/// factor as `ColourInFactor`). A graph whose colour is not factored out
+/// fails at its first UV child record with the named refusal
+/// `colour_not_factored`, which says how to run it. No FORM: the refusal
+/// comes before any integral is evaluated.
+#[test]
+fn quark_self_energy_with_colour_is_refused_by_name_on_the_uncontracted_route() -> Result<()> {
+    test_initialise()?;
+    let model = load_generic_model("sm");
+    let graph = two_loop_quark_self_energy(&model)?;
+    let mut settings = settings();
+    settings.vakint.evaluation_methods = vec!["rustred".into()];
+    settings.vakint.normalization = "MSbar".into();
+    let vakint = Vakint::new()?;
+    let plan = RStarPlan::with_automatic_edge(&graph, &model, &settings)?;
+    let (result, captured) = with_switch(Switch::DEFAULT_ON, || {
+        with_capture(|| plan.counterterm(&graph, &model, &vakint, &settings))
+    });
+    let error = format!(
+        "{:?}",
+        result
+            .err()
+            .ok_or_else(|| eyre!("the colour-carrying graph was accepted"))?
+    );
+    let outcomes = captured
+        .iter()
+        .map(|attempt| attempt.outcome.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(outcomes, ["error:colour_not_factored"], "{error}");
+    assert!(
+        error.contains("factor the colour out of the graph before R*"),
+        "{error}"
+    );
     Ok(())
 }

@@ -2980,13 +2980,22 @@ fn a_repeated_batch_reuses_the_request_memo() {
     assert_eq!(super::last_stats().memo_hits, requests.len());
     assert_eq!(super::last_stats().split_seconds, 0.0);
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
-    // A zero bound keeps nothing.
+    // A zero bound keeps nothing. The memo belongs to the library handle, and
+    // every engine of the process that uses the same library shares one
+    // handle (the built-in library and loaded external-data directories are
+    // cached process-wide; only an injected library, VAKINT_TEST_P_LIBRARY_1_4,
+    // gives each engine its own). So the fresh engine starts from an EMPTY
+    // memo, else it would be served the unbounded calls' entries above.
     let fresh = library_engine();
+    *fresh.p_library().unwrap().request_memo() = RequestMemo::default();
     let mut bounded = settings.clone();
     bounded.ordered_cache.max_resident_bytes = Some(0);
-    reduce_requests(&fresh, &bounded, &requests, None).unwrap();
+    let third = reduce_requests(&fresh, &bounded, &requests, None).unwrap();
+    assert_eq!(super::last_stats().memo_hits, 0);
     reduce_requests(&fresh, &bounded, &requests, None).unwrap();
     assert_eq!(super::last_stats().memo_hits, 0);
+    assert!(fresh.p_library().unwrap().request_memo().entries.is_empty());
+    assert_eq!(format!("{first:?}"), format!("{third:?}"));
 }
 
 /// vk5l WP4 for the p master catalogue (lane vk5l-mastermap): write every

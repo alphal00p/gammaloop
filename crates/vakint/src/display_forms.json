@@ -944,6 +944,10 @@
    "reason": "constant-definition scalar product, replaced before output"
   },
   {
+   "name": "vakint::Gam",
+   "reason": "Gam(a,b) = exp(b·ep·γ_E)·Γ(a+b·ep) of the exact master basis expressions, expanded before any result"
+  },
+  {
    "name": "vakint::GammaSeriesTail",
    "reason": "test marker"
   },
@@ -1258,6 +1262,38 @@
   {
    "name": "vakint::slash",
    "reason": "the dummy index of a compact slash written out on read (vakint::slash(scope, n)); contracted away by idenso"
+  },
+  {
+   "name": "vakint::fc_ep_closing",
+   "reason": "the closure kind's marker x_c of the closing line, (-q_c^2/mu^2)^(-eps) through stages a) and b) (substituted before any output)"
+  },
+  {
+   "name": "vakint::bench_scalar",
+   "reason": "test"
+  },
+  {
+   "name": "vakint::test_coefficient",
+   "reason": "test"
+  },
+  {
+   "name": "vakint::cr_eps",
+   "reason": "test"
+  },
+  {
+   "name": "vakint::cr_gamma",
+   "reason": "test"
+  },
+  {
+   "name": "vakint::cr_x",
+   "reason": "test"
+   },
+   {
+   "name": "vakint::vacuum_index",
+   "reason": "the vacuum entry's dummy Lorentz index of a loop momentum taken out of a spectator (vakint::vacuum_index(n)); with spectators Opaque it can remain, summed, inside a returned open word: a dummy for the caller"
+  },
+  {
+   "name": "vakint::vacuum_spectator",
+   "reason": "the vacuum entry's opaque alias of an object with a Minkowski slot of another dimension (vakint::vacuum_spectator(n)); restored after the integration, never in a returned value"
   }
  ]
 }

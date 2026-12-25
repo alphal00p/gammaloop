@@ -635,6 +635,7 @@ pub fn id_atom(i: impl Into<Atom>, j: impl Into<Atom>) -> Atom {
 mod bmhv;
 pub(crate) mod closing;
 mod macros;
+pub(crate) mod quark_loop;
 mod simplify;
 pub use bmhv::{BMHV, BmhvEmbeddings, BmhvError, BmhvSpaces, LorentzSpace};
 pub use closing::GammaClosing;

@@ -1029,7 +1029,8 @@ impl Forests {
         let (current, given) = self.wood.current_given_pair(edge, step_order);
         let ctx = UVCtx::new(graph, model, settings);
         let integrated_approximation = Integrated::new(vakint, &self.wood.vakint_settings);
-        let local = local_4d::uv_limit(&full, &ctx, &current, &given, &current, &given)?;
+        let local =
+            local_4d::plain_forest_uv_limit(&full, &ctx, &current, &given, &current, &given)?;
         let integrated = if settings.generate_integrated {
             integrated_approximation.run(&local, &ctx, &current, &given, &current, &given)?
         } else {

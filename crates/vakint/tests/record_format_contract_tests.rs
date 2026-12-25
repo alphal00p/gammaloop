@@ -2332,8 +2332,9 @@ fn field_setters(v: &FactorizedNumerator) -> Vec<(&'static str, Setter)> {
 /// EVERY RULE ON EVERY FIELD: each rule's violating atom in each caller
 /// field of a closure record with a projector (k1-root), one with an
 /// insertion (k2-child-ins) and a v3 direct record (k5-direct), and in the
-/// prefactor argument: refused (any variant), never a value. The table is
-/// printed; a "no" is a defect.
+/// prefactor argument: refused (any variant), never a value; except the
+/// closing (reference / auxiliary) mass in an insertion field, which an
+/// insertion may carry (accepted). The table is printed; a "no" is a defect.
 #[test]
 fn every_rule_on_every_field() {
     let settings = symbolic();
@@ -2392,6 +2393,29 @@ fn every_rule_on_every_field() {
                 let mut v = base.clone();
                 put(&mut v, &x);
                 let refused = through_entry(&v, &v.prefactor.total(), &settings).is_err();
+                // An insertion may carry the closing (reference) mass: a UV
+                // child's counterterm at the reference mass (567d9bf012,
+                // insertion_mass_symbol); since vakint's Taylor step went
+                // (7bc79023a5) the auxiliary mass is that same mass. There
+                // the mass must be ACCEPTED; every other field refuses it.
+                let mass_allowed = (*rule == "reference mass" || *rule == "auxiliary mass")
+                    && field.starts_with("insertion ");
+                if mass_allowed {
+                    row.push(format!(
+                        "{field}: {}",
+                        if refused {
+                            "REFUSED"
+                        } else {
+                            "allowed (insertion)"
+                        }
+                    ));
+                    if refused {
+                        misses.push(format!(
+                            "{name} {rule} in {field} refused (an insertion may carry the closing mass)"
+                        ));
+                    }
+                    continue;
+                }
                 row.push(format!("{field}: {}", if refused { "yes" } else { "NO" }));
                 if !refused {
                     misses.push(format!("{name} {rule} in {field}"));
@@ -2408,7 +2432,11 @@ fn every_rule_on_every_field() {
     for row in &table {
         eprintln!("CONTRACT {row}");
     }
-    assert!(misses.is_empty(), "accepted:\n{}", misses.join("\n"));
+    assert!(
+        misses.is_empty(),
+        "accepted (or an allowed mass refused):\n{}",
+        misses.join("\n")
+    );
 }
 
 /// BYPASSES of the function / exponent rules: sqrt and exp of ε (powers
@@ -5912,7 +5940,10 @@ fn data_atoms_taylor_weights_epsilon_and_tensor_rules() {
     // lane-taylor: vakint has no Taylor step (R* hands every record over
     // pre-expanded); the reader refuses a record that states one. The cells of
     // the Taylor degree, the power bound of its coefficients and the orders
-    // filters went with the step (tag pre-removal/vakint-taylor).
+    // filters went with the step (tag pre-removal/vakint-taylor), and so did the
+    // refusal of a compact slash in the projector under a Taylor step (a
+    // closure record's compact slash is written out: factorized_ports_tests
+    // the_compact_slash_is_written_out_on_read).
     check(
         "a taylor line",
         FactorizedNumerator::from_text(&k1_text.replacen(
@@ -5923,27 +5954,6 @@ fn data_atoms_taylor_weights_epsilon_and_tensor_rules() {
         .map(|_| ()),
         true,
         "a Taylor step: R* applies the Taylor step",
-    );
-    let slash = format!(
-        "spenso::{{linear,spenso::tensor}}::gamma(spenso::{{spenso::representation,spenso::self_dual}}::bis(4,gammalooprs::{{spenso::index}}::hedge(90,1)),spenso::{{spenso::representation,spenso::self_dual}}::bis(4,gammalooprs::{{spenso::index}}::hedge(91,1)),gammalooprs::{{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}}::Q(0,spenso::{{spenso::representation,spenso::self_dual}}::mink({DIM})))"
-    );
-    let with_slash = k1_text
-        .lines()
-        .map(|l| {
-            if l.starts_with("projector\t") {
-                format!("{l}*{slash}")
-            } else {
-                l.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n";
-    check(
-        "a compact slash in the projector under a Taylor step",
-        FactorizedNumerator::from_text(&with_slash).map(|_| ()),
-        true,
-        "a compact slash gamma(a, b, Q(x, mink(D))) in the projector",
     );
     let mut v = k1.clone();
     if let FactorizedKind::Closure(spec) = &mut v.kind {

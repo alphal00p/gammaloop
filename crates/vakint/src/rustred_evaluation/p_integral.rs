@@ -324,7 +324,7 @@ struct ChannelInputs {
 const NAMED_INTEGRALS: usize = 8;
 
 /// The vakint integrals of a request, at most [`NAMED_INTEGRALS`], then a count.
-fn named_integrals(integrals: &BTreeSet<String>) -> String {
+pub(super) fn named_integrals(integrals: &BTreeSet<String>) -> String {
     let mut named = integrals
         .iter()
         .take(NAMED_INTEGRALS)
@@ -363,7 +363,10 @@ fn reproduction_build(arity: usize) -> String {
 /// as [`RustRedEvaluationError::PRefusal`] with the vakint integrals and the
 /// build the reproduction needs. Any other error maps as for the vacuum
 /// programs.
-fn reduction_error(error: PError, integrals: &BTreeSet<String>) -> RustRedEvaluationError {
+pub(super) fn reduction_error(
+    error: PError,
+    integrals: &BTreeSet<String>,
+) -> RustRedEvaluationError {
     match &error {
         PError::OutsideBox { key, .. }
         | PError::OutsideCertifiedSet { key, .. }
@@ -376,6 +379,10 @@ fn reduction_error(error: PError, integrals: &BTreeSet<String>) -> RustRedEvalua
                 build,
             }
         }
+        PError::Sweep(_) => RustRedEvaluationError::PSweep {
+            error: Box::new(error),
+            integrals: named_integrals(integrals),
+        },
         PError::Uncovered { .. } | PError::MissingOwner { .. } => {
             RustRedEvaluationError::Reduction {
                 detail: format!(
@@ -742,7 +749,7 @@ fn coefficient(
 /// of `ε` (`together`). An unknown master fails closed,
 /// and so does a nonzero condition that vanishes identically at
 /// `d = 4 - 2ε`.
-fn render(
+pub(super) fn render(
     handle: &PLibraryHandle,
     reduction: &PReduction,
     epsilon: Symbol,
@@ -1266,8 +1273,14 @@ fn fold_request_missed(
     if direct_requests_enabled() {
         let started = std::time::Instant::now();
         let mut direct_stats = super::p_lowering::DirectStats::default();
+        let phase = phases::start();
         let lowered =
-            super::p_lowering::lower_request(settings, handle, request, &mut direct_stats)?;
+            super::p_lowering::lower_request(settings, handle, request, &mut direct_stats);
+        phases::end("p.direct_lowering", phase);
+        if phases::enabled() {
+            eprintln!("vakint-phase-info p.direct_lowering {direct_stats:?}");
+        }
+        let lowered = lowered?;
         // Helper VH lane refpath: which requests the direct lowering takes
         // (`None`) or declines (the reason), for an active gate observer.
         super::p_gate::observe_direct(lowered.as_ref().err().map(|declined| declined.0));
@@ -1632,11 +1645,11 @@ fn lower_channel(
 }
 
 /// What [`reduce_channel`] needs of the batch.
-struct ChannelReducer<'h> {
-    handle: &'h PLibraryHandle,
-    options: PRequestOptions,
-    step_cache: Option<Arc<OrderedStepCache>>,
-    epsilon: Symbol,
+pub(super) struct ChannelReducer<'h> {
+    pub(super) handle: &'h PLibraryHandle,
+    pub(super) options: PRequestOptions,
+    pub(super) step_cache: Option<Arc<OrderedStepCache>>,
+    pub(super) epsilon: Symbol,
 }
 
 /// Reduce the lowered `inputs` of one channel onto the masters, without the
@@ -1752,6 +1765,16 @@ fn reduce_requests_with(
             stats.memo_hits,
             fold_mode()
         );
+        if stats.sweeps + stats.sweep_results_read > 0 {
+            eprintln!(
+                "vakint-p-sweep sweeps={} results_read={} sums={} keys={} seconds={:.6}",
+                stats.sweeps,
+                stats.sweep_results_read,
+                stats.sweep_sums,
+                stats.sweep_keys,
+                stats.sweep_seconds
+            );
+        }
     }
     Ok(values)
 }
@@ -1820,11 +1843,51 @@ pub(crate) struct PReduceStats {
     pub lowered: usize,
     pub folded: usize,
     pub keys: usize,
+    /// Sweeps run inline, read from campaign results, their right-hand sides,
+    /// their keys and their wall seconds ([`super::p_sweep`]).
+    pub sweeps: usize,
+    pub sweep_results_read: usize,
+    pub sweep_sums: usize,
+    pub sweep_keys: usize,
+    pub sweep_seconds: f64,
     /// How the keys were served, by kind (vk5l WP4, three kinds).
     pub dispatch: super::p_relations::PDispatchCounters,
 }
 
 impl PReduceStats {
+    /// Add the statistics of one request of a concurrent call
+    /// ([`super::p_concurrency`]) to the caller's: every counter and time
+    /// summed (the sweep's too), the replay notes appended.
+    pub(crate) fn absorb(&mut self, other: PReduceStats) {
+        self.channels += other.channels;
+        self.reductions += other.reductions;
+        self.pairs += other.pairs;
+        self.split_seconds += other.split_seconds;
+        self.lower_seconds += other.lower_seconds;
+        self.prepare_seconds += other.prepare_seconds;
+        self.library_seconds += other.library_seconds;
+        self.render_seconds += other.render_seconds;
+        self.memo_hits += other.memo_hits;
+        self.checkpoints_resumed += other.checkpoints_resumed;
+        self.checkpoints_written += other.checkpoints_written;
+        self.channel_replay.extend(other.channel_replay);
+        self.parts += other.parts;
+        self.monomials += other.monomials;
+        self.lowered += other.lowered;
+        self.folded += other.folded;
+        self.keys += other.keys;
+        self.sweeps += other.sweeps;
+        self.sweep_results_read += other.sweep_results_read;
+        self.sweep_sums += other.sweep_sums;
+        self.sweep_keys += other.sweep_keys;
+        self.sweep_seconds += other.sweep_seconds;
+        self.dispatch.table += other.dispatch.table;
+        self.dispatch.explicit += other.dispatch.explicit;
+        self.dispatch.cached += other.dispatch.cached;
+        self.dispatch.recipe_solved += other.dispatch.recipe_solved;
+        self.dispatch.refused += other.dispatch.refused;
+    }
+
     /// The census record of one reduction call.
     pub(crate) fn census_json(&self, requests: usize, seconds: f64) -> serde_json::Value {
         serde_json::json!({
@@ -1856,7 +1919,7 @@ pub(crate) fn last_stats() -> PReduceStats {
     STATS.with(|stats| stats.borrow().clone())
 }
 
-fn with_stats(update: impl FnOnce(&mut PReduceStats)) {
+pub(super) fn with_stats(update: impl FnOnce(&mut PReduceStats)) {
     STATS.with(|stats| update(&mut stats.borrow_mut()));
 }
 
@@ -1868,6 +1931,7 @@ pub(crate) fn reduce_requests_unfolded(
     progress: Option<&super::monitor::CallerProgress>,
     factored: bool,
 ) -> Result<BTreeMap<(usize, Atom), Vec<ReducedPropagatorValue>>, VakintError> {
+    super::p_sweep::refuse_without_folding(settings, "VAKINT_P_FOLD=off")?;
     with_stats(|stats| *stats = PReduceStats::default());
     let started = std::time::Instant::now();
     let handle = vakint.p_library()?;
@@ -2204,7 +2268,7 @@ pub(crate) fn rustred_channel_inputs(
 /// sends them: [`coefficient_inputs`] (timed into the statistics, with the
 /// pair count and the key dump), then the zero values dropped and every key
 /// built ([`key_inputs`]).
-fn channel_inputs(
+pub(super) fn channel_inputs(
     context: &CoefficientContext,
     by_basis: BTreeMap<Atom, BTreeMap<(PresentationId, Vec<i64>), Rational>>,
     loops: usize,
@@ -2278,6 +2342,17 @@ impl Drop for KeyDumpContext {
             KEY_DUMP_CONTEXT.with(|slot| *slot.borrow_mut() = previous);
         }
     }
+}
+
+/// The key-dump context of the calling thread, carried to the threads of a
+/// concurrent call ([`super::p_concurrency::run`]).
+pub(crate) fn key_dump_context_now() -> Option<String> {
+    KEY_DUMP_CONTEXT.with(|slot| slot.borrow().clone())
+}
+
+/// Set the key-dump context of the calling thread until the guard drops.
+pub(crate) fn key_dump_context_set(context: Option<String>) -> KeyDumpContext {
+    KeyDumpContext(Some(KEY_DUMP_CONTEXT.with(|slot| slot.replace(context))))
 }
 
 pub(crate) fn key_dump_context(context: impl FnOnce() -> String) -> KeyDumpContext {
@@ -2454,6 +2529,14 @@ pub(crate) fn reduce_folded_channels(
     mode: FoldMode,
     factored: bool,
 ) -> Result<BTreeMap<(usize, Atom), Vec<ReducedPropagatorValue>>, VakintError> {
+    if settings.p_checkpoint_dir.is_none()
+        && !(mode == FoldMode::Coefficient && FoldMode::channel_replay())
+        && let Some(plan) = super::p_concurrency::request_plan(settings, folded.len())
+    {
+        return reduce_folded_channels_concurrent(
+            vakint, settings, handle, folded, progress, mode, factored, &plan,
+        );
+    }
     let _timing = crate::timing::reduce();
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
     let reducer = ChannelReducer {
@@ -2488,6 +2571,18 @@ pub(crate) fn reduce_folded_channels(
             settings.epsilon_symbol
         ),
     );
+    if super::p_sweep::active(settings) {
+        return super::p_sweep::reduce_folded(
+            settings,
+            &reducer,
+            folded,
+            progress,
+            mode,
+            factored,
+            checkpoints.as_ref(),
+            &epsilon_at_d,
+        );
+    }
     if mode == FoldMode::Coefficient && (FoldMode::channel_replay() || checkpoints.is_some()) {
         let mut prepared = Vec::new();
         for (
@@ -2851,9 +2946,182 @@ pub(crate) fn reduce_folded_channels(
     Ok(values)
 }
 
+/// The input entries of a folded channel: its (presentation, powers) entries
+/// over every basis (about the request's input pairs). The memory reserve of
+/// its request in a concurrent call grows with them.
+fn channel_entries(inputs: &FoldedInputs) -> u64 {
+    inputs.by_basis.values().map(BTreeMap::len).sum::<usize>() as u64
+}
+
+/// The scheduling estimate of a folded channel: its input entries
+/// ([`channel_entries`]) weighted by the loop count. It orders the dispatch
+/// of a concurrent call and splits its threads, nothing else.
+fn channel_cost(channel: &Channel, inputs: &FoldedInputs) -> u64 {
+    channel_entries(inputs).saturating_mul(1u64 << (4 * channel.loops.min(8)))
+}
+
+/// [`reduce_folded_channels`] with its channels reduced concurrently
+/// ([`super::p_concurrency`]): every channel is the sequential path's call on
+/// that channel alone, with its share of the threads, and the values are assembled
+/// in channel order, so the returned map, its value order and the
+/// statistics' counters ([`PReduceStats`]) are those of the sequential call.
+/// Not used with checkpoints or the channel replay (they stay sequential).
+#[allow(clippy::too_many_arguments)]
+fn reduce_folded_channels_concurrent(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    folded: BTreeMap<Channel, FoldedInputs>,
+    progress: Option<&super::monitor::CallerProgress>,
+    mode: FoldMode,
+    factored: bool,
+    plan: &super::p_concurrency::Plan,
+) -> Result<BTreeMap<(usize, Atom), Vec<ReducedPropagatorValue>>, VakintError> {
+    let _timing = crate::timing::reduce();
+    let total = folded.len();
+    let costs: Vec<u64> = folded
+        .iter()
+        .map(|(channel, inputs)| channel_cost(channel, inputs))
+        .collect();
+    let entries: Vec<u64> = folded.values().map(channel_entries).collect();
+    let slots: Vec<std::sync::Mutex<Option<(Channel, FoldedInputs)>>> = folded
+        .into_iter()
+        .map(|entry| std::sync::Mutex::new(Some(entry)))
+        .collect();
+    if let Some(progress) = progress {
+        progress.cohorts(0, total);
+    }
+    let results = super::p_concurrency::run(
+        plan,
+        "reduce_folded_channels",
+        &costs,
+        &entries,
+        |index, threads| {
+            let (channel, inputs) = slots[index]
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take()
+                .expect("every channel is reduced once");
+            with_stats(|stats| *stats = PReduceStats::default());
+            let values = reduce_folded_channels(
+                vakint,
+                &super::p_concurrency::request_settings(settings, threads),
+                handle,
+                BTreeMap::from([(channel, inputs)]),
+                None,
+                mode,
+                factored,
+            );
+            (values, last_stats())
+        },
+        |(values, _)| values.is_err(),
+        |finished| {
+            if let Some(progress) = progress {
+                progress.cohorts(finished, total);
+            }
+        },
+    );
+    let mut values = BTreeMap::<(usize, Atom), Vec<ReducedPropagatorValue>>::new();
+    for result in results {
+        // A request after the first failed one is never started: the error
+        // comes first in channel order.
+        let Some((reduced, statistics)) = result else {
+            unreachable!("a request is skipped only after a failed one")
+        };
+        with_stats(|stats| stats.absorb(statistics));
+        for (key, list) in reduced? {
+            values.entry(key).or_default().extend(list);
+        }
+    }
+    Ok(values)
+}
+
+/// The captured reductions of several groups of folded channels (the
+/// contexts of a stage-d call, [`crate::p_integral::stages::reduce`]): per
+/// group what [`reduce_folded_channels_captured`] returns for it (its
+/// reduced channels, its request statistics, its [`PReduceStats`]), with the
+/// channels of every group reduced concurrently under `plan`. Every channel
+/// is that function's call on the channel alone, with its share of the
+/// threads; the
+/// results are assembled in group and channel order, so every group's result
+/// is the one of the sequential call on it, except RustRed's work counters in
+/// the request statistics (the requests share the step cache in another
+/// order). The first error in group and channel order is returned.
+#[allow(clippy::type_complexity)]
+pub(crate) fn reduce_folded_groups_captured(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    groups: &[&BTreeMap<Channel, FoldedInputs>],
+    plan: &super::p_concurrency::Plan,
+) -> Result<
+    Vec<(
+        Vec<(Channel, ReducedChannel)>,
+        Vec<RustRedRequestStats>,
+        PReduceStats,
+    )>,
+    VakintError,
+> {
+    let jobs: Vec<(usize, &Channel, &FoldedInputs)> = groups
+        .iter()
+        .enumerate()
+        .flat_map(|(group, folded)| {
+            folded
+                .iter()
+                .map(move |(channel, inputs)| (group, channel, inputs))
+        })
+        .collect();
+    let costs: Vec<u64> = jobs
+        .iter()
+        .map(|(_, channel, inputs)| channel_cost(channel, inputs))
+        .collect();
+    let entries: Vec<u64> = jobs
+        .iter()
+        .map(|(_, _, inputs)| channel_entries(inputs))
+        .collect();
+    let results = super::p_concurrency::run(
+        plan,
+        "stage_reduce",
+        &costs,
+        &entries,
+        |index, threads| {
+            let (_, channel, inputs) = jobs[index];
+            let mut requests = Vec::new();
+            let reduced = reduce_folded_channels_captured(
+                vakint,
+                &super::p_concurrency::request_settings(settings, threads),
+                handle,
+                BTreeMap::from([(channel.clone(), inputs.clone())]),
+                &mut requests,
+            );
+            (reduced, requests, last_stats())
+        },
+        |(reduced, _, _)| reduced.is_err(),
+        |_| {},
+    );
+    let mut out: Vec<(
+        Vec<(Channel, ReducedChannel)>,
+        Vec<RustRedRequestStats>,
+        PReduceStats,
+    )> = groups
+        .iter()
+        .map(|_| (Vec::new(), Vec::new(), PReduceStats::default()))
+        .collect();
+    for ((group, _, _), result) in jobs.iter().zip(results) {
+        let Some((reduced, requests, statistics)) = result else {
+            unreachable!("a request is skipped only after a failed one")
+        };
+        let (entries, stats, totals) = &mut out[*group];
+        entries.extend(reduced?);
+        stats.extend(requests);
+        totals.absorb(statistics);
+    }
+    Ok(out)
+}
+
 /// One library reduction of `inputs` for `channel` (the checks of
 /// [`reduce_channel`]), timed into the statistics.
-fn reduce_inputs(
+pub(super) fn reduce_inputs(
     reducer: &ChannelReducer,
     channel: &Channel,
     inputs: Vec<(PresentationId, IntegralKey, Coefficient)>,
@@ -3010,6 +3278,36 @@ pub(crate) fn native_terms_digest(terms: &[ReducedTerm]) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
+/// [`reduce_folded_channels_captured`] of several contexts with the sweep on
+/// ([`super::p_sweep::active`]): one sweep per top presentation across the
+/// contexts ([`super::p_sweep::reduce_contexts_captured`]). `contexts` holds the
+/// canonical text of each context and its folded channels; `stats` gets one
+/// list per context.
+pub(crate) fn reduce_contexts_captured(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    contexts: Vec<(String, BTreeMap<Channel, FoldedInputs>)>,
+    stats: &mut [Vec<RustRedRequestStats>],
+) -> Result<Vec<Vec<(Channel, ReducedChannel)>>, VakintError> {
+    let _timing = crate::timing::reduce();
+    with_stats(|stats| *stats = PReduceStats::default());
+    let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
+    let reducer = ChannelReducer {
+        handle,
+        options: request_options(settings),
+        step_cache: if contexts.iter().all(|(_, folded)| folded.is_empty()) {
+            None
+        } else {
+            vakint.ordered_step_cache(settings, &handle.cache)?
+        },
+        epsilon,
+    };
+    let context = handle.library.coefficient_context();
+    let epsilon_at_d = epsilon_at_d(context, handle, reducer.options.limits.exact_algebra)?;
+    super::p_sweep::reduce_contexts_captured(settings, &reducer, contexts, &epsilon_at_d, stats)
+}
+
 /// Stage d) captured (`crate::p_integral::stages::reduce`): the reductions
 /// of folded channels as [`reduce_folded_channels`] makes them in the
 /// coefficient fold (the same inputs, [`channel_inputs`]; the same
@@ -3043,6 +3341,15 @@ pub(crate) fn reduce_folded_channels_captured(
     let context = handle.library.coefficient_context();
     let exact = reducer.options.limits.exact_algebra;
     let epsilon_at_d = epsilon_at_d(context, handle, exact)?;
+    if super::p_sweep::active(settings) {
+        return super::p_sweep::reduce_folded_captured(
+            settings,
+            &reducer,
+            folded,
+            &epsilon_at_d,
+            stats,
+        );
+    }
     let mut reduced = Vec::with_capacity(folded.len());
     for (
         channel,
@@ -3471,6 +3778,9 @@ pub(crate) fn evaluate_ordered_batch(
         })
         .collect::<Result<Vec<_>, VakintError>>()?;
     phases::end("p.propagator_requests", started);
+    for contribution in contributions {
+        phases::sizes("p.request_numerator", contribution.numerator.as_view());
+    }
     let names = request_names(&requests)?;
     let reduced = reduce_requests(vakint, settings, &requests, progress)?;
     let finalizing = std::time::Instant::now();

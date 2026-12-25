@@ -1665,6 +1665,40 @@ pub(crate) fn admit_numerator(
     let mut tensor = None;
     let mut malformed = None;
     let mut non_finite = None;
+    // What a scalar product holds depends on the product alone: its first
+    // non-finite number, whether it has a loop momentum, its first external
+    // momentum other than `external`. A numerator repeats a few distinct
+    // products in millions of terms, so each is inspected once.
+    struct Product {
+        non_finite: Option<Atom>,
+        loop_momentum: bool,
+        foreign: Option<Atom>,
+    }
+    let inspect = |view: AtomView| {
+        let mut non_finite = None;
+        view.visitor(&mut |part| {
+            if non_finite.is_none() && reciprocal::non_finite_number(part) {
+                non_finite = Some(part.to_owned());
+            }
+            non_finite.is_none()
+        });
+        let mut foreign = None;
+        view.visitor(&mut |part| {
+            if let AtomView::Fun(vector) = part
+                && vector.get_symbol() == S.p
+                && part != external.as_view()
+            {
+                foreign = Some(part.to_owned());
+            }
+            foreign.is_none()
+        });
+        Product {
+            non_finite,
+            loop_momentum: view.contains_symbol(S.k),
+            foreign,
+        }
+    };
+    let mut products = std::collections::HashMap::<AtomView, Product>::new();
     scalar.visitor(&mut |view| {
         if malformed.is_some() {
             return false;
@@ -1680,33 +1714,22 @@ pub(crate) fn admit_numerator(
             return true;
         };
         if function.get_symbol() == S.dot {
-            // A non-finite vector argument (`dot(k(1),p(1/0))`): scalar
-            // products are small, so this inner pass costs nothing.
-            view.visitor(&mut |part| {
-                if non_finite.is_none() && reciprocal::non_finite_number(part) {
-                    non_finite = Some(part.to_owned());
-                }
-                non_finite.is_none()
-            });
+            let product = products.entry(view).or_insert_with(|| inspect(view));
+            // A non-finite vector argument (`dot(k(1),p(1/0))`): the first
+            // one of the product, unless one was found before.
+            if non_finite.is_none() {
+                non_finite = product.non_finite.clone();
+            }
             if non_finite.is_some() {
                 return false;
             }
-            if tensor.is_none() && view.contains_symbol(S.k) {
-                let mut foreign = None;
-                view.visitor(&mut |part| {
-                    if let AtomView::Fun(vector) = part
-                        && vector.get_symbol() == S.p
-                        && part != external.as_view()
-                    {
-                        foreign = Some(part.to_owned());
-                    }
-                    foreign.is_none()
-                });
-                if let Some(foreign) = foreign {
-                    tensor = Some(format!(
-                        "a loop momentum is contracted with {foreign} in {view}"
-                    ));
-                }
+            if tensor.is_none()
+                && product.loop_momentum
+                && let Some(foreign) = &product.foreign
+            {
+                tensor = Some(format!(
+                    "a loop momentum is contracted with {foreign} in {view}"
+                ));
             }
             return false;
         }
@@ -1720,6 +1743,8 @@ pub(crate) fn admit_numerator(
         }
         true
     });
+    // the products borrow `scalar`, which the result takes
+    drop(products);
     if let Some(number) = non_finite {
         return Err(reciprocal::non_finite("a p-integral term", &number));
     }

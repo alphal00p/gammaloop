@@ -662,6 +662,52 @@ Evaluation (`p_integral::evaluate_ordered_batch`):
   `onto_masters = true`, the native reduction limits. The request runs inside a reduction-math timing span. A key
   the library does not cover (`PError::Uncovered`, `MissingOwner`) fails closed with an error that names the vakint
   integrals of the channel (family and line powers, e.g. `P2L(1,1,1,1,1)`) next to RustRed's owner class and key.
+- Request-level concurrency (`VakintSettings::p_request_concurrency`, `PRequestConcurrency`; default: one request
+  after another, as above). With `max_in_flight = K > 1` (and a Symbolica license) the requests of one
+  `reduce_folded_channels` call, and in stage d) the requests of every context of the capture as one list, run up to
+  `K` at once, each on its own thread; the requests in flight hold at most `n_cores` RustRed threads together. By
+  default each request takes its share of the free threads by its estimated cost (input entries weighted by the loop
+  count; largest first; at least one, at most `MAX_AUTO_THREADS_PER_REQUEST` = 32, and at most twice its share of
+  all threads by its part of the remaining cost), the requests started when no other can start sharing every free
+  thread; `threads_per_request = T` fixes `T` (then `in flight × T ≤ n_cores`). An ordered weight arithmetic with a
+  fixed worker count gets at most the request's threads. A memory budget `memory_budget_bytes` bounds the peak: every
+  request carries a reserve, `request_memory_bytes` when set, else its input entries (the `(key, coefficient)` rows
+  over every basis) times `request_memory_per_input_bytes` (default 3 KiB) plus `request_memory_per_input_thread_bytes`
+  (default 320 B) per RustRed thread beyond the first, at least 64 MiB: a request's peak grows with its threads (its
+  replay runs on all of them). Measured on the four-loop requests of two hard five-loop buckets: 1.0 to 2.4 kB per
+  entry at one thread, 0.06 to 0.24 kB more per entry and thread (the largest request, 12.9 million entries: 28 GiB
+  at one thread, about 73 GiB at 14 and 93 GiB at 23). A request starts only while the resident memory plus the
+  reserves of every request in flight and its own at one thread stay within the budget, and the threads it gets are
+  then lowered, from the request holding the most, until the reserves fit (the resident memory already holds the
+  growth of the requests in flight, so this errs on the safe side); while the largest waiting request does not fit,
+  smaller ones that fit start. The peak stays within the
+  budget as long as no request outgrows its reserve and nothing else in the process grows. A request that outgrows its
+  reserve is neither stopped nor slowed: the peak then exceeds the budget by what the requests in flight grew beyond
+  their reserves (the trace below records each request's reserve and the resident memory during it; inputs whose
+  requests grow more per entry need a larger `request_memory_per_input_bytes` or a fixed `request_memory_bytes`). One
+  request always runs, so a request whose reserve alone exceeds the budget runs alone. Requests start largest first and their results are
+  assembled in the fixed request order: values, captures, digests and record texts equal the sequential run's for
+  every completion order (RustRed's results do not depend on its thread count); the request statistics too, except
+  RustRed's work counters and, with `capture_readers > 1`, the order of the requests within a context (both below).
+  On a failure (an error or a panic) the requests after the first failed one in request order are not started, the
+  earlier ones finish, and that first failure is returned (an error) or raised (a panic), as on the sequential path;
+  requests after it may have run, which leaves only cache entries behind. With checkpoints, the
+  channel replay or the tangent-field sweep (`rustred_p_sweep`, which groups a call's channels by presentation) the
+  call stays sequential. A bucket job (`stages::run_bucket_directory` / `run_bucket_manifest`)
+  then also reads and parses its captures on `capture_readers` threads (default `n_cores`), at most four per reader
+  ahead of the merge, which still absorbs them one at a time in file order, and combines the parts of the merge that
+  grow with every capture (remnant value, dispositions, provenance) once at the end: the merged capture and the merge
+  report are the sequential ones. Parsing on several threads registers new symbols (e.g. spectator symbols) in
+  another order than a sequential read, so the channels of a context are ordered differently in memory and their
+  requests are sent, and listed in the statistics, in another order within the context, as after a sequential read
+  of the files in another order; values, written captures and series are unaffected. `capture_readers = 1` keeps the
+  sequential order. The per-request work counters (`rule_applications`, ...) depend on which request computed a
+  shared step of the in-memory step cache first, so they change with the execution order; values never do. `VAKINT_P_REQUEST_TRACE=<file>`
+  appends one JSON line per concurrent request (start, end, threads, reserve, calling-thread CPU, resident memory),
+  one per call (requests held back by the memory budget, peak reserves) and one per merge (mode, shards, wall, push
+  and finish seconds): diagnostics only. `stage_bucket` exposes the setting as `--requests-in-flight K
+  [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R | --request-memory-per-input-kib P
+  [--request-memory-per-input-thread-kib Q]]] [--capture-readers C]`.
 - The result is `(εG(1,1))^-L Σ c·I_M(x)` at `Q² = 1` (plan convention C3), which is exactly `reduced =
   (-1)^(Σa+r)·C_G`: the part's Wick sign `(-1)^(Σa+r)` belongs to the Forcer path only and is never applied again.
   Terms are rendered as `Σ coefficient(d = 4-2ε) · Π PGamma(m)^e · (1 | PMaster(name))` (convention C4), where
@@ -736,6 +782,70 @@ Five-loop p-integrals (vk5l WP4):
 - Coverage policy `VakintSettings::rustred_p_uncovered`: `Reject` (default) fails with the typed refusal; `Retain`
   (decision Q9, the vacuum path's retained unresolved masters) keeps such a key as `PResidual(node, k..)` with a
   warning, under `master_mode=retain` only (the other modes reject); a Retain request runs without the step cache.
+- Sweep `VakintSettings::rustred_p_sweep` (`RustRedPSweepSettings`): RustRed's tangent-field sweep (RustRed
+  `docs/tangent_sweep.md`) for keys the tables refuse. It solves weighted sums of one top topology with relations that
+  never raise a denominator power, exactly in `d`, and returns them on the masters of the p library.
+  - `policy`: `Off` (default: the tables only, results unchanged); `WhenRefused`: the tables first; a topology with a
+    key refused as `NodeNotClosed`, `OutsideBox` or `OutsideCertifiedSet` goes to the sweep with all keys of that
+    folded channel (RustRed's `sweep_refusal` finds the certain refusals without table work, the others are found by
+    the attempt, which is repeated per topology: wasted work, never a wrong value); `Always`: every topology the sweep
+    supports (tests, comparisons), the others by the tables. A refusal of another kind, and a topology the sweep does
+    not support (lines with a power shift), keep today's behaviour, including `rustred_p_uncovered = Retain`.
+  - Loop floor: `min_loops` (default `0`, no floor): channels with fewer loops go to the tables alone, as with `Off`;
+    the policy applies from that loop count on. A campaign of heavy five-loop requests sets `Always`, a limit of `0`,
+    a campaign directory and `min_loops = 5`, so that the one- to four-loop requests of the same calls stay with the
+    tables instead of being swept inline or packaged (with limit `0` and no floor, an entry's first light call would
+    already end in `PSweepCampaign`). The floor changes no value and is not in the route identity.
+  - Unit: one sweep per top presentation of a call (in stage d, `stages::reduce`, of all contexts of the capture
+    together: one package per top presentation across the contexts), one right-hand side per folded channel (and
+    context), i.e. per spectator monomial and scale power (`spectator_terms` and the fold separate everything that is
+    not rational in `d`). The
+    diagnostic `VAKINT_P_FOLD=off` and `basis` do not form such channels: with a policy other than `Off` they are
+    refused by name. Channel replay (`VAKINT_P_CHANNEL_REPLAY`) is not used for swept channels.
+  - Staged captures: the reduction line records the policy (` sweep=<policy>`, nothing when `Off`), the remnant mode
+    does not. A capture with a remnant leaf lowered with the sweep on by an earlier vakint (its remnant mode ends in
+    ` sweep=<policy>`) is refused by the stage check (`remnant_mode differs`): lower it again.
+  - Cost: `cost_limit_core_hours` (default 2) bounds RustRed's estimate of the whole exact result of one unit (values
+    times primes, plus the learning). The estimate is a guide only: it was found 8 to 16 times too high at three
+    loops and 3 to 4 times too low at five loops (RustRed recalibrates it), so an inline run or a package can be
+    chosen where the other is better; it costs time, never a value. Below the limit vakint runs the sweep with the
+    certificate of
+    every value on. Above it nothing is run: the packages are written to `campaign_directory` and the call returns
+    `RustRedEvaluationError::PSweepCampaign` (`directory`, per package the digest, the number of keys and the
+    estimate). `0` always writes a package; without a directory a sweep above the limit is the error
+    `RustRedEvaluationError::PSweepOverLimit` (the integrals, the estimate and the limit). `n_cores = 1` runs on the
+    calling thread.
+  - Campaign: each package is a subdirectory `<loops>L-<family>-<first 16 digits of the digest>` with RustRed's
+    `spec.json` and `demand.json` and vakint's `vakint.json` (what the demand came from; not read back). Run
+    `rustred tangent-sweep --spec <package>/spec.json` (or its plan / points / finish modes as a cluster array), which
+    writes `<package>/result.json`, then repeat the evaluation with the same `campaign_directory`: vakint reads the
+    results, and continues as if it had swept itself. The digest is RustRed's; a result of another demand is refused
+    (`RustRedEvaluationError::PSweep`). One outcome names the packages of all contexts of a staged reduction and of
+    all batches (one per loop count) of an evaluation; a batch or context that has a package sweeps nothing (the others
+    are evaluated meanwhile and their value is not returned). A call with any package still missing its result returns
+    `PSweepCampaign` again. A package is written once: a call of the same demand reports it from its files and keeps an
+    operator's edit of its `spec.json` (workers, certificate). A result is used only if every value it used was
+    certified (its statistics: `uncertified` is 0, or else `values` minus `certified`; the RustRed of this pin marks the
+    certification of every value in the points files and counts both over all values of the result, so a result made
+    in pieces (plan / points / finish, or resumed) counts as certified when every value was, while an older RustRed
+    counted only the values of the finishing call; a result that records neither counts as not certified):
+    otherwise `RustRedEvaluationError::PSweepUncertified`, unless
+    `accept_uncertified` is on. The right-hand sides of a package are in the canonical
+    order of their channels, so its demand and digest do not depend on the process. `vakint.json` is information
+    only.
+  - Measured cost (2026-11-30, a busy shared machine; none of it comes from the estimate): one sweep of a three-loop
+    top (a corner, a dot or a linear numerator) 8 to 30 s on one thread; the four-loop P4L_LA4 top (with its table
+    comparison) 1009 s on one thread (570 s at a lower load); a five-loop 12-line key of the T266 presentation
+    (`Pbc09329a50dbf2f3_e1`, lines 8 and 9 pinched) 647 s on 16 cores, 1.9 core-hours (estimate 2.4), memory peak
+    9 GB, equal to the tables; run with the five-loop build (`vakint/five-loop-p` and
+    `RUSTRED_RUNTIME_ARITIES=1,..,16,20`). The hard sums of a six-loop calculation (several spectators, high rank)
+    are of campaign size: they go through the campaign directory.
+  - Builds: a five-loop key needs the arity-20 build (above). On a build without it the sweep is refused by name
+    before anything runs (RustRed itself would otherwise work for hours and end in an `Unsupported`).
+  - Residual terminals: integrals of a node the package declares not closed are refused under
+    `rustred_p_uncovered = Reject` (the default), with the tables' typed refusal (`NodeNotClosed`) naming the terminal,
+    as the tables refuse its keys; under `Retain` they stay `PResidual(node, k..)`. Everything else is mapped to masters
+    by RustRed, or the sweep is an error.
 - Terminals: residual terminals render as `PResidual(node, k..)`; the finalizer resolves them through the p master
   source (`finalize_with`): five-loop channels use the engine's catalogue (`Vakint::set_p_master_catalogue`), one to
   four loops the Forcer table. Without a catalogue `Retain` returns them and `Symbolic`/`Numerical` refuse
@@ -753,6 +863,56 @@ Five-loop p-integrals (vk5l WP4):
 Not yet: caller families (`register_family`, run-time key computation) and `LocusPolicy` plumbing; the release of
 the `p_integral` area of vakint-external-data (M4); phase-level progress of a p request (the monitor counts its
 channels as cohorts).
+
+### Bucket merge for a caller that reads its members (`stages::BucketMerge`, `stages::read_in_order`)
+
+The bucket jobs (`stages::reduce_and_finalize_bucket`, `run_bucket_directory`, `run_bucket_manifest`) merge their
+lowered captures through `stages::BucketMerge`. A caller that reads, verifies and admits each member capture itself
+uses the same entry: `BucketMerge::new(&settings)` (the mode of the settings, `MergeMode::from_settings`: request-level
+concurrency off is exactly the loop `merged = first; merged.absorb(capture)` per capture; on, the deferred merge with
+the rows of every channel on `min(n_cores, 16)` shard threads), `push(capture)` per admitted capture in the caller's
+order (the first capture becomes the merge), `exact_through_bound()` at any point, `finish()` →
+`MergedBucket { capture, report, timings }`. The merged capture (bytes, fingerprint, provenance) and the `MergeReport`
+(`rows_in` the rows of every pushed capture; `cancelled`, `depth_lowered`, `contexts_only_*` summed over the steps;
+`rows_out`) equal the step-by-step absorb loop's in the same order, and `exact_through_bound()` equals that loop's
+bound after the same pushes: the bound reads only depths, truncations, witnesses, channel loop counts and the
+remnant's order, which every mode keeps current; rows, the remnant value, the order of the dispositions and diverged
+provenance are combined at `finish`. `MergeTimings` (serialisable): mode, shards, captures, absorbs, refused pushes,
+seconds in `push`, in `finish` and from creation to the end. A refused push (`Incompatible`: headers checked before
+anything is taken) leaves the merge unchanged; dropping the merge stops and joins its shard threads. Memory: the merge
+plus the capture pushed (step); one remnant value per capture more (deferred); with shards the rows live on the shard
+threads plus at most 256 queued channel parts per shard.
+
+`read_in_order(&settings, count, init, read, consume)` is the ordered parallel prefetch of the bucket jobs for such a
+caller: `read(state, index)` (the caller's read, verification and admission) runs on the `capture_readers` threads of
+the settings (one, on the calling thread, with the concurrency off), at most four items per reader ahead; `init`
+gives each reader thread its own state (e.g. its own database handle); `consume` takes the items in index order and
+the call returns its value with `ReadTimings` (items, readers, seconds reading, seconds waiting). Reader threads carry
+the caller's Symbolica resource budgets, vakint request scopes (`Cancellation`) and route-census strict scope, and the
+route counts they record go to the consuming thread; vakint's timing spans, p-reduction statistics, key-dump
+context, allocation-accounting registration and every thread-local of the caller's own crates are not carried (a
+caller re-enters its own scopes in `init` or around `read`); reading a capture consults none of them. Several readers
+register new symbols in another order than one reader (the channels of a context, hence the requests of a reduction
+and their listing, are ordered differently); merged, reduced and series bytes and the report are the same for every
+reader count, and one reader keeps the sequential order. When `consume` returns early (an error), the readers stop
+after the item at hand and are joined.
+
+Two phases, the members and then the carrier of a fold when it lowers the bound:
+
+```rust
+let mut merge = BucketMerge::new(&settings);
+let (members_read, read) = read_in_order(&settings, members.len(),
+    || open_read_only(db_path),                       // per reader thread
+    |db, i| read_member(db, &members[i]),             // read + verify + admit -> (capture, admission)
+    |items| -> Result<()> {
+        for item in items { let (capture, admission) = item?; admissions.push(admission); merge.push(capture)?; }
+        Ok(()) });
+members_read?;
+let before = merge.exact_through_bound();             // between the phases: equal to the absorb loop's
+if fold_lowers(declared, before) { merge.push(fold_carrier()?)?; }
+let after = merge.exact_through_bound();
+let merged = merge.finish()?;                          // merged.capture, merged.report, merged.timings
+```
 
 ## 7. Test plan
 
