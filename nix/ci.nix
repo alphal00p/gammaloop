@@ -20,7 +20,7 @@
     {
       name = "feynkit";
       runtimeRenderData = true;
-      packages = ["feynkit" "feynkit-amplitude" "feynkit-cff" "feynkit-generator" "feynkit-graph" "feynkit-kinematics" "feynkit-model" "feynkit-observables" "feynkit-py" "feynkit-tensor" "feynkit-ufo"];
+      packages = ["feynkit" "feynkit-amplitude" "feynkit-cff" "feynkit-generator" "feynkit-graph" "feynkit-kinematics" "feynkit-model" "feynkit-observables" "feynkit-py" "feynkit-tensor" "feynkit-tropical" "feynkit-ufo"];
     }
     {
       name = "core";

@@ -34,6 +34,7 @@
       "feynkit-model",
       "feynkit-observables",
       "feynkit-tensor",
+      "feynkit-tropical",
       "feynkit-ufo"
     ],
     "feynkit-amplitude": [
@@ -111,6 +112,7 @@
       "linnet",
       "spenso"
     ],
+    "feynkit-tropical": [],
     "feynkit-ufo": [
       "feynkit-model"
     ],
@@ -133,6 +135,7 @@
       "feynkit-kinematics",
       "feynkit-model",
       "feynkit-observables",
+      "feynkit-tropical",
       "gammaloop-api",
       "gammaloop-workspace-hack",
       "gammalooprs",
@@ -157,6 +160,7 @@
       "feynkit-kinematics",
       "feynkit-model",
       "feynkit-observables",
+      "feynkit-tropical",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "idenso",
@@ -280,6 +284,7 @@
       "feynkit-model": [],
       "feynkit-observables": [],
       "feynkit-tensor": [],
+      "feynkit-tropical": [],
       "feynkit-ufo": []
     },
     "feynkit-amplitude": {
@@ -389,6 +394,7 @@
         "symbolica"
       ]
     },
+    "feynkit-tropical": {},
     "feynkit-ufo": {
       "feynkit-model": []
     },
@@ -425,6 +431,7 @@
       "feynkit-kinematics": [],
       "feynkit-model": [],
       "feynkit-observables": [],
+      "feynkit-tropical": [],
       "gammaloop-api": [],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
@@ -458,6 +465,7 @@
       "feynkit-kinematics": [],
       "feynkit-model": [],
       "feynkit-observables": [],
+      "feynkit-tropical": [],
       "gammaloop-tracing-filter": [
         "symbolica"
       ],
@@ -596,6 +604,7 @@
     "feynkit-observables": "crates/feynkit-observables",
     "feynkit-py": "crates/feynkit-py",
     "feynkit-tensor": "crates/feynkit-tensor",
+    "feynkit-tropical": "crates/feynkit-tropical",
     "feynkit-ufo": "crates/feynkit-ufo",
     "gammaloop-api": "crates/gammaloop-api",
     "gammaloop-integration-tests": "tests",
@@ -637,6 +646,7 @@
     "feynkit-observables",
     "feynkit-py",
     "feynkit-tensor",
+    "feynkit-tropical",
     "feynkit-ufo",
     "gammaloop-api",
     "gammaloop-integration-tests",
@@ -810,6 +820,7 @@
       "symbolica-notation",
       "symbolica-utils"
     ],
+    "feynkit-tropical": [],
     "feynkit-ufo": [
       "feynkit-model",
       "linnet",
@@ -824,6 +835,7 @@
       "feynkit-model",
       "feynkit-observables",
       "feynkit-tensor",
+      "feynkit-tropical",
       "feynkit-ufo",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
@@ -848,6 +860,7 @@
       "feynkit-model",
       "feynkit-observables",
       "feynkit-tensor",
+      "feynkit-tropical",
       "gammaloop-api",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
@@ -883,6 +896,7 @@
       "feynkit-model",
       "feynkit-observables",
       "feynkit-tensor",
+      "feynkit-tropical",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
@@ -1005,6 +1019,7 @@
       "feynkit-model",
       "feynkit-observables",
       "feynkit-tensor",
+      "feynkit-tropical",
       "feynkit-ufo",
       "gammaloop-api",
       "gammaloop-tracing-filter",
@@ -1157,6 +1172,7 @@
       "symbolica-notation",
       "symbolica-utils"
     ],
+    "feynkit-tropical": [],
     "feynkit-ufo": [
       "feynkit-model",
       "linnet",
@@ -1171,6 +1187,7 @@
       "feynkit-model",
       "feynkit-observables",
       "feynkit-tensor",
+      "feynkit-tropical",
       "feynkit-ufo",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
@@ -1195,6 +1212,7 @@
       "feynkit-model",
       "feynkit-observables",
       "feynkit-tensor",
+      "feynkit-tropical",
       "gammaloop-api",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
@@ -1230,6 +1248,7 @@
       "feynkit-model",
       "feynkit-observables",
       "feynkit-tensor",
+      "feynkit-tropical",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
@@ -1441,6 +1460,7 @@
       "feynkit-model",
       "feynkit-observables",
       "feynkit-tensor",
+      "feynkit-tropical",
       "feynkit-ufo"
     ],
     "feynkit-amplitude": [
@@ -1520,6 +1540,7 @@
       "linnet",
       "spenso"
     ],
+    "feynkit-tropical": [],
     "feynkit-ufo": [
       "feynkit-model"
     ],
@@ -1542,6 +1563,7 @@
       "feynkit-kinematics",
       "feynkit-model",
       "feynkit-observables",
+      "feynkit-tropical",
       "gammaloop-api",
       "gammaloop-workspace-hack",
       "gammalooprs",
@@ -1566,6 +1588,7 @@
       "feynkit-kinematics",
       "feynkit-model",
       "feynkit-observables",
+      "feynkit-tropical",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "idenso",
@@ -1721,6 +1744,7 @@
       "feynkit-model": [],
       "feynkit-observables": [],
       "feynkit-tensor": [],
+      "feynkit-tropical": [],
       "feynkit-ufo": []
     },
     "feynkit-amplitude": {
@@ -1832,6 +1856,7 @@
         "symbolica"
       ]
     },
+    "feynkit-tropical": {},
     "feynkit-ufo": {
       "feynkit-model": []
     },
@@ -1868,6 +1893,7 @@
       "feynkit-kinematics": [],
       "feynkit-model": [],
       "feynkit-observables": [],
+      "feynkit-tropical": [],
       "gammaloop-api": [],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
@@ -1901,6 +1927,7 @@
       "feynkit-kinematics": [],
       "feynkit-model": [],
       "feynkit-observables": [],
+      "feynkit-tropical": [],
       "gammaloop-tracing-filter": [
         "symbolica"
       ],

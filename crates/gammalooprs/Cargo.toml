@@ -38,6 +38,7 @@ feynkit-graph = { workspace = true }
 feynkit-kinematics = { workspace = true }
 feynkit-observables = { workspace = true }
 feynkit-model = { workspace = true }
+feynkit-tropical = { workspace = true }
 gammaloop-tracing-filter = { workspace = true, features = ["symbolica"] }
 idenso = { workspace = true, features = ["bincode", "default"] }
 include_dir = { workspace = true }
@@ -49,7 +50,6 @@ itertools = { workspace = true }
 # pyo3-pylogger = { version = "0.3.0", optional = true }
 # humantime = "2.1.0"
 # vakint = { git = "https://github.com/alphal00p/vakint", rev = "a32723f7c56ce73dd6a35713880e3a924e72c51b" } # "e44c210ded3936048615d39872022a0b6ef18454"
-momtrop = { workspace = true }
 # log = { version = "*", features = ["release_max_level_debug"] }
 nu-ansi-term = { workspace = true }
 paste = "1.0.15"

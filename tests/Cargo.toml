@@ -22,13 +22,13 @@ feynkit-graph = { workspace = true }
 feynkit-kinematics = { workspace = true }
 feynkit-model = { workspace = true }
 feynkit-observables = { workspace = true }
+feynkit-tropical = { workspace = true }
 gammaloop-api = { workspace = true }
 gammalooprs = { workspace = true }
 idenso = { workspace = true }
 insta = { workspace = true, features = ["json", "ron", "serde"] }
 itertools = { workspace = true }
 linnet = { workspace = true }
-momtrop = { workspace = true }
 ndarray = { workspace = true }
 rand = { workspace = true, features = ["small_rng"] }
 rayon = { workspace = true }

@@ -1510,6 +1510,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot-parser"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b3eabf2d7face13d70d37537133fbc536e68d766257a01c4cba3fb60e214b9c"
+dependencies = [
+ "either",
+ "pest",
+ "pest_derive",
+]
+
+[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1696,6 +1707,7 @@ dependencies = [
  "feynkit-model",
  "feynkit-observables",
  "feynkit-tensor",
+ "feynkit-tropical",
  "feynkit-ufo",
 ]
 
@@ -1873,6 +1885,22 @@ dependencies = [
  "spenso",
  "symbolica",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "feynkit-tropical"
+version = "0.1.0"
+dependencies = [
+ "ahash 0.8.12",
+ "bincode 2.0.1",
+ "clarabel",
+ "dot-parser",
+ "itertools 0.14.0",
+ "rand 0.8.6",
+ "ref-ops",
+ "serde",
+ "smallvec",
+ "statrs",
 ]
 
 [[package]]
@@ -2149,6 +2177,7 @@ dependencies = [
  "feynkit-kinematics",
  "feynkit-model",
  "feynkit-observables",
+ "feynkit-tropical",
  "gammaloop-api",
  "gammaloop-workspace-hack",
  "gammalooprs",
@@ -2156,7 +2185,6 @@ dependencies = [
  "insta",
  "itertools 0.14.0",
  "linnet",
- "momtrop",
  "ndarray",
  "parking_lot",
  "rand 0.9.4",
@@ -2210,6 +2238,7 @@ dependencies = [
  "arrayvec",
  "bincode 2.0.1",
  "bitflags 2.13.2",
+ "bytemuck",
  "chrono",
  "clap",
  "clap_builder",
@@ -2218,6 +2247,7 @@ dependencies = [
  "derive_more",
  "derive_more-impl",
  "either",
+ "getrandom 0.3.4",
  "hashbrown 0.17.1",
  "indenter",
  "indexmap",
@@ -2228,8 +2258,10 @@ dependencies = [
  "num-bigint",
  "num-complex",
  "num-integer",
+ "num-rational",
  "num-traits",
  "numerica",
+ "once_cell",
  "proc-macro2",
  "quote",
  "rand 0.8.6",
@@ -2275,6 +2307,7 @@ dependencies = [
  "feynkit-kinematics",
  "feynkit-model",
  "feynkit-observables",
+ "feynkit-tropical",
  "gammaloop-tracing-filter",
  "gammaloop-workspace-hack",
  "idenso",
@@ -2283,7 +2316,6 @@ dependencies = [
  "insta",
  "itertools 0.14.0",
  "linnet",
- "momtrop",
  "nu-ansi-term",
  "paste",
  "pyo3",
@@ -3223,15 +3255,6 @@ dependencies = [
 
 [[package]]
 name = "itertools"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba291022dbbd398a455acf126c1e341954079855bc60dfdda641363bd6922569"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
@@ -3760,22 +3783,6 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "momtrop"
-version = "0.3.1"
-source = "git+https://github.com/alphal00p/momtrop?rev=2c80fae4dfb0f136ee07f750efd225d84feff072#2c80fae4dfb0f136ee07f750efd225d84feff072"
-dependencies = [
- "ahash 0.8.12",
- "bincode 2.0.1",
- "clarabel",
- "itertools 0.12.1",
- "rand 0.8.6",
- "ref-ops",
- "serde",
- "smallvec",
- "statrs",
 ]
 
 [[package]]
