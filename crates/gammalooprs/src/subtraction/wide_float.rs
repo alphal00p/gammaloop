@@ -147,6 +147,16 @@ impl<T: FloatLike> WideFloat<T> {
         self.mantissa.is_zero()
     }
 
+    /// Whether this is positive: neither zero, negative nor NaN.
+    pub(super) fn is_positive(&self) -> bool {
+        self.mantissa > self.mantissa.zero()
+    }
+
+    /// Whether this is negative: neither zero, positive nor NaN.
+    pub(super) fn is_negative(&self) -> bool {
+        self.mantissa < self.mantissa.zero()
+    }
+
     /// The value in the precision of the mantissa, which rounds only where it leaves the exponent
     /// range of that precision.
     pub(super) fn to_float(&self) -> F<T> {
