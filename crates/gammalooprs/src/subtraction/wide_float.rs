@@ -85,6 +85,10 @@ pub(super) fn scale_pow2_in_place<T: FloatLike>(value: &mut F<T>, mut shift: i64
     }
 }
 
+/// The binary64 limbs `[hi, lo]` of a double-double value, whose exact sum it is, each with a
+/// binary exponent of its own.
+type Binary64Limbs = [WideFloat<f64>; 2];
+
 /// A real number `mantissa · 2^exponent` with an integer binary exponent beyond the range of the
 /// precision of its mantissa.
 ///
@@ -162,9 +166,22 @@ impl<T: FloatLike> WideFloat<T> {
     /// The binary64 limbs whose exact sum is this double-double value, each a [`WideFloat`] of its
     /// own, or `None` in a precision whose sums, products and `mul_add` round once to nearest, see
     /// [`FloatLike::double_double_limbs`].
-    fn binary64_limbs(&self) -> Option<[WideFloat<f64>; 2]> {
+    fn binary64_limbs(&self) -> Option<Binary64Limbs> {
         let limbs = self.mantissa.0.double_double_limbs()?;
         Some(limbs.map(|limb| WideFloat::normalized(F(limb), self.exponent)))
+    }
+
+    /// The binary64 limbs whose exact sum is the double-double `value`, see
+    /// [`Self::binary64_limbs`], split before any scaling, so that each takes a binary exponent of
+    /// its own and neither underflows.
+    ///
+    /// A double-double mantissa in `[1, 2)` keeps no low limb below `2^-1074`, so [`Self::new`]
+    /// rounds the low limb of a value whose limbs lie further apart by less than `2^-1074` of the
+    /// value: far below double-double precision, but not exact. At `2^100 - 2^-1000`, it scales
+    /// the low limb `-2^-1000` by `2^-100`, which flushes it to zero.
+    fn float_limbs(value: &F<T>) -> Option<Binary64Limbs> {
+        let limbs = value.0.double_double_limbs()?;
+        Some(limbs.map(|limb| WideFloat::new(F(limb))))
     }
 
     /// The binary64 `limb` in the precision of the mantissas, exactly.
@@ -295,13 +312,46 @@ impl<T: FloatLike> WideFloat<T> {
             .iter()
             .map(|(x, y)| Some((x.binary64_limbs()?, y.binary64_limbs()?)))
             .collect();
-        let Some(limbs) = limbs else {
-            return Self::exact_sum(
+        match limbs {
+            Some(limbs) => like.sum_of_limb_products(&limbs),
+            None => Self::exact_sum(
                 products
                     .iter()
                     .flat_map(|(x, y)| <[Self; 2]>::from(x.two_product(y))),
-            );
-        };
+            ),
+        }
+    }
+
+    /// The [`Self::sum_of_products`] of the floats `products`, exact in its sign for every input
+    /// of the precision at hand.
+    ///
+    /// Double-double factors split into their binary64 limbs before any scaling, see
+    /// [`Self::float_limbs`], so a low limb far below its leading one keeps every bit: the sum
+    /// `(2^100 - 2^-1000) - 2^100` is `-2^-1000`, where the [`Self::new`] of its first term rounds
+    /// it to zero. In every other precision, [`Self::new`] is exact.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `products` is empty.
+    pub(super) fn sum_of_float_products(products: &[(&F<T>, &F<T>)]) -> Self {
+        let (like, _) = products
+            .first()
+            .expect("a sum of products has at least one term");
+        let limbs: Option<Vec<_>> = products
+            .iter()
+            .map(|(x, y)| Some((Self::float_limbs(x)?, Self::float_limbs(y)?)))
+            .collect();
+        if let Some(limbs) = limbs {
+            return Self::new(like.zero()).sum_of_limb_products(&limbs);
+        }
+        Self::exact_sum(products.iter().flat_map(|&(x, y)| {
+            <[Self; 2]>::from(Self::new(x.clone()).two_product(&Self::new(y.clone())))
+        }))
+    }
+
+    /// The sum of the products of the binary64 limbs `[x, y]` of each pair of factors of `limbs`,
+    /// in the precision of `self`, see [`Self::sum_of_products`].
+    fn sum_of_limb_products(&self, limbs: &[(Binary64Limbs, Binary64Limbs)]) -> Self {
         let terms = limbs
             .iter()
             .flat_map(|(x, y)| x.iter().cartesian_product(y))
@@ -309,7 +359,7 @@ impl<T: FloatLike> WideFloat<T> {
             .filter(|term| !term.is_zero());
         WideFloat::exact_expansion(terms)
             .iter()
-            .fold(like.zero(), |sum, component| {
+            .fold(self.zero(), |sum, component| {
                 &sum + &Self::from_binary64(component)
             })
     }
@@ -897,7 +947,9 @@ mod tests {
     /// `3a` takes 107 bits, which double-double precision rounds by `2^-106`, an error that a
     /// `mul_add` rounding its product loses, while `3a - 3a` vanishes exactly. The sum
     /// `(2^60 + 1) + (1 + 2^-60)` of sparse limbs takes 121 bits, and its rounding error is exact
-    /// too.
+    /// too. Floats split into their limbs before any scaling, so the difference
+    /// `(2^100 - 2^-1000) - 2^100` is `-2^-1000`, while the [`WideFloat::new`] of its first term
+    /// scales its low limb by `2^-100`, which flushes it to zero.
     #[test]
     fn double_double_sums_of_products_take_their_binary64_limbs() {
         let pow2 = |exponent: i32| 2.0_f64.powi(exponent);
@@ -922,5 +974,17 @@ mod tests {
         let expected = arbitrary(&x) + arbitrary(&y) - arbitrary(&sum);
         assert!(!expected.is_zero());
         assert_eq!(arbitrary(&residual), expected);
+
+        let float = |x: f64| F(f128::from_f64_exact_binary(x));
+        let (leading, unit) = (float(pow2(100)), float(1.0));
+        let sparse = leading - float(pow2(-1000));
+        assert_eq!(
+            sparse.0.double_double_limbs(),
+            Some([pow2(100), -pow2(-1000)])
+        );
+        let difference = WideFloat::sum_of_float_products(&[(&sparse, &unit), (&-leading, &unit)]);
+        assert_eq!((difference.mantissa, difference.exponent), (-unit, -1000));
+        let rounded = WideFloat::new(sparse);
+        assert_eq!((rounded.mantissa, rounded.exponent), (unit, 100));
     }
 }
