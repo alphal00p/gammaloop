@@ -1871,8 +1871,10 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // layout tag. States through version 30 require regeneration.
 // Version 32 stores in each graph parameter builder which model parameters its
 // evaluators accept as complex inputs, including declared-real parameters that
-// were complex at generation, and keeps version 31's `integrand/format.toml`
-// helper layout tag. States through version 31 require regeneration.
+// were complex at generation, and in each `EvaluatorStack` which residue maps
+// (`reachable_residue_maps`) can be nonzero. Version 32 keeps version 31's
+// `integrand/format.toml` helper layout tag. States through version 31 require
+// regeneration.
 const CURRENT_STATE_MANIFEST_VERSION: u32 = 32;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
