@@ -4,8 +4,9 @@
 = Version history
 
 #release-note([
-  This version of Idenso is 0.3.0, but the published changelog currently ends at 0.2.5. Release
-  notes for 0.3.0 are not yet available, so the history below is incomplete for that version.
+  This version of Idenso is 0.4.0, but the published changelog currently ends at 0.2.5. Release
+  notes for 0.3.0 and 0.4.0 are not yet available, so the history below is incomplete for those
+  versions.
 ])
 
 == Available history
@@ -58,5 +59,5 @@ canonicalization, and printed-expression expectations.
 == Reproducibility record
 
 For reproducible upgrades, record the Idenso version and enabled features with the calculation.
-Do not assume that changes between 0.2.5 and 0.3.0 are fully represented in the available notes.
+Do not assume that changes between 0.2.5 and 0.4.0 are fully represented in the available notes.
 ]

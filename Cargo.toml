@@ -5,15 +5,17 @@ default-members = ["crates/gammaloop-api"]
 
 [workspace.package]
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/alphal00p/gammaloop"
 
 [workspace.dependencies]
 ahash = "0.8.12"
-alphal00p-docs-macros = { path = "crates/alphal00p-docs-macros/" }
-alphal00p-docs-schema = { path = "crates/alphal00p-docs-schema/" }
+alphal00p-docs-macros = { version = "0.1.0", path = "crates/alphal00p-docs-macros/" }
+alphal00p-docs-schema = { version = "0.1.0", path = "crates/alphal00p-docs-schema/" }
 bincode = "2.0.1"
 bincode-trait-derive = "0.1.1"
 chrono = "0.4.44"
-clinnet = { path = "crates/clinnet/", default-features = false }
+clinnet = { version = "0.1.9", path = "crates/clinnet/", default-features = false }
 clap = "4.6.1"
 color-eyre = { version = "0.6.5", default-features = false, features = ["capture-spantrace", "track-caller"] }
 colored = "3.1.1"
@@ -31,20 +33,20 @@ feynkit-py = { version = "0.1.0", path = "crates/feynkit-py/" }
 feynkit-tensor = { version = "0.1.0", path = "crates/feynkit-tensor/" }
 feynkit-tropical = { version = "0.1.0", path = "crates/feynkit-tropical/", default-features = false }
 feynkit-ufo = { version = "0.1.0", path = "crates/feynkit-ufo/", default-features = false }
-gammaloop-api = { path = "crates/gammaloop-api/" }
-gammaloop-tracing-filter = { path = "crates/gammaloop-tracing-filter/" }
-gammaloop-tracing-filter-macros = { path = "crates/gammaloop-tracing-filter-macros/" }
-gammalooprs = { path = "crates/gammalooprs/" }
-idenso = { path = "crates/idenso/", default-features = false }
+gammaloop-api = { version = "0.3.5", path = "crates/gammaloop-api/" }
+gammaloop-tracing-filter = { version = "0.1.0", path = "crates/gammaloop-tracing-filter/" }
+gammaloop-tracing-filter-macros = { version = "0.1.0", path = "crates/gammaloop-tracing-filter-macros/" }
+gammalooprs = { version = "0.3.5", path = "crates/gammalooprs/" }
+idenso = { version = "0.4.0", path = "crates/idenso/", default-features = false }
 include_dir = "0.7"
 indexmap = "2.14.0"
 indicatif = "0.18.4"
 insta = "1.46.3"
 itertools = "0.14"
 json5 = "0.4.1"
-linnest = { path = "crates/linnest/" }
-linnet = { path = "crates/linnet/", default-features = false }
-linnet-render-py = { path = "crates/linnet-render-py/", default-features = false }
+linnest = { version = "0.1.0", path = "crates/linnest/" }
+linnet = { version = "0.18.0", path = "crates/linnet/", default-features = false }
+linnet-render-py = { version = "0.1.0", path = "crates/linnet-render-py/", default-features = false }
 ndarray = "0.17.2"
 notify = "8.2.0"
 numerica = { version = "3.1.0", default-features = false }
@@ -65,15 +67,15 @@ self_cell = "1.2.2"
 serde_json = "1"
 serde_yaml = "0.9.34"
 smartstring = "1.0.1"
-spenso = { path = "crates/spenso/", default-features = false }
-spenso-hep-lib = { path = "crates/spenso-hep-lib/", default-features = false }
-spenso-macros = { path = "crates/spenso-macros/", default-features = false }
-symbolica-notation = { path = "crates/symbolica-notation/", default-features = false }
-symbolica-utils = { path = "crates/symbolica-utils/", default-features = false }
+spenso = { version = "0.7.0", path = "crates/spenso/", default-features = false }
+spenso-hep-lib = { version = "0.2.0", path = "crates/spenso-hep-lib/", default-features = false }
+spenso-macros = { version = "0.3.3", path = "crates/spenso-macros/", default-features = false }
+symbolica-notation = { version = "0.1.0", path = "crates/symbolica-notation/", default-features = false }
+symbolica-utils = { version = "0.1.0", path = "crates/symbolica-utils/", default-features = false }
 symbolica = { version = "3.1.0", default-features = false }
 sysinfo = { version = "0.33.1", default-features = false, features = ["system"] }
 tabled = { version = "0.22.0", default-features = false, features = ["std"] }
-three-dimensional-reps = { path = "crates/three-dimensional-reps/", default-features = false }
+three-dimensional-reps = { version = "0.1.0", path = "crates/three-dimensional-reps/", default-features = false }
 thiserror = "2.0"
 tiny_http = "0.12.0"
 toml = "0.9.12"
@@ -83,7 +85,7 @@ tracing-indicatif = "0.3.13"
 tracing-subscriber = "0.3.23"
 symbolica-typst-plugin = { version = "0.1.0", default-features = false }
 typed-index-collections = "3.5.0"
-vakint = { path = "crates/vakint/" }
+vakint = { version = "0.2.0", path = "crates/vakint/" }
 walkdir = "2.5.0"
 
 which = "8.0.0"

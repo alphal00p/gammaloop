@@ -22,9 +22,16 @@ for exact signatures at the documented revision.
 
 ```toml
 [dependencies]
-linnet = "0.17"
+linnet = "0.18"
 ```
 
-Citation metadata, including the software DOI above, is maintained in the repository's
+Linnet is available under the MIT License. Its optional `symbolica` feature requires a
+user-provided Symbolica license.
+
+Linnet, `clinnet`, `linnest`, `kurvst`, `linnet-render-py` and `linnet-py` are archived on Zenodo
+as one versioned family under concept DOI
+[`10.5281/zenodo.15494393`](https://doi.org/10.5281/zenodo.15494393); the badge above links the
+`0.17.0` version. Cite the DOI of the Linnet version you used; see [`CITATION.cff`](CITATION.cff)
+and the [software citation note](https://github.com/alphal00p/gammaloop/blob/main/docs/architecture/software-citation.typ). Documentation citation metadata is maintained in
 [`docs/products/registry.toml`](../../docs/products/registry.toml). Contributor policy is in
 [`CONTRIBUTING.typ`](../../CONTRIBUTING.typ).

@@ -258,7 +258,11 @@
       (workspaceRoot + "/docs/api/python/spynso3.pyi")
       (workspaceRoot + "/crates/linnet-py/python")
     ]
-    ++ lib.optional (!isHost) (workspaceRoot + "/README.md")
+    # Maturin reads the readme and license files named in the project metadata.
+    ++ lib.optionals (!isHost) [
+      (workspaceRoot + "/README.md")
+      (workspaceRoot + "/LICENSE")
+    ]
   );
   wheelArgs =
     commonArgs

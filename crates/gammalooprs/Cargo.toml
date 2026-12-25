@@ -1,13 +1,13 @@
 [package]
 name = "gammalooprs"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2024"
 
 description = "An implementation of the Local Unitarity method for computing differential collider cross-sections."
 # license-file = "../../LICENSE"
 readme = "../../README.md"
 repository = "https://github.com/alphal00p/gammaloop"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 keywords = ["cross-section", "loop", "perturbative", "physics"]
 categories = ["science"]
 build = "build.rs"
@@ -30,7 +30,7 @@ ctrlc = "3.5.2"
 delegate = "0.13.5"
 derive_more = { version = "2.1.1", features = ["from", "into"] }
 dirs = { workspace = true }
-enum_dispatch = "*"
+enum_dispatch = "0.3.13"
 eyre = { workspace = true }
 feynkit-cff = { workspace = true }
 feynkit-generator = { workspace = true }
@@ -142,8 +142,7 @@ insta = { workspace = true, features = ["json", "ron", "serde"] }
 # oneloop_bridge = { git = "https://github.com/SecretGmG/OneLOopBridge", version = "0.2.0" }
 
 [build-dependencies]
-# pyo3-build-config = "*"
-# pyo3-build-config = "*"
+walkdir = { workspace = true }
 
 [features]
 default = []

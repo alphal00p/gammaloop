@@ -3,9 +3,15 @@ name = "linnest"
 version = "0.1.0"
 edition = "2021"
 description = "A library for working with linnet data structures in WebAssembly environments"
-repository = "https://github.com/lcnbr/linnet"
+repository.workspace = true
 license = "MIT"
-publish = false
+# The Rust crate does not read its Typst package's manual, examples, benchmarks or tests.
+exclude = [
+  "typst/benches",
+  "typst/docs",
+  "typst/examples",
+  "typst/tests",
+]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -27,7 +33,7 @@ thiserror = { workspace = true }
 roxmltree = { version = "0.21.1", optional = true }
 kurbo = { version = "0.13", optional = true }
 # Native SVG drawing shares Kurvst's curve geometry with the Typst renderer.
-kurvst = { path = "../kurvst", optional = true }
+kurvst = { version = "0.1.0", path = "../kurvst", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-minimal-protocol = { version = "0.2.0", optional = true }

@@ -12,6 +12,7 @@ pub use config::Config;
 pub use energy::{EnergyContour, EnergyLayerConfig, EnergyLayerMode, BAND_SLOTS};
 pub use html::{HtmlCard, HtmlGallery, HtmlOptions, HtmlView, IMPRED_WASM_GZ};
 mod interactive;
+pub use interactive::{INTERACTIVE_SCRIPT, INTERACTIVE_STYLE};
 mod labels;
 mod marks;
 mod output;

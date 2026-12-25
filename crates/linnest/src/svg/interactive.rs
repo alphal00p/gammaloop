@@ -3,6 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Marks the hit box of a half-edge label among the links of its half-edge.
 const HALF_EDGE_TARGET: &str = "data-linnet-half-edge-target";
 
+/// Browser script that drives the identity links of an interactive Linnest SVG.
+///
+/// [`Scene::interactive_svg`](super::Scene::interactive_svg) inlines it into standalone SVG
+/// output; notebook hosts that render several scenes in one document load it once instead.
+pub const INTERACTIVE_SCRIPT: &str = include_str!("interactive.js");
+
+/// Stylesheet for the controls of [`INTERACTIVE_SCRIPT`], inlined and loaded alongside it.
+pub const INTERACTIVE_STYLE: &str = include_str!("interactive.css");
+
 impl super::Scene {
     /// Decorate only the identity links emitted by Linnest, leaving its drawing intact.
     pub fn interactive_svg(svg: &str) -> Result<String, String> {
@@ -177,8 +186,7 @@ impl super::Scene {
                 end..end,
                 format!(
                     "<style>{}</style><script><![CDATA[{}]]></script>",
-                    include_str!("interactive.css"),
-                    include_str!("interactive.js")
+                    INTERACTIVE_STYLE, INTERACTIVE_SCRIPT
                 ),
             ));
         }

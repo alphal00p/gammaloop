@@ -170,6 +170,15 @@ mod annotated_scopes {
     )]
     mod feynkit_tensor {}
 
+    /// Samples loop momenta of a momentum-space Feynman integral by tropical sampling.
+    /// See #link("reference/rust/")[full Rustdoc] for this component.
+    #[alphal00p_docs::scope(
+        id = "feynkit-tropical",
+        title = "feynkit-tropical supported API",
+        format = "typst"
+    )]
+    mod feynkit_tropical {}
+
     pub(super) fn for_component(component: &str) -> Option<alphal00p_docs_schema::DocScope> {
         match component {
             "gammalooprs" => Some(__alphal00p_docs_scope_gammalooprs()),
@@ -190,6 +199,7 @@ mod annotated_scopes {
             "feynkit-generator" => Some(__alphal00p_docs_scope_feynkit_generator()),
             "feynkit-cff" => Some(__alphal00p_docs_scope_feynkit_cff()),
             "feynkit-tensor" => Some(__alphal00p_docs_scope_feynkit_tensor()),
+            "feynkit-tropical" => Some(__alphal00p_docs_scope_feynkit_tropical()),
             _ => None,
         }
     }
@@ -408,6 +418,7 @@ fn rust_examples(component: &str) -> Result<&'static [RustExampleSpec]> {
         "feynkit-generator" => Ok(FEYNKIT_GENERATOR),
         "feynkit-cff" => Ok(FEYNKIT_CFF),
         "feynkit-tensor" => Ok(FEYNKIT_TENSOR),
+        "feynkit-tropical" => Ok(FEYNKIT_TROPICAL),
         _ => bail!("unknown Rust component {component}"),
     }
 }
@@ -470,6 +481,12 @@ const FEYNKIT_TENSOR: &[RustExampleSpec] = &[example!(
     "TensorReducer",
     "rust",
     "use feynkit_tensor::TensorReducer;\nuse idenso::tensor::SymbolicTensor;\nuse symbolica::{parse, symbol};\nlet _ = spenso::vector_symbol!(\"k\");\nlet reducer = TensorReducer::new(parse!(\"D\")).with_integrated_head(symbol!(\"k\"));\nlet numerator = SymbolicTensor::infer(parse!(\"k(spenso::mink(D,mu))*k(spenso::mink(D,nu))\"))?;\nlet reduced = reducer.reduce(&numerator)?;\nassert_eq!(reduced.terms().len(), 1);"
+)];
+
+const FEYNKIT_TROPICAL: &[RustExampleSpec] = &[example!(
+    "SampleGenerator",
+    "rust",
+    "use feynkit_tropical::{Edge, Graph, TropicalSamplingSettings, vector::Vector};\nlet edge = |vertices| Edge { vertices, is_massive: false, weight: 2.0 / 3.0 };\nlet graph = Graph { edges: vec![edge((0, 1)), edge((1, 2)), edge((2, 0))], externals: vec![0, 1, 2] };\nlet sampler = graph.build_sampler::<3>(vec![vec![1]; 3]).expect(\"a massless triangle has a sampler\");\nlet p1 = Vector::from_array([3.0, 4.0, 5.0]);\nlet p2 = Vector::from_array([6.0, 7.0, 8.0]);\nlet p12 = &p1 + &p2;\nlet edge_data = vec![(None, Vector::new_from_num(&0.0)), (None, p1), (None, p12)];\nlet x = vec![0.5; sampler.get_dimension()];\nlet sample = sampler.generate_sample_from_x_space_point(&x, edge_data, &TropicalSamplingSettings::default(), None).expect(\"an interior point samples\");\nassert!(sample.jacobian.is_finite() && sample.loop_momenta.len() == 1);"
 )];
 
 const GAMMALOOPRS: &[RustExampleSpec] = &[
@@ -1217,6 +1234,7 @@ mod tests {
             "feynkit-generator",
             "feynkit-cff",
             "feynkit-tensor",
+            "feynkit-tropical",
         ] {
             let request = CatalogRequest {
                 product_id: "test".to_owned(),

@@ -1,14 +1,22 @@
 [package]
 name = "clinnet"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 description = "Incrementally render Typst figures from DOT graphs and assemble them into a grid PDF."
 readme = "README.md"
-homepage = "https://github.com/lcnbr/linnet/tree/main/clinnet"
-repository = "https://github.com/lcnbr/linnet"
+homepage = "https://alphal00p.github.io/gammaloop/products/linnet/latest/"
+repository.workspace = true
 license = "MIT"
 keywords = ["cli", "dot", "graph", "pdf", "typst"]
 categories = ["command-line-utilities", "graphics"]
+# `typst-packages/{linnest,kurvst}` link to the Typst packages that build.rs embeds. Package
+# only the files it reads, not their manuals, examples, benchmarks or tests.
+exclude = [
+  "typst-packages/*/benches",
+  "typst-packages/*/docs",
+  "typst-packages/*/examples",
+  "typst-packages/*/tests",
+]
 
 [[bin]]
 name = "linnet"

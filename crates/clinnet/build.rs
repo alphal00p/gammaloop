@@ -1,11 +1,11 @@
 use std::{env, fs::File, path::PathBuf};
 
-#[path = "../linnest/build_assets.rs"]
+// Linked from crates/linnest so the published package carries its own copy.
 mod build_assets;
 
 fn main() -> std::io::Result<()> {
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
-    println!("cargo:rerun-if-changed=../linnest/build_assets.rs");
+    println!("cargo:rerun-if-changed=build_assets.rs");
     let mut output = File::create(
         PathBuf::from(env::var_os("OUT_DIR").expect("output directory")).join("embedded_assets.rs"),
     )?;
@@ -15,6 +15,6 @@ fn main() -> std::io::Result<()> {
         &manifest.join("templates"),
         |_| true,
     )?;
-    build_assets::embed_typst_packages(&mut output, &manifest.join(".."))?;
+    build_assets::embed_typst_packages(&mut output, &manifest.join("typst-packages"))?;
     Ok(())
 }

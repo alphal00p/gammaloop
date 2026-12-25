@@ -1,11 +1,11 @@
 [package]
 name = "vakint"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 description = "Computation of single-scale vacuum integrals for High-Energy Physics"
 readme = "README.md"
 homepage = "https://alphal00p.github.io/"
-repository = "https://github.com/alphal00p/vakint"
+repository.workspace = true
 license = "MIT"
 keywords = ["QFT", "integral", "physics", "vaccuum"]
 categories = ["science"]

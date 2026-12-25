@@ -2,15 +2,16 @@
 name = "alphal00p-docs-python-exporter"
 version = "0.1.0"
 edition.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]
-feynkit-py = { path = "../feynkit-py", optional = true, features = ["python-stubs"] }
-gammaloop-api = { path = "../gammaloop-api", optional = true, default-features = false, features = ["python-stubs"] }
-linnet-py = { path = "../linnet-py", optional = true, features = ["python-stubs"] }
+feynkit-py = { version = "0.1.0", path = "../feynkit-py", optional = true, features = ["python-stubs"] }
+gammaloop-api = { version = "0.3.5", path = "../gammaloop-api", optional = true, default-features = false, features = ["python-stubs"] }
+linnet-py = { version = "0.1.0", path = "../linnet-py", optional = true, features = ["python-stubs"] }
 pyo3 = { workspace = true, features = ["auto-initialize"] }
 pyo3-stub-gen = { workspace = true, features = ["infer_signature"] }
-spynso3 = { path = "../spynso3", optional = true, features = ["python-stubs"] }
+spynso3 = { version = "0.1.2", path = "../spynso3", optional = true, features = ["python-stubs"] }
 symbolica = { workspace = true, optional = true, features = ["python_stubgen"] }
 vakint = { workspace = true, optional = true, features = ["python-stubs", "python"] }
 
