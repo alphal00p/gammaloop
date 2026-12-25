@@ -1,5 +1,5 @@
 use super::*;
-use numerica::domains::float::{DoubleFloat, FloatLike, Real, RealLike};
+use numerica::domains::float::{DoubleFloat, Float, FloatLike, Real, RealLike};
 
 fn c(re: f64, im: f64) -> Complex<f64> {
     Complex::new(re, im)
@@ -189,6 +189,147 @@ fn massive_spinor_completeness_and_dirac_adjoint() {
                     sum[i][j],
                     slash[i][j] + c(if i == j { sgn * mass } else { 0. }, 0.),
                 );
+            }
+        }
+    }
+}
+
+/// Largest componentwise distance.
+fn distance(a: &[Complex<f64>], b: &[Complex<f64>]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b).norm_squared().sqrt())
+        .fold(0., f64::max)
+}
+
+/// From the transverse plane to `p_T/|p| = 1e-12`, along both directions of the
+/// z axis: the spinors keep their phases, their norm and the Dirac equation.
+#[test]
+fn spinors_keep_full_precision_next_to_the_z_axis() {
+    const TOLERANCE: f64 = 16. * f64::EPSILON;
+    let (norm, mass) = (200_f64, 150_f64);
+    for exponent in 0..=12 {
+        let sine = 10_f64.powi(-exponent);
+        for direction in [1., -1.] {
+            let [px, py] = [0.6 * norm * sine, -0.8 * norm * sine];
+            let pz = direction * norm * ((1. - sine) * (1. + sine)).sqrt();
+            let energy = mass.hypot(px).hypot(py).hypot(pz);
+            let p = FourMomentum::from_args(energy, px, py, pz);
+            let precise = p.map_ref(|x| Float::with_val(300, *x));
+            for sign in [Sign::Positive, Sign::Negative] {
+                let xi = p.helicity_spinor(sign);
+                let target = precise
+                    .helicity_spinor(sign)
+                    .map(|z| c(z.re.to_f64(), z.im.to_f64()));
+                let miss = distance(&xi, &target);
+                assert!(miss < TOLERANCE, "{p:?} {sign:?}: {miss:e}");
+            }
+
+            let sigma = [[c(pz, 0.), c(px, -py)], [c(px, py), c(-pz, 0.)]];
+            for (kind, signed_mass) in [(WavefunctionKind::U, mass), (WavefunctionKind::V, -mass)] {
+                for h in [Helicity::MINUS, Helicity::PLUS] {
+                    let w = state(&p, kind, h);
+                    let square: f64 = w.iter().map(|z| z.norm_squared()).sum();
+                    assert!((square / (2. * energy) - 1.).abs() < TOLERANCE, "{p:?}");
+                    // slash(p) w = +-m w with E -+ sigma.p off the diagonal.
+                    let (left, right) = w.split_at(2);
+                    for (block, other, sign) in [(left, right, -1.), (right, left, 1.)] {
+                        let slashed: [_; 2] = array::from_fn(|i| {
+                            other[i] * c(energy, 0.)
+                                + (sigma[i][0] * other[0] + sigma[i][1] * other[1]) * c(sign, 0.)
+                        });
+                        let expected = [block[0], block[1]].map(|z| z * c(signed_mass, 0.));
+                        let miss = distance(&slashed, &expected) / energy.powf(1.5);
+                        assert!(miss < TOLERANCE, "{p:?} {kind} {h}: {miss:e}");
+                    }
+                }
+            }
+        }
+    }
+    // The azimuth is kept where p_T^2 underflows, also for a huge |p|.
+    for pz in [-200., -1e100] {
+        for pt in [1e-100, 1e-155, 1e-200, 1e-307] {
+            let p = FourMomentum::from_args(200., 0.6 * pt, -0.8 * pt, pz);
+            let miss = distance(
+                &p.helicity_spinor(Sign::Positive),
+                &[c(0., 0.), c(0.6, -0.8)],
+            );
+            assert!(miss < TOLERANCE, "{p:?}: {miss:e}");
+        }
+    }
+}
+
+/// A rotation and its inverse leave rounding noise in `p_x` and `p_y`. It must
+/// not turn into an azimuth of a momentum on the z axis.
+fn check_transport_of_the_z_axis<T: KinematicScalar + RealLike>(number: impl Fn(f64) -> T) {
+    let euler = |[alpha, beta, gamma]: [f64; 3]| {
+        Rotation::euler(number(alpha), number(beta), number(gamma))
+    };
+    let [first, second, third] = [[0.1, 0.2, 0.3], [0.31, -0.17, 0.23], [1., 2., 3.]].map(euler);
+    let several = vec![
+        Rotation::quarter_turn(Axis::X),
+        first.clone(),
+        second.clone(),
+        third.clone(),
+    ];
+    for rotations in [vec![first], vec![second], vec![third], several] {
+        for pz in [300., -300.] {
+            let beam = FourMomentum::from_args(500., 0., 0., pz).map_ref(|x| number(*x));
+            let rotated = rotations
+                .iter()
+                .fold(beam.clone(), |p, r| r.rotate_four(&p));
+            for kind in [
+                WavefunctionKind::U,
+                WavefunctionKind::V,
+                WavefunctionKind::Epsilon,
+            ] {
+                for h in [Helicity::MINUS, Helicity::PLUS] {
+                    let on_axis = beam.wavefunction(kind, h).unwrap();
+                    let expected = rotations
+                        .iter()
+                        .try_fold(on_axis, |state, r| state.rotate(r))
+                        .unwrap();
+                    let actual = rotated
+                        .wavefunction_after_rotations(kind, h, &rotations)
+                        .unwrap();
+                    let miss = expected
+                        .components()
+                        .iter()
+                        .zip(actual.components())
+                        .map(|(a, b)| (a.clone() - b.clone()).norm_squared().to_f64().sqrt())
+                        .fold(0., f64::max);
+                    let precision = beam.temporal.value.get_precision();
+                    let tolerance = 1024. * 0.5_f64.powi(i32::try_from(precision).unwrap());
+                    assert!(miss < tolerance, "{kind} {h} {pz} {precision}: {miss:e}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn transported_states_on_the_z_axis_keep_their_phase() {
+    check_transport_of_the_z_axis(|x| x);
+    check_transport_of_the_z_axis(DoubleFloat::from);
+    check_transport_of_the_z_axis(|x| Float::with_val(300, x));
+}
+
+/// A transverse momentum well above the rounding noise keeps its azimuth.
+#[test]
+fn transported_states_next_to_the_z_axis_keep_their_azimuth() {
+    let rotation = Rotation::euler(0.1, 0.2, 0.3);
+    for pz in [300., -300.] {
+        let p = FourMomentum::from_args(500., 0.6 * 3e-4, -0.8 * 3e-4, pz);
+        let rotated = rotation.rotate_four(&p);
+        for kind in [WavefunctionKind::U, WavefunctionKind::Epsilon] {
+            for h in [Helicity::MINUS, Helicity::PLUS] {
+                let expected = p.wavefunction(kind, h).unwrap().rotate(&rotation).unwrap();
+                let actual = rotated
+                    .wavefunction_after_rotations(kind, h, &[rotation])
+                    .unwrap();
+                // The noise of about 1e-16 |p| is 1e-10 of this p_T.
+                let miss = distance(actual.components(), expected.components());
+                assert!(miss < 1e-7, "{kind} {h} {pz}: {miss:e}");
             }
         }
     }
