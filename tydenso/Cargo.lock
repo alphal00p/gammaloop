@@ -561,7 +561,7 @@ checksum = "95505c38b4572b2d910cecb0281560f54b440a19336cbbcb27bf6ce6adc6f5a8"
 
 [[package]]
 name = "idenso"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ahash",
  "blake3",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "linnet"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "ahash",
  "bincode",
@@ -1152,7 +1152,7 @@ dependencies = [
 
 [[package]]
 name = "spenso"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ahash",
  "append-only-vec",
@@ -1188,7 +1188,7 @@ dependencies = [
 
 [[package]]
 name = "spenso-macros"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "proc-macro2",
  "quote",

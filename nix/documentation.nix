@@ -418,6 +418,18 @@ let
         (workspaceRoot + "/crates/kurvst/typst/examples/knot-logo.typ")
         (workspaceRoot + "/scripts/update-docs-pages.sh")
         (workspaceRoot + "/scripts/prepare-documentation-cells.py")
+        # The release and software citation notes link to these files.
+        (workspaceRoot + "/.github/workflows/release.yml")
+        (workspaceRoot + "/.github/scripts/compare_crate_archives.py")
+        (workspaceRoot + "/.github/scripts/release_source.py")
+        (workspaceRoot + "/.github/scripts/strip_workspace_hack.py")
+        (workspaceRoot + "/.github/scripts/zenodo.py")
+        (workspaceRoot + "/release-plz.toml")
+        (workspaceRoot + "/.zenodo/backfill.json")
+        (workspaceRoot + "/.zenodo/records.json")
+        (workspaceRoot + "/.zenodo/citation/gammaloop-monorepo.cff")
+        (workspaceRoot + "/CITATION.cff")
+        (lib.fileset.fileFilter (file: file.name == "CITATION.cff") (workspaceRoot + "/crates"))
         # The SM conventions audit links to tests excluded from production sources.
         (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/gauge_sewing_tests.rs")
         (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/sewing_tests.rs")
@@ -1020,7 +1032,7 @@ let
       test -s "$out/products/spenso/latest/reference/rust/spenso_hep_lib/index.html"
       test -s "$out/products/idenso/latest/reference/rust/idenso/index.html"
       test -s "$out/products/vakint/latest/reference/rust/vakint/index.html"
-      for component in feynkit feynkit_amplitude feynkit_model feynkit_ufo feynkit_kinematics feynkit_graph feynkit_generator feynkit_cff feynkit_tensor; do
+      for component in feynkit feynkit_amplitude feynkit_model feynkit_ufo feynkit_kinematics feynkit_graph feynkit_generator feynkit_cff feynkit_tensor feynkit_tropical; do
         test -s "$out/products/feynkit/latest/reference/rust/$component/index.html"
       done
       for component in ${lib.escapeShellArgs feynkitPythonComponents}; do

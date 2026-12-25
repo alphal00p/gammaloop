@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 description = "Facade for the standalone feynkit particle-physics toolkit"
 repository = "https://github.com/alphal00p/gammaloop"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 keywords = ["feynman", "hep", "physics"]
 categories = ["science"]
 

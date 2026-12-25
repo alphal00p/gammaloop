@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Python bindings for linnet"
 license = "MIT"
+publish = false
 
 [lib]
 crate-type = ["rlib"]

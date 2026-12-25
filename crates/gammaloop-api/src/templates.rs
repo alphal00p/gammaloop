@@ -37,7 +37,7 @@ impl Assets {
 
         fs::write(
             &justfile_path,
-            include_bytes!("../../../assets/embedded/drawing/justfile"),
+            include_bytes!("../assets/embedded/drawing/justfile"),
         )?;
 
         Ok(())

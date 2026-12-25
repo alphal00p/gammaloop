@@ -1432,6 +1432,20 @@ rather than leaving all cleanup until the final handoff.
 - If changes touch CLI state, mention `gammaloop_state/` impacts or migration
   steps.
 
+=== Releases
+<releases>
+
+- #link("docs/architecture/releasing.typ")[Releasing workspace software]
+  describes the release pull request, the crates.io, PyPI, GitHub and Zenodo
+  workflow, and its one-time setup.
+  #link("docs/architecture/software-citation.typ")[Software citation and Zenodo archives]
+  describes the citable families and citation files.
+- `PUBLISH_CRATES` in `.github/workflows/release.yml` lists every public crate
+  in dependency order. A new crate either joins that list or sets
+  `publish = false` and joins the private set of the release validator and
+  `release-plz.toml`. Give every internal dependency a `version` next to its
+  `path`. Add the crate to its Zenodo family in `.zenodo/records.json`.
+
 == Internal API Policy
 
 - API stability is currently a non-goal for internal development: prioritize

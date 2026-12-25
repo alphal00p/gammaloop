@@ -1,0 +1,45 @@
+{
+  "title": "feynkit",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "mit",
+  "language": "eng",
+  "creators": [
+    {
+      "name": "Huber, Lucien",
+      "affiliation": "University of Bern",
+      "orcid": "0009-0003-5074-7313"
+    },
+    {
+      "name": "Ruijl, Ben",
+      "affiliation": "Symbolica",
+      "orcid": "0000-0003-0514-1163"
+    },
+    {
+      "name": "Hirschi, Valentin",
+      "affiliation": "University of Bern",
+      "orcid": "0000-0002-8908-6300"
+    }
+  ],
+  "description": "The complete feynkit software family: the feynkit facade and its feynkit-model, feynkit-kinematics, feynkit-ufo, feynkit-observables, feynkit-graph, feynkit-cff, feynkit-amplitude, feynkit-tensor, feynkit-generator, and feynkit-tropical components, with the feynkit-py Python bindings. It provides standalone Feynman-diagram models, diagram generation, cross-free family representations, kinematics, tensor reduction, and tropical sampling for perturbative quantum field theory.",
+  "notes": "Feynkit-authored source is available under the MIT License. feynkit-tropical derives from momtrop (MIT). Library consumers must configure their own Symbolica license; GammaLoop's OEM license does not transfer to standalone feynkit use. Symbolica and other third-party software remain governed by their own terms.",
+  "keywords": [
+    "Feynman diagrams",
+    "diagram generation",
+    "cross-free family representation",
+    "tensor reduction",
+    "perturbative quantum field theory",
+    "Rust"
+  ],
+  "grants": [
+    {
+      "id": "10.13039/501100001711::PCEFP2_203335"
+    }
+  ],
+  "communities": [
+    {
+      "identifier": "alphaloop"
+    }
+  ],
+  "related_identifiers": []
+}

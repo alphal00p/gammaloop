@@ -15,7 +15,7 @@ Use Rust 1.85 or newer:
 ```sh
 cargo new spenso-quickstart
 cd spenso-quickstart
-cargo add spenso@0.6.0
+cargo add spenso@0.7.0
 ```
 
 Replace `src/main.rs` with:

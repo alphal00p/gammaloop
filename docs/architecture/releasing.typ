@@ -1,0 +1,345 @@
+= Releasing workspace software
+
+A release starts with a reviewed version pull request, followed by one
+protected workflow. The `Release` workflow
+(#link("../../.github/workflows/release.yml")[`release.yml`]) makes two kinds of
+release:
+
+- A full release, tagged `vX.Y.Z`, publishes every public crate to crates.io,
+  the `gammaloop` Python distribution to PyPI, a GitHub release and the Zenodo
+  archives.
+- A single-crate release, tagged `<crate>-vX.Y.Z`, publishes one public crate to
+  crates.io and creates its GitHub release, without PyPI or Zenodo. It is
+  described under _Single-crate releases_ below.
+
+Everything is published from a validated annotated tag that points to a commit
+on `main`: either a pushed tag or one that a manual run creates once the
+package gates pass. A full release runs these steps in order:
+
++ Validate the release source.
++ Build and check the Rust packages and Python distributions without registry
+  credentials.
++ Create the annotated `vX.Y.Z` tag.
++ Publish every public crate to crates.io in dependency order.
++ Create the component tags and the immutable GitHub release.
++ Publish the `gammaloop` Python distribution to PyPI from that release.
++ Archive the citable software families on Zenodo, as described in the
+  #link("software-citation.typ")[software citation note].
+
+A tag created with the workflow token starts no other workflow, so a manual run
+starts the `Documentation Pages` workflow for its tag's documentation snapshot
+itself. It does so whenever a tag filter of `Documentation Pages` matches the
+tag, as for `vX.Y.Z` and `linnet-vX.Y.Z`, including a retry for an existing tag:
+`Documentation Pages` keeps an identical snapshot and refuses to replace a
+different one. A pushed tag starts `Documentation Pages` directly. Its builder
+accepts only a tag whose prefix names a component of
+#link("../products/registry.toml")[`docs/products/registry.toml`], so every
+public crate whose tag a filter matches, such as `feynkit-tropical` under
+`feynkit-*-v*`, must be registered there; `test_release_source.py` checks this.
+
+One `Release` run proceeds at a time in the repository: the workflow's
+concurrency group is `release-<repository>` and never cancels a running
+release. Overlapping releases would otherwise race. A full release and a
+single-crate release of one of its crates could both find the version missing
+on crates.io and both upload it, and two full releases could finish out of
+order and leave the older one as GitHub's latest release. Serializing whole
+runs, rather than only the publishing jobs, also keeps each release's tags,
+GitHub release, PyPI upload and Zenodo deposits together. GitHub's `queue`
+option for concurrency, which would queue several pending runs, is not used
+because `actionlint` does not accept it yet. GitHub therefore keeps only one
+pending run per group: a newer run cancels a pending one, which must be rerun
+once the active release finishes. Push release tags one at a time, or rerun the
+cancelled runs; every stage is retry-safe. Zenodo publication also shares its
+queue with the `Zenodo backfill` workflow.
+
+Jobs after validation run only while the run is not cancelled
+(`!cancelled()`) and their prerequisites succeeded. Cancelling a run therefore
+stops publication even after the gates passed; rerun it to resume.
+
+== Published packages
+
+`PUBLISH_CRATES` in `release.yml` is the only list of crates published to
+crates.io. It also fixes the publication order: a crate appears after
+everything it depends on, including its internal dev-dependencies. The
+`Validate release source` job runs
+#link("../../.github/scripts/release_source.py")[`release_source.py`], which
+compares that list with the manifests. It stops the release if any of these is
+true:
+
+- A crate is public but missing from the list, or listed but marked
+  `publish = false`.
+- A public crate depends on a private crate.
+- A dependency that crates.io receives has no version requirement, or one that
+  accepts every version, such as `*`. Workspace-inherited dependencies count.
+- An internal dependency has no `version` next to its `path`, or that version
+  does not match the dependency's manifest.
+- A crate is listed before one of its dependencies (full releases only).
+
+The ten private crates are the six `alphal00p-docs-*` crates,
+`gammaloop-integration-tests`, `gammaloop-workspace-hack`, `linnet-py` and
+`feynkit-py`. The validator checks this set against `publish = false` in the
+manifests and `release = false` in
+#link("../../release-plz.toml")[`release-plz.toml`], so private crates never
+receive a version pull request.
+
+Every public crate needs a `description` and the GammaLoop repository URL.
+Every workspace package declares or inherits the `MIT` license. The canonical
+MIT text lives in #link("../../LICENSE")[`LICENSE`].
+
+The private `gammaloop-workspace-hack` crate is never published, and
+`cargo hakari publish` cannot remove it from Linnet and Spenso, whose features
+name it. The release jobs therefore strip it from the public manifests with
+#link("../../.github/scripts/strip_workspace_hack.py")[`strip_workspace_hack.py`]
+and package every public crate in one `cargo package` invocation. Cargo
+resolves the crates' dependencies on each other through a local registry
+overlay, so crates that depend on versions released in the same run package
+before any of them is published. Publishing then uses `cargo publish` from the
+same stripped manifests, one crate at a time. It resolves crates released
+earlier in the run from crates.io, so its archive embeds a different
+`Cargo.lock`. Before each upload, the job checks that the archive Cargo will
+upload has the preflight archive's sources, with
+#link("../../.github/scripts/compare_crate_archives.py")[`compare_crate_archives.py`].
+After it, the job checks that crates.io serves exactly the uploaded archive.
+The jobs restore the manifests with `git checkout` afterwards.
+
+The `gammaloop` Python distribution is built by Maturin from
+`crates/gammaloop-api`. Its version is dynamic and comes from that crate, so
+there is no separate Python version to edit. The `gammalooprs` and
+`gammaloop-api` versions must be identical. The release gate builds and imports
+a wheel from the extracted source distribution. That sdist keeps only the
+workspace members `gammaloop-api` needs, so `pyproject.toml` does not set
+Maturin's `locked` option: Cargo prunes the unused entries of the copied
+`Cargo.lock` and keeps every remaining pin.
+
+== Single-crate releases
+
+A crate of `PUBLISH_CRATES` can be released on its own, for example to publish
+a Linnet fix without a GammaLoop release. Push an annotated `<crate>-vX.Y.Z`
+tag, such as `linnet-v0.18.1`, on a commit of `main`. Alternatively, run the
+`Release` workflow on `main` with the version and the crate name; that run
+creates the tag after the gates pass.
+
+The `Validate release source` job applies the dependency rules above to that
+crate and also requires that:
+
+- its manifest has version `X.Y.Z`;
+- every workspace crate it depends on, through normal, build or versioned
+  development dependencies, is on crates.io at the version the workspace
+  gives it, and that version is not yanked.
+
+A missing or yanked dependency fails the run before anything is built, naming
+the dependency to release first with its own tag; a full release publishes
+everything together instead. A Zenodo family's core crate, such as `linnet`,
+also keeps its family's version rules: its version must be newer than the
+production baseline, and may neither regress from nor change content under an
+earlier package tag.
+
+The gate packages only that crate, which resolves its workspace dependencies
+from crates.io, so the gate fetches the locked dependencies rather than
+listing the package offline. It checks all of the crate's targets in the
+workspace, then builds the packaged archive outside the workspace against the
+crates.io versions that the archive's lock file pins, which catches sources that
+need an unreleased change of a dependency. It checks the archive with its
+default features and again with every optional feature that enables another
+public workspace crate, such as FeynKit's `tropical` and `ufo` or Linnet's
+`symbolica`; `release_source.py integration-features` selects them. Publication follows the crates.io stage of a
+full release for the one crate. The workflow then creates a GitHub release
+named `<crate> X.Y.Z` with the `.crate` archive and `SHA256SUMS`, without
+marking it as the repository's latest release.
+
+A single-crate release publishes nothing to PyPI or Zenodo and creates no other
+tag. The next full release reuses the published crate if its sources are
+unchanged. A family whose core crate already has its `<crate>-vX.Y.Z` tag is
+archived on Zenodo from that tag's commit.
+
+The crate of a `<crate>-vX.Y.Z` tag is everything before its last `-v`, as for
+documentation snapshots. The trigger also matches pushed tags that name no crate
+of `PUBLISH_CRATES`, such as the `gammaloop-python-v*` and
+`idenso-community-v*` documentation tags, or `feynkit-viewer-v0.1.0`, whose
+prefix merely starts with `feynkit`.
+The family version rules read earlier package tags the same way, so such a tag
+never counts as a malformed `feynkit` tag.
+The workflow selects nothing for them and skips every job, so they leave no
+failed run. A manual run with any other crate name fails. The package tags that
+a full release creates use the workflow token and start no workflow, so they
+never start single-crate releases.
+
+== Symbolica licensing
+
+The `gammaloop` CLI activates GammaLoop's Symbolica application (OEM) key when
+it starts, including a CLI installed from crates.io with
+`cargo install gammaloop-api`. Setting `NO_SYMBOLICA_OEM_LICENSE` when
+compiling the binary opts out. The Python wheels contain only the extension
+module, without the CLI.
+
+The key does not extend to library use. These need the user's own
+`SYMBOLICA_LICENSE`:
+
+- the `gammalooprs` and `gammaloop-api` Rust libraries;
+- the `gammaloop` Python module;
+- Spenso with Symbolica integration, Idenso and Vakint;
+- FeynKit;
+- Linnet's optional `symbolica` feature.
+
+The Rust release gates compile the CLI with `NO_SYMBOLICA_OEM_LICENSE=1`. No
+release job receives a licensed secret.
+
+== One-time repository setup
+
++ Allow GitHub Actions to create pull requests. If pull requests created with
+  `GITHUB_TOKEN` do not start the required checks, give the `Prepare release`
+  workflow a narrowly scoped GitHub App token instead.
++ Under *Settings > Releases*, enable release immutability before the first
+  automated release. It protects the canonical assets and the `vX.Y.Z` tag that
+  PyPI and Zenodo consume. It applies only to releases created after it is
+  enabled. See
+  #link("https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes")[GitHub's immutable release settings].
++ Under *Settings > Rules > Rulesets*, create an active tag ruleset for `*-v*`
+  with *Restrict updates* and *Restrict deletions*. Leave *Restrict creations*
+  disabled so that the workflow can create new component tags and maintainers
+  can push single-crate tags. Release immutability protects only the canonical
+  tag.
++ Create the `release-tag`, `crates-io`, `pypi`, `github-release`, `zenodo` and
+  `zenodo-sandbox` environments, and restrict them to the protected release
+  path. Required reviewers add a manual gate. Leave them off the publishing
+  environments if releases should run unattended once the tag exists.
++ Configure crates.io Trusted Publishing for every public crate, using
+  `.github/workflows/release.yml` and the `crates-io` environment. crates.io
+  can only add a Trusted Publisher to a crate that already exists, so new
+  names need the bootstrap described below.
++ Configure PyPI Trusted Publishing for the `gammaloop` project, using
+  `.github/workflows/release.yml` and the `pypi` environment.
++ Create separate Zenodo personal access tokens on
+  #link("https://zenodo.org/")[production] and
+  #link("https://sandbox.zenodo.org/")[sandbox]. Give each token only the
+  `deposit:write` and `deposit:actions` scopes. Store each one as the
+  `ZENODO_TOKEN` secret of its own environment (`zenodo` or `zenodo-sandbox`).
+  Never use a token on the other service or as a repository-wide secret.
++ In the `alphaloop` community settings on both services, set the submission
+  policy to let curators, managers and owners publish without review. The
+  token owner must be an owner of both communities.
+
+== Zenodo sandbox and historical migration
+
+Run the `Zenodo sandbox` workflow from `main` before the first production
+deposit, and again after any change to Zenodo metadata or automation. It
+packages the current sources and publishes test versions, suffixed with the
+run number, on Zenodo Sandbox. It then audits their files, metadata, DOI
+relations and community membership. The sandbox is a separate service, so a
+successful run creates nothing in production.
+
+After a successful sandbox run, run the production `Zenodo backfill` workflow
+once, from a reviewed `main` commit. It reads
+#link("../../.zenodo/backfill.json")[`.zenodo/backfill.json`] and creates the
+historical versions in chronological order. It starts independent Spenso and
+Idenso lineages and adopts the existing Linnet lineage.
+
+The backfill covers every family that has a production baseline. FeynKit has
+none: its first automated release starts a new concept record. Normal releases
+refuse to publish until every production baseline in
+#link("../../.zenodo/records.json")[`.zenodo/records.json`] exists. The
+backfill must therefore finish before the first automated release.
+
+Then download the backfill result artifact and record the new concept record
+IDs in `.zenodo/records.json`, in a follow-up pull request. Add the same
+concept DOIs to the matching citation files. Do the same for FeynKit after its
+first release, keeping its `production_baseline_version` null: it stays out of
+the backfill, and a recorded concept forbids releases from starting another.
+Each family carries a stable marker, so retries find the new lineages even
+before that follow-up is merged.
+
+A family's next release needs a new version if its own registry entry,
+metadata, citation file or archived paths changed since its last component
+tag. Recording a concept changes only that family's entry and citation file,
+so only that family needs a new version.
+
+== Normal release
+
++ Review the draft pull request opened by `Prepare release`. Check its
+  versions and complete the release entries of the hand-maintained Typst
+  changelogs (`crates/*/CHANGELOG.typ`) in the same pull request; release-plz
+  does not write changelogs. Then mark it ready for review.
++ Merge it after CI passes.
++ Run the `Release` workflow on `main` with the new version, without the `v`
+  prefix, and with a blank crate.
++ Approve the protected environments if repository policy requires it.
+
+A maintainer can also start the same workflow by pushing an annotated
+`vX.Y.Z` tag. The manual run is preferred, because it creates the tag only
+after the package gates pass. From the tag onwards, everything is published
+automatically, with no per-release Zenodo form to fill in.
+
+Never move or reuse a release tag or a published version.
+
+Each publishing stage can be retried safely. The GitHub release stores the
+gated Python distributions before PyPI receives them, so an interrupted PyPI
+upload resumes with the original bytes. A file that already exists on a
+registry must match the canonical release artifact. For crates, the contents
+must match once Cargo's generated VCS and lock metadata is removed. If the
+contents differ, or crates.io lists the version as yanked, the release stops
+and the version must be bumped.
+
+== First release migration
+
+The existing releases predate this process and must not be moved. The first
+automated release must advance every family beyond its production baseline:
+
+#table(
+  columns: (1fr, 1fr, 1fr),
+  table.header([Family], [Production baseline], [Prepared version]),
+  [GammaLoop and monorepo], [`0.3.4`], [`0.3.5`],
+  [Spenso], [`0.6.0`], [`0.7.0`],
+  [Idenso], [`0.3.0`], [`0.4.0`],
+  [Vakint], [`0.1.2`], [`0.2.0`],
+  [Linnet], [`0.17.0`], [`0.18.0`],
+  [FeynKit], [none], [`0.1.0`],
+)
+
+A changed crate whose current version is already on crates.io also needs a new
+version.
+
+Twenty-two public crates are not yet registered on crates.io:
+
+- the Symbolica helpers: `symbolica-notation`, `symbolica-utils`,
+  `symbolica-data`;
+- the Linnet companions: `kurvst`, `linnest`, `linnet-render-py`;
+- `three-dimensional-reps`;
+- the eleven FeynKit crates: `feynkit-tropical`, `feynkit-model`,
+  `feynkit-kinematics`, `feynkit-ufo`, `feynkit-observables`, `feynkit-graph`,
+  `feynkit-cff`, `feynkit-amplitude`, `feynkit-tensor`, `feynkit-generator`,
+  `feynkit`;
+- the GammaLoop crates: `gammaloop-tracing-filter-macros`,
+  `gammaloop-tracing-filter`, `gammalooprs`, `gammaloop-api`.
+
+To bootstrap them:
+
++ Merge the first release pull request.
++ From that exact, clean `main` commit, use a maintainer token to publish every
+  crate version that is not yet on crates.io, the way the workflow does:
+
+  ```sh
+  python3 .github/scripts/strip_workspace_hack.py $PUBLISH_CRATES
+  cargo publish --no-verify --allow-dirty --package symbolica-notation ...
+  git checkout -- Cargo.lock crates/*/Cargo.toml
+  ```
+
+  Pass one `--package` for each crate in `PUBLISH_CRATES`. Cargo publishes them
+  in dependency order and waits for each to reach the index before publishing
+  its dependants. If it stops partway, rerun it with only the crates still
+  missing.
++ Register Trusted Publishers for the new names.
++ Run the `Release` workflow. It checks the crate archives already published,
+  skips them, and goes on to PyPI, the tags, the GitHub release and Zenodo.
+
+Publishing the whole chain by hand means crates.io Trusted Publishing never
+has to create a new package name. Later releases do not need this bootstrap.
+
+== Zenodo integration boundary
+
+All Zenodo network operations live in
+#link("../../.github/scripts/zenodo.py")[`.github/scripts/zenodo.py`]. It
+currently uses Zenodo's legacy deposition API, which Zenodo
+#link("https://help.zenodo.org/docs/about/whats-changed/")[plans to deprecate].
+Keep the record manifest and the workflow payload independent of that API.
+The client can then move to Zenodo's replacement API without changing release
+tags or creating replacement DOI lineages.

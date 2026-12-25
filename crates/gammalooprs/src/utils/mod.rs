@@ -6462,7 +6462,8 @@ pub fn external_energy_atom_from_index(index: EdgeIndex) -> Atom {
 
 pub mod newton_solver;
 use include_dir::{Dir, include_dir};
-static BUILTIN_MODELS: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../assets/models/json");
+/// Built-in JSON models, one `<name>/<name>.json` per model plus its restriction cards.
+pub static BUILTIN_MODELS: Dir = include_dir!("$CARGO_MANIFEST_DIR/assets/models/json");
 
 pub fn load_generic_model(name: &str) -> Model {
     if let Some(file) = BUILTIN_MODELS.get_file(format!("{}/{}.json", name, name)) {

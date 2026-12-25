@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 description = "Generation of CFF and LTD three-dimensional loop-energy representations."
-license = "MIT OR Apache-2.0"
+license.workspace = true
+repository.workspace = true
 
 [lib]
 name = "three_dimensional_reps"

@@ -7,6 +7,7 @@ mod config;
 mod curves;
 pub use config::Config;
 mod interactive;
+pub use interactive::INTERACTIVE_SCRIPT;
 mod labels;
 mod marks;
 mod output;

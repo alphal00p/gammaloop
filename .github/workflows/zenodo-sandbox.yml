@@ -1,0 +1,203 @@
+name: Zenodo sandbox
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Prepare sandbox deposits
+    if: github.repository == 'alphal00p/gammaloop' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    outputs:
+      # Rerunning only the publish job must download this attempt's payload.
+      artifact: ${{ steps.artifact.outputs.name }}
+    steps:
+      - name: Check out dispatched main commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Install Rust packaging tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          cargo --version
+
+      - name: Resolve immutable source
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          version="$(cargo metadata --format-version 1 --no-deps --locked | \
+            jq --raw-output '.packages[] | select(.name == "gammaloop-api") | .version')"
+          test -n "${version}"
+          source_date_epoch="$(git show --no-patch --format=%ct "${GITHUB_SHA}")"
+          {
+            echo "version=${version}"
+            echo "SOURCE_DATE_EPOCH=${source_date_epoch}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "SOURCE_DATE_EPOCH=${source_date_epoch}" >> "${GITHUB_ENV}"
+
+      - name: Read the release crate list
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Package exactly the crates, in the order, that the release workflow publishes.
+          publish_crates="$(python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+          block = re.search(r"^  PUBLISH_CRATES: >-\n((?:    [a-z0-9-]+\n)+)", workflow, re.M)
+          if block is None:
+              raise SystemExit("release.yml has no PUBLISH_CRATES block")
+          print(" ".join(block.group(1).split()))
+          PY
+          )"
+          test -n "${publish_crates}"
+          echo "PUBLISH_CRATES=${publish_crates}" >> "${GITHUB_ENV}"
+
+      - name: Generate crate archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          crate_count="$(wc -w <<< "${PUBLISH_CRATES}")"
+          cargo metadata --format-version 1 --no-deps --locked > /tmp/zenodo-metadata.json
+          # cargo package writes archives to <target-dir>/package, which
+          # CARGO_TARGET_DIR or Cargo configuration may move.
+          package_dir="$(jq --raw-output '.target_directory' /tmp/zenodo-metadata.json)/package"
+          mkdir -p release-dist "${package_dir}"
+          find "${package_dir}" -type f -name '*.crate' -delete
+          find release-dist -maxdepth 1 -type f -name '*.crate' -delete
+
+          # Package exactly as the release workflow does: without the private
+          # workspace-hack crate, in one invocation that resolves the crates'
+          # dependencies on each other through a local registry overlay.
+          python3 .github/scripts/strip_workspace_hack.py ${PUBLISH_CRATES}
+          package_args=()
+          for crate in ${PUBLISH_CRATES}; do
+            package_args+=(--package "${crate}")
+          done
+          cargo package --no-verify --allow-dirty "${package_args[@]}"
+          git checkout -- Cargo.lock crates/*/Cargo.toml
+
+          for crate in ${PUBLISH_CRATES}; do
+            version="$(jq --raw-output --arg crate "${crate}" \
+              '.packages[] | select(.name == $crate) | .version' /tmp/zenodo-metadata.json)"
+            test -n "${version}"
+            generated_archive="${package_dir}/${crate}-${version}.crate"
+            test -f "${generated_archive}"
+            cp "${generated_archive}" "release-dist/${crate}-${version}.crate"
+          done
+
+          test "$(find release-dist -maxdepth 1 -type f -name '*.crate' | wc -l)" -eq "${crate_count}"
+          git diff --exit-code -- Cargo.lock crates/*/Cargo.toml
+
+      - name: Build GammaLoop source distribution
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          maturin-version: v1.11.5
+          args: --out release-dist
+
+      - name: Verify and checksum source assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          crate_count="$(wc -w <<< "${PUBLISH_CRATES}")"
+          test "$(find release-dist -maxdepth 1 -type f -name '*.crate' | wc -l)" -eq "${crate_count}"
+          test "$(find release-dist -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 1
+          test "$(find release-dist -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 0
+          checksum_file="$(mktemp)"
+          (
+            cd release-dist
+            find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | sort | \
+              while IFS= read -r asset; do sha256sum "${asset}"; done > "${checksum_file}"
+          )
+          mv "${checksum_file}" release-dist/SHA256SUMS
+          (cd release-dist && sha256sum --check SHA256SUMS)
+
+      - name: Prepare Zenodo payload
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/zenodo.py prepare \
+            --release-version "${RELEASE_VERSION}" \
+            --release-tag "sandbox-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --release-commit "${GITHUB_SHA}" \
+            --assets-dir release-dist \
+            --output-dir zenodo-payload \
+            --plan zenodo-payload/plan.json \
+            --version-suffix "${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+
+      - name: Name Zenodo sandbox payload
+        id: artifact
+        shell: bash
+        run: echo "name=zenodo-sandbox-payload-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload Zenodo sandbox payload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: zenodo-payload/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish sandbox deposits
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: zenodo-sandbox
+      cancel-in-progress: false
+    environment:
+      name: zenodo-sandbox
+      url: https://sandbox.zenodo.org/
+    steps:
+      - name: Check out dispatched main commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Download Zenodo sandbox payload
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.prepare.outputs.artifact }}
+          path: zenodo-payload
+
+      - name: Publish Zenodo sandbox deposits
+        shell: bash
+        env:
+          ZENODO_API_URL: https://sandbox.zenodo.org/api
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/zenodo.py publish \
+            --plan zenodo-payload/plan.json
+
+      - name: Audit published Zenodo sandbox deposits
+        shell: bash
+        env:
+          ZENODO_API_URL: https://sandbox.zenodo.org/api
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/zenodo.py audit \
+            --plan zenodo-payload/plan.json

@@ -1,10 +1,11 @@
 [package]
 name = "spenso"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "A tensor (n-dim array) network, iterating, and contraction (using automatic abstract index matching) library."
 documentation = "https://docs.rs/spenso/latest/spenso/"
-license = "MIT OR Apache-2.0"
+license.workspace = true
+repository.workspace = true
 keywords = ["contraction", "tensors"]
 
 [package.metadata.docs.rs]
@@ -93,6 +94,8 @@ serde_json = "1.0"
 default = ["native"]
 native = [
   "linnet/default",
+  # Spenso always links Symbolica through symbolica-notation, which needs a backend.
+  "symbolica-notation/native",
   "symbolica?/integer-gmp",
   "symbolica?/float-mpfr",
   "symbolica-utils?/default",
@@ -124,6 +127,7 @@ symbolica = [
 ]
 wasm = [
   "linnet/wasm",
+  "symbolica-notation/wasm",
   "symbolica?/wasm",
   "symbolica-utils?/wasm",
   "symbolica-typst-plugin?/wasm",

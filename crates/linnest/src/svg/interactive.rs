@@ -1,5 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Browser script that drives the identity links of an interactive Linnest SVG.
+///
+/// [`Scene::interactive_svg`](super::Scene::interactive_svg) inlines it into standalone SVG
+/// output; notebook hosts that render several scenes in one document load it once instead.
+pub const INTERACTIVE_SCRIPT: &str = include_str!("interactive.js");
+
 impl super::Scene {
     /// Decorate only the identity links emitted by Linnest, leaving its drawing intact.
     pub fn interactive_svg(svg: &str) -> Result<String, String> {
@@ -98,7 +104,7 @@ impl super::Scene {
             format!(
                 "<style>{}</style><script><![CDATA[{}]]></script>",
                 include_str!("interactive.css"),
-                include_str!("interactive.js")
+                INTERACTIVE_SCRIPT
             ),
         ));
         edits.sort_by_key(|(range, _)| range.start);
