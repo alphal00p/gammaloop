@@ -26,8 +26,8 @@ cargo add spenso --path /path/to/gammaloop/crates/spenso
 cargo add symbolica@3.0.1 --no-default-features
 ```
 
-Copy the checkout’s `[patch.crates-io]` dependency overrides into your `Cargo.toml`
-so all tensor crates share one Symbolica build. Replace `src/main.rs` with:
+All tensor crates then resolve the same crates.io Symbolica release and share
+one Symbolica build. Replace `src/main.rs` with:
 
 // docs-example: compile idenso-rust-quickstart
 ```rust

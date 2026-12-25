@@ -71,20 +71,6 @@
 
   cargoVendorDirForLock = cargoLock: craneLib.vendorCargoDeps {
     inherit cargoLock;
-    overrideVendorGitCheckout = packages: drv:
-      if lib.any (package: package.name == "symbolica-typst-plugin") packages
-      then
-        drv.overrideAttrs (_: {
-          # Fetch the exact Cargo.lock revision even if upstream branches move;
-          # the archive has the same contents as the Git checkout.
-          src = builtins.fetchTree {
-            type = "github";
-            owner = "symbolica-dev";
-            repo = "symbolica-typst-plugin";
-            rev = lib.last (lib.splitString "#" (builtins.head packages).source);
-          };
-        })
-      else drv;
     overrideVendorCargoPackage = package: drv:
       if package.name == "symbolica" && package.version == "3.0.0"
       then
