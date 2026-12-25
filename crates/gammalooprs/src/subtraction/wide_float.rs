@@ -14,7 +14,7 @@ use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
 use itertools::Itertools;
 use spenso::algebra::algebraic_traits::IsZero;
-use symbolica::domains::float::Real;
+use symbolica::domains::float::{Numeric, Real};
 
 use super::DamperNumber;
 use crate::utils::{F, FloatLike};
@@ -90,7 +90,9 @@ pub(super) fn scale_pow2_in_place<T: FloatLike>(value: &mut F<T>, mut shift: i64
 ///
 /// A finite non-zero mantissa has a magnitude in `[1, 2)`, so products and quotients round like
 /// those of the mantissas and never overflow or underflow, and a sum rounds like the sum of the
-/// mantissas aligned to the larger one. Zero and non-finite values take the exponent zero.
+/// mantissas aligned to the larger one. Zero and non-finite values take the exponent zero, and a
+/// non-finite value propagates through every sum as in the precision of its mantissa, rather than
+/// vanishing beside a summand of a larger exponent.
 #[derive(Clone, Debug)]
 pub(super) struct WideFloat<T: FloatLike> {
     mantissa: F<T>,
@@ -157,6 +159,95 @@ impl<T: FloatLike> WideFloat<T> {
         self.mantissa < self.mantissa.zero()
     }
 
+    /// The error-free sum `self + rhs = s + e` of the rounded sum `s` and its rounding error `e`
+    /// (TwoSum).
+    ///
+    /// A [`WideFloat`] sum rounds to nearest like the sum of the aligned mantissas, with no
+    /// overflow or underflow, so `e` is exact wherever the mantissas round to nearest, as in
+    /// binary64 and in arbitrary precision, whatever the exponents of the summands: even the
+    /// finite `±f64::MAX` of binary64 have the exact sum `±2^1025 (1 - 2^-53)`. Double-double
+    /// precision keeps the error of its limbs.
+    pub(super) fn two_sum(&self, rhs: &Self) -> (Self, Self) {
+        let sum = self + rhs;
+        let rhs_part = &sum - self;
+        let self_part = &sum - &rhs_part;
+        let error = &(self - &self_part) + &(rhs - &rhs_part);
+        (sum, error)
+    }
+
+    /// The error-free sum of [`Self::two_sum`] where `|self| ≥ |rhs|` or `self` is zero
+    /// (FastTwoSum).
+    fn fast_two_sum(&self, rhs: &Self) -> (Self, Self) {
+        let sum = self + rhs;
+        let error = rhs - &(&sum - self);
+        (sum, error)
+    }
+
+    /// The error-free product `self · rhs = p + e` of the rounded product `p` and its rounding
+    /// error `e` (TwoProd), from the fused `mul_add` of the mantissas in `[1, 2)`.
+    ///
+    /// `e` is exact wherever `mul_add` rounds once to nearest, as for binary64 and arbitrary
+    /// precision: it is a multiple of the square of the ulp of `[1, 2)`, below half an ulp of `p`,
+    /// and never underflows. Double-double precision rounds its product and `mul_add` alike,
+    /// which leaves `e = 0`, the error of its limbs.
+    pub(super) fn two_product(&self, rhs: &Self) -> (Self, Self) {
+        let product = self.mantissa.clone() * &rhs.mantissa;
+        let error = self.mantissa.mul_add(&rhs.mantissa, &-&product);
+        let exponent = self.exponent + rhs.exponent;
+        (
+            Self::normalized(product, exponent),
+            Self::normalized(error, exponent),
+        )
+    }
+
+    /// The sum of `terms` within an ulp of itself, which carries the exact sign of the exact sum.
+    ///
+    /// The terms grow a nonoverlapping expansion of their exact sum by [`Self::two_sum`]
+    /// (Grow-Expansion), which Compress renormalizes so that its largest component approximates
+    /// the exact sum within an ulp of that component, see J. R. Shewchuk, Adaptive precision
+    /// floating-point arithmetic and fast robust geometric predicates, Discrete Comput. Geom. 18
+    /// (1997) 305, Theorem 23. That component is zero only for a vanishing sum, unlike a sum
+    /// rounded term by term, which can round a cancellation of the leading terms onto zero or past
+    /// it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `terms` is empty.
+    pub(super) fn exact_sum(terms: impl IntoIterator<Item = Self>) -> Self {
+        let mut expansion: Vec<Self> = Vec::new();
+        for term in terms {
+            let carry = expansion.iter_mut().fold(term, |carry, component| {
+                let (sum, error) = carry.two_sum(component);
+                *component = error;
+                sum
+            });
+            expansion.push(carry);
+        }
+        let mut carry = expansion.pop().expect("an exact sum has at least one term");
+        let mut compressed = Vec::with_capacity(expansion.len());
+        for component in expansion.iter().rev() {
+            let (sum, error) = carry.fast_two_sum(component);
+            if error.is_zero() {
+                carry = sum;
+            } else {
+                compressed.push(sum);
+                carry = error;
+            }
+        }
+        compressed
+            .iter()
+            .rev()
+            .fold(carry, |carry, component| component.fast_two_sum(&carry).0)
+    }
+
+    /// `a b - c d` within an ulp of itself, with the exact sign of the exact difference: the
+    /// [`Self::exact_sum`] of the [`Self::two_product`]s.
+    pub(super) fn difference_of_products(a: &Self, b: &Self, c: &Self, d: &Self) -> Self {
+        let (left, left_error) = a.two_product(b);
+        let (right, right_error) = c.two_product(d);
+        Self::exact_sum([left, left_error, -right, -right_error])
+    }
+
     /// The value in the precision of the mantissa, which rounds only where it leaves the exponent
     /// range of that precision.
     pub(super) fn to_float(&self) -> F<T> {
@@ -211,6 +302,13 @@ impl<T: FloatLike> Add for &WideFloat<T> {
         }
         if self.is_zero() {
             return rhs.clone();
+        }
+        if !is_finite(&self.mantissa) || !is_finite(&rhs.mantissa) {
+            // A non-finite summand has the exponent zero, and is never negligible.
+            return WideFloat {
+                mantissa: self.mantissa.clone() + &rhs.mantissa,
+                exponent: 0,
+            };
         }
         let (large, small) = if self.exponent >= rhs.exponent {
             (self, rhs)
@@ -561,18 +659,37 @@ impl<'s, T: FloatLike> Mul<&WideFloat<T>> for WideSeries<'s, T> {
 ///
 /// Unlike a product with the reciprocal series, it divides every coefficient by the scalar `d_0`
 /// directly, so `q₀ = n₀/d₀` is correctly rounded, and it never forms the powers of the
-/// derivatives of the denominator that a reciprocal carries: a quotient whose derivatives vanish
-/// keeps them exactly zero.
+/// derivatives of the denominator that a reciprocal carries.
+///
+/// The term `q₀ d_p` of the constant `i = 0` takes the exact `n₀/d₀` rather than its rounding `q₀`,
+/// `n_p - (n₀/d₀) d_p = (n_p d₀ - n₀ d_p)/d₀`, whose
+/// [`difference_of_products`](WideFloat::difference_of_products) keeps the exact sign and the
+/// leading digits of the cancellation. A quotient of proportional series, `n = c d`, then keeps
+/// exactly vanishing derivatives wherever `n_p d₀` and `n₀ d_p` are equal products, also where
+/// `c` has no finite binary expansion: along `d = 22(1 + 2^600 t)` and `n = -15(1 + 2^600 t)`, the
+/// rounded `q₀ = -15/22` would leave `q₁ = 2^600 (n₀/d₀ - q₀) = -5·2^547/11` in binary64.
 impl<'s, T: FloatLike> Div<&WideSeries<'s, T>> for WideSeries<'s, T> {
     type Output = Self;
 
     fn div(self, rhs: &Self) -> Self {
         let denominator = &rhs.coefficients[0];
+        let leading = self.coefficients[0].clone();
         let mut quotient = self.coefficients;
         for &p in &self.shape.by_degree {
-            let mut remainder = quotient[p].clone();
-            for &(i, j) in &self.shape.products[p] {
-                if quotient[i].is_zero() || rhs.coefficients[j].is_zero() {
+            let products = &self.shape.products[p];
+            let mut remainder = match products.iter().find(|&&(i, _)| i == 0) {
+                Some(&(_, j)) if !leading.is_zero() && !rhs.coefficients[j].is_zero() => {
+                    &WideFloat::difference_of_products(
+                        &quotient[p],
+                        denominator,
+                        &leading,
+                        &rhs.coefficients[j],
+                    ) / denominator
+                }
+                _ => quotient[p].clone(),
+            };
+            for &(i, j) in products {
+                if i == 0 || quotient[i].is_zero() || rhs.coefficients[j].is_zero() {
                     continue;
                 }
                 remainder -= &(&quotient[i] * &rhs.coefficients[j]);
@@ -663,5 +780,43 @@ mod tests {
         assert_eq!((&product / &huge).to_float(), F(2.0_f64.powi(1000)));
         let difference = &product - &(&product * &one);
         assert!(difference.is_zero());
+    }
+
+    /// The error-free sum and product keep every bit of binary64 summands and factors whatever
+    /// their exponents: `f64::MAX + f64::MAX` has no rounding error beyond the binary64 range, the
+    /// sum `1 + 2^-60` the error `2^-60`, and the product `3(1 + 2^-52)` the rounding `3 + 2^-50`
+    /// and the error `-2^-52`. The exact sum keeps the sign of a cancellation: summed term by term,
+    /// `-(2^-53 - 2^-106) - (1 - 2^-53)` rounds to `-1`, and the sum of `1` vanishes rather than
+    /// keeping `2^-106`. A non-finite summand never vanishes beside one of a larger exponent.
+    #[test]
+    fn error_free_transformations_keep_every_bit() {
+        let wide = |x: f64| WideFloat::new(F(x));
+        let pow2 = |exponent: i32| 2.0_f64.powi(exponent);
+        let max = wide(f64::MAX);
+        let (sum, error) = max.two_sum(&max);
+        assert_eq!((sum.mantissa, sum.exponent), (F(2.0 - pow2(-52)), 1024));
+        assert!(error.is_zero());
+        let (sum, error) = wide(1.0).two_sum(&wide(pow2(-60)));
+        assert_eq!((sum.to_float(), error.to_float()), (F(1.0), F(pow2(-60))));
+        let (product, error) = wide(1.0 + pow2(-52)).two_product(&wide(3.0));
+        assert_eq!(
+            (product.to_float(), error.to_float()),
+            (F(3.0 + pow2(-50)), F(-pow2(-52)))
+        );
+
+        let terms = [-(pow2(-53) - pow2(-106)), -(1.0 - pow2(-53)), 1.0];
+        assert_eq!(terms.iter().sum::<f64>(), 0.0);
+        let sum = WideFloat::exact_sum(terms.map(wide));
+        assert_eq!((sum.mantissa, sum.exponent), (F(1.0), -106));
+        let edge = [product.clone(), error.clone(), -product, -error];
+        assert!(WideFloat::exact_sum(edge).is_zero());
+
+        let large = wide(pow2(1000));
+        assert_eq!((&large + &wide(f64::INFINITY)).to_float(), F(f64::INFINITY));
+        assert!((&large - &wide(f64::NAN)).to_float().0.is_nan());
+        assert_eq!(
+            (&wide(f64::NEG_INFINITY) + &large).to_float(),
+            F(f64::NEG_INFINITY)
+        );
     }
 }
