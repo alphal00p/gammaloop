@@ -430,9 +430,12 @@
     const lastRunCode = new WeakMap();
     const currentCode = (island) => {
       const editor = island.querySelector(sourceSelector);
-      const dom = editor?.shadowRoot?.querySelector(".cm-editor");
+      // Prose cells have no source editor and cannot be edited. Marimo consumes
+      // their source element, so a rerun of dynamic prose keeps its last code.
+      if (!editor) return lastRunCode.get(island) ?? "";
+      const dom = editor.shadowRoot?.querySelector(".cm-editor");
       return notebookIntegration?.editorSource(dom) ?? editedCode.get(Number(island.dataset.cellIdx))
-        ?? JSON.parse(editor?.dataset.initialValue || '""');
+        ?? JSON.parse(editor.dataset.initialValue || '""');
     };
     const markEdited = (island, code) => {
       if (code === lastRunCode.get(island)) delete island.dataset.notebookEdited;

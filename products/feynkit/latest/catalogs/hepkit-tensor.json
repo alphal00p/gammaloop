@@ -1,0 +1,323 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "hepkit-tensor",
+    "package": "feynkit-py",
+    "title": "FeynKit hepkit-tensor",
+    "version": "0.1.0",
+    "language": "python",
+    "features": [
+      "native",
+      "ufo",
+      "python-stubs"
+    ]
+  },
+  "root": {
+    "id": "hepkit-tensor",
+    "title": "FeynKit Python API",
+    "docs": {
+      "format": "python-docstring",
+      "body": "Tensor reduction of loop-momentum numerators onto metric and external-vector structures.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community import hepkit as hep\n>>> reducer = hep.TensorReducer(S(\"D\"))"
+    },
+    "summary": "Tensor reduction of loop-momentum numerators onto metric and external-vector structures.",
+    "since": null,
+    "keywords": [],
+    "source": null,
+    "items": {},
+    "scopes": {
+      "exports": {
+        "id": "exports",
+        "title": "Module exports",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "TensorReducer": {
+            "id": "TensorReducer",
+            "name": "TensorReducer",
+            "title": "TensorReducer",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Project Lorentz-tensor integrands onto Spenso invariants.\n\nThe reducer implements the symmetry-orbit form of the orthogonal\nWeingarten projector. Repeated loop and projector momenta are kept in\ncompact contraction classes, making the common rank-20 vacuum projections\npractical without constructing the full ``19!!`` pairing matrix.\nFully contracted projectors yield scalar ``spenso::dot`` invariants. If\nprojector indices remain free, the returned expression retains them as\nexplicit ``spenso::g`` tensors. Keep mixed high-rank reductions symbolic\nin ``D`` until afterward: at fixed positive integer dimension below half\nthe rank, dimension-specific identities make the universal metric basis\nsingular. The all-equal isotropic fast path remains well defined.\nFor denominators depending on external momenta, add an independent basis\nwith the ``external`` constructor keyword. Only the transverse components are then\nrotationally averaged; odd total ranks need not vanish.\n\nExamples\n--------\nAverage a rank-two vacuum numerator over the loop direction. The result\nis proportional to the metric tensor times ``k.k / D``.\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica.community.tensor import TensorName, Representation, PortPattern, TensorPattern\n>>> D, mu, nu = S(\"D\", \"mu\", \"nu\")\n>>> k, p = (TensorName.vector(\"hep_reducer_docs::\" + name).to_expression() for name in (\"k\", \"p\"))\n>>> lorentz = Representation.mink(D)\n>>> reducer = hep.TensorReducer(D, integrated=[k(PortPattern.exact(lorentz))])\n>>> numerator = k(PortPattern.exact(lorentz, mu)) * k(PortPattern.exact(lorentz, nu))\n>>> projected = reducer.reduce(numerator)\n\nParameters\n----------\ndimension : Expression\n    Lorentz-space dimension, commonly ``D`` or ``4 - 2*eps``."
+            },
+            "summary": "Project Lorentz-tensor integrands onto Spenso invariants.",
+            "signature": "class TensorReducer:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "dimension",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the configured Lorentz-space dimension.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\n>>> assert reducer.dimension == D"
+                },
+                "signature": "def dimension(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Configure the integrated momenta and independent external basis.\n\nBare symbols and ``TensorName`` entries in ``integrated`` select every\nvector with that head. Compact vector expressions select one exact\nmomentum, including its scalar arguments. External entries are compact\nvectors and take precedence over integrated-head selections.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\n>>> reducer = hep.TensorReducer(D, integrated=[k])\n>>> reducer = hep.TensorReducer(D, integrated=[k(PortPattern.exact(lorentz))], external=[p(PortPattern.exact(lorentz))])\n\nParameters\n----------\ndimension : Expression\n    Lorentz-space dimension used by every ``spenso::mink`` slot.\nintegrated : sequence of TensorName or Expression or TensorExpression, optional\n    Whole vector heads or exact compact vectors to integrate.\nexternal : sequence of Expression or TensorExpression, optional\n    Independent compact vectors in the denominator's external basis."
+                },
+                "signature": "def __new__(cls, dimension: Expression, *, integrated: Sequence[symbolica.community.tensor.TensorName | symbolica.Expression | symbolica.community.tensor.TensorExpression] = (), external: Sequence[symbolica.Expression | symbolica.community.tensor.TensorExpression] = ()) -> TensorReducer:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Lorentz-space dimension used by every ``spenso::mink`` slot."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "integrated",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whole vector heads or exact compact vectors to integrate."
+                    },
+                    "signature": "Sequence[symbolica.community.tensor.TensorName | symbolica.Expression | symbolica.community.tensor.TensorExpression]",
+                    "default": "()",
+                    "members": []
+                  },
+                  {
+                    "name": "external",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Independent compact vectors in the denominator's external basis."
+                    },
+                    "signature": "Sequence[symbolica.Expression | symbolica.community.tensor.TensorExpression]",
+                    "default": "()",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "feynkit",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a reducer that selects every ``gammalooprs::Q`` tensor.\n\nThis is the convenient constructor for vacuum numerators produced by\nHEP native Feynman-rule generator. It selects the entire\n``gammalooprs::Q`` head and is therefore intended for pure vacuum\nnumerators, where every such momentum is integrated. If a graph still\ncontains external ``gammalooprs::Q`` tensors, construct a reducer\nwith exact compact vectors in ``integrated`` for its internal\nmomenta instead.\n\nExamples\n--------\nThe equivalent explicit selector shows which momentum head is integrated:\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> vacuum_diagram = model.process([], []).generate_diagrams(loops=2).diagrams[0]\n>>> reducer = hep.TensorReducer(E(\"4\"), integrated=[E(\"gammalooprs::Q\")])\n>>> reduced = reducer.reduce(vacuum_diagram.numerator_expression().to_expression())\n\nParameters\n----------\ndimension : Expression\n    Lorentz-space dimension used by every ``spenso::mink`` slot. It\n    must match the dimension carried by the input expression."
+                },
+                "signature": "def feynkit(dimension: Expression) -> TensorReducer:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Lorentz-space dimension used by every ``spenso::mink`` slot. It must match the dimension carried by the input expression."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "with_pairing_limit",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Set the labeled-pairing budget for unsymmetrized or free-index output.\n\nSymmetric contraction-orbit paths do not consume this budget.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\n>>> reducer = reducer.with_pairing_limit(200_000)\n\nParameters\n----------\nlimit : int\n    Maximum number of labeled perfect matchings to enumerate."
+                },
+                "signature": "def with_pairing_limit(self, limit: int) -> TensorReducer:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "limit",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Maximum number of labeled perfect matchings to enumerate."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "with_pairing_product_limit",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Set the relative-pairing budget for residual free-index output.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\n>>> reducer = reducer.with_pairing_product_limit(150_000_000)\n\nParameters\n----------\nlimit : int\n    Maximum Cartesian product of internal and projector matchings."
+                },
+                "signature": "def with_pairing_product_limit(self, limit: int) -> TensorReducer:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "limit",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Maximum Cartesian product of internal and projector matchings."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "with_output_term_limit",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Set the maximum number of distinct invariant output terms.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\n>>> reducer = reducer.with_output_term_limit(20_000)\n\nParameters\n----------\nlimit : int\n    Maximum compact contraction classes to materialize."
+                },
+                "signature": "def with_output_term_limit(self, limit: int) -> TensorReducer:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "limit",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Maximum compact contraction classes to materialize."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "reduce",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Reduce a numerator to a TensorExpression with its ordered interface.\n\nRank-one tensors must carry a final ``spenso::mink(D,index)`` argument.\nFully contracted projectors are returned as scalar ``spenso::dot``\ninvariants. Residual free projector pairs remain explicit\n``spenso::g`` tensors; this method intentionally does not reject\ntensor-valued output. Compact dots between an integrated vector and a\nspectator are reduced directly, including nonnegative integer powers.\nDots between integrated vectors or with declared external basis vectors\nremain scalar invariants. Negative or noninteger powers of spectator\ncontractions are rejected. Odd-rank vacuum tensors vanish while retaining\ntheir output interface.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\nA rank-two vacuum projection becomes a product of dot products divided\nby the dimension:\n\n>>> from symbolica import S\n>>> from symbolica.community import hepkit as hep\n>>> D, mu, nu = S(\"hep_docs::D\", \"hep_docs::mu\", \"hep_docs::nu\")\n>>> from symbolica.community.tensor import TensorName, Representation, PortPattern, TensorPattern\n>>> k, p = (TensorName.vector(\"hep_reducer_docs::\" + name).to_expression() for name in (\"k\", \"p\"))\n>>> lorentz, dot = Representation.mink(D), TensorPattern.dot\n>>> k_compact = k(PortPattern.exact(lorentz))\n>>> p_compact = p(PortPattern.exact(lorentz))\n>>> numerator = (\n...     k(PortPattern.exact(lorentz, mu)) * k(PortPattern.exact(lorentz, nu))\n...     * p(PortPattern.exact(lorentz, mu)) * p(PortPattern.exact(lorentz, nu))\n... )\n>>> reducer = hep.TensorReducer(D, integrated=[k_compact])\n>>> reduced = reducer.reduce(numerator)\n>>> expected = dot(k_compact, k_compact) * dot(p_compact, p_compact) / D\n>>> assert reduced.rank == 0 and reduced.axes == ()\n>>> assert reduced.to_expression() == expected\n\nParameters\n----------\nexpression : Expression or TensorExpression\n    Tensor numerator or projected tensor numerator to reduce."
+                },
+                "signature": "def reduce(self, expression: symbolica.Expression | symbolica.community.tensor.TensorExpression) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "expression",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Tensor numerator or projected tensor numerator to reduce."
+                    },
+                    "signature": "symbolica.Expression | symbolica.community.tensor.TensorExpression",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a concise description of the reducer configuration.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\n>>> print(reducer)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the reducer summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(reducer)\n\nParameters\n----------\npretty : Any\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-tensor::TensorReducer",
+              "file": "docs/api/python/hepkit-tensor.pyi",
+              "line": 23,
+              "column": 1
+            }
+          },
+          "TensorReductionError": {
+            "id": "TensorReductionError",
+            "name": "TensorReductionError",
+            "title": "TensorReductionError",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Failure while parsing or reducing a Lorentz tensor.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica.community.tensor import Representation, TensorName\n>>> D, mu = S(\"D\", \"mu\")\n>>> k = TensorName.vector(\"tensor_reduction_error_example::k\")\n>>> reducer = hep.TensorReducer(D)\n>>> try:\n...     reducer.reduce(k(Representation.mink(D)(mu)))\n... except hep.tensor.TensorReductionError as error:\n...     assert \"no integrated vectors selected\" in str(error)\n... else:\n...     raise AssertionError(\"expected a missing-selector error\")"
+            },
+            "summary": "Failure while parsing or reducing a Lorentz tensor.",
+            "signature": "class TensorReductionError(FeynkitError):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [],
+            "source": {
+              "identifier": "hepkit-tensor::TensorReductionError",
+              "file": "docs/api/python/hepkit-tensor.pyi",
+              "line": 248,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

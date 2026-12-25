@@ -1,0 +1,1498 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "hepkit-observables",
+    "package": "feynkit-py",
+    "title": "FeynKit hepkit-observables",
+    "version": "0.1.0",
+    "language": "python",
+    "features": [
+      "native",
+      "ufo",
+      "python-stubs"
+    ]
+  },
+  "root": {
+    "id": "hepkit-observables",
+    "title": "FeynKit Python API",
+    "docs": {
+      "format": "python-docstring",
+      "body": "Event observables, histogram accumulation, snapshots and rebinning.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])"
+    },
+    "summary": "Event observables, histogram accumulation, snapshots and rebinning.",
+    "since": null,
+    "keywords": [],
+    "source": null,
+    "items": {},
+    "scopes": {
+      "exports": {
+        "id": "exports",
+        "title": "Module exports",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "ObservableAccumulator": {
+            "id": "ObservableAccumulator",
+            "name": "ObservableAccumulator",
+            "title": "ObservableAccumulator",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Correlated histogram accumulator independent of GammaLoop.\n\nSettings JSON contains named quantities, selectors, and observables. Apply\npasses_selectors when collecting events, then pass all retained groups from\none independent draw together to accumulate_sample.\n\nExamples\n--------\n>>> import json\n>>> from symbolica.community import hepkit as hep\n>>> settings = json.dumps({\"quantities\": {\"pt\": {\"type\": \"particle\", \"pdgs\": [1], \"quantity\": \"PT\"}}, \"observables\": {\"pt\": {\"quantity\": \"pt\", \"kind\": \"continuous\", \"x_min\": 0, \"x_max\": 10, \"n_bins\": 2}}})\n>>> accumulator = hep.observables.ObservableAccumulator(settings)\n>>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])\n>>> accumulator.accumulate_sample([[event]])\n>>> snapshot = accumulator.snapshot()"
+            },
+            "summary": "Correlated histogram accumulator independent of GammaLoop.",
+            "signature": "class ObservableAccumulator:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "combine_same_draw",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Combine disjoint parts of one draw, not independent samples. Each part must\ncontain complete mitigation groups. Weights and mitigation have already been applied.\n\nExamples\n--------\n>>> parts = [accumulator.prepare_sample([]), accumulator.prepare_sample([])]\n>>> combined = accumulator.combine_same_draw(parts)\n>>> accumulator.accumulate_contribution(combined)\n\nParameters\n----------\nparts : list[ObservableSample]\n    Disjoint contributions from the same draw, each containing complete mitigation groups."
+                },
+                "signature": "def combine_same_draw(self, parts: Sequence[ObservableSample]) -> ObservableSample:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "parts",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Disjoint contributions from the same draw, each containing complete mitigation groups."
+                    },
+                    "signature": "Sequence[ObservableSample]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "accumulate_contribution",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Accumulate one assembled draw without recalculating quantities or weights.\nSee combine_same_draw for an example.\n\nExamples\n--------\n>>> worker = hep.observables.ObservableAccumulator('{}')\n>>> worker.accumulate_contribution(worker.prepare_sample([]))\n\nParameters\n----------\nsample : ObservableSample\n    Complete, already weighted contribution to count as one independent draw."
+                },
+                "signature": "def accumulate_contribution(self, sample: ObservableSample) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "sample",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Complete, already weighted contribution to count as one independent draw."
+                    },
+                    "signature": "ObservableSample",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "definition_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export definitions without any accumulated statistics.\n\nExamples\n--------\n>>> source = accumulator.definition_json()"
+                },
+                "signature": "def definition_json(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_definition_json",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a sparse worker from a resolved standalone or GammaLoop definition.\n\nExamples\n--------\n>>> worker = hep.observables.ObservableAccumulator.from_definition_json(accumulator.definition_json())\n\nParameters\n----------\nsource : str\n    Exported bundle definition, not a snapshot."
+                },
+                "signature": "def from_definition_json(source: str) -> ObservableAccumulator:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Exported bundle definition, not a snapshot."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "take_delta",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Transfer only new sparse statistics and reset the pending worker batch.\n\nExamples\n--------\n>>> delta = accumulator.take_delta()"
+                },
+                "signature": "def take_delta(self) -> ObservableBatchDelta:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "merge_delta",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Reduce a compatible sparse batch, for example in a tree of workers.\n\nExamples\n--------\n>>> definition = accumulator.definition_json()\n>>> worker = hep.observables.ObservableAccumulator.from_definition_json(definition)\n>>> worker.accumulate_sample([[event]])\n>>> accumulator.merge_delta(worker.take_delta())\n\nParameters\n----------\ndelta : ObservableBatchDelta\n    Independent batch to add exactly once."
+                },
+                "signature": "def merge_delta(self, delta: ObservableBatchDelta) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "delta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Independent batch to add exactly once."
+                    },
+                    "signature": "ObservableBatchDelta",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "prepare_sample",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Finalize one retained draw without accumulating its moments.\n\nExamples\n--------\n>>> contribution = accumulator.prepare_sample([[event]])\n\nParameters\n----------\nevent_groups : list[list[ObservableEvent]]\n    All retained correlated groups from one independent draw.\ncoefficient : float, optional\n    Complete finite outer sampling weight."
+                },
+                "signature": "def prepare_sample(self, event_groups: Sequence[Sequence[ObservableEvent]], coefficient: float = 1.0) -> ObservableSample:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "event_groups",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "All retained correlated groups from one independent draw."
+                    },
+                    "signature": "Sequence[Sequence[ObservableEvent]]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "coefficient",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Complete finite outer sampling weight."
+                    },
+                    "signature": "float",
+                    "default": "1.0",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "estimate_memory",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Explicitly estimate one definition's statistical storage, without allocation.\nThe JSON report excludes event-dependent buffers and allocator overhead.\n\nExamples\n--------\n>>> import json\n>>> from symbolica.community import hepkit as hep\n>>> report = hep.observables.ObservableAccumulator.estimate_memory('{\"quantity\":\"x\",\"n_bins\":100,\"covariance\":{\"type\":\"full\"}}')\n>>> assert json.loads(report)[\"bin_count\"] == 100\n\nParameters\n----------\ndefinition_json : str\n    One observable definition, not an entire processing configuration.\nresolved_discrete_bins : int, optional\n    Bin count for a process-dependent discrete domain."
+                },
+                "signature": "def estimate_memory(definition_json: str, resolved_discrete_bins: Optional[int] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "definition_json",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One observable definition, not an entire processing configuration."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "resolved_discrete_bins",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Bin count for a process-dependent discrete domain."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Compile settings, supplying explicit jet defaults when no model is present.\n\nExamples\n--------\nUsing the ``ObservableAccumulator`` class example:\n\n>>> accumulator = hep.observables.ObservableAccumulator(settings)\n\nParameters\n----------\nsettings_json : str\n    Named quantities, selectors, and observables in the Rust settings schema.\ndefault_clustered_pdgs : list[int], optional\n    Application-resolved defaults for jet definitions with no explicit PDGs."
+                },
+                "signature": "def __new__(cls, settings_json: str, default_clustered_pdgs: Optional[Sequence[int]] = None) -> ObservableAccumulator:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "settings_json",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Named quantities, selectors, and observables in the Rust settings schema."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "default_clustered_pdgs",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Application-resolved defaults for jet definitions with no explicit PDGs."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "passes_selectors",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Test active global selectors without adding a statistical sample.\n\nExamples\n--------\nUsing the ``ObservableAccumulator`` class example:\n\n>>> assert accumulator.passes_selectors(event)\n\nParameters\n----------\nevent : ObservableEvent\n    Candidate event to select before collecting a sample's retained groups."
+                },
+                "signature": "def passes_selectors(self, event: ObservableEvent) -> bool:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "event",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Candidate event to select before collecting a sample's retained groups."
+                    },
+                    "signature": "ObservableEvent",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "accumulate_sample",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Accumulate one complete independent draw; a zero coefficient still counts.\n\nExamples\n--------\nUsing the ``ObservableAccumulator`` class example:\n\n>>> accumulator.accumulate_sample([[event]], coefficient=2.0)\n\nParameters\n----------\nevent_groups : list[list[ObservableEvent]]\n    All retained groups from one draw, with mitigation confined to each group.\ncoefficient : float\n    Finite complete outer sampling weight; it is not already in event weights."
+                },
+                "signature": "def accumulate_sample(self, event_groups: Sequence[Sequence[ObservableEvent]], coefficient: float = 1.0) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "event_groups",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "All retained groups from one draw, with mitigation confined to each group."
+                    },
+                    "signature": "Sequence[Sequence[ObservableEvent]]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "coefficient",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Finite complete outer sampling weight; it is not already in event weights."
+                    },
+                    "signature": "float",
+                    "default": "1.0",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "snapshot",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return complete raw statistics.\n\nExamples\n--------\nUsing the ``ObservableAccumulator`` class example:\n\n>>> snapshot = accumulator.snapshot()\n\nRaises\n------\nObservableError\n    If pending and committed moments cannot be combined. The worker is unchanged."
+                },
+                "signature": "def snapshot(self) -> ObservableSnapshot:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "restore_snapshot",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Resume compatible raw statistics without accumulating an extra sample.\n\nExamples\n--------\nUsing the ``ObservableAccumulator`` class example:\n\n>>> accumulator.restore_snapshot(snapshot)\n\nParameters\n----------\nsnapshot : ObservableSnapshot\n    Complete raw statistics to replace the current accumulator state."
+                },
+                "signature": "def restore_snapshot(self, snapshot: ObservableSnapshot) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "snapshot",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Complete raw statistics to replace the current accumulator state."
+                    },
+                    "signature": "ObservableSnapshot",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "merge_snapshot",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Merge the complete statistics of another independent sample batch.\n\nExamples\n--------\nUsing the ``ObservableAccumulator`` class example:\n\n>>> accumulator.merge_snapshot(snapshot)\n\nParameters\n----------\nsnapshot : ObservableSnapshot\n    Compatible raw statistics to add to the current state."
+                },
+                "signature": "def merge_snapshot(self, snapshot: ObservableSnapshot) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "snapshot",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Compatible raw statistics to add to the current state."
+                    },
+                    "signature": "ObservableSnapshot",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-observables::ObservableAccumulator",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 19,
+              "column": 1
+            }
+          },
+          "ObservableBatchDelta": {
+            "id": "ObservableBatchDelta",
+            "name": "ObservableBatchDelta",
+            "title": "ObservableBatchDelta",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A compact batch of sufficient statistics, independently mergeable once.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> worker = hep.observables.ObservableAccumulator('{}')\n>>> worker.accumulate_sample([])\n>>> delta = worker.take_delta()"
+            },
+            "summary": "A compact batch of sufficient statistics, independently mergeable once.",
+            "signature": "class ObservableBatchDelta:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "sample_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Attempt count including empty draws. See the class example.\n\nExamples\n--------\n>>> assert delta.sample_count == 1"
+                },
+                "signature": "def sample_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_bytes",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Encode the compact, versioned format shared with GammaLoop.\n\nExamples\n--------\n>>> payload = delta.to_bytes()"
+                },
+                "signature": "def to_bytes(self) -> bytes:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_bytes",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Restore exactly one binary delta; malformed or unsupported payloads raise ObservableError.\n\nExamples\n--------\n>>> restored = hep.observables.ObservableBatchDelta.from_bytes(delta.to_bytes())\n\nParameters\n----------\nsource : bytes\n    One payload encoded by to_bytes in either FeynKit or GammaLoop."
+                },
+                "signature": "def from_bytes(source: bytes) -> ObservableBatchDelta:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One payload encoded by to_bytes in either FeynKit or GammaLoop."
+                    },
+                    "signature": "bytes",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize only touched moments and the definition identity.\n\nExamples\n--------\n>>> source = delta.to_json()"
+                },
+                "signature": "def to_json(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_json",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Restore a payload; compatibility and structure are checked when merging.\n\nExamples\n--------\n>>> restored = hep.observables.ObservableBatchDelta.from_json(delta.to_json())\n\nParameters\n----------\nsource : str\n    Serialized sparse batch, including its version and definition identity."
+                },
+                "signature": "def from_json(source: str) -> ObservableBatchDelta:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Serialized sparse batch, including its version and definition identity."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-observables::ObservableBatchDelta",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 245,
+              "column": 1
+            }
+          },
+          "ObservableBundle": {
+            "id": "ObservableBundle",
+            "name": "ObservableBundle",
+            "title": "ObservableBundle",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Persistent receiver instantiated separately from sparse evaluation workers.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> worker = hep.observables.ObservableAccumulator('{}')\n>>> bundle = hep.observables.ObservableBundle(worker.definition_json())"
+            },
+            "summary": "Persistent receiver instantiated separately from sparse evaluation workers.",
+            "signature": "class ObservableBundle:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Instantiate an exported definition, including application-resolved domains.\n\nExamples\n--------\n>>> bundle = hep.observables.ObservableBundle(worker.definition_json())\n\nParameters\n----------\ndefinition_json : str\n    A definition exported by a worker or GammaLoop's observable_bundle_definition."
+                },
+                "signature": "def __new__(cls, definition_json: str) -> ObservableBundle:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "definition_json",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "A definition exported by a worker or GammaLoop's observable_bundle_definition."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "merge_delta",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Merge one independent sparse batch; the caller prevents duplicate delivery.\n\nExamples\n--------\n>>> bundle.merge_delta(worker.take_delta())\n\nParameters\n----------\ndelta : ObservableBatchDelta\n    Compatible worker statistics, to be added exactly once."
+                },
+                "signature": "def merge_delta(self, delta: ObservableBatchDelta) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "delta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Compatible worker statistics, to be added exactly once."
+                    },
+                    "signature": "ObservableBatchDelta",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "accumulate_sample",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Accumulate a complete prepared sample without evaluating quantities again.\n\nExamples\n--------\n>>> bundle.accumulate_sample(worker.prepare_sample([]))\n\nParameters\n----------\nsample : ObservableSample\n    One complete independent draw after weighting and group-local mitigation."
+                },
+                "signature": "def accumulate_sample(self, sample: ObservableSample) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "sample",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One complete independent draw after weighting and group-local mitigation."
+                    },
+                    "signature": "ObservableSample",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "snapshot",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Inspect complete statistics, including covariance and transformation provenance.\n\nExamples\n--------\n>>> snapshot = bundle.snapshot()"
+                },
+                "signature": "def snapshot(self) -> ObservableSnapshot:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-observables::ObservableBundle",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 311,
+              "column": 1
+            }
+          },
+          "ObservableEntry": {
+            "id": "ObservableEntry",
+            "name": "ObservableEntry",
+            "title": "ObservableEntry",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "One continuous or discrete quantity entry with its weight modifier.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])\n>>> quantity = hep.observables.ObservableQuantity('{\"type\":\"particle\",\"pdgs\":[1],\"quantity\":\"PT\"}')\n>>> entry = quantity.evaluate(event)[0]"
+            },
+            "summary": "One continuous or discrete quantity entry with its weight modifier.",
+            "signature": "class ObservableEntry:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "value",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Continuous coordinate, or None for discrete entries.\n\nExamples\n--------\nUsing the ``ObservableEntry`` class example:\n\n>>> assert entry.value == 5.0"
+                },
+                "signature": "def value(self) -> Optional[float]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "bin_id",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact integer coordinate, or None for continuous entries.\n\nExamples\n--------\nUsing the ``ObservableEntry`` class example:\n\n>>> assert entry.bin_id is None"
+                },
+                "signature": "def bin_id(self) -> Optional[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "weight_modifier",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Multiplicative entry weight as (real, imaginary).\n\nExamples\n--------\nUsing the ``ObservableEntry`` class example:\n\n>>> assert entry.weight_modifier == (1.0, 0.0)"
+                },
+                "signature": "def weight_modifier(self) -> tuple[float, float]:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-observables::ObservableEntry",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 370,
+              "column": 1
+            }
+          },
+          "ObservableError": {
+            "id": "ObservableError",
+            "name": "ObservableError",
+            "title": "ObservableError",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Invalid observable definitions, sample coefficients, or incompatible histogram snapshots.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.observables.ObservableAccumulator(\"invalid JSON\")\n... except hep.observables.ObservableError as error:\n...     message = str(error)"
+            },
+            "summary": "Invalid observable definitions, sample coefficients, or incompatible histogram snapshots.",
+            "signature": "class ObservableError(FeynkitError):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [],
+            "source": {
+              "identifier": "hepkit-observables::ObservableError",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 415,
+              "column": 1
+            }
+          },
+          "ObservableEvent": {
+            "id": "ObservableEvent",
+            "name": "ObservableEvent",
+            "title": "ObservableEvent",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Producer-neutral double-precision event; momenta are HEPkit FourMomentum objects.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])"
+            },
+            "summary": "Producer-neutral double-precision event; momenta are HEPkit FourMomentum objects.",
+            "signature": "class ObservableEvent:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "weight",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the event weight without an outer sampling coefficient.\n\nExamples\n--------\nUsing the ``ObservableEvent`` class example:\n\n>>> assert event.weight == (1.0, 0.0)"
+                },
+                "signature": "def weight(self) -> tuple[float, float]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct an event with a complex weight expressed as (real, imaginary).\n\nMetadata JSON optionally supplies graph_id, graph_group_id, orientation_id,\nand sampling_channel_id. No generator state or precomputed jets are required.\nMismatched momentum and PDG-code lengths raise ObservableError.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])\n\nParameters\n----------\nincoming : list[FourMomentum]\n    Incoming momenta in beam order.\noutgoing : list[FourMomentum]\n    Outgoing momenta in particle order.\nincoming_pdgs : list[int]\n    PDG codes corresponding to incoming momenta.\noutgoing_pdgs : list[int]\n    PDG codes corresponding to outgoing momenta.\nweight : tuple[float, float]\n    Complex event contribution before the sampling coefficient.\nmetadata_json : str, optional\n    Optional categorical coordinates as a JSON object."
+                },
+                "signature": "def __new__(cls, incoming: Sequence[FourMomentum], outgoing: Sequence[FourMomentum], incoming_pdgs: Sequence[int], outgoing_pdgs: Sequence[int], weight: tuple[float, float] = (1.0, 0.0), metadata_json: Optional[str] = None) -> ObservableEvent:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "incoming",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Incoming momenta in beam order."
+                    },
+                    "signature": "Sequence[FourMomentum]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "outgoing",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Outgoing momenta in particle order."
+                    },
+                    "signature": "Sequence[FourMomentum]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "incoming_pdgs",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "PDG codes corresponding to incoming momenta."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "outgoing_pdgs",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "PDG codes corresponding to outgoing momenta."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "weight",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Complex event contribution before the sampling coefficient."
+                    },
+                    "signature": "tuple[float, float]",
+                    "default": "(1.0, 0.0)",
+                    "members": []
+                  },
+                  {
+                    "name": "metadata_json",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Optional categorical coordinates as a JSON object."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-observables::ObservableEvent",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 430,
+              "column": 1
+            }
+          },
+          "ObservableQuantity": {
+            "id": "ObservableQuantity",
+            "name": "ObservableQuantity",
+            "title": "ObservableQuantity",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Compile and evaluate a quantity without histogramming.\n\nExamples\n--------\n>>> import json\n>>> from symbolica.community import hepkit as hep\n>>> quantity = hep.observables.ObservableQuantity(json.dumps({\"type\": \"particle\", \"pdgs\": [1], \"quantity\": \"PT\"}))\n>>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])"
+            },
+            "summary": "Compile and evaluate a quantity without histogramming.",
+            "signature": "class ObservableQuantity:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Use the same quantity-definition schema as the Rust settings API.\n\nExamples\n--------\nUsing the ``ObservableQuantity`` class example:\n\n>>> quantity = hep.observables.ObservableQuantity('{\"type\":\"integral\"}')\n\nParameters\n----------\ndefinition_json : str\n    One serialized quantity definition.\ndefault_clustered_pdgs : list[int], optional\n    Allowed constituent PDGs when a jet definition omits its own list."
+                },
+                "signature": "def __new__(cls, definition_json: str, default_clustered_pdgs: Optional[Sequence[int]] = None) -> ObservableQuantity:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "definition_json",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One serialized quantity definition."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "default_clustered_pdgs",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Allowed constituent PDGs when a jet definition omits its own list."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "evaluate",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Evaluate entries; clustering belongs to this definition, never another processor.\n\nExamples\n--------\nUsing the ``ObservableQuantity`` class example:\n\n>>> entries = quantity.evaluate(event)\n\nParameters\n----------\nevent : ObservableEvent\n    Event to analyze without accumulating statistics."
+                },
+                "signature": "def evaluate(self, event: ObservableEvent) -> list[ObservableEntry]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "event",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Event to analyze without accumulating statistics."
+                    },
+                    "signature": "ObservableEvent",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-observables::ObservableQuantity",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 480,
+              "column": 1
+            }
+          },
+          "ObservableSample": {
+            "id": "ObservableSample",
+            "name": "ObservableSample",
+            "title": "ObservableSample",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Prepared sparse contributions before second-moment reduction. Accumulation\ncounts one draw; combine_same_draw assembles complete-group parts first.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> worker = hep.observables.ObservableAccumulator('{}')\n>>> contribution = worker.prepare_sample([])"
+            },
+            "summary": "Prepared sparse contributions before second-moment reduction.",
+            "signature": "class ObservableSample:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "to_bytes",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Encode a contribution for same-draw assembly before moment reduction.\n\nExamples\n--------\n>>> payload = contribution.to_bytes()"
+                },
+                "signature": "def to_bytes(self) -> bytes:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_bytes",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Restore one versioned contribution; its structure is checked on use.\n\nExamples\n--------\n>>> restored = hep.observables.ObservableSample.from_bytes(contribution.to_bytes())\n\nParameters\n----------\nsource : bytes\n    One payload encoded by to_bytes in either FeynKit or GammaLoop."
+                },
+                "signature": "def from_bytes(source: bytes) -> ObservableSample:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One payload encoded by to_bytes in either FeynKit or GammaLoop."
+                    },
+                    "signature": "bytes",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize one sample without losing its statistical boundary.\n\nExamples\n--------\n>>> source = contribution.to_json()"
+                },
+                "signature": "def to_json(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_json",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Restore sample data for validation and accumulation by a compatible receiver.\n\nExamples\n--------\n>>> restored = hep.observables.ObservableSample.from_json(contribution.to_json())\n\nParameters\n----------\nsource : str\n    One serialized complete sample contribution."
+                },
+                "signature": "def from_json(source: str) -> ObservableSample:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One serialized complete sample contribution."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-observables::ObservableSample",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 525,
+              "column": 1
+            }
+          },
+          "ObservableSnapshot": {
+            "id": "ObservableSnapshot",
+            "name": "ObservableSnapshot",
+            "title": "ObservableSnapshot",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Raw mergeable histogram statistics, including sample and misbinning counters.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> snapshot = hep.observables.ObservableAccumulator('{}').snapshot()"
+            },
+            "summary": "Raw mergeable histogram statistics, including sample and misbinning counters.",
+            "signature": "class ObservableSnapshot:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "rebinning_descriptor",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Describe supported merges on the current grid, independently of sample values.\n\nExamples\n--------\nUsing the setup in the ``ObservableAccumulator`` class example:\n\n>>> options = snapshot.rebinning_descriptor(\"pt\")\n>>> factors = options.uniform_factors()\n\nParameters\n----------\nname : str\n    Histogram whose current recorded coverage should be described."
+                },
+                "signature": "def rebinning_descriptor(self, name: str) -> RebinningDescriptor:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Histogram whose current recorded coverage should be described."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rebin_at",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Merge at current bin-boundary indices after checking the descriptor.\n\nExamples\n--------\nUsing the setup in the ``ObservableAccumulator`` class example:\n\n>>> coarse = snapshot.rebin_at(\"pt\", [0, 2])\n\nParameters\n----------\nname : str\n    Histogram to coarsen.\nboundaries : list[int]\n    Increasing current boundary indices, starting at zero and ending at the bin count."
+                },
+                "signature": "def rebin_at(self, name: str, boundaries: Sequence[int]) -> ObservableSnapshot:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Histogram to coarsen."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "boundaries",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Increasing current boundary indices, starting at zero and ending at the bin count."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rebin",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a fresh bundle with one named histogram rebinned. Required cross\nmoments must have been recorded. Derived histograms cannot be resumed.\n\nExamples\n--------\nUsing the setup in the ``ObservableAccumulator`` class example:\n\n>>> coarse = snapshot.rebin(\"pt\", 2)\n\nParameters\n----------\nname : str\n    Histogram to coarsen, leaving other histograms unchanged.\nfactor : int\n    Positive divisor of the current bin count."
+                },
+                "signature": "def rebin(self, name: str, factor: int) -> ObservableSnapshot:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Histogram to coarsen, leaving other histograms unchanged."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "factor",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Positive divisor of the current bin count."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rebin_to_edges",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Coarsen one histogram at existing coordinate edges, allowing unequal widths.\n\nExamples\n--------\nUsing the setup in the ``ObservableAccumulator`` class example:\n\n>>> coarse = snapshot.rebin_to_edges(\"pt\", [0.0, 10.0])\n\nParameters\n----------\nname : str\n    Histogram to coarsen.\nedges : list[float]\n    Increasing existing edges covering the full original range."
+                },
+                "signature": "def rebin_to_edges(self, name: str, edges: Sequence[float]) -> ObservableSnapshot:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Histogram to coarsen."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "edges",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Increasing existing edges covering the full original range."
+                    },
+                    "signature": "Sequence[float]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "covariance",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Covariance of estimated bin means; unavailable statistics raise ObservableError.\nDiagonal entries are variances. Indices B and B+1 denote the two flow bins.\n\nExamples\n--------\nUsing the setup in the ``ObservableAccumulator`` class example:\n\n>>> accumulator.accumulate_sample([])\n>>> variance = accumulator.snapshot().covariance(\"pt\", 1, 1)\n\nParameters\n----------\nname : str\n    Histogram name.\nleft : int\n    First bin index in snapshot display order.\nright : int\n    Second bin index in snapshot display order."
+                },
+                "signature": "def covariance(self, name: str, left: int, right: int) -> float:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Histogram name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "left",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "First bin index in snapshot display order."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "right",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Second bin index in snapshot display order."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "statistical_status_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return uncertainty availability, recording policy and estimator provenance as JSON.\n\nExamples\n--------\nUsing the setup in the ``ObservableAccumulator`` class example:\n\n>>> status = json.loads(snapshot.statistical_status_json(\"pt\"))\n>>> assert status[\"estimator\"][\"type\"] == \"unmodified\"\n\nParameters\n----------\nname : str\n    Histogram name."
+                },
+                "signature": "def statistical_status_json(self, name: str) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Histogram name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "integral",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the in-range integral as (mean, standard error). Insufficient samples\nproduce None; missing covariance raises ObservableError.\n\nExamples\n--------\nUsing the setup in the ``ObservableAccumulator`` class example:\n\n>>> mean, error = snapshot.integral(\"pt\")\n>>> assert mean == 1.0\n\nParameters\n----------\nname : str\n    Histogram name.\nstart : int, optional\n    First included bin in display order.\nend : int, optional\n    Exclusive end, defaulting to the bin count."
+                },
+                "signature": "def integral(self, name: str, start: int = 0, end: Optional[int] = None) -> tuple[Optional[float], Optional[float]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Histogram name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "start",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "First included bin in display order."
+                    },
+                    "signature": "int",
+                    "default": "0",
+                    "members": []
+                  },
+                  {
+                    "name": "end",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Exclusive end, defaulting to the bin count."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "from_json",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Restore a raw JSON snapshot without a process or an integrator.\n\nExamples\n--------\nUsing the ``ObservableSnapshot`` class example:\n\n>>> restored = hep.observables.ObservableSnapshot.from_json(snapshot.to_json())\n\nParameters\n----------\nsource : str\n    Complete raw snapshot JSON, including sample counts and bin moments."
+                },
+                "signature": "def from_json(source: str) -> ObservableSnapshot:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Complete raw snapshot JSON, including sample counts and bin moments."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize complete raw statistics for later merging or resumption.\n\nExamples\n--------\nUsing the ``ObservableSnapshot`` class example:\n\n>>> source = snapshot.to_json()"
+                },
+                "signature": "def to_json(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "merge",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Merge independent sample batches without modifying either source.\n\nExamples\n--------\nUsing the ``ObservableSnapshot`` class example:\n\n>>> merged = snapshot.merge(snapshot)\n\nParameters\n----------\nother : ObservableSnapshot\n    Compatible raw statistics from another independent batch."
+                },
+                "signature": "def merge(self, other: ObservableSnapshot) -> ObservableSnapshot:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Compatible raw statistics from another independent batch."
+                    },
+                    "signature": "ObservableSnapshot",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-observables::ObservableSnapshot",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 582,
+              "column": 1
+            }
+          },
+          "RebinningDescriptor": {
+            "id": "RebinningDescriptor",
+            "name": "RebinningDescriptor",
+            "title": "RebinningDescriptor",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Compact supported-merge rules. Obtain this from snapshot.rebinning_descriptor(name).\nCoverage does not certify numerical accuracy or sufficient independent samples.\n\nExamples\n--------\nUsing the setup in the ``ObservableAccumulator`` class example:\n\n>>> options = snapshot.rebinning_descriptor(\"pt\")\n>>> assert options.allows([0, options.bin_count])"
+            },
+            "summary": "Compact supported-merge rules.",
+            "signature": "class RebinningDescriptor:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "bin_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of current in-range bins. See the class example.\n\nExamples\n--------\nUsing the class example:\n\n>>> assert options.bin_count == 2"
+                },
+                "signature": "def bin_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "supported",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Whether this histogram kind supports contiguous rebinning.\n\nExamples\n--------\nUsing the class example:\n\n>>> assert options.supported"
+                },
+                "signature": "def supported(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "contiguous_end_limits",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "For each start, every exclusive end up to this limit is supported.\n\nExamples\n--------\nUsing the class example:\n\n>>> limits = options.contiguous_end_limits"
+                },
+                "signature": "def contiguous_end_limits(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "aggregate_ranges",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Additional supported (start, exclusive end) ranges, sorted and unique.\n\nExamples\n--------\nUsing the class example:\n\n>>> ranges = options.aggregate_ranges"
+                },
+                "signature": "def aggregate_ranges(self) -> list[tuple[int, int]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "uniform_factors",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Supported equal-size merge factors, in ascending order.\n\nExamples\n--------\nUsing the class example:\n\n>>> assert options.uniform_factors() == [1, 2]"
+                },
+                "signature": "def uniform_factors(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "allows",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Test a full partition without constructing statistics or raising for unsupported merges.\n\nExamples\n--------\nUsing the class example:\n\n>>> assert options.allows([0, 2])\n\nParameters\n----------\nboundaries : list[int]\n    Increasing boundary indices covering the complete current grid."
+                },
+                "signature": "def allows(self, boundaries: Sequence[int]) -> bool:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "boundaries",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Increasing boundary indices covering the complete current grid."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rejection_reason",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Explain an unsupported partition; None means structurally supported.\n\nExamples\n--------\nUsing the class example:\n\n>>> assert options.rejection_reason([0, 2]) is None\n\nParameters\n----------\nboundaries : list[int]\n    Increasing boundary indices covering the complete current grid."
+                },
+                "signature": "def rejection_reason(self, boundaries: Sequence[int]) -> Optional[str]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "boundaries",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Increasing boundary indices covering the complete current grid."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize the canonical index-based descriptor, not histogram moments.\n\nExamples\n--------\nUsing the class example:\n\n>>> source = options.to_json()"
+                },
+                "signature": "def to_json(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-observables::RebinningDescriptor",
+              "file": "docs/api/python/hepkit-observables.pyi",
+              "line": 760,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

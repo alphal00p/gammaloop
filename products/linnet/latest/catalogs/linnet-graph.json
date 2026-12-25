@@ -299,6 +299,45 @@
                 "signature": "def __repr__(self) -> str:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Print this automorphism in IPython.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> square = g.build(\n...     *map(g.node, \"abcd\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"bc\", g.sink(\"c\")),\n...     g.edge(g.source(\"c\"), \"cd\", g.sink(\"d\")),\n...     g.edge(g.source(\"d\"), \"da\", g.sink(\"a\")),\n... )\n>>> rotation = square.automorphism_generators()[0]\n>>> class Printer:\n...     def text(self, value):\n...         self.value = value\n>>> printer = Printer()\n>>> rotation._repr_pretty_(printer, False)\n>>> assert printer.value == repr(rotation)"
+                },
+                "signature": "def _repr_pretty_(self, printer: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "printer",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the node and half-edge permutations in disjoint-cycle notation as a\ntheme-neutral HTML table. Fixed points are omitted; the identity reads `()`.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> square = g.build(\n...     *map(g.node, \"abcd\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"bc\", g.sink(\"c\")),\n...     g.edge(g.source(\"c\"), \"cd\", g.sink(\"d\")),\n...     g.edge(g.source(\"d\"), \"da\", g.sink(\"a\")),\n... )\n>>> html = square.automorphism_generators()[0]._repr_html_()\n>>> assert \"Automorphism\" in html and \"Half-edges\" in html"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
@@ -320,9 +359,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Bridge policy; dangling external legs never count as bridges."
+              "body": "Bridge policy for one-particle irreducibility (1PI).\n\nA bridge is an internal propagator whose removal disconnects the diagram. A diagram\nwithout bridges is one-particle irreducible (1PI). Dangling external legs never count\nas bridges, so an amputated vertex correction is 1PI while a tree-level exchange or a\nself-energy insertion on an external leg is not.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> strict = g.Bridges.one_pi()\n>>> mixed = g.Bridges.one_pi_in_loops()"
             },
-            "summary": "Bridge policy; dangling external legs never count as bridges.",
+            "summary": "Bridge policy for one-particle irreducibility (1PI).",
             "signature": "class Bridges:",
             "since": null,
             "keywords": [],
@@ -333,7 +372,10 @@
               {
                 "name": "any",
                 "kind": "associated-function",
-                "docs": null,
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Allow any number of bridges, keeping one-particle reducible diagrams.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> unrestricted = g.Bridges.any()"
+                },
                 "signature": "def any() -> Bridges:",
                 "default": null,
                 "members": []
@@ -341,14 +383,20 @@
               {
                 "name": "at_most",
                 "kind": "associated-function",
-                "docs": null,
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Allow at most `count` bridges in every diagram, at every loop order.\n\n`at_most(0)` is equivalent to `one_pi()`. External legs never count as bridges.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> one_bridge = g.Bridges.at_most(1)\n\nParameters\n----------\ncount : int\n    Maximum number of internal propagators whose removal disconnects the diagram."
+                },
                 "signature": "def at_most(count: int) -> Bridges:",
                 "default": null,
                 "members": [
                   {
                     "name": "count",
                     "kind": "parameter",
-                    "docs": null,
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Maximum number of internal propagators whose removal disconnects the diagram."
+                    },
                     "signature": "int",
                     "default": null,
                     "members": []
@@ -358,7 +406,10 @@
               {
                 "name": "one_pi",
                 "kind": "associated-function",
-                "docs": null,
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Require strict one-particle irreducibility (1PI) at every loop order.\n\nNo bridge is allowed, including the s-, t- and u-channel exchanges of tree\ndiagrams. External legs never count as bridges, so this also removes self-energy\ninsertions on external legs and bridge-attached tadpoles. Use `one_pi_in_loops()`\nto keep tree exchange channels when an amplitude loop range also includes tree level.\nForward cross-section graphs for a two-particle final state already contain a loop at\ntree level, so `one_pi_in_loops()` can remove their physical s-channel bridges as well;\nuse `any()` (or an explicit `at_most(...)`) for unrestricted cross sections.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> strict = g.Bridges.one_pi()"
+                },
                 "signature": "def one_pi() -> Bridges:",
                 "default": null,
                 "members": []
@@ -366,7 +417,10 @@
               {
                 "name": "one_pi_in_loops",
                 "kind": "associated-function",
-                "docs": null,
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Require one-particle irreducibility (1PI) only for diagrams with loops.\n\nTree diagrams keep their exchange bridges, while every diagram of positive loop order\nmust be 1PI. Prefer this over `one_pi()` for mixed tree-and-loop ranges such as\n`loops=(0, 1)`.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> loops_only = g.Bridges.one_pi_in_loops()"
+                },
                 "signature": "def one_pi_in_loops() -> Bridges:",
                 "default": null,
                 "members": []
@@ -383,7 +437,7 @@
             "source": {
               "identifier": "linnet-graph::Bridges",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 327,
+              "line": 367,
               "column": 1
             }
           },
@@ -468,7 +522,7 @@
             "source": {
               "identifier": "linnet-graph::Classes",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 342,
+              "line": 444,
               "column": 1
             }
           },
@@ -564,7 +618,7 @@
             "source": {
               "identifier": "linnet-graph::Color",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 361,
+              "line": 463,
               "column": 1
             }
           },
@@ -662,7 +716,7 @@
             "source": {
               "identifier": "linnet-graph::Countable",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 371,
+              "line": 473,
               "column": 1
             }
           },
@@ -730,12 +784,62 @@
                 "signature": "def complete(self) -> bool:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact totals with their completion status.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)\n... ).count()\n>>> assert repr(counts).startswith(\"Counts(\")"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Print the exact totals in IPython.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)\n... ).count()\n>>> class Printer:\n...     def text(self, value):\n...         self.value = value\n>>> printer = Printer()\n>>> counts._repr_pretty_(printer, False)\n>>> assert printer.value == repr(counts)"
+                },
+                "signature": "def _repr_pretty_(self, printer: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "printer",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the completion status and exact totals, broken down per loop order, as a\ntheme-neutral HTML table.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)\n... ).count()\n>>> html = counts._repr_html_()\n>>> assert \"completed\" in html and \"Total\" in html"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "linnet-graph::Counts",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 385,
+              "line": 487,
               "column": 1
             }
           },
@@ -794,6 +898,65 @@
                 "members": []
               },
               {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare the owner graph with the cut drawn: source-side nodes in blue, target-side\nnodes in teal, and the separating cutset dashed in red and labelled by edge name.\n\nThe default title counts the cutset and names small ones; `config` takes precedence,\nand its selectors fill every drawing field the cut emphasis leaves unset.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> path = g.build(\n...     *map(g.node, \"smt\"),\n...     g.edge(g.source(\"s\"), \"sm\", g.sink(\"m\")),\n...     g.edge(g.source(\"m\"), \"mt\", g.sink(\"t\")),\n... )\n>>> cut = path.all_cuts([\"s\"], [\"t\"])[0]\n>>> view = cut.render(config=g.RenderSettings(title=\"First cut\"))\n>>> assert \"DiagramView\" in repr(view)"
+                },
+                "signature": "def render(self, *, config: RenderSettings | None = None) -> DiagramView:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "RenderSettings | None",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show this cut within its owner graph in Marimo output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> path = g.build(\n...     *map(g.node, \"smt\"),\n...     g.edge(g.source(\"s\"), \"sm\", g.sink(\"m\")),\n...     g.edge(g.source(\"m\"), \"mt\", g.sink(\"t\")),\n... )\n>>> mime = path.all_cuts([\"s\"], [\"t\"])[0]._mime_()"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show this cut within its owner graph in Jupyter output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> path = g.build(\n...     *map(g.node, \"smt\"),\n...     g.edge(g.source(\"s\"), \"sm\", g.sink(\"m\")),\n...     g.edge(g.source(\"m\"), \"mt\", g.sink(\"t\")),\n... )\n>>> cut = path.all_cuts([\"s\"], [\"t\"])[0]\n>>> bundle = cut._repr_mimebundle_(include=[\"text/plain\"])\n>>> assert \"DiagramView\" in bundle[\"text/plain\"]"
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "__repr__",
                 "kind": "method",
                 "docs": null,
@@ -805,7 +968,7 @@
             "source": {
               "identifier": "linnet-graph::CutPartition",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 404,
+              "line": 552,
               "column": 1
             }
           },
@@ -848,6 +1011,65 @@
                 "members": []
               },
               {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare the owner graph with this cycle highlighted and its complement dotted.\n\nThe default title counts the cycle's edges; a title in `config` takes precedence.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> triangle = g.build(\n...     *map(g.node, \"abc\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"bc\", g.sink(\"c\")),\n...     g.edge(g.source(\"c\"), \"ca\", g.sink(\"a\")),\n... )\n>>> cycle = triangle.cycle_basis()[0][0]\n>>> view = cycle.render(config=g.RenderSettings(title=\"Triangle\"))\n>>> assert \"DiagramView\" in repr(view)"
+                },
+                "signature": "def render(self, *, config: RenderSettings | None = None) -> DiagramView:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "RenderSettings | None",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show this cycle within its owner graph in Marimo output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> loop = g.build(\n...     *map(g.node, \"ab\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"ba\", g.sink(\"a\")),\n... )\n>>> cycle = loop.cycle_basis()[0][0]\n>>> mime = cycle._mime_()"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show this cycle within its owner graph in Jupyter output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> loop = g.build(\n...     *map(g.node, \"ab\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"ba\", g.sink(\"a\")),\n... )\n>>> cycle = loop.cycle_basis()[0][0]\n>>> bundle = cycle._repr_mimebundle_(include=[\"text/plain\"])\n>>> assert \"DiagramView\" in bundle[\"text/plain\"]"
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "__repr__",
                 "kind": "method",
                 "docs": null,
@@ -859,7 +1081,7 @@
             "source": {
               "identifier": "linnet-graph::Cycle",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 419,
+              "line": 617,
               "column": 1
             }
           },
@@ -939,7 +1161,7 @@
             "source": {
               "identifier": "linnet-graph::Dash",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 430,
+              "line": 678,
               "column": 1
             }
           },
@@ -993,7 +1215,7 @@
             "source": {
               "identifier": "linnet-graph::DebugLevel",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2120,
+              "line": 2490,
               "column": 1
             }
           },
@@ -1076,6 +1298,65 @@
                 "members": []
               },
               {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare a drawing of this diagram's graph with each edge labelled by its field.\n\nEdges are labelled with `str(edge.data)` when the field is present and its text is\nnon-empty. The default title gives the loop count and the automorphism-group order;\n`config` takes precedence, and its selectors fill every drawing field left unset.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> plan = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... )\n>>> diagram = next(iter(plan.diagrams()))\n>>> view = diagram.render(config=g.RenderSettings(title=\"Gluon self-energy\"))\n>>> assert \"DiagramView\" in repr(view)"
+                },
+                "signature": "def render(self, *, config: RenderSettings | None = None) -> DiagramView:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "RenderSettings | None",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show this diagram's labelled graph in Marimo output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> plan = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... )\n>>> mime = next(iter(plan.diagrams()))._mime_()"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show this diagram's labelled graph in Jupyter output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> plan = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... )\n>>> diagram = next(iter(plan.diagrams()))\n>>> bundle = diagram._repr_mimebundle_(include=[\"text/plain\"])\n>>> assert \"DiagramView\" in bundle[\"text/plain\"]"
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "canonical_form",
                 "kind": "method",
                 "docs": {
@@ -1090,7 +1371,7 @@
             "source": {
               "identifier": "linnet-graph::Diagram",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 440,
+              "line": 688,
               "column": 1
             }
           },
@@ -1246,7 +1527,7 @@
             "source": {
               "identifier": "linnet-graph::DiagramRender",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 458,
+              "line": 753,
               "column": 1
             }
           },
@@ -1479,7 +1760,7 @@
             "source": {
               "identifier": "linnet-graph::DiagramView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 489,
+              "line": 784,
               "column": 1
             }
           },
@@ -1533,7 +1814,7 @@
             "source": {
               "identifier": "linnet-graph::Diagrams",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 644,
+              "line": 939,
               "column": 1
             }
           },
@@ -1585,7 +1866,7 @@
             "source": {
               "identifier": "linnet-graph::DirectionBasis",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2129,
+              "line": 2499,
               "column": 1
             }
           },
@@ -1688,7 +1969,7 @@
             "source": {
               "identifier": "linnet-graph::DotCodec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 654,
+              "line": 949,
               "column": 1
             }
           },
@@ -1791,7 +2072,7 @@
             "source": {
               "identifier": "linnet-graph::DotEdgeData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 665,
+              "line": 960,
               "column": 1
             }
           },
@@ -1910,7 +2191,7 @@
             "source": {
               "identifier": "linnet-graph::DotHalfEdgeData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 680,
+              "line": 975,
               "column": 1
             }
           },
@@ -2013,7 +2294,7 @@
             "source": {
               "identifier": "linnet-graph::DotVertexData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 697,
+              "line": 992,
               "column": 1
             }
           },
@@ -2388,7 +2669,7 @@
             "source": {
               "identifier": "linnet-graph::DrawOptions",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 712,
+              "line": 1007,
               "column": 1
             }
           },
@@ -2467,7 +2748,7 @@
             "source": {
               "identifier": "linnet-graph::DrawingSelectors",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 720,
+              "line": 1015,
               "column": 1
             }
           },
@@ -2530,7 +2811,7 @@
             "source": {
               "identifier": "linnet-graph::Dressed",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 728,
+              "line": 1023,
               "column": 1
             }
           },
@@ -2617,7 +2898,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeSignature",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 750,
+              "line": 1045,
               "column": 1
             }
           },
@@ -2696,7 +2977,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 763,
+              "line": 1058,
               "column": 1
             }
           },
@@ -2742,7 +3023,7 @@
             "source": {
               "identifier": "linnet-graph::Flow",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2143,
+              "line": 2513,
               "column": 1
             }
           },
@@ -2805,7 +3086,7 @@
             "source": {
               "identifier": "linnet-graph::Fraction",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 779,
+              "line": 1074,
               "column": 1
             }
           },
@@ -2868,7 +3149,7 @@
             "source": {
               "identifier": "linnet-graph::GenerationStage",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2151,
+              "line": 2521,
               "column": 1
             }
           },
@@ -3080,7 +3361,7 @@
             "source": {
               "identifier": "linnet-graph::GlobalData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 789,
+              "line": 1084,
               "column": 1
             }
           },
@@ -4807,7 +5088,7 @@
             "source": {
               "identifier": "linnet-graph::Graph",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 817,
+              "line": 1112,
               "column": 1
             }
           },
@@ -4910,7 +5191,7 @@
             "source": {
               "identifier": "linnet-graph::GraphStyleOptions",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1041,
+              "line": 1336,
               "column": 1
             }
           },
@@ -4981,7 +5262,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1049,
+              "line": 1344,
               "column": 1
             }
           },
@@ -5073,7 +5354,7 @@
             "source": {
               "identifier": "linnet-graph::Inherit",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1063,
+              "line": 1358,
               "column": 1
             }
           },
@@ -5176,7 +5457,7 @@
             "source": {
               "identifier": "linnet-graph::Insets",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1072,
+              "line": 1367,
               "column": 1
             }
           },
@@ -5267,12 +5548,51 @@
                 "signature": "def __repr__(self) -> str:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Print this isomorphism in IPython.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> first = g.build(*map(g.node, \"ab\"), g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")))\n>>> second = g.build(*map(g.node, \"xy\"), g.edge(g.source(\"x\"), \"xy\", g.sink(\"y\")))\n>>> iso = first.isomorphism_to(second)\n>>> class Printer:\n...     def text(self, value):\n...         self.value = value\n>>> printer = Printer()\n>>> iso._repr_pretty_(printer, False)\n>>> assert printer.value == repr(iso)"
+                },
+                "signature": "def _repr_pretty_(self, printer: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "printer",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the node, edge, and half-edge maps as `source→image` pairs in a\ntheme-neutral HTML table.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> first = g.build(*map(g.node, \"ab\"), g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")))\n>>> second = g.build(*map(g.node, \"xy\"), g.edge(g.source(\"x\"), \"xy\", g.sink(\"y\")))\n>>> html = first.isomorphism_to(second)._repr_html_()\n>>> assert \"Isomorphism\" in html and \"0→\" in html"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "linnet-graph::Isomorphism",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1080,
+              "line": 1375,
               "column": 1
             }
           },
@@ -5350,7 +5670,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutFrame",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1105,
+              "line": 1430,
               "column": 1
             }
           },
@@ -6551,7 +6871,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutSettings",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1123,
+              "line": 1448,
               "column": 1
             }
           },
@@ -6791,7 +7111,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutStream",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1152,
+              "line": 1477,
               "column": 1
             }
           },
@@ -6904,7 +7224,7 @@
             "source": {
               "identifier": "linnet-graph::Legs",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1191,
+              "line": 1516,
               "column": 1
             }
           },
@@ -7068,7 +7388,7 @@
             "source": {
               "identifier": "linnet-graph::Length",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1201,
+              "line": 1526,
               "column": 1
             }
           },
@@ -7117,12 +7437,62 @@
                 "signature": "def sum_inv_aut(self) -> fractions.Fraction:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact totals for this loop order.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... ).count()\n>>> assert repr(counts.per_loop[1]).startswith(\"LoopCounts(\")"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Print the exact totals of this loop order in IPython.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... ).count()\n>>> loop = counts.per_loop[1]\n>>> class Printer:\n...     def text(self, value):\n...         self.value = value\n>>> printer = Printer()\n>>> loop._repr_pretty_(printer, False)\n>>> assert printer.value == repr(loop)"
+                },
+                "signature": "def _repr_pretty_(self, printer: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "printer",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the exact totals of this loop order as a theme-neutral HTML table.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... ).count()\n>>> assert \"Skeletons\" in counts.per_loop[1]._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "linnet-graph::LoopCounts",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1223,
+              "line": 1548,
               "column": 1
             }
           },
@@ -7241,7 +7611,7 @@
             "source": {
               "identifier": "linnet-graph::Mark",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1235,
+              "line": 1605,
               "column": 1
             }
           },
@@ -7312,7 +7682,7 @@
             "source": {
               "identifier": "linnet-graph::MathSymbol",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1247,
+              "line": 1617,
               "column": 1
             }
           },
@@ -7391,7 +7761,7 @@
             "source": {
               "identifier": "linnet-graph::NodeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1255,
+              "line": 1625,
               "column": 1
             }
           },
@@ -7445,7 +7815,7 @@
             "source": {
               "identifier": "linnet-graph::Orientation",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2169,
+              "line": 2539,
               "column": 1
             }
           },
@@ -7567,7 +7937,7 @@
             "source": {
               "identifier": "linnet-graph::OrientedCut",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1270,
+              "line": 1640,
               "column": 1
             }
           },
@@ -7729,7 +8099,7 @@
             "source": {
               "identifier": "linnet-graph::Plan",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1295,
+              "line": 1665,
               "column": 1
             }
           },
@@ -7799,7 +8169,7 @@
             "source": {
               "identifier": "linnet-graph::PlanCriterion",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1306,
+              "line": 1676,
               "column": 1
             }
           },
@@ -7861,7 +8231,7 @@
             "source": {
               "identifier": "linnet-graph::PlanReport",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1322,
+              "line": 1692,
               "column": 1
             }
           },
@@ -7915,7 +8285,7 @@
             "source": {
               "identifier": "linnet-graph::Progress",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1335,
+              "line": 1705,
               "column": 1
             }
           },
@@ -8017,7 +8387,7 @@
             "source": {
               "identifier": "linnet-graph::Anchor",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2178,
+              "line": 2548,
               "column": 1
             }
           },
@@ -8127,7 +8497,7 @@
             "source": {
               "identifier": "linnet-graph::Compass",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2193,
+              "line": 2563,
               "column": 1
             }
           },
@@ -8173,7 +8543,7 @@
             "source": {
               "identifier": "linnet-graph::DanglingTangent",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2209,
+              "line": 2579,
               "column": 1
             }
           },
@@ -8283,7 +8653,7 @@
             "source": {
               "identifier": "linnet-graph::DashPattern",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2217,
+              "line": 2587,
               "column": 1
             }
           },
@@ -8640,7 +9010,7 @@
             "source": {
               "identifier": "linnet-graph::GenerationDiagramView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1347,
+              "line": 1717,
               "column": 1
             }
           },
@@ -8997,7 +9367,7 @@
             "source": {
               "identifier": "linnet-graph::DressingView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1429,
+              "line": 1799,
               "column": 1
             }
           },
@@ -9108,7 +9478,7 @@
             "source": {
               "identifier": "linnet-graph::Edge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1511,
+              "line": 1881,
               "column": 1
             }
           },
@@ -9584,7 +9954,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1534,
+              "line": 1904,
               "column": 1
             }
           },
@@ -9694,7 +10064,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeLengthResolution",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2233,
+              "line": 2603,
               "column": 1
             }
           },
@@ -9782,7 +10152,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1594,
+              "line": 1964,
               "column": 1
             }
           },
@@ -9893,7 +10263,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1607,
+              "line": 1977,
               "column": 1
             }
           },
@@ -10237,7 +10607,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1630,
+              "line": 2000,
               "column": 1
             }
           },
@@ -10325,7 +10695,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1674,
+              "line": 2044,
               "column": 1
             }
           },
@@ -10387,7 +10757,7 @@
             "source": {
               "identifier": "linnet-graph::LabelLayout",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2249,
+              "line": 2619,
               "column": 1
             }
           },
@@ -10465,7 +10835,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutAlgorithm",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2259,
+              "line": 2629,
               "column": 1
             }
           },
@@ -10511,7 +10881,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutDirection",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2271,
+              "line": 2641,
               "column": 1
             }
           },
@@ -10557,7 +10927,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutNodes",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2279,
+              "line": 2649,
               "column": 1
             }
           },
@@ -10603,7 +10973,7 @@
             "source": {
               "identifier": "linnet-graph::MarkDirection",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2287,
+              "line": 2657,
               "column": 1
             }
           },
@@ -10649,7 +11019,7 @@
             "source": {
               "identifier": "linnet-graph::MarkOrientation",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2295,
+              "line": 2665,
               "column": 1
             }
           },
@@ -10703,7 +11073,7 @@
             "source": {
               "identifier": "linnet-graph::MarkPosition",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2303,
+              "line": 2673,
               "column": 1
             }
           },
@@ -10749,7 +11119,7 @@
             "source": {
               "identifier": "linnet-graph::MarkSymbol",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2312,
+              "line": 2682,
               "column": 1
             }
           },
@@ -10844,7 +11214,7 @@
             "source": {
               "identifier": "linnet-graph::Node",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1687,
+              "line": 2057,
               "column": 1
             }
           },
@@ -11188,7 +11558,7 @@
             "source": {
               "identifier": "linnet-graph::NodeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1706,
+              "line": 2076,
               "column": 1
             }
           },
@@ -11276,7 +11646,7 @@
             "source": {
               "identifier": "linnet-graph::NodeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1750,
+              "line": 2120,
               "column": 1
             }
           },
@@ -11346,7 +11716,7 @@
             "source": {
               "identifier": "linnet-graph::Pattern",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2320,
+              "line": 2690,
               "column": 1
             }
           },
@@ -11392,7 +11762,7 @@
             "source": {
               "identifier": "linnet-graph::Placement",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2331,
+              "line": 2701,
               "column": 1
             }
           },
@@ -11462,7 +11832,7 @@
             "source": {
               "identifier": "linnet-graph::RankAlignment",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2339,
+              "line": 2709,
               "column": 1
             }
           },
@@ -11508,7 +11878,7 @@
             "source": {
               "identifier": "linnet-graph::RoutePoints",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2350,
+              "line": 2720,
               "column": 1
             }
           },
@@ -11570,7 +11940,7 @@
             "source": {
               "identifier": "linnet-graph::Routing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2358,
+              "line": 2728,
               "column": 1
             }
           },
@@ -11927,7 +12297,7 @@
             "source": {
               "identifier": "linnet-graph::SkeletonView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1763,
+              "line": 2133,
               "column": 1
             }
           },
@@ -11981,7 +12351,7 @@
             "source": {
               "identifier": "linnet-graph::StrokeCap",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2368,
+              "line": 2738,
               "column": 1
             }
           },
@@ -12035,7 +12405,7 @@
             "source": {
               "identifier": "linnet-graph::StrokeJoin",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2377,
+              "line": 2747,
               "column": 1
             }
           },
@@ -12089,7 +12459,7 @@
             "source": {
               "identifier": "linnet-graph::TextStyle",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2386,
+              "line": 2756,
               "column": 1
             }
           },
@@ -12200,7 +12570,7 @@
             "source": {
               "identifier": "linnet-graph::Query",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1845,
+              "line": 2215,
               "column": 1
             }
           },
@@ -12280,7 +12650,7 @@
             "source": {
               "identifier": "linnet-graph::Ratio",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1852,
+              "line": 2222,
               "column": 1
             }
           },
@@ -12343,7 +12713,7 @@
             "source": {
               "identifier": "linnet-graph::RelativeLength",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1864,
+              "line": 2234,
               "column": 1
             }
           },
@@ -12572,7 +12942,7 @@
             "source": {
               "identifier": "linnet-graph::RenderSettings",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1872,
+              "line": 2242,
               "column": 1
             }
           },
@@ -12662,7 +13032,7 @@
             "source": {
               "identifier": "linnet-graph::Run",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1901,
+              "line": 2271,
               "column": 1
             }
           },
@@ -12743,7 +13113,7 @@
             "source": {
               "identifier": "linnet-graph::Skeleton",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1917,
+              "line": 2287,
               "column": 1
             }
           },
@@ -12797,7 +13167,7 @@
             "source": {
               "identifier": "linnet-graph::Skeletons",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1933,
+              "line": 2303,
               "column": 1
             }
           },
@@ -12892,7 +13262,7 @@
             "source": {
               "identifier": "linnet-graph::Stroke",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1943,
+              "line": 2313,
               "column": 1
             }
           },
@@ -13003,7 +13373,7 @@
             "source": {
               "identifier": "linnet-graph::Structure",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1951,
+              "line": 2321,
               "column": 1
             }
           },
@@ -13550,7 +13920,7 @@
             "source": {
               "identifier": "linnet-graph::Subgraph",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1968,
+              "line": 2338,
               "column": 1
             }
           },
@@ -13645,7 +14015,7 @@
             "source": {
               "identifier": "linnet-graph::TextLabel",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2031,
+              "line": 2401,
               "column": 1
             }
           },
@@ -13797,7 +14167,7 @@
             "source": {
               "identifier": "linnet-graph::Theory",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2041,
+              "line": 2411,
               "column": 1
             }
           },
@@ -13948,7 +14318,7 @@
             "source": {
               "identifier": "linnet-graph::TraversalTree",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2053,
+              "line": 2423,
               "column": 1
             }
           },
@@ -14011,7 +14381,7 @@
             "source": {
               "identifier": "linnet-graph::TypstBind",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2082,
+              "line": 2452,
               "column": 1
             }
           },
@@ -14049,7 +14419,7 @@
             "source": {
               "identifier": "linnet-graph::TypstCall",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2090,
+              "line": 2460,
               "column": 1
             }
           },
@@ -14172,7 +14542,7 @@
             "source": {
               "identifier": "linnet-graph::TypstModule",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2097,
+              "line": 2467,
               "column": 1
             }
           },
@@ -14260,7 +14630,7 @@
             "source": {
               "identifier": "linnet-graph::TypstRef",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2111,
+              "line": 2481,
               "column": 1
             }
           },
@@ -14289,7 +14659,7 @@
             "source": {
               "identifier": "linnet-graph::build",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2394,
+              "line": 2764,
               "column": 1
             }
           },
@@ -14318,7 +14688,7 @@
             "source": {
               "identifier": "linnet-graph::edge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2399,
+              "line": 2769,
               "column": 1
             }
           },
@@ -14347,7 +14717,7 @@
             "source": {
               "identifier": "linnet-graph::node",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2404,
+              "line": 2774,
               "column": 1
             }
           },
@@ -14376,7 +14746,7 @@
             "source": {
               "identifier": "linnet-graph::sink",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2409,
+              "line": 2779,
               "column": 1
             }
           },
@@ -14405,7 +14775,7 @@
             "source": {
               "identifier": "linnet-graph::source",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2414,
+              "line": 2784,
               "column": 1
             }
           }

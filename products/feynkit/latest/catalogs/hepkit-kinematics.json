@@ -1,0 +1,2680 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "hepkit-kinematics",
+    "package": "feynkit-py",
+    "title": "FeynKit hepkit-kinematics",
+    "version": "0.1.0",
+    "language": "python",
+    "features": [
+      "native",
+      "ufo",
+      "python-stubs"
+    ]
+  },
+  "root": {
+    "id": "hepkit-kinematics",
+    "title": "FeynKit Python API",
+    "docs": {
+      "format": "python-docstring",
+      "body": "Momenta, scalar-product kinematics, Lorentz transformations, helicities,\nwavefunctions and jet clustering.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> p = hep.FourMomentum(5.0, 3.0, 4.0, 0.0)\n>>> jets = hep.kinematics.JetDefinition.anti_kt(0.4).cluster([p])"
+    },
+    "summary": "Momenta, scalar-product kinematics, Lorentz transformations, helicities, wavefunctions and jet clustering.",
+    "since": null,
+    "keywords": [],
+    "source": null,
+    "items": {},
+    "scopes": {
+      "exports": {
+        "id": "exports",
+        "title": "Module exports",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "Boost": {
+            "id": "Boost",
+            "name": "Boost",
+            "title": "Boost",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A proper Lorentz boost specified by a three-velocity ``beta``.\n\nUse boosts to move four-momenta between the laboratory frame and a useful\nrest frame, with units chosen so that the speed of light is one.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> momentum = hep.FourMomentum(10.0, 0.0, 0.0, 0.0)\n>>> boost = hep.kinematics.Boost(hep.kinematics.ThreeMomentum(0.0, 0.0, 0.5))\n>>> boosted = boost.apply(momentum)\n>>> assert abs(boosted.mass_squared - momentum.mass_squared) < 1e-10\n\nParameters\n----------\nbeta : ThreeMomentum\n    Dimensionless boost velocity, whose magnitude must be smaller than one."
+            },
+            "summary": "A proper Lorentz boost specified by a three-velocity ``beta``.",
+            "signature": "class Boost:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "beta",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the dimensionless boost velocity.\n\nExamples\n--------\nUsing the setup in the ``Boost`` class example:\n\n>>> assert boost.beta.pz == 0.5"
+                },
+                "signature": "def beta(self) -> ThreeMomentum:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a Lorentz boost from a dimensionless three-velocity.\n\nExamples\n--------\nUsing the setup in the ``Boost`` class example:\n\n>>> boost = hep.kinematics.Boost(hep.kinematics.ThreeMomentum(0.0, 0.0, 0.5))\n\nParameters\n----------\nbeta : ThreeMomentum\n    Boost velocity in units where the speed of light is one."
+                },
+                "signature": "def __new__(cls, beta: ThreeMomentum) -> Boost:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "beta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Boost velocity in units where the speed of light is one."
+                    },
+                    "signature": "ThreeMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "apply",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Apply this Lorentz boost to a four-momentum.\n\nExamples\n--------\nUsing the setup in the ``Boost`` class example:\n\n>>> boosted = boost.apply(momentum)\n\nParameters\n----------\nmomentum : FourMomentum\n    Four-momentum to boost."
+                },
+                "signature": "def apply(self, momentum: FourMomentum) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "momentum",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Four-momentum to boost."
+                    },
+                    "signature": "FourMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "apply_inverse",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Apply the inverse Lorentz boost to a four-momentum.\n\nExamples\n--------\nUsing the setup in the ``Boost`` class example:\n\n>>> original = boost.apply_inverse(boost.apply(momentum))\n\nParameters\n----------\nmomentum : FourMomentum\n    Four-momentum to inverse-boost."
+                },
+                "signature": "def apply_inverse(self, momentum: FourMomentum) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "momentum",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Four-momentum to inverse-boost."
+                    },
+                    "signature": "FourMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::Boost",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 26,
+              "column": 1
+            }
+          },
+          "ClusteringResult": {
+            "id": "ClusteringResult",
+            "name": "ClusteringResult",
+            "title": "ClusteringResult",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "The selected jets from one clustering operation.\n\nJets are ordered by decreasing transverse momentum, and each jet's\n``constituent_indices`` map back to positions in the supplied momentum list.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> particles = [hep.FourMomentum(50.0, 30.0, 40.0, 0.0),\n...              hep.FourMomentum(25.0, -15.0, -20.0, 0.0)]\n>>> definition = hep.kinematics.JetDefinition.anti_kt(radius=0.4, minimum_pt=20.0)\n>>> clustering = definition.cluster(particles)\n>>> jets = clustering.jets\n>>> assert len(jets) == 2"
+            },
+            "summary": "The selected jets from one clustering operation.",
+            "signature": "class ClusteringResult:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "jets",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return inclusive jets ordered by decreasing transverse momentum.\n\nExamples\n--------\nUsing the setup in the ``ClusteringResult`` class example:\n\n>>> jets = clustering.jets\n>>> all(left.pt >= right.pt for left, right in zip(jets, jets[1:]))\nTrue"
+                },
+                "signature": "def jets(self) -> list[Jet]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__len__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of clustered jets.\n\nExamples\n--------\nUsing the setup in the ``ClusteringResult`` class example:\n\n>>> jet_multiplicity = len(clustering)"
+                },
+                "signature": "def __len__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__getitem__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return one jet by decreasing-transverse-momentum index.\n\nExamples\n--------\nUsing the setup in the ``ClusteringResult`` class example:\n\n>>> leading_jet = clustering[0]\n\nParameters\n----------\nindex : int\n    Zero-based index; negative indices count from the end."
+                },
+                "signature": "def __getitem__(self, index: int) -> Jet:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Zero-based index; negative indices count from the end."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__iter__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Iterate over jets from highest to lowest transverse momentum.\n\nExamples\n--------\nUsing the setup in the ``ClusteringResult`` class example:\n\n>>> transverse_momenta = [jet.pt for jet in clustering]"
+                },
+                "signature": "def __iter__(self) -> collections.abc.Iterator[Jet]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a concise summary of the clustered jet collection.\n\nExamples\n--------\nUsing the setup in the ``ClusteringResult`` class example:\n\n>>> print(clustering)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render a bounded table of clustered jet kinematics.\n\nAt most 20 jets are included so notebook display remains responsive for\nunusually large clustering results.\n\nExamples\n--------\nUsing the setup in the ``ClusteringResult`` class example:\n\n>>> from IPython.display import display\n>>> display(clustering)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the concise collection summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``ClusteringResult`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(clustering)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::ClusteringResult",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 105,
+              "column": 1
+            }
+          },
+          "FourMomentum": {
+            "id": "FourMomentum",
+            "name": "FourMomentum",
+            "title": "FourMomentum",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A relativistic four-momentum in ``(energy, px, py, pz)`` order.\n\nThe class provides collider observables, invariant products, rotations, and\nboosts while keeping the component convention explicit.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> momentum = hep.FourMomentum(5.0, 3.0, 4.0, 0.0)\n>>> p = momentum\n>>> first = hep.FourMomentum(5.0, 0.0, 5.0, 0.0)\n>>> second = hep.FourMomentum(5.0, 5.0, 0.0, 0.0)\n>>> assert momentum.mass_squared == 0.0\n\nParameters\n----------\nenergy : float\n    Energy component.\npx : float\n    Momentum component along the x axis.\npy : float\n    Momentum component along the y axis.\npz : float\n    Momentum component along the z axis."
+            },
+            "summary": "A relativistic four-momentum in ``(energy, px, py, pz)`` order.",
+            "signature": "class FourMomentum:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "energy",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the energy component.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> assert momentum.energy == 5.0"
+                },
+                "signature": "def energy(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "px",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the x component of spatial momentum.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> assert momentum.px == 3.0"
+                },
+                "signature": "def px(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "py",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the y component of spatial momentum.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> assert momentum.py == 4.0"
+                },
+                "signature": "def py(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "pz",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the z component of spatial momentum.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> assert momentum.pz == 0.0"
+                },
+                "signature": "def pz(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "spatial",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the spatial three-momentum.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> hep.FourMomentum(5.0, 3.0, 4.0, 0.0).spatial.pt\n5.0"
+                },
+                "signature": "def spatial(self) -> ThreeMomentum:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "mass_squared",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the invariant mass squared.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> hep.FourMomentum(5.0, 3.0, 4.0, 0.0).mass_squared\n0.0"
+                },
+                "signature": "def mass_squared(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "mass",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the invariant mass.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> hep.FourMomentum(5.0, 0.0, 0.0, 0.0).mass\n5.0"
+                },
+                "signature": "def mass(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "pt",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the transverse-momentum magnitude.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> hep.FourMomentum(13.0, 3.0, 4.0, 12.0).pt\n5.0"
+                },
+                "signature": "def pt(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "phi",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the azimuthal angle in radians.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> hep.FourMomentum(1.0, 1.0, 0.0, 0.0).phi\n0.0"
+                },
+                "signature": "def phi(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "pseudorapidity",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the pseudorapidity of the spatial momentum.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> abs(hep.FourMomentum(1.0, 1.0, 0.0, 0.0).pseudorapidity) < 1e-12\nTrue"
+                },
+                "signature": "def pseudorapidity(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "rapidity",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the longitudinal rapidity.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> hep.FourMomentum(1.0, 1.0, 0.0, 0.0).rapidity\n0.0"
+                },
+                "signature": "def rapidity(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a four-momentum from energy and Cartesian spatial components.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> momentum = hep.FourMomentum(5.0, 3.0, 4.0, 0.0)\n\nParameters\n----------\nenergy : float\n    Temporal component.\npx : float\n    Momentum along the x axis.\npy : float\n    Momentum along the y axis.\npz : float\n    Momentum along the z axis."
+                },
+                "signature": "def __new__(cls, energy: float, px: float, py: float, pz: float) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "energy",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Temporal component."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "px",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum along the x axis."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "py",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum along the y axis."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "pz",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum along the z axis."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "wavefunction",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a fixed scalar, vector or spinor external state.\n\n``kind`` is ``scalar``, ``epsilon``, ``epsilon_bar``, ``u``, ``u_bar``,\n``v`` or ``v_bar``. Scalar helicity is zero; spinors use plus or minus.\nA massive vector also admits zero helicity for a longitudinal state.\nThe inherited longitudinal convention is undefined at rest or zero mass\nand raises ``KinematicsError``. All states use four-dimensional external\ncomponents and GammaLoop's MadGraph phases; no averaging is included.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> p = hep.FourMomentum(150.0, 0.0, 0.0, 150.0)\n>>> eps = p.wavefunction(\"epsilon\", hep.kinematics.Helicity.PLUS)\n>>> assert len(eps.components) == 4 and eps.bar().bar() == eps\n\nParameters\n----------\nkind : str\n    Scalar, vector or spinor state kind, including the barred variants above.\nhelicity : Helicity\n    Fixed helicity; zero for scalars, plus/minus for spinors, and also zero\n    for a massive longitudinal vector with nonzero spatial momentum."
+                },
+                "signature": "def wavefunction(self, kind: str, helicity: Helicity) -> Wavefunction:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "kind",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Scalar, vector or spinor state kind, including the barred variants above."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "helicity",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Fixed helicity; zero for scalars, plus/minus for spinors, and also zero for a massive longitudinal vector with nonzero spatial momentum."
+                    },
+                    "signature": "Helicity",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "components",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return ``(energy, px, py, pz)``.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> hep.FourMomentum(5.0, 3.0, 4.0, 0.0).components()\n(5.0, 3.0, 4.0, 0.0)"
+                },
+                "signature": "def components(self) -> tuple[float, float, float, float]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "dot",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the Minkowski dot product with another four-momentum.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> momentum.dot(momentum)\n0.0\n\nParameters\n----------\nother : FourMomentum\n    Momentum to contract with this one."
+                },
+                "signature": "def dot(self, other: FourMomentum) -> float:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum to contract with this one."
+                    },
+                    "signature": "FourMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "flux",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the decay denominator ``2E`` or the invariant two-particle flux.\n\nInputs must be physical, future-directed on-shell momenta. Decay rates\nrefer to this momentum's frame; the rest-frame result is ``2M``.\nNo unit conversion, spin/color average or symmetry factor is included.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> p = hep.FourMomentum(5.0, 0.0, 0.0, 5.0)\n>>> q = hep.FourMomentum(5.0, 0.0, 0.0, -5.0)\n>>> p.flux(q)\n200.0\n\nParameters\n----------\nother : FourMomentum | None\n    Other incoming momentum; None selects a decay in this frame."
+                },
+                "signature": "def flux(self, other: Optional[FourMomentum] = None) -> float:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Other incoming momentum; None selects a decay in this frame."
+                    },
+                    "signature": "Optional[FourMomentum]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "delta_phi",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the wrapped azimuthal separation from another momentum.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> first.delta_phi(second)\n1.5707963267948966\n\nParameters\n----------\nother : FourMomentum\n    Momentum whose azimuth is compared."
+                },
+                "signature": "def delta_phi(self, other: FourMomentum) -> float:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum whose azimuth is compared."
+                    },
+                    "signature": "FourMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "delta_r",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the distance in rapidity-azimuth space.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> separation = first.delta_r(second)\n>>> same_jet = separation < 0.4\n\nParameters\n----------\nother : FourMomentum\n    Momentum to compare with this one."
+                },
+                "signature": "def delta_r(self, other: FourMomentum) -> float:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum to compare with this one."
+                    },
+                    "signature": "FourMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__add__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Add two four-momenta component by component.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> (first + second).energy == first.energy + second.energy\nTrue\n\nParameters\n----------\nother : FourMomentum\n    Momentum to add."
+                },
+                "signature": "def __add__(self, other: FourMomentum) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum to add."
+                    },
+                    "signature": "FourMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__sub__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Subtract another four-momentum component by component.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> (first - second).energy == first.energy - second.energy\nTrue\n\nParameters\n----------\nother : FourMomentum\n    Momentum to subtract."
+                },
+                "signature": "def __sub__(self, other: FourMomentum) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum to subtract."
+                    },
+                    "signature": "FourMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__neg__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Reverse the four-momentum flow convention.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> incoming_convention = hep.FourMomentum(5.0, 3.0, 4.0, 0.0)\n>>> outgoing_convention = -incoming_convention\n>>> assert outgoing_convention.energy == -5.0"
+                },
+                "signature": "def __neg__(self) -> FourMomentum:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__mul__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Scale every four-momentum component.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> half_momentum = momentum * 0.5\n\nParameters\n----------\nscalar : float\n    Multiplicative scale factor."
+                },
+                "signature": "def __mul__(self, scalar: float) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "scalar",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Multiplicative scale factor."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__rmul__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Scale every four-momentum component from the left.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> half_momentum = 0.5 * momentum\n\nParameters\n----------\nscalar : float\n    Multiplicative scale factor."
+                },
+                "signature": "def __rmul__(self, scalar: float) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "scalar",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Multiplicative scale factor."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a constructor-style representation of the components.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> muon_momentum = hep.FourMomentum(5.0, 3.0, 4.0, 0.0)\n>>> print(f\"muon four-momentum: {muon_momentum!r}\")"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_latex_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the momentum as a contravariant four-vector.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> latex = momentum._repr_latex_()"
+                },
+                "signature": "def _repr_latex_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the components and derived kinematic invariants as a notebook table.\n\nShows ``(E, p_x, p_y, p_z)``, the invariant mass squared ``m²``, the\nmass ``m`` (``—`` for spacelike momenta), the transverse momentum\n``p_T``, the rapidity ``y`` and the azimuth ``φ``. The rapidity is\ndefined only for ``E > |p_z|``; it diverges to ``∞`` or ``−∞`` for a\nlightlike momentum along the beam axis. Undefined values are shown\nas ``—``.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> from IPython.display import display\n>>> display(momentum)\n>>> assert \"Four-momentum\" in momentum._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the constructor-style form to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``FourMomentum`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(momentum)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::FourMomentum",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 215,
+              "column": 1
+            }
+          },
+          "Helicity": {
+            "id": "Helicity",
+            "name": "Helicity",
+            "title": "Helicity",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A spin projection along a particle's direction of motion.\n\nHEP represents the physical minus, longitudinal, and plus helicity\nstates by the integers -1, 0, and 1.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> incoming_fermion_helicity = hep.kinematics.Helicity(-1)\n>>> incoming_fermion_helicity == hep.kinematics.Helicity.MINUS\nTrue\n\nParameters\n----------\nvalue : int\n    Helicity value; must be -1, 0, or 1."
+            },
+            "summary": "A spin projection along a particle's direction of motion.",
+            "signature": "class Helicity:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "MINUS",
+                "kind": "field",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the negative-helicity singleton.\n\nExamples\n--------\n>>> int(Helicity.MINUS)\n-1"
+                },
+                "signature": "MINUS: Helicity",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "ZERO",
+                "kind": "field",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the zero-helicity singleton.\n\nExamples\n--------\n>>> int(Helicity.ZERO)\n0"
+                },
+                "signature": "ZERO: Helicity",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "PLUS",
+                "kind": "field",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the positive-helicity singleton.\n\nExamples\n--------\n>>> int(Helicity.PLUS)\n1"
+                },
+                "signature": "PLUS: Helicity",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "value",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the helicity as -1, 0, or 1.\n\nExamples\n--------\nUsing the setup in the ``Helicity`` class example:\n\n>>> hep.kinematics.Helicity.PLUS.value\n1"
+                },
+                "signature": "def value(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a physical helicity from -1, 0, or 1.\n\nExamples\n--------\nUsing the setup in the ``Helicity`` class example:\n\n>>> helicity = hep.kinematics.Helicity(-1)\n\nParameters\n----------\nvalue : int\n    Integer helicity value."
+                },
+                "signature": "def __new__(cls, value: int) -> Helicity:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "value",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Integer helicity value."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "parse",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Parse a named, signed, or integer helicity value.\n\nExamples\n--------\nUsing the setup in the ``Helicity`` class example:\n\n>>> hep.kinematics.Helicity.parse(\"+\") == hep.kinematics.Helicity.PLUS\nTrue\n\nParameters\n----------\nvalue : str\n    Helicity spelling such as ``\"-\"``, ``\"0\"``, or ``\"+\"``."
+                },
+                "signature": "def parse(value: str) -> Helicity:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "value",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Helicity spelling such as ``\"-\"``, ``\"0\"``, or ``\"+\"``."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__int__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Convert this helicity to its integer value.\n\nExamples\n--------\nUsing the setup in the ``Helicity`` class example:\n\n>>> int(hep.kinematics.Helicity.MINUS)\n-1"
+                },
+                "signature": "def __int__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__eq__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Compare with another helicity value.\n\nExamples\n--------\nUsing the setup in the ``Helicity`` class example:\n\n>>> hep.kinematics.Helicity(0) == hep.kinematics.Helicity.ZERO\nTrue\n\nParameters\n----------\nother : object\n    Object to compare with this helicity value."
+                },
+                "signature": "def __eq__(self, other: Any) -> bool:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Object to compare with this helicity value."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return an evaluable-style representation of this helicity.\n\nExamples\n--------\nUsing the setup in the ``Helicity`` class example:\n\n>>> print(f\"selected external helicity: {hep.kinematics.Helicity.PLUS!r}\")"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::Helicity",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 633,
+              "column": 1
+            }
+          },
+          "Jet": {
+            "id": "Jet",
+            "name": "Jet",
+            "title": "Jet",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A reconstructed collider jet and its input-particle constituents.\n\nJets are returned by ``JetDefinition.cluster`` and expose the recombined\nfour-momentum together with the indices of their original inputs.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> particles = [hep.FourMomentum(50.0, 30.0, 40.0, 0.0),\n...              hep.FourMomentum(25.0, -15.0, -20.0, 0.0)]\n>>> definition = hep.kinematics.JetDefinition.anti_kt(radius=0.4, minimum_pt=20.0)\n>>> clustering = definition.cluster(particles)\n>>> jets = clustering.jets\n>>> leading_jet = jets[0]\n>>> assert leading_jet.pt == 50.0\n>>> inputs = [particles[i] for i in leading_jet.constituent_indices]"
+            },
+            "summary": "A reconstructed collider jet and its input-particle constituents.",
+            "signature": "class Jet:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "momentum",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the recombined four-momentum of this jet.\n\nExamples\n--------\nUsing the setup in the ``Jet`` class example:\n\n>>> assert leading_jet.momentum.pt == leading_jet.pt"
+                },
+                "signature": "def momentum(self) -> FourMomentum:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "constituent_indices",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return sorted positions of the input momenta assigned to this jet.\n\nExamples\n--------\nUsing the setup in the ``Jet`` class example:\n\n>>> inputs = [particles[i] for i in leading_jet.constituent_indices]"
+                },
+                "signature": "def constituent_indices(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "pt",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the jet transverse momentum.\n\nExamples\n--------\nUsing the setup in the ``Jet`` class example:\n\n>>> assert leading_jet.pt == 50.0"
+                },
+                "signature": "def pt(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "rapidity",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the jet rapidity.\n\nExamples\n--------\nUsing the setup in the ``Jet`` class example:\n\n>>> assert leading_jet.rapidity == 0.0"
+                },
+                "signature": "def rapidity(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "phi",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the jet azimuthal angle in radians.\n\nExamples\n--------\nUsing the setup in the ``Jet`` class example:\n\n>>> azimuth = leading_jet.phi"
+                },
+                "signature": "def phi(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a concise jet summary with its kinematics and constituent count.\n\nExamples\n--------\nUsing the setup in the ``Jet`` class example:\n\n>>> summary = repr(leading_jet)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the jet kinematics as a compact notebook table.\n\nExamples\n--------\nUsing the setup in the ``Jet`` class example:\n\n>>> from IPython.display import display\n>>> display(leading_jet)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the concise jet summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``Jet`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(leading_jet)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::Jet",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 762,
+              "column": 1
+            }
+          },
+          "JetDefinition": {
+            "id": "JetDefinition",
+            "name": "JetDefinition",
+            "title": "JetDefinition",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A generalized-kT jet definition for sequential recombination.\n\nThe definition selects the distance measure, jet radius, and transverse-\nmomentum threshold used to reconstruct jets from final-state momenta.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> particles = [hep.FourMomentum(50.0, 30.0, 40.0, 0.0),\n...              hep.FourMomentum(25.0, -15.0, -20.0, 0.0)]\n>>> definition = hep.kinematics.JetDefinition.anti_kt(radius=0.4, minimum_pt=20.0)\n>>> clustering = definition.cluster(particles)\n>>> assert definition.radius == 0.4\n>>> assert len(clustering.jets) == 2\n\nParameters\n----------\nalgorithm : JetAlgorithm\n    Generalized-kT algorithm to use.\nradius : float\n    Jet-radius parameter.\nminimum_pt : float, optional\n    Minimum transverse momentum of returned jets."
+            },
+            "summary": "A generalized-kT jet definition for sequential recombination.",
+            "signature": "class JetDefinition:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "algorithm",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the selected clustering algorithm.\n\nExamples\n--------\nUsing the setup in the ``JetDefinition`` class example:\n\n>>> assert definition.algorithm == hep.kinematics.JetAlgorithm.AntiKt"
+                },
+                "signature": "def algorithm(self) -> JetAlgorithm:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "radius",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the jet-radius parameter.\n\nExamples\n--------\nUsing the setup in the ``JetDefinition`` class example:\n\n>>> assert definition.radius == 0.4"
+                },
+                "signature": "def radius(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "minimum_pt",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the minimum transverse momentum for retained jets.\n\nExamples\n--------\nUsing the setup in the ``JetDefinition`` class example:\n\n>>> assert definition.minimum_pt == 20.0"
+                },
+                "signature": "def minimum_pt(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a generalized-kT jet definition.\n\nExamples\n--------\nUsing the setup in the ``JetDefinition`` class example:\n\n>>> definition = hep.kinematics.JetDefinition(hep.kinematics.JetAlgorithm.AntiKt, 0.4, 20.0)\n\nParameters\n----------\nalgorithm : JetAlgorithm\n    Generalized-kT algorithm.\nradius : float\n    Jet-radius parameter.\nminimum_pt : float, optional\n    Minimum transverse momentum for returned jets."
+                },
+                "signature": "def __new__(cls, algorithm: JetAlgorithm, radius: float, minimum_pt: float = 0.0) -> JetDefinition:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "algorithm",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Generalized-kT algorithm."
+                    },
+                    "signature": "JetAlgorithm",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "radius",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Jet-radius parameter."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "minimum_pt",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Minimum transverse momentum for returned jets."
+                    },
+                    "signature": "float",
+                    "default": "0.0",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "kt",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a kT jet definition.\n\nExamples\n--------\nUsing the setup in the ``JetDefinition`` class example:\n\n>>> definition = hep.kinematics.JetDefinition.kt(0.4)\n\nParameters\n----------\nradius : float\n    Jet-radius parameter.\nminimum_pt : float, optional\n    Minimum transverse momentum for returned jets."
+                },
+                "signature": "def kt(radius: float, minimum_pt: float = 0.0) -> JetDefinition:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "radius",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Jet-radius parameter."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "minimum_pt",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Minimum transverse momentum for returned jets."
+                    },
+                    "signature": "float",
+                    "default": "0.0",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "cambridge_aachen",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a Cambridge-Aachen jet definition.\n\nExamples\n--------\nUsing the setup in the ``JetDefinition`` class example:\n\n>>> definition = hep.kinematics.JetDefinition.cambridge_aachen(0.4)\n\nParameters\n----------\nradius : float\n    Jet-radius parameter.\nminimum_pt : float, optional\n    Minimum transverse momentum for returned jets."
+                },
+                "signature": "def cambridge_aachen(radius: float, minimum_pt: float = 0.0) -> JetDefinition:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "radius",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Jet-radius parameter."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "minimum_pt",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Minimum transverse momentum for returned jets."
+                    },
+                    "signature": "float",
+                    "default": "0.0",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "anti_kt",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct an anti-kT jet definition.\n\nExamples\n--------\nUsing the setup in the ``JetDefinition`` class example:\n\n>>> definition = hep.kinematics.JetDefinition.anti_kt(0.4, minimum_pt=20.0)\n\nParameters\n----------\nradius : float\n    Jet-radius parameter.\nminimum_pt : float, optional\n    Minimum transverse momentum for returned jets."
+                },
+                "signature": "def anti_kt(radius: float, minimum_pt: float = 0.0) -> JetDefinition:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "radius",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Jet-radius parameter."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "minimum_pt",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Minimum transverse momentum for returned jets."
+                    },
+                    "signature": "float",
+                    "default": "0.0",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "cluster",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Cluster four-momenta with this sequential-recombination definition.\n\nExamples\n--------\nUsing the setup in the ``JetDefinition`` class example:\n\n>>> result = definition.cluster(particles)\n>>> assert len(result.jets) == 2\n\nParameters\n----------\nmomenta : sequence of FourMomentum\n    Input four-momenta to cluster."
+                },
+                "signature": "def cluster(self, momenta: Sequence[FourMomentum]) -> ClusteringResult:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Input four-momenta to cluster."
+                    },
+                    "signature": "Sequence[FourMomentum]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::JetDefinition",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 878,
+              "column": 1
+            }
+          },
+          "Kinematics": {
+            "id": "Kinematics",
+            "name": "Kinematics",
+            "title": "Kinematics",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Scoped symbolic scalar products and two-to-two Mandelstam kinematics.\n\nThe immutable object uses Spenso's dot products and metric\nshorthand. Apply it after contracting tensors with Idenso. Momentum inputs\nare unindexed names, and mass inputs are squared masses.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> P = hep.Kinematics.external_momentum()\n>>> p1, p2, p3, p4 = [P(i) for i in range(4)]\n>>> s, t, u = hep.Kinematics.s(), hep.Kinematics.t(), hep.Kinematics.u()\n>>> kin = hep.Kinematics.mandelstam([p1, p2, p3, p4], [E(\"0\")]*4, [s, t, u])\n>>> assert kin.scalar_product(p1, p2) == s/2"
+            },
+            "summary": "Scoped symbolic scalar products and two-to-two Mandelstam kinematics.",
+            "signature": "class Kinematics:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "dimension",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Lorentz dimension as a Symbolica integer or symbol.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> assert hep.Kinematics(S(\"D\")).dimension == S(\"D\")"
+                },
+                "signature": "def dimension(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "s",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Mandelstam invariant ``s=(p1+p2)^2`` for ``p1 + p2 -> p3 + p4``.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> s = hep.Kinematics.s()"
+                },
+                "signature": "def s() -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "t",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Mandelstam invariant ``t=(p1-p3)^2`` for ``p1 + p2 -> p3 + p4``.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> t = hep.Kinematics.t()"
+                },
+                "signature": "def t() -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "u",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Mandelstam invariant ``u=(p1-p4)^2`` for ``p1 + p2 -> p3 + p4``.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> u = hep.Kinematics.u()"
+                },
+                "signature": "def u() -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "external_momentum",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "External momentum family indexed by physical leg.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> reference = hep.Kinematics.external_momentum()"
+                },
+                "signature": "def external_momentum() -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "loop_momentum",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Loop momentum family indexed by loop basis position.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> reference = hep.Kinematics.loop_momentum()"
+                },
+                "signature": "def loop_momentum() -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Start with no scalar-product assumptions in the chosen dimension.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> kin = hep.Kinematics()\n>>> dimensional = hep.Kinematics(S(\"D\"))\n\nParameters\n----------\ndimension : Expression | None\n    Integer or symbolic Lorentz dimension; defaults to four.\nmomenta : list[Expression] | None\n    Momentum names used in linear combinations with scalar coefficients."
+                },
+                "signature": "def __new__(cls, dimension: Optional[Expression] = None, *, momenta: Optional[Sequence[Expression]] = None) -> Kinematics:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Integer or symbolic Lorentz dimension; defaults to four."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum names used in linear combinations with scalar coefficients."
+                    },
+                    "signature": "Optional[Sequence[Expression]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "mandelstam",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Set the invariants for ``p1 + p2 -> p3 + p4``.\n\nThe convention is ``s=(p1+p2)^2``, ``t=(p1-p3)^2``, and\n``u=(p1-p4)^2``. These obey ``s+t+u=sum(mass_squared)``; use Symbolica\nsubstitution when you want to eliminate one invariant.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> kin = hep.Kinematics.mandelstam([p1, p2, p3, p4], [E(\"0\")]*4, [s, t, u])\n\nParameters\n----------\nmomenta : list[Expression]\n    Four unindexed momenta, with the incoming pair first.\nmass_squared : list[Expression]\n    Four squared masses in the same order.\ninvariants : list[Expression]\n    The three symbols or expressions ``s, t, u``."
+                },
+                "signature": "def mandelstam(momenta: Sequence[Expression], mass_squared: Sequence[Expression], invariants: Sequence[Expression]) -> Kinematics:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Four unindexed momenta, with the incoming pair first."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "mass_squared",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Four squared masses in the same order."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "invariants",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The three symbols or expressions ``s, t, u``."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "with_scalar_product",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a new context with one scalar product set.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> p, m = S(\"p\", \"m\")\n>>> kin = hep.Kinematics(momenta=[p]).with_scalar_product(p, p, m**2)\n>>> assert kin.scalar_product(p, p) == m**2\n\nParameters\n----------\nleft : Expression\n    First unindexed momentum.\nright : Expression\n    Second unindexed momentum.\nvalue : Expression\n    Assumed scalar product."
+                },
+                "signature": "def with_scalar_product(self, left: Expression, right: Expression, value: Expression) -> Kinematics:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "left",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "First unindexed momentum."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "right",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Second unindexed momentum."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "value",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Assumed scalar product."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "scalar_product",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Expand a bilinear scalar product and apply known assumptions.\n\nFor linear combinations, declare the momentum names in the constructor\nor by setting scalar products. Other symbols are scalar coefficients.\nNonlinear momentum expressions raise ``KinematicsError``.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> assert kin.scalar_product(p1, p2) == s/2\n>>> assert kin.scalar_product(p1 + p2, p1 + p2) == s\n\nParameters\n----------\nleft : Expression\n    First unindexed momentum or linear combination.\nright : Expression\n    Second unindexed momentum or linear combination."
+                },
+                "signature": "def scalar_product(self, left: Expression, right: Expression) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "left",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "First unindexed momentum or linear combination."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "right",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Second unindexed momentum or linear combination."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "flux",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the initial-state denominator for a cross section or decay rate.\n\nTwo momenta give ``4*sqrt((p1.p2)**2-p1**2*p2**2)``. One momentum\ngives ``2*sqrt(p**2)`` for a decay in its rest frame. Divide the squared\nmatrix element times phase space by this value. Inputs must be physical,\nfuture-directed on-shell momenta. Symbolica retains square-root branches;\ndeclare positive invariants with ``S(\"s\", is_positive=True)`` when known.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> p1, p2, s = S(\"p1\", \"p2\", \"s\")\n>>> kin = hep.Kinematics(momenta=[p1, p2])\n>>> kin = kin.with_scalar_product(p1, p1, E(\"0\")).with_scalar_product(p2, p2, E(\"0\"))\n>>> kin = kin.with_scalar_product(p1, p2, s/2)\n>>> flux = kin.flux(p1, p2)\n\nParameters\n----------\nfirst : Expression\n    Incoming unindexed momentum or declared linear combination.\nsecond : Expression | None\n    Other incoming momentum; None selects a rest-frame decay."
+                },
+                "signature": "def flux(self, first: Expression, second: Optional[Expression] = None) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "first",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Incoming unindexed momentum or declared linear combination."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "second",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Other incoming momentum; None selects a rest-frame decay."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "two_body_phase_space",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return four-dimensional two-body phase space per unit solid angle.\n\nThis is ``dPhi_2/dOmega`` in the final pair's rest frame, with\n``(2*pi)**4*delta**4(P-p1-p2)`` and ``d**3p/((2*pi)**3*2E)`` for each\nfinal particle. Use physical on-shell momenta above threshold. Flux,\nspin/color averages and identical-particle factors are separate. For an\nangle-independent amplitude, integrating this measure gives ``4*pi``\ntimes the returned expression. Non-four-dimensional contexts are rejected.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> p1, p2, p3, p4, s, t, u = S(\"p1\", \"p2\", \"p3\", \"p4\", \"s\", \"t\", \"u\")\n>>> kin = hep.Kinematics.mandelstam([p1, p2, p3, p4], [E(\"0\")]*4, [s, t, u])\n>>> density = kin.two_body_phase_space(p3, p4)\n\nParameters\n----------\nfirst : Expression\n    First outgoing unindexed momentum or declared linear combination.\nsecond : Expression\n    Second outgoing unindexed momentum or declared linear combination."
+                },
+                "signature": "def two_body_phase_space(self, first: Expression, second: Expression) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "first",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "First outgoing unindexed momentum or declared linear combination."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "second",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Second outgoing unindexed momentum or declared linear combination."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "three_body_phase_space",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return four-dimensional three-body phase space per two Dalitz invariants.\n\nThis is ``dPhi_3/(ds12*ds23) = 1/(128*pi**3*P**2)``, where\n``P=first+second+third`` and ``sij=(pi+pj)**2``. The overall spatial\norientation is integrated. Use an orientation-independent or\norientation-averaged squared amplitude and physical on-shell momenta.\nThe measure includes ``(2*pi)**4*delta**4`` and one\n``d**3p/((2*pi)**3*2E)`` for each final particle.\n\nMasses constrain the allowed Dalitz region; its boundaries are not\nimposed here. Flux, spin/color averages and identical-particle factors\nremain separate. Non-four-dimensional contexts are rejected.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> k1, k2, k3 = S(\"k1\", \"k2\", \"k3\")\n>>> kin = hep.Kinematics(momenta=[k1, k2, k3])\n>>> density = kin.three_body_phase_space(k1, k2, k3)\n\nParameters\n----------\nfirst, second, third : Expression\n    Final-state on-shell momenta. Their scalar products determine the\n    total invariant mass squared through this kinematic context."
+                },
+                "signature": "def three_body_phase_space(self, first: Expression, second: Expression, third: Expression) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "first",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Final-state on-shell momenta. Their scalar products determine the total invariant mass squared through this kinematic context."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "second",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Final-state on-shell momenta. Their scalar products determine the total invariant mass squared through this kinematic context."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "third",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Final-state on-shell momenta. Their scalar products determine the total invariant mass squared through this kinematic context."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "apply",
+                "kind": "method",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": [
+                  {
+                    "name": "apply",
+                    "kind": "overload",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Substitute scalar products without mutating global assumptions.\n\nAccepts a scalar Expression or a tensor expression. Tensor results retain\nthe ordered open slots, including when the result is zero.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> p1, p2, p3, p4, s, t, u = S(\"p1\", \"p2\", \"p3\", \"p4\", \"s\", \"t\", \"u\")\n>>> free = hep.Kinematics(momenta=[p1, p2, p3, p4])\n>>> kin = hep.Kinematics.mandelstam([p1, p2, p3, p4], [E(\"0\")]*4, [s, t, u])\n>>> contracted_expression = free.scalar_product(p1, p2)\n>>> assert kin.apply(contracted_expression) == s/2\n\nParameters\n----------\nexpression : Expression\n    Expression with compact scalar products."
+                    },
+                    "signature": "def apply(self, expression: TensorExpression) -> TensorExpression:",
+                    "default": null,
+                    "members": [
+                      {
+                        "name": "expression",
+                        "kind": "parameter",
+                        "docs": {
+                          "format": "python-docstring",
+                          "body": "Expression with compact scalar products."
+                        },
+                        "signature": "TensorExpression",
+                        "default": null,
+                        "members": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "apply",
+                    "kind": "overload",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Substitute scalar products without mutating global assumptions.\n\nAccepts a scalar Expression or a tensor expression. Tensor results retain\nthe ordered open slots, including when the result is zero.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> p1, p2, p3, p4, s, t, u = S(\"p1\", \"p2\", \"p3\", \"p4\", \"s\", \"t\", \"u\")\n>>> free = hep.Kinematics(momenta=[p1, p2, p3, p4])\n>>> kin = hep.Kinematics.mandelstam([p1, p2, p3, p4], [E(\"0\")]*4, [s, t, u])\n>>> contracted_expression = free.scalar_product(p1, p2)\n>>> assert kin.apply(contracted_expression) == s/2\n\nParameters\n----------\nexpression : Expression\n    Expression with compact scalar products."
+                    },
+                    "signature": "def apply(self, expression: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]) -> Expression:",
+                    "default": null,
+                    "members": [
+                      {
+                        "name": "expression",
+                        "kind": "parameter",
+                        "docs": {
+                          "format": "python-docstring",
+                          "body": "Expression with compact scalar products."
+                        },
+                        "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
+                        "default": null,
+                        "members": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::Kinematics",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 1029,
+              "column": 1
+            }
+          },
+          "KinematicsError": {
+            "id": "KinematicsError",
+            "name": "KinematicsError",
+            "title": "KinematicsError",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Invalid Lorentz transformation, momentum, or jet-clustering request.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.kinematics.JetDefinition.anti_kt(-0.4)\n... except hep.kinematics.KinematicsError as error:\n...     message = str(error)"
+            },
+            "summary": "Invalid Lorentz transformation, momentum, or jet-clustering request.",
+            "signature": "class KinematicsError(FeynkitError):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [],
+            "source": {
+              "identifier": "hepkit-kinematics::KinematicsError",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 1322,
+              "column": 1
+            }
+          },
+          "Rotation": {
+            "id": "Rotation",
+            "name": "Rotation",
+            "title": "Rotation",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A spatial rotation acting on three- and four-momenta.\n\nRotations may be built from Euler angles, an identity transformation, or a\nquarter turn around a Cartesian axis.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> rotation = hep.kinematics.Rotation.quarter_turn(hep.kinematics.Axis.Z)\n>>> rotated = rotation.apply_three(hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0))"
+            },
+            "summary": "A spatial rotation acting on three- and four-momenta.",
+            "signature": "class Rotation:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "identity",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct the identity rotation.\n\nExamples\n--------\nUsing the setup in the ``Rotation`` class example:\n\n>>> rotation = hep.kinematics.Rotation.identity()"
+                },
+                "signature": "def identity() -> Rotation:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "euler",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a rotation from three Euler angles in radians.\n\nExamples\n--------\nUsing the setup in the ``Rotation`` class example:\n\n>>> rotation = hep.kinematics.Rotation.euler(0.1, 0.2, 0.3)\n\nParameters\n----------\nalpha : float\n    First Euler angle.\nbeta : float\n    Second Euler angle.\ngamma : float\n    Third Euler angle."
+                },
+                "signature": "def euler(alpha: float, beta: float, gamma: float) -> Rotation:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "alpha",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "First Euler angle."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "beta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Second Euler angle."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "gamma",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Third Euler angle."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "quarter_turn",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a positive quarter turn around a Cartesian axis.\n\nExamples\n--------\nUsing the setup in the ``Rotation`` class example:\n\n>>> rotation = hep.kinematics.Rotation.quarter_turn(hep.kinematics.Axis.Z)\n\nParameters\n----------\naxis : Axis\n    Axis about which to rotate by pi/2."
+                },
+                "signature": "def quarter_turn(axis: Axis) -> Rotation:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "axis",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Axis about which to rotate by pi/2."
+                    },
+                    "signature": "Axis",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "apply_three",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Apply this rotation to a three-momentum.\n\nExamples\n--------\nUsing the setup in the ``Rotation`` class example:\n\n>>> momentum = hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0)\n>>> rotated = rotation.apply_three(momentum)\n\nParameters\n----------\nmomentum : ThreeMomentum\n    Spatial momentum to rotate."
+                },
+                "signature": "def apply_three(self, momentum: ThreeMomentum) -> ThreeMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "momentum",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Spatial momentum to rotate."
+                    },
+                    "signature": "ThreeMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "apply_four",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Apply this spatial rotation to a four-momentum.\n\nExamples\n--------\nUsing the setup in the ``Rotation`` class example:\n\n>>> momentum = hep.FourMomentum(2.0, 1.0, 0.0, 0.0)\n>>> rotated = rotation.apply_four(momentum)\n\nParameters\n----------\nmomentum : FourMomentum\n    Four-momentum whose spatial components are rotated."
+                },
+                "signature": "def apply_four(self, momentum: FourMomentum) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "momentum",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Four-momentum whose spatial components are rotated."
+                    },
+                    "signature": "FourMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "apply_inverse_three",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Apply the inverse rotation to a three-momentum.\n\nExamples\n--------\nUsing the setup in the ``Rotation`` class example:\n\n>>> momentum = hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0)\n>>> original = rotation.apply_inverse_three(rotation.apply_three(momentum))\n\nParameters\n----------\nmomentum : ThreeMomentum\n    Spatial momentum to inverse-rotate."
+                },
+                "signature": "def apply_inverse_three(self, momentum: ThreeMomentum) -> ThreeMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "momentum",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Spatial momentum to inverse-rotate."
+                    },
+                    "signature": "ThreeMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "apply_inverse_four",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Apply the inverse spatial rotation to a four-momentum.\n\nExamples\n--------\nUsing the setup in the ``Rotation`` class example:\n\n>>> momentum = hep.FourMomentum(2.0, 1.0, 0.0, 0.0)\n>>> original = rotation.apply_inverse_four(rotation.apply_four(momentum))\n\nParameters\n----------\nmomentum : FourMomentum\n    Four-momentum whose spatial components are inverse-rotated."
+                },
+                "signature": "def apply_inverse_four(self, momentum: FourMomentum) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "momentum",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Four-momentum whose spatial components are inverse-rotated."
+                    },
+                    "signature": "FourMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::Rotation",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 1338,
+              "column": 1
+            }
+          },
+          "ThreeMomentum": {
+            "id": "ThreeMomentum",
+            "name": "ThreeMomentum",
+            "title": "ThreeMomentum",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A Cartesian spatial momentum ``(px, py, pz)``.\n\nThree-momenta are used for boost velocities, spatial rotations, and the\nthree-vector part of a relativistic four-momentum.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> momentum = hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0)\n>>> p = momentum\n>>> first = hep.kinematics.ThreeMomentum(0.0, 1.0, 0.0)\n>>> second = hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0)\n>>> assert momentum.pt == 5.0\n\nParameters\n----------\npx : float\n    Momentum component along the x axis.\npy : float\n    Momentum component along the y axis.\npz : float\n    Momentum component along the z axis."
+            },
+            "summary": "A Cartesian spatial momentum ``(px, py, pz)``.",
+            "signature": "class ThreeMomentum:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "px",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the x component.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> assert momentum.px == 3.0"
+                },
+                "signature": "def px(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "py",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the y component.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> assert momentum.py == 4.0"
+                },
+                "signature": "def py(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "pz",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the z component.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> assert momentum.pz == 0.0"
+                },
+                "signature": "def pz(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "norm_squared",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the squared Euclidean norm.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0).norm_squared\n25.0"
+                },
+                "signature": "def norm_squared(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "norm",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the Euclidean norm.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0).norm\n5.0"
+                },
+                "signature": "def norm(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "pt",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the transverse-momentum magnitude.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> hep.kinematics.ThreeMomentum(3.0, 4.0, 12.0).pt\n5.0"
+                },
+                "signature": "def pt(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "phi",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the azimuthal angle in radians.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0).phi\n0.0"
+                },
+                "signature": "def phi(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "pseudorapidity",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the pseudorapidity derived from the momentum direction.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> abs(hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0).pseudorapidity) < 1e-12\nTrue"
+                },
+                "signature": "def pseudorapidity(self) -> float:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a Cartesian three-momentum.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> momentum = hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0)\n\nParameters\n----------\npx : float\n    Momentum along the x axis.\npy : float\n    Momentum along the y axis.\npz : float\n    Momentum along the z axis."
+                },
+                "signature": "def __new__(cls, px: float, py: float, pz: float) -> ThreeMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "px",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum along the x axis."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "py",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum along the y axis."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "pz",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum along the z axis."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "dot",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the Euclidean dot product with another three-momentum.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0).dot(hep.kinematics.ThreeMomentum(2.0, 0.0, 0.0))\n2.0\n\nParameters\n----------\nother : ThreeMomentum\n    Momentum to contract with this one."
+                },
+                "signature": "def dot(self, other: ThreeMomentum) -> float:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum to contract with this one."
+                    },
+                    "signature": "ThreeMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "cross",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the vector cross product with another three-momentum.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0).cross(hep.kinematics.ThreeMomentum(0.0, 1.0, 0.0))\nThreeMomentum(0, 0, 1)\n\nParameters\n----------\nother : ThreeMomentum\n    Right-hand operand of the cross product."
+                },
+                "signature": "def cross(self, other: ThreeMomentum) -> ThreeMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Right-hand operand of the cross product."
+                    },
+                    "signature": "ThreeMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "delta_phi",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the wrapped azimuthal separation from another momentum.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> first.delta_phi(second)\n1.5707963267948966\n\nParameters\n----------\nother : ThreeMomentum\n    Momentum whose azimuth is compared."
+                },
+                "signature": "def delta_phi(self, other: ThreeMomentum) -> float:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum whose azimuth is compared."
+                    },
+                    "signature": "ThreeMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "delta_r",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the angular distance in pseudorapidity-azimuth space.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> separation = first.delta_r(second)\n>>> passes_isolation = separation > 0.4\n\nParameters\n----------\nother : ThreeMomentum\n    Momentum to compare with this one."
+                },
+                "signature": "def delta_r(self, other: ThreeMomentum) -> float:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum to compare with this one."
+                    },
+                    "signature": "ThreeMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__add__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Add two spatial momenta component by component.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> total = first + second\n\nParameters\n----------\nother : ThreeMomentum\n    Momentum to add."
+                },
+                "signature": "def __add__(self, other: ThreeMomentum) -> ThreeMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum to add."
+                    },
+                    "signature": "ThreeMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__sub__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Subtract another spatial momentum component by component.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> incoming = hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0)\n>>> outgoing = hep.kinematics.ThreeMomentum(1.0, 0.0, 0.0)\n>>> transfer = incoming - outgoing\n>>> assert transfer.px == 2.0\n\nParameters\n----------\nother : ThreeMomentum\n    Momentum to subtract."
+                },
+                "signature": "def __sub__(self, other: ThreeMomentum) -> ThreeMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Momentum to subtract."
+                    },
+                    "signature": "ThreeMomentum",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__neg__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Reverse every spatial momentum component.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> incoming_convention = hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0)\n>>> outgoing_convention = -incoming_convention\n>>> assert outgoing_convention.px == -3.0"
+                },
+                "signature": "def __neg__(self) -> ThreeMomentum:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__mul__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Scale every spatial momentum component.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> half_momentum = momentum * 0.5\n\nParameters\n----------\nscalar : float\n    Multiplicative scale factor."
+                },
+                "signature": "def __mul__(self, scalar: float) -> ThreeMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "scalar",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Multiplicative scale factor."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__rmul__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Scale every spatial momentum component from the left.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> half_momentum = 0.5 * momentum\n\nParameters\n----------\nscalar : float\n    Multiplicative scale factor."
+                },
+                "signature": "def __rmul__(self, scalar: float) -> ThreeMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "scalar",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Multiplicative scale factor."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "on_shell",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Lift this spatial momentum to an on-shell four-momentum.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> hep.kinematics.ThreeMomentum(3.0, 4.0, 0.0).on_shell().energy\n5.0\n\nParameters\n----------\nmass : float, optional\n    On-shell mass; omitted values describe a massless momentum."
+                },
+                "signature": "def on_shell(self, mass: Optional[float] = None) -> FourMomentum:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "mass",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "On-shell mass; omitted values describe a massless momentum."
+                    },
+                    "signature": "Optional[float]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a constructor-style representation of the components.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> track_momentum = hep.kinematics.ThreeMomentum(1.0, 2.0, 3.0)\n>>> print(f\"track momentum: {track_momentum!r}\")"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_latex_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the momentum as a mathematical three-vector.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> latex = momentum._repr_latex_()"
+                },
+                "signature": "def _repr_latex_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the components and derived collider quantities as a notebook table.\n\nShows ``p_x``, ``p_y``, ``p_z``, the norm ``|p|``, the transverse\nmomentum ``p_T``, the pseudorapidity ``η`` and the azimuth ``φ``.\nOn the beam axis ``η`` diverges and is shown as ``∞`` or ``−∞``;\nundefined values, such as ``η`` of the zero momentum, are shown as ``—``.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> from IPython.display import display\n>>> display(momentum)\n>>> assert \"Three-momentum\" in momentum._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the constructor-style form to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``ThreeMomentum`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(momentum)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::ThreeMomentum",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 1464,
+              "column": 1
+            }
+          },
+          "Wavefunction": {
+            "id": "Wavefunction",
+            "name": "Wavefunction",
+            "title": "Wavefunction",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A fixed numerical external state in GammaLoop's MadGraph phase convention.\n\nObtain states from ``FourMomentum.wavefunction(kind, helicity)``. Vector\ncomponents use ``(E,x,y,z)`` and signature ``+---``; spinors use the chiral\ngamma-matrix basis. These external states have four components independently\nof the dimension used for internal symbolic Lorentz/Dirac algebra. A scalar\nhas one component. No helicity sum, spin average or coupling is included.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> momentum = hep.FourMomentum(150.0, 0.0, 0.0, 150.0)\n>>> state = momentum.wavefunction(\"epsilon\", hep.kinematics.Helicity.PLUS)\n>>> assert state.kind == \"epsilon\" and len(state) == 4"
+            },
+            "summary": "A fixed numerical external state in GammaLoop's MadGraph phase convention.",
+            "signature": "class Wavefunction:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "kind",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "One of ``scalar``, ``epsilon``, ``epsilon_bar``, ``u``, ``u_bar``, ``v``, ``v_bar``.\n\nExamples\n--------\nUsing the setup in the ``Wavefunction`` class example:\n\n>>> assert state.kind == \"epsilon\""
+                },
+                "signature": "def kind(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "components",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a copy of the numerical components as native Python complex values.\n\nExamples\n--------\nUsing the setup in the ``Wavefunction`` class example:\n\n>>> values = state.components\n>>> assert len(values) == 4 and values[0] == 0j\n>>> assert abs(values[1] + 2**-0.5) < 1e-14"
+                },
+                "signature": "def components(self) -> list[complex]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "bar",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Conjugate a scalar/vector or take the chiral Dirac adjoint of a spinor.\n\nCalling this twice restores both the original components and state kind.\n\nExamples\n--------\nUsing the setup in the ``Wavefunction`` class example:\n\n>>> assert state.bar().kind == \"epsilon_bar\"\n>>> assert state.bar().bar() == state"
+                },
+                "signature": "def bar(self) -> Wavefunction:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__len__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return one for scalar states and four for vector or spinor states.\n\nExamples\n--------\nUsing the setup in the ``Wavefunction`` class example:\n\n>>> assert len(state) == 4"
+                },
+                "signature": "def __len__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Describe the numerical state kind and its components.\n\nExamples\n--------\nUsing the setup in the ``Wavefunction`` class example:\n\n>>> assert \"Wavefunction\" in repr(state)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__eq__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Compare both the external-state kind and its numerical components.\n\nExamples\n--------\nUsing the setup in the ``Wavefunction`` class example:\n\n>>> assert state == state.bar().bar()\n\nParameters\n----------\nother : Wavefunction\n    State to compare with this one."
+                },
+                "signature": "def __eq__(self, other: Wavefunction) -> bool:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "State to compare with this one."
+                    },
+                    "signature": "Wavefunction",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::Wavefunction",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 1815,
+              "column": 1
+            }
+          },
+          "Axis": {
+            "id": "Axis",
+            "name": "Axis",
+            "title": "Axis",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A Cartesian axis used to specify spatial rotations.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> beam_axis = hep.kinematics.Axis.Z\n>>> rotation = hep.kinematics.Rotation.quarter_turn(beam_axis)"
+            },
+            "summary": "A Cartesian axis used to specify spatial rotations.",
+            "signature": "class Axis(enum.Enum):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "X",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "Y",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "Z",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::Axis",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 1906,
+              "column": 1
+            }
+          },
+          "JetAlgorithm": {
+            "id": "JetAlgorithm",
+            "name": "JetAlgorithm",
+            "title": "JetAlgorithm",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A sequential-recombination algorithm for collider jet clustering.\n\nThe available choices are kT, Cambridge--Aachen, and anti-kT.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> algorithm = hep.kinematics.JetAlgorithm.AntiKt\n>>> definition = hep.kinematics.JetDefinition(algorithm, radius=0.4)"
+            },
+            "summary": "A sequential-recombination algorithm for collider jet clustering.",
+            "signature": "class JetAlgorithm(enum.Enum):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "Kt",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "CambridgeAachen",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "AntiKt",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-kinematics::JetAlgorithm",
+              "file": "docs/api/python/hepkit-kinematics.pyi",
+              "line": 1921,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

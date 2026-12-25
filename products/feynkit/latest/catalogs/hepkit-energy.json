@@ -1,0 +1,2126 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "hepkit-energy",
+    "package": "feynkit-py",
+    "title": "FeynKit hepkit-energy",
+    "version": "0.1.0",
+    "language": "python",
+    "features": [
+      "native",
+      "ufo",
+      "python-stubs"
+    ]
+  },
+  "root": {
+    "id": "hepkit-energy",
+    "title": "FeynKit Python API",
+    "docs": {
+      "format": "python-docstring",
+      "body": "Loop-energy integration: cross-free family (CFF) and loop-tree duality (LTD)\nrepresentations with their energy surfaces.\n\nObtain them from ``FeynmanDiagram.integrate_energy(method=\"cff\")`` or\n``method=\"ltd\"``.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi4().process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> diagram = process.generate_diagrams(loops=1, one_pi=True)[0]\n>>> cff = diagram.integrate_energy(method=\"cff\")\n>>> assert isinstance(cff, hep.energy.CffRepresentation)"
+    },
+    "summary": "Loop-energy integration: cross-free family (CFF) and loop-tree duality (LTD) representations with their energy surfaces.",
+    "since": null,
+    "keywords": [],
+    "source": null,
+    "items": {},
+    "scopes": {
+      "exports": {
+        "id": "exports",
+        "title": "Module exports",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "CffError": {
+            "id": "CffError",
+            "name": "CffError",
+            "title": "CffError",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Failure while constructing a Cross-Free Family representation.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.generate_diagrams(loops=1, one_pi=\"loops\", self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.integrate_energy(method=\"cff\", contracted_edges=[999999])\n... except hep.energy.CffError as error:\n...     message = str(error)"
+            },
+            "summary": "Failure while constructing a Cross-Free Family representation.",
+            "signature": "class CffError(FeynkitError):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [],
+            "source": {
+              "identifier": "hepkit-energy::CffError",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 30,
+              "column": 1
+            }
+          },
+          "CffOrientation": {
+            "id": "CffOrientation",
+            "name": "CffOrientation",
+            "title": "CffOrientation",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "One acyclic energy-flow orientation in a CFF representation.\n\n``families`` contains its cross-free denominator products.\n``to_expression()`` sums their contributions, including the common\nenergy prefactors and any supplied numerator. Edge directions are relative to the\noriginating diagram's stored orientation.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> result = diagram.integrate_energy(method=\"cff\")\n>>> orientation = result.orientations[0]\n>>> expression = orientation.to_expression()"
+            },
+            "summary": "One acyclic energy-flow orientation in a CFF representation.",
+            "signature": "class CffOrientation:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "id",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return this orientation's stable index within the CFF result.\n\nExamples\n--------\nUsing the setup in the ``CffOrientation`` class example:\n\n>>> orientation_ids = [item.id for item in result.orientations]"
+                },
+                "signature": "def id(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "edge_signs",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Edge signs relative to the diagram's stored arrows.\n\n+1 agrees with the stored direction, -1 reverses it, and None denotes\nan undirected edge. These are orientation signs, not surface coefficients.\n\nExamples\n--------\n>>> signs = orientation.edge_signs\n>>> assert all(sign in (-1, 1, None) for sign in signs.values())"
+                },
+                "signature": "def edge_signs(self) -> dict[int, Optional[int]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "edge_orientations",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return each edge ID and its selected orientation.\n\nExamples\n--------\nUsing the setup in the ``CffOrientation`` class example:\n\n>>> directions = dict(orientation.edge_orientations)"
+                },
+                "signature": "def edge_orientations(self) -> list[tuple[int, str]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "weight",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact weight of this orientation, already included in its families.\n\nTopology-only results weight each closure of a self-loop by one half,\nso an orientation directing ``k`` self-loops has weight ``2**-k``.\nGeneralized results report one: their family coefficients carry the\ngenerated prefactors.\n\nExamples\n--------\nUsing the setup in the ``CffOrientation`` class example:\n\n>>> weight = orientation.weight"
+                },
+                "signature": "def weight(self) -> TensorExpression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "families",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Cross-free families contributing to this orientation.\n\nExamples\n--------\n>>> families = orientation.families"
+                },
+                "signature": "def families(self) -> list[CrossFreeFamily]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize this orientation without displaying its parent representation.\n\nExamples\n--------\n>>> text = repr(orientation)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Sum this orientation's families, including the common energy prefactor.\n\nExamples\n--------\nUsing the setup in the class example:\n\n>>> expression = orientation.to_expression()\n\nParameters\n----------\nexpand_surfaces : bool, optional\n    Replace stored surface placeholders by affine energy definitions.\n    Defaults to True. On-shell energies remain symbolic in either case.\n\nReturns\n-------\nTensorExpression\n    This orientation's contribution to the CFF energy integral."
+                },
+                "signature": "def to_expression(self, *, expand_surfaces: bool = True) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "expand_surfaces",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Replace stored surface placeholders by affine energy definitions. Defaults to True. On-shell energies remain symbolic in either case."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare this orientation's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = orientation.render()\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def render(self) -> DiagramView:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Inspect this orientation's family sum and fixed energy-flow graph.\n\nExamples\n--------\n>>> from IPython.display import display\n>>> display(orientation)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types requested by the frontend; None allows all available types."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types omitted from the frontend response."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data with static output and an optional live widget.\n\nExamples\n--------\n>>> view = orientation.render()\n>>> view  # static output is immediate; an optional widget refines label sizes\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_display_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display this orientation in Marimo.\n\nExamples\n--------\n>>> view = orientation._display_()"
+                },
+                "signature": "def _display_(self) -> Any:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::CffOrientation",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 50,
+              "column": 1
+            }
+          },
+          "CffReport": {
+            "id": "CffReport",
+            "name": "CffReport",
+            "title": "CffReport",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Generation counts for a CFF representation.\n\nCompare candidate energy flows with the acyclic flows and denominator\nproducts retained in the result.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> result = diagram.integrate_energy(method=\"cff\")\n>>> report = result.report\n>>> assert report.candidate_orientations >= report.acyclic_orientations"
+            },
+            "summary": "Generation counts for a CFF representation.",
+            "signature": "class CffReport:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "candidate_orientations",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Candidate search count, or None for generalized numerator generation.\n\nExamples\n--------\nUsing the setup in the ``CffReport`` class example:\n\n>>> assert report.candidate_orientations >= report.acyclic_orientations"
+                },
+                "signature": "def candidate_orientations(self) -> Optional[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "acyclic_orientations",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Acyclic search count, or None for generalized numerator generation.\n\nExamples\n--------\nUsing the setup in the ``CffReport`` class example:\n\n>>> assert report.acyclic_orientations == len(result.orientations)"
+                },
+                "signature": "def acyclic_orientations(self) -> Optional[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "unfolded_terms",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the total number of unfolded denominator terms.\n\nExamples\n--------\nUsing the setup in the ``CffReport`` class example:\n\n>>> term_count = report.unfolded_terms"
+                },
+                "signature": "def unfolded_terms(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "interned_surfaces",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of unique denominator surfaces in the result.\n\nExamples\n--------\nUsing the setup in the ``CffReport`` class example:\n\n>>> assert report.interned_surfaces == len(result.surfaces)"
+                },
+                "signature": "def interned_surfaces(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a concise constructor-style CFF generation summary.\n\nExamples\n--------\nUsing the setup in the ``CffReport`` class example:\n\n>>> print(result.report)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render CFF generation statistics as a compact HTML table.\n\nExamples\n--------\nUsing the setup in the ``CffReport`` class example:\n\n>>> from IPython.display import display\n>>> display(report)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write a concise CFF summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``CffReport`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(report)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::CffReport",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 203,
+              "column": 1
+            }
+          },
+          "CffRepresentation": {
+            "id": "CffRepresentation",
+            "name": "CffRepresentation",
+            "title": "CffRepresentation",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A loop-energy integral in the cross-free family (CFF) representation.\n\nCreate with ``diagram.integrate_energy(method=\"cff\")``. The result groups\nacyclic energy-flow orientations into cross-free families of denominators.\nWith :math:`E_e=\\sqrt{\\boldsymbol{q}_e^2+m_e^2}`, its scalar expression is\n\n$$\nI_{\\mathrm{CFF}}=\\left(\\prod_e\\frac{-1}{2E_e}\\right)\n\\sum_o\\sum_{F\\in\\mathcal{F}_o}\\prod_{s\\in F}\\frac{1}{s}.\n$$\n\nRepeated surfaces appear with their multiplicity. Family and orientation\nexpressions include their energy prefactors, so they sum to the result.\nThe measure is :math:`d\\ell^0/(2\\pi i)` per loop, with contours closed below,\nas in ``LtdRepresentation``. The scalar formula above applies without a\nnumerator. Supply ``numerator=...`` to ``integrate_energy`` to generate\nbounded polynomial energy numerators, including quadratic and higher powers.\nEach generalized family retains its own coefficient, numerator evaluation\nmap and denominator powers. Couplings, graph weights and the spatial measure\nremain separate.\n\nBoth representations use ``gammalooprs::OSE(e)`` for :math:`E_e` and\n``gammalooprs::Q(e, spenso::cind(0))`` for external energies; ``e`` is a\nphysical diagram edge ID. ``on_shell_energies`` supplies the routed square\nroots. Impose external momentum conservation when comparing CFF and LTD.\n\nDisplaying the object opens the orientation, family and surface explorer in\nMarimo or an HTML notebook. ``len(result)`` counts denominator products.\n\nExamples\n--------\n>>> from symbolica.community import graph, hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> result = diagram.integrate_energy(method=\"cff\")\n>>> expression = result.to_expression()\n>>> assert result.report.acyclic_orientations == len(result.orientations)"
+            },
+            "summary": "A loop-energy integral in the cross-free family (CFF) representation.",
+            "signature": "class CffRepresentation:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "numerator",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Numerator supplied to energy integration; one for scalar generation.\n\nExamples\n--------\n>>> numerator = result.numerator"
+                },
+                "signature": "def numerator(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "energy_degree_bounds",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Inferred polynomial energy-degree bounds keyed by physical internal edge ID.\n\nOmitted edges have degree zero. Bounds are computed before applying routing.\n\nExamples\n--------\n>>> bounds = result.energy_degree_bounds"
+                },
+                "signature": "def energy_degree_bounds(self) -> dict[int, int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "report",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return generation statistics for this CFF result.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> assert result.report.acyclic_orientations == len(result.orientations)"
+                },
+                "signature": "def report(self) -> CffReport:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "orientations",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the acyclic energy-flow orientations in this result.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> products = [item.to_expression() for item in result.orientations]"
+                },
+                "signature": "def orientations(self) -> list[CffOrientation]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "surfaces",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all unique energy and H surfaces in this result.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> energies = [surface.to_expression() for surface in result.surfaces]"
+                },
+                "signature": "def surfaces(self) -> list[EnergySurface]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "diagram",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Originating diagram or selected subgraph, retaining its routing and owner.\n\nExamples\n--------\n>>> routing = result.diagram.loop_momentum_basis"
+                },
+                "signature": "def diagram(self) -> FeynmanDiagram:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "on_shell_energies",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Shared symbolic energies and routed square roots, keyed by physical edge ID.\n\nExamples\n--------\n>>> definitions = [(e.symbol, e.to_expression()) for e in result.on_shell_energies.values()]"
+                },
+                "signature": "def on_shell_energies(self) -> dict[int, OnShellEnergy]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the scalar loop-energy integral as a Symbolica expression.\n\nIncludes contour signs and on-shell energy factors for\n:math:`d\\ell^0/(2\\pi i)` per loop, with contours closed below. A supplied\nnumerator is included; couplings, graph weights and the spatial measure are separate.\n``expand_surfaces`` expands affine denominators while leaving\n``gammalooprs::OSE(e)`` symbolic. Use ``on_shell_energies`` for their routed\ndefinitions or custom evaluation.\n\nExamples\n--------\nUsing the setup in the class example:\n\n>>> expression = result.to_expression()\n>>> compact = result.to_expression(expand_surfaces=False)\n\nParameters\n----------\nexpand_surfaces : bool, optional\n    Replace surface placeholders by their affine energy definitions.\n    Defaults to True. False keeps placeholders local to this representation.\n\nReturns\n-------\nTensorExpression\n    Rank-zero tensor summing all orientation contributions and prefactors."
+                },
+                "signature": "def to_expression(self, *, expand_surfaces: bool = True) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "expand_surfaces",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Replace surface placeholders by their affine energy definitions. Defaults to True. False keeps placeholders local to this representation."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "raised_surface_groups",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Group equivalent energy surfaces after identifying raised propagator edges.\n``edge_representatives`` maps repeated edges to their canonical edge.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> groups = result.raised_surface_groups({3: 2})\n>>> [group.max_order for group in groups]\n\nParameters\n----------\nedge_representatives : dict[int, int], optional\n    Repeated propagator edge IDs mapped to their canonical representative."
+                },
+                "signature": "def raised_surface_groups(self, edge_representatives: Optional[Mapping[int, int]] = None) -> list[CffSurfaceGroup]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edge_representatives",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Repeated propagator edge IDs mapped to their canonical representative."
+                    },
+                    "signature": "Optional[Mapping[int, int]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "pole_coefficients",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return coefficients of each inverse surface power, indexed from order one.\nThese are pole coefficients, before analytic residue derivatives.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> coefficients = result.pole_coefficients(result.raised_surface_groups()[0])\n>>> [coefficient.to_expression() for coefficient in coefficients]\n\nParameters\n----------\ngroup : CffSurfaceGroup\n    A raised-surface group belonging to this result."
+                },
+                "signature": "def pole_coefficients(self, group: CffSurfaceGroup) -> list[CffRepresentation]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "group",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "A raised-surface group belonging to this result."
+                    },
+                    "signature": "CffSurfaceGroup",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "residue",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Evaluate all pole-order contributions to a residue in an explicit variable.\n``surface`` must be the group's energy surface expressed in that variable;\n``coefficient`` is the complete remaining coefficient, including any factors\nwhose derivatives must act. The supplied root is assumed to be a simple zero.\n\nExamples\n--------\nUsing the setup in ``CffRepresentation``, illustrate a simple pole locally\nparameterized by ``surface=t`` with constant remaining coefficient:\n\n>>> from symbolica import E, S\n>>> t = S(\"t\")\n>>> group = result.raised_surface_groups()[0]\n>>> residue = result.residue(group, variable=t, root=E(\"0\"), surface=t, coefficient=E(\"1\"))\n\nParameters\n----------\ngroup : CffSurfaceGroup\n    A raised-surface group belonging to this result.\nvariable : Expression\n    Independent integration variable.\nroot : Expression\n    Simple zero of the surface, independent of variable.\nsurface : Expression\n    Energy surface expressed in the integration variable.\ncoefficient : Expression\n    Complete remaining coefficient to differentiate.\nreplacements : list[tuple[Expression, Expression]], optional\n    Route all energy dependence to the integration variable before differentiating."
+                },
+                "signature": "def residue(self, group: CffSurfaceGroup, *, variable: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], root: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], surface: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], coefficient: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], replacements: Optional[Sequence[tuple[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]]] = None) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "group",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "A raised-surface group belonging to this result."
+                    },
+                    "signature": "CffSurfaceGroup",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "variable",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Independent integration variable."
+                    },
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "root",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Simple zero of the surface, independent of variable."
+                    },
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "surface",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Energy surface expressed in the integration variable."
+                    },
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "coefficient",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Complete remaining coefficient to differentiate."
+                    },
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "replacements",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Route all energy dependence to the integration variable before differentiating."
+                    },
+                    "signature": "Optional[Sequence[tuple[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__len__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of unfolded denominator terms.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> denominator_term_count = len(result)"
+                },
+                "signature": "def __len__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a concise summary of the CFF expression and its surfaces.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> print(result)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare a browser-measured orientation, family and surface explorer.\n\nExamples\n--------\n>>> view = result.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def render(self) -> DiagramView:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Explore orientations, factored families and surface regions on the native graph.\n\nArrowhead clicks select another retained orientation; they never change the result.\nShift-click surface factors to inspect several circlings together. The displayed\nexpression includes any supplied numerator and excludes the spatial measure.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> from IPython.display import display\n>>> display(result)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types requested by the frontend; None allows all available types."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types omitted from the frontend response."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data with static output and an optional live widget.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> view = result.render()\n>>> view  # static output is immediate; an optional widget refines label sizes\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_display_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a Marimo widget when available, otherwise static HTML.\n\nNotebook MIME hooks use the same DiagramView display contract.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> presentation = result._display_()"
+                },
+                "signature": "def _display_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write a summary with Symbolica's native expression formatting.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(result)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::CffRepresentation",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 305,
+              "column": 1
+            }
+          },
+          "CffSurfaceGroup": {
+            "id": "CffSurfaceGroup",
+            "name": "CffSurfaceGroup",
+            "title": "CffSurfaceGroup",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Equivalent energy surfaces and their maximum simultaneous pole order.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep, graph\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.generate_diagrams(loops=1, one_pi=\"loops\", self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = result.diagrams[0]\n>>> result = diagram.integrate_energy(method=\"cff\")\n>>> group = result.raised_surface_groups()[0]\n>>> coefficients = result.pole_coefficients(group)"
+            },
+            "summary": "Equivalent energy surfaces and their maximum simultaneous pole order.",
+            "signature": "class CffSurfaceGroup:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "max_order",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Highest inverse surface power occurring on one CFF branch.\n\nExamples\n--------\nUsing the setup in the ``CffSurfaceGroup`` class example:\n\n>>> highest_pole = group.max_order\n>>> assert highest_pole >= 1"
+                },
+                "signature": "def max_order(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "surfaces",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Canonical energy surfaces identified by this group.\n\nExamples\n--------\nUsing the setup in the ``CffSurfaceGroup`` class example:\n\n>>> equivalent_surfaces = group.surfaces"
+                },
+                "signature": "def surfaces(self) -> list[EnergySurface]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the equivalent surfaces and maximum pole order.\n\nExamples\n--------\n>>> text = repr(group)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render equivalent surface definitions and their maximum pole order.\n\nExamples\n--------\n>>> html = group._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::CffSurfaceGroup",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 608,
+              "column": 1
+            }
+          },
+          "CrossFreeFamily": {
+            "id": "CrossFreeFamily",
+            "name": "CrossFreeFamily",
+            "title": "CrossFreeFamily",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "One cross-free family of denominator surfaces in a CFF orientation.\n\n``factors`` records signed surfaces and their multiplicities. Its expression\nis the product of ``coefficient``, ``numerator`` and the inverse of every\nentry in ``factors``. Summing these expressions reproduces the parent\norientation. Generalized numerator sampling can produce several weighted\ncontributions with the same geometric family but different ``energy_map``s.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> result = diagram.integrate_energy(method=\"cff\")\n>>> family = result.orientations[0].families[0]\n>>> expression = family.to_expression()"
+            },
+            "summary": "One cross-free family of denominator surfaces in a CFF orientation.",
+            "signature": "class CrossFreeFamily:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "id",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Family index within its orientation.\n\nExamples\n--------\n>>> index = family.id"
+                },
+                "signature": "def id(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "factors",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Signed denominator factors, grouping repeated surfaces into powers.\n\nExamples\n--------\n>>> denominators = [f.to_expression() for f in family.factors]"
+                },
+                "signature": "def factors(self) -> list[SurfaceFactor]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "coefficient",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Signed coefficient and on-shell factors multiplying this family's numerator.\n\nExamples\n--------\n>>> coefficient = family.coefficient"
+                },
+                "signature": "def coefficient(self) -> TensorExpression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "numerator",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Evaluated numerator, including any generated numerator surface factors.\n\nExamples\n--------\n>>> numerator = family.numerator"
+                },
+                "signature": "def numerator(self) -> TensorExpression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "energy_map",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Edge-energy substitutions used to evaluate this contribution's numerator.\n\nKeys are physical edge IDs; values replace Q(edge, cind(0)). Empty for\ntopology-only scalar families. These sampling maps need not be on-shell cuts.\n\nExamples\n--------\n>>> substitutions = family.energy_map"
+                },
+                "signature": "def energy_map(self) -> dict[int, Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize this family's orientation, index and denominator factors.\n\nExamples\n--------\n>>> text = repr(family)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return this family's contribution, including the common energy prefactor.\n\nExamples\n--------\nUsing the setup in the class example:\n\n>>> expression = family.to_expression()\n\nParameters\n----------\nexpand_surfaces : bool, optional\n    Replace stored surface placeholders by affine energy definitions.\n    Defaults to True. On-shell energies remain symbolic in either case.\n\nReturns\n-------\nTensorExpression\n    The complete family contribution, including its evaluated numerator and energy factors."
+                },
+                "signature": "def to_expression(self, *, expand_surfaces: bool = True) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "expand_surfaces",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Replace stored surface placeholders by affine energy definitions. Defaults to True. On-shell energies remain symbolic in either case."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare this family's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = family.render()\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def render(self) -> DiagramView:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Inspect only this family's contribution and surface circlings.\n\nExamples\n--------\n>>> from IPython.display import display\n>>> display(family)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types requested by the frontend; None allows all available types."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types omitted from the frontend response."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data with static output and an optional live widget.\n\nExamples\n--------\n>>> view = family.render()\n>>> view  # static output is immediate; an optional widget refines label sizes\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_display_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display this family in Marimo.\n\nExamples\n--------\n>>> view = family._display_()"
+                },
+                "signature": "def _display_(self) -> Any:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::CrossFreeFamily",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 665,
+              "column": 1
+            }
+          },
+          "CutPropagator": {
+            "id": "CutPropagator",
+            "name": "CutPropagator",
+            "title": "CutPropagator",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "An oriented generalized cut distribution for a possibly raised propagator.\n``orientation`` selects q0=+E or q0=-E; ``prescription`` is the sign of i0.\nThe default normalization is -2 pi i. The positive ``on_shell_energy`` includes\nthe mass. Raised cuts act on the entire coefficient, including the uncut factor.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep, graph\n>>> q0, energy = S(\"q0\", \"energy\")\n>>> cut = hep.energy.CutPropagator(q0, energy, power=2)\n>>> residue = cut.apply(q0**2, q0)"
+            },
+            "summary": "An oriented generalized cut distribution for a possibly raised propagator.",
+            "signature": "class CutPropagator:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a reciprocal-propagator cut with explicit orientation and i0 sign.\n\nExamples\n--------\nUsing the setup in the ``CutPropagator`` class example:\n\n>>> cut = hep.energy.CutPropagator(q0, energy, power=3, orientation=-1)\n>>> residue = cut.apply(q0**3, q0)\n\nParameters\n----------\nenergy : Expression\n    Time component of the propagator momentum.\non_shell_energy : Expression\n    Positive square root of spatial momentum squared plus mass squared.\npower : int\n    Positive propagator power.\norientation : int\n    Select the positive (+1) or negative (-1) energy root.\nprescription : int\n    Sign of the imaginary infinitesimal, +1 or -1.\nnormalization : Expression, optional\n    Replacement prefactor, default -2 pi i."
+                },
+                "signature": "def __new__(cls, energy: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], on_shell_energy: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], *, power: int = 1, orientation: int = 1, prescription: int = 1, normalization: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None) -> CutPropagator:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "energy",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Time component of the propagator momentum."
+                    },
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "on_shell_energy",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Positive square root of spatial momentum squared plus mass squared."
+                    },
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "power",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Positive propagator power."
+                    },
+                    "signature": "int",
+                    "default": "1",
+                    "members": []
+                  },
+                  {
+                    "name": "orientation",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Select the positive (+1) or negative (-1) energy root."
+                    },
+                    "signature": "int",
+                    "default": "1",
+                    "members": []
+                  },
+                  {
+                    "name": "prescription",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Sign of the imaginary infinitesimal, +1 or -1."
+                    },
+                    "signature": "int",
+                    "default": "1",
+                    "members": []
+                  },
+                  {
+                    "name": "normalization",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Replacement prefactor, default -2 pi i."
+                    },
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Emit a covariant CutDelta or energy-space generalized Delta expression.\nDelta(n,x) acts as f^(n-1)(0)/(n-1)!; it is not the usual delta derivative.\n\nExamples\n--------\nUsing the setup in the ``CutPropagator`` class example:\n\n>>> cut.to_expression(covariant=False)\n\nParameters\n----------\ncovariant : bool\n    Emit a mass-shell CutDelta; otherwise show the energy-space Delta."
+                },
+                "signature": "def to_expression(self, *, covariant: bool = True) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "covariant",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Emit a mass-shell CutDelta; otherwise show the energy-space Delta."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "apply",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Apply the complete derivative action and then set the energy on shell.\nRoute the integrand to this independent energy variable before applying.\n\nExamples\n--------\nUsing the setup in the ``CutPropagator`` class example:\n\n>>> cut.apply(q0**2, q0)\n\nParameters\n----------\ncoefficient : Expression\n    All remaining factors of the integrand.\nvariable : Expression\n    Independent energy symbol, equal to this cut's energy."
+                },
+                "signature": "def apply(self, coefficient: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], variable: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "coefficient",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "All remaining factors of the integrand."
+                    },
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "variable",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Independent energy symbol, equal to this cut's energy."
+                    },
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::CutPropagator",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 807,
+              "column": 1
+            }
+          },
+          "EnergySurface": {
+            "id": "EnergySurface",
+            "name": "EnergySurface",
+            "title": "EnergySurface",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A stored affine energy denominator in a CFF or LTD representation.\n\nIts definition has the form\n\n$$\ns=c_0+\\sum_e c_e E_e+\\sum_a d_a Q_a^0.\n$$\n\n``energy_coefficients`` stores :math:`c_e`, ``external_shift`` stores\n:math:`d_a`, and ``constant`` stores :math:`c_0`. Both coefficient mappings\nuse physical diagram edge IDs. Nonzero energy coefficients of one sign\ndefine an E-surface; mixed signs define an H-surface.\n\n``symbol`` and ``index`` are local to the representation and surface category.\nThe ``OSE`` symbols inside the definition are shared between representations.\nA ``SurfaceFactor`` records an occurrence's sign and multiplicity without\nchanging this stored definition.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> rep = diagram.integrate_energy(method=\"cff\")\n>>> surface = rep.surfaces[0]\n>>> expression = surface.to_expression()"
+            },
+            "summary": "A stored affine energy denominator in a CFF or LTD representation.",
+            "signature": "class EnergySurface:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "origin",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Whether this is a physical surface or an algebraic helper (\"physical\" or \"helper\").\n\nHelper factors in generalized CFF need not correspond to a graph region.\n\nExamples\n--------\n>>> provenance = surface.origin"
+                },
+                "signature": "def origin(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "numerator_only",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Whether this affine expression is used only as a numerator factor.\n\nExamples\n--------\n>>> numerator_only = surface.numerator_only"
+                },
+                "signature": "def numerator_only(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "index",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Index within its surface category and representation.\n\nExamples\n--------\n>>> value = surface.index"
+                },
+                "signature": "def index(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "kind",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "``\"E\"`` for consistent nonzero energy signs, ``\"H\"`` for mixed signs.\n\nExamples\n--------\n>>> value = surface.kind"
+                },
+                "signature": "def kind(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "symbol",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Result-local Symbolica placeholder for this stored surface.\n\nExamples\n--------\n>>> value = surface.symbol"
+                },
+                "signature": "def symbol(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "energy_coefficients",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact signed OSE coefficients, keyed by physical edge ID.\n\nExamples\n--------\n>>> value = surface.energy_coefficients"
+                },
+                "signature": "def energy_coefficients(self) -> dict[int, Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "external_shift",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact coefficients of external ``gammalooprs::Q(edge, spenso::cind(0))``.\n\nExamples\n--------\n>>> value = surface.external_shift"
+                },
+                "signature": "def external_shift(self) -> dict[int, Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "constant",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Energy-independent additive term.\n\nExamples\n--------\n>>> value = surface.constant"
+                },
+                "signature": "def constant(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "vertices",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "CFF region vertices; LTD regions belong to individual surface occurrences.\n\nExamples\n--------\n>>> value = surface.vertices"
+                },
+                "signature": "def vertices(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the affine definition :math:`c_0+\\sum_e c_e E_e+\\sum_a d_a Q_a^0`.\n\nExamples\n--------\n>>> expression = surface.to_expression()\n\nReturns\n-------\nTensorExpression\n    Signed energy combination in physical ``OSE`` and external ``Q`` symbols."
+                },
+                "signature": "def to_expression(self) -> TensorExpression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show the stored surface and its affine definition.\n\nExamples\n--------\n>>> print(surface)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the stored surface's definition, coefficients, and E/H category.\n\nEnergy coefficients map physical edge IDs to their exact :math:`c_e`.\nThe external shift and CFF region vertices are shown when present.\n\nExamples\n--------\n>>> html = surface._repr_html_()\n>>> assert \"Energy coefficients\" in html"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::EnergySurface",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 884,
+              "column": 1
+            }
+          },
+          "LtdReport": {
+            "id": "LtdReport",
+            "name": "LtdReport",
+            "title": "LtdReport",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Generation counts for an LTD representation.\n\nDistinguish retained pole assignments from spanning trees: several residues\nmay share a tree, and a higher-order residue may contain several terms.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> ltd = diagram.integrate_energy(method=\"ltd\")\n>>> report = ltd.report\n>>> assert report.residues == len(ltd)"
+            },
+            "summary": "Generation counts for an LTD representation.",
+            "signature": "class LtdReport:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "residues",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of retained signed pole assignments.\n\nExamples\n--------\n>>> count = report.residues"
+                },
+                "signature": "def residues(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "trees",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of distinct spanning trees represented by the residues.\n\nExamples\n--------\n>>> count = report.trees"
+                },
+                "signature": "def trees(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "unfolded_terms",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of additive denominator products, including higher-order residues.\n\nExamples\n--------\n>>> count = report.unfolded_terms"
+                },
+                "signature": "def unfolded_terms(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "interned_surfaces",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of distinct stored affine energy surfaces.\n\nExamples\n--------\n>>> count = report.interned_surfaces"
+                },
+                "signature": "def interned_surfaces(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the retained residues, spanning trees, terms and surfaces.\n\nExamples\n--------\n>>> text = repr(report)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render LTD generation statistics as a compact table.\n\nExamples\n--------\n>>> html = report._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::LtdReport",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 1032,
+              "column": 1
+            }
+          },
+          "LtdRepresentation": {
+            "id": "LtdRepresentation",
+            "name": "LtdRepresentation",
+            "title": "LtdRepresentation",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A scalar loop-energy integral in the loop-tree duality (LTD) representation.\n\nCreate with ``diagram.integrate_energy(method=\"ltd\")``. Each residue puts\nedges complementary to a spanning tree on shell at\n:math:`q_e^0=\\sigma_e E_e`, where :math:`\\sigma_e\\in\\{-1,+1\\}` and\n:math:`E_e=\\sqrt{\\boldsymbol{q}_e^2+m_e^2}`. The ordered loop-momentum\nbasis and successive contours determine the retained pole assignments and\ncoefficients. A spanning tree alone does not determine the signs.\n\n``to_expression()`` sums the residues, including signed coefficients and\non-shell factors. The measure is :math:`d\\ell^0/(2\\pi i)` per loop, with\ncontours closed below, as in ``CffRepresentation``. Numerators, couplings,\ngraph weights and the spatial integration measure are excluded. Repeated\npropagators are handled by higher-order residues.\n\nBoth representations use ``gammalooprs::OSE(e)`` for :math:`E_e` and\n``gammalooprs::Q(e, spenso::cind(0))`` for external energies; ``e`` is a\nphysical diagram edge ID. ``on_shell_energies`` supplies the routed square\nroots. Impose external momentum conservation when comparing CFF and LTD.\n\nDisplaying the object opens the residue and surface-pair explorer in Marimo\nor an HTML notebook. ``len(ltd)`` counts retained signed residues.\n\nExamples\n--------\n>>> from symbolica.community import graph, hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> ltd = diagram.integrate_energy(method=\"ltd\")\n>>> expression = ltd.to_expression()\n>>> assert ltd.report.residues == len(ltd.residues)"
+            },
+            "summary": "A scalar loop-energy integral in the loop-tree duality (LTD) representation.",
+            "signature": "class LtdRepresentation:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "residues",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Signed residues with tree, pole-sign and surface-pair inspection.\n\nExamples\n--------\n>>> residue = ltd.residues[0]"
+                },
+                "signature": "def residues(self) -> list[LtdResidue]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "surfaces",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "All stored affine surfaces, with physical diagram edge IDs.\n\nExamples\n--------\n>>> definitions = [s.to_expression() for s in ltd.surfaces]"
+                },
+                "signature": "def surfaces(self) -> list[EnergySurface]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "diagram",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Originating diagram, retaining the ordered momentum routing and owner.\n\nExamples\n--------\n>>> routing = ltd.diagram.loop_momentum_basis"
+                },
+                "signature": "def diagram(self) -> FeynmanDiagram:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "on_shell_energies",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Shared symbolic energies and routed square roots, keyed by physical edge ID.\n\nExamples\n--------\n>>> definitions = [(e.symbol, e.to_expression()) for e in ltd.on_shell_energies.values()]"
+                },
+                "signature": "def on_shell_energies(self) -> dict[int, OnShellEnergy]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "report",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Counts of retained residues, distinct trees, unfolded terms and surfaces.\n\nExamples\n--------\n>>> assert ltd.report.residues == len(ltd.residues)"
+                },
+                "signature": "def report(self) -> LtdReport:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the scalar loop-energy integral as a Symbolica expression.\n\nIncludes contour signs and on-shell energy factors for\n:math:`d\\ell^0/(2\\pi i)` per loop, with contours closed below. Numerators,\ncouplings, graph weights and the spatial measure are excluded.\n``expand_surfaces`` expands affine denominators while leaving\n``gammalooprs::OSE(e)`` symbolic. Use ``on_shell_energies`` for their routed\ndefinitions or custom evaluation.\n\nExamples\n--------\nUsing the setup in the class example:\n\n>>> expression = ltd.to_expression()\n>>> compact = ltd.to_expression(expand_surfaces=False)\n\nParameters\n----------\nexpand_surfaces : bool, optional\n    Replace surface placeholders by their affine energy definitions.\n    Defaults to True. False keeps placeholders local to this representation.\n\nReturns\n-------\nTensorExpression\n    Rank-zero tensor summing all residue contributions and prefactors."
+                },
+                "signature": "def to_expression(self, *, expand_surfaces: bool = True) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "expand_surfaces",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Replace surface placeholders by their affine energy definitions. Defaults to True. False keeps placeholders local to this representation."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__len__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of signed residues.\n\nExamples\n--------\nUsing the setup in ``LtdRepresentation``:\n\n>>> residue_count = len(ltd)"
+                },
+                "signature": "def __len__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the native LTD result.\n\nExamples\n--------\nUsing the setup in ``LtdRepresentation``:\n\n>>> print(ltd)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare a browser-measured residue and surface-pair explorer.\n\nExamples\n--------\n>>> view = ltd.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def render(self) -> DiagramView:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Explore native residues, surface pairs, and region-relative pole signs.\n\nClick cuts to navigate residues, tree edges to switch their pair, and\nhover cuts to trace the cycle fixing their signs in the ordered routing.\n\nExamples\n--------\nUsing the setup in ``LtdRepresentation``:\n\n>>> from IPython.display import display\n>>> display(ltd)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types requested by the frontend; None allows all available types."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types omitted from the frontend response."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data with static output and an optional live widget.\n\nExamples\n--------\nUsing the setup in ``LtdRepresentation``:\n\n>>> view = ltd.render()\n>>> view  # static output is immediate; an optional widget refines label sizes\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_display_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a Marimo widget when available, otherwise static HTML.\n\nExamples\n--------\nUsing the setup in ``LtdRepresentation``:\n\n>>> presentation = ltd._display_()"
+                },
+                "signature": "def _display_(self) -> Any:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::LtdRepresentation",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 1103,
+              "column": 1
+            }
+          },
+          "LtdResidue": {
+            "id": "LtdResidue",
+            "name": "LtdResidue",
+            "title": "LtdResidue",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "One retained signed residue in an LTD representation.\n\nThe cut edges obey :math:`q_e^0=\\sigma_e E_e`, with signs relative to the\nstored momentum arrows. The diagram's ordered routing and contours determine\nthese assignments; several residues may share a spanning tree. Higher-order\npoles can contribute several additive terms to one residue.\n\n``energy_map`` gives every internal energy at the residue. Substituting these\nenergies into an uncut propagator gives the ``surface_pairs`` factors\n:math:`q_e^0-E_e` and :math:`q_e^0+E_e`.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> ltd = diagram.integrate_energy(method=\"ltd\")\n>>> residue = ltd.residues[0]\n>>> signs = residue.pole_signs"
+            },
+            "summary": "One retained signed residue in an LTD representation.",
+            "signature": "class LtdResidue:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "id",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Stable residue index within this representation.\n\nExamples\n--------\n>>> index = residue.id"
+                },
+                "signature": "def id(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "cut_edges",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Physical IDs of the on-shell edges complementary to the spanning tree.\n\nExamples\n--------\n>>> cuts = residue.cut_edges"
+                },
+                "signature": "def cut_edges(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "tree_edges",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Physical IDs of uncut internal edges in the spanning tree.\n\nExamples\n--------\n>>> tree = residue.tree_edges"
+                },
+                "signature": "def tree_edges(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "pole_signs",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Cut-edge pole signs relative to the diagram's stored momentum arrows.\n\nEach entry fixes :math:`q_e^0=\\sigma_e E_e`, with\n:math:`\\sigma_e\\in\\{-1,+1\\}`. The ordered routing and successive energy\ncontours determine these signs for the entire residue. Selecting another\nsurface factor does not change them.\n\nExamples\n--------\n>>> assignments = residue.pole_signs\n\nReturns\n-------\ndict[int, int]\n    Physical cut-edge IDs mapped to their pole signs."
+                },
+                "signature": "def pole_signs(self) -> dict[int, int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "energy_map",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Internal energies :math:`q_e^0` evaluated at this residue.\n\nExamples\n--------\n>>> energies = residue.energy_map\n\nReturns\n-------\ndict[int, Expression]\n    Physical internal-edge IDs mapped to affine combinations of ``OSE`` and\n    external ``Q`` symbols. Cut entries equal :math:`\\sigma_e E_e`."
+                },
+                "signature": "def energy_map(self) -> dict[int, Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "surface_pairs",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The two factors of each surviving uncut propagator.\n\nEach pair preserves :math:`q_e^0-E_e` and :math:`q_e^0+E_e` after evaluating\n:math:`q_e^0` at the residue. Each factor's sign relates it to its stored\nsurface; it does not change the cut-edge pole assignment.\n\nExamples\n--------\n>>> pairs = residue.surface_pairs\n\nReturns\n-------\ndict[int, SurfacePair]\n    Physical tree-edge IDs mapped to their ordered minus/plus factors."
+                },
+                "signature": "def surface_pairs(self) -> dict[int, SurfacePair]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize this residue's cut edges and pole signs.\n\nExamples\n--------\n>>> text = repr(residue)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return this residue's contribution, including its signed coefficient.\n\nExamples\n--------\nUsing the setup in the class example:\n\n>>> expression = residue.to_expression()\n\nParameters\n----------\nexpand_surfaces : bool, optional\n    Replace stored surface placeholders by affine energy definitions.\n    Defaults to True. On-shell energies remain symbolic in either case.\n\nReturns\n-------\nTensorExpression\n    The scalar residue, including multiplicities and on-shell energy factors."
+                },
+                "signature": "def to_expression(self, *, expand_surfaces: bool = True) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "expand_surfaces",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Replace stored surface placeholders by affine energy definitions. Defaults to True. On-shell energies remain symbolic in either case."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare this residue's explorer for notebook display or explicit measurement.\n\nExamples\n--------\n>>> view = residue.render()\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def render(self) -> DiagramView:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Inspect this residue's expression, fixed cuts and surface pairs.\n\nExamples\n--------\n>>> from IPython.display import display\n>>> display(residue)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types requested by the frontend; None allows all available types."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types omitted from the frontend response."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data with static output and an optional live widget.\n\nExamples\n--------\n>>> view = residue.render()\n>>> view  # static output is immediate; an optional widget refines label sizes\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_display_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display this residue in Marimo.\n\nExamples\n--------\n>>> view = residue._display_()"
+                },
+                "signature": "def _display_(self) -> Any:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::LtdResidue",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 1287,
+              "column": 1
+            }
+          },
+          "OnShellEnergy": {
+            "id": "OnShellEnergy",
+            "name": "OnShellEnergy",
+            "title": "OnShellEnergy",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A symbolic on-shell energy shared by CFF and LTD.\n\n``symbol`` is ``gammalooprs::OSE(e)``, with physical diagram edge ID ``e``.\n``to_expression()`` returns the positive-root definition\n\n$$\nE_e=\\sqrt{\\boldsymbol{q}_e^2+m_e^2}.\n$$\n\nThe spatial momentum is routed through the diagram's loop-momentum basis.\nIts ``K(i, cind(a))`` and ``P(i, cind(a))`` coordinates use basis positions\n``i`` and Cartesian components ``a`` equal to 1, 2 or 3. These positions are\nnot physical edge IDs. Surface expansion leaves ``OSE`` symbolic; substitute\nthis definition for spatial evaluation, or supply your own energy evaluator.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> rep = diagram.integrate_energy(method=\"cff\")\n>>> energy = next(iter(rep.on_shell_energies.values()))\n>>> replacement = (energy.symbol, energy.to_expression())"
+            },
+            "summary": "A symbolic on-shell energy shared by CFF and LTD.",
+            "signature": "class OnShellEnergy:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "edge_id",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Physical diagram edge owning this energy.\n\nExamples\n--------\n>>> edge_id = energy.edge_id"
+                },
+                "signature": "def edge_id(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "symbol",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Canonical ``gammalooprs::OSE(edge_id)``, shared between CFF and LTD.\n\nExamples\n--------\n>>> symbol = energy.symbol"
+                },
+                "signature": "def symbol(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the routed definition :math:`\\sqrt{\\boldsymbol{q}_e^2+m_e^2}`.\n\nExamples\n--------\n>>> definition = energy.to_expression()\n\nReturns\n-------\nTensorExpression\n    Positive square root in the diagram's spatial K/P basis coordinates."
+                },
+                "signature": "def to_expression(self) -> TensorExpression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the symbolic energy and its definition.\n\nExamples\n--------\n>>> print(energy)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the energy symbol with its expandable routed square root.\n\nExamples\n--------\n>>> html = energy._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::OnShellEnergy",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 1463,
+              "column": 1
+            }
+          },
+          "SurfaceFactor": {
+            "id": "SurfaceFactor",
+            "name": "SurfaceFactor",
+            "title": "SurfaceFactor",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A signed denominator factor referring to a stored energy surface.\n\nFor stored surface :math:`s`, occurrence sign :math:`\\epsilon\\in\\{-1,+1\\}`\nand positive multiplicity :math:`p`, ``to_expression()`` returns\n:math:`(\\epsilon s)^p`. This is the denominator, before inversion.\n``sign`` relates the occurrence to the stored surface; it is not an LTD\ncut-edge pole sign.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> rep = diagram.integrate_energy(method=\"cff\")\n>>> factor = rep.orientations[0].families[0].factors[0]\n>>> denominator = factor.to_expression()"
+            },
+            "summary": "A signed denominator factor referring to a stored energy surface.",
+            "signature": "class SurfaceFactor:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "surface",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Stored surface referenced by this factor.\n\nExamples\n--------\n>>> value = factor.surface"
+                },
+                "signature": "def surface(self) -> EnergySurface:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "sign",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Overall sign relative to the stored surface, +1 or -1.\n\nExamples\n--------\n>>> value = factor.sign"
+                },
+                "signature": "def sign(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "power",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Positive multiplicity in this denominator product.\n\nExamples\n--------\n>>> value = factor.power"
+                },
+                "signature": "def power(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show the signed denominator and its multiplicity.\n\nExamples\n--------\n>>> text = repr(factor)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render this denominator before inversion, preserving its sign and power.\n\nExamples\n--------\n>>> html = factor._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the signed denominator factor, including its power.\n\nExamples\n--------\nUsing the setup in the class example:\n\n>>> expression = factor.to_expression()\n\nParameters\n----------\nexpand_surfaces : bool, optional\n    Replace stored surface placeholders by affine energy definitions.\n    Defaults to True. On-shell energies remain symbolic in either case.\n\nReturns\n-------\nTensorExpression\n    The denominator :math:`(\\epsilon s)^p`, before inversion."
+                },
+                "signature": "def to_expression(self, *, expand_surfaces: bool = True) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "expand_surfaces",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Replace stored surface placeholders by affine energy definitions. Defaults to True. On-shell energies remain symbolic in either case."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::SurfaceFactor",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 1539,
+              "column": 1
+            }
+          },
+          "SurfacePair": {
+            "id": "SurfacePair",
+            "name": "SurfacePair",
+            "title": "SurfacePair",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "The two linear factors of an uncut propagator at an LTD residue.\n\n``minus`` represents :math:`q_e^0-E_e` and ``plus`` represents\n:math:`q_e^0+E_e`, with :math:`q_e^0` taken from ``residue.energy_map``.\nTheir product is :math:`(q_e^0)^2-E_e^2`. Each ``SurfaceFactor`` retains\nits sign relative to the stored affine surface. Switching factors changes\nonly the coefficient of :math:`E_e`, not the cut-edge pole assignments.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi3().process([\"phi\"], [\"phi\", \"phi\"])\n>>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = diagrams.diagrams[0]\n>>> ltd = diagram.integrate_energy(method=\"ltd\")\n>>> residue = ltd.residues[0]\n>>> pair = next(iter(residue.surface_pairs.values()))\n>>> denominator = pair.minus.to_expression() * pair.plus.to_expression()"
+            },
+            "summary": "The two linear factors of an uncut propagator at an LTD residue.",
+            "signature": "class SurfacePair:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "minus",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The :math:`q_e^0-E_e` denominator factor evaluated at this residue.\n\nExamples\n--------\n>>> factor = pair.minus\n\nReturns\n-------\nSurfaceFactor\n    The stored affine surface together with its occurrence sign."
+                },
+                "signature": "def minus(self) -> SurfaceFactor:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "plus",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The :math:`q_e^0+E_e` denominator factor evaluated at this residue.\n\nExamples\n--------\n>>> factor = pair.plus\n\nReturns\n-------\nSurfaceFactor\n    The stored affine surface together with its occurrence sign."
+                },
+                "signature": "def plus(self) -> SurfaceFactor:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Identify both denominator factors for this tree edge.\n\nExamples\n--------\n>>> text = repr(pair)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the minus/plus factors evaluated at the owning residue.\n\nExamples\n--------\n>>> html = pair._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-energy::SurfacePair",
+              "file": "docs/api/python/hepkit-energy.pyi",
+              "line": 1625,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

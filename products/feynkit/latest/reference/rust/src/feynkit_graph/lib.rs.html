@@ -8715,94 +8715,112 @@
 <a href=#8714 id=8714 data-nosnippet>8714</a>    }
 <a href=#8715 id=8715 data-nosnippet>8715</a>
 <a href=#8716 id=8716 data-nosnippet>8716</a>    <span class="attr">#[test]
-<a href=#8717 id=8717 data-nosnippet>8717</a>    </span><span class="kw">fn </span>kinematics_heads_survive_routing_and_external_relabeling() {
-<a href=#8718 id=8718 data-nosnippet>8718</a>        <span class="kw">let </span>diagram = one_loop();
-<a href=#8719 id=8719 data-nosnippet>8719</a>        <span class="kw">let </span>swap = BTreeMap::from([(<span class="number">0</span>, <span class="number">1</span>), (<span class="number">1</span>, <span class="number">0</span>)]);
-<a href=#8720 id=8720 data-nosnippet>8720</a>        <span class="kw">let </span>relabeled = diagram.relabel_external_legs(<span class="kw-2">&amp;</span>swap).unwrap();
-<a href=#8721 id=8721 data-nosnippet>8721</a>        <span class="kw">for </span>current <span class="kw">in </span>[<span class="kw-2">&amp;</span>diagram, <span class="kw-2">&amp;</span>relabeled] {
-<a href=#8722 id=8722 data-nosnippet>8722</a>            <span class="kw">let </span>basis = current.loop_momentum_basis();
-<a href=#8723 id=8723 data-nosnippet>8723</a>            <span class="kw">let </span>edge = basis.loop_edges[<span class="number">0</span>];
-<a href=#8724 id=8724 data-nosnippet>8724</a>            <span class="kw">let </span>routed = basis.route_expression(<span class="kw-2">&amp;</span>kinematics_symbols::momentum().call(edge.<span class="number">0</span>));
-<a href=#8725 id=8725 data-nosnippet>8725</a>            <span class="macro">assert_eq!</span>(routed, kinematics_symbols::loop_momentum().call(<span class="number">0</span>));
-<a href=#8726 id=8726 data-nosnippet>8726</a>            <span class="kw">let </span>external = basis
-<a href=#8727 id=8727 data-nosnippet>8727</a>                .external_edges
-<a href=#8728 id=8728 data-nosnippet>8728</a>                .iter()
-<a href=#8729 id=8729 data-nosnippet>8729</a>                .enumerate()
-<a href=#8730 id=8730 data-nosnippet>8730</a>                .find(|(<span class="kw">_</span>, edge)| !basis.dependent_externals.contains(edge))
-<a href=#8731 id=8731 data-nosnippet>8731</a>                .unwrap();
-<a href=#8732 id=8732 data-nosnippet>8732</a>            <span class="kw">let </span>routed = basis.route_expression(<span class="kw-2">&amp;</span>kinematics_symbols::momentum().call(external.<span class="number">1.0</span>));
-<a href=#8733 id=8733 data-nosnippet>8733</a>            <span class="macro">assert_eq!</span>(
-<a href=#8734 id=8734 data-nosnippet>8734</a>                routed,
-<a href=#8735 id=8735 data-nosnippet>8735</a>                kinematics_symbols::external_momentum().call(external.<span class="number">0</span>)
-<a href=#8736 id=8736 data-nosnippet>8736</a>            );
-<a href=#8737 id=8737 data-nosnippet>8737</a>        }
-<a href=#8738 id=8738 data-nosnippet>8738</a>        <span class="macro">assert_eq!</span>(
-<a href=#8739 id=8739 data-nosnippet>8739</a>            relabeled
-<a href=#8740 id=8740 data-nosnippet>8740</a>                .relabel_external_legs(<span class="kw-2">&amp;</span>swap)
-<a href=#8741 id=8741 data-nosnippet>8741</a>                .unwrap()
-<a href=#8742 id=8742 data-nosnippet>8742</a>                .to_json()
-<a href=#8743 id=8743 data-nosnippet>8743</a>                .unwrap(),
-<a href=#8744 id=8744 data-nosnippet>8744</a>            diagram.to_json().unwrap()
-<a href=#8745 id=8745 data-nosnippet>8745</a>        );
-<a href=#8746 id=8746 data-nosnippet>8746</a>    }
-<a href=#8747 id=8747 data-nosnippet>8747</a>
-<a href=#8748 id=8748 data-nosnippet>8748</a>    <span class="attr">#[test]
-<a href=#8749 id=8749 data-nosnippet>8749</a>    </span><span class="kw">fn </span>relabels_external_legs_atomically_and_round_trips() {
-<a href=#8750 id=8750 data-nosnippet>8750</a>        <span class="kw">let </span>diagram = one_loop();
-<a href=#8751 id=8751 data-nosnippet>8751</a>        <span class="kw">let </span>swap = BTreeMap::from([(<span class="number">0</span>, <span class="number">1</span>), (<span class="number">1</span>, <span class="number">0</span>)]);
-<a href=#8752 id=8752 data-nosnippet>8752</a>        <span class="kw">let </span>relabeled = diagram.relabel_external_legs(<span class="kw-2">&amp;</span>swap).unwrap();
-<a href=#8753 id=8753 data-nosnippet>8753</a>        <span class="kw">let </span>indices = relabeled
-<a href=#8754 id=8754 data-nosnippet>8754</a>            .edges()
-<a href=#8755 id=8755 data-nosnippet>8755</a>            .filter_map(|(<span class="kw">_</span>, <span class="kw">_</span>, edge)| edge.external.as_ref().map(|leg| leg.index))
-<a href=#8756 id=8756 data-nosnippet>8756</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#8757 id=8757 data-nosnippet>8757</a>        <span class="macro">assert_eq!</span>(indices, <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">0</span>]);
-<a href=#8758 id=8758 data-nosnippet>8758</a>        <span class="macro">assert_eq!</span>(
-<a href=#8759 id=8759 data-nosnippet>8759</a>            relabeled
-<a href=#8760 id=8760 data-nosnippet>8760</a>                .relabel_external_legs(<span class="kw-2">&amp;</span>swap)
-<a href=#8761 id=8761 data-nosnippet>8761</a>                .unwrap()
-<a href=#8762 id=8762 data-nosnippet>8762</a>                .to_json()
-<a href=#8763 id=8763 data-nosnippet>8763</a>                .unwrap(),
-<a href=#8764 id=8764 data-nosnippet>8764</a>            diagram.to_json().unwrap()
-<a href=#8765 id=8765 data-nosnippet>8765</a>        );
-<a href=#8766 id=8766 data-nosnippet>8766</a>
-<a href=#8767 id=8767 data-nosnippet>8767</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#8768 id=8768 data-nosnippet>8768</a>            diagram.relabel_external_legs(<span class="kw-2">&amp;</span>BTreeMap::from([(<span class="number">2</span>, <span class="number">3</span>)])),
-<a href=#8769 id=8769 data-nosnippet>8769</a>            <span class="prelude-val">Err</span>(DiagramError::UnknownExternalIndex(<span class="number">2</span>))
-<a href=#8770 id=8770 data-nosnippet>8770</a>        ));
-<a href=#8771 id=8771 data-nosnippet>8771</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#8772 id=8772 data-nosnippet>8772</a>            diagram.relabel_external_legs(<span class="kw-2">&amp;</span>BTreeMap::from([(<span class="number">0</span>, <span class="number">1</span>)])),
-<a href=#8773 id=8773 data-nosnippet>8773</a>            <span class="prelude-val">Err</span>(DiagramError::DuplicateExternalIndex(<span class="number">1</span>))
-<a href=#8774 id=8774 data-nosnippet>8774</a>        ));
-<a href=#8775 id=8775 data-nosnippet>8775</a>    }
-<a href=#8776 id=8776 data-nosnippet>8776</a>
-<a href=#8777 id=8777 data-nosnippet>8777</a>    <span class="attr">#[test]
-<a href=#8778 id=8778 data-nosnippet>8778</a>    </span><span class="kw">fn </span>rejects_duplicate_external_indices() {
-<a href=#8779 id=8779 data-nosnippet>8779</a>        <span class="kw">let </span>model = scalar_model();
-<a href=#8780 id=8780 data-nosnippet>8780</a>        <span class="kw">let </span>particle = model.particle_id(<span class="string">"phi"</span>).unwrap();
-<a href=#8781 id=8781 data-nosnippet>8781</a>        <span class="kw">let </span><span class="kw-2">mut </span>builder = FeynmanDiagram::builder(model, <span class="string">"invalid"</span>);
-<a href=#8782 id=8782 data-nosnippet>8782</a>        <span class="kw">let </span>vertex = builder.add_vertex(DiagramVertex {
-<a href=#8783 id=8783 data-nosnippet>8783</a>            name: <span class="string">"v"</span>.into(),
-<a href=#8784 id=8784 data-nosnippet>8784</a>            interaction: <span class="prelude-val">None</span>,
-<a href=#8785 id=8785 data-nosnippet>8785</a>            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
-<a href=#8786 id=8786 data-nosnippet>8786</a>        });
-<a href=#8787 id=8787 data-nosnippet>8787</a>        builder
-<a href=#8788 id=8788 data-nosnippet>8788</a>            .add_edge(
-<a href=#8789 id=8789 data-nosnippet>8789</a>                <span class="prelude-val">None</span>,
-<a href=#8790 id=8790 data-nosnippet>8790</a>                vertex,
-<a href=#8791 id=8791 data-nosnippet>8791</a>                external_edge(particle, <span class="string">"p1"</span>, <span class="number">0</span>, ExternalState::Incoming),
-<a href=#8792 id=8792 data-nosnippet>8792</a>            )
-<a href=#8793 id=8793 data-nosnippet>8793</a>            .unwrap();
-<a href=#8794 id=8794 data-nosnippet>8794</a>        builder
-<a href=#8795 id=8795 data-nosnippet>8795</a>            .add_edge(
-<a href=#8796 id=8796 data-nosnippet>8796</a>                vertex,
-<a href=#8797 id=8797 data-nosnippet>8797</a>                <span class="prelude-val">None</span>,
-<a href=#8798 id=8798 data-nosnippet>8798</a>                external_edge(particle, <span class="string">"p2"</span>, <span class="number">0</span>, ExternalState::Outgoing),
-<a href=#8799 id=8799 data-nosnippet>8799</a>            )
-<a href=#8800 id=8800 data-nosnippet>8800</a>            .unwrap();
-<a href=#8801 id=8801 data-nosnippet>8801</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#8802 id=8802 data-nosnippet>8802</a>            builder.build().and_then(|diagram| diagram.validate()),
-<a href=#8803 id=8803 data-nosnippet>8803</a>            <span class="prelude-val">Err</span>(DiagramError::DuplicateExternalIndex(<span class="number">0</span>))
-<a href=#8804 id=8804 data-nosnippet>8804</a>        ));
-<a href=#8805 id=8805 data-nosnippet>8805</a>    }
-<a href=#8806 id=8806 data-nosnippet>8806</a>}
+<a href=#8717 id=8717 data-nosnippet>8717</a>    </span><span class="kw">fn </span>routed_edge_momenta_match_route_expression() {
+<a href=#8718 id=8718 data-nosnippet>8718</a>        <span class="kw">for </span>diagram <span class="kw">in </span>[one_loop(), sewn_box()] {
+<a href=#8719 id=8719 data-nosnippet>8719</a>            <span class="kw">let </span>basis = diagram.loop_momentum_basis();
+<a href=#8720 id=8720 data-nosnippet>8720</a>            <span class="kw">let </span>routed = basis.routed_edge_momenta().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#8721 id=8721 data-nosnippet>8721</a>            <span class="macro">assert_eq!</span>(
+<a href=#8722 id=8722 data-nosnippet>8722</a>                routed.iter().map(|(edge, <span class="kw">_</span>)| <span class="kw-2">*</span>edge).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#8723 id=8723 data-nosnippet>8723</a>                basis.edge_signatures.keys().copied().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;()
+<a href=#8724 id=8724 data-nosnippet>8724</a>            );
+<a href=#8725 id=8725 data-nosnippet>8725</a>            <span class="kw">for </span>(edge, momentum) <span class="kw">in </span>routed {
+<a href=#8726 id=8726 data-nosnippet>8726</a>                <span class="macro">assert_eq!</span>(
+<a href=#8727 id=8727 data-nosnippet>8727</a>                    momentum,
+<a href=#8728 id=8728 data-nosnippet>8728</a>                    basis.route_expression(<span class="kw-2">&amp;</span>kinematics_symbols::momentum().call(edge.<span class="number">0</span>))
+<a href=#8729 id=8729 data-nosnippet>8729</a>                );
+<a href=#8730 id=8730 data-nosnippet>8730</a>            }
+<a href=#8731 id=8731 data-nosnippet>8731</a>        }
+<a href=#8732 id=8732 data-nosnippet>8732</a>    }
+<a href=#8733 id=8733 data-nosnippet>8733</a>
+<a href=#8734 id=8734 data-nosnippet>8734</a>    <span class="attr">#[test]
+<a href=#8735 id=8735 data-nosnippet>8735</a>    </span><span class="kw">fn </span>kinematics_heads_survive_routing_and_external_relabeling() {
+<a href=#8736 id=8736 data-nosnippet>8736</a>        <span class="kw">let </span>diagram = one_loop();
+<a href=#8737 id=8737 data-nosnippet>8737</a>        <span class="kw">let </span>swap = BTreeMap::from([(<span class="number">0</span>, <span class="number">1</span>), (<span class="number">1</span>, <span class="number">0</span>)]);
+<a href=#8738 id=8738 data-nosnippet>8738</a>        <span class="kw">let </span>relabeled = diagram.relabel_external_legs(<span class="kw-2">&amp;</span>swap).unwrap();
+<a href=#8739 id=8739 data-nosnippet>8739</a>        <span class="kw">for </span>current <span class="kw">in </span>[<span class="kw-2">&amp;</span>diagram, <span class="kw-2">&amp;</span>relabeled] {
+<a href=#8740 id=8740 data-nosnippet>8740</a>            <span class="kw">let </span>basis = current.loop_momentum_basis();
+<a href=#8741 id=8741 data-nosnippet>8741</a>            <span class="kw">let </span>edge = basis.loop_edges[<span class="number">0</span>];
+<a href=#8742 id=8742 data-nosnippet>8742</a>            <span class="kw">let </span>routed = basis.route_expression(<span class="kw-2">&amp;</span>kinematics_symbols::momentum().call(edge.<span class="number">0</span>));
+<a href=#8743 id=8743 data-nosnippet>8743</a>            <span class="macro">assert_eq!</span>(routed, kinematics_symbols::loop_momentum().call(<span class="number">0</span>));
+<a href=#8744 id=8744 data-nosnippet>8744</a>            <span class="kw">let </span>external = basis
+<a href=#8745 id=8745 data-nosnippet>8745</a>                .external_edges
+<a href=#8746 id=8746 data-nosnippet>8746</a>                .iter()
+<a href=#8747 id=8747 data-nosnippet>8747</a>                .enumerate()
+<a href=#8748 id=8748 data-nosnippet>8748</a>                .find(|(<span class="kw">_</span>, edge)| !basis.dependent_externals.contains(edge))
+<a href=#8749 id=8749 data-nosnippet>8749</a>                .unwrap();
+<a href=#8750 id=8750 data-nosnippet>8750</a>            <span class="kw">let </span>routed = basis.route_expression(<span class="kw-2">&amp;</span>kinematics_symbols::momentum().call(external.<span class="number">1.0</span>));
+<a href=#8751 id=8751 data-nosnippet>8751</a>            <span class="macro">assert_eq!</span>(
+<a href=#8752 id=8752 data-nosnippet>8752</a>                routed,
+<a href=#8753 id=8753 data-nosnippet>8753</a>                kinematics_symbols::external_momentum().call(external.<span class="number">0</span>)
+<a href=#8754 id=8754 data-nosnippet>8754</a>            );
+<a href=#8755 id=8755 data-nosnippet>8755</a>        }
+<a href=#8756 id=8756 data-nosnippet>8756</a>        <span class="macro">assert_eq!</span>(
+<a href=#8757 id=8757 data-nosnippet>8757</a>            relabeled
+<a href=#8758 id=8758 data-nosnippet>8758</a>                .relabel_external_legs(<span class="kw-2">&amp;</span>swap)
+<a href=#8759 id=8759 data-nosnippet>8759</a>                .unwrap()
+<a href=#8760 id=8760 data-nosnippet>8760</a>                .to_json()
+<a href=#8761 id=8761 data-nosnippet>8761</a>                .unwrap(),
+<a href=#8762 id=8762 data-nosnippet>8762</a>            diagram.to_json().unwrap()
+<a href=#8763 id=8763 data-nosnippet>8763</a>        );
+<a href=#8764 id=8764 data-nosnippet>8764</a>    }
+<a href=#8765 id=8765 data-nosnippet>8765</a>
+<a href=#8766 id=8766 data-nosnippet>8766</a>    <span class="attr">#[test]
+<a href=#8767 id=8767 data-nosnippet>8767</a>    </span><span class="kw">fn </span>relabels_external_legs_atomically_and_round_trips() {
+<a href=#8768 id=8768 data-nosnippet>8768</a>        <span class="kw">let </span>diagram = one_loop();
+<a href=#8769 id=8769 data-nosnippet>8769</a>        <span class="kw">let </span>swap = BTreeMap::from([(<span class="number">0</span>, <span class="number">1</span>), (<span class="number">1</span>, <span class="number">0</span>)]);
+<a href=#8770 id=8770 data-nosnippet>8770</a>        <span class="kw">let </span>relabeled = diagram.relabel_external_legs(<span class="kw-2">&amp;</span>swap).unwrap();
+<a href=#8771 id=8771 data-nosnippet>8771</a>        <span class="kw">let </span>indices = relabeled
+<a href=#8772 id=8772 data-nosnippet>8772</a>            .edges()
+<a href=#8773 id=8773 data-nosnippet>8773</a>            .filter_map(|(<span class="kw">_</span>, <span class="kw">_</span>, edge)| edge.external.as_ref().map(|leg| leg.index))
+<a href=#8774 id=8774 data-nosnippet>8774</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#8775 id=8775 data-nosnippet>8775</a>        <span class="macro">assert_eq!</span>(indices, <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">0</span>]);
+<a href=#8776 id=8776 data-nosnippet>8776</a>        <span class="macro">assert_eq!</span>(
+<a href=#8777 id=8777 data-nosnippet>8777</a>            relabeled
+<a href=#8778 id=8778 data-nosnippet>8778</a>                .relabel_external_legs(<span class="kw-2">&amp;</span>swap)
+<a href=#8779 id=8779 data-nosnippet>8779</a>                .unwrap()
+<a href=#8780 id=8780 data-nosnippet>8780</a>                .to_json()
+<a href=#8781 id=8781 data-nosnippet>8781</a>                .unwrap(),
+<a href=#8782 id=8782 data-nosnippet>8782</a>            diagram.to_json().unwrap()
+<a href=#8783 id=8783 data-nosnippet>8783</a>        );
+<a href=#8784 id=8784 data-nosnippet>8784</a>
+<a href=#8785 id=8785 data-nosnippet>8785</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#8786 id=8786 data-nosnippet>8786</a>            diagram.relabel_external_legs(<span class="kw-2">&amp;</span>BTreeMap::from([(<span class="number">2</span>, <span class="number">3</span>)])),
+<a href=#8787 id=8787 data-nosnippet>8787</a>            <span class="prelude-val">Err</span>(DiagramError::UnknownExternalIndex(<span class="number">2</span>))
+<a href=#8788 id=8788 data-nosnippet>8788</a>        ));
+<a href=#8789 id=8789 data-nosnippet>8789</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#8790 id=8790 data-nosnippet>8790</a>            diagram.relabel_external_legs(<span class="kw-2">&amp;</span>BTreeMap::from([(<span class="number">0</span>, <span class="number">1</span>)])),
+<a href=#8791 id=8791 data-nosnippet>8791</a>            <span class="prelude-val">Err</span>(DiagramError::DuplicateExternalIndex(<span class="number">1</span>))
+<a href=#8792 id=8792 data-nosnippet>8792</a>        ));
+<a href=#8793 id=8793 data-nosnippet>8793</a>    }
+<a href=#8794 id=8794 data-nosnippet>8794</a>
+<a href=#8795 id=8795 data-nosnippet>8795</a>    <span class="attr">#[test]
+<a href=#8796 id=8796 data-nosnippet>8796</a>    </span><span class="kw">fn </span>rejects_duplicate_external_indices() {
+<a href=#8797 id=8797 data-nosnippet>8797</a>        <span class="kw">let </span>model = scalar_model();
+<a href=#8798 id=8798 data-nosnippet>8798</a>        <span class="kw">let </span>particle = model.particle_id(<span class="string">"phi"</span>).unwrap();
+<a href=#8799 id=8799 data-nosnippet>8799</a>        <span class="kw">let </span><span class="kw-2">mut </span>builder = FeynmanDiagram::builder(model, <span class="string">"invalid"</span>);
+<a href=#8800 id=8800 data-nosnippet>8800</a>        <span class="kw">let </span>vertex = builder.add_vertex(DiagramVertex {
+<a href=#8801 id=8801 data-nosnippet>8801</a>            name: <span class="string">"v"</span>.into(),
+<a href=#8802 id=8802 data-nosnippet>8802</a>            interaction: <span class="prelude-val">None</span>,
+<a href=#8803 id=8803 data-nosnippet>8803</a>            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+<a href=#8804 id=8804 data-nosnippet>8804</a>        });
+<a href=#8805 id=8805 data-nosnippet>8805</a>        builder
+<a href=#8806 id=8806 data-nosnippet>8806</a>            .add_edge(
+<a href=#8807 id=8807 data-nosnippet>8807</a>                <span class="prelude-val">None</span>,
+<a href=#8808 id=8808 data-nosnippet>8808</a>                vertex,
+<a href=#8809 id=8809 data-nosnippet>8809</a>                external_edge(particle, <span class="string">"p1"</span>, <span class="number">0</span>, ExternalState::Incoming),
+<a href=#8810 id=8810 data-nosnippet>8810</a>            )
+<a href=#8811 id=8811 data-nosnippet>8811</a>            .unwrap();
+<a href=#8812 id=8812 data-nosnippet>8812</a>        builder
+<a href=#8813 id=8813 data-nosnippet>8813</a>            .add_edge(
+<a href=#8814 id=8814 data-nosnippet>8814</a>                vertex,
+<a href=#8815 id=8815 data-nosnippet>8815</a>                <span class="prelude-val">None</span>,
+<a href=#8816 id=8816 data-nosnippet>8816</a>                external_edge(particle, <span class="string">"p2"</span>, <span class="number">0</span>, ExternalState::Outgoing),
+<a href=#8817 id=8817 data-nosnippet>8817</a>            )
+<a href=#8818 id=8818 data-nosnippet>8818</a>            .unwrap();
+<a href=#8819 id=8819 data-nosnippet>8819</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#8820 id=8820 data-nosnippet>8820</a>            builder.build().and_then(|diagram| diagram.validate()),
+<a href=#8821 id=8821 data-nosnippet>8821</a>            <span class="prelude-val">Err</span>(DiagramError::DuplicateExternalIndex(<span class="number">0</span>))
+<a href=#8822 id=8822 data-nosnippet>8822</a>        ));
+<a href=#8823 id=8823 data-nosnippet>8823</a>    }
+<a href=#8824 id=8824 data-nosnippet>8824</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

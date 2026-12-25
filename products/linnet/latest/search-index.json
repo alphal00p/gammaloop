@@ -1687,39 +1687,53 @@
     "text": "def __repr__(self) -> str:"
   },
   {
+    "title": "symbolica.community.graph.Automorphism._repr_pretty_",
+    "summary": "Print this automorphism in IPython.",
+    "href": "reference/python/linnet-graph/Automorphism/#exports-automorphism-repr-pretty-method",
+    "kind": "python-api",
+    "text": "Print this automorphism in IPython.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> square = g.build(\n...     *map(g.node, \"abcd\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"bc\", g.sink(\"c\")),\n...     g.edge(g.source(\"c\"), \"cd\", g.sink(\"d\")),\n...     g.edge(g.source(\"d\"), \"da\", g.sink(\"a\")),\n... )\n>>> rotation = square.automorphism_generators()[0]\n>>> class Printer:\n...     def text(self, value):\n...         self.value = value\n>>> printer = Printer()\n>>> rotation._repr_pretty_(printer, False)\n>>> assert printer.value == repr(rotation) def _repr_pretty_(self, printer: Any, cycle: bool) -> None:"
+  },
+  {
+    "title": "symbolica.community.graph.Automorphism._repr_html_",
+    "summary": "Summarize the node and half-edge permutations in disjoint-cycle notation as a",
+    "href": "reference/python/linnet-graph/Automorphism/#exports-automorphism-repr-html-method",
+    "kind": "python-api",
+    "text": "Summarize the node and half-edge permutations in disjoint-cycle notation as a\ntheme-neutral HTML table. Fixed points are omitted; the identity reads `()`.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> square = g.build(\n...     *map(g.node, \"abcd\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"bc\", g.sink(\"c\")),\n...     g.edge(g.source(\"c\"), \"cd\", g.sink(\"d\")),\n...     g.edge(g.source(\"d\"), \"da\", g.sink(\"a\")),\n... )\n>>> html = square.automorphism_generators()[0]._repr_html_()\n>>> assert \"Automorphism\" in html and \"Half-edges\" in html def _repr_html_(self) -> str:"
+  },
+  {
     "title": "symbolica.community.graph.Bridges",
-    "summary": "Bridge policy; dangling external legs never count as bridges.",
+    "summary": "Bridge policy for one-particle irreducibility (1PI).",
     "href": "reference/python/linnet-graph/Bridges/",
     "kind": "python-api",
-    "text": "Bridge policy; dangling external legs never count as bridges. Bridge policy; dangling external legs never count as bridges. class Bridges:"
+    "text": "Bridge policy for one-particle irreducibility (1PI). Bridge policy for one-particle irreducibility (1PI).\n\nA bridge is an internal propagator whose removal disconnects the diagram. A diagram\nwithout bridges is one-particle irreducible (1PI). Dangling external legs never count\nas bridges, so an amputated vertex correction is 1PI while a tree-level exchange or a\nself-energy insertion on an external leg is not.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> strict = g.Bridges.one_pi()\n>>> mixed = g.Bridges.one_pi_in_loops() class Bridges:"
   },
   {
     "title": "symbolica.community.graph.Bridges.any",
-    "summary": "def any() -> Bridges:",
+    "summary": "Allow any number of bridges, keeping one-particle reducible diagrams.",
     "href": "reference/python/linnet-graph/Bridges/#exports-bridges-any-associatedfunction",
     "kind": "python-api",
-    "text": "def any() -> Bridges:"
+    "text": "Allow any number of bridges, keeping one-particle reducible diagrams.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> unrestricted = g.Bridges.any() def any() -> Bridges:"
   },
   {
     "title": "symbolica.community.graph.Bridges.at_most",
-    "summary": "def at_most(count: int) -> Bridges:",
+    "summary": "Allow at most count bridges in every diagram, at every loop order.",
     "href": "reference/python/linnet-graph/Bridges/#exports-bridges-at-most-associatedfunction",
     "kind": "python-api",
-    "text": "def at_most(count: int) -> Bridges:"
+    "text": "Allow at most `count` bridges in every diagram, at every loop order.\n\n`at_most(0)` is equivalent to `one_pi()`. External legs never count as bridges.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> one_bridge = g.Bridges.at_most(1)\n\nParameters\n----------\ncount : int\n    Maximum number of internal propagators whose removal disconnects the diagram. def at_most(count: int) -> Bridges:"
   },
   {
     "title": "symbolica.community.graph.Bridges.one_pi",
-    "summary": "def one_pi() -> Bridges:",
+    "summary": "Require strict one-particle irreducibility (1PI) at every loop order.",
     "href": "reference/python/linnet-graph/Bridges/#exports-bridges-one-pi-associatedfunction",
     "kind": "python-api",
-    "text": "def one_pi() -> Bridges:"
+    "text": "Require strict one-particle irreducibility (1PI) at every loop order.\n\nNo bridge is allowed, including the s-, t- and u-channel exchanges of tree\ndiagrams. External legs never count as bridges, so this also removes self-energy\ninsertions on external legs and bridge-attached tadpoles. Use `one_pi_in_loops()`\nto keep tree exchange channels when an amplitude loop range also includes tree level.\nForward cross-section graphs for a two-particle final state already contain a loop at\ntree level, so `one_pi_in_loops()` can remove their physical s-channel bridges as well;\nuse `any()` (or an explicit `at_most(...)`) for unrestricted cross sections.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> strict = g.Bridges.one_pi() def one_pi() -> Bridges:"
   },
   {
     "title": "symbolica.community.graph.Bridges.one_pi_in_loops",
-    "summary": "def one_pi_in_loops() -> Bridges:",
+    "summary": "Require one-particle irreducibility (1PI) only for diagrams with loops.",
     "href": "reference/python/linnet-graph/Bridges/#exports-bridges-one-pi-in-loops-associatedfunction",
     "kind": "python-api",
-    "text": "def one_pi_in_loops() -> Bridges:"
+    "text": "Require one-particle irreducibility (1PI) only for diagrams with loops.\n\nTree diagrams keep their exchange bridges, while every diagram of positive loop order\nmust be 1PI. Prefer this over `one_pi()` for mixed tree-and-loop ranges such as\n`loops=(0, 1)`.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> loops_only = g.Bridges.one_pi_in_loops() def one_pi_in_loops() -> Bridges:"
   },
   {
     "title": "symbolica.community.graph.Bridges.__repr__",
@@ -1876,6 +1890,27 @@
     "text": "def complete(self) -> bool:"
   },
   {
+    "title": "symbolica.community.graph.Counts.__repr__",
+    "summary": "Exact totals with their completion status.",
+    "href": "reference/python/linnet-graph/Counts/#exports-counts-repr-method",
+    "kind": "python-api",
+    "text": "Exact totals with their completion status.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)\n... ).count()\n>>> assert repr(counts).startswith(\"Counts(\") def __repr__(self) -> str:"
+  },
+  {
+    "title": "symbolica.community.graph.Counts._repr_pretty_",
+    "summary": "Print the exact totals in IPython.",
+    "href": "reference/python/linnet-graph/Counts/#exports-counts-repr-pretty-method",
+    "kind": "python-api",
+    "text": "Print the exact totals in IPython.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)\n... ).count()\n>>> class Printer:\n...     def text(self, value):\n...         self.value = value\n>>> printer = Printer()\n>>> counts._repr_pretty_(printer, False)\n>>> assert printer.value == repr(counts) def _repr_pretty_(self, printer: Any, cycle: bool) -> None:"
+  },
+  {
+    "title": "symbolica.community.graph.Counts._repr_html_",
+    "summary": "Summarize the completion status and exact totals, broken down per loop order, as a",
+    "href": "reference/python/linnet-graph/Counts/#exports-counts-repr-html-method",
+    "kind": "python-api",
+    "text": "Summarize the completion status and exact totals, broken down per loop order, as a\ntheme-neutral HTML table.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=range(2)\n... ).count()\n>>> html = counts._repr_html_()\n>>> assert \"completed\" in html and \"Total\" in html def _repr_html_(self) -> str:"
+  },
+  {
     "title": "symbolica.community.graph.CutPartition",
     "summary": "One source-side, oriented-boundary, target-side cut partition.",
     "href": "reference/python/linnet-graph/CutPartition/",
@@ -1911,6 +1946,27 @@
     "text": "def edges(self) -> list[Edge]:"
   },
   {
+    "title": "symbolica.community.graph.CutPartition.render",
+    "summary": "Prepare the owner graph with the cut drawn: source-side nodes in blue, target-side",
+    "href": "reference/python/linnet-graph/CutPartition/#exports-cutpartition-render-method",
+    "kind": "python-api",
+    "text": "Prepare the owner graph with the cut drawn: source-side nodes in blue, target-side\nnodes in teal, and the separating cutset dashed in red and labelled by edge name.\n\nThe default title counts the cutset and names small ones; `config` takes precedence,\nand its selectors fill every drawing field the cut emphasis leaves unset.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> path = g.build(\n...     *map(g.node, \"smt\"),\n...     g.edge(g.source(\"s\"), \"sm\", g.sink(\"m\")),\n...     g.edge(g.source(\"m\"), \"mt\", g.sink(\"t\")),\n... )\n>>> cut = path.all_cuts([\"s\"], [\"t\"])[0]\n>>> view = cut.render(config=g.RenderSettings(title=\"First cut\"))\n>>> assert \"DiagramView\" in repr(view) def render(self, *, config: RenderSettings | None = None) -> DiagramView:"
+  },
+  {
+    "title": "symbolica.community.graph.CutPartition._mime_",
+    "summary": "Show this cut within its owner graph in Marimo output.",
+    "href": "reference/python/linnet-graph/CutPartition/#exports-cutpartition-mime-method",
+    "kind": "python-api",
+    "text": "Show this cut within its owner graph in Marimo output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> path = g.build(\n...     *map(g.node, \"smt\"),\n...     g.edge(g.source(\"s\"), \"sm\", g.sink(\"m\")),\n...     g.edge(g.source(\"m\"), \"mt\", g.sink(\"t\")),\n... )\n>>> mime = path.all_cuts([\"s\"], [\"t\"])[0]._mime_() def _mime_(self) -> Any:"
+  },
+  {
+    "title": "symbolica.community.graph.CutPartition._repr_mimebundle_",
+    "summary": "Show this cut within its owner graph in Jupyter output.",
+    "href": "reference/python/linnet-graph/CutPartition/#exports-cutpartition-repr-mimebundle-method",
+    "kind": "python-api",
+    "text": "Show this cut within its owner graph in Jupyter output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> path = g.build(\n...     *map(g.node, \"smt\"),\n...     g.edge(g.source(\"s\"), \"sm\", g.sink(\"m\")),\n...     g.edge(g.source(\"m\"), \"mt\", g.sink(\"t\")),\n... )\n>>> cut = path.all_cuts([\"s\"], [\"t\"])[0]\n>>> bundle = cut._repr_mimebundle_(include=[\"text/plain\"])\n>>> assert \"DiagramView\" in bundle[\"text/plain\"] def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:"
+  },
+  {
     "title": "symbolica.community.graph.CutPartition.__repr__",
     "summary": "def __repr__(self) -> str:",
     "href": "reference/python/linnet-graph/CutPartition/#exports-cutpartition-repr-method",
@@ -1937,6 +1993,27 @@
     "href": "reference/python/linnet-graph/Cycle/#exports-cycle-loop-count-getter",
     "kind": "python-api",
     "text": "def loop_count(self) -> Optional[int]:"
+  },
+  {
+    "title": "symbolica.community.graph.Cycle.render",
+    "summary": "Prepare the owner graph with this cycle highlighted and its complement dotted.",
+    "href": "reference/python/linnet-graph/Cycle/#exports-cycle-render-method",
+    "kind": "python-api",
+    "text": "Prepare the owner graph with this cycle highlighted and its complement dotted.\n\nThe default title counts the cycle's edges; a title in `config` takes precedence.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> triangle = g.build(\n...     *map(g.node, \"abc\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"bc\", g.sink(\"c\")),\n...     g.edge(g.source(\"c\"), \"ca\", g.sink(\"a\")),\n... )\n>>> cycle = triangle.cycle_basis()[0][0]\n>>> view = cycle.render(config=g.RenderSettings(title=\"Triangle\"))\n>>> assert \"DiagramView\" in repr(view) def render(self, *, config: RenderSettings | None = None) -> DiagramView:"
+  },
+  {
+    "title": "symbolica.community.graph.Cycle._mime_",
+    "summary": "Show this cycle within its owner graph in Marimo output.",
+    "href": "reference/python/linnet-graph/Cycle/#exports-cycle-mime-method",
+    "kind": "python-api",
+    "text": "Show this cycle within its owner graph in Marimo output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> loop = g.build(\n...     *map(g.node, \"ab\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"ba\", g.sink(\"a\")),\n... )\n>>> cycle = loop.cycle_basis()[0][0]\n>>> mime = cycle._mime_() def _mime_(self) -> Any:"
+  },
+  {
+    "title": "symbolica.community.graph.Cycle._repr_mimebundle_",
+    "summary": "Show this cycle within its owner graph in Jupyter output.",
+    "href": "reference/python/linnet-graph/Cycle/#exports-cycle-repr-mimebundle-method",
+    "kind": "python-api",
+    "text": "Show this cycle within its owner graph in Jupyter output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> loop = g.build(\n...     *map(g.node, \"ab\"),\n...     g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")),\n...     g.edge(g.source(\"b\"), \"ba\", g.sink(\"a\")),\n... )\n>>> cycle = loop.cycle_basis()[0][0]\n>>> bundle = cycle._repr_mimebundle_(include=[\"text/plain\"])\n>>> assert \"DiagramView\" in bundle[\"text/plain\"] def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:"
   },
   {
     "title": "symbolica.community.graph.Cycle.__repr__",
@@ -2053,6 +2130,27 @@
     "href": "reference/python/linnet-graph/Diagram/#exports-diagram-graph-method",
     "kind": "python-api",
     "text": "def graph(self) -> Graph:"
+  },
+  {
+    "title": "symbolica.community.graph.Diagram.render",
+    "summary": "Prepare a drawing of this diagram's graph with each edge labelled by its field.",
+    "href": "reference/python/linnet-graph/Diagram/#exports-diagram-render-method",
+    "kind": "python-api",
+    "text": "Prepare a drawing of this diagram's graph with each edge labelled by its field.\n\nEdges are labelled with `str(edge.data)` when the field is present and its text is\nnon-empty. The default title gives the loop count and the automorphism-group order;\n`config` takes precedence, and its selectors fill every drawing field left unset.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> plan = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... )\n>>> diagram = next(iter(plan.diagrams()))\n>>> view = diagram.render(config=g.RenderSettings(title=\"Gluon self-energy\"))\n>>> assert \"DiagramView\" in repr(view) def render(self, *, config: RenderSettings | None = None) -> DiagramView:"
+  },
+  {
+    "title": "symbolica.community.graph.Diagram._mime_",
+    "summary": "Show this diagram's labelled graph in Marimo output.",
+    "href": "reference/python/linnet-graph/Diagram/#exports-diagram-mime-method",
+    "kind": "python-api",
+    "text": "Show this diagram's labelled graph in Marimo output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> plan = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... )\n>>> mime = next(iter(plan.diagrams()))._mime_() def _mime_(self) -> Any:"
+  },
+  {
+    "title": "symbolica.community.graph.Diagram._repr_mimebundle_",
+    "summary": "Show this diagram's labelled graph in Jupyter output.",
+    "href": "reference/python/linnet-graph/Diagram/#exports-diagram-repr-mimebundle-method",
+    "kind": "python-api",
+    "text": "Show this diagram's labelled graph in Jupyter output.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> plan = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... )\n>>> diagram = next(iter(plan.diagrams()))\n>>> bundle = diagram._repr_mimebundle_(include=[\"text/plain\"])\n>>> assert \"DiagramView\" in bundle[\"text/plain\"] def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:"
   },
   {
     "title": "symbolica.community.graph.Diagram.canonical_form",
@@ -3425,6 +3523,20 @@
     "text": "def __repr__(self) -> str:"
   },
   {
+    "title": "symbolica.community.graph.Isomorphism._repr_pretty_",
+    "summary": "Print this isomorphism in IPython.",
+    "href": "reference/python/linnet-graph/Isomorphism/#exports-isomorphism-repr-pretty-method",
+    "kind": "python-api",
+    "text": "Print this isomorphism in IPython.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> first = g.build(*map(g.node, \"ab\"), g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")))\n>>> second = g.build(*map(g.node, \"xy\"), g.edge(g.source(\"x\"), \"xy\", g.sink(\"y\")))\n>>> iso = first.isomorphism_to(second)\n>>> class Printer:\n...     def text(self, value):\n...         self.value = value\n>>> printer = Printer()\n>>> iso._repr_pretty_(printer, False)\n>>> assert printer.value == repr(iso) def _repr_pretty_(self, printer: Any, cycle: bool) -> None:"
+  },
+  {
+    "title": "symbolica.community.graph.Isomorphism._repr_html_",
+    "summary": "Summarize the node, edge, and half-edge maps as source→image pairs in a",
+    "href": "reference/python/linnet-graph/Isomorphism/#exports-isomorphism-repr-html-method",
+    "kind": "python-api",
+    "text": "Summarize the node, edge, and half-edge maps as `source→image` pairs in a\ntheme-neutral HTML table.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> first = g.build(*map(g.node, \"ab\"), g.edge(g.source(\"a\"), \"ab\", g.sink(\"b\")))\n>>> second = g.build(*map(g.node, \"xy\"), g.edge(g.source(\"x\"), \"xy\", g.sink(\"y\")))\n>>> html = first.isomorphism_to(second)._repr_html_()\n>>> assert \"Isomorphism\" in html and \"0→\" in html def _repr_html_(self) -> str:"
+  },
+  {
     "title": "symbolica.community.graph.LayoutFrame",
     "summary": "A position snapshot from one continuous force-layout run.",
     "href": "reference/python/linnet-graph/LayoutFrame/",
@@ -3689,6 +3801,27 @@
     "href": "reference/python/linnet-graph/LoopCounts/#exports-loopcounts-sum-inv-aut-getter",
     "kind": "python-api",
     "text": "def sum_inv_aut(self) -> fractions.Fraction:"
+  },
+  {
+    "title": "symbolica.community.graph.LoopCounts.__repr__",
+    "summary": "Exact totals for this loop order.",
+    "href": "reference/python/linnet-graph/LoopCounts/#exports-loopcounts-repr-method",
+    "kind": "python-api",
+    "text": "Exact totals for this loop order.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... ).count()\n>>> assert repr(counts.per_loop[1]).startswith(\"LoopCounts(\") def __repr__(self) -> str:"
+  },
+  {
+    "title": "symbolica.community.graph.LoopCounts._repr_pretty_",
+    "summary": "Print the exact totals of this loop order in IPython.",
+    "href": "reference/python/linnet-graph/LoopCounts/#exports-loopcounts-repr-pretty-method",
+    "kind": "python-api",
+    "text": "Print the exact totals of this loop order in IPython.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... ).count()\n>>> loop = counts.per_loop[1]\n>>> class Printer:\n...     def text(self, value):\n...         self.value = value\n>>> printer = Printer()\n>>> loop._repr_pretty_(printer, False)\n>>> assert printer.value == repr(loop) def _repr_pretty_(self, printer: Any, cycle: bool) -> None:"
+  },
+  {
+    "title": "symbolica.community.graph.LoopCounts._repr_html_",
+    "summary": "Summarize the exact totals of this loop order as a theme-neutral HTML table.",
+    "href": "reference/python/linnet-graph/LoopCounts/#exports-loopcounts-repr-html-method",
+    "kind": "python-api",
+    "text": "Summarize the exact totals of this loop order as a theme-neutral HTML table.\n\nExamples\n--------\n>>> from symbolica.community import graph as g\n>>> gluon = g.EdgeSignature(\"g\")\n>>> counts = g.Theory([[gluon] * 3]).query(\n...     g.Legs([(1, gluon), (2, gluon)]), loops=1\n... ).count()\n>>> assert \"Skeletons\" in counts.per_loop[1]._repr_html_() def _repr_html_(self) -> str:"
   },
   {
     "title": "symbolica.community.graph.Mark",

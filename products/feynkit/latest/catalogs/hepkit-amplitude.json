@@ -1,0 +1,949 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "hepkit-amplitude",
+    "package": "feynkit-py",
+    "title": "FeynKit hepkit-amplitude",
+    "version": "0.1.0",
+    "language": "python",
+    "features": [
+      "native",
+      "ufo",
+      "python-stubs"
+    ]
+  },
+  "root": {
+    "id": "hepkit-amplitude",
+    "title": "FeynKit Python API",
+    "docs": {
+      "format": "python-docstring",
+      "body": "Coherent diagram sums, squared amplitudes and their external-state treatment.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> process = hep.Model.phi4().process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> amplitude = process.amplitude(loops=0)"
+    },
+    "summary": "Coherent diagram sums, squared amplitudes and their external-state treatment.",
+    "since": null,
+    "keywords": [],
+    "source": null,
+    "items": {},
+    "scopes": {
+      "exports": {
+        "id": "exports",
+        "title": "Module exports",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "Amplitude": {
+            "id": "Amplitude",
+            "name": "Amplitude",
+            "title": "Amplitude",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A coherent sum of amputated, unintegrated Feynman-diagram operators.\n\nDiagrams must describe the same external states in the same model. Named\ncouplings are expanded; model-declared real parameters and physical momenta\nare real under conjugation. Complex parameters remain complex. Quadratic\ndenominators use the graph convention without widths or an i0 prescription.\nAlready-sewn forward diagrams are rejected. Convert a generated FeynmanDiagramSet with\n``to_amplitude()`` to preserve its allowed interference pairs. Constructing\n``Amplitude`` from a plain diagram sequence explicitly uses unrestricted pairing.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> generated = process.generate_diagrams(loops=0, name_prefix=\"D\")\n>>> diagram = generated.diagrams[0]\n>>> amplitude = generated.to_amplitude()\n>>> operator = amplitude.expression()\n>>> adjoint = amplitude.conjugate().expression()\n>>> squared = amplitude.squared().sum_spins(average_initial=True).sum_colors()\n>>> scalar = squared.expression()\n>>> scalar = scalar.contract(collect_chains=False, collect_traces=False)"
+            },
+            "summary": "A coherent sum of amputated, unintegrated Feynman-diagram operators.",
+            "signature": "class Amplitude:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "diagrams",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Source diagrams, retaining weights, routing, and graph provenance.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> assert len(amplitude.diagrams) == len(generated.diagrams)"
+                },
+                "signature": "def diagrams(self) -> list[FeynmanDiagram]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "legs",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Physical external states in increasing external-label order.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> external_states = [(leg.index, leg.particle.name) for leg in amplitude.legs]"
+                },
+                "signature": "def legs(self) -> list[AmplitudeLeg]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "terms",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Individual weighted operators, with aligned external tensor ports.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> operators = amplitude.terms\n>>> assert len(operators) == len(amplitude.diagrams)"
+                },
+                "signature": "def terms(self) -> list[TensorExpression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_conjugated",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Whether this amplitude is the physical adjoint of its source diagrams.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> assert not amplitude.is_conjugated\n>>> assert amplitude.conjugate().is_conjugated"
+                },
+                "signature": "def is_conjugated(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Sum weighted diagram operators with matching graph external indices.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> amplitude = hep.Amplitude(list(generated))\n\nParameters\n----------\ndiagrams : list[FeynmanDiagram]\n    Nonempty collection of complete, unsewn diagrams.\ndimension : int or Expression, optional\n    Lorentz dimension, default four. Bispinor spaces retain dimension four.\nreal : list[Expression] or None, optional\n    Additional scalar expressions assumed real under conjugation."
+                },
+                "signature": "def __new__(cls, diagrams: Sequence[FeynmanDiagram], *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> Amplitude:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "diagrams",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Nonempty collection of complete, unsewn diagrams."
+                    },
+                    "signature": "Sequence[FeynmanDiagram]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Lorentz dimension, default four. Bispinor spaces retain dimension four."
+                    },
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "real",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Additional scalar expressions assumed real under conjugation."
+                    },
+                    "signature": "Optional[Sequence[Expression]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "from_diagram",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct an amplitude from one complete diagram.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> amplitude = hep.Amplitude.from_diagram(diagram)\n\nParameters\n----------\ndiagram : FeynmanDiagram\n    Complete, unsewn source diagram.\ndimension : int or Expression, optional\n    Lorentz dimension, default four.\nreal : list[Expression] or None, optional\n    Additional scalar reality assumptions."
+                },
+                "signature": "def from_diagram(diagram: FeynmanDiagram, *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> Amplitude:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "diagram",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Complete, unsewn source diagram."
+                    },
+                    "signature": "FeynmanDiagram",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Lorentz dimension, default four."
+                    },
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "real",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Additional scalar reality assumptions."
+                    },
+                    "signature": "Optional[Sequence[Expression]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "term",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The weighted operator of one diagram, constructing no other term.\n\nNegative indices count from the end, as for ``terms``.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> first = amplitude.term(0)\n>>> last = amplitude.term(-1)\n\nParameters\n----------\nindex : int\n    Position in ``diagrams``; negative values count from the end.\n\nRaises\n------\nIndexError\n    If ``index`` is outside ``diagrams``."
+                },
+                "signature": "def term(self, index: int) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Position in ``diagrams``; negative values count from the end."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the complete operator as a Spenso tensor expression.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> operator = amplitude.expression()"
+                },
+                "signature": "def expression(self) -> TensorExpression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "conjugate",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Conjugate scalar coefficients, color tensors, and Dirac chains.\n\nPhysical external-leg labels are preserved across different fermion pairings.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> adjoint = amplitude.conjugate()"
+                },
+                "signature": "def conjugate(self) -> Amplitude:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "squared",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Form the coherent square, including all interferences, with distinct ports.\n\nSpin/color sums and initial-state averages remain explicit operations.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> squared = amplitude.squared().sum_spins().sum_colors()"
+                },
+                "signature": "def squared(self) -> SquaredAmplitude:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Describe the retained diagrams, external states, and conjugation state.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> print(amplitude)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare a browser-measured view of the amplitude's diagrams and weighted terms.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> from symbolica.community.graph import RenderSettings, DrawOptions\n>>> drawing = amplitude.render(config=RenderSettings(drawing=DrawOptions(node_radius=5)), max_diagrams=2)\n>>> snapshot = drawing.measured(browser=\"chromium\")\n>>> html = snapshot.to_html()\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings, optional\n    Layout, labels, and stroke settings shared by all diagrams.\nmax_diagrams : int or None, optional\n    Maximum displayed contributions (default 6); None includes all, 0 none.\nterm_settings : DisplaySettings, optional\n    Tensor notation settings for each weighted contribution."
+                },
+                "signature": "def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, max_diagrams: Optional[int] = 6, term_settings: Optional[DisplaySettings] = None) -> DiagramView:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, labels, and stroke settings shared by all diagrams."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "max_diagrams",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Maximum displayed contributions (default 6); None includes all, 0 none."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "6",
+                    "members": []
+                  },
+                  {
+                    "name": "term_settings",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Tensor notation settings for each weighted contribution."
+                    },
+                    "signature": "Optional[DisplaySettings]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render compact diagram rows with weighted operators and expandable graphs.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> from IPython.display import display\n>>> display(amplitude)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types requested by the frontend; None allows all available types."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types omitted from the frontend response."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "widget",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> explorer = amplitude.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view."
+                },
+                "signature": "def widget(self, *, selected: Optional[int] = None) -> symbolica.community.hepkit.diagram._DiagramExplorer[symbolica.community.hepkit.diagram.FeynmanDiagram]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "selected",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Initial diagram index (supports negative Python indices); None opens the default view."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data with static output and an optional live widget.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> view = amplitude.render()\n>>> view  # static output is immediate; an optional widget refines label sizes\n>>> snapshot = view.measured(browser=\"chromium\")"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-amplitude::Amplitude",
+              "file": "docs/api/python/hepkit-amplitude.pyi",
+              "line": 27,
+              "column": 1
+            }
+          },
+          "AmplitudeError": {
+            "id": "AmplitudeError",
+            "name": "AmplitudeError",
+            "title": "AmplitudeError",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Invalid amplitude, conjugation, or external-state sum.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.Amplitude([])\n... except hep.amplitude.AmplitudeError as error:\n...     message = str(error)"
+            },
+            "summary": "Invalid amplitude, conjugation, or external-state sum.",
+            "signature": "class AmplitudeError(FeynkitError):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [],
+            "source": {
+              "identifier": "hepkit-amplitude::AmplitudeError",
+              "file": "docs/api/python/hepkit-amplitude.pyi",
+              "line": 279,
+              "column": 1
+            }
+          },
+          "AmplitudeLeg": {
+            "id": "AmplitudeLeg",
+            "name": "AmplitudeLeg",
+            "title": "AmplitudeLeg",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "One physical external state of a symbolic amplitude.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> generated = process.generate_diagrams(loops=0, name_prefix=\"D\")\n>>> diagram = generated.diagrams[0]\n>>> amplitude = generated.to_amplitude()\n>>> leg = amplitude.legs[0]\n>>> state = (leg.index, leg.particle.name, leg.state)\n>>> spin_sum = leg.particle.spin_sum(leg.momentum, leg.tensor_index, S(\"conjugate_index\"))"
+            },
+            "summary": "One physical external state of a symbolic amplitude.",
+            "signature": "class AmplitudeLeg:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "index",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Stable external-leg label shared by every diagram.\n\nExamples\n--------\nUsing the setup in the ``AmplitudeLeg`` class example:\n\n>>> label = leg.index\n>>> assert label in [state.index for state in amplitude.legs]"
+                },
+                "signature": "def index(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "particle",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Model particle, including particle/antiparticle identity.\n\nExamples\n--------\nUsing the setup in the ``AmplitudeLeg`` class example:\n\n>>> particle_name = leg.particle.name"
+                },
+                "signature": "def particle(self) -> Particle:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "state",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Whether the state is incoming or outgoing.\n\nExamples\n--------\nUsing the setup in the ``AmplitudeLeg`` class example:\n\n>>> incoming = [state for state in amplitude.legs if state.state == \"incoming\"]"
+                },
+                "signature": "def state(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "momentum",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Unindexed physical momentum P(index).\n\nExamples\n--------\nUsing the setup in the ``AmplitudeLeg`` class example:\n\n>>> external_momentum = leg.momentum"
+                },
+                "signature": "def momentum(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "tensor_index",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Bare label shared by this leg's spin and color slots.\n\nExamples\n--------\nUsing the setup in the ``AmplitudeLeg`` class example:\n\n>>> spin_sum = leg.particle.spin_sum(leg.momentum, leg.tensor_index, S(\"bra\"))"
+                },
+                "signature": "def tensor_index(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "slots",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Typed open spin/color slots attached to this physical state.\n\nExamples\n--------\nUsing the setup in the ``AmplitudeLeg`` class example:\n\n>>> open_slots = leg.slots"
+                },
+                "signature": "def slots(self) -> list[Slot]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Describe the state and its physical leg identity.\n\nExamples\n--------\nUsing the setup in the ``AmplitudeLeg`` class example:\n\n>>> print(amplitude.legs[0])"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-amplitude::AmplitudeLeg",
+              "file": "docs/api/python/hepkit-amplitude.pyi",
+              "line": 295,
+              "column": 1
+            }
+          },
+          "AmplitudeOptions": {
+            "id": "AmplitudeOptions",
+            "name": "AmplitudeOptions",
+            "title": "AmplitudeOptions",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Lorentz dimension and additional reality assumptions for amplitude construction.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]"
+            },
+            "summary": "Lorentz dimension and additional reality assumptions for amplitude construction.",
+            "signature": "class AmplitudeOptions:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "real",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Additional expressions treated as real.\n\nExamples\n--------\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> assert hep.amplitude.AmplitudeOptions(real=[mass]).real == [mass]"
+                },
+                "signature": "def real(self) -> list[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Set amplitude dimension and symbols treated as real.\n\nExamples\n--------\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]\n\nParameters\n----------\ndimension : int | Expression | None\n    Positive integer or symbol used as the Lorentz dimension; None uses the native default.\nreal : sequence[Expression] | None\n    Additional expressions treated as real under conjugation."
+                },
+                "signature": "def __new__(cls, *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> AmplitudeOptions:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Positive integer or symbol used as the Lorentz dimension; None uses the native default."
+                    },
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "real",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Additional expressions treated as real under conjugation."
+                    },
+                    "signature": "Optional[Sequence[Expression]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a compact representation of the configured options.\n\nExamples\n--------\n>>> assert \"AmplitudeOptions\" in repr(hep.amplitude.AmplitudeOptions())"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-amplitude::AmplitudeOptions",
+              "file": "docs/api/python/hepkit-amplitude.pyi",
+              "line": 391,
+              "column": 1
+            }
+          },
+          "SquaredAmplitude": {
+            "id": "SquaredAmplitude",
+            "name": "SquaredAmplitude",
+            "title": "SquaredAmplitude",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A coherent amplitude square with independent ket and bra tensor indices.\n\nState sums return new objects; an already-summed leg raises AmplitudeError.\nNo phase-space integration, symmetry factor, flux, or state average is implicit.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> generated = process.generate_diagrams(loops=0, name_prefix=\"D\")\n>>> diagram = generated.diagrams[0]\n>>> amplitude = generated.to_amplitude()\n>>> squared = amplitude.squared()\n>>> unpolarized = squared.sum_spins(average_initial=True).sum_colors(average_initial=True)\n>>> tensor = unpolarized.expression()"
+            },
+            "summary": "A coherent amplitude square with independent ket and bra tensor indices.",
+            "signature": "class SquaredAmplitude:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "amplitude",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The original coherent amplitude and its source diagrams.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> source_diagrams = squared.amplitude.diagrams"
+                },
+                "signature": "def amplitude(self) -> Amplitude:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "spin_summed",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "External labels whose spin states have been summed.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> summed = squared.sum_spins()\n>>> assert set(summed.spin_summed) == {leg.index for leg in amplitude.legs}"
+                },
+                "signature": "def spin_summed(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "color_summed",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "External labels whose color states have been summed.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> summed = squared.sum_colors()\n>>> assert set(summed.color_summed) == {leg.index for leg in amplitude.legs}"
+                },
+                "signature": "def color_summed(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_diagram",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct the coherent square of a single unsewn diagram.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> squared = hep.SquaredAmplitude.from_diagram(diagram)\n\nParameters\n----------\ndiagram : FeynmanDiagram\n    Complete, unsewn source diagram.\ndimension : int or Expression, optional\n    Lorentz dimension, default four.\nreal : list[Expression] or None, optional\n    Additional scalar reality assumptions."
+                },
+                "signature": "def from_diagram(diagram: FeynmanDiagram, *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> SquaredAmplitude:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "diagram",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Complete, unsewn source diagram."
+                    },
+                    "signature": "FeynmanDiagram",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Lorentz dimension, default four."
+                    },
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "real",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Additional scalar reality assumptions."
+                    },
+                    "signature": "Optional[Sequence[Expression]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the current tensor expression for further Spenso simplification.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> tensor = squared.expression()\n>>> tensor = tensor.contract(collect_chains=False, collect_traces=False)"
+                },
+                "signature": "def expression(self) -> TensorExpression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "sum_spins",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Sum selected physical spin states, optionally averaging incoming states.\n\nOmitted legs selects all unsummed legs. Omitting a massless vector reference\nuses the covariant sum and requires a gauge-invariant amplitude. At most\none colored massless vector leg, such as a gluon, may omit its reference\nacross all sums of this square; otherwise AmplitudeError is raised because\nunphysical contributions require external ghosts. Multiple QED photons\nmay use covariant sums under their Ward identities. This color-based guard\ndoes not establish gauge invariance for a custom model or incomplete amplitude.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> unpolarized = squared.sum_spins(average_initial=True)\n>>> assert set(unpolarized.spin_summed) == {leg.index for leg in amplitude.legs}\n\nParameters\n----------\nlegs : list[int] or None, optional\n    External labels to sum; default all remaining labels.\naverage_initial : bool, optional\n    Divide each selected incoming completeness tensor by its state count.\nreferences : dict[int, Expression] or None, optional\n    Unindexed axial reference momentum per selected vector leg.\nspin_vectors : dict[int, Expression] or None, optional\n    Physical spin vector per selected massive Dirac leg."
+                },
+                "signature": "def sum_spins(self, legs: Optional[Sequence[int]] = None, *, average_initial: bool = False, references: Optional[Mapping[int, Expression]] = None, spin_vectors: Optional[Mapping[int, Expression]] = None) -> SquaredAmplitude:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "legs",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "External labels to sum; default all remaining labels."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "average_initial",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Divide each selected incoming completeness tensor by its state count."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "references",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Unindexed axial reference momentum per selected vector leg."
+                    },
+                    "signature": "Optional[Mapping[int, Expression]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "spin_vectors",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Physical spin vector per selected massive Dirac leg."
+                    },
+                    "signature": "Optional[Mapping[int, Expression]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "sum_colors",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Sum selected color states, optionally averaging incoming states.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> color_averaged = squared.sum_colors(average_initial=True)\n\nParameters\n----------\nlegs : list[int] or None, optional\n    External labels to sum; default all remaining labels.\naverage_initial : bool, optional\n    Divide by the selected incoming color-space dimensions."
+                },
+                "signature": "def sum_colors(self, legs: Optional[Sequence[int]] = None, *, average_initial: bool = False) -> SquaredAmplitude:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "legs",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "External labels to sum; default all remaining labels."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "average_initial",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Divide by the selected incoming color-space dimensions."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Describe which external states have already been summed.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> print(squared)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "paged",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Explore the current tensor expression with the interactive notebook pager.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> viewer = squared.paged()\n>>> first_page = viewer.page()\n\nParameters\n----------\npage_size : int, optional\n    None uses automatic previews: compact products may be shown completely,\n    with 25 entries per page otherwise. An explicit size sets the maximum\n    entries per page, between 1 and 500. Rendering budgets may show fewer.\nsettings : DisplaySettings, optional\n    Tensor notation, index labels, and presentation preferences.\nnotation_source : str, optional\n    Unsupported by the direct MathML pager, as for TensorExpression.paged()."
+                },
+                "signature": "def paged(self, page_size: Optional[int] = None, *, settings: Optional[DisplaySettings] = None, notation_source: Optional[str] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "page_size",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "None uses automatic previews: compact products may be shown completely, with 25 entries per page otherwise. An explicit size sets the maximum entries per page, between 1 and 500. Rendering budgets may show fewer."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "settings",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Tensor notation, index labels, and presentation preferences."
+                    },
+                    "signature": "Optional[DisplaySettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "notation_source",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Unsupported by the direct MathML pager, as for TensorExpression.paged()."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_display_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Present the current tensor expression with its interactive notebook display.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> presentation = squared._display_()"
+                },
+                "signature": "def _display_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the tensor expression's static and optional live representations.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> bundle = squared._repr_mimebundle_(include=[\"text/html\"])\n>>> html = bundle[\"text/html\"]\n\nParameters\n----------\ninclude, exclude : list[str], optional\n    MIME types to include or exclude from the returned representations."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to include or exclude from the returned representations."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to include or exclude from the returned representations."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the current tensor expression with Spenso's printer.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> from IPython.display import display\n>>> display(squared)"
+                },
+                "signature": "def _repr_html_(self) -> Any:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-amplitude::SquaredAmplitude",
+              "file": "docs/api/python/hepkit-amplitude.pyi",
+              "line": 442,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

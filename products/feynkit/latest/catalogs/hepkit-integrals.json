@@ -1,0 +1,990 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "hepkit-integrals",
+    "package": "feynkit-py",
+    "title": "FeynKit hepkit-integrals",
+    "version": "0.1.0",
+    "language": "python",
+    "features": [
+      "native",
+      "ufo",
+      "python-stubs"
+    ]
+  },
+  "root": {
+    "id": "hepkit-integrals",
+    "title": "FeynKit Python API",
+    "docs": {
+      "format": "python-docstring",
+      "body": "Loop-integral families, scalar-product completion and propagator mappings.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community import hepkit as hep\n>>> D, k, p, s = S(\"D\", \"k\", \"p\", \"s\")\n>>> kin = hep.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)\n>>> denominators = [kin.scalar_product(k, k), kin.scalar_product(k - p, k - p)]\n>>> family = hep.IntegralFamily([k], [p], denominators, kinematics=kin)"
+    },
+    "summary": "Loop-integral families, scalar-product completion and propagator mappings.",
+    "since": null,
+    "keywords": [],
+    "source": null,
+    "items": {},
+    "scopes": {
+      "exports": {
+        "id": "exports",
+        "title": "Module exports",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "IntegralFamily": {
+            "id": "IntegralFamily",
+            "name": "IntegralFamily",
+            "title": "IntegralFamily",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "An ordered set of inverse propagators sharing loop momenta and external kinematics.\n\nPass denominators such as ``k.k - m2``, not their reciprocals. An integral\nwith powers ``[a1, a2, ...]`` has integrand ``1/(D1**a1 * D2**a2 * ...)``:\nzero powers omit a denominator and negative powers put it in the numerator.\nAll power vectors and denominator labels follow the original input order.\n\nDeclare independent external momenta and their scalar products through\n``Kinematics``. ``is_independent`` checks the denominator basis for linear\ndependence; ``is_complete`` checks whether it spans every loop scalar product.\nFor L loops and E independent external momenta this space has\nL*(L+1)/2 + L*E coordinates. ``complete()`` returns a new family with missing\ncoordinates appended; give these auxiliary slots nonpositive integral powers.\nUse ``partial_fraction()`` before completion when denominators are dependent.\n\nUse this class to rewrite scalar numerators, compare momentum routings, test\nscalelessness, and construct Symanzik polynomials. Reduction is provided by\n``hep.IBPFamily`` or, for one loop, ``hep.oneloop.reduce``. No integration\nprescription or loop-measure normalization is inferred by this container.\n\nExamples\n--------\nBuild a massless bubble with external virtuality ``p.p = s``. The method\nexamples below reuse this family and its symbols.\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep, graph\n>>> D, k, p, s = S(\"D\", \"k\", \"p\", \"s\")\n>>> d1, d2, x1, x2 = S(\"d1\", \"d2\", \"x1\", \"x2\")\n>>> kin = hep.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)\n>>> denominators = [kin.scalar_product(k, k), kin.scalar_product(k-p, k-p)]\n>>> family = hep.IntegralFamily([k], [p], denominators, kinematics=kin)\n>>> assert family.rank == 2 and family.is_complete and family.is_independent\n>>> rewritten = family.rewrite_numerator(kin.scalar_product(k, p), [d1, d2])\n>>> assert (rewritten - (d1 - d2 + s)/2).expand() == E(\"0\")\n>>> U, F = family.symanzik([x1, x2])\n>>> assert U == x1 + x2"
+            },
+            "summary": "An ordered set of inverse propagators sharing loop momenta and external kinematics.",
+            "signature": "class IntegralFamily:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "loop_momenta",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Integrated momentum names in their original order.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> assert family.loop_momenta == [k]"
+                },
+                "signature": "def loop_momenta(self) -> list[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "kinematics",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Scoped kinematics, including the family momentum declarations.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> assert family.kinematics.scalar_product(p, p) == s"
+                },
+                "signature": "def kinematics(self) -> Kinematics:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "external_momenta",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Independent external momentum names in their original order.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> assert family.external_momenta == [p]"
+                },
+                "signature": "def external_momenta(self) -> list[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "scalar_products",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Loop-loop and loop-external products spanning the numerator space.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> assert len(family.scalar_products) == 2"
+                },
+                "signature": "def scalar_products(self) -> list[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "denominators",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Ordered inverse propagators, including any auxiliary completion terms.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> assert family.denominators == denominators\n>>> weighted = list(zip(family.denominators, [1, 2]))"
+                },
+                "signature": "def denominators(self) -> list[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "rank",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of independent affine forms in the loop scalar products.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> assert family.rank == 2"
+                },
+                "signature": "def rank(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_complete",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Whether the inverse propagators span every loop scalar product.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> assert family.is_complete\n>>> assert family.rank == len(family.scalar_products)"
+                },
+                "signature": "def is_complete(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_independent",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Whether no denominator can be eliminated by an affine relation.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> assert family.is_independent\n>>> assert family.rank == len(family.denominators)"
+                },
+                "signature": "def is_independent(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_diagram",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Build a complete family from the diagram's routed internal propagators.\n\nGraph propagators retain their edge order and model masses. Preferred\nindependent dot products are appended in order when they increase the\nrank; automatic scalar products fill any remaining directions. Auxiliary\ndenominators have nonpositive powers when representing the original\nintegral. Tree diagrams and dependent graph propagators raise DiagramError.\nUse ``diagram.propagator_family()`` to extract dependent propagators for\npartial fractioning before completing the resulting families.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep, graph\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.generate_diagrams(loops=1, one_pi=\"loops\", self_energies=\"all\", tadpoles=\"all\", snails=\"massless\", name_prefix=\"D\")\n>>> diagram = result.diagrams[0]\n>>> family = hep.IntegralFamily.from_diagram(diagram)\n>>> assert family.is_complete\n\nParameters\n----------\ndiagram : FeynmanDiagram\n    A complete diagram with its chosen loop-momentum routing.\nindependent_dot_products : list[Expression] or None, optional\n    Preferred auxiliary inverse propagators in the routed momenta.\n    None selects a suitable basis automatically.\nkinematics : Kinematics or None, optional\n    External assumptions and dimension; defaults to the diagram's\n    symbolic dimension with no on-shell assumptions."
+                },
+                "signature": "def from_diagram(diagram: FeynmanDiagram, independent_dot_products: Optional[Sequence[Expression]] = None, *, kinematics: Optional[Kinematics] = None) -> IntegralFamily:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "diagram",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "A complete diagram with its chosen loop-momentum routing."
+                    },
+                    "signature": "FeynmanDiagram",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "independent_dot_products",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Preferred auxiliary inverse propagators in the routed momenta. None selects a suitable basis automatically."
+                    },
+                    "signature": "Optional[Sequence[Expression]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "kinematics",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "External assumptions and dimension; defaults to the diagram's symbolic dimension with no on-shell assumptions."
+                    },
+                    "signature": "Optional[Kinematics]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Compute the independent loop scalar products and denominator rank.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep, graph\n>>> D, k, p, s = S(\"D\", \"k\", \"p\", \"s\")\n>>> d1, d2, x1, x2 = S(\"d1\", \"d2\", \"x1\", \"x2\")\n>>> kin = hep.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)\n>>> denominators = [kin.scalar_product(k, k), kin.scalar_product(k-p, k-p)]\n>>> family = hep.IntegralFamily([k], [p], denominators, kinematics=kin)\n>>> assert family.rank == 2\n\nParameters\n----------\nloop_momenta : list[Expression]\n    Distinct unindexed integrated momentum names.\nexternal_momenta : list[Expression]\n    Independent unindexed external momentum names.\ndenominators : list[Expression]\n    Ordered inverse propagators, not their reciprocals.\nkinematics : Kinematics | None\n    External assumptions and dimension; defaults to unconstrained 4D."
+                },
+                "signature": "def __new__(cls, loop_momenta: Sequence[Expression], external_momenta: Sequence[Expression], denominators: Sequence[Expression], *, kinematics: Optional[Kinematics] = None) -> IntegralFamily:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "loop_momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Distinct unindexed integrated momentum names."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "external_momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Independent unindexed external momentum names."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "denominators",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Ordered inverse propagators, not their reciprocals."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "kinematics",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "External assumptions and dimension; defaults to unconstrained 4D."
+                    },
+                    "signature": "Optional[Kinematics]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a compact summary of the family and its scalar-product rank.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> print(family)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display ordered inverse propagators and family metadata in a notebook.\n\nExpressions use Symbolica's native HTML printer.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> from IPython.display import display\n>>> display(family)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the summary and ordered denominators using Symbolica's text printer.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(family)\n\nParameters\n----------\npretty : object\n    IPython's pretty printer, providing a ``text`` method.\ncycle : bool\n    Whether this family is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "IPython's pretty printer, providing a ``text`` method."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this family is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "complete",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Complete a basis, preferring supplied inverse propagators.\n\nOriginal propagators retain their positions. Dependent families must\nfirst be partial-fractioned. Added propagators carry nonpositive powers\nwhen used to represent numerator factors in an IBP integral list.\nCandidates are tried in order after applying this family's kinematics.\nRedundant candidates are skipped; bare scalar products fill any missing\ndirections. All candidates must be affine in the loop scalar products.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> incomplete = hep.IntegralFamily([k], [p], denominators[:1], kinematics=kin)\n>>> completed = incomplete.complete()\n>>> assert not incomplete.is_complete and completed.is_complete\n>>> assert completed.denominators[0] == denominators[0]\n>>> powers = [1, 0]  # the appended slot is absent from the original integral\n\nParameters\n----------\ncandidates : list[Expression] | None\n    Preferred auxiliary inverse propagators in this family's momentum\n    coordinates. Defaults to using only bare scalar products."
+                },
+                "signature": "def complete(self, *, candidates: Optional[Sequence[Expression]] = None) -> IntegralFamily:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "candidates",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Preferred auxiliary inverse propagators in this family's momentum coordinates. Defaults to using only bare scalar products."
+                    },
+                    "signature": "Optional[Sequence[Expression]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "partial_fraction",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Partial-fraction dependent propagators while preserving family order.\n\nBoth affine mass shifts and homogeneous dependencies are supported.\nThe identity is algebraic: no momentum shifts or scaleless-term removal\nare applied. Impose exceptional kinematics before building the family;\ngeneric external invariants may appear in the returned coefficients.\n\nExamples\n--------\nUsing the symbols and kinematics in ``IntegralFamily``:\n\n>>> m2 = S(\"m2\")\n>>> dependent = hep.IntegralFamily([k], [], [kin.scalar_product(k, k),\n...     kin.scalar_product(k, k) - m2], kinematics=kin)\n>>> terms = dependent.partial_fraction([1, 1])\n>>> assert all(sum(power > 0 for power in powers) == 1 for coefficient, powers in terms)\n\nParameters\n----------\npowers : list[int]\n    Signed powers in family order; negative powers are numerator factors.\nmax_states : int\n    Maximum number of intermediate exponent vectors; defaults to 100000.\n\nReturns\n-------\nlist[tuple[Expression, list[int]]]\n    Coefficients and powers whose positive-power denominators are independent."
+                },
+                "signature": "def partial_fraction(self, powers: Sequence[int], *, max_states: int = 100000) -> list[tuple[Expression, list[int]]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "powers",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Signed powers in family order; negative powers are numerator factors."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "max_states",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Maximum number of intermediate exponent vectors; defaults to 100000."
+                    },
+                    "signature": "int",
+                    "default": "100000",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "mapping_to",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Verify explicit source-loop images in another family's coordinates.\n\nReal affine images must have loop determinant +1 or -1 and map every\nsource propagator to a distinct equal target propagator. External names,\ndimensions and scalar-product assumptions must agree. Additional target\npropagators are allowed for subtopology embeddings.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> mapping = family.mapping_to(family, [k])\n>>> assert mapping.map_powers([1, 2]) == [1, 2]\n\nParameters\n----------\ntarget : IntegralFamily\n    Family in whose coordinates the images are expressed.\nloop_images : list[Expression]\n    One image per source loop momentum, in source order.\n\nReturns\n-------\nIntegralMapping | None\n    Verified mapping, or None when the images fail the equivalence checks."
+                },
+                "signature": "def mapping_to(self, target: IntegralFamily, loop_images: Sequence[Expression]) -> Optional[IntegralMapping]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "target",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Family in whose coordinates the images are expressed."
+                    },
+                    "signature": "IntegralFamily",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "loop_images",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One image per source loop momentum, in source order."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "find_mapping",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Find a verified affine loop-momentum shift into the target family.\n\nSearch derives candidates from independent quadratic propagators, then\nchecks every propagator, including eikonal and auxiliary entries. It\nincludes loop mixtures, reversals and external shifts. It does not test\nparametric identities that have no affine loop-momentum map.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> target = hep.IntegralFamily([k], [p], list(reversed(denominators)), kinematics=kin)\n>>> mapping = family.find_mapping(target)\n>>> assert mapping is not None\n>>> transformed = mapping.apply(kin.scalar_product(k, p))\n\nParameters\n----------\ntarget : IntegralFamily\n    Target family with the same external kinematics and loop count.\nmax_candidates : int\n    Candidate budget; exhaustion raises IntegralFamilyError.\n\nReturns\n-------\nIntegralMapping | None\n    Verified mapping, or None if no supported candidate matches."
+                },
+                "signature": "def find_mapping(self, target: IntegralFamily, *, max_candidates: int = 100000) -> Optional[IntegralMapping]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "target",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Target family with the same external kinematics and loop count."
+                    },
+                    "signature": "IntegralFamily",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "max_candidates",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Candidate budget; exhaustion raises IntegralFamilyError."
+                    },
+                    "signature": "int",
+                    "default": "100000",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "find_mappings",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Group families and return verified maps to their representatives.\n\nReturns one ``(target_index, mapping)`` per input family in input order.\nIndices refer to the original list. Representatives map to themselves;\nevery other mapping goes directly to a retained representative.\nThe first compatible representative wins. Symbolica canonizes each\nSymanzik pair once, then native affine-shift search verifies all merges.\nA parametric equivalence without a verified loop map remains separate.\n\nFamilies need compatible external kinematics and nonsingular quadratic\nforms. Unsupported shift searches and exhausted budgets raise errors.\nDifferent propagator counts stay separate. Select sectors and remove\ncertified scaleless integrals before grouping; complete bases afterwards.\nThis does not exchange external momenta or infer integration prescriptions.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> families = [family, family]\n>>> mappings = hep.IntegralFamily.find_mappings(families)\n>>> assert [target for target, mapping in mappings] == [0, 0]\n\nParameters\n----------\nfamilies : list[IntegralFamily]\n    Ordered families; earlier entries are preferred as representatives.\nmax_candidates : int\n    Affine-shift candidate budget per pair; exhaustion raises an error.\n\nReturns\n-------\nlist[tuple[int, IntegralMapping]]\n    Target index and verified map for each input, including representatives."
+                },
+                "signature": "def find_mappings(families: Sequence[IntegralFamily], *, max_candidates: int = 100000) -> list[tuple[int, IntegralMapping]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "families",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Ordered families; earlier entries are preferred as representatives."
+                    },
+                    "signature": "Sequence[IntegralFamily]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "max_candidates",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Affine-shift candidate budget per pair; exhaustion raises an error."
+                    },
+                    "signature": "int",
+                    "default": "100000",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "sector",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Select the positive-power propagators of an integral's sector.\n\nZero and negative powers are omitted. Loop variables and external\nkinematics are retained. This selects sector support; it does not remove\nnumerator factors algebraically from the original integrand.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> sector = family.sector([1, 0])\n>>> assert sector.denominators == denominators[:1]\n\nParameters\n----------\npowers : list[int]\n    One signed propagator power per family denominator."
+                },
+                "signature": "def sector(self, powers: Sequence[int]) -> IntegralFamily:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "powers",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One signed propagator power per family denominator."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "scaleless_transverse_direction",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Find an unconstrained transverse loop direction proving scalelessness.\n\nReturns a nonzero real list ``w`` in loop order such that each inverse\npropagator is invariant under ``k_i -> k_i + w_i*r_perp`` for any\nvector orthogonal to the external span. The corresponding unrestricted\ntransverse integral vanishes in dimensional regularization, including\npolynomial numerators. Apply ``sector(powers)`` first to exclude\nnumerator-only entries.\n\nRequires a nonsingular external Gram matrix. Symbolic dimension is\ninterpreted generically; a concrete dimension must exceed the external\nbasis size. None means no certificate was found. A vanishing Symanzik U\nalone is not sufficient, and complex loop directions are not accepted.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> empty_sector = family.sector([0, 0])\n>>> direction = empty_sector.scaleless_transverse_direction()\n>>> assert direction is not None  # no denominators constrain the loop momentum\n\nReturns\n-------\nlist[Expression] | None\n    Verified real loop direction, or no certificate."
+                },
+                "signature": "def scaleless_transverse_direction(self) -> Optional[list[Expression]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "scaleless_scaling",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Find parameter weights proving a sector scaleless in dimensional regularization.\n\nFor G=U+F, the returned weights satisfy sum(w_i*x_i*dG/dx_i)=G.\nNone means this criterion did not detect scalelessness, not that the\nintegral is nonzero. Every denominator is treated as present; use\n``sector(powers)`` first to select positive-power entries. Singular\nquadratic loop forms raise IntegralFamilyError: their algebraic U/F\npolynomials do not establish this parametric scaling certificate.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> tadpole = family.sector([1, 0])\n>>> weights = tadpole.scaleless_scaling([x1])\n>>> assert weights is not None  # massless tadpole vanishes in dimensional regularization\n\nParameters\n----------\nparameters : list[Expression]\n    One distinct new symbol or labeled call per sector denominator.\n\nReturns\n-------\nlist[Expression] | None\n    Exact scaling weights in parameter order, or no certificate."
+                },
+                "signature": "def scaleless_scaling(self, parameters: Sequence[Expression]) -> Optional[list[Expression]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "parameters",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One distinct new symbol or labeled call per sector denominator."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "parametric_mapping",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Find a parameter permutation identifying both Symanzik polynomials.\n\nSymbolica canonizes polynomial incidence graphs, preserving coefficients,\npowers and the distinction between U and F. This can identify families\nwithout a loop shift at fixed external momenta. The result supplies no\nmomentum or tensor-numerator substitution and does not check contours or\npropagator prescriptions. Both families must have equal denominator\ncounts and the same external kinematics. Singular quadratic forms are\nrejected because their U/F polynomials can discard physical parameters.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> target = hep.IntegralFamily([k], [p], list(reversed(denominators)), kinematics=kin)\n>>> mapping = family.parametric_mapping(target, [x1, x2])\n>>> assert mapping is not None\n>>> mapped_powers = mapping.map_powers([1, 2])\n\nParameters\n----------\ntarget : IntegralFamily\n    Family whose U and F polynomials are compared.\nparameters : list[Expression]\n    One distinct new symbol or labeled call per source denominator.\n\nReturns\n-------\nPropagatorMapping | None\n    Formal parameter permutation, or None if the polynomials differ."
+                },
+                "signature": "def parametric_mapping(self, target: IntegralFamily, parameters: Sequence[Expression]) -> Optional[PropagatorMapping]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "target",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Family whose U and F polynomials are compared."
+                    },
+                    "signature": "IntegralFamily",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "parameters",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One distinct new symbol or labeled call per source denominator."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "symanzik",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Compute the Symanzik polynomials U and F in propagator order.\n\nUses Minkowski inverse propagators: k^2-m^2 gives U=x and F=m^2*x^2.\nFor a weighted denominator k.M.k + 2 k.Q + J, this returns\nU=det(M) and F=Q.adj(M).Q-U*J, using Symbolica determinants and cofactors.\nSingular quadratic forms are accepted as algebraic polynomial data;\nthey do not establish a Gaussian integration formula or scalelessness.\nThis prepares polynomials without performing integration.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> U, F = family.symanzik([x1, x2])\n>>> assert U == x1 + x2  # two standard one-loop propagators\n\nParameters\n----------\nparameters : list[Expression]\n    One distinct new symbol or labeled call per inverse propagator.\n\nReturns\n-------\ntuple[Expression, Expression]\n    First and second Symanzik polynomials, respectively."
+                },
+                "signature": "def symanzik(self, parameters: Sequence[Expression]) -> tuple[Expression, Expression]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "parameters",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One distinct new symbol or labeled call per inverse propagator."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "scalar_product_rules",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Solve loop scalar products in terms of inverse-propagator labels.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> rules = family.scalar_product_rules([d1, d2])\n>>> assert len(rules) == 2\n\nParameters\n----------\nlabels : list[Expression]\n    One distinct symbol or labeled call per denominator, in family order.\n\nReturns\n-------\nlist[tuple[Expression, Expression]]\n    Simultaneous replacement pairs for an independent, complete family."
+                },
+                "signature": "def scalar_product_rules(self, labels: Sequence[Expression]) -> list[tuple[Expression, Expression]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "labels",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One distinct symbol or labeled call per denominator, in family order."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rewrite_numerator",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Rewrite a numerator in inverse-propagator variables and expand it.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> numerator = kin.scalar_product(k, p)**2\n>>> reduced = family.rewrite_numerator(numerator, [d1, d2])\n\nParameters\n----------\nnumerator : Expression\n    Scalar numerator after tensor reduction and momentum routing.\nlabels : list[Expression]\n    One distinct symbol or labeled call per denominator, in family order."
+                },
+                "signature": "def rewrite_numerator(self, numerator: Expression, labels: Sequence[Expression]) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "numerator",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Scalar numerator after tensor reduction and momentum routing."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "labels",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One distinct symbol or labeled call per denominator, in family order."
+                    },
+                    "signature": "Sequence[Expression]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "sector_decompose",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Generate Laurent integrands for an explicit family member.\n\nExamples\n--------\nFor a numerical family, with powers in native denominator order:\n\n>>> from symbolica import E, S\n>>> from symbolica.community import hepkit as hep\n>>> eps, D, k = S(\"eps\", \"D\", \"k\")\n>>> point = hep.Kinematics(D, momenta=[k])\n>>> family = hep.IntegralFamily([k], [], [point.scalar_product(k, k) - 1], kinematics=point)\n>>> generated = family.sector_decompose(regulator=eps, powers=[2], numerator=E(\"1\"), progress=None)\n>>> kernels = generated.compile()\n\nParameters\n----------\nregulator : Expression\n    Dimensional regulator symbol.\nkinematics : Kinematics or None\n    Explicit point; None retains the family's scoped kinematics.\ndimension : Expression or None\n    Integration dimension; defaults to 4 - 2*regulator.\npowers : sequence[int]\n    Required signed powers; zero omits a slot and negative moves it to the numerator.\nnumerator : Expression\n    Required scalar numerator including explicit physical weights once.\nscalar_values : mapping[Expression, Expression] or None\n    Explicit scalar substitutions applied consistently to the family.\nauxiliary_momenta : sequence[Expression] or None\n    Additional external vector heads, such as polarizations.\nmeasure_multiplier : Expression or None\n    Explicit multiplicative measure convention, applied once.\nmax_order : int\n    Largest signed epsilon power retained.\ncoefficient_expansion : str\n    Native physical or package coefficient convention.\nobserver : callable or None\n    Native generation events; False cancels at an event boundary.\nprogress : \"auto\", callable or None\n    Automatic marimo display unless observer is supplied; None disables it.\n    A callable receives every native event after observer and may cancel."
+                },
+                "signature": "def sector_decompose(self, *, regulator: symbolica.Expression, kinematics: Optional[Kinematics] = None, dimension: Optional[symbolica.Expression] = None, powers: Optional[Sequence[int]] = None, numerator: Optional[symbolica.Expression] = None, scalar_values: Optional[Dict[symbolica.Expression, symbolica.Expression]] = None, auxiliary_momenta: Optional[Sequence[symbolica.Expression]] = None, measure_multiplier: Optional[symbolica.Expression] = None, max_order: int = 0, coefficient_expansion: str = 'physical', observer: Optional[Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], Optional[bool]]] = None, progress: Union[Literal[\"auto\"], Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], Optional[bool]], None] = 'auto') -> symbolica.community.hepkit.sector_decomposition.GeneratedIntegral:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "regulator",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Dimensional regulator symbol."
+                    },
+                    "signature": "symbolica.Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "kinematics",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit point; None retains the family's scoped kinematics."
+                    },
+                    "signature": "Optional[Kinematics]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Integration dimension; defaults to 4 - 2*regulator."
+                    },
+                    "signature": "Optional[symbolica.Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "powers",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Required signed powers; zero omits a slot and negative moves it to the numerator."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "numerator",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Required scalar numerator including explicit physical weights once."
+                    },
+                    "signature": "Optional[symbolica.Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "scalar_values",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit scalar substitutions applied consistently to the family."
+                    },
+                    "signature": "Optional[Dict[symbolica.Expression, symbolica.Expression]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "auxiliary_momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Additional external vector heads, such as polarizations."
+                    },
+                    "signature": "Optional[Sequence[symbolica.Expression]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "measure_multiplier",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit multiplicative measure convention, applied once."
+                    },
+                    "signature": "Optional[symbolica.Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "max_order",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Largest signed epsilon power retained."
+                    },
+                    "signature": "int",
+                    "default": "0",
+                    "members": []
+                  },
+                  {
+                    "name": "coefficient_expansion",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Native physical or package coefficient convention."
+                    },
+                    "signature": "str",
+                    "default": "'physical'",
+                    "members": []
+                  },
+                  {
+                    "name": "observer",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Native generation events; False cancels at an event boundary."
+                    },
+                    "signature": "Optional[Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], Optional[bool]]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "progress",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Automatic marimo display unless observer is supplied; None disables it. A callable receives every native event after observer and may cancel."
+                    },
+                    "signature": "Union[Literal[\"auto\"], Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], Optional[bool]], None]",
+                    "default": "'auto'",
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-integrals::IntegralFamily",
+              "file": "docs/api/python/hepkit-integrals.pyi",
+              "line": 27,
+              "column": 1
+            }
+          },
+          "IntegralFamilyError": {
+            "id": "IntegralFamilyError",
+            "name": "IntegralFamilyError",
+            "title": "IntegralFamilyError",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Invalid loop-integral family, dependent propagators, or incomplete scalar-product basis.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> D, k, p, s = S(\"D\", \"k\", \"p\", \"s\")\n>>> d1, d2, x1, x2 = S(\"d1\", \"d2\", \"x1\", \"x2\")\n>>> kin = hep.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)\n>>> denominators = [kin.scalar_product(k, k), kin.scalar_product(k-p, k-p)]\n>>> family = hep.IntegralFamily([k], [p], denominators, kinematics=kin)\n>>> try:\n...     hep.IntegralFamily([k], [p], [denominators[0], denominators[0]], kinematics=kin).complete()\n... except hep.integrals.IntegralFamilyError as error:\n...     message = str(error)"
+            },
+            "summary": "Invalid loop-integral family, dependent propagators, or incomplete scalar-product basis.",
+            "signature": "class IntegralFamilyError(FeynkitError):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [],
+            "source": {
+              "identifier": "hepkit-integrals::IntegralFamilyError",
+              "file": "docs/api/python/hepkit-integrals.pyi",
+              "line": 637,
+              "column": 1
+            }
+          },
+          "IntegralMapping": {
+            "id": "IntegralMapping",
+            "name": "IntegralMapping",
+            "title": "IntegralMapping",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A verified real loop-momentum shift and propagator embedding.\n\nObtain a mapping from ``IntegralFamily.find_mapping`` or ``mapping_to``.\nThe loop determinant has absolute value one, so the loop integration measure\nis unchanged. Numerator substitutions use the same scalar-product rules\nthat verified the propagator identities.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep, graph\n>>> D, k, p, s = S(\"D\", \"k\", \"p\", \"s\")\n>>> d1, d2, x1, x2 = S(\"d1\", \"d2\", \"x1\", \"x2\")\n>>> kin = hep.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)\n>>> denominators = [kin.scalar_product(k, k), kin.scalar_product(k-p, k-p)]\n>>> family = hep.IntegralFamily([k], [p], denominators, kinematics=kin)\n>>> m2 = S(\"m2\")\n>>> denominators = [denominators[0] - m2, denominators[1]]\n>>> source = hep.IntegralFamily([k], [p], denominators, kinematics=kin)\n>>> target = hep.IntegralFamily([k], [p], list(reversed(denominators)), kinematics=kin)\n>>> mapping = source.find_mapping(target)\n>>> assert mapping is not None\n>>> target_powers = mapping.map_powers([1, 2])\n>>> assert target_powers == [2, 1]"
+            },
+            "summary": "A verified real loop-momentum shift and propagator embedding.",
+            "signature": "class IntegralMapping:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "momentum_rules",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Source loop momentum names paired with their target-coordinate images.\n\nExamples\n--------\nUsing the setup in the ``IntegralMapping`` class example:\n\n>>> loop_substitutions = mapping.momentum_rules"
+                },
+                "signature": "def momentum_rules(self) -> list[tuple[Expression, Expression]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "denominator_map",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Zero-based target denominator index for each source denominator.\n\nExamples\n--------\nUsing the setup in the ``IntegralMapping`` class example:\n\n>>> mapped_powers = mapping.map_powers([1, 2])\n>>> slot_map = mapping.denominator_map"
+                },
+                "signature": "def denominator_map(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "map_powers",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Reorder signed powers and insert zeros for unused target propagators.\n\nExamples\n--------\nUsing the setup in the ``IntegralMapping`` class example:\n\n>>> powers = mapping.map_powers([1, 2])\n\nParameters\n----------\npowers : list[int]\n    One signed power per source denominator, in source order."
+                },
+                "signature": "def map_powers(self, powers: Sequence[int]) -> list[int]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "powers",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One signed power per source denominator, in source order."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "apply",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Apply the verified scalar-product substitutions simultaneously.\n\nExamples\n--------\nUsing the setup in ``IntegralMapping``:\n\n>>> transformed = mapping.apply(kin.scalar_product(k, p))\n\nParameters\n----------\nexpression : Expression\n    Scalar expression in compact Spenso dot notation; contract tensors first."
+                },
+                "signature": "def apply(self, expression: Expression) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "expression",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Scalar expression in compact Spenso dot notation; contract tensors first."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-integrals::IntegralMapping",
+              "file": "docs/api/python/hepkit-integrals.pyi",
+              "line": 658,
+              "column": 1
+            }
+          },
+          "PropagatorMapping": {
+            "id": "PropagatorMapping",
+            "name": "PropagatorMapping",
+            "title": "PropagatorMapping",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A formal propagator permutation determined from Symanzik polynomials.\n\nUnlike a momentum mapping, this supplies no tensor-numerator substitution\nor check of integration prescriptions. Signed propagator powers can be\nreordered; scalar numerators must first be expressed in family coordinates.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep, graph\n>>> D, k, p, s = S(\"D\", \"k\", \"p\", \"s\")\n>>> d1, d2, x1, x2 = S(\"d1\", \"d2\", \"x1\", \"x2\")\n>>> kin = hep.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)\n>>> denominators = [kin.scalar_product(k, k), kin.scalar_product(k-p, k-p)]\n>>> family = hep.IntegralFamily([k], [p], denominators, kinematics=kin)\n>>> m2 = S(\"m2\")\n>>> denominators = [denominators[0] - m2, denominators[1]]\n>>> source = hep.IntegralFamily([k], [p], denominators, kinematics=kin)\n>>> target = hep.IntegralFamily([k], [p], list(reversed(denominators)), kinematics=kin)\n>>> mapping = source.parametric_mapping(target, [x1, x2])\n>>> assert mapping is not None\n>>> target_powers = mapping.map_powers([1, 2])\n>>> assert target_powers == [2, 1]"
+            },
+            "summary": "A formal propagator permutation determined from Symanzik polynomials.",
+            "signature": "class PropagatorMapping:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "denominator_map",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Zero-based target denominator index for each source denominator.\n\nExamples\n--------\nUsing the setup in the ``PropagatorMapping`` class example:\n\n>>> slot_map = mapping.denominator_map\n>>> mapped_powers = mapping.map_powers([1, 2])"
+                },
+                "signature": "def denominator_map(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "map_powers",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Reorder signed propagator powers into target-family order.\n\nExamples\n--------\nUsing the setup in the ``PropagatorMapping`` class example:\n\n>>> reordered = mapping.map_powers([1, -2])\n\nParameters\n----------\npowers : list[int]\n    One signed power per source denominator."
+                },
+                "signature": "def map_powers(self, powers: Sequence[int]) -> list[int]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "powers",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "One signed power per source denominator."
+                    },
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-integrals::PropagatorMapping",
+              "file": "docs/api/python/hepkit-integrals.pyi",
+              "line": 740,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

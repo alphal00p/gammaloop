@@ -4,8 +4,8 @@
   "title": "Linnet",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "3c1ae16affcba6debb231560f478e5fe85351a30",
-  "git_timestamp": 1798115546,
+  "git_commit": "6f218a3535c04bd32f7cae93be612b00a727b306",
+  "git_timestamp": 1798234220,
   "route": "/products/linnet/latest/",
   "components": [
     {
@@ -279,6 +279,123 @@
       "package": "feynkit-py",
       "kind": "symbolica-community-module",
       "module": "symbolica.community.hepkit",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "hepkit-model",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.model",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "hepkit-ufo",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.ufo",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "hepkit-diagram",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.diagram",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "hepkit-amplitude",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.amplitude",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "hepkit-kinematics",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.kinematics",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "hepkit-observables",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.observables",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "hepkit-energy",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.energy",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "hepkit-integrals",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.integrals",
+      "version": "0.1.0",
+      "features": [
+        "native",
+        "ufo",
+        "python-stubs"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "hepkit-tensor",
+      "package": "feynkit-py",
+      "kind": "symbolica-community-module",
+      "module": "symbolica.community.hepkit.tensor",
       "version": "0.1.0",
       "features": [
         "native",

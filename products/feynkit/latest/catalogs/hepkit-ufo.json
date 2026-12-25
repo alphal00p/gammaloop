@@ -1,0 +1,569 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "hepkit-ufo",
+    "package": "feynkit-py",
+    "title": "FeynKit hepkit-ufo",
+    "version": "0.1.0",
+    "language": "python",
+    "features": [
+      "native",
+      "ufo",
+      "python-stubs"
+    ]
+  },
+  "root": {
+    "id": "hepkit-ufo",
+    "title": "FeynKit Python API",
+    "docs": {
+      "format": "python-docstring",
+      "body": "Import Universal FeynRules Output (UFO) models as ``hep.Model`` instances.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> loader = hep.UfoLoader()"
+    },
+    "summary": "Import Universal FeynRules Output (UFO) models as ``hep.Model`` instances.",
+    "since": null,
+    "keywords": [],
+    "source": null,
+    "items": {},
+    "scopes": {
+      "exports": {
+        "id": "exports",
+        "title": "Module exports",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "LoadedModel": {
+            "id": "LoadedModel",
+            "name": "LoadedModel",
+            "title": "LoadedModel",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A normalized model, its parameter card, and its loading diagnostics.\n\nThis is the complete result returned by ``UfoLoader.load``; use ``model``\nfor diagram generation and ``parameters`` for external numerical inputs.\n\nExamples\n--------\nReplace ``path/to/MyUFO`` with the directory containing your UFO model\n(``particles.py``, ``vertices.py``, and related files).\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> loaded = hep.UfoLoader().load(\"path/to/MyUFO\")\n>>> model = loaded.model\n>>> particle_names = [particle.name for particle in model.particles]\n>>> parameters = loaded.parameters"
+            },
+            "summary": "A normalized model, its parameter card, and its loading diagnostics.",
+            "signature": "class LoadedModel:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "model",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the normalized HEP model.\n\nExamples\n--------\nUsing the setup in the ``LoadedModel`` class example:\n\n>>> model = loaded.model\n>>> particles = model.particles"
+                },
+                "signature": "def model(self) -> Model:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "parameters",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the parameter card loaded alongside the model.\n\nExamples\n--------\nUsing the setup in the ``LoadedModel`` class example:\n\n>>> parameters = loaded.parameters\n>>> shifted = loaded.model.with_parameter_card(parameters)"
+                },
+                "signature": "def parameters(self) -> ParameterCard:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "diagnostics",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return counts and options recorded while loading the UFO model.\n\nExamples\n--------\nUsing the setup in the ``LoadedModel`` class example:\n\n>>> counts = (loaded.diagnostics.particle_count, loaded.diagnostics.vertex_rule_count)"
+                },
+                "signature": "def diagnostics(self) -> UfoLoadDiagnostics:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a concise summary of the loaded model and its source.\n\nExamples\n--------\nUsing the setup in the ``LoadedModel`` class example:\n\n>>> print(loaded)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render a compact overview of the normalized UFO model.\n\nExamples\n--------\nUsing the setup in the ``LoadedModel`` class example:\n\n>>> from IPython.display import display\n>>> display(loaded)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the concise loaded-model summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``LoadedModel`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(loaded)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-ufo::LoadedModel",
+              "file": "docs/api/python/hepkit-ufo.pyi",
+              "line": 21,
+              "column": 1
+            }
+          },
+          "UfoLoadDiagnostics": {
+            "id": "UfoLoadDiagnostics",
+            "name": "UfoLoadDiagnostics",
+            "title": "UfoLoadDiagnostics",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Provenance, options, and entity counts from loading a UFO model.\n\nDiagnostics make it easy to verify which restriction was applied and how\nmany particles, interactions, and auxiliary structures were normalized.\n\nExamples\n--------\nReplace ``path/to/MyUFO`` with the directory containing your UFO model\n(``particles.py``, ``vertices.py``, and related files).\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> loaded = hep.UfoLoader().load(\"path/to/MyUFO\")\n>>> diagnostics = loaded.diagnostics\n>>> print(diagnostics.source, diagnostics.particle_count, diagnostics.vertex_rule_count)"
+            },
+            "summary": "Provenance, options, and entity counts from loading a UFO model.",
+            "signature": "class UfoLoadDiagnostics:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "source",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the UFO source directory.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> source = diagnostics.source"
+                },
+                "signature": "def source(self) -> pathlib.Path:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "restriction_name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the applied restriction-card name, if any.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> restriction_name = diagnostics.restriction_name"
+                },
+                "signature": "def restriction_name(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "simplify_model",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return whether model expressions were simplified while loading.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> simplify_model = diagnostics.simplify_model"
+                },
+                "signature": "def simplify_model(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "wrap_indices_in_lorentz_structures",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return whether normalized Lorentz indices were wrapped.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> wrap_indices_in_lorentz_structures = diagnostics.wrap_indices_in_lorentz_structures"
+                },
+                "signature": "def wrap_indices_in_lorentz_structures(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "order_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of coupling orders loaded from the UFO model.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> order_count = diagnostics.order_count"
+                },
+                "signature": "def order_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "model_parameter_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of model parameters loaded.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> model_parameter_count = diagnostics.model_parameter_count"
+                },
+                "signature": "def model_parameter_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "particle_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of particles loaded.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> particle_count = diagnostics.particle_count"
+                },
+                "signature": "def particle_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "propagator_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of propagators loaded.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> propagator_count = diagnostics.propagator_count"
+                },
+                "signature": "def propagator_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "lorentz_structure_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of Lorentz structures loaded.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> lorentz_structure_count = diagnostics.lorentz_structure_count"
+                },
+                "signature": "def lorentz_structure_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "coupling_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of couplings loaded.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> coupling_count = diagnostics.coupling_count"
+                },
+                "signature": "def coupling_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "vertex_rule_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of vertex rules loaded.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> vertex_rule_count = diagnostics.vertex_rule_count"
+                },
+                "signature": "def vertex_rule_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "function_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of model functions loaded.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> function_count = diagnostics.function_count"
+                },
+                "signature": "def function_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "form_factor_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of form factors loaded.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> form_factor_count = diagnostics.form_factor_count"
+                },
+                "signature": "def form_factor_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "parameter_value_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of parameter values loaded into the parameter card.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> parameter_value_count = diagnostics.parameter_value_count"
+                },
+                "signature": "def parameter_value_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a concise summary of the UFO import diagnostics.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> print(loaded.diagnostics)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the UFO source, normalization options, and imported counts as a notebook card.\n\nZero counts are omitted; the ``simplified`` and ``wrapped Lorentz\nindices`` options are always shown.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> from IPython.display import display\n>>> display(diagnostics)\n>>> assert \"UFO import\" in diagnostics._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the concise diagnostic summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``UfoLoadDiagnostics`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(diagnostics)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-ufo::UfoLoadDiagnostics",
+              "file": "docs/api/python/hepkit-ufo.pyi",
+              "line": 116,
+              "column": 1
+            }
+          },
+          "UfoLoadError": {
+            "id": "UfoLoadError",
+            "name": "UfoLoadError",
+            "title": "UfoLoadError",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Failure while importing or normalizing a UFO model.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> try:\n...     hep.UfoLoader().load(\"/path/to/missing-model\")\n... except hep.ufo.UfoLoadError as error:\n...     message = str(error)"
+            },
+            "summary": "Failure while importing or normalizing a UFO model.",
+            "signature": "class UfoLoadError(FeynkitError):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [],
+            "source": {
+              "identifier": "hepkit-ufo::UfoLoadError",
+              "file": "docs/api/python/hepkit-ufo.pyi",
+              "line": 332,
+              "column": 1
+            }
+          },
+          "UfoLoader": {
+            "id": "UfoLoader",
+            "name": "UfoLoader",
+            "title": "UfoLoader",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Load and normalize a Universal FeynRules Output model.\n\nThe loader delegates UFO parsing to ``ufo_model_loader`` and returns typed\nHEP model entities suitable for process and diagram generation.\n\nExamples\n--------\nReplace ``path/to/MyUFO`` with the directory containing your UFO model\n(``particles.py``, ``vertices.py``, and related files).\n\n>>> from symbolica.community import hepkit as hep\n>>> loader = hep.UfoLoader()\n>>> loaded = loader.load(\"path/to/MyUFO\")\n\nParameters\n----------\nrestriction_name : str, optional\n    Restriction-card name to apply while loading.\nsimplify_model : bool, optional\n    Simplify normalized symbolic model expressions.\nwrap_indices_in_lorentz_structures : bool, optional\n    Wrap normalized indices in Lorentz structures."
+            },
+            "summary": "Load and normalize a Universal FeynRules Output model.",
+            "signature": "class UfoLoader:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "restriction_name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the configured restriction-card name.\n\nExamples\n--------\nUsing the setup in the ``UfoLoader`` class example:\n\n>>> loader = hep.UfoLoader(restriction_name=\"massless\")\n>>> assert loader.restriction_name == \"massless\""
+                },
+                "signature": "def restriction_name(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "simplify_model",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return whether model simplification is enabled.\n\nExamples\n--------\nUsing the setup in the ``UfoLoader`` class example:\n\n>>> loader = hep.UfoLoader(simplify_model=False)\n>>> assert not loader.simplify_model"
+                },
+                "signature": "def simplify_model(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "wrap_indices_in_lorentz_structures",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return whether normalized Lorentz indices are wrapped.\n\nExamples\n--------\nUsing the setup in the ``UfoLoader`` class example:\n\n>>> loader = hep.UfoLoader(wrap_indices_in_lorentz_structures=True)\n>>> assert loader.wrap_indices_in_lorentz_structures"
+                },
+                "signature": "def wrap_indices_in_lorentz_structures(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a UFO loader with normalization options.\n\nExamples\n--------\nUsing the setup in the ``UfoLoader`` class example:\n\n>>> loader = hep.UfoLoader(restriction_name=\"massless\")\n\nParameters\n----------\nrestriction_name : str, optional\n    Restriction-card name passed to the UFO loader.\nsimplify_model : bool, optional\n    Simplify expressions in the normalized model.\nwrap_indices_in_lorentz_structures : bool, optional\n    Wrap indices in normalized Lorentz structures."
+                },
+                "signature": "def __new__(cls, *, restriction_name: Optional[str] = None, simplify_model: bool = True, wrap_indices_in_lorentz_structures: bool = True) -> UfoLoader:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "restriction_name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Restriction-card name passed to the UFO loader."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "simplify_model",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Simplify expressions in the normalized model."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  },
+                  {
+                    "name": "wrap_indices_in_lorentz_structures",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Wrap indices in normalized Lorentz structures."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "load",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load through the caller's attached interpreter without changing Python globals.\n\nExamples\n--------\nUsing the setup in the ``UfoLoader`` class example:\n\n>>> loaded = hep.UfoLoader().load(\"path/to/ufo_model\")\n>>> model = loaded.model\n\nParameters\n----------\npath : str or os.PathLike\n    Directory containing the UFO Python modules."
+                },
+                "signature": "def load(self, path: str | os.PathLike | pathlib.Path) -> LoadedModel:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "path",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Directory containing the UFO Python modules."
+                    },
+                    "signature": "str | os.PathLike | pathlib.Path",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-ufo::UfoLoader",
+              "file": "docs/api/python/hepkit-ufo.pyi",
+              "line": 348,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

@@ -1,0 +1,3156 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "hepkit-model",
+    "package": "feynkit-py",
+    "title": "FeynKit hepkit-model",
+    "version": "0.1.0",
+    "language": "python",
+    "features": [
+      "native",
+      "ufo",
+      "python-stubs"
+    ]
+  },
+  "root": {
+    "id": "hepkit-model",
+    "title": "FeynKit Python API",
+    "docs": {
+      "format": "python-docstring",
+      "body": "Particle models: particles, parameters, couplings, vertex rules and propagators.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> electron = model.particle(\"e-\")\n>>> assert isinstance(electron, hep.model.Particle)"
+    },
+    "summary": "Particle models: particles, parameters, couplings, vertex rules and propagators.",
+    "since": null,
+    "keywords": [],
+    "source": null,
+    "items": {},
+    "scopes": {
+      "exports": {
+        "id": "exports",
+        "title": "Module exports",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "Coupling": {
+            "id": "Coupling",
+            "name": "Coupling",
+            "title": "Coupling",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A coupling coefficient associated with interaction vertices.\n\nCouplings retain their symbolic expression, perturbative coupling orders,\nand evaluated complex value when the model has been numerically resolved.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> coupling = model.couplings[0]\n>>> orders = coupling.orders\n>>> formula = coupling.expression"
+            },
+            "summary": "A coupling coefficient associated with interaction vertices.",
+            "signature": "class Coupling:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "symbol",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the symbolic reference used by this model's expressions.\nThis preserves the parameter or function identity without substituting\nits defining expression or numerical value.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> reference = model.couplings[0].symbol"
+                },
+                "signature": "def symbol(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the coupling name.\n\nExamples\n--------\nUsing the setup in the ``Coupling`` class example:\n\n>>> coupling_by_name = {item.name: item.expression for item in model.couplings}"
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "expression",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the expression defining the coupling.\n\nExamples\n--------\nUsing the setup in the ``Coupling`` class example:\n\n>>> formula = coupling.expression"
+                },
+                "signature": "def expression(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "orders",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the coupling-order powers keyed by order name.\n\nExamples\n--------\nUsing the setup in the ``Coupling`` class example:\n\n>>> qed_couplings = [c for c in model.couplings if c.orders.get(\"QED\", 0) > 0]"
+                },
+                "signature": "def orders(self) -> dict[str, int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "value",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the evaluated coupling as a native Python complex number.\n\nRaises :class:`ModelError` when this coupling has not been evaluated.\n\nExamples\n--------\nUsing the setup in the ``Coupling`` class example:\n\n>>> coupling_value = model.couplings[0].value\n>>> print(\"coupling:\", coupling_value.real, coupling_value.imag)"
+                },
+                "signature": "def value(self) -> complex:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the defining data as well as the coupling name.\n\nExamples\n--------\nUsing the setup in the ``Coupling`` class example:\n\n>>> print(next(c for c in model.couplings if c.orders.get(\"QED\", 0) > 0))"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the model member's physical data and defining expressions.\n\nExamples\n--------\nUsing the setup in the ``Coupling`` class example:\n\n>>> from IPython.display import display\n>>> display(coupling)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the complete text summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``Coupling`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(coupling)\n\nParameters\n----------\npretty : object\n    IPython pretty printer receiving the text.\ncycle : bool\n    Whether the object occurs recursively in the current display."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "IPython pretty printer receiving the text."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the object occurs recursively in the current display."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::Coupling",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 30,
+              "column": 1
+            }
+          },
+          "EvaluatedValues": {
+            "id": "EvaluatedValues",
+            "name": "EvaluatedValues",
+            "title": "EvaluatedValues",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Numerical values returned by a custom model evaluator.\n\nValues are complex numbers represented as ``(real, imaginary)`` pairs and\nare applied atomically to the model after the callback completes.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> values = hep.model.EvaluatedValues(couplings={\"GC_1\": (0.3, 0.0)})\n\nParameters\n----------\ninternal_parameters : dict[str, tuple[float, float]], optional\n    Evaluated internal parameter values keyed by name.\ncouplings : dict[str, tuple[float, float]], optional\n    Evaluated coupling values keyed by name."
+            },
+            "summary": "Numerical values returned by a custom model evaluator.",
+            "signature": "class EvaluatedValues:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "internal_parameters",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the evaluated internal parameters keyed by name.\n\nExamples\n--------\nUsing the setup in the ``EvaluatedValues`` class example:\n\n>>> values = hep.model.EvaluatedValues(internal_parameters={\"alpha\": (0.1, 0.0)})\n>>> assert values.internal_parameters[\"alpha\"] == (0.1, 0.0)"
+                },
+                "signature": "def internal_parameters(self) -> dict[str, tuple[float, float]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "couplings",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the evaluated couplings keyed by name.\n\nExamples\n--------\nUsing the setup in the ``EvaluatedValues`` class example:\n\n>>> values = hep.model.EvaluatedValues(couplings={\"GC_1\": (0.3, 0.0)})\n>>> assert values.couplings[\"GC_1\"] == (0.3, 0.0)"
+                },
+                "signature": "def couplings(self) -> dict[str, tuple[float, float]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Create values returned by a custom model evaluator.\n\nExamples\n--------\nUsing the setup in the ``EvaluatedValues`` class example:\n\n>>> values = hep.model.EvaluatedValues(couplings={\"GC_1\": (1.0, 0.0)})\n\nParameters\n----------\ninternal_parameters : dict[str, tuple[float, float]] or None\n    Evaluated internal parameters keyed by name.\ncouplings : dict[str, tuple[float, float]] or None\n    Evaluated couplings keyed by name."
+                },
+                "signature": "def __new__(cls, *, internal_parameters: Optional[Mapping[str, tuple[float, float]]] = None, couplings: Optional[Mapping[str, tuple[float, float]]] = None) -> EvaluatedValues:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "internal_parameters",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Evaluated internal parameters keyed by name."
+                    },
+                    "signature": "Optional[Mapping[str, tuple[float, float]]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "couplings",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Evaluated couplings keyed by name."
+                    },
+                    "signature": "Optional[Mapping[str, tuple[float, float]]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::EvaluatedValues",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 147,
+              "column": 1
+            }
+          },
+          "EvaluationRequest": {
+            "id": "EvaluationRequest",
+            "name": "EvaluationRequest",
+            "title": "EvaluationRequest",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "The complete input supplied to a custom model evaluator.\n\nAn evaluation request contains already-known numerical parameters and the\ninternal parameters, couplings, functions, and form factors still needed.\n\nExamples\n--------\nThis evaluator implements the built-in scalar model at its default ``lam=1``.\nA callback must return every requested internal parameter and coupling.\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> requests = []\n>>> def evaluate(request):\n...     requests.append(request)\n...     return hep.model.EvaluatedValues(\n...         couplings={\"SCALAR_COUPLING\": (0.0, -1.0)},\n...     )\n>>> updated_model = model.recompute_with(evaluate)\n>>> request = requests[0]\n>>> formulas = {item.name: item.expression for item in request.couplings}"
+            },
+            "summary": "The complete input supplied to a custom model evaluator.",
+            "signature": "class EvaluationRequest:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "known_parameters",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the known parameter values keyed by name.\n\nExamples\n--------\nUsing the setup in the ``EvaluationRequest`` class example:\n\n>>> def evaluate(request):\n...     alpha_s = request.known_parameters[\"aS\"]\n...     return hep.model.EvaluatedValues()"
+                },
+                "signature": "def known_parameters(self) -> dict[str, tuple[float, float]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "internal_parameters",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the derived parameter expressions that must be evaluated.\n\nExamples\n--------\nUsing the setup in the ``EvaluationRequest`` class example:\n\n>>> formulas = {item.name: item.expression for item in request.internal_parameters}"
+                },
+                "signature": "def internal_parameters(self) -> list[ModelExpression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "couplings",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the coupling expressions that must be evaluated.\n\nExamples\n--------\nUsing the setup in the ``EvaluationRequest`` class example:\n\n>>> coupling_formulas = {item.name: item.expression for item in request.couplings}"
+                },
+                "signature": "def couplings(self) -> list[ModelExpression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "functions",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the function definitions available during evaluation.\n\nExamples\n--------\nUsing the setup in the ``EvaluationRequest`` class example:\n\n>>> helper_functions = {function.name: function for function in request.functions}"
+                },
+                "signature": "def functions(self) -> list[ModelFunction]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "form_factors",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the form-factor definitions available during evaluation.\n\nExamples\n--------\nUsing the setup in the ``EvaluationRequest`` class example:\n\n>>> form_factors = {factor.name: factor for factor in request.form_factors}"
+                },
+                "signature": "def form_factors(self) -> list[FormFactor]:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::EvaluationRequest",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 209,
+              "column": 1
+            }
+          },
+          "FormFactor": {
+            "id": "FormFactor",
+            "name": "FormFactor",
+            "title": "FormFactor",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A momentum-dependent form factor referenced by interaction rules.\n\nForm factors keep their model type and symbolic value so specialized\namplitude backends can evaluate them at the relevant kinematic point.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> form_factors = {ff.name: ff.value for ff in model.form_factors}"
+            },
+            "summary": "A momentum-dependent form factor referenced by interaction rules.",
+            "signature": "class FormFactor:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the form-factor name.\n\nExamples\n--------\nUsing the setup in the ``FormFactor`` class example:\n\n>>> names = [ff.name for ff in model.form_factors]"
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "type_name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the model-defined form-factor type, when present.\n\nExamples\n--------\nUsing the setup in the ``FormFactor`` class example:\n\n>>> types = {ff.name: ff.type_name for ff in model.form_factors}"
+                },
+                "signature": "def type_name(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "value",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the symbolic form-factor value, when present.\n\nExamples\n--------\nUsing the setup in the ``FormFactor`` class example:\n\n>>> formulas = {ff.name: ff.value for ff in model.form_factors}"
+                },
+                "signature": "def value(self) -> Optional[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the defining data as well as the form-factor name.\n\nExamples\n--------\nUsing the setup in the ``FormFactor`` class example:\n\n>>> summaries = [repr(ff) for ff in model.form_factors]"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the model member's physical data and defining expressions.\n\nExamples\n--------\nUsing the setup in the ``FormFactor`` class example:\n\n>>> from IPython.display import display\n>>> display(model.form_factors)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the complete text summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``FormFactor`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(model.form_factors)\n\nParameters\n----------\npretty : object\n    IPython pretty printer receiving the text.\ncycle : bool\n    Whether the object occurs recursively in the current display."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "IPython pretty printer receiving the text."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the object occurs recursively in the current display."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::FormFactor",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 294,
+              "column": 1
+            }
+          },
+          "LorentzStructure": {
+            "id": "LorentzStructure",
+            "name": "LorentzStructure",
+            "title": "LorentzStructure",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A reusable spin-dependent tensor structure in an interaction rule.\n\nThe structure records the spin representation of each leg and the UFO\nexpression used when constructing a diagram numerator.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> lorentz = model.lorentz_structures[0]\n>>> spins = lorentz.spins\n>>> formula = lorentz.structure"
+            },
+            "summary": "A reusable spin-dependent tensor structure in an interaction rule.",
+            "signature": "class LorentzStructure:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the Lorentz-structure name.\n\nExamples\n--------\nUsing the setup in the ``LorentzStructure`` class example:\n\n>>> structures = {item.name: item.structure for item in model.lorentz_structures}"
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "spins",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the UFO ``2S + 1`` spin codes of the structure's particle slots.\n\nExamples\n--------\nUsing the setup in the ``LorentzStructure`` class example:\n\n>>> vertex = model.vertex_rules[0]\n>>> lorentz = model.lorentz_structure(vertex.lorentz_structures[0])\n>>> len(lorentz.spins) == len(vertex.particles)\nTrue"
+                },
+                "signature": "def spins(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "structure",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the symbolic Lorentz expression.\n\nExamples\n--------\nUsing the setup in the ``LorentzStructure`` class example:\n\n>>> formula = lorentz.structure"
+                },
+                "signature": "def structure(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the defining data as well as the structure name.\n\nExamples\n--------\nUsing the setup in the ``LorentzStructure`` class example:\n\n>>> vertex = model.vertex_rules[0]\n>>> print(model.lorentz_structure(vertex.lorentz_structures[0]))"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the model member's physical data and defining expressions.\n\nExamples\n--------\nUsing the setup in the ``LorentzStructure`` class example:\n\n>>> from IPython.display import display\n>>> display(lorentz)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the complete text summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``LorentzStructure`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(lorentz)\n\nParameters\n----------\npretty : object\n    IPython pretty printer receiving the text.\ncycle : bool\n    Whether the object occurs recursively in the current display."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "IPython pretty printer receiving the text."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the object occurs recursively in the current display."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::LorentzStructure",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 382,
+              "column": 1
+            }
+          },
+          "Model": {
+            "id": "Model",
+            "name": "Model",
+            "title": "Model",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A loaded particle model ready for diagram generation.\n\nModels provide typed access to particles, parameters, couplings, interaction\nrules, propagators, and numerical parameter-card updates.\n\nExamples\n--------\nBuilt-in models need no external files. To import your own UFO directory,\nsee ``UfoLoader``; to restore a normalized JSON model, use ``Model(path)``\nor ``Model.from_json``.\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> photon = model.particle(\"a\")\n>>> process = model.process([\"e-\", \"e+\"], [\"mu-\", \"mu+\"])\n>>> result = process.generate_diagrams(loops=0, name_prefix=\"D\")\n>>> assert result.report.completed\n>>> scalar_model = hep.Model.phi4()\n>>> assert scalar_model.particle(\"phi\").spin == 1\n\nParameters\n----------\npath : str or os.PathLike\n    Path to a normalized HEP JSON model."
+            },
+            "summary": "A loaded particle model ready for diagram generation.",
+            "signature": "class Model:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the model name.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.standard_model()\n>>> model_name = model.name"
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "restriction",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the applied restriction name, when present.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.standard_model()\n>>> restriction = model.restriction"
+                },
+                "signature": "def restriction(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "particles",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all particle species in deterministic model order.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> fermions = [particle for particle in model.particles if particle.spin == 2]"
+                },
+                "signature": "def particles(self) -> list[Particle]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "parameters",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all external and internal parameters in model order.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> external = [p for p in model.parameters if p.nature == hep.model.ParameterNature.EXTERNAL]"
+                },
+                "signature": "def parameters(self) -> list[Parameter]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "couplings",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all interaction couplings in model order.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> qed = [c for c in model.couplings if c.orders.get(\"QED\", 0) > 0]"
+                },
+                "signature": "def couplings(self) -> list[Coupling]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "vertex_rules",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all interaction vertex rules in model order.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> electron_vertices = [v for v in model.vertex_rules if \"e-\" in v.particles]"
+                },
+                "signature": "def vertex_rules(self) -> list[VertexRule]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "lorentz_structures",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all reusable Lorentz structures in model order.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> lorentz_by_name = {item.name: item for item in model.lorentz_structures}"
+                },
+                "signature": "def lorentz_structures(self) -> list[LorentzStructure]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "propagators",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all model-defined propagators in model order.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> propagators_by_name = {item.name: item for item in model.propagators}"
+                },
+                "signature": "def propagators(self) -> list[Propagator]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "functions",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all helper functions available to model expressions.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> functions = {function.name: function for function in model.functions}"
+                },
+                "signature": "def functions(self) -> list[ModelFunction]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "form_factors",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all momentum-dependent model form factors in model order.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> form_factors = {factor.name: factor for factor in model.form_factors}"
+                },
+                "signature": "def form_factors(self) -> list[FormFactor]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "standard_model",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load the complete embedded Standard Model with default parameters.\nNo model files or UFO installation are required.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.standard_model()"
+                },
+                "signature": "def standard_model() -> Model:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "qcd",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load QCD: gluons, gluon ghosts and quarks, filtered from the Standard Model with its\nparameters and their default values.\n\nBy default all six quark flavors are kept. ``quarks`` keeps only the listed flavors\nand their antiquarks; ``quarks=[]`` gives pure Yang-Mills theory. ``massless``\nzeroes quark masses in the result: True for every kept quark, or the listed\nparticles exactly as ``with_massless``.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.qcd()\n>>> down = hep.Model.qcd(quarks=[\"d\"], massless=[\"d\"])\n>>> assert sorted(p.name for p in down.particles) == [\"d\", \"d~\", \"g\", \"ghG\", \"ghG~\"]\n>>> assert down.particle(\"d~\").is_massless\n>>> gluons = hep.Model.qcd(quarks=[])\n>>> light = hep.Model.qcd(quarks=[\"u\", \"d\", \"s\"], massless=True)\n\nParameters\n----------\nquarks : sequence[Particle | str | int] or None, optional\n    Quark flavors to keep, by particle, name or PDG code; their antiquarks are kept\n    too. None keeps all six flavors.\nmassless : bool | sequence[Particle | str | int] or None, optional\n    True zeroes the masses of all kept quarks and a sequence those of the listed\n    particles; False or None keeps the Standard Model masses.\n\nRaises\n------\nModelError\n    If a listed particle is unknown or not a quark, or a massless particle is not in\n    the model."
+                },
+                "signature": "def qcd(*, quarks: Optional[Sequence[Particle | str | int]] = None, massless: Optional[bool | Sequence[Particle | str | int]] = None) -> Model:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "quarks",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Quark flavors to keep, by particle, name or PDG code; their antiquarks are kept too. None keeps all six flavors."
+                    },
+                    "signature": "Optional[Sequence[Particle | str | int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "massless",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "True zeroes the masses of all kept quarks and a sequence those of the listed particles; False or None keeps the Standard Model masses."
+                    },
+                    "signature": "Optional[bool | Sequence[Particle | str | int]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "qed",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load QED: the photon and charged fermions, filtered from the Standard Model with its\nparameters and their default values.\n\nBy default every charged fermion is kept, the charged leptons and the quarks.\n``fermions`` keeps only the listed fermions and their antiparticles. ``massless``\nzeroes fermion masses in the result: True for every kept fermion, or the listed\nparticles exactly as ``with_massless``.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.qed()\n>>> electrons = hep.Model.qed(fermions=[\"e-\"], massless=True)\n>>> assert sorted(p.name for p in electrons.particles) == [\"a\", \"e+\", \"e-\"]\n>>> assert electrons.particle(\"e+\").is_massless\n>>> leptons = hep.Model.qed(fermions=[\"e-\", \"mu-\", \"ta-\"], massless=[\"e-\"])\n\nParameters\n----------\nfermions : sequence[Particle | str | int] or None, optional\n    Charged fermions to keep, by particle, name or PDG code; their antiparticles are\n    kept too. None keeps every charged fermion.\nmassless : bool | sequence[Particle | str | int] or None, optional\n    True zeroes the masses of all kept fermions and a sequence those of the listed\n    particles; False or None keeps the Standard Model masses.\n\nRaises\n------\nModelError\n    If a listed particle is unknown or not a charged fermion, or a massless particle\n    is not in the model."
+                },
+                "signature": "def qed(*, fermions: Optional[Sequence[Particle | str | int]] = None, massless: Optional[bool | Sequence[Particle | str | int]] = None) -> Model:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "fermions",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Charged fermions to keep, by particle, name or PDG code; their antiparticles are kept too. None keeps every charged fermion."
+                    },
+                    "signature": "Optional[Sequence[Particle | str | int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "massless",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "True zeroes the masses of all kept fermions and a sequence those of the listed particles; False or None keeps the Standard Model masses."
+                    },
+                    "signature": "Optional[bool | Sequence[Particle | str | int]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "electroweak",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load the electroweak Standard Model, retaining quarks, Higgs, Goldstones,\nand electroweak ghosts, and removing gluons and gluon ghosts.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.electroweak()"
+                },
+                "signature": "def electroweak() -> Model:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "qcd_qed",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load strong and electromagnetic interactions of all quarks and charged\nleptons, including gluon ghosts, with Standard Model parameters.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.qcd_qed()"
+                },
+                "signature": "def qcd_qed() -> Model:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "yang_mills",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load pure SU(3) Yang-Mills theory: gluons and gluon ghosts without quarks.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.yang_mills()"
+                },
+                "signature": "def yang_mills() -> Model:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "phi3",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load a real scalar phi with L_int = -g phi^3 / 3!.\nThe external parameters mass and g default to one; the width is zero.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.phi3()"
+                },
+                "signature": "def phi3() -> Model:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "phi4",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load a real scalar phi with L_int = -lam phi^4 / 4!.\nThe external parameters mass and lam default to one; the width is zero.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.phi4()"
+                },
+                "signature": "def phi4() -> Model:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "phi_3_4",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load a real scalar phi with L_int = -g phi^3 / 3! - lam phi^4 / 4!.\nIndependent parameters mass, g, and lam default to one; the width is zero.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.phi_3_4()"
+                },
+                "signature": "def phi_3_4() -> Model:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "scalar_qed",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load scalar QED in Feynman gauge with a, phi+, and phi-.\nParameters mass=e=1 and lam=0; the scalar potential is\nmass^2 |phi|^2 + lam |phi|^4 / 4, and all widths vanish.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model = hep.Model.scalar_qed()"
+                },
+                "signature": "def scalar_qed() -> Model:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load a model from a normalized HEP JSON file.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> from pathlib import Path\n>>> from tempfile import TemporaryDirectory\n>>> with TemporaryDirectory() as directory:\n...     path = Path(directory) / \"model.json\"\n...     model.write_json(path)\n...     restored = hep.Model(path)\n...     assert restored.name == model.name\n\nParameters\n----------\npath : str or os.PathLike\n    Path to the JSON model."
+                },
+                "signature": "def __new__(cls, path: str | os.PathLike | pathlib.Path) -> Model:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "path",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Path to the JSON model."
+                    },
+                    "signature": "str | os.PathLike | pathlib.Path",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "from_json",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Parse a model from its JSON representation.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model_json = model.to_json()\n>>> restored = hep.Model.from_json(model_json)\n>>> assert restored.name == model.name\n\nParameters\n----------\njson : str\n    Serialized model object."
+                },
+                "signature": "def from_json(json: str) -> Model:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "json",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Serialized model object."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "process",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Start a scattering process from its incoming and outgoing particles.\n\nThis is the first step of diagram generation:\n``Model -> Process -> FeynmanDiagramSet -> FeynmanDiagram / Amplitude``.\nParticles are given by name, PDG code, ``Particle`` or ``ParticleSelector`` and are\nchecked against this model. Loop order, coupling orders and topology rules are chosen\nafterwards, with ``Process.generate_diagrams``, ``Process.amplitude``,\n``Process.cross_section`` or the request methods.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> process = model.process([\"e-\", \"e+\"], [\"a\", \"a\"])\n>>> diagrams = process.generate_diagrams(loops=0, name_prefix=\"D\")\n>>> amplitude = diagrams.to_amplitude()\n\nParameters\n----------\nincoming : sequence[Particle | ParticleSelector | str | int]\n    Incoming particles, such as ``[\"e-\", \"e+\"]`` or ``[11, -11]``.\noutgoing : sequence[Particle | ParticleSelector | str | int]\n    Outgoing particles. Two empty lists give vacuum diagrams."
+                },
+                "signature": "def process(self, incoming: Sequence[Particle | ParticleSelector | str | int], outgoing: Sequence[Particle | ParticleSelector | str | int]) -> Process:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "incoming",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Incoming particles, such as ``[\"e-\", \"e+\"]`` or ``[11, -11]``."
+                    },
+                    "signature": "Sequence[Particle | ParticleSelector | str | int]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "outgoing",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Outgoing particles. Two empty lists give vacuum diagrams."
+                    },
+                    "signature": "Sequence[Particle | ParticleSelector | str | int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "with_massless",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a copy in which the given particles are massless.\n\nEach particle's mass parameter becomes exactly zero, so its antiparticle\nand every particle sharing that parameter, such as a Goldstone boson\nsharing its gauge boson's mass, become massless too. Independent widths\nand Yukawa couplings keep their values; values that depend on a zeroed\nmass are cleared and ``recompute_with`` evaluates them again. Models\nwith covariant massive cut multiplets (such as the Standard Model ``Z``\nand ``W`` bosons) reject zeroing their masses.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> massless = model.with_massless([\"t\", 5])\n>>> assert massless.particle(\"t~\").is_massless\n>>> assert not model.particle(\"t\").is_massless\n\nParameters\n----------\nparticles : sequence[Particle | ParticleSelector | str | int]\n    Particles, names or PDG codes whose masses are set to zero."
+                },
+                "signature": "def with_massless(self, particles: Sequence[Particle | ParticleSelector | str | int]) -> Model:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "particles",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particles, names or PDG codes whose masses are set to zero."
+                    },
+                    "signature": "Sequence[Particle | ParticleSelector | str | int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "particle",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Look up a particle by name.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> electron = model.particle(\"e-\")\n>>> assert electron.pdg_code == 11\n\nParameters\n----------\nname : str\n    Particle name or antiname."
+                },
+                "signature": "def particle(self, name: str) -> Particle:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle name or antiname."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "particle_by_pdg",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Look up a particle by PDG code.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> particle = model.particle_by_pdg(11)\n\nParameters\n----------\npdg : int\n    Signed PDG particle code."
+                },
+                "signature": "def particle_by_pdg(self, pdg: int) -> Particle:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pdg",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Signed PDG particle code."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "parameter",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Look up a parameter by name.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> mass = model.parameter(\"MM\")\n>>> assert mass.nature == hep.model.ParameterNature.EXTERNAL\n\nParameters\n----------\nname : str\n    Parameter name."
+                },
+                "signature": "def parameter(self, name: str) -> Parameter:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Parameter name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "coupling",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Look up a coupling by name.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> coupling = model.coupling(\"GC_1\")\n\nParameters\n----------\nname : str\n    Coupling name."
+                },
+                "signature": "def coupling(self, name: str) -> Coupling:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Coupling name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "parse_expression",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Parse a diagram expression with this model's parameter and coupling names.\n\nGraph and tensor functions use the same short names as DOT input.\nBare ``dim`` and ``Nc`` resolve to ``gammalooprs::dim`` and ``spenso::Nc``.\nOther unknown names use the calling module's Symbolica namespace, as in\n``E(...)``. Explicit namespaces select the exact symbol.\n\nExamples\n--------\n>>> model = hep.Model.standard_model()\n>>> weight = model.parse_expression(\"GC_11*Q(0,cind(0))\")\n>>> assert model.parse_expression(\"MT\") == model.parameter(\"MT\").symbol\n\nParameters\n----------\nsource : str\n    Symbolica expression in diagram notation.\n\nReturns\n-------\nExpression\n    Parsed expression, suitable for operations such as ``model.expand_couplings``.\n\nRaises\n------\nValueError\n    If the expression cannot be parsed."
+                },
+                "signature": "def parse_expression(self, source: str) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Symbolica expression in diagram notation."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "scalar_bindings",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return exact model scalar bindings with all named dependencies resolved.\n\nInternal parameter and coupling definitions remain analytic; cached\ndependent values are not used. Numerical model/card inputs are converted\nto exact binary64 rationals. This operation does not mutate the model or\nnumerically recompute it. Unknown symbols and UFO functions outside the\nreturned map are retained, not evaluated.\n\nExamples\n--------\n>>> from symbolica import E\n>>> model = hep.Model.standard_model()\n>>> values = model.scalar_bindings(overrides={\n...     model.parameter(\"MT\").symbol: E(\"345/2\"),\n...     model.parameter(\"ymt\").symbol: E(\"345/2\"),\n...     model.parameter(\"WT\").symbol: E(\"0\"),\n...     model.parameter(\"WH\").symbol: E(\"0\"),\n... })\n>>> assert values[model.parameter(\"MT\").symbol] == E(\"345/2\")\n\nParameters\n----------\ncard : ParameterCard or None, optional\n    Restriction applied to a copy, including explicit internal overrides.\n    Pass it explicitly even if already applied to the model, because\n    the model does not retain the history of internal overrides.\noverrides : dict[Expression, Expression] or None, optional\n    Exact scalar definitions, keyed by plain symbols. They take\n    precedence over model/card values before dependencies are resolved.\n    Model parameters can be set here without creating a parameter card.\n\nReturns\n-------\ndict[Expression, Expression]\n    Native exact expressions keyed by model and additional override symbols."
+                },
+                "signature": "def scalar_bindings(self, card: Optional[ParameterCard] = None, *, overrides: Optional[Dict[symbolica.Expression, symbolica.Expression]] = None) -> Dict[symbolica.Expression, symbolica.Expression]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "card",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Restriction applied to a copy, including explicit internal overrides. Pass it explicitly even if already applied to the model, because the model does not retain the history of internal overrides."
+                    },
+                    "signature": "Optional[ParameterCard]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "overrides",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Exact scalar definitions, keyed by plain symbols. They take precedence over model/card values before dependencies are resolved. Model parameters can be set here without creating a parameter card."
+                    },
+                    "signature": "Optional[Dict[symbolica.Expression, symbolica.Expression]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "vertex_rule",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Look up a vertex rule by name.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> vertex = model.vertex_rule(\"V_1\")\n\nParameters\n----------\nname : str\n    Vertex-rule name."
+                },
+                "signature": "def vertex_rule(self, name: str) -> VertexRule:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Vertex-rule name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "lorentz_structure",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Look up a Lorentz structure by name.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> lorentz = model.lorentz_structure(\"FFV1\")\n\nParameters\n----------\nname : str\n    Lorentz-structure name."
+                },
+                "signature": "def lorentz_structure(self, name: str) -> LorentzStructure:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Lorentz-structure name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "propagator",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Look up a propagator by name.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> name = model.propagators[0].name\n>>> propagator = model.propagator(name)\n\nParameters\n----------\nname : str\n    Propagator name."
+                },
+                "signature": "def propagator(self, name: str) -> Propagator:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Propagator name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "function",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Look up a model function by name.\n\nExamples\n--------\nUsing ``model`` from the class example. A model may have no helper functions:\n\n>>> functions = [model.function(item.name) for item in model.functions]\n\nParameters\n----------\nname : str\n    Function name."
+                },
+                "signature": "def function(self, name: str) -> ModelFunction:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Function name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "form_factor",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Look up a form factor by name.\n\nExamples\n--------\nUsing ``model`` from the class example. A model may have no form factors:\n\n>>> form_factors = [model.form_factor(item.name) for item in model.form_factors]\n\nParameters\n----------\nname : str\n    Form-factor name."
+                },
+                "signature": "def form_factor(self, name: str) -> FormFactor:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Form-factor name."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "default_parameter_card",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Build a parameter card from the model's current external values.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> card = model.default_parameter_card()"
+                },
+                "signature": "def default_parameter_card(self) -> ParameterCard:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "with_parameter_card",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a copy with a parameter card applied atomically.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> card = model.default_parameter_card()\n>>> card.set(\"MM\", 0.105658, 0.0)\n>>> updated = model.with_parameter_card(card)\n\nParameters\n----------\ncard : ParameterCard\n    External parameter values to apply.\nevaluator : Callable[[EvaluationRequest], EvaluatedValues] or None\n    Optional evaluator used to recompute dependent values."
+                },
+                "signature": "def with_parameter_card(self, card: ParameterCard, evaluator: collections.abc.Callable[[EvaluationRequest], EvaluatedValues] | None = None) -> Model:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "card",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "External parameter values to apply."
+                    },
+                    "signature": "ParameterCard",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "evaluator",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Optional evaluator used to recompute dependent values."
+                    },
+                    "signature": "collections.abc.Callable[[EvaluationRequest], EvaluatedValues] | None",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "recompute_with",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a copy with all dependent values recomputed by a callback.\n\nExamples\n--------\nThis callback evaluates the built-in scalar model at its default coupling\n``lam=1``. See ``EvaluationRequest`` for callback inputs.\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> requests = []\n>>> def evaluate(request):\n...     requests.append(request)\n...     return hep.model.EvaluatedValues(\n...         couplings={\"SCALAR_COUPLING\": (0.0, -1.0)},\n...     )\n>>> updated_model = model.recompute_with(evaluate)\n>>> request = requests[0]\n>>> formulas = {item.name: item.expression for item in request.couplings}\n\nParameters\n----------\nevaluator : Callable[[EvaluationRequest], EvaluatedValues]\n    Callback that evaluates every expression in a request."
+                },
+                "signature": "def recompute_with(self, evaluator: collections.abc.Callable[[EvaluationRequest], EvaluatedValues]) -> Model:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "evaluator",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Callback that evaluates every expression in a request."
+                    },
+                    "signature": "collections.abc.Callable[[EvaluationRequest], EvaluatedValues]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize the model as JSON.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model.to_json(pretty=False)\n\nParameters\n----------\npretty : bool\n    Indent the output when true."
+                },
+                "signature": "def to_json(self, pretty: bool = True) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Indent the output when true."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "write_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the model to a JSON file.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> model.write_json(\"model.json\")\n\nParameters\n----------\npath : str or os.PathLike\n    Destination for the JSON model."
+                },
+                "signature": "def write_json(self, path: str | os.PathLike | pathlib.Path) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "path",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Destination for the JSON model."
+                    },
+                    "signature": "str | os.PathLike | pathlib.Path",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the defining data as well as the name and particle count.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> print(model)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render a compact inventory of the model in notebook frontends.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> from IPython.display import display\n>>> display(model)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the concise model summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(model)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "expand_couplings",
+                "kind": "method",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": [
+                  {
+                    "name": "expand_couplings",
+                    "kind": "overload",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Replace named UFO coefficients by their analytic model expressions.\n\nThe input and the stored model are unchanged.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> analytic = model.expand_couplings(S(\"UFO::GC_11\"))\n\nParameters\n----------\nexpression : Expression\n    Symbolica expression containing named couplings from this model."
+                    },
+                    "signature": "def expand_couplings(self, expression: TensorExpression) -> TensorExpression:",
+                    "default": null,
+                    "members": [
+                      {
+                        "name": "expression",
+                        "kind": "parameter",
+                        "docs": {
+                          "format": "python-docstring",
+                          "body": "Symbolica expression containing named couplings from this model."
+                        },
+                        "signature": "TensorExpression",
+                        "default": null,
+                        "members": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "expand_couplings",
+                    "kind": "overload",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Replace named UFO coefficients by their analytic model expressions.\n\nThe input and the stored model are unchanged.\n\nExamples\n--------\nUsing the setup in the ``Model`` class example:\n\n>>> analytic = model.expand_couplings(S(\"UFO::GC_11\"))\n\nParameters\n----------\nexpression : Expression\n    Symbolica expression containing named couplings from this model."
+                    },
+                    "signature": "def expand_couplings(self, expression: Expression) -> Expression:",
+                    "default": null,
+                    "members": [
+                      {
+                        "name": "expression",
+                        "kind": "parameter",
+                        "docs": {
+                          "format": "python-docstring",
+                          "body": "Symbolica expression containing named couplings from this model."
+                        },
+                        "signature": "Expression",
+                        "default": null,
+                        "members": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::Model",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 476,
+              "column": 1
+            }
+          },
+          "ModelError": {
+            "id": "ModelError",
+            "name": "ModelError",
+            "title": "ModelError",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Invalid particle-model data or model operation.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> try:\n...     model.particle_by_pdg(999999)\n... except hep.model.ModelError as error:\n...     message = str(error)"
+            },
+            "summary": "Invalid particle-model data or model operation.",
+            "signature": "class ModelError(FeynkitError):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [],
+            "source": {
+              "identifier": "hepkit-model::ModelError",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 1244,
+              "column": 1
+            }
+          },
+          "ModelExpression": {
+            "id": "ModelExpression",
+            "name": "ModelExpression",
+            "title": "ModelExpression",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A named symbolic expression awaiting numerical model evaluation.\n\nThese records describe internal parameters or couplings passed to a custom\n``Model.recompute_with`` callback.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> requests = []\n>>> def evaluate(request):\n...     requests.append(request)\n...     return hep.model.EvaluatedValues(\n...         couplings={\"SCALAR_COUPLING\": (0.0, -1.0)},\n...     )\n>>> updated_model = model.recompute_with(evaluate)\n>>> request = requests[0]\n>>> item = request.couplings[0]\n>>> formula = item.expression\n>>> name = item.name"
+            },
+            "summary": "A named symbolic expression awaiting numerical model evaluation.",
+            "signature": "class ModelExpression:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the name assigned to the expression.\n\nExamples\n--------\nUsing the setup in the ``ModelExpression`` class example:\n\n>>> formulas = {item.name: item.expression for item in request.couplings}"
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "expression",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the formula with its model parameter and coupling symbols.\n\nExamples\n--------\nUsing the setup in the ``ModelExpression`` class example:\n\n>>> formula = item.expression"
+                },
+                "signature": "def expression(self) -> Expression:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::ModelExpression",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 1261,
+              "column": 1
+            }
+          },
+          "ModelFunction": {
+            "id": "ModelFunction",
+            "name": "ModelFunction",
+            "title": "ModelFunction",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A named helper function used by model expressions.\n\nFunctions expose their formal arguments and, when available, a symbolic\nimplementation that an evaluator can use during parameter recomputation.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> functions = {function.name: function.arguments for function in model.functions}"
+            },
+            "summary": "A named helper function used by model expressions.",
+            "signature": "class ModelFunction:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "symbol",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the symbolic reference used by this model's expressions.\nThis preserves the parameter or function identity without substituting\nits defining expression or numerical value.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> import json\n>>> definition = json.loads(model.to_json())\n>>> definition[\"functions\"] = [{\"name\": \"square\", \"arguments\": [\"x\"], \"expression\": \"x^2\"}]\n>>> custom = hep.Model.from_json(json.dumps(definition))\n>>> reference = custom.function(\"square\").symbol"
+                },
+                "signature": "def symbol(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the function name.\n\nExamples\n--------\nUsing the setup in the ``ModelFunction`` class example:\n\n>>> names = [function.name for function in model.functions]"
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "arguments",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the ordered argument names.\n\nExamples\n--------\nUsing the setup in the ``ModelFunction`` class example:\n\n>>> arguments_by_name = {function.name: function.arguments for function in model.functions}"
+                },
+                "signature": "def arguments(self) -> list[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "expression",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the function body, when one is defined by the model.\n\nExamples\n--------\nUsing the setup in the ``ModelFunction`` class example:\n\n>>> implementations = {function.name: function.expression for function in model.functions}"
+                },
+                "signature": "def expression(self) -> Optional[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the defining data as well as the function name.\n\nExamples\n--------\nUsing the setup in the ``ModelFunction`` class example:\n\n>>> summaries = [repr(function) for function in model.functions]"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the model member's physical data and defining expressions.\n\nExamples\n--------\nUsing the setup in the ``ModelFunction`` class example:\n\n>>> from IPython.display import display\n>>> display(model.functions)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the complete text summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``ModelFunction`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(model.functions)\n\nParameters\n----------\npretty : object\n    IPython pretty printer receiving the text.\ncycle : bool\n    Whether the object occurs recursively in the current display."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "IPython pretty printer receiving the text."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the object occurs recursively in the current display."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::ModelFunction",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 1310,
+              "column": 1
+            }
+          },
+          "Parameter": {
+            "id": "Parameter",
+            "name": "Parameter",
+            "title": "Parameter",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A numerical or symbolic parameter in a particle-physics model.\n\nExternal parameters carry parameter-card coordinates and values; internal\nparameters carry expressions derived from the external inputs.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> mass = model.parameter(\"MM\")\n>>> assert mass.nature == hep.model.ParameterNature.EXTERNAL"
+            },
+            "summary": "A numerical or symbolic parameter in a particle-physics model.",
+            "signature": "class Parameter:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "symbol",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the symbolic reference used by this model's expressions.\nTeX and Typst output use ``texname`` and ``typstname``, respectively. Plain output keeps\nits symbolic name; no defining expression or numerical value is substituted.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> reference = model.parameter(\"ee\").symbol\n>>> mass = model.parameter(\"Me\").symbol\n>>> assert \"m_e\" in (mass**2).to_latex()"
+                },
+                "signature": "def symbol(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "mathmlname",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The model's presentation MathML fragment for this symbol, or None when absent.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> assert \"<msub>\" in hep.Model.standard_model().parameter(\"Me\").mathmlname"
+                },
+                "signature": "def mathmlname(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "typstname",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Native Typst math label without dollar delimiters, or None if not supplied.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> hep.Model.phi4().parameter(\"lam\").typstname\n'lambda'"
+                },
+                "signature": "def typstname(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the parameter name.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> assert mass.name == \"MM\""
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "texname",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The model's LaTeX display label, or None when no label was supplied.\nNative Typst output uses ``typstname`` independently.\n\n>>> hep.Model.standard_model().parameter(\"ee\").texname\n'e'\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> label = model.parameter(\"ee\").texname\n>>> assert label == \"e\""
+                },
+                "signature": "def texname(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "lhablock",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the Les Houches block name, when defined.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> mass = model.parameter(model.particle_by_pdg(13).mass_parameter)\n>>> mass.lhablock\n'MASS'"
+                },
+                "signature": "def lhablock(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "lhacode",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the Les Houches entry indices, when defined.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> mass = model.parameter(model.particle_by_pdg(13).mass_parameter)\n>>> mass.lhacode\n[13]"
+                },
+                "signature": "def lhacode(self) -> Optional[list[int]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "nature",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return whether the parameter is external or internal.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> mass = model.parameter(model.particle_by_pdg(13).mass_parameter)\n>>> mass.nature == hep.model.ParameterNature.EXTERNAL\nTrue"
+                },
+                "signature": "def nature(self) -> ParameterNature:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "parameter_type",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return whether the parameter is real or complex.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> mass = model.parameter(model.particle_by_pdg(13).mass_parameter)\n>>> mass.parameter_type == hep.model.ParameterType.REAL\nTrue"
+                },
+                "signature": "def parameter_type(self) -> ParameterType:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "value",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the evaluated value as a native Python complex number.\n\nRaises :class:`ModelError` when this parameter has not been evaluated.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> mass_value = model.parameter(\"MM\").value\n>>> print(\"mass:\", mass_value.real, \"width component:\", mass_value.imag)"
+                },
+                "signature": "def value(self) -> complex:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "expression",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the defining expression for an internal parameter.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> internal = next(p for p in model.parameters if p.expression is not None)\n>>> formula = internal.expression"
+                },
+                "signature": "def expression(self) -> Optional[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the defining data as well as the parameter name.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> print(model.parameter(model.particle_by_pdg(13).mass_parameter))"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the model member's physical data and defining expressions.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> from IPython.display import display\n>>> display(mass)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the complete text summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(mass)\n\nParameters\n----------\npretty : object\n    IPython pretty printer receiving the text.\ncycle : bool\n    Whether the object occurs recursively in the current display."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "IPython pretty printer receiving the text."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the object occurs recursively in the current display."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::Parameter",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 1415,
+              "column": 1
+            }
+          },
+          "ParameterCard": {
+            "id": "ParameterCard",
+            "name": "ParameterCard",
+            "title": "ParameterCard",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Mutable external parameter values for a particle model.\n\nA parameter card can be initialized from a model, edited by parameter name,\nserialized as JSON, and atomically applied to a model copy.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> card = model.default_parameter_card()\n>>> card.set(\"MM\", 0.105658, 0.0)\n>>> shifted_model = model.with_parameter_card(card)"
+            },
+            "summary": "Mutable external parameter values for a particle model.",
+            "signature": "class ParameterCard:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Create an empty parameter card.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> card = hep.model.ParameterCard()"
+                },
+                "signature": "def __new__(cls) -> ParameterCard:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_json",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Parse a parameter card from its JSON representation.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> card = hep.model.ParameterCard.from_json('{\"mass\": [1.0, 0.0]}')\n\nParameters\n----------\njson : str\n    Serialized parameter-card object."
+                },
+                "signature": "def from_json(json: str) -> ParameterCard:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "json",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Serialized parameter-card object."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "from_path",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Load a parameter card from a JSON file.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> from pathlib import Path\n>>> from tempfile import TemporaryDirectory\n>>> with TemporaryDirectory() as directory:\n...     path = Path(directory) / \"parameters.json\"\n...     path.write_text(card.to_json())\n...     restored = hep.model.ParameterCard.from_path(path)\n\nParameters\n----------\npath : str or os.PathLike\n    Path to the JSON parameter card."
+                },
+                "signature": "def from_path(path: str | os.PathLike | pathlib.Path) -> ParameterCard:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "path",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Path to the JSON parameter card."
+                    },
+                    "signature": "str | os.PathLike | pathlib.Path",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "get",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a parameter's complex value, or ``None`` when it is absent.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> card.get(\"mass\")\n\nParameters\n----------\nname : str\n    Parameter name to look up."
+                },
+                "signature": "def get(self, name: str) -> Optional[tuple[float, float]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Parameter name to look up."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "set",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Store a complex parameter value.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> card.set(\"mass\", 1.0)\n\nParameters\n----------\nname : str\n    Parameter name to store.\nreal : float\n    Real component of the value.\nimaginary : float\n    Imaginary component of the value."
+                },
+                "signature": "def set(self, name: str, real: float, imaginary: float = 0.0) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Parameter name to store."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "real",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Real component of the value."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "imaginary",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Imaginary component of the value."
+                    },
+                    "signature": "float",
+                    "default": "0.0",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "remove",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Remove and return a parameter value, if present.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> card.remove(\"mass\")\n\nParameters\n----------\nname : str\n    Parameter name to remove."
+                },
+                "signature": "def remove(self, name: str) -> Optional[tuple[float, float]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Parameter name to remove."
+                    },
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "items",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return all parameter-card entries.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> card.items()"
+                },
+                "signature": "def items(self) -> list[tuple[str, tuple[float, float]]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize the parameter card as JSON.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> card.to_json(pretty=False)\n\nParameters\n----------\npretty : bool\n    Indent the output when true."
+                },
+                "signature": "def to_json(self, pretty: bool = True) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Indent the output when true."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "write_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the parameter card to a JSON file.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> card.write_json(\"parameters.json\")\n\nParameters\n----------\npath : str or os.PathLike\n    Destination for the JSON parameter card."
+                },
+                "signature": "def write_json(self, path: str | os.PathLike | pathlib.Path) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "path",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Destination for the JSON parameter card."
+                    },
+                    "signature": "str | os.PathLike | pathlib.Path",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__len__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of entries in the parameter card.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> number_of_external_inputs = len(model.default_parameter_card())"
+                },
+                "signature": "def __len__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a concise summary with the number of stored parameters.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> print(repr(card))"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render parameter names and values as a bounded notebook table.\n\nEntries are sorted by name. At most 50 rows are shown so notebook display\nstays responsive for large models; a note counts the omitted entries.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> from IPython.display import display\n>>> display(card)\n>>> assert \"Parameter card\" in card._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the concise parameter-card summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``ParameterCard`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(card)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The IPython pretty-printer object."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether this object is part of a recursive formatting cycle."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::ParameterCard",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 1612,
+              "column": 1
+            }
+          },
+          "Particle": {
+            "id": "Particle",
+            "name": "Particle",
+            "title": "Particle",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A particle species in a loaded interaction model.\n\nParticle records expose the signed PDG code, spin and color\nrepresentations, electric charge, and the parameters used for mass and\nwidth.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> electron = model.particle_by_pdg(11)\n>>> assert electron.name == \"e-\""
+            },
+            "summary": "A particle species in a loaded interaction model.",
+            "signature": "class Particle:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "typstname",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Native Typst math label without dollar delimiters, or None if not supplied.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> hep.Model.phi4().particle(\"phi\").typstname\n'phi'"
+                },
+                "signature": "def typstname(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "antitypstname",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Native Typst math label of the antiparticle without dollar delimiters,\nor None if not supplied.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> hep.Model.phi4().particle(\"phi\").antitypstname\n'phi'"
+                },
+                "signature": "def antitypstname(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the particle name used by the model.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> assert electron.name == \"e-\""
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "antiname",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the name of the corresponding antiparticle.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> assert electron.antiname == \"e+\""
+                },
+                "signature": "def antiname(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "antiparticle",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the corresponding antiparticle from the same model.\n\nSelf-conjugate particles map to themselves.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> electron = model.particle_by_pdg(11)\n>>> electron.antiparticle.name\n'e+'\n>>> model.particle_by_pdg(22).antiparticle.name  # the photon is self-conjugate\n'a'"
+                },
+                "signature": "def antiparticle(self) -> Particle:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "pdg_code",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the signed Particle Data Group code.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle(\"e-\").pdg_code\n11"
+                },
+                "signature": "def pdg_code(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "spin",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the UFO spin code ``2S + 1`` (negative for ghost fields).\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle_by_pdg(11).spin  # spin-1/2 electron\n2"
+                },
+                "signature": "def spin(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "color",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the signed UFO SU(3) color representation code.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle_by_pdg(11).color  # color-singlet electron\n1"
+                },
+                "signature": "def color(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "mass_parameter",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the name of the particle's mass parameter.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> particle = model.particle_by_pdg(13)\n>>> mass = model.parameter(particle.mass_parameter)"
+                },
+                "signature": "def mass_parameter(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "width_parameter",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the name of the particle's width parameter.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> particle = model.particle_by_pdg(23)\n>>> width = model.parameter(particle.width_parameter)"
+                },
+                "signature": "def width_parameter(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "mass",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Exact symbolic mass, with the UFO ZERO parameter represented as zero.\nOther parameters remain symbolic, even when their current value is zero.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle(\"c\").mass"
+                },
+                "signature": "def mass(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "electric_charge",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Signed symbolic electric charge Q e, including the model's coupling.\nAn electron has charge ``-e`` and a positron ``+e``. Neutral particles\nreturn exact zero. Use ``charge`` for the dimensionless charge Q.\nThe unit charge is inferred from minimal photon (PDG 22) interactions\nwith fermions or scalars, including their Lorentz normalization; no\nparameter name is assumed. Use ``-electron.electric_charge`` for positive e.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> qed_model = hep.Model.qed()\n>>> electron = qed_model.particle(\"e-\")\n>>> mass, charge = electron.mass, electron.electric_charge\n>>> assert electron.antiparticle.electric_charge == -charge\n>>> assert qed_model.particle(\"a\").electric_charge == 0\n\nRaises\n------\nModelError\n    If a charged particle's model has no supported minimal photon vertex,\n    or its photon vertices imply inconsistent unit charges."
+                },
+                "signature": "def electric_charge(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "charge",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Electric charge in units of e, as an exact Symbolica expression.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle(\"c\").charge"
+                },
+                "signature": "def charge(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "y_charge",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Hypercharge in Q = T3 + Y/2; left-handed for fermions.\nNone means absent, undefined, or unspecified, rather than zero.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle(\"c\").y_charge"
+                },
+                "signature": "def y_charge(self) -> Optional[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "y_charge_right",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Right-handed fermion hypercharge in Q = T3 + Y/2, if specified.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle(\"c\").y_charge_right"
+                },
+                "signature": "def y_charge_right(self) -> Optional[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "weak_isospin",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Third weak-isospin component Q - Y/2; left-handed for fermions.\nAntiparticle chiralities are exchanged by charge conjugation.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle(\"c\").weak_isospin"
+                },
+                "signature": "def weak_isospin(self) -> Optional[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "weak_isospin_right",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Right-handed fermion third weak-isospin component, if specified.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle(\"c\").weak_isospin_right"
+                },
+                "signature": "def weak_isospin_right(self) -> Optional[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_antiparticle",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Report whether this object represents an antiparticle.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle_by_pdg(11).is_antiparticle\nFalse"
+                },
+                "signature": "def is_antiparticle(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_self_antiparticle",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Report whether the particle is its own antiparticle.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle_by_pdg(22).is_self_antiparticle\nTrue"
+                },
+                "signature": "def is_self_antiparticle(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_fermion",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Report whether the particle has fermionic spin.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle_by_pdg(11).is_fermion\nTrue"
+                },
+                "signature": "def is_fermion(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "is_massless",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Report whether the particle's mass parameter is zero.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> model.particle_by_pdg(22).is_massless\nTrue"
+                },
+                "signature": "def is_massless(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "color_sum",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct the identity on this particle's color space.\n\nThe bare ``left`` index carries the particle representation; ``right``\ncarries its dual. Antiquarks and antisextets reverse the dual orientation.\nSupports UFO singlet, fundamental, sextet and adjoint representations.\n``average=True`` divides by the number of color states (1, 3, 6 or 8).\nThis sums color only; spin sums and color-algebra simplification remain\nseparate operations. To close an existing tensor, use indices whose\nslots are dual to the open color slots of that tensor.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> from symbolica import S\n>>> i, j = S(\"i\", \"j\")\n>>> color_projector = model.particle_by_pdg(5).color_sum(i, j, average=True)\n>>> model.particle_by_pdg(11).color_sum(i, j) == 1\nTrue\n\nParameters\n----------\nleft : Expression\n    Bare index in the particle's color representation.\nright : Expression\n    Bare index in its dual representation.\naverage : bool, optional\n    Divide by the number of color states. Defaults to ``False``.\n\nReturns\n-------\nExpression\n    Spenso color identity, or one for a color singlet.\n\nRaises\n------\nValueError\n    If the particle's UFO color representation is unsupported."
+                },
+                "signature": "def color_sum(self, left: Expression, right: Expression, *, average: bool = False) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "left",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Bare index in the particle's color representation."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "right",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Bare index in its dual representation."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "average",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Divide by the number of color states. Defaults to ``False``."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "spin_sum",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct this particle's external-state spin or polarization sum.\n\nReturn an ordinary Symbolica expression using Spenso gamma matrices\nand metrics. Indices are bare symbols; momentum and reference are\nunindexed symbols or labeled calls such as ``Q(1)``. The calculation\ndefaults to four-dimensional external states. ``dimension`` changes the\nLorentz dimension while Dirac spinor slots retain dimension four.\nMassive vectors use the Proca\nprojector. For massless vectors, supply a reference for a physical\naxial sum, or omit it for the covariant sum of a gauge-invariant\namplitude. Subsequent kinematic substitutions must enforce on-shell\nconditions and a nonzero momentum-reference scalar product.\n\nFor a massive Dirac particle, ``spin_vector`` selects one physical spin\nstate instead of summing states. Supply a dimensionless unindexed vector\nsatisfying ``p.s = 0`` and ``s.s = -1``: the rest-frame spin direction,\nboosted with the particle. The same projector sign applies to fermions\nand antifermions; do not reverse this vector for an antiparticle.\nThis option requires ``average=False`` and four Lorentz dimensions.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> from symbolica import S\n>>> p, i, j = S(\"p\", \"i\", \"j\")\n>>> projector = model.particle(\"e-\").spin_sum(p, i, j, average=True)\n>>> polarized = model.particle(\"ta-\").spin_sum(p, i, j, spin_vector=S(\"s\"))\n>>> dimensional = model.particle(\"g\").spin_sum(p, i, j, dimension=S(\"D\"))\n>>> six_dimensional = model.particle(\"g\").spin_sum(p, i, j, dimension=6)\n\nParameters\n----------\nmomentum : Expression\n    Unindexed external momentum.\nleft : Expression\n    Open index on the amplitude.\nright : Expression\n    Open index on the conjugate amplitude.\naverage : bool\n    Divide by two for Dirac fermions, D-2 for massless vectors, or D-1\n    for massive vectors. Scalars have one state.\ndimension : Expression | int | None\n    Integer or symbolic Lorentz dimension; defaults to four. Dirac\n    spinor slots and their trace dimension stay four. To use a fixed\n    two-state vector average at symbolic D, leave average=False and\n    divide the result by two.\nreference : Expression | None\n    Axial reference momentum for a massless vector; need not be null.\ncovariant : bool\n    Use the Feynman-gauge vector numerator even for a massive vector.\nspin_vector : Expression | None\n    Physical spin vector of a massive Dirac state, with ``p.s = 0`` and\n    ``s.s = -1``. Requires ``average=False``; ``None`` sums both states.\n\nRaises\n------\nValueError\n    If ``spin_vector`` is used with averaging, a massless particle, or\n    a particle other than a Dirac fermion, non-four-dimensional Lorentz\n    slots, or is not an unindexed name. Also raised for an invalid\n    dimension or a concrete dimension with no physical vector states."
+                },
+                "signature": "def spin_sum(self, momentum: Expression, left: Expression, right: Expression, *, average: bool = False, reference: Optional[Expression] = None, covariant: bool = False, spin_vector: Optional[Expression] = None, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "momentum",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Unindexed external momentum."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "left",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Open index on the amplitude."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "right",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Open index on the conjugate amplitude."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "average",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Divide by two for Dirac fermions, D-2 for massless vectors, or D-1 for massive vectors. Scalars have one state."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "reference",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Axial reference momentum for a massless vector; need not be null."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "covariant",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Use the Feynman-gauge vector numerator even for a massive vector."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "spin_vector",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Physical spin vector of a massive Dirac state, with ``p.s = 0`` and ``s.s = -1``. Requires ``average=False``; ``None`` sums both states."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Integer or symbolic Lorentz dimension; defaults to four. Dirac spinor slots and their trace dimension stay four. To use a fixed two-state vector average at symbolic D, leave average=False and divide the result by two."
+                    },
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "sum_spins",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Sum paired generated external wavefunctions for one edge.\n\nReplace this particle's wavefunction and its adjoint using the same\ncompleteness relation as ``spin_sum``. The expression may be a sewn\ndiagram's ``projector_expression()`` or a squared amplitude. Only pairs\nwith the supplied edge label are replaced; unpaired wavefunctions stay\nunchanged. Scalar particles have no external wavefunction factors.\nVector wavefunction slots must use the requested Lorentz dimension.\nExternal states default to four dimensions; reference and gauge conventions\nare those of ``spin_sum``. For a massive Dirac particle, ``spin_vector``\nselects the same physical spin state as in ``spin_sum``, including for\nantiparticles. This does not sum color, conjugate amplitudes, or apply\ngraph symmetry factors.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> diagram = model.process([\"e-\", \"e+\"], [\"mu-\", \"mu+\"]).generate_diagrams(loops=0, name_prefix=\"D\").diagrams[0]\n>>> electron = model.particle(\"e-\")\n>>> projector = diagram.projector_expression()\n>>> spin_summed = electron.sum_spins(projector, S(\"gammalooprs::P\")(1), edge=1)\n\nParameters\n----------\nexpression : Expression\n    Projector or squared expression containing paired wavefunctions.\nmomentum : Expression\n    Unindexed external momentum in the physical particle direction.\nedge : int\n    Generated edge label of the pair to replace.\naverage : bool\n    Divide by two for Dirac fermions, D-2 for massless vectors, or D-1\n    for massive vectors. Scalars have one state.\ndimension : Expression | int | None\n    Integer or symbolic Lorentz dimension; defaults to four. Dirac\n    spinor slots and their trace dimension stay four. To use a fixed\n    two-state vector average at symbolic D, leave average=False and\n    divide the result by two.\nreference : Expression | None\n    Axial reference for a massless vector; need not be null.\ncovariant : bool\n    Use the Feynman-gauge vector numerator even for a massive vector.\nspin_vector : Expression | None\n    Physical spin vector of a massive Dirac state, with ``p.s = 0`` and\n    ``s.s = -1``. Requires ``average=False``; ``None`` sums both states.\n\nRaises\n------\nValueError\n    If ``spin_vector`` is used with averaging, a massless particle, or\n    a particle other than a Dirac fermion, non-four-dimensional Lorentz\n    slots, or is not an unindexed name. Also raised for an invalid\n    dimension or a concrete dimension with no physical vector states."
+                },
+                "signature": "def sum_spins(self, expression: Expression, momentum: Expression, *, edge: int, average: bool = False, reference: Optional[Expression] = None, covariant: bool = False, spin_vector: Optional[Expression] = None, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None) -> Expression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "expression",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Projector or squared expression containing paired wavefunctions."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "momentum",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Unindexed external momentum in the physical particle direction."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "edge",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Generated edge label of the pair to replace."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "average",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Divide by two for Dirac fermions, D-2 for massless vectors, or D-1 for massive vectors. Scalars have one state."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "reference",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Axial reference for a massless vector; need not be null."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "covariant",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Use the Feynman-gauge vector numerator even for a massive vector."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "spin_vector",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Physical spin vector of a massive Dirac state, with ``p.s = 0`` and ``s.s = -1``. Requires ``average=False``; ``None`` sums both states."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Integer or symbolic Lorentz dimension; defaults to four. Dirac spinor slots and their trace dimension stay four. To use a fixed two-state vector average at symbolic D, leave average=False and divide the result by two."
+                    },
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the defining data as well as the name and PDG code.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> print(model.particle_by_pdg(11))"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the model member's physical data and defining expressions.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> from IPython.display import display\n>>> display(electron)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the complete text summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(electron)\n\nParameters\n----------\npretty : object\n    IPython pretty printer receiving the text.\ncycle : bool\n    Whether the object occurs recursively in the current display."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "IPython pretty printer receiving the text."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the object occurs recursively in the current display."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::Particle",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 1819,
+              "column": 1
+            }
+          },
+          "Propagator": {
+            "id": "Propagator",
+            "name": "Propagator",
+            "title": "Propagator",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A particle propagator with symbolic numerator and denominator.\n\nPropagator formulas are kept in their model representation so that diagram\nconstruction can combine them with interaction Lorentz structures.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> propagator = model.propagators[0]\n>>> formula = propagator.numerator / propagator.denominator"
+            },
+            "summary": "A particle propagator with symbolic numerator and denominator.",
+            "signature": "class Propagator:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the propagator name.\n\nExamples\n--------\nUsing the setup in the ``Propagator`` class example:\n\n>>> propagators_by_name = {item.name: item for item in model.propagators}"
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "particle",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the name of the particle using this propagator.\n\nExamples\n--------\nUsing the setup in the ``Propagator`` class example:\n\n>>> propagator = model.propagators[0]\n>>> particle = model.particle(propagator.particle)"
+                },
+                "signature": "def particle(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "numerator",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the symbolic propagator numerator.\n\nExamples\n--------\nUsing the setup in the ``Propagator`` class example:\n\n>>> formula = propagator.numerator / propagator.denominator"
+                },
+                "signature": "def numerator(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "denominator",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the symbolic propagator denominator.\n\nExamples\n--------\nUsing the setup in the ``Propagator`` class example:\n\n>>> inverse_propagator = propagator.denominator"
+                },
+                "signature": "def denominator(self) -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the defining data as well as the propagator name.\n\nExamples\n--------\nUsing the setup in the ``Propagator`` class example:\n\n>>> print(model.propagators[0])"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the model member's physical data and defining expressions.\n\nExamples\n--------\nUsing the setup in the ``Propagator`` class example:\n\n>>> from IPython.display import display\n>>> display(propagator)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the complete text summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``Propagator`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(propagator)\n\nParameters\n----------\npretty : object\n    IPython pretty printer receiving the text.\ncycle : bool\n    Whether the object occurs recursively in the current display."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "IPython pretty printer receiving the text."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the object occurs recursively in the current display."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::Propagator",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 2306,
+              "column": 1
+            }
+          },
+          "VertexRule": {
+            "id": "VertexRule",
+            "name": "VertexRule",
+            "title": "VertexRule",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "An interaction vertex rule from a particle model.\n\nA vertex rule links its participating particles to color tensors, Lorentz\nstructures, and the corresponding matrix of coupling names.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> vertex = model.vertex_rules[0]\n>>> particles = [model.particle(name) for name in vertex.particles]"
+            },
+            "summary": "An interaction vertex rule from a particle model.",
+            "signature": "class VertexRule:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "name",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the vertex-rule name.\n\nExamples\n--------\nUsing the setup in the ``VertexRule`` class example:\n\n>>> rules_by_name = {rule.name: rule for rule in model.vertex_rules}"
+                },
+                "signature": "def name(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "particles",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the ordered particle names attached to the vertex.\n\nExamples\n--------\nUsing the setup in the ``VertexRule`` class example:\n\n>>> vertex = model.vertex_rules[0]\n>>> particles = [model.particle(name) for name in vertex.particles]"
+                },
+                "signature": "def particles(self) -> list[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "color_structures",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the color structures used by the vertex.\n\nExamples\n--------\nUsing the setup in the ``VertexRule`` class example:\n\n>>> color_basis = vertex.color_structures"
+                },
+                "signature": "def color_structures(self) -> list[Expression]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "lorentz_structures",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the Lorentz-structure names used by the vertex.\n\nExamples\n--------\nUsing the setup in the ``VertexRule`` class example:\n\n>>> vertex = model.vertex_rules[0]\n>>> tensors = [model.lorentz_structure(name) for name in vertex.lorentz_structures]"
+                },
+                "signature": "def lorentz_structures(self) -> list[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "couplings",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the coupling-name matrix indexed by color and Lorentz structure.\n\nExamples\n--------\nUsing the setup in the ``VertexRule`` class example:\n\n>>> vertex = model.vertex_rules[0]\n>>> names = [name for row in vertex.couplings for name in row if name is not None]\n>>> couplings = [model.coupling(name) for name in names]"
+                },
+                "signature": "def couplings(self) -> list[list[Optional[str]]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "coupling_orders",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Combine the coupling-order powers referenced by this vertex.\n\nExamples\n--------\nUsing the setup in the ``VertexRule`` class example:\n\n>>> vertex.coupling_orders()\n{'QED': 2}"
+                },
+                "signature": "def coupling_orders(self) -> dict[str, int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Summarize the defining data as well as the vertex-rule name.\n\nExamples\n--------\nUsing the setup in the ``VertexRule`` class example:\n\n>>> print(next(v for v in model.vertex_rules if \"e-\" in v.particles))"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the model member's physical data and defining expressions.\n\nExamples\n--------\nUsing the setup in the ``VertexRule`` class example:\n\n>>> from IPython.display import display\n>>> display(vertex)"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_pretty_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the complete text summary to an IPython pretty printer.\n\nExamples\n--------\nUsing the setup in the ``VertexRule`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(vertex)\n\nParameters\n----------\npretty : object\n    IPython pretty printer receiving the text.\ncycle : bool\n    Whether the object occurs recursively in the current display."
+                },
+                "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "pretty",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "IPython pretty printer receiving the text."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "cycle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the object occurs recursively in the current display."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::VertexRule",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 2407,
+              "column": 1
+            }
+          },
+          "ParameterNature": {
+            "id": "ParameterNature",
+            "name": "ParameterNature",
+            "title": "ParameterNature",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Whether a model parameter is supplied externally or derived internally.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> nature = hep.model.ParameterNature.EXTERNAL\n>>> external = [p for p in model.parameters if p.nature == nature]"
+            },
+            "summary": "Whether a model parameter is supplied externally or derived internally.",
+            "signature": "class ParameterNature(enum.Enum):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "EXTERNAL",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "INTERNAL",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::ParameterNature",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 2533,
+              "column": 1
+            }
+          },
+          "ParameterType": {
+            "id": "ParameterType",
+            "name": "ParameterType",
+            "title": "ParameterType",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Whether a model parameter is real-valued or complex-valued.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> real_parameters = [p for p in model.parameters\n...                    if p.parameter_type == hep.model.ParameterType.REAL]"
+            },
+            "summary": "Whether a model parameter is real-valued or complex-valued.",
+            "signature": "class ParameterType(enum.Enum):",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "REAL",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "COMPLEX",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-model::ParameterType",
+              "file": "docs/api/python/hepkit-model.pyi",
+              "line": 2549,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}
