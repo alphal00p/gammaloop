@@ -264,34 +264,35 @@ enum SliverProfile {
 /// half-width `W₀ = s k` of the `setting` `s` and the `scale` `k` around `radius_star`: positive
 /// strictly inside the sliver, zero on its edge and negative beyond, or NaN with a NaN input.
 ///
-/// Both the offset `r₀ - r*₀ = Δ + δ` (TwoSum) and the width `s k = W + ω` (TwoProd) are the
-/// error-free sums of their roundings and rounding errors, see [`WideFloat::two_sum`] and
-/// [`WideFloat::two_product`], exact wherever the mantissas round to nearest, as in binary64 and in
-/// arbitrary precision. As [`WideFloat`]s they never overflow or underflow, so the mirrored radius
-/// `r₀ = -2^1023` lies beyond the sliver of `W₀ = 2^1023` around `r*₀ = 2^1023`. The distance
-/// `W + ω - sgn(Δ)(Δ + δ)` is their [`WideFloat::exact_sum`], whose sign is exact, so that the
-/// rounding of neither the offset nor the width moves a radius onto, off or across the edge:
-/// - the interior radius `r₀ = 1` around `r*₀ = 2^-60` with `W₀ = 1` keeps the offset error
-///   `δ = -2^-60` of `Δ = 1`;
+/// The sign `σ` of the offset `r₀ - r*₀` and the distance `s k - σ(r₀ - r*₀)` are the sums of
+/// products `r₀·1 - r*₀·1` and `s k - σr₀·1 + σr*₀·1`, whose [`WideFloat::sum_of_products`]
+/// carries the exact sign in every precision: double-double arithmetic, which rounds more than
+/// once, takes the exact products and sums of its binary64 limbs. As [`WideFloat`]s the terms
+/// never overflow or underflow, so the mirrored radius
+/// `r₀ = -2^1023` lies beyond the sliver of `W₀ = 2^1023` around `r*₀ = 2^1023`. The rounding of
+/// neither the offset nor the width moves a radius onto, off or across the edge:
+/// - the interior radius `r₀ = 1` around `r*₀ = 2^-60` with `W₀ = 1` keeps the error `-2^-60` of
+///   the offset `1` that binary64 rounds;
 /// - the radius `r₀ = 4r*₀` around `r*₀ = 1 + 2^-52` lies on the edge of `s = 3` and the dynamic
-///   scale `k = r*₀`, where `3r*₀` has the rounding `3 + 2^-50` of both the offset and the
-///   width, and the errors `δ = ω = -2^-52`.
+///   scale `k = r*₀`, where binary64 rounds both the offset and the width `3r*₀` to `3 + 2^-50`;
+/// - so does the radius `r₀ = 4r*₀` around `r*₀ = 1 + 2^-54 + 2^-106` in double-double
+///   precision, whose width `3r*₀` takes 107 bits.
 fn edge_distance<T: FloatLike>(
     radius: &F<T>,
     radius_star: &F<T>,
     setting: &F<T>,
     scale: &F<T>,
 ) -> WideFloat<T> {
-    let (offset, error) =
-        WideFloat::new(radius.clone()).two_sum(&-WideFloat::new(radius_star.clone()));
-    let (width, width_error) =
-        WideFloat::new(setting.clone()).two_product(&WideFloat::new(scale.clone()));
-    let (magnitude, error) = if offset.is_negative() {
-        (-offset, -error)
+    let [radius, radius_star, setting, scale] =
+        [radius, radius_star, setting, scale].map(|value| WideFloat::new(value.clone()));
+    let one = radius.one();
+    let offset = WideFloat::difference_of_products(&radius, &one, &radius_star, &one);
+    let (radius, radius_star) = if offset.is_negative() {
+        (-radius, -radius_star)
     } else {
-        (offset, error)
+        (radius, radius_star)
     };
-    WideFloat::exact_sum([width, width_error, -magnitude, -error])
+    WideFloat::sum_of_products(&[(&setting, &scale), (&-radius, &one), (&radius_star, &one)])
 }
 
 /// The dimensionless position `u = Δ/W` of a radius strictly inside a UV sliver of width `W`, as a
@@ -336,6 +337,14 @@ impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
     /// whatever the binary expansion of `c`. A long division by `s r*` would subtract `u₀ (s r*)'`
     /// from `(r - r*)'` with the rounded `u₀`, which leaves `u' = 2^-53 (r - r*)'/W₀` at `s = 49`,
     /// where `49 u₀` rounds to `1 - 2^-53`.
+    ///
+    /// The ratio `(r - r*)/r* = r/r* - 1` has the derivatives of `r/r*`, which its long division
+    /// takes from the exact determinants `r_p r*₀ - r₀ r*_p` of the input coefficients, and only
+    /// its constant `(r₀ - r*₀)/r*₀` from the offset, which keeps the cancellation of `r₀ ≈ r*₀`.
+    /// A series `r - r*` would first round the derivatives `r_p - r*_p` of the offset, whose
+    /// error no determinant cancels: along `r* = 1 + 3·2^600 t` and `r = (1/4 + 2^-53) r*`, where
+    /// `r₁ - r*₁ = -9·2^598 + 3·2^547` takes 55 bits, binary64 would leave `u' = 2^542` at
+    /// `s = 32`.
     fn new(
         radius: &'a X,
         radius_star: &X,
@@ -346,10 +355,13 @@ impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
         let series = |value: &X| WideSeries::from_floats(&shape, value.coefficients());
         let sliver_width = F::from_f64(settings.sliver_width);
         let setting = WideFloat::new(sliver_width.clone());
-        let delta = series(radius) - &series(radius_star);
+        let (radius_series, star_series) = (series(radius), series(radius_star));
         let (u, scale) = if settings.dynamic_width {
-            (delta / &series(radius_star) / &setting, radius_star.value())
+            let offset = radius_series.value() - star_series.value();
+            let ratio = (radius_series / &star_series).with_value(&offset / star_series.value());
+            (ratio / &setting, radius_star.value())
         } else {
+            let delta = radius_series - &star_series;
             (delta / &(&WideFloat::new(e_cm.clone()) * &setting), e_cm)
         };
         let u = u.into_coefficients();
@@ -2886,10 +2898,11 @@ mod tests {
         }
     }
 
-    /// A dynamic width divides the Taylor series of `Δ = r - a` by that of `a` by long division,
-    /// whose coefficients take binary exponents of their own, rather than multiplying by a
-    /// reciprocal of `a` whose derivatives overflow, and only then by the setting `s`. Along a
-    /// threshold `a(t) = a₀(1 + 2^600 t)` and the proportional radius `r(t) = c a(t)`, a dynamic
+    /// A dynamic width divides the Taylor series of `r` by that of `a` by long division, whose
+    /// coefficients take binary exponents of their own, rather than multiplying by a reciprocal of
+    /// `a` whose derivatives overflow, then replaces its constant `r₀/a₀` by `Δ₀/a₀` of the offset
+    /// `Δ₀ = r₀ - a₀`, and only then divides by the setting `s`. Along a threshold
+    /// `a(t) = a₀(1 + 2^600 t)` and the proportional radius `r(t) = c a(t)`, a dynamic
     /// hard sliver of `s = 32` or `s = 49` and `g = 1` keeps `u = (c - 1)/s` and `v = Ru = c - 1`,
     /// so at `n = 2` and `p_max = 2` the dampers `h_{-1} = φ = e^(-v²)` and
     /// `h_{-2} = φ + 2v²(1 + su) φ = (1 + 2cv²) φ` have exactly vanishing derivatives:
@@ -2901,13 +2914,17 @@ mod tests {
     ///   `u' = -5·2^547/(11s)` in binary64, and `h_{-1}' = -2.87·10^164` at `s = 49`;
     /// - at `a₀ = 1 + 2^-52` and the rounding `r₀` of `3a₀`, `c = r₀/a₀`, whose offset and threshold
     ///   fill the 53 bits of binary64. Binary64 rounds the offset `Δ₀ = 2 + 3·2^-52` to
-    ///   `2 + 2^-50`, which `e^(-v²)` amplifies by `2v² = 8` to `10^-15`.
+    ///   `2 + 2^-50`, which `e^(-v²)` amplifies by `2v² = 8` to `10^-15`;
+    /// - along `a(t) = 1 + 3·2^600 t` at `c = 1/4 + 2^-53`, whose `r₁ = 3c·2^600` fills the 53 bits
+    ///   of binary64, while the derivative `r₁ - a₁ = -9·2^598 + 3·2^547` of the offset takes 55.
+    ///   A series `Δ = r - a` would round it by `2^547`, which the exact determinant of its long
+    ///   division keeps as `u' = 2^542`, and `h_{-1}' = 3.94·10^164` at `s = 32`.
     #[test]
     fn dynamic_sliver_positions_divide_their_taylor_series() {
         fn check<T: FloatLike>(tolerance: f64) {
             let one = exact::<T>(1.0);
-            let slope = exact::<T>(pow2(600));
-            let threshold = |value: F<T>| [value.clone(), value * &slope];
+            let line = |value: F<T>, slope: f64| [value.clone(), value * exact::<T>(slope)];
+            let (slope, steep) = (pow2(600), 3.0 * pow2(600));
             for sliver_width in [32.0, 49.0] {
                 let settings = UVLocalisationSettings {
                     sliver_width,
@@ -2917,11 +2934,15 @@ mod tests {
                 };
                 let near_one = exact::<T>(1.0 + pow2(-52));
                 for [radius, threshold] in [
-                    [threshold(exact(2.0)), threshold(one.clone())],
-                    [threshold(exact(7.0)), threshold(exact(22.0))],
+                    [line(exact(2.0), slope), line(one.clone(), slope)],
+                    [line(exact(7.0), slope), line(exact(22.0), slope)],
                     [
-                        threshold(near_one.clone() * exact(3.0)),
-                        threshold(near_one),
+                        line(near_one.clone() * exact(3.0), slope),
+                        line(near_one, slope),
+                    ],
+                    [
+                        line(exact(0.25 + pow2(-53)), steep),
+                        line(one.clone(), steep),
                     ],
                 ] {
                     let dampers = taylor_dampers(&settings, 2, 2, [&radius, &threshold], &one);
@@ -2935,9 +2956,11 @@ mod tests {
                         [gaussian.clone(), raised * gaussian].iter().enumerate()
                     {
                         let context = format!(
-                            "s = {sliver_width}, r₀ = {}, a₀ = {}, h_-{}",
+                            "s = {sliver_width}, r = {:e} + {:e} t, a = {:e} + {:e} t, h_-{}",
                             radius[0],
+                            radius[1],
                             threshold[0],
+                            threshold[1],
                             index + 1
                         );
                         let values = &dampers[index].values;
@@ -4308,6 +4331,68 @@ mod tests {
                 let quad = gaussian.simple_pole_damper(&exact::<Q>(radius), &a, &q(1.0));
                 assert_relative(exact(binary64.0), expected_gaussian, 1.0e-15, &context);
                 assert_relative(quad, expected_gaussian, 1.0e-28, &context);
+            }
+        }
+    }
+
+    /// The [`edge_distance`] of double-double radii takes the exact sums and products of their
+    /// binary64 limbs, see [`WideFloat::sum_of_products`], since double-double arithmetic rounds
+    /// more than once, in its `mul_add` too. At `s = g = 3`, the radius `r = 4a` lies on the edge
+    /// `|r - a| = 3a = W₀` around `a = 1 + 2^-54 + k·2^-106` of `k = 1` and `k = 3`, whose `3a`
+    /// takes 107 bits. Double-double precision rounds the width `3a` by `2^-106` and `-2^-106`,
+    /// errors that a `mul_add` rounding its product lost: the edge distance `2^-106` took the first
+    /// edge for the interior, with `h_{-2} ≠ 0`, and `-2^-106` the second for the exterior of the
+    /// closed sliver of the Gaussian of `N = 0`, which vanished rather than keeping `e^(-1)`.
+    /// - On both edges, the distance vanishes exactly, and so do the dampers `[h_{-1}, h_{-2}]` of
+    ///   `n = 0` and `p_max = 2`, see [`edge_order_one_dampers`], while the Gaussian of `N = 0` is
+    ///   `e^(-1)`.
+    /// - The radius `r = 4a - 2^-104` lies inside, at the exact distance `2^-104` and
+    ///   `1 - u = 2^-104/(3a)` with `1 + su = r/a`, and `r = 4a + 2^-104` beyond the edge, at the
+    ///   exact distance `-2^-104`.
+    #[test]
+    fn sliver_edges_take_the_exact_double_double_width() {
+        let settings = UVLocalisationSettings {
+            sliver_width: 3.0,
+            gaussian_width: 3.0,
+            dynamic_width: true,
+            ..Default::default()
+        };
+        let raised = ThresholdDamperProfile::new(&settings, 0, 2);
+        let gaussian = ThresholdDamperProfile::new(&settings, 0, 1);
+        let step = exact::<Q>(pow2(-104));
+        for k in [1.0, 3.0] {
+            // Double-double precision adds two binary64 numbers exactly.
+            let a = q(1.0) + exact::<Q>(pow2(-54) + k * pow2(-106));
+            let edge = a * q(4.0);
+            let complement = step / (q(3.0) * a);
+            let u = q(1.0) - complement;
+            let inside = edge - step;
+            let cases = [
+                (
+                    inside,
+                    step,
+                    edge_order_one_dampers(complement, inside / a),
+                    (-(u * u)).exp(),
+                ),
+                (edge, q(0.0), [q(0.0); 2], (-q(1.0)).exp()),
+                (edge + step, -step, [q(0.0); 2], q(0.0)),
+            ];
+            for (radius, distance, expected, expected_gaussian) in cases {
+                let context = format!("k = {k}, r = {radius}");
+                let computed = edge_distance(&radius, &a, &q(3.0), &a).to_float();
+                assert_eq!(computed, distance, "{context}");
+                let dampers = pole_dampers(&raised, &radius, &a, &q(1.0));
+                for (index, (damper, expected)) in dampers.into_iter().zip(expected).enumerate() {
+                    let context = format!("{context}, h_-{}", index + 1);
+                    assert_relative(damper, expected, 1.0e-28, &context);
+                }
+                let damper = gaussian.simple_pole_damper(&radius, &a, &q(1.0));
+                assert_relative(
+                    damper,
+                    expected_gaussian,
+                    1.0e-28,
+                    &format!("{context}, N = 0"),
+                );
             }
         }
     }
