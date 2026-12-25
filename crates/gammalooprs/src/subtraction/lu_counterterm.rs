@@ -37,8 +37,8 @@ use crate::{
         process::{
             GenericEvaluator, ParamBuilder, ThresholdParams,
             evaluators::{
-                EvaluatorStack, SingleOrAllOrientations, evaluate_evaluator,
-                evaluate_evaluator_single,
+                EvaluatorStack, PreparedNumeratorFamilyCache, SingleOrAllOrientations,
+                evaluate_evaluator, evaluate_evaluator_single,
             },
             param_builder::LUParams,
             sampling::maps::SamplingEvaluationError,
@@ -63,7 +63,7 @@ use crate::{
         IteratedThresholdPieces, LUCounterTermData, LUThresholdHelperOutputs, LeftThresholdId,
         RightThresholdId, SingleThresholdPieces, ThresholdCountertermComponentKind,
         ThresholdCountertermMetadataRegistry, ThresholdCountertermSide,
-        ThresholdCountertermVariantId, build_derivative_structure,
+        ThresholdCountertermVariantId,
         cross_section::{LUThresholdHelperKind, LUThresholdHelperLayout},
     },
     settings::{
@@ -86,6 +86,7 @@ use crate::{
         },
         newton_solver::{NewtonIterationResult, RadialRootIdentity},
     },
+    uv::Integrands,
 };
 
 fn zero_dual_or_not_complex<T: FloatLike>(order: usize, zero: &F<T>) -> DualOrNot<Complex<F<T>>> {
@@ -1223,37 +1224,42 @@ pub struct LUCounterTermEvaluators {
 }
 
 impl LUCounterTermEvaluators {
+    /// Builds one evaluator stack per residue index. Contracted numerator families
+    /// are shared through the graph-scoped `family_cache`, exactly as for the bare
+    /// integrand stacks; each stack still owns its evaluators and work buffers.
+    #[allow(clippy::too_many_arguments)]
     fn residue_evaluators(
-        parametric_integrands: &ParametricIntegrands,
+        integrands: &Integrands,
         representation: RepresentationMode,
         param_builder: &ParamBuilder,
         settings: &GlobalSettings,
         orientations: &TiVec<OrientationID, EdgeVec<Orientation>>,
         production_orientation_ids: &[OrientationID],
-    ) -> (BTreeMap<CutCFFIndex, EvaluatorStack>, EvaluatorBuildTimings) {
-        let mut timings = EvaluatorBuildTimings::default();
-        let evaluators = parametric_integrands
-            .integrands
+        family_cache: &mut PreparedNumeratorFamilyCache,
+        timings: &mut EvaluatorBuildTimings,
+    ) -> Result<BTreeMap<CutCFFIndex, EvaluatorStack>> {
+        integrands
             .iter()
             .map(|(index, integrand)| {
-                let dual_shape = shape_from_cut_cff_index(index);
-                let (evaluator, evaluator_timings) = EvaluatorStack::from_integrand_with_timings(
-                    integrand,
-                    param_builder,
-                    parametric_integrands.integrands.numerators(),
-                    representation,
-                    (!settings.generation.requires_complete_orientation_sum())
-                        .then_some((&orientations.raw, production_orientation_ids)),
-                    dual_shape,
-                    &settings.generation.evaluator,
-                )
-                .unwrap();
-                timings += evaluator_timings;
-                (*index, evaluator)
+                let (evaluator, evaluator_timings) =
+                    EvaluatorStack::from_integrand_with_timings_and_cache(
+                        integrand,
+                        param_builder,
+                        integrands.numerators(),
+                        representation,
+                        (!settings.generation.requires_complete_orientation_sum())
+                            .then_some((&orientations.raw, production_orientation_ids)),
+                        shape_from_cut_cff_index(index),
+                        &settings.generation.evaluator,
+                        Some(family_cache),
+                    )
+                    .with_context(|| {
+                        format!("while building the LU counterterm evaluator for index {index}")
+                    })?;
+                *timings += evaluator_timings;
+                Ok((*index, evaluator))
             })
-            .collect();
-
-        (evaluators, timings)
+            .collect()
     }
 
     pub(crate) fn generic_compileable_evaluator_count(&self) -> usize {
@@ -1316,72 +1322,60 @@ impl LUCounterTermEvaluators {
         )
     }
 
+    /// Builds the counterterm evaluators of one cut group.
+    ///
+    /// `pass_two_evaluators` holds the pass-two residue programs for orders
+    /// `1..=max_cut_order` of this cut group. The left, right and iterated
+    /// residue stacks share contracted numerator families with the bare
+    /// integrand through the graph-scoped `family_cache`.
     #[allow(clippy::too_many_arguments)]
-    pub fn from_atoms(
+    pub(crate) fn from_atoms(
         counterterm_data: &LUCounterTermData,
-        max_cut_order: usize,
+        pass_two_evaluators: Vec<GenericEvaluator>,
         threshold_helpers: LUThresholdHelperEvaluators,
         threshold_multipliers: Option<ThresholdMultiplierEvaluatorCollection>,
         param_builder: &ParamBuilder,
         settings: &GlobalSettings,
         orientations: &TiVec<OrientationID, EdgeVec<Orientation>>,
         production_orientation_ids: &[OrientationID],
-    ) -> (Self, crate::processes::GraphGenerationStats) {
-        let mut stats = crate::processes::GraphGenerationStats::default();
+        family_cache: &mut PreparedNumeratorFamilyCache,
+    ) -> Result<(Self, GraphGenerationStats)> {
+        let mut stats = GraphGenerationStats::default();
         let mut integrands = BTreeMap::new();
         for (&representation, payload) in &counterterm_data.integrands {
             let started = std::time::Instant::now();
             let mut timings = EvaluatorBuildTimings::default();
-            let left_thresholds_evaluator = payload
-                .left_atoms
-                .iter()
-                .map(|parametric_integrands| {
-                    let (evaluators, evaluator_timings) = Self::residue_evaluators(
-                        parametric_integrands,
-                        representation,
-                        param_builder,
-                        settings,
-                        orientations,
-                        production_orientation_ids,
-                    );
-                    timings += evaluator_timings;
-                    evaluators
-                })
-                .collect();
-
-            let right_thresholds_evaluator = payload
-                .right_atoms
-                .iter()
-                .map(|parametric_integrands| {
-                    let (evaluators, evaluator_timings) = Self::residue_evaluators(
-                        parametric_integrands,
-                        representation,
-                        param_builder,
-                        settings,
-                        orientations,
-                        production_orientation_ids,
-                    );
-                    timings += evaluator_timings;
-                    evaluators
-                })
-                .collect();
-
-            let iterated_timings = std::cell::Cell::new(EvaluatorBuildTimings::default());
-            let iterated_evaluator = payload.iterated.map_ref(|parametric_integrands| {
-                let (evaluators, evaluator_timings) = Self::residue_evaluators(
-                    parametric_integrands,
+            let mut residue_evaluators = |parametric_integrands: &ParametricIntegrands| {
+                Self::residue_evaluators(
+                    &parametric_integrands.integrands,
                     representation,
                     param_builder,
                     settings,
                     orientations,
                     production_orientation_ids,
-                );
-                let mut timings = iterated_timings.get();
-                timings += evaluator_timings;
-                iterated_timings.set(timings);
-                evaluators
-            });
-            timings += iterated_timings.get();
+                    family_cache,
+                    &mut timings,
+                )
+            };
+            let left_thresholds_evaluator = payload
+                .left_atoms
+                .iter()
+                .map(&mut residue_evaluators)
+                .collect::<Result<_>>()?;
+            let right_thresholds_evaluator = payload
+                .right_atoms
+                .iter()
+                .map(&mut residue_evaluators)
+                .collect::<Result<_>>()?;
+            let iterated_evaluator = IteratedCtCollection::new(
+                payload
+                    .iterated
+                    .iter()
+                    .map(&mut residue_evaluators)
+                    .collect::<Result<_>>()?,
+                payload.left_atoms.len(),
+                payload.iterated.num_right_thresholds(),
+            );
 
             let payload = LUCounterTermRepresentationEvaluators {
                 left_thresholds_evaluator,
@@ -1398,15 +1392,6 @@ impl LUCounterTermEvaluators {
             integrands.insert(representation, payload);
         }
 
-        let symbolica_started = std::time::Instant::now();
-        let pass_two_evaluator = (1..=max_cut_order)
-            .map(|order| {
-                build_derivative_structure(order as u8, -1, &settings.generation.evaluator)
-            })
-            .collect();
-
-        stats.timings.evaluator_symbolica_time += symbolica_started.elapsed();
-
         if let Some(multipliers) = &threshold_multipliers {
             multipliers
                 .validate(
@@ -1420,10 +1405,10 @@ impl LUCounterTermEvaluators {
             integrands,
             threshold_helpers,
             threshold_multipliers,
-            residue_from_e_surface_evaluators: pass_two_evaluator,
+            residue_from_e_surface_evaluators: pass_two_evaluators,
         };
         stats.timings.evaluator_count = evaluators.generic_compileable_evaluator_count();
-        (evaluators, stats)
+        Ok((evaluators, stats))
     }
 
     pub(crate) fn compile(
@@ -4994,6 +4979,157 @@ mod tests {
     use spenso::algebra::complex::Complex;
     use symbolica::domains::dual::HyperDual;
     use typed_index_collections::{TiVec, ti_vec};
+
+    mod family_cache {
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+
+        use linnet::half_edge::involution::{EdgeVec, Orientation};
+        use linnet::half_edge::subgraph::subset::SubSet;
+        use spenso::algebra::complex::Complex;
+        use spenso::network::library::symbolic::ETS;
+        use symbolica::atom::{Atom, AtomCore, Indeterminate};
+        use symbolica::evaluate::InliningPolicy;
+        use symbolica::{function, parse_lit, symbol};
+        use typed_index_collections::TiVec;
+
+        use crate::cff::CutCFFIndex;
+        use crate::cff::expression::OrientationID;
+        use crate::initialisation::test_initialise;
+        use crate::integrands::evaluation::EvaluationMetaData;
+        use crate::integrands::process::ParamBuilder;
+        use crate::integrands::process::evaluators::{
+            EvaluatorStack, InputParams, PreparedNumeratorFamilyCache, SingleOrAllOrientations,
+            SliceMut,
+        };
+        use crate::integrands::process::param_builder::{FnMapEntry, NumeratorDefinition};
+        use crate::processes::EvaluatorBuildTimings;
+        use crate::settings::global::RepresentationMode;
+        use crate::settings::{GlobalSettings, RuntimeSettings};
+        use crate::subtraction::lu_counterterm::LUCounterTermEvaluators;
+        use crate::utils::F;
+        use crate::utils::hyperdual_utils::DualOrNot;
+        use crate::uv::Integrands;
+
+        fn evaluate(
+            stacks: &mut BTreeMap<CutCFFIndex, EvaluatorStack>,
+            parameter_count: usize,
+            x_position: usize,
+            x: f64,
+        ) -> Vec<Complex<F<f64>>> {
+            let orientations =
+                TiVec::<OrientationID, _>::from_iter([EdgeVec::from_iter(std::iter::empty::<
+                    Orientation,
+                >())]);
+            let filter = SubSet::full(orientations.len());
+            let all = SingleOrAllOrientations::All {
+                all: &orientations,
+                filter: &filter,
+            };
+            let mut values = vec![Complex::new_re(F(0.0)); parameter_count];
+            values[x_position] = Complex::new_re(F(x));
+            let mut metadata = EvaluationMetaData::new_empty();
+            stacks
+                .values_mut()
+                .map(|stack| {
+                    let input = InputParams {
+                        values: SliceMut::Owned(values.clone()),
+                        residue_map_id_start: 0,
+                        orientations_start: 0,
+                        multiplicative_offset: 1,
+                    };
+                    match stack
+                        .evaluate(input, all, &RuntimeSettings::default(), &mut metadata)
+                        .unwrap()
+                        .as_slice()
+                    {
+                        [DualOrNot::NonDual(value)] => *value,
+                        other => panic!("expected one non-dual output, got {}", other.len()),
+                    }
+                })
+                .collect()
+        }
+
+        /// Counterterm residue stacks must reuse the numerator families the bare
+        /// integrand already contracted, and evaluate exactly as with a fresh cache.
+        #[test]
+        fn counterterm_residue_stacks_reuse_bare_numerator_families() {
+            test_initialise().unwrap();
+            let s = Atom::var(symbol!("lu_counterterm_cache_test::s"));
+            let x = Atom::var(symbol!("lu_counterterm_cache_test::x"));
+            let m1 = parse_lit!(spenso::mink(4, 301));
+            let m2 = parse_lit!(spenso::mink(4, 302));
+            let metric = function!(ETS.metric, &m1, &m2);
+            let family = symbol!("gammalooprs::uv::numerator_family");
+            let definition = Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 7, s.clone()),
+                    rhs: &metric * (&s * &x + 3 * x.pow(2)),
+                    tags: vec![Atom::num(7)],
+                    args: vec![Indeterminate::try_from(s.clone()).unwrap()],
+                })
+                .unwrap(),
+            );
+            let index = CutCFFIndex::new_all_none();
+            let integrands = |root: Atom| {
+                [(index, root)]
+                    .into_iter()
+                    .collect::<Integrands>()
+                    .with_numerators([definition.clone()])
+                    .unwrap()
+            };
+            let bare =
+                integrands(&metric * (function!(family, 7, 1) + 2 * function!(family, 7, -1)));
+            let counterterm =
+                integrands(&metric * (3 * function!(family, 7, 1) - function!(family, 7, -1)));
+
+            let mut builder = ParamBuilder::new_empty();
+            builder.pairs.additional_params = [x].into_iter().collect();
+            let parameter_count = builder.pairs.update_ranges();
+            let x_position = builder.pairs.additional_params.value_range.start;
+            let mut settings = GlobalSettings::default();
+            settings.generation.explicit_orientation_sum_only = true;
+            let orientations = TiVec::new();
+            let mut timings = EvaluatorBuildTimings::default();
+            let mut build = |integrands: &Integrands, cache: &mut PreparedNumeratorFamilyCache| {
+                LUCounterTermEvaluators::residue_evaluators(
+                    integrands,
+                    RepresentationMode::Cff,
+                    &builder,
+                    &settings,
+                    &orientations,
+                    &[],
+                    cache,
+                    &mut timings,
+                )
+                .unwrap()
+            };
+
+            let mut shared = PreparedNumeratorFamilyCache::default();
+            build(&bare, &mut shared);
+            assert_eq!((shared.hits(), shared.misses()), (0, 1));
+            let mut shared_counterterm = build(&counterterm, &mut shared);
+            assert_eq!((shared.hits(), shared.misses()), (1, 1));
+
+            let mut fresh = PreparedNumeratorFamilyCache::default();
+            let mut fresh_counterterm = build(&counterterm, &mut fresh);
+            assert_eq!((fresh.hits(), fresh.misses()), (0, 1));
+
+            for x in [0.5, 2.5, -1.25] {
+                let shared_values =
+                    evaluate(&mut shared_counterterm, parameter_count, x_position, x);
+                assert_eq!(
+                    shared_values,
+                    evaluate(&mut fresh_counterterm, parameter_count, x_position, x)
+                );
+                // g_{mu nu} g^{mu nu} = 4: 4 (3 (x + 3x^2) - (-x + 3x^2)) = 4 (4x + 6x^2).
+                let expected = 4.0 * (4.0 * x + 6.0 * x * x);
+                assert!((shared_values[0].re.0 - expected).abs() < 1e-12);
+            }
+        }
+    }
 
     #[test]
     fn inactive_cut_group_guard_reports_runtime_access() {

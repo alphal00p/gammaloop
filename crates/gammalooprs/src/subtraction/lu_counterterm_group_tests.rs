@@ -8,7 +8,8 @@ use crate::momentum::sample::{BareMomentumSample, ExternalThreeMomenta};
 use crate::momentum::{FourMomentum, RotationMethod};
 use crate::processes::{
     CrossSectionGraph, ResolvedCutGroupThresholdCounterterms, ResolvedThresholdCountertermVariant,
-    ResolvedThresholdCounterterms, ThresholdCountertermVariantStatus,
+    ResolvedThresholdCounterterms, ThresholdCountertermPrograms, ThresholdCountertermVariantStatus,
+    build_derivative_structure, params_for_derivative_order,
 };
 use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use crate::utils::DEFAULT_ESURFACE_EXISTENCE_THRESHOLD;
@@ -1247,4 +1248,101 @@ fn empty_overlaps_keep_the_raised_cut_packet_validation() {
             }
         }
     }
+}
+
+#[test]
+fn threshold_counterterm_programs_share_identical_helper_programs() {
+    test_initialise().unwrap();
+    let graph: Graph = dot!(digraph shared_helper_programs {
+            graph [projector=1]
+        ext [style=invis]
+        edge [num=1 mass=0]
+        node [num=1]
+        ext->a:0 [particle=H id=0]
+        a->b [particle=H id=1 lmb_id=0]
+        b->a [particle=H id=2]
+        a->b [particle=H id=3 lmb_id=1]
+        ext->b:1 [particle=H id=4]
+    })
+    .unwrap();
+    let cross_section_graph = CrossSectionGraph::new(graph);
+    let settings = GlobalSettings::default().generation.evaluator;
+    let outputs = LUThresholdHelperOutputs::LegacyAndPieces;
+    let mut programs =
+        ThresholdCountertermPrograms::new(&cross_section_graph, true, outputs, &settings);
+
+    let shared_single = [
+        programs.single(2, 1, true, None).unwrap(),
+        programs.single(2, 1, true, None).unwrap(),
+    ];
+    let other_side = programs.single(2, 1, false, None).unwrap();
+    let shared_iterated = [
+        programs.iterated(2, 1, 1, 1, None).unwrap(),
+        programs.iterated(2, 1, 1, 1, None).unwrap(),
+    ];
+    let pass_two = programs.pass_two(2);
+    let lower_pass_two = programs.pass_two(1);
+    assert_eq!(pass_two.len(), 2);
+    assert_eq!(lower_pass_two.len(), 1);
+    // Two single helpers, one iterated helper and two pass-two orders are built;
+    // the repeated single, iterated and lower-order pass-two requests are shared.
+    assert_eq!(programs.built(), 5);
+    assert_eq!(programs.hits(), 3);
+
+    let evaluate = |mut program: GenericEvaluator, parameter_count: usize| {
+        let params = (0..parameter_count)
+            .map(|position| Complex::new_re(F(0.75 + 0.5 * position as f64)))
+            .collect::<Vec<_>>();
+        let mut metadata = EvaluationMetaData::new_empty();
+        format!(
+            "{:?}",
+            evaluate_evaluator::<f64>(&mut program, &params, &mut metadata)
+        )
+    };
+    let single_parameters = CrossSectionGraph::single_th_prefactor_helper_params(2, true).len();
+    let direct_single = cross_section_graph
+        .single_th_helper(
+            2,
+            1,
+            true,
+            true,
+            outputs,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+    let expected_single = evaluate(direct_single, single_parameters);
+    for program in shared_single {
+        assert_eq!(evaluate(program, single_parameters), expected_single);
+    }
+    assert_ne!(evaluate(other_side, single_parameters), expected_single);
+
+    let iterated_parameters = CrossSectionGraph::iterated_th_prefactor_helper_params(2, 1).len();
+    let direct_iterated = cross_section_graph
+        .iterated_th_helper(
+            2,
+            1,
+            1,
+            1,
+            true,
+            outputs,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+    let expected_iterated = evaluate(direct_iterated, iterated_parameters);
+    for program in shared_iterated {
+        assert_eq!(evaluate(program, iterated_parameters), expected_iterated);
+    }
+
+    let pass_two_parameters = params_for_derivative_order(1).len();
+    assert_eq!(
+        evaluate(lower_pass_two[0].clone(), pass_two_parameters),
+        evaluate(
+            build_derivative_structure(1, -1, &settings),
+            pass_two_parameters
+        )
+    );
 }

@@ -339,7 +339,7 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         self.timeout = positive_number(
             self.config["fixture_timeout_seconds"], "Fixture timeout"
         )
-        if self.timeout > (7200 if self.precise else 240):
+        if self.timeout > (7200 if self.precise else 360):
             raise ValueError("The fixture timeout exceeds its family's budget")
 
     def validate(self, card):
@@ -1939,11 +1939,9 @@ def run_case(args, suite, name):
         "reference_group": fixture.reference,
         "metric_families": list(MODE_METRICS),
         "correctness_tolerance": fixture.config["correctness_tolerance"],
-        **(
-            {"budget_class": "slow", "confirm_on_correctness_failure": True}
-            if fixture.precise
-            else {}
-        ),
+        # gammabench accepts more than 240 seconds only in its slow budget class.
+        **({"budget_class": "slow"} if fixture.timeout > 240 else {}),
+        **({"confirm_on_correctness_failure": True} if fixture.precise else {}),
         **fixture.qualification_policy(),
     }
     write_json(prepared / "suite.json", definition)
@@ -2133,7 +2131,7 @@ def main():
         "--lane",
         choices=("fast", "slow", "all"),
         default="fast",
-        help="Default: twenty revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
+        help="Default: twenty-two revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
     )
     parser.add_argument(
         "--work-dir",

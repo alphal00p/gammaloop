@@ -146,7 +146,7 @@ misbinning setting clusters cuts within each complete event group. Remove any ex
 `misbinning_mode` from the card. Restart earlier integration workspaces and rebuild accumulated
 observables from draws under the chosen rule. Older metadata sidecars
 report `UnsupportedSchema`; regenerate them by explicitly loading and saving a compatible
-state. The full saved-generation payload follows the separate version-31 policy; regenerate
+state. The full saved-generation payload follows the separate version-32 policy; regenerate
 states saved under earlier versions.
 On Unix, a directory lease also protects copied read-only states without
 `state_metadata.lock`; readers do not recreate the file. Existing lockfiles remain

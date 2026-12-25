@@ -2227,7 +2227,18 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 31` currently).
+- State format is versioned with `state_manifest.toml` (`version = 32` currently).
+- Version 32 stores in each graph parameter builder which model parameters its
+  evaluators accept as complex inputs, on top of version 31. A declared-real
+  parameter that was complex at generation therefore stays complex-capable
+  after it is set to a real value, saved and reloaded, while one that was real
+  at generation still cannot become complex without regeneration. Each
+  evaluator stack also stores which residue maps (`reachable_residue_maps`) can
+  be nonzero, so SingleParametric evaluation skips the others. States
+  through version 31 are incompatible predecessors and are rejected before
+  model parsing, Symbolica import or process decoding; regenerate states from
+  their run cards or source recipes. Version 32 keeps version 31's
+  `integrand/format.toml` LU threshold helper layout tag.
 - Version 31 stores process layout 6, whose generation topology rules add the
   `leg_insertions` veto (QGRAF's `onshell`), on top of version 30. States
   through version 30 are incompatible predecessors and are rejected before
