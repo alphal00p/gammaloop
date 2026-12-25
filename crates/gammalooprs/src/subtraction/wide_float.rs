@@ -179,6 +179,15 @@ impl<T: FloatLike> WideFloat<T> {
     /// rounds the low limb of a value whose limbs lie further apart by less than `2^-1074` of the
     /// value: far below double-double precision, but not exact. At `2^100 - 2^-1000`, it scales
     /// the low limb `-2^-1000` by `2^-100`, which flushes it to zero.
+    ///
+    /// Every cancellation of raw inputs therefore takes their limbs from here, through
+    /// [`Self::sum_of_float_products`]: the edge distance of a sliver position, the offsets
+    /// `r_p - r*_p` of a fixed width and the scalar offset `r₀ - r*₀` of a dynamic one, see
+    /// [`Self::difference_of_floats`] and [`WideSeries::float_difference`], and the determinants
+    /// `n_p d₀ - n₀ d_p` of the long division `r/r*` of a dynamic width, see
+    /// [`WideSeries::float_quotient`]. Elsewhere, [`Self::new`] rounds a raw input only below
+    /// double-double precision of the value itself, before the products and quotients that round
+    /// there anyway.
     fn float_limbs(value: &F<T>) -> Option<Binary64Limbs> {
         let limbs = value.0.double_double_limbs()?;
         Some(limbs.map(|limb| WideFloat::new(F(limb))))
@@ -347,6 +356,13 @@ impl<T: FloatLike> WideFloat<T> {
         Self::exact_sum(products.iter().flat_map(|&(x, y)| {
             <[Self; 2]>::from(Self::new(x.clone()).two_product(&Self::new(y.clone())))
         }))
+    }
+
+    /// The difference `x - y` of the floats `x` and `y` within an ulp of itself, with the exact
+    /// sign of the exact difference, see [`Self::sum_of_float_products`].
+    pub(super) fn difference_of_floats(x: &F<T>, y: &F<T>) -> Self {
+        let one = x.one();
+        Self::sum_of_float_products(&[(x, &one), (&-y.clone(), &one)])
     }
 
     /// The sum of the products of the binary64 limbs `[x, y]` of each pair of factors of `limbs`,
@@ -589,6 +605,65 @@ impl<'s, T: FloatLike> WideSeries<'s, T> {
         )
     }
 
+    /// The series of the differences `x_p - y_p` of the floats `lhs` and `rhs`, each within an
+    /// ulp of itself from the raw limbs of its inputs, see [`WideFloat::difference_of_floats`],
+    /// rather than the difference of two [`Self::from_floats`], which round the low limb of a
+    /// double-double coefficient far below its leading one before the cancellation.
+    pub(super) fn float_difference(shape: &'s TaylorShape<'s>, lhs: &[F<T>], rhs: &[F<T>]) -> Self {
+        Self::new(
+            shape,
+            lhs.iter()
+                .zip_eq(rhs)
+                .map(|(x, y)| WideFloat::difference_of_floats(x, y))
+                .collect(),
+        )
+    }
+
+    /// The quotient of the series of the floats `numerator` and `denominator` by long division,
+    /// see [`WideSeries`], whose determinants `n_p d₀ - n₀ d_p` take the raw limbs of their
+    /// inputs, see [`WideFloat::sum_of_float_products`], rather than those of the
+    /// [`Self::from_floats`] of each series, which round the low limb of a double-double
+    /// coefficient far below its leading one before the cancellation.
+    pub(super) fn float_quotient(
+        shape: &'s TaylorShape<'s>,
+        numerator: &[F<T>],
+        denominator: &[F<T>],
+    ) -> Self {
+        let divisor = Self::from_floats(shape, denominator);
+        Self::from_floats(shape, numerator).long_division(&divisor, |p, j| {
+            WideFloat::sum_of_float_products(&[
+                (&numerator[p], &denominator[0]),
+                (&-numerator[0].clone(), &denominator[j]),
+            ])
+        })
+    }
+
+    /// The quotient `self / rhs` by long division, see [`WideSeries`], whose term `q₀ d_j` of the
+    /// component `p = j` takes the `determinant(p, j) = n_p d₀ - n₀ d_j` wherever neither `n₀`
+    /// nor `d_j` vanishes.
+    fn long_division(self, rhs: &Self, determinant: impl Fn(usize, usize) -> WideFloat<T>) -> Self {
+        let denominator = &rhs.coefficients[0];
+        let leading = self.coefficients[0].clone();
+        let mut quotient = self.coefficients;
+        for &p in &self.shape.by_degree {
+            let products = &self.shape.products[p];
+            let mut remainder = match products.iter().find(|&&(i, _)| i == 0) {
+                Some(&(_, j)) if !leading.is_zero() && !rhs.coefficients[j].is_zero() => {
+                    &determinant(p, j) / denominator
+                }
+                _ => quotient[p].clone(),
+            };
+            for &(i, j) in products {
+                if i == 0 || quotient[i].is_zero() || rhs.coefficients[j].is_zero() {
+                    continue;
+                }
+                remainder -= &(&quotient[i] * &rhs.coefficients[j]);
+            }
+            quotient[p] = &remainder / denominator;
+        }
+        Self::new(self.shape, quotient)
+    }
+
     /// The constant `value`.
     pub(super) fn constant(shape: &'s TaylorShape<'s>, value: WideFloat<T>) -> Self {
         let mut coefficients = vec![value.zero(); shape.monomials.len()];
@@ -794,31 +869,15 @@ impl<'s, T: FloatLike> Div<&WideSeries<'s, T>> for WideSeries<'s, T> {
     type Output = Self;
 
     fn div(self, rhs: &Self) -> Self {
-        let denominator = &rhs.coefficients[0];
-        let leading = self.coefficients[0].clone();
-        let mut quotient = self.coefficients;
-        for &p in &self.shape.by_degree {
-            let products = &self.shape.products[p];
-            let mut remainder = match products.iter().find(|&&(i, _)| i == 0) {
-                Some(&(_, j)) if !leading.is_zero() && !rhs.coefficients[j].is_zero() => {
-                    &WideFloat::difference_of_products(
-                        &quotient[p],
-                        denominator,
-                        &leading,
-                        &rhs.coefficients[j],
-                    ) / denominator
-                }
-                _ => quotient[p].clone(),
-            };
-            for &(i, j) in products {
-                if i == 0 || quotient[i].is_zero() || rhs.coefficients[j].is_zero() {
-                    continue;
-                }
-                remainder -= &(&quotient[i] * &rhs.coefficients[j]);
-            }
-            quotient[p] = &remainder / denominator;
-        }
-        Self::new(self.shape, quotient)
+        let numerator = self.coefficients.clone();
+        self.long_division(rhs, |p, j| {
+            WideFloat::difference_of_products(
+                &numerator[p],
+                &rhs.coefficients[0],
+                &numerator[0],
+                &rhs.coefficients[j],
+            )
+        })
     }
 }
 
