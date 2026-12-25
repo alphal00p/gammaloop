@@ -288,7 +288,7 @@ fn edge_distance<T: FloatLike>(
     scale: &F<T>,
 ) -> WideFloat<T> {
     let one = radius.one();
-    let offset = WideFloat::sum_of_float_products(&[(radius, &one), (&-radius_star.clone(), &one)]);
+    let offset = WideFloat::difference_of_floats(radius, radius_star);
     let sign = if offset.is_negative() { -one } else { one };
     WideFloat::sum_of_float_products(&[
         (setting, scale),
@@ -357,6 +357,14 @@ impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
     /// `r₁ - r*₁ = -9·2^598 + 3·2^547` takes 55 bits, binary64 would leave `u' = 2^542` at
     /// `s = 32`.
     ///
+    /// Every cancellation of the input coefficients takes their raw binary64 limbs in
+    /// double-double precision, see [`WideFloat::sum_of_float_products`]: the offsets
+    /// `r_p - r*_p` of a fixed width, the scalar offset `r₀ - r*₀` of a dynamic one, and the
+    /// determinants of its long division. A [`WideFloat::new`] of a coefficient scales it into
+    /// `[1, 2)` first, which flushes a low limb more than `2^1074` below its leading one: the
+    /// radius `r = 2^100 - 2^-1000` around `a = 2^100` would lose its offset `-2^-1000`, and
+    /// `r₁ = 1.5·2^100 + 2^-1000` against `a₀ = 2^-1000` the determinant `r₁a₀ - r₀a₁ = 2^-2000`.
+    ///
     /// The constant `r₀/r*₀` of the long division is the factor `1 + su₀` of the threshold shift
     /// of a dynamic width, see [`DynamicWidth`].
     fn new(
@@ -366,18 +374,18 @@ impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
         settings: &UVLocalisationSettings,
     ) -> Option<Self> {
         let shape = TaylorShape::new(radius);
-        let series = |value: &X| WideSeries::from_floats(&shape, value.coefficients());
         let sliver_width = F::from_f64(settings.sliver_width);
         let setting = WideFloat::new(sliver_width.clone());
-        let (radius_series, star_series) = (series(radius), series(radius_star));
+        let (radius_values, star_values) = (radius.coefficients(), radius_star.coefficients());
         let (u, scale, radius_ratio) = if settings.dynamic_width {
-            let offset = radius_series.value() - star_series.value();
-            let quotient = radius_series / &star_series;
+            let offset = WideFloat::difference_of_floats(radius.value(), radius_star.value());
+            let quotient = WideSeries::float_quotient(&shape, radius_values, star_values);
             let radius_ratio = quotient.value().clone();
-            let ratio = quotient.with_value(&offset / star_series.value());
+            let threshold = WideFloat::new(radius_star.value().clone());
+            let ratio = quotient.with_value(&offset / &threshold);
             (ratio / &setting, radius_star.value(), Some(radius_ratio))
         } else {
-            let delta = radius_series - &star_series;
+            let delta = WideSeries::float_difference(&shape, radius_values, star_values);
             (
                 delta / &(&WideFloat::new(e_cm.clone()) * &setting),
                 e_cm,
@@ -4556,6 +4564,158 @@ mod tests {
                 1.0e-28,
                 &format!("{context}, N = 0"),
             );
+        }
+    }
+
+    /// The fixed-width offset `r - a` of double-double radii takes the raw binary64 limbs of each
+    /// coefficient, see [`WideSeries::float_difference`], so a low limb far below its leading one
+    /// keeps its sign. A fixed hard sliver of `s = g = 1` and `W = E_cm = 2^-999` around
+    /// `a = 2^100` puts the radius `r = 2^100 - 2^-1000` at `u = -1/2`.
+    /// - At `n = 0` and `p_max = 2`, the edge order `N = 1` gives
+    ///   `φ = (e^(-u²) - e^(-1))/(1 - e^(-1))` and `φ' = -2u e^(-u²)/(1 - e^(-1))`, so
+    ///   `h_{-1} = φ = 0.65006799124…` and `h_{-2} = φ - uφ' = 1.26609034030…`.
+    /// - Along `r(t) = (2^100 - 2^-1000)(1 + t)` around `a(t) = 2^100 (1 + t)`, the position is
+    ///   `u = -(1 + t)/2`. At `n = 1` and `p_max = 2`, the edge order `N = 2` gives
+    ///   `φ = (e^(-u²) - e^(-1)(2 - u²))/(1 - 2e^(-1))`, with `h_{-1}' = φ'u'` and
+    ///   `h_{-2}' = -uφ''u'` of `h_{-2} = φ - uφ'`.
+    /// - Both match the dampers of the radius `r = 1/2` and `r(t) = (1 + t)/2` around `a = 1` and
+    ///   `a(t) = 1 + t` at `E_cm = 1`, which round nowhere.
+    ///
+    /// A [`WideFloat::new`] of each coefficient scales it by `2^-100`, which flushed the low limb
+    /// `-2^-1000` and left `u = 0`, where the dampers are `[1, 1]`.
+    #[test]
+    fn fixed_offsets_keep_the_separated_limbs_of_double_double_radii() {
+        let settings = UVLocalisationSettings {
+            sliver_width: 1.0,
+            gaussian_width: 1.0,
+            dynamic_width: false,
+            ..Default::default()
+        };
+        let (leading, step) = (exact::<Q>(pow2(100)), exact::<Q>(pow2(-1000)));
+        let radius = leading - step;
+        assert_eq!(
+            radius.0.double_double_limbs(),
+            Some([pow2(100), -pow2(-1000)])
+        );
+        let e_cm = exact::<Q>(pow2(-999));
+        let (u, slope) = (q(-0.5), q(-0.5));
+        let (inverse_e, gaussian) = ((-q(1.0)).exp(), (-(u * u)).exp());
+        let excess = gaussian - inverse_e;
+
+        let normalization = q(1.0) - inverse_e;
+        let (simple, first) = (
+            excess / normalization,
+            -q(2.0) * u * gaussian / normalization,
+        );
+        let expected = [simple, simple - u * first];
+        let raised = ThresholdDamperProfile::new(&settings, 0, 2);
+        let dampers = pole_dampers(&raised, &radius, &leading, &e_cm);
+        let reference = pole_dampers(&raised, &q(0.5), &q(1.0), &q(1.0));
+        for (index, damper) in dampers.into_iter().enumerate() {
+            let context = format!("n = 0, h_-{}", index + 1);
+            assert_relative(damper, expected[index], 1.0e-28, &context);
+            assert_relative(damper, reference[index], 1.0e-28, &context);
+        }
+        assert_reported(expected[0].into_ff64().0, 0.650_067_991_24, 1.0e-11, "h_-1");
+        assert_reported(expected[1].into_ff64().0, 1.266_090_340_30, 1.0e-11, "h_-2");
+
+        let normalization = q(1.0) - q(2.0) * inverse_e;
+        let simple = (excess - inverse_e * (q(1.0) - u * u)) / normalization;
+        let first = -q(2.0) * u * excess / normalization;
+        let second = (q(4.0) * u * u * gaussian - q(2.0) * excess) / normalization;
+        let expected = [
+            [simple, first * slope],
+            [simple - u * first, -u * second * slope],
+        ];
+        let dampers = taylor_dampers(&settings, 1, 2, [&[radius; 2], &[leading; 2]], &e_cm);
+        let reference = taylor_dampers(&settings, 1, 2, [&[q(0.5); 2], &[q(1.0); 2]], &q(1.0));
+        for (index, expected) in expected.into_iter().enumerate() {
+            for (order, expected) in expected.into_iter().enumerate() {
+                let context = format!("n = 1, h_-{} at order {order}", index + 1);
+                let actual = dampers[index].values[order];
+                assert_relative(actual, expected, 1.0e-28, &context);
+                assert_relative(actual, reference[index].values[order], 1.0e-28, &context);
+            }
+        }
+    }
+
+    /// The long division `r/a` of a dynamic width takes its determinants `r_p a₀ - r₀ a_p` from
+    /// the raw binary64 limbs of double-double coefficients, see [`WideSeries::float_quotient`],
+    /// so a low limb far below its leading one keeps its sign. Along `a(t) = 2^-1000 + 2^100 t`
+    /// and `r(t) = 1.5 a(t) + 2^-1000 t`, whose `r₁ = 1.5·2^100 + 2^-1000` has separated limbs,
+    /// a dynamic hard sliver of `s = g = 1` has the position `u = r/a - 1` of `u₀ = 1/2` and
+    /// `u' = (r₁a₀ - r₀a₁)/a₀² = 2^-2000/2^-2000 = 1`, with `1 + su₀ = 3/2`.
+    /// - At `n = p_max = 1`, the edge order `N = 1` gives `φ' = -2u e^(-u²)/(1 - e^(-1))`, so
+    ///   `h_{-1}' = φ'u' = -1.23204469811…`.
+    /// - At `n = 1` and `p_max = 2`, the edge order `N = 2` gives
+    ///   `φ = (e^(-u²) - e^(-1)(2 - u²))/(1 - 2e^(-1))`, with `h_{-1}' = φ'u'` and
+    ///   `h_{-2}' = -(2suφ' + u(1 + su)φ'')u'` of `h_{-2} = φ - u(1 + su)φ'`.
+    /// - Both match the dampers along `r(t) = 3/2 + 5t/2` around `a(t) = 1 + t`, which round
+    ///   nowhere.
+    ///
+    /// A [`WideFloat::new`] of `r₁` scales it by `2^-100`, which flushed its low limb `2^-1000`
+    /// before the determinant and left `u' = 0` and `h_{-1}' = 0`.
+    #[test]
+    fn dynamic_long_divisions_keep_the_separated_limbs_of_double_double_radii() {
+        let settings = UVLocalisationSettings {
+            sliver_width: 1.0,
+            gaussian_width: 1.0,
+            dynamic_width: true,
+            ..Default::default()
+        };
+        let (step, rate) = (exact::<Q>(pow2(-1000)), exact::<Q>(pow2(100)));
+        let threshold = [step, rate];
+        let radius = [q(1.5) * step, q(1.5) * rate + step];
+        assert_eq!(
+            radius[1].0.double_double_limbs(),
+            Some([1.5 * pow2(100), pow2(-1000)])
+        );
+        let (u, slope, lift) = (q(0.5), q(1.0), q(1.5));
+        let (inverse_e, gaussian) = ((-q(1.0)).exp(), (-(u * u)).exp());
+        let excess = gaussian - inverse_e;
+
+        let normalization = q(1.0) - inverse_e;
+        let simple = excess / normalization;
+        let first = -q(2.0) * u * gaussian / normalization;
+        let edge_order_one = vec![[simple, first * slope]];
+
+        let normalization = q(1.0) - q(2.0) * inverse_e;
+        let simple = (excess - inverse_e * (q(1.0) - u * u)) / normalization;
+        let first = -q(2.0) * u * excess / normalization;
+        let second = (q(4.0) * u * u * gaussian - q(2.0) * excess) / normalization;
+        let edge_order_two = vec![
+            [simple, first * slope],
+            [
+                simple - u * lift * first,
+                -(q(2.0) * u * first + u * lift * second) * slope,
+            ],
+        ];
+
+        for (max_pole_order, expected) in [(1, edge_order_one), (2, edge_order_two)] {
+            let dampers =
+                taylor_dampers(&settings, 1, max_pole_order, [&radius, &threshold], &q(1.0));
+            let reference = taylor_dampers(
+                &settings,
+                1,
+                max_pole_order,
+                [&[q(1.5), q(2.5)], &[q(1.0), q(1.0)]],
+                &q(1.0),
+            );
+            for (index, expected) in expected.into_iter().enumerate() {
+                for (order, expected) in expected.into_iter().enumerate() {
+                    let context = format!(
+                        "p_max = {max_pole_order}, h_-{} at order {order}",
+                        index + 1
+                    );
+                    let actual = dampers[index].values[order];
+                    assert_relative(actual, expected, 1.0e-28, &context);
+                    assert_relative(actual, reference[index].values[order], 1.0e-28, &context);
+                }
+            }
+            if max_pole_order == 1 {
+                let slope = dampers[0].values[1].into_ff64().0;
+                assert_reported(slope, -1.232_044_698_11, 1.0e-11, "h_-1'");
+            }
         }
     }
 
