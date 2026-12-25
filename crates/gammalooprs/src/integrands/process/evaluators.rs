@@ -20,7 +20,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use spenso::{
     algebra::{
-        algebraic_traits::RefOne,
+        algebraic_traits::{RefOne, RefZero},
         complex::{Complex, symbolica_traits::CompiledComplexEvaluatorSpenso},
     },
     iterators::IteratableTensor,
@@ -58,7 +58,7 @@ use std::ops::Neg;
 use std::path::Path;
 use std::time::Instant;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     ops::Deref,
     sync::{
         Arc,
@@ -102,7 +102,7 @@ use crate::{
     utils::{
         ArbPrec, F, FUN_LIB, FloatLike, GS, Length, RuntimeCache, SamplingFloat, TENSORLIB, W_,
         f128,
-        hyperdual_utils::{DualOrNot, new_from_values},
+        hyperdual_utils::{DualOrNot, new_constant, new_from_values},
     },
 };
 
@@ -536,6 +536,8 @@ pub struct EvaluatorStack {
     /// orientation channel. Physical edge directions alone do not identify a
     /// raised-energy/contact residue map.
     production_orientation_ids: Vec<OrientationID>,
+    /// Whether each runtime orientation channel can be nonzero. Empty when unknown.
+    reachable_residue_maps: Vec<bool>,
     pub single_parametric: GenericEvaluator,
     pub iterative: Option<(GenericEvaluator, usize)>,
     // pub iterative_function_map: Option<GenericEvaluator>,
@@ -694,6 +696,91 @@ impl EvaluatorStack {
             "Shared repeated scalar factors without hiding branch guards"
         );
         shared
+    }
+
+    /// Residue-map IDs whose selection can leave a nonzero prepared scalar, or
+    /// `None` when any ID can. Exact on selector structure: `sigma(k)` gives
+    /// `{k}`, zero gives `{}`, sums unite, products intersect and positive
+    /// integer powers and alias handles take the support of their base or body.
+    /// Every other node is conservatively universal.
+    fn residue_map_support<'a>(atom: &'a AliasedAtom) -> Option<BTreeSet<usize>> {
+        type Memo = HashMap<Vec<u8>, Option<BTreeSet<usize>>>;
+        fn support<'a>(
+            view: AtomView<'a>,
+            alias: &dyn Fn(&[u8]) -> Option<&'a Atom>,
+            memo: &mut Memo,
+            visiting: &mut HashSet<Vec<u8>>,
+        ) -> Option<BTreeSet<usize>> {
+            if let Some(body) = alias(view.get_data()) {
+                let key = view.get_data().to_vec();
+                if let Some(known) = memo.get(&key) {
+                    return known.clone();
+                }
+                if !visiting.insert(key.clone()) {
+                    return None;
+                }
+                let result = support(body.as_view(), alias, memo, visiting);
+                visiting.remove(&key);
+                memo.insert(key, result.clone());
+                return result;
+            }
+            match view {
+                AtomView::Num(_) if view.is_zero() => Some(BTreeSet::new()),
+                AtomView::Fun(selector)
+                    if selector.get_symbol() == OrientationID::symbol()
+                        && selector.get_nargs() == 1 =>
+                {
+                    let id = selector.iter().next().unwrap();
+                    usize::try_from(i64::try_from(id).ok()?)
+                        .ok()
+                        .map(|id| BTreeSet::from([id]))
+                }
+                AtomView::Add(sum) => sum.iter().try_fold(BTreeSet::new(), |mut acc, term| {
+                    acc.extend(support(term, alias, memo, visiting)?);
+                    Some(acc)
+                }),
+                AtomView::Mul(product) => product.iter().fold(None, |acc, factor| {
+                    match (acc, support(factor, alias, memo, visiting)) {
+                        (None, factor) => factor,
+                        (acc, None) => acc,
+                        (Some(acc), Some(factor)) => {
+                            Some(acc.intersection(&factor).copied().collect())
+                        }
+                    }
+                }),
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    match i64::try_from(exponent) {
+                        Ok(exponent) if exponent > 0 => support(base, alias, memo, visiting),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+        let aliases = atom.get_aliases();
+        let max_handle_bytes = aliases
+            .keys()
+            .map(|handle| handle.as_view().get_data().len())
+            .max()
+            .unwrap_or(0);
+        let alias = |data: &[u8]| -> Option<&'a Atom> {
+            (data.len() <= max_handle_bytes)
+                .then(|| aliases.get(data))
+                .flatten()
+        };
+        support(
+            atom.get_root().as_view(),
+            &alias,
+            &mut Memo::new(),
+            &mut HashSet::new(),
+        )
+    }
+
+    fn reaches(support: &Option<BTreeSet<usize>>, production_id: OrientationID) -> bool {
+        support
+            .as_ref()
+            .is_none_or(|support| support.contains(&production_id.0))
     }
 
     fn parametrize_residue_map_selectors<'a>(
@@ -919,8 +1006,12 @@ impl EvaluatorStack {
             .map(|(i, atom)| {
                 let mut summed = AliasedAtom::default();
                 let mut calls = Vec::with_capacity(orientations.len());
-                for (orientation, production_id) in
-                    orientations.iter().zip(production_orientation_ids)
+                // Residue maps outside the exact support select to zero.
+                let support = Self::residue_map_support(atom);
+                for (orientation, production_id) in orientations
+                    .iter()
+                    .zip(production_orientation_ids)
+                    .filter(|(_, production_id)| Self::reaches(&support, **production_id))
                 {
                     let (root, aliases) =
                         Self::select_orientation(atom, orientation, *production_id)
@@ -1048,25 +1139,44 @@ impl EvaluatorStack {
         // Shared numerator bodies remain in the function map.
         let started = std::time::Instant::now();
         let mut selected_alias_bodies = 0;
+        let mut skipped_residue_maps = 0;
         let sum = atoms
             .iter()
             .map(|atom| {
-                orientations
+                // Skip residue maps outside the exact support, then add all
+                // selected roots at once instead of re-normalizing and copying
+                // the alias map once per orientation.
+                let support = Self::residue_map_support(atom);
+                let selected = orientations
                     .iter()
                     .zip(production_orientation_ids)
+                    .filter(|(_, production_id)| {
+                        let reached = Self::reaches(&support, **production_id);
+                        skipped_residue_maps += usize::from(!reached);
+                        reached
+                    })
                     .map(|(orientation, production_id)| {
-                        let selected = Self::select_orientation(atom, orientation, *production_id);
-                        selected_alias_bodies += selected.get_aliases().len();
-                        selected
+                        Self::select_orientation(atom, orientation, *production_id)
                     })
-                    .fold(AliasedAtom::default(), |acc, atom| {
-                        acc.try_add(&atom).unwrap()
-                    })
+                    .collect::<Vec<_>>();
+                let mut summed =
+                    AliasedAtom::from(Atom::sum(selected.iter().map(AliasedAtom::get_root)));
+                for selected in selected {
+                    let (_, aliases) = selected.into_inner_with_aliases();
+                    selected_alias_bodies += aliases.len();
+                    for (alias, body) in aliases {
+                        // Scoped handles are unique per residue map; equal
+                        // bodies are shared and conflicting ones panic.
+                        summed.register_alias(alias, body);
+                    }
+                }
+                summed
             })
             .collect::<Vec<_>>();
         crate::debug_tags!(#generation, #profile, #compile, #summary;
             stage = "evaluator_summed_orientation_selection_done",
             atom_count = atoms.len(), orientation_count = orientations.len(),
+            skipped_residue_maps,
             candidate_alias_bodies = atoms.iter().map(|atom| atom.get_aliases().len()).sum::<usize>()
                 * orientations.len().min(production_orientation_ids.len()),
             selected_alias_bodies,
@@ -2809,6 +2919,22 @@ impl EvaluatorStack {
             "Evaluator timing milestone"
         );
 
+        // SingleParametric evaluates every residue map separately. Those outside
+        // the exact support of all scalars evaluate to zero and are skipped.
+        let supports = parsed_atoms
+            .iter()
+            .map(Self::residue_map_support)
+            .collect::<Vec<_>>();
+        let reachable_residue_maps = production_orientation_ids
+            .iter()
+            .map(|id| supports.iter().any(|support| Self::reaches(support, *id)))
+            .collect::<Vec<_>>();
+        crate::debug_tags!(#generation, #profile, #compile, #summary;
+            stage = "evaluator_stack_residue_map_support",
+            orientation_count = orientations.len(),
+            reachable = reachable_residue_maps.iter().filter(|reached| **reached).count(),
+            "Computed exact residue-map support"
+        );
         let symbolica_started = std::time::Instant::now();
         let iterative_started = std::time::Instant::now();
         let iterative = if settings.iterative_orientation_optimization {
@@ -2922,6 +3048,7 @@ impl EvaluatorStack {
             EvaluatorStack {
                 explicit_orientation_sum_only: false,
                 production_orientation_ids: production_orientation_ids.to_vec(),
+                reachable_residue_maps,
                 single_parametric,
                 iterative,
                 summed_function_map,
@@ -2942,6 +3069,15 @@ impl EvaluatorStack {
     {
         let mut result: Option<Vec<DualOrNot<Complex<F<T>>>>> = None;
         for (orientation_id, e) in orientations.iter() {
+            // Unreachable residue maps evaluate to exact zeros.
+            if !self
+                .reachable_residue_maps
+                .get(usize::from(orientation_id))
+                .copied()
+                .unwrap_or(true)
+            {
+                continue;
+            }
             input.set_residue_map_id(self.production_orientation_ids[usize::from(orientation_id)]);
             input.set_orientation_values(e);
             let output = evaluate_evaluator(
@@ -2957,7 +3093,29 @@ impl EvaluatorStack {
                 result = Some(output)
             }
         }
-        result.unwrap()
+        // No requested residue map can be nonzero, or none was requested.
+        result.unwrap_or_else(|| {
+            let zero = input
+                .as_slice()
+                .first()
+                .map_or_else(|| Complex::new_re(F::new_zero()), RefZero::ref_zero);
+            self.zero_parametric_output(zero)
+        })
+    }
+
+    /// Exact zeros in the output shape of the SingleParametric evaluator.
+    fn zero_parametric_output<T: FloatLike>(
+        &self,
+        zero: Complex<F<T>>,
+    ) -> Vec<DualOrNot<Complex<F<T>>>> {
+        let value = match &self.single_parametric.dual_shape {
+            Some(shape) => DualOrNot::Dual(new_constant(
+                &HyperDual::<Complex<F<T>>>::new(shape.clone()),
+                &zero,
+            )),
+            None => DualOrNot::NonDual(zero),
+        };
+        vec![value; self.single_parametric.exprs_len]
     }
 
     fn evaluate_iterative<'a, T: FloatLike>(
@@ -7379,6 +7537,351 @@ mod tests {
                             .unwrap()
                     ),
                     Complex::new_re(F(17.0))
+                );
+            }
+        }
+    }
+
+    fn residue_map_test_builder(additional: &[Atom], edges: usize) -> (ParamBuilder, usize) {
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.residue_map_id = ParamValuePairs::default_from_symbol(GS.residue_map_id);
+        builder.pairs.orientations = (0..edges).map(|edge| GS.sign(EdgeIndex(edge))).collect();
+        builder.pairs.additional_params = additional.iter().cloned().collect();
+        let parameter_count = builder.pairs.update_ranges();
+        builder.values = vec![vec![Complex::new_re(F(0.0)); parameter_count]];
+        (builder, parameter_count)
+    }
+
+    /// Dual-layout inputs with every additional parameter set to `value` and
+    /// seeded in the first derivative direction.
+    fn residue_map_test_input<T: FloatLike>(
+        builder: &ParamBuilder,
+        parameter_count: usize,
+        dual_len: usize,
+        value: f64,
+    ) -> InputParams<'static, T> {
+        let mut values = vec![Complex::new_re(F::<T>::from_f64(0.0)); parameter_count * dual_len];
+        for parameter in builder.pairs.additional_params.value_range.clone() {
+            values[parameter * dual_len] = Complex::new_re(F::<T>::from_f64(value));
+            if dual_len > 1 {
+                values[parameter * dual_len + 1] = Complex::new_re(F::<T>::from_f64(1.0));
+            }
+        }
+        InputParams {
+            values: SliceMut::Owned(values),
+            residue_map_id_start: builder.pairs.residue_map_id.value_range.start,
+            orientations_start: builder.pairs.orientations.value_range.start,
+            multiplicative_offset: dual_len,
+        }
+    }
+
+    #[test]
+    fn residue_map_support_is_conservative_for_every_selector_shape() {
+        test_initialise().unwrap();
+        let [x, y] =
+            ["x", "y"].map(|name| Atom::var(symbol!(&format!("evaluator_test::support_{name}"))));
+        let sigma = |id: usize| OrientationID(id).atom();
+        let selector = OrientationID::symbol();
+        let opaque = symbol!("evaluator_test::support_opaque");
+        let alias = symbol!("evaluator_test::support_alias");
+        let [s0, s1] = [0, 1].map(|edge| GS.sign(EdgeIndex(edge)));
+        // Duplicate physical orientations and an undirected edge: physical
+        // signs alone do not identify the residue map.
+        let orientations = [
+            EdgeVec::from_iter([Orientation::Reversed, Orientation::Undirected]),
+            EdgeVec::from_iter([Orientation::Default, Orientation::Undirected]),
+            EdgeVec::from_iter([Orientation::Default, Orientation::Undirected]),
+            EdgeVec::from_iter([Orientation::Undirected, Orientation::Default]),
+        ];
+        let production_ids = [4, 9, 12, 15].map(OrientationID);
+        let support = |ids: &[usize]| Some(ids.iter().copied().collect::<BTreeSet<_>>());
+
+        let mut aliased = AliasedAtom::from(function!(alias, 0) + sigma(15) * &y);
+        aliased.register_alias(function!(alias, 0), sigma(4) * function!(alias, 1));
+        aliased.register_alias(function!(alias, 1), &x * &s1 + &s0);
+        let cases = [
+            (AliasedAtom::from(Atom::Zero), support(&[])),
+            (AliasedAtom::from(sigma(4) * &x), support(&[4])),
+            (
+                AliasedAtom::from(sigma(4) * &x + sigma(12) * &y * &s0),
+                support(&[4, 12]),
+            ),
+            // Products intersect, also through a sum and a positive power.
+            (
+                AliasedAtom::from(sigma(9) * (sigma(9) * &x + sigma(15) * &y)),
+                support(&[9]),
+            ),
+            (
+                AliasedAtom::from((sigma(4) * &x + sigma(9)).pow(3)),
+                support(&[4, 9]),
+            ),
+            // Inverses, roots and zeroth powers do not vanish with their base.
+            (AliasedAtom::from((sigma(4) * &x + sigma(9)).pow(-1)), None),
+            (
+                AliasedAtom::from((sigma(4) * &x + &y).pow(Atom::num((1, 2)))),
+                None,
+            ),
+            (
+                AliasedAtom::from(sigma(12) * (sigma(4) * &x + sigma(9)).pow(-2)),
+                support(&[12]),
+            ),
+            // Opaque functions are universal.
+            (AliasedAtom::from(function!(opaque, sigma(4))), None),
+            (
+                AliasedAtom::from(sigma(4) * function!(opaque, sigma(9))),
+                support(&[4]),
+            ),
+            // Malformed selectors are universal.
+            (
+                AliasedAtom::from(function!(selector, Atom::num((1, 2))) * &x),
+                None,
+            ),
+            (AliasedAtom::from(function!(selector, -1) * &x), None),
+            (AliasedAtom::from(function!(selector, 4, 9) * &x), None),
+            (aliased, support(&[4, 15])),
+        ];
+        // Runtime guards are lazy: a vanishing owner is zero whatever its
+        // inverse selects to. Model that by keeping inverses opaque.
+        let lazy = symbol!("evaluator_test::support_lazy_inverse");
+        let lazy_inverses = |atom: &AliasedAtom| {
+            let mut lazy_atom = AliasedAtom::from(atom.get_root().replace_map(|view, _, out| {
+                if let AtomView::Pow(power) = view
+                    && !i64::try_from(power.get_exp()).is_ok_and(|exponent| exponent > 0)
+                {
+                    **out = function!(lazy, view.to_owned());
+                }
+            }));
+            for (handle, body) in atom.get_aliases() {
+                lazy_atom.register_alias(handle.clone(), body.clone());
+            }
+            lazy_atom
+        };
+        for (atom, expected) in cases {
+            let predicted = EvaluatorStack::residue_map_support(&atom);
+            assert_eq!(predicted, expected, "support of {}", atom.get_root());
+            let lazy_atom = lazy_inverses(&atom);
+            for (orientation, production_id) in orientations.iter().zip(production_ids) {
+                if !EvaluatorStack::reaches(&predicted, production_id) {
+                    let selected =
+                        EvaluatorStack::select_orientation(&lazy_atom, orientation, production_id);
+                    assert_eq!(
+                        selected.into_inner(),
+                        Atom::Zero,
+                        "{} at residue map {}",
+                        atom.get_root(),
+                        production_id.0
+                    );
+                }
+            }
+        }
+
+        // Alias cycles terminate and treat the cyclic dependency as universal.
+        let mut cyclic = AliasedAtom::from(function!(alias, 2));
+        cyclic.register_alias(function!(alias, 2), sigma(4) * function!(alias, 3));
+        cyclic.register_alias(function!(alias, 3), function!(alias, 2) + &x);
+        assert_eq!(EvaluatorStack::residue_map_support(&cyclic), support(&[4]));
+        let mut self_cycle = AliasedAtom::from(function!(alias, 4));
+        self_cycle.register_alias(function!(alias, 4), function!(alias, 4) + &x);
+        assert_eq!(EvaluatorStack::residue_map_support(&self_cycle), None);
+    }
+
+    #[test]
+    fn unreachable_residue_maps_skip_selected_inactive_inverses() {
+        test_initialise().unwrap();
+        let [a, b] = ["a", "b"]
+            .map(|name| Atom::var(symbol!(&format!("evaluator_test::inactive_inverse_{name}"))));
+        let production_ids = [1, 2, 3].map(OrientationID);
+        let sigma = |index: usize| production_ids[index].atom();
+        // At residue map 3 the inverse selects to 0^-1 while its owner selects
+        // to zero: the channel is unreachable and must contribute exactly 0.
+        let atom = sigma(0) * (sigma(0) * &a + sigma(1) * &b).pow(-1);
+        assert_eq!(
+            EvaluatorStack::residue_map_support(&AliasedAtom::from(atom.clone())),
+            Some(BTreeSet::from([1]))
+        );
+        let (builder, parameter_count) = residue_map_test_builder(&[a, b], 1);
+        let orientations = TiVec::<OrientationID, _>::from_iter(
+            [Orientation::Default; 3].map(|orientation| EdgeVec::from_iter([orientation])),
+        );
+        let settings = EvaluatorSettings {
+            iterative_orientation_optimization: false,
+            summed: true,
+            summed_function_map: true,
+            ..Default::default()
+        };
+        let (mut stack, _) = EvaluatorStack::new_with_timings(
+            std::slice::from_ref(&atom),
+            &builder,
+            &[],
+            &orientations.raw,
+            &production_ids,
+            None,
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(stack.reachable_residue_maps, [true, false, false]);
+        let make_input = || residue_map_test_input::<f64>(&builder, parameter_count, 1, 2.0);
+        let mut metadata = EvaluationMetaData::new_empty();
+        for (index, expected) in [0.5, 0.0, 0.0].into_iter().enumerate() {
+            let single = SingleOrAllOrientations::Single {
+                orientation: &orientations[OrientationID(index)],
+                id: OrientationID(index),
+            };
+            assert_eq!(
+                scalar_value(stack.evaluate_parametric(make_input(), single, &mut metadata)),
+                Complex::new_re(F(expected))
+            );
+        }
+        let filter = SubSet::full(orientations.len());
+        let all = SingleOrAllOrientations::All {
+            all: &orientations,
+            filter: &filter,
+        };
+        for method in [
+            EvaluatorMethod::SingleParametric,
+            EvaluatorMethod::SummedFunctionMap,
+            EvaluatorMethod::Summed,
+        ] {
+            let mut runtime_settings = RuntimeSettings::default();
+            runtime_settings.general.evaluator_method = method;
+            assert_eq!(
+                scalar_value(
+                    stack
+                        .evaluate(make_input(), all, &runtime_settings, &mut metadata)
+                        .unwrap()
+                ),
+                Complex::new_re(F(0.5))
+            );
+        }
+    }
+
+    #[test]
+    fn unreachable_residue_maps_evaluate_to_shaped_zeros() {
+        fn check<T: FloatLike>(
+            stack: &mut EvaluatorStack,
+            orientations: &TiVec<OrientationID, EdgeVec<Orientation>>,
+            make_input: impl Fn() -> InputParams<'static, T>,
+            dual_len: usize,
+        ) {
+            let mut metadata = EvaluationMetaData::new_empty();
+            let assert_zeros = |values: Vec<DualOrNot<Complex<F<T>>>>| {
+                assert_eq!(values.len(), 2);
+                for value in values {
+                    let components = match value {
+                        DualOrNot::Dual(dual) => dual.values,
+                        DualOrNot::NonDual(value) => vec![value],
+                    };
+                    assert_eq!(components.len(), dual_len);
+                    assert!(components.iter().all(|v| *v == v.ref_zero()));
+                }
+            };
+            let unreachable = SingleOrAllOrientations::Single {
+                orientation: &orientations[OrientationID(1)],
+                id: OrientationID(1),
+            };
+            assert_zeros(stack.evaluate_parametric(make_input(), unreachable, &mut metadata));
+            let mut filter = SubSet::empty(orientations.len());
+            assert_zeros(stack.evaluate_parametric(
+                make_input(),
+                SingleOrAllOrientations::All {
+                    all: orientations,
+                    filter: &filter,
+                },
+                &mut metadata,
+            ));
+            linnet::half_edge::subgraph::ModifySubSet::add(&mut filter, OrientationID(1));
+            assert_zeros(stack.evaluate_parametric(
+                make_input(),
+                SingleOrAllOrientations::All {
+                    all: orientations,
+                    filter: &filter,
+                },
+                &mut metadata,
+            ));
+            if stack.reachable_residue_maps[0] {
+                // The reachable channel keeps the same output shape.
+                let reachable = SingleOrAllOrientations::Single {
+                    orientation: &orientations[OrientationID(0)],
+                    id: OrientationID(0),
+                };
+                let values = stack.evaluate_parametric(make_input(), reachable, &mut metadata);
+                assert_eq!(values.len(), 2);
+                for value in values {
+                    let length = match value {
+                        DualOrNot::Dual(dual) => dual.values.len(),
+                        DualOrNot::NonDual(_) => 1,
+                    };
+                    assert_eq!(length, dual_len);
+                }
+            } else {
+                assert_zeros(stack.evaluate_parametric(
+                    make_input(),
+                    SingleOrAllOrientations::All {
+                        all: orientations,
+                        filter: &SubSet::full(orientations.len()),
+                    },
+                    &mut metadata,
+                ));
+            }
+        }
+
+        test_initialise().unwrap();
+        let x = Atom::var(symbol!("evaluator_test::shaped_zero_x"));
+        let selected = OrientationID(4).atom();
+        let atoms = [
+            &selected * (&x + 2) * GS.sign(EdgeIndex(0)),
+            &selected * &x * &x,
+        ];
+        let (builder, parameter_count) = residue_map_test_builder(std::slice::from_ref(&x), 1);
+        let orientations = TiVec::<OrientationID, _>::from_iter([
+            EdgeVec::from_iter([Orientation::Default]),
+            EdgeVec::from_iter([Orientation::Reversed]),
+        ]);
+        let settings = EvaluatorSettings {
+            iterative_orientation_optimization: false,
+            summed: false,
+            summed_function_map: false,
+            ..Default::default()
+        };
+        for dual_shape in [
+            None,
+            Some(crate::utils::hyperdual_utils::simple_n_deriv_shape(1)),
+        ] {
+            let dual_len = dual_shape.as_ref().map_or(1, Vec::len);
+            // Either only the second channel is unreachable, or both are.
+            for production_ids in [[4, 9], [9, 12]].map(|ids| ids.map(OrientationID)) {
+                let (mut stack, _) = EvaluatorStack::new_with_timings(
+                    &atoms,
+                    &builder,
+                    &[],
+                    &orientations.raw,
+                    &production_ids,
+                    dual_shape.clone(),
+                    &settings,
+                )
+                .unwrap();
+                assert_eq!(
+                    stack.reachable_residue_maps,
+                    [production_ids[0] == OrientationID(4), false]
+                );
+                let builder = &builder;
+                check::<f64>(
+                    &mut stack,
+                    &orientations,
+                    || residue_map_test_input(builder, parameter_count, dual_len, 3.0),
+                    dual_len,
+                );
+                check::<f128>(
+                    &mut stack,
+                    &orientations,
+                    || residue_map_test_input(builder, parameter_count, dual_len, 3.0),
+                    dual_len,
+                );
+                check::<ArbPrec>(
+                    &mut stack,
+                    &orientations,
+                    || residue_map_test_input(builder, parameter_count, dual_len, 3.0),
+                    dual_len,
                 );
             }
         }

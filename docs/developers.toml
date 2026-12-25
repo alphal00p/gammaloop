@@ -147,7 +147,9 @@ anchor = "fn load_selected_at_revision("
 # persist which model parameters were complex at generation; version 32 keeps version 31's
 # `integrand/format.toml` LU threshold helper layout tag, and architecture-current documents
 # rejecting states through version 31.
-digest = "3247ff88db1841580f0e0b8dcb28833590517b74"
+# Reviewed 2026-12-25: version 32 also persists `EvaluatorStack::reachable_residue_maps`, the
+# conservative residue-map support used to skip unreachable orientation channels.
+digest = "1b34ffdd2018fa7c47e66ee11e731550c01761bd"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
