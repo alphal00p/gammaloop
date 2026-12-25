@@ -1,4 +1,4 @@
-"""Shared native/installed contract for Request hook registration."""
+"""Shared native/installed contract for AmplitudeRequest hook registration."""
 
 import gc
 import json
@@ -30,18 +30,18 @@ def _check_request_decorators(fk, model_json):
     model = fk.Model.from_json(model_json)
     process = model.process([1000], [1000, 1000])
     criteria = {
-        "loops": fk.Loops.total(1),
-        "restrict": fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        "topology": fk.TopologyRules(max_vertices=3),
+        "loops": fk.diagram.Loops.total(1),
+        "restrict": fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        "topology": fk.diagram.TopologyRules(max_vertices=3),
     }
 
     def request():
-        return process.amplitude(**criteria)
+        return process.amplitude_request(**criteria)
 
     def effective(spec):
         text = repr(spec)
-        assert text.startswith("Request(") and text.endswith(")")
-        return json.loads(text[8:-1])
+        assert text.startswith("AmplitudeRequest(") and text.endswith(")")
+        return json.loads(text[len("AmplitudeRequest(") : -1])
 
     caller = threading.get_ident()
     baseline = request().count().diagrams
@@ -52,6 +52,7 @@ def _check_request_decorators(fk, model_json):
         initial[name] for name in ("prune_skeletons", "prune_dressings", "select")
     )
     assert not initial["check_heredity"]
+    _check_keyword_hooks(process, criteria, baseline, effective)
     threads = {
         name: set()
         for name in ("SkeletonView", "DressingView", "GenerationDiagramView")
@@ -94,7 +95,7 @@ def _check_request_decorators(fk, model_json):
         "select": False,
     }
     progress_threads = set()
-    run = fk.Run(
+    run = fk.diagram.Run(
         threads=2, progress=lambda p: progress_threads.add(threading.get_ident())
     )
     assert "progress=callable" in repr(run) and "thread_safe=false" in repr(run)
@@ -153,7 +154,7 @@ def _check_request_decorators(fk, model_json):
 
             getattr(current, hook)(thread_safe=worker)(fail)
             try:
-                current.generate(run=fk.Run(threads=2))
+                current.generate(run=fk.diagram.Run(threads=2))
             except RuntimeError as error:
                 assert error is expected
             else:
@@ -161,7 +162,7 @@ def _check_request_decorators(fk, model_json):
             assert calls == [1]
             current = request()
             calls.clear()
-            token = fk.CancellationToken()
+            token = fk.diagram.CancellationToken()
 
             def cancel(view, calls=calls, token=token):
                 calls.append(1)
@@ -169,7 +170,7 @@ def _check_request_decorators(fk, model_json):
                 return True
 
             getattr(current, hook)(thread_safe=worker)(cancel)
-            cancelled = current.count(run=fk.Run(threads=2, cancellation=token))
+            cancelled = current.count(run=fk.diagram.Run(threads=2, cancellation=token))
             assert calls == [1] and not cancelled.complete
 
     # Re-registering from an active callback reports a Python borrow error, never a panic.
@@ -189,7 +190,7 @@ def _check_request_decorators(fk, model_json):
     current.prune_skeletons(lambda view: True)
     assert current.count().diagrams == baseline
 
-    # functools.partial owns parameterized registration and is collected with existing Request GC.
+    # functools.partial owns parameterized registration and is collected with existing request GC.
     def cycle():
         current = request()
         decorator = current.prune_dressings(thread_safe=True)
@@ -213,11 +214,11 @@ def _check_request_decorators(fk, model_json):
     ):
         # Two possible internal fields create actual partial assignments. A singleton
         # rule has only complete decisions and cannot witness non-hereditary pruning.
-        current = process.amplitude(
+        current = process.amplitude_request(
             **(
                 criteria
                 | {
-                    "restrict": fk.Restrict().only_vertices(
+                    "restrict": fk.diagram.Restrict().only_vertices(
                         ["V_3_SCALAR_000", "V_3_SCALAR_011"]
                     )
                 }
@@ -239,17 +240,89 @@ def _check_request_decorators(fk, model_json):
             return False
 
         if not (request_check or run_check):
-            counts = current.count(run=fk.Run(check_heredity=False))
+            counts = current.count(run=fk.diagram.Run(check_heredity=False))
             assert counts.complete and counts.diagrams == 0
             assert decisions and not any(decisions)
             continue
         try:
-            current.count(run=fk.Run(check_heredity=run_check))
-        except fk.GenerationError as error:
+            current.count(run=fk.diagram.Run(check_heredity=run_check))
+        except fk.diagram.GenerationError as error:
             assert "hereditary" in str(error)
             assert False in decisions and True in decisions
         else:
             raise AssertionError("request/Run heredity preference was ignored")
+
+
+HOOK_VIEWS = {
+    "prune_skeletons": "SkeletonView",
+    "prune_dressings": "DressingView",
+    "select": "GenerationDiagramView",
+}
+
+
+def _check_keyword_hooks(process, criteria, baseline, effective):
+    """Request keywords register the same in-flight filters as the decorators."""
+    caller = threading.get_ident()
+    for hook, view_type in HOOK_VIEWS.items():
+        seen = []
+
+        def keep(view, seen=seen):
+            seen.append((type(view).__name__, threading.get_ident()))
+            return True
+
+        current = process.amplitude_request(**criteria, **{hook: keep})
+        state = effective(current)
+        assert state[hook], state
+        assert not any(state[other] for other in HOOK_VIEWS if other != hook), state
+        assert not state["thread_safe_hooks"][hook]
+        assert current.count().diagrams == baseline
+        # Keyword hooks are unmarked: they see only their own scoped view, on the caller.
+        assert seen and set(seen) == {(view_type, caller)}, seen
+
+        rejecting = process.amplitude_request(**criteria, **{hook: lambda view: False})
+        assert rejecting.count().diagrams == 0
+        # A later decorator registration replaces the keyword hook.
+        assert getattr(rejecting, hook)(keep) is keep
+        assert rejecting.count().diagrams == baseline
+
+        # Non-callables fail at the argument boundary and name the offending parameter.
+        for bad in (object(), 42, "keep"):
+            try:
+                process.amplitude_request(**criteria, **{hook: bad})
+            except TypeError as error:
+                message = str(error)
+                assert message.startswith(f"argument '{hook}': "), message
+                assert "callable" in message, message
+            else:
+                raise AssertionError(f"non-callable {hook}= keyword accepted")
+            try:
+                getattr(process.amplitude_request(**criteria), hook)(bad)
+            except TypeError as error:
+                message = str(error)
+                assert message.startswith("argument 'callback': "), message
+                assert "callable" in message, message
+            else:
+                raise AssertionError(f"non-callable {hook} decorator accepted")
+
+    # All three keywords compose; every in-flight stage is consulted exactly as registered.
+    stages = []
+
+    def stage(view):
+        stages.append(type(view).__name__)
+        return True
+
+    combined = process.amplitude_request(
+        **criteria, prune_skeletons=stage, prune_dressings=stage, select=stage
+    )
+    assert all(effective(combined)[hook] for hook in HOOK_VIEWS)
+    assert combined.count().diagrams == baseline
+    assert set(stages) == set(HOOK_VIEWS.values()), stages
+    # Explicit None keeps the request unfiltered.
+    unfiltered = process.amplitude_request(
+        **criteria, prune_skeletons=None, prune_dressings=None, select=None
+    )
+    assert not any(effective(unfiltered)[hook] for hook in HOOK_VIEWS)
+    assert unfiltered.count().diagrams == baseline
 
 
 if __name__ == "__main__":

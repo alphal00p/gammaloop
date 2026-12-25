@@ -71,13 +71,7 @@ class DocumentationCellsTest(unittest.TestCase):
             root = Path(directory)
             stubs = root / "docs/api/python"
             stubs.mkdir(parents=True)
-            for name in (
-                "linnet-graph",
-                "feynkit-community",
-                "spynso3",
-                "vakint-community",
-                "gammaloop-python",
-            ):
+            for name in cells.PYTHON_REFERENCE_STUBS:
                 (stubs / (name + ".pyi")).write_text("")
             (stubs / "feynkit-community.pyi").write_text('''
 class Matrix:
@@ -186,7 +180,12 @@ class Matrix:
             root = Path(directory)
             api = root / "docs/api/python"
             api.mkdir(parents=True)
-            for name in ("linnet-graph.pyi", "feynkit-community.pyi", "spynso3.pyi"):
+            for name in (
+                "linnet-graph.pyi",
+                "feynkit-community.pyi",
+                *(f"hepkit-{name}.pyi" for name in cells.HEPKIT_SUBMODULES),
+                "spynso3.pyi",
+            ):
                 (api / name).write_text(f"# {name}\n")
             symbolica_stub = root / "symbolica.pyi"
             symbolica_stub.write_text("class Expression: ...\n")
@@ -203,6 +202,13 @@ class Matrix:
                 stubs["symbolica/community/hepkit/__init__.pyi"],
                 "# feynkit-community.pyi\n",
             )
+            # The package stub re-exports its domain submodules, so type checking
+            # resolves each one from its own generated stub.
+            for name in cells.HEPKIT_SUBMODULES:
+                self.assertEqual(
+                    stubs[f"symbolica/community/hepkit/{name}.pyi"],
+                    f"# hepkit-{name}.pyi\n",
+                )
 
     def test_python_worker_runtime_supports_display_and_mathml_pager(self):
         worker_js = (

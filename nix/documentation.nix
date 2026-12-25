@@ -451,7 +451,10 @@ let
         (workspaceRoot + "/pyproject.toml")
         (workspaceRoot + "/crates/linnet-py/python/symbolica/community/graph/__init__.pyi")
         (workspaceRoot + "/crates/linnet-py/python/symbolica/community/graph/__init__.py")
-        (workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi")
+        # The package stub and one stub per HEPKit domain submodule.
+        (lib.fileset.fileFilter (file: file.hasExt "pyi") (
+          workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit"
+        ))
         (workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit/__init__.py")
         (workspaceRoot + "/examples/notebooks/symbolica-host/python/symbolica/community/__init__.pyi")
         (
@@ -493,6 +496,14 @@ let
   documentationRegistry = builtins.fromTOML (
     builtins.readFile (workspaceRoot + "/docs/products/registry.toml")
   );
+  # FeynKit documents the HEPKit package front door and each domain submodule as
+  # separate Python components, all exported by the `feynkit` inventory.
+  feynkitPythonComponents = map (component: component.id) (
+    lib.findSingle (product: product.id == "feynkit")
+      (throw "the documentation registry has no FeynKit product")
+      (throw "the documentation registry has several FeynKit products")
+      documentationRegistry.product
+  ).python_components;
   alphal00pDocsCargoTargetRoot = "target/alphal00p-docs-rustdoc";
   alphal00pDocsCargoTarget = "${alphal00pDocsCargoTargetRoot}/cargo-target-v1";
   alphal00pDocsCargoArgs = ciArgs // {
@@ -758,7 +769,9 @@ let
     cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features linnet -- linnet-graph docs/api/python/linnet-graph.pyi --check
     cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features spenso -- spynso3 docs/api/python/spynso3.pyi --check
     cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features vakint -- vakint-community docs/api/python/vakint-community.pyi --check
-    cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features feynkit -- feynkit-community docs/api/python/feynkit-community.pyi --check
+    ${lib.concatMapStringsSep "\n" (component: ''
+      cargo run --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features feynkit -- ${component} docs/api/python/${component}.pyi --check
+    '') feynkitPythonComponents}
     cargo test --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features gammaloop
     cargo test --locked --profile ${docsCargoProfile} -p alphal00p-docs-python-exporter --features linnet
     '' else ''
@@ -768,13 +781,12 @@ let
       ${staticDocs.examples}
       ${lib.concatMapStringsSep "\n" ({ feature, component }: ''
         ${staticDocs.exporter feature} ${component} docs/api/python/${component}.pyi --check
-      '') [
+      '') ([
         { feature = "gammaloop"; component = "gammaloop-python"; }
         { feature = "linnet"; component = "linnet-graph"; }
         { feature = "spenso"; component = "spynso3"; }
         { feature = "vakint"; component = "vakint-community"; }
-        { feature = "feynkit"; component = "feynkit-community"; }
-      ]}
+      ] ++ map (component: { feature = "feynkit"; inherit component; }) feynkitPythonComponents)}
       ${staticDocs.exporterTest "gammaloop"}
       ${staticDocs.exporterTest "linnet"}
       test -d ${staticDocs.notebookClippy}
@@ -1011,7 +1023,9 @@ let
       for component in feynkit feynkit_amplitude feynkit_model feynkit_ufo feynkit_kinematics feynkit_graph feynkit_generator feynkit_cff feynkit_tensor; do
         test -s "$out/products/feynkit/latest/reference/rust/$component/index.html"
       done
-      test -s "$out/products/feynkit/latest/reference/python/feynkit-community/index.html"
+      for component in ${lib.escapeShellArgs feynkitPythonComponents}; do
+        test -s "$out/products/feynkit/latest/reference/python/$component/index.html"
+      done
       test -s "$out/products/gammaloop/latest/reference/rust/theme.css"
       for product in gammaloop linnet spenso idenso vakint feynkit; do
         cmp ${workspaceRoot + "/docs/assets/rustdoc.css"} "$out/products/$product/latest/reference/rust/theme.css"

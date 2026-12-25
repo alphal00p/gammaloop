@@ -9,13 +9,13 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> style = hep.DiagramStyle(show_momentum=True)
+/// >>> style = hep.diagram.DiagramStyle(show_momentum=True)
 /// >>> style.show_momentum
 /// True
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramStyle",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object,
     get_all
@@ -26,49 +26,49 @@ pub struct PyDiagramStyle {
     ///
     /// Examples
     /// --------
-    /// >>> hep.DiagramStyle(show_particle=True).show_particle
+    /// >>> hep.diagram.DiagramStyle(show_particle=True).show_particle
     /// True
     show_particle: Option<bool>,
     /// Show momentum labels; None follows the render request.
     ///
     /// Examples
     /// --------
-    /// >>> hep.DiagramStyle(show_momentum=True).show_momentum
+    /// >>> hep.diagram.DiagramStyle(show_momentum=True).show_momentum
     /// True
     show_momentum: Option<bool>,
     /// Show the physical edge indices.
     ///
     /// Examples
     /// --------
-    /// >>> hep.DiagramStyle(show_edge_index=True).show_edge_index
+    /// >>> hep.diagram.DiagramStyle(show_edge_index=True).show_edge_index
     /// True
     show_edge_index: Option<bool>,
     /// Show the physical vertex indices.
     ///
     /// Examples
     /// --------
-    /// >>> hep.DiagramStyle(show_node_index=True).show_node_index
+    /// >>> hep.diagram.DiagramStyle(show_node_index=True).show_node_index
     /// True
     show_node_index: Option<bool>,
     /// Draw momentum arrows beside particle lines.
     ///
     /// Examples
     /// --------
-    /// >>> hep.DiagramStyle(momentum_arrows=True).momentum_arrows
+    /// >>> hep.diagram.DiagramStyle(momentum_arrows=True).momentum_arrows
     /// True
     momentum_arrows: Option<bool>,
     /// Separate the incoming states of a cross-section drawing.
     ///
     /// Examples
     /// --------
-    /// >>> hep.DiagramStyle(split_initial_state=True).split_initial_state
+    /// >>> hep.diagram.DiagramStyle(split_initial_state=True).split_initial_state
     /// True
     split_initial_state: Option<bool>,
     /// Show both vertex and edge indices unless individually overridden.
     ///
     /// Examples
     /// --------
-    /// >>> hep.DiagramStyle(debug=True).debug
+    /// >>> hep.diagram.DiagramStyle(debug=True).debug
     /// True
     debug: Option<bool>,
 }
@@ -79,7 +79,7 @@ impl PyDiagramStyle {
     ///
     /// Examples
     /// --------
-    /// >>> style = hep.DiagramStyle(show_particle=False, show_momentum=True)
+    /// >>> style = hep.diagram.DiagramStyle(show_particle=False, show_momentum=True)
     ///
     /// Parameters
     /// ----------
@@ -123,7 +123,7 @@ impl PyDiagramStyle {
     ///
     /// Examples
     /// --------
-    /// >>> repr(hep.DiagramStyle())
+    /// >>> repr(hep.diagram.DiagramStyle())
     /// 'DiagramStyle()'
     fn __repr__(&self) -> String {
         let fields = [

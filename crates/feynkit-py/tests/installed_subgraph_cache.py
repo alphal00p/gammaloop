@@ -12,21 +12,22 @@ from symbolica.community.graph import Bridges
 model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 diagram = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
-    .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+    .amplitude_request(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=3,
             self_loops=True,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
-    .generate(run=fk.Run(progress="auto"))
-    .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    .generate(run=fk.diagram.Run(progress="auto"))
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams[0]
 )
@@ -57,21 +58,24 @@ for first_caller in ("parent", "view"):
 # Native cut factories can create views before any graph has been exported.
 cross_section = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
-    .cross_section(
-        loops=fk.Loops.forward(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+    .cross_section_request(
+        loops=fk.diagram.Loops.forward(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=2,
             self_loops=True,
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
-        cuts=fk.Cuts(blobs=fk.Range.exact(1), spectators=fk.Range.exact(0)),
+        cuts=fk.diagram.Cuts(
+            blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
+        ),
     )
-    .generate(run=fk.Run(progress="auto"))
-    .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    .generate(run=fk.diagram.Run(progress="auto"))
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams[0]
 )

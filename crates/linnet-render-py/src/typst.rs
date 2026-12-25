@@ -3980,6 +3980,104 @@ pub fn is_inherit(value: &Bound<'_, PyAny>) -> bool {
     value.extract::<PyRef<'_, PyInherit>>().is_ok()
 }
 
+/// A `Color` drawing value for Rust callers, validated as `Color(value)` is.
+///
+/// # Examples
+///
+/// ```no_run
+/// use linnet_render_py::typst;
+/// use pyo3::Python;
+///
+/// Python::attach(|py| {
+///     let paint = typst::color(py, "#2563eb")?;
+///     let _ = paint;
+///     pyo3::PyResult::Ok(())
+/// })?;
+/// # pyo3::PyResult::Ok(())
+/// ```
+///
+/// # Errors
+/// Returns `ValueError` unless `value` is a hexadecimal or named color.
+pub fn color(py: Python<'_>, value: &str) -> PyResult<Py<PyAny>> {
+    Ok(Py::new(py, PyColor::new(value)?)?.into_any())
+}
+
+/// A dashed `Stroke` drawing value for Rust callers, equivalent to
+/// `Stroke(paint=Color(paint), thickness=Length(thickness, "pt"),
+/// dash=Dash(DashPattern.DASHED))`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use linnet_render_py::typst;
+/// use pyo3::Python;
+///
+/// Python::attach(|py| {
+///     let stroke = typst::dashed_stroke(py, "#dc2626", 1.5)?;
+///     let _ = stroke;
+///     pyo3::PyResult::Ok(())
+/// })?;
+/// # pyo3::PyResult::Ok(())
+/// ```
+///
+/// # Errors
+/// Returns `ValueError` unless `paint` is a hexadecimal or named color and
+/// `thickness` is finite.
+pub fn dashed_stroke(py: Python<'_>, paint: &str, thickness: f64) -> PyResult<Py<PyAny>> {
+    let thickness = finite(thickness, "stroke thickness")?;
+    let values = BTreeMap::from([
+        (
+            "paint".to_owned(),
+            NativeValue::Color(PyColor::new(paint)?.value),
+        ),
+        (
+            "thickness".to_owned(),
+            NativeValue::Length(thickness, LengthUnit::Pt),
+        ),
+        (
+            "dash".to_owned(),
+            NativeValue::Dash(DashValue::Named(
+                PyDashPattern::Dashed.typst_name().to_owned(),
+            )),
+        ),
+    ]);
+    Ok(Py::new(py, PyStroke { values })?.into_any())
+}
+
+/// A `TextLabel` drawing value for Rust callers, equivalent to
+/// `TextLabel(text, fill=Color(fill))`, or `TextLabel(text)` without a fill.
+///
+/// # Examples
+///
+/// ```no_run
+/// use linnet_render_py::typst;
+/// use pyo3::Python;
+///
+/// Python::attach(|py| {
+///     let label = typst::text_label(py, "cut", Some("#dc2626"))?;
+///     let _ = label;
+///     pyo3::PyResult::Ok(())
+/// })?;
+/// # pyo3::PyResult::Ok(())
+/// ```
+///
+/// # Errors
+/// Returns `ValueError` unless `fill` is absent or a hexadecimal or named color.
+pub fn text_label(py: Python<'_>, text: &str, fill: Option<&str>) -> PyResult<Py<PyAny>> {
+    let options = fill
+        .map(|fill| {
+            PyColor::new(fill).map(|color| ("fill".to_owned(), NativeValue::Color(color.value)))
+        })
+        .transpose()?
+        .into_iter()
+        .collect();
+    let value = TextValue {
+        text: text.to_owned(),
+        options,
+    };
+    Ok(Py::new(py, PyTextLabel { value })?.into_any())
+}
+
 const NODE_DRAWING_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("label", "label", ValueRule::Content).none(),
     FieldSpec::new("shift", "shift", ValueRule::Point).none(),

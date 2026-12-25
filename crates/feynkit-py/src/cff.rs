@@ -36,9 +36,9 @@ use crate::graph::PyFeynmanDiagram;
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> orientation = result.orientations[0]
@@ -46,7 +46,7 @@ use crate::graph::PyFeynmanDiagram;
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CffOrientation",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -271,9 +271,9 @@ impl PyCffOrientation {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> family = result.orientations[0].families[0]
@@ -281,7 +281,7 @@ impl PyCffOrientation {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CrossFreeFamily",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -486,9 +486,9 @@ impl PyCrossFreeFamily {
 ///
 /// Examples
 /// --------
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> report = result.report
@@ -496,7 +496,7 @@ impl PyCrossFreeFamily {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CffReport",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -667,7 +667,7 @@ impl PyCffReport {
 /// --------
 /// >>> from symbolica.community import graph, hepkit as hep
 /// >>> process = hep.Model.phi3().process(["phi"], ["phi", "phi"])
-/// >>> diagrams = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(max_vertices=3, bridges=graph.Bridges.at_most(0), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> diagrams = process.generate_diagrams(loops=1, max_vertices=3, bridges=0, self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = diagrams.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> expression = result.to_expression()
@@ -675,7 +675,7 @@ impl PyCffReport {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CffRepresentation",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -1317,7 +1317,7 @@ impl PyCffRepresentation {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> result = diagram.integrate_energy(method="cff")
 /// >>> group = result.raised_surface_groups()[0]
@@ -1325,7 +1325,7 @@ impl PyCffRepresentation {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CffSurfaceGroup",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -1419,12 +1419,12 @@ fn expression_variable(value: ConvertibleToExpression) -> PyResult<Symbol> {
 /// >>> from symbolica import S, E
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> q0, energy = S("q0", "energy")
-/// >>> cut = hep.CutPropagator(q0, energy, power=2)
+/// >>> cut = hep.energy.CutPropagator(q0, energy, power=2)
 /// >>> residue = cut.apply(q0**2, q0)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CutPropagator",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.energy",
     frozen,
     from_py_object
 )]
@@ -1443,7 +1443,7 @@ impl PyCutPropagator {
     /// --------
     /// Using the setup in the ``CutPropagator`` class example:
     ///
-    /// >>> cut = hep.CutPropagator(q0, energy, power=3, orientation=-1)
+    /// >>> cut = hep.energy.CutPropagator(q0, energy, power=3, orientation=-1)
     /// >>> residue = cut.apply(q0**3, q0)
     ///
     /// Parameters

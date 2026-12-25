@@ -1566,6 +1566,9 @@ GammaLoop into a separate host-library build.
 
 The terminal source set also carries Spenso's packaged tensor stub alongside
 its documentation snapshot, so the isolated exporter validates both copies.
+FeynKit stages its package stub and one stub per HEPKit domain submodule,
+listed from the stub directory; the exporter checks each registered FeynKit
+Python component against its documentation symlink.
 FeynKit's amplitude Rust reference is included in the terminal route assertions;
 its compile-time tests receive the existing model fixture directory through the
 per-package extra-source map. These inputs extend their owning package and

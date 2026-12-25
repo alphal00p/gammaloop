@@ -42,21 +42,19 @@ for name, incoming, outgoing in [
         else [me**2, mm**2, me**2, mm**2]
     )
     kin = fk.Kinematics.mandelstam([P(0), P(1), k1, k2], masses, [s, t, u])
-    result = (
-        model.process(incoming, outgoing)
-        .cross_section(
-            loops=fk.Loops.forward(1),
-            restrict=fk.Restrict().only_vertices(vertices),
-            topology=fk.TopologyRules(
-                max_vertices=4,
-                self_energies=fk.Veto.all(),
-                tadpoles=fk.Veto.all(),
-                snails=fk.Veto.massless(),
-            ),
-            cuts=fk.Cuts(blobs=fk.Range.exact(1), spectators=fk.Range.exact(0)),
-        )
-        .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    result = model.process(incoming, outgoing).cross_section(
+        loops=fk.diagram.Loops.forward(1),
+        restrict=fk.diagram.Restrict().only_vertices(vertices),
+        topology=fk.diagram.TopologyRules(
+            max_vertices=4,
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
+        ),
+        cuts=fk.diagram.Cuts(
+            blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
+        ),
+        name_prefix="D",
     )
     assert len(result.diagrams) == (4 if compton else 1)
     if compton:

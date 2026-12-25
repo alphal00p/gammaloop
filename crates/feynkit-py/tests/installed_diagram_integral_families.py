@@ -10,21 +10,22 @@ from symbolica.community.graph import Bridges
 model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 diagrams = (
     model.process(["scalar_0"], ["scalar_0"])
-    .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+    .amplitude_request(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=2,
             self_loops=False,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
-    .generate(run=fk.Run(progress="auto"))
-    .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    .generate(run=fk.diagram.Run(progress="auto"))
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams
 )
@@ -90,21 +91,22 @@ assert fk.IntegralFamily.from_diagram(
 ).kinematics.dimension == E("4")
 try:
     fk.IntegralFamily.from_diagram(sunrise, products + [products[0] ** 2])
-except fk.DiagramError:
+except fk.diagram.DiagramError:
     pass
 else:
     raise AssertionError("nonlinear auxiliary product was accepted")
 
 contact = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
-    .amplitude(
-        loops=fk.Loops.total(0),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(max_vertices=1),
+    .amplitude_request(
+        loops=fk.diagram.Loops.total(0),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(max_vertices=1),
     )
-    .generate(run=fk.Run(progress="auto"))
-    .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    .generate(run=fk.diagram.Run(progress="auto"))
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams[0]
 )
@@ -115,7 +117,7 @@ for construct in (
 ):
     try:
         construct()
-    except fk.DiagramError:
+    except fk.diagram.DiagramError:
         pass
     else:
         raise AssertionError("tree diagram was accepted as a loop-integral family")

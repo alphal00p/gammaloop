@@ -380,14 +380,14 @@ graph weight a second time.
 
 ```python
 from symbolica import E, Expression, S
-from symbolica.community import hepkit as fk
+import symbolica.community.hepkit as hep
 
 p1, p2, k1, k2, t, u, c, alpha = S(
     "p1", "p2", "k1", "k2", "t", "u", "cos_theta", "alpha"
 )
 s = S("s", is_positive=True)
 pi = Expression.PI
-kin = fk.Kinematics.mandelstam(
+kin = hep.Kinematics.mandelstam(
     [p1, p2, k1, k2], [E("0")] * 4, [s, t, u]
 )
 squared = 2 * (4*pi*alpha)**2 * (t**2 + u**2) / s**2
@@ -827,7 +827,7 @@ The local kinetic, mass, gauge-fixing and vertex operators are explicit model
 inputs, as in the reference's QED model. Symbolica expands their bare field
 and parameter factors through first order in $a_4$. The normalized model
 stores the resulting rules with a separate `CT` coupling order. Existing
-`Process.amplitude(...).generate().build()` generates two electron, three photon and one vertex
+`Process.amplitude_request(...).generate().apply_feynman_rules()` generates two electron, three photon and one vertex
 counterterm diagrams at topological loop count zero and `CT=1`. Setting
 `CT=0` removes them. Bound `max_vertices` explicitly: two-point insertions do
 not increase the loop count. Shared Dirac projection of these actual graph

@@ -31,20 +31,19 @@ def external_metrics_snapshot(view):
 model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 diagrams = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
-    .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+    .generate_diagrams(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=3,
             self_loops=True,
-            bridges=fk.Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            bridges=fk.diagram.Bridges.one_pi_in_loops(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
+        name_prefix="D",
     )
-    .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
     .diagrams
 )
 diagram = next(
@@ -85,7 +84,7 @@ assert type(raw_full).__module__ == "symbolica.community.graph"
 full = diagram.subgraph(raw_full)
 empty = diagram.subgraph()
 internal = diagram.filter(edge=lambda edge: not edge.is_external)
-assert isinstance(full, fk.Subgraph)
+assert isinstance(full, fk.diagram.Subgraph)
 assert isinstance(full, fk.FeynmanDiagram)
 assert full.numerator_expression() == diagram.numerator_expression()
 assert full.denominator_expression() == diagram.denominator_expression()
@@ -117,14 +116,14 @@ assert (
 
 cycles, covered = internal.cycle_basis()
 assert len(cycles) == diagram.loop_count
-assert isinstance(covered, fk.Subgraph)
-assert isinstance(full.bridges(), fk.Subgraph)
-assert isinstance(internal.boundary(), fk.Subgraph)
+assert isinstance(covered, fk.diagram.Subgraph)
+assert isinstance(full.bridges(), fk.diagram.Subgraph)
+assert isinstance(internal.boundary(), fk.diagram.Subgraph)
 assert internal.all_spanning_forests()
 assert full.all_bonds()
 assert diagram.all_cuts([0], [1])
-assert isinstance(full.depth_first_traverse(0), fk.TraversalTree)
-assert isinstance(full.breadth_first_traverse(0), fk.TraversalTree)
+assert isinstance(full.depth_first_traverse(0), fk.diagram.TraversalTree)
+assert isinstance(full.breadth_first_traverse(0), fk.diagram.TraversalTree)
 
 
 def native_ids(selection):
@@ -158,7 +157,7 @@ from_dot = fk.FeynmanDiagram.from_dot(model, diagram.to_dot())
 assert from_dot.to_json() == diagram.to_json()
 try:
     diagram.compatible_momentum_basis(restored.loop_momentum_basis)
-except fk.DiagramError:
+except fk.diagram.DiagramError:
     pass
 else:
     raise AssertionError("parent bases must retain diagram instance ownership")
@@ -192,20 +191,21 @@ assert (
 cross_section = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
     .cross_section(
-        loops=fk.Loops.forward(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+        loops=fk.diagram.Loops.forward(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=2,
             self_loops=True,
-            bridges=fk.Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            bridges=fk.diagram.Bridges.one_pi_in_loops(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
-        cuts=fk.Cuts(blobs=fk.Range.exact(1), spectators=fk.Range.exact(0)),
+        cuts=fk.diagram.Cuts(
+            blobs=fk.diagram.Range.exact(1), spectators=fk.diagram.Range.exact(0)
+        ),
+        name_prefix="D",
     )
-    .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
     .diagrams[0]
 )
 assert len(cross_section.vertices) == 2
@@ -217,14 +217,14 @@ for cut in cross_section.cuts:
     assert cut.left.loop_count == cut.right.loop_count == 0
     assert len(cut.particles) == len(cut.edges) == 2
     assert all(particle.name == "scalar_0" for particle in cut.particles)
-    assert isinstance(cut.left.subgraph, fk.Subgraph)
-    assert isinstance(cut.right.subgraph, fk.Subgraph)
+    assert isinstance(cut.left.subgraph, fk.diagram.Subgraph)
+    assert isinstance(cut.right.subgraph, fk.diagram.Subgraph)
     assert cut.left.subgraph.numerator_expression() != TensorExpression(1)
     assert len(cut.propagators()) == 2
     assert len(cut.propagators(edge_powers={cut.edges[0].id: 2})) == 2
 for candidate in cross_section.topology_threshold_candidates:
-    assert isinstance(candidate.left, fk.Subgraph)
-    assert isinstance(candidate.right, fk.Subgraph)
+    assert isinstance(candidate.left, fk.diagram.Subgraph)
+    assert isinstance(candidate.right, fk.diagram.Subgraph)
 assert any(
     "is_cut" in json.loads(element.get("data-linnet-detail", "{}"))
     for element in ET.fromstring(

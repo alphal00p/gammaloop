@@ -111,16 +111,12 @@ check-symbolica-feature-isolation:
       fi
     done
     if [[ "${GAMMALOOP_SKIP_SYMBOLICA_PIN_GUARD:-}" != "1" ]]; then
-      symbolica_source="$(sed -n '/^name = "symbolica"$/,/^\[\[package\]\]/s/^source = "\(.*\)"$/\1/p' "$root/Cargo.lock")"
-      if ! [[ "$symbolica_source" =~ ^git\+https://github\.com/symbolica-dev/symbolica\?branch=community#[0-9a-f]{40}$ ]]; then
-        echo "the root lock must select one Symbolica revision from the official community branch" >&2
-        exit 1
-      fi
+      # Every build root selects the same published crates.io kernel release.
+      source="registry+https://github.com/rust-lang/crates.io-index"
       for lock in "$root/Cargo.lock" "$root/tydenso/Cargo.lock" "$root/examples/notebooks/symbolica-host/Cargo.lock"; do
-        for specification in symbolica:3.0.2 numerica:3.1.0 graphica:3.0.1; do
+        for specification in symbolica:3.1.0 numerica:3.1.0 graphica:3.0.1; do
           package="${specification%:*}"
           version="${specification#*:}"
-          source="$symbolica_source"
           expected="$(printf 'version = "%s"\nsource = "%s"\n' "$version" "$source")"
           resolved="$(sed -n "/^name = \"$package\"$/,/^\[\[package\]\]/p" "$lock" | grep -E '^(version|source) = ')"
           if [ "$resolved" != "$expected" ]; then
@@ -263,7 +259,7 @@ notebook-wheel OUTPUT="target/notebook-wheels":
 # Validate the documentation registry and generated inputs.
 docs-check:
     python3 examples/notebooks/symbolica-host/sync-stubs.py --check
-    cargo run --locked -p alphal00p-docs-python-exporter --features feynkit -- feynkit-community docs/api/python/feynkit-community.pyi --check
+    for component in feynkit-community hepkit-model hepkit-ufo hepkit-diagram hepkit-amplitude hepkit-kinematics hepkit-observables hepkit-energy hepkit-integrals hepkit-tensor; do cargo run --locked -p alphal00p-docs-python-exporter --features feynkit -- "$component" "docs/api/python/$component.pyi" --check || exit; done
     cargo run --locked -p alphal00p-docs-catalogs --features gammaloop-reference --bin alphal00p-docs-gammaloop-reference -- --check
     cargo run --locked -p alphal00p-docs-catalogs --features vakint-reference --bin alphal00p-docs-vakint-reference -- --check
     cargo run --locked -p alphal00p-docs-python-exporter --features gammaloop -- gammaloop-python docs/api/python/gammaloop-python.pyi --check
@@ -273,6 +269,7 @@ docs-check:
     cargo test --locked -p alphal00p-docs-python-exporter
     cargo test --locked -p alphal00p-docs-python-exporter --features gammaloop gammaloop_runtime_surface_and_signatures_match_the_docs_stub
     cargo test --locked -p alphal00p-docs-python-exporter --features linnet linnet_package_and_docs_share_the_typed_stub_info_surface
+    cargo test --locked -p alphal00p-docs-python-exporter --features feynkit
     cargo test --locked -p alphal00p-docs-examples
     cargo run --locked -p alphal00p-docs-builder -- check
     just docs-svg-assets-check

@@ -1,4 +1,4 @@
-//! Self-energy, tadpole and snail vetoes and the factorized-loop count.
+//! Self-energy, leg-insertion, tadpole and snail vetoes and the factorized-loop count.
 //!
 //! The conditions are defined on the blocks (biconnected components) of the graph in which every
 //! external leg ends on a degree-one node, so they do not depend on how the graph is labelled.
@@ -16,6 +16,12 @@
 //! - a *self-energy insertion* is a core bridge with a core cycle in a part holding exactly one
 //!   external leg, the others being in the other part. With two legs, both parts need a core
 //!   cycle and both legs the vetoed mass, since each leg sees the other part as the insertion;
+//! - a *leg insertion*, the insertion that QGRAF's `onshell` option removes, is an internal
+//!   bridge with a cycle of any kind in a part holding exactly one external leg. Besides the
+//!   self-energy insertions it covers the snails and tadpoles cut off with that leg, whose cycles
+//!   carry no leg momentum, but not a snail or tadpole that no such bridge cuts off, such as a
+//!   snail at a vertex holding two legs. With two legs, both legs need the vetoed mass, as for
+//!   self-energy insertions;
 //! - the *factorized loop topologies* are the cyclic blocks through which at most one external
 //!   momentum flows: their legs are in at most one part, or in two parts one of which holds a
 //!   single leg.
@@ -29,6 +35,7 @@ use crate::{Range, Veto};
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct SpecialTopologyVetoes {
     pub(crate) self_energy: Option<Veto>,
+    pub(crate) leg_insertions: Option<Veto>,
     pub(crate) tadpoles: Option<Veto>,
     pub(crate) snails: Option<Veto>,
     pub(crate) factorized_loop_range: Range,
@@ -47,6 +54,7 @@ fn applies(massless: Option<bool>, veto_massive: bool, veto_massless: bool) -> b
 impl SpecialTopologyVetoes {
     pub(crate) fn is_empty(&self) -> bool {
         self.self_energy.is_none()
+            && self.leg_insertions.is_none()
             && self.tadpoles.is_none()
             && self.snails.is_none()
             && self.factorized_loop_range == Range::Unrestricted
@@ -64,11 +72,19 @@ impl SpecialTopologyVetoes {
             return true;
         }
 
-        if let Some(options) = self.self_energy
-            && blocks.self_energy_legs(graph).iter().any(|legs| {
+        // an insertion is vetoed when every leg deciding it has a vetoed mass
+        let vetoed = |options: Veto, insertions: Vec<Vec<bool>>| {
+            insertions.iter().any(|legs| {
                 legs.iter()
                     .all(|&massless| applies(Some(massless), options.massive, options.massless))
             })
+        };
+        if self
+            .self_energy
+            .is_some_and(|options| vetoed(options, blocks.self_energy_legs(graph)))
+            || self
+                .leg_insertions
+                .is_some_and(|options| vetoed(options, blocks.leg_insertion_legs(graph)))
         {
             return true;
         }
@@ -147,6 +163,13 @@ impl PlainGraph {
 
     fn n_nodes(&self) -> usize {
         self.edges_of.len()
+    }
+
+    /// The masslessness of the particles of the leg nodes `legs`.
+    fn leg_masslessness(&self, legs: &[usize]) -> Vec<bool> {
+        legs.iter()
+            .map(|leg| self.legs[*leg].expect("a leg node"))
+            .collect()
     }
 
     /// The edge sets of the blocks: Hopcroft-Tarjan with an edge stack, distinguishing
@@ -388,29 +411,35 @@ impl Blocks {
             .count()
     }
 
+    /// The internal bridges with their two ends: the acyclic blocks other than external legs.
+    fn internal_bridges<'a>(
+        &'a self,
+        graph: &'a PlainGraph,
+    ) -> impl Iterator<Item = (&'a Block, [usize; 2])> + 'a {
+        self.blocks
+            .iter()
+            .filter_map(move |block| match block.vertices[..] {
+                [left, right]
+                    if !block.cyclic
+                        && graph.legs[left].is_none()
+                        && graph.legs[right].is_none() =>
+                {
+                    Some((block, [left, right]))
+                }
+                _ => None,
+            })
+    }
+
     /// For every self-energy insertion, the masslessness of the legs whose mass decides it.
     fn self_energy_legs(&self, graph: &PlainGraph) -> Vec<Vec<bool>> {
         if self.total_legs < 2 {
             return vec![];
         }
-        let massless = |legs: &[usize]| -> Vec<bool> {
-            legs.iter()
-                .map(|leg| graph.legs[*leg].expect("a leg node"))
-                .collect()
-        };
         let mut insertions = vec![];
-        for block in &self.blocks {
-            let [left, right] = block.vertices[..] else {
-                continue;
-            };
+        for (block, [left, right]) in self.internal_bridges(graph) {
             let sides = [left, right].map(|vertex| block.legs_at(vertex));
-            // legs are not insertions, and the insertion must carry the leg momentum
-            if block.cyclic
-                || !block.core
-                || [left, right]
-                    .iter()
-                    .any(|vertex| graph.legs[*vertex].is_some())
-            {
+            // the insertion must carry the leg momentum
+            if !block.core {
                 continue;
             }
             let has_loop = |vertex: usize, core: bool| {
@@ -421,15 +450,37 @@ impl Blocks {
                 if (has_loop(left, true) && has_loop(right, false))
                     || (has_loop(right, true) && has_loop(left, false))
                 {
-                    insertions.push([massless(sides[0]), massless(sides[1])].concat());
+                    insertions.push(graph.leg_masslessness(&sides.concat()));
                 }
                 continue;
             }
             for (vertex, legs) in [left, right].into_iter().zip(sides) {
                 if legs.len() == 1 && has_loop(vertex, true) {
-                    insertions.push(massless(legs));
+                    insertions.push(graph.leg_masslessness(legs));
                 }
             }
+        }
+        insertions
+    }
+
+    /// For every leg insertion, the masslessness of the legs whose mass decides it: an internal
+    /// bridge with a cycle, of any kind, in a part holding exactly one external leg. With two
+    /// legs, each leg sees the other part as the insertion, so both legs decide it.
+    fn leg_insertion_legs(&self, graph: &PlainGraph) -> Vec<Vec<bool>> {
+        let mut insertions = vec![];
+        for (bridge, ends) in self.internal_bridges(graph) {
+            let Some(end) = ends.into_iter().find(|&end| {
+                bridge.legs_at(end).len() == 1
+                    && self.blocks_at(bridge, end).any(|other| other.cyclic)
+            }) else {
+                continue;
+            };
+            let legs = if self.total_legs == 2 {
+                ends.map(|end| bridge.legs_at(end)).concat()
+            } else {
+                bridge.legs_at(end).to_vec()
+            };
+            insertions.push(graph.leg_masslessness(&legs));
         }
         insertions
     }
@@ -520,6 +571,7 @@ mod tests {
     fn all_vetoes(snails: bool) -> SpecialTopologyVetoes {
         SpecialTopologyVetoes {
             self_energy: Some(Veto::all()),
+            leg_insertions: None,
             tadpoles: Some(Veto::all()),
             snails: snails.then_some(Veto::all()),
             factorized_loop_range: Range::Unrestricted,
@@ -711,5 +763,122 @@ mod tests {
         assert!(!all_vetoes(true).vetoes(&graph));
         // its single block carries the one external momentum
         assert_eq!(Blocks::new(&graph).factorized_loops(), 1);
+    }
+
+    fn only_self_energies() -> SpecialTopologyVetoes {
+        SpecialTopologyVetoes {
+            self_energy: Some(Veto::all()),
+            ..Default::default()
+        }
+    }
+
+    fn only_leg_insertions(veto: Veto) -> SpecialTopologyVetoes {
+        SpecialTopologyVetoes {
+            leg_insertions: Some(veto),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn snails_cut_off_with_one_leg_are_leg_insertions_but_not_self_energies() {
+        // leg 0 - a, with a snail at a, joined by a bridge to b, which holds legs 1, 2 and 3
+        let mut graph = PlainGraph::default();
+        let (a, b) = (graph.add_vertex(), graph.add_vertex());
+        graph.add_leg(a, true);
+        graph.add_edge((a, a), Some(true));
+        graph.add_edge((a, b), Some(true));
+        for _ in 0..3 {
+            graph.add_leg(b, true);
+        }
+        assert!(!only_self_energies().vetoes(&graph));
+        assert!(only_leg_insertions(Veto::all()).vetoes(&graph));
+        let snails = SpecialTopologyVetoes {
+            snails: Some(Veto::all()),
+            ..Default::default()
+        };
+        assert!(snails.vetoes(&graph));
+    }
+
+    #[test]
+    fn snails_at_vertices_holding_two_legs_are_not_leg_insertions() {
+        // legs 0 and 1 at a, with a snail at a
+        let mut graph = PlainGraph::default();
+        let a = graph.add_vertex();
+        graph.add_leg(a, true);
+        graph.add_leg(a, true);
+        graph.add_edge((a, a), Some(true));
+        assert!(!only_leg_insertions(Veto::all()).vetoes(&graph));
+        // a snail on an internal line of a one-particle irreducible four-point graph:
+        // legs 0, 1 at a and 2, 3 at b, the bubble a = b with c, which holds a snail, on one line
+        let mut graph = PlainGraph::default();
+        let [a, b, c] = [(); 3].map(|_| graph.add_vertex());
+        for vertex in [a, a, b, b] {
+            graph.add_leg(vertex, true);
+        }
+        for ends in [(a, b), (a, c), (c, b), (c, c)] {
+            graph.add_edge(ends, Some(true));
+        }
+        assert!(!only_leg_insertions(Veto::all()).vetoes(&graph));
+    }
+
+    #[test]
+    fn tadpoles_on_the_core_are_not_leg_insertions_but_tadpoles_on_a_leg_are() {
+        // legs 0 and 1 at a, and a bridge from a to a self-loop at b
+        let mut graph = PlainGraph::default();
+        let (a, b) = (graph.add_vertex(), graph.add_vertex());
+        graph.add_leg(a, true);
+        graph.add_leg(a, true);
+        graph.add_edge((a, b), Some(true));
+        graph.add_edge((b, b), Some(true));
+        assert!(!only_leg_insertions(Veto::all()).vetoes(&graph));
+        // leg 0 at a on a massive line, a bridge to b with legs 1 and 2, and a tadpole at a
+        let mut graph = PlainGraph::default();
+        let [a, b, c] = [(); 3].map(|_| graph.add_vertex());
+        graph.add_leg(a, false);
+        graph.add_edge((a, b), Some(false));
+        graph.add_leg(b, false);
+        graph.add_leg(b, true);
+        graph.add_edge((a, c), Some(true));
+        graph.add_edge((c, c), Some(true));
+        assert!(!only_self_energies().vetoes(&graph));
+        // the insertion is classified by the mass of the leg it is cut off with
+        assert!(only_leg_insertions(Veto::massive()).vetoes(&graph));
+        assert!(!only_leg_insertions(Veto::massless()).vetoes(&graph));
+    }
+
+    #[test]
+    fn reducible_two_point_graphs_with_snails_are_leg_insertions() {
+        // leg - snail at a - bridge - snail at b - leg: no cycle carries the leg momentum
+        let mut graph = PlainGraph::default();
+        let (a, b) = (graph.add_vertex(), graph.add_vertex());
+        graph.add_leg(a, true);
+        graph.add_edge((a, a), Some(true));
+        graph.add_edge((a, b), Some(true));
+        graph.add_edge((b, b), Some(true));
+        graph.add_leg(b, false);
+        assert!(!only_self_energies().vetoes(&graph));
+        assert!(only_leg_insertions(Veto::all()).vetoes(&graph));
+        // each leg sees the other part as the insertion: both legs must be vetoed
+        assert!(!only_leg_insertions(Veto::massless()).vetoes(&graph));
+        // one-particle irreducible two-point graphs have no internal bridge
+        assert!(!only_leg_insertions(Veto::all()).vetoes(&bubble_on_line()));
+    }
+
+    #[test]
+    fn one_point_graphs_with_an_internal_bridge_are_leg_insertions() {
+        // leg - a = b, the bubble, - bridge - self-loop at c
+        let mut graph = PlainGraph::default();
+        let [a, b, c] = [(); 3].map(|_| graph.add_vertex());
+        graph.add_leg(a, true);
+        for ends in [(a, b), (a, b), (b, c), (c, c)] {
+            graph.add_edge(ends, Some(true));
+        }
+        assert!(only_leg_insertions(Veto::all()).vetoes(&graph));
+        // a snail at the leg vertex is cut off by no internal bridge
+        let mut graph = PlainGraph::default();
+        let a = graph.add_vertex();
+        graph.add_leg(a, true);
+        graph.add_edge((a, a), Some(true));
+        assert!(!only_leg_insertions(Veto::all()).vetoes(&graph));
     }
 }

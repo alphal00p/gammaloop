@@ -3,7 +3,7 @@
 #let showcase-four-loop-numerator = [
 = Four-loop gluon propagator numerators
 
-Generate all four-loop one-particle-irreducible gluon propagator graphs in QCD with one massless quark flavor, including gluon, ghost and quark loops. Select a graph and calculate its numerator.
+Generate all four-loop one-particle-irreducible gluon propagator graphs in QCD with one massless quark flavor, including gluon, ghost and quark loops. Select a graph and calculate its numerator, then classify the whole collection and reduce every two-loop graph in one batch.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -30,6 +30,8 @@ Adapted from the #link("https://symbolica.io/gallery/notebooks/four_loop_numerat
 == What to explore
 
 Search the complete graph selector by name or internal particle content. Inspect tensor reduction, graph weights, the external-state projector, color and Dirac simplification, and the expanded term count. Generation and selected-graph algebra are separate computations; changing the selector reruns the dependent numerator cells. Quark traces and tensor reduction can take substantially longer than loading Python.
+
+The setup takes three lines: `hep.Model.qcd(quarks=["d"], massless=["d"])` keeps the down quark as the only, massless, flavor, `model.process(["g"], ["g"])` fixes the external gluons, and `process.generate_diagrams(loops=4, one_pi=True, snails="massless", name_prefix="D")` returns the named `FeynmanDiagramSet`. Strict one-particle irreducibility already excludes external-leg self-energy insertions and tadpoles, which hang off a bridge, while internal self-energy insertions remain. With only massless internal particles, `snails="massless"` equals `snails="all"`, and at fixed loop order `one_pi="loops"` equals `one_pi=True`, so `amputated=True, one_pi="loops"` and QGRAF's `qgraf=["onepi", "nosnail"]` give the same set. The closing cells count the four-loop graphs by internal particle content and apply the same projection to every two-loop graph, the pattern a complete calculation follows.
 
 == Run locally
 

@@ -26,7 +26,7 @@ Start from a one-loop scalar diagram and build its Cross-Free Family representat
 == What to explore
 
 Displaying `diagram.integrate_energy(method="cff")` returns the interactive display of
-`symbolica.community.hepkit.CffRepresentation`. The compact view starts with the
+`symbolica.community.hepkit.energy.CffRepresentation`. The compact view starts with the
 factored expression and selected surface definitions. Expand "Explore graph and
 families" to edit an orientation by clicking an arrowhead, choose a family
 preview, or compare surface regions on the native Linnet graph. Shift-click

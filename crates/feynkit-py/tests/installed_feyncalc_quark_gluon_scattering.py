@@ -35,15 +35,11 @@ kinematics = hep.Kinematics.mandelstam(
 results = {}
 generated_channels = {}
 for boson, count in (("ghG", 1), ("ghG~", 1), ("g", 3)):
-    generated = (
-        model.process(["b", boson], ["b", boson])
-        .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(allowed),
-            topology=hep.TopologyRules(max_vertices=2),
-        )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    generated = model.process(["b", boson], ["b", boson]).generate_diagrams(
+        loops=hep.diagram.Loops.total(0),
+        restrict=hep.diagram.Restrict().only_vertices(allowed),
+        topology=hep.diagram.TopologyRules(max_vertices=2),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == count
     generated_channels[boson] = generated

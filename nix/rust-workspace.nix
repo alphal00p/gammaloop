@@ -436,6 +436,14 @@
     assert builtins.all (match: match != null) sourceMatches;
     sortedUnique (map builtins.head sourceMatches);
 
+  # Generated FeynKit package and HEPKit domain-submodule stubs. The published
+  # documentation stubs link to these files.
+  feynkitPythonStubPaths = let
+    directory = "crates/feynkit-py/python/symbolica/community/hepkit";
+  in
+    map (name: "${directory}/${name}")
+    (lib.filter (lib.hasSuffix ".pyi") (lib.attrNames (builtins.readDir (workspaceRoot + "/${directory}"))));
+
   documentationExampleInputs = let
     registry = dyndrvDocsRegistry.product;
     documentedFiles = lib.concatMap (product:
@@ -452,9 +460,9 @@
       "docs/examples.toml"
       "docs/products/registry.toml"
       # Published stubs for these products are relative symlinks.
-      "crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi"
       "crates/linnet-py/python/symbolica/community/graph/__init__.pyi"
     ]
+    ++ feynkitPythonStubPaths
     ++ documentedFiles ++ documentationCatalogAnnotatedItemSourcePaths
   ));
 
@@ -551,6 +559,7 @@
     "linnet-py" = [
       "crates/linnet-py/tests/test_svg_interaction.py"
       "crates/linnet-py/tests/rendering_metrics.py"
+      "crates/linnet-py/tests/test_notebook_display.py"
     ];
     "linnet-render-py" = [
       "crates/linnet-render-py/tests/mathml_view_support.py"
@@ -721,10 +730,9 @@
     # The packaged SM fixture is a symlink to the workspace model.
     fixtureTarget = lib.optional (lib.elem "crates/feynkit-model/tests/fixtures" roots) "assets/models/json/sm/sm.json";
     # The documentation stubs link to the type declarations shipped by the bindings.
-    stubTargets = lib.optionals (lib.elem "docs" roots || lib.elem "docs/api/python" roots) [
-      "crates/linnet-py/python/symbolica/community/graph/__init__.pyi"
-      "crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi"
-    ];
+    stubTargets = lib.optionals (lib.elem "docs" roots || lib.elem "docs/api/python" roots) (
+      ["crates/linnet-py/python/symbolica/community/graph/__init__.pyi"] ++ feynkitPythonStubPaths
+    );
   in sortedUnique (roots ++ fixtureTarget ++ stubTargets);
 
   workspacePackageExtraFilesetsForSourcePackages = kind: sourcePackages:

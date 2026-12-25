@@ -78,7 +78,7 @@ impl Source {
 
     fn kind(&self) -> &'static str {
         match self {
-            Self::Discovered(_) => "discovered",
+            Self::Discovered(_) => "generated",
             Self::Routed(_) => "routed",
             Self::Built(_) => "built",
             Self::Amplitude(_) => "amplitude",
@@ -90,7 +90,7 @@ impl Source {
         match self {
             Self::Discovered(_) => "DiagramSet",
             Self::Routed(_) => "RoutedSet",
-            Self::Built(_) => "BuiltDiagramSet",
+            Self::Built(_) => "FeynmanDiagramSet",
             Self::Amplitude(amplitude) if amplitude.is_conjugated() => "Conjugate amplitude",
             Self::Amplitude(_) => "Amplitude",
         }
@@ -103,7 +103,7 @@ impl Source {
 
     fn stage(&self) -> &'static str {
         match self {
-            Self::Discovered(_) => "compact discoveries, no numerators",
+            Self::Discovered(_) => "compact diagrams, no numerators",
             Self::Routed(_) => "signed routing, no numerators",
             Self::Built(_) => "constructed numerators",
             Self::Amplitude(_) => "coherent sum of weighted operators",
@@ -137,7 +137,7 @@ impl Source {
         }
     }
 
-    /// The discovery inventory and the position of `diagram` in it, while retained.
+    /// The generated inventory and the position of `diagram` in it, while retained.
     fn origin(&self, diagram: usize) -> Option<(&DiagramSet, usize)> {
         match self {
             Self::Discovered(set) => Some((set, diagram)),
@@ -163,7 +163,7 @@ impl Source {
         }
     }
 
-    /// Valid Python for skeleton `number`, which only a discovery set exposes.
+    /// Valid Python for skeleton `number`, which only a generated diagram set exposes.
     fn skeleton_selector(&self, number: usize) -> Option<String> {
         match self {
             Self::Discovered(_) => Some(format!("diagrams.skeletons[{number}]")),
@@ -2833,7 +2833,7 @@ pub(crate) fn prepared_gallery(
             "incomplete"
         }
     );
-    gallery("Discovered diagrams", &subtitle, drawings, set.len())
+    gallery("Generated diagrams", &subtitle, drawings, set.len())
 }
 
 /// The preview gallery of signed routed geometries, with their momenta.
@@ -2880,7 +2880,7 @@ pub(crate) fn routed_gallery(
 /// notebook display: neither exported from the module nor part of the stubs.
 #[pyclass(
     name = "_CollectionExplorer",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen
 )]
 pub(crate) struct PyCollectionExplorer {
@@ -3381,10 +3381,10 @@ def drawing(selection):
 
 
 model = fk.Model.standard_model()
-request = model.process(["g", "g"], ["H", "g"]).amplitude(
-    loops=1, orders={"QCD": 3}, topology=fk.TopologyRules.amputated())
+request = model.process(["g", "g"], ["H", "g"]).amplitude_request(
+    loops=1, orders={"QCD": 3}, topology=fk.diagram.TopologyRules.amputated())
 discovered = request.generate()
-routed = discovered.route(naming="D")
+routed = discovered.route(name_prefix="D")
 "##;
 
     fn run(source: &str) {
@@ -3603,7 +3603,7 @@ assert view["selection"]["badge"]["label"] == "Topology " + view["selection"]["t
 drawing(view["selection"])
 
 # An exact name is found before a row of the same spelling; `#` addresses the row.
-named = discovered.route(naming="S")
+named = discovered.route(name_prefix="S")
 alias = named[1].name
 assert alias[0] == "S" and int(alias[1:]) == 1, alias
 aliases = Browser(named)
@@ -3614,7 +3614,7 @@ assert next(row for row in view["list"]["rows"] if row["active"])["label"] == "S
 assert view["query"]["notice"] is None
 
 # A selection keeps the skeleton numbers of the discoveries it came from.
-chosen = routed.select(fk.Selection(select=[name]))
+chosen = routed.select(fk.diagram.Selection(select=[name]))
 view = Browser(chosen).view
 assert view["counts"][0] == "1 diagram" and view["selection"]["title"] == name
 number = int(view["list"]["rows"][0]["label"][1:])
@@ -3628,10 +3628,10 @@ assert unnamed["title"] == f"#{unnamed['diagram']}"
     #[test]
     fn constructed_stages_keep_their_previews_and_evaluate_single_terms() {
         run(r##"
-built = routed.numerators()
+built = routed.apply_feynman_rules()
 browser = Browser(built)
 view = browser.view
-assert view["title"] == "BuiltDiagramSet" and view["selection"]["contribution"] is False
+assert view["title"] == "FeynmanDiagramSet" and view["selection"]["contribution"] is False
 assert view["selection"]["integrand"] is True and view["selection"]["momenta"] is True
 assert view["selection"]["propagator_count"] > 0
 built_idx = view["selection"]["diagram"]
@@ -3643,7 +3643,7 @@ assert view["list"]["rows"][0]["label"].startswith("S") and view["drawer"]["wire
 assert view["selection"]["selector"] == f"built[{built_idx}]"
 assert "<mi>k</mi>" in drawing(view["selection"])
 
-# Integrand payload is evaluated lazily on demand for BuiltDiagramSet only.
+# Integrand payload is evaluated lazily on demand for FeynmanDiagramSet only.
 assert browser.widget.latest_reply("integrand") is None
 browser.widget.callback(browser.widget, {
     "action": "integrand", "client": "test", "id": 3, "diagram": built_idx}, [])
@@ -3663,7 +3663,7 @@ for bad in (len(built), -1, "0", True):
 
 # Small tree-level set (<= 4 topologies) keeps 1-col grid metadata and 0-loop integrand.
 qed = fk.Model.qed()
-ee_aa = qed.process(["e-", "e+"], ["a", "a"]).amplitude(loops=0, orders={"QED": 2}).build(naming="D")
+ee_aa = qed.process(["e-", "e+"], ["a", "a"]).generate_diagrams(loops=0, orders={"QED": 2}, name_prefix="D")
 qed_browser = Browser(ee_aa)
 qed_view = qed_browser.view
 assert qed_view["list"]["total"] == 2 and qed_view["selection"]["momenta"] is True
@@ -3686,14 +3686,14 @@ plain = {"text/plain": "DiagramView(awaiting browser measurement)"}
 assert built._repr_mimebundle_(include=["text/plain"]) == plain
 
 # Grouping releases the skeletons, so rows fall back to counts of the diagrams themselves.
-grouped = built.group(fk.Grouping("identical"))
+grouped = built.group(fk.diagram.Grouping("identical"))
 browser = Browser(grouped)
 assert browser.view["drawer"]["wireframe"] is None
 assert browser.view["list"]["rows"][0]["thumbnail"].startswith("<svg")
 assert sum(int(count) for _, count in browser.walk()) == len(grouped)
 assert browser.view["list"]["noun"] == "shapes"
 
-amplitude = built.into_amplitude()
+amplitude = built.to_amplitude()
 browser = Browser(amplitude)
 view = browser.view
 assert view["title"] == "Amplitude" and view["selection"]["contribution"] is True
@@ -3755,7 +3755,7 @@ assert browser.widget.callback is None
     fn browsing_an_amplitude_constructs_only_the_requested_term() {
         run_with(
             r#"
-amplitude = routed.numerators().into_amplitude()
+amplitude = routed.apply_feynman_rules().to_amplitude()
 # Text alone constructs no preview term.
 assert "DiagramView" in amplitude._repr_mimebundle_(include=["text/plain"])["text/plain"]
 "#,
@@ -3892,7 +3892,7 @@ with Unavailable("anywidget", "marimo"):
         assert gallery.count("data-feynkit-drawing") >= 2
         assert f"Showing 2 of {len(collection)} diagrams" in gallery
 
-    empty = routed.select(fk.Selection(select=[]))
+    empty = routed.select(fk.diagram.Selection(select=[]))
     assert "No diagrams retained." in empty._repr_html_()
     assert "No diagrams retained." in empty.render().to_html()
     assert empty._mime_()[0] == "text/html"
@@ -3930,11 +3930,11 @@ with Unavailable("typst"):
         assert all(f">{name}<" in item.render().to_svg() for name in names), names
 
     # Style follows the shared settings; momenta exist only after routing.
-    plain = fk.DiagramStyle(show_particle=False, show_momentum=False, momentum_arrows=False)
+    plain = fk.diagram.DiagramStyle(show_particle=False, show_momentum=False, momentum_arrows=False)
     for item in (skeleton, diagram, geometry):
         assert "<mi>k</mi>" not in item.render(style=plain).to_svg()
     assert "<mi>k</mi>" in geometry.render().to_svg()
-    indexed = fk.DiagramStyle(show_edge_index=True, show_node_index=True)
+    indexed = fk.diagram.DiagramStyle(show_edge_index=True, show_node_index=True)
     for item in (skeleton, diagram, geometry):
         svg = item.render(style=indexed).to_svg()
         assert '<mi mathvariant="normal">v</mi>' in svg and '<mi mathvariant="normal">e</mi>' in svg
@@ -4076,8 +4076,8 @@ import sys
 import types
 from unittest.mock import patch
 
-built = routed.numerators()
-amplitude = built.into_amplitude()
+built = routed.apply_feynman_rules()
+amplitude = built.to_amplitude()
 
 # 1. AnyWidget path (Jupyter): .value / .selected track selected_index on all stages.
 with Unavailable("marimo"):
@@ -4110,7 +4110,7 @@ with Unavailable("marimo"):
     assert w_amp.selected_index == 0 and w_amp.value.name == amplitude.diagrams[0].name
 
     # Empty collections still create a valid widget with value=None.
-    empty = routed.select(fk.Selection(select=[]))
+    empty = routed.select(fk.diagram.Selection(select=[]))
     w_empty = empty.widget()
     assert w_empty.selected_index is None and w_empty.value is None
 

@@ -6,11 +6,12 @@ use feynkit_generator::ParticleSelector;
 use feynkit_graph::symbols;
 use feynkit_model::{
     ComplexValue, Coupling, CouplingId, EvaluatedValues, EvaluationRequest, LorentzStructure,
-    LorentzStructureId, Model, ModelEvaluator, ModelExpression, ModelFormFactor, ModelFormFactorId,
-    ModelFunction, ModelFunctionId, Parameter, ParameterCard, ParameterId, ParameterNature,
-    ParameterType, Particle, ParticleId, Propagator, PropagatorId, VertexRule, VertexRuleId,
+    LorentzStructureId, Model, ModelError, ModelEvaluator, ModelExpression, ModelFormFactor,
+    ModelFormFactorId, ModelFunction, ModelFunctionId, Parameter, ParameterCard, ParameterId,
+    ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId, VertexRule,
+    VertexRuleId,
 };
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::Bound;
 use pyo3::prelude::Py;
 use pyo3::prelude::PyAnyMethods;
@@ -22,7 +23,8 @@ use pyo3::prelude::PyResult;
 use pyo3::prelude::Python;
 use pyo3::prelude::pyclass;
 use pyo3::prelude::pymethods;
-use pyo3::types::{PyAny, PyComplex, PyDict, PyModule};
+use pyo3::types::{PyAny, PyBool, PyBoolMethods, PyComplex, PyDict, PyModule, PyTypeMethods};
+use pyo3::{Borrowed, FromPyObject};
 
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{
@@ -30,8 +32,10 @@ use pyo3_stub_gen::derive::{
 };
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::inventory::submit;
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::{PyStubType, TypeInfo};
 
-use crate::display::{escape_html, expression_html, record_html};
+use crate::display;
 use crate::error;
 use crate::generation::{PyProcess, SelectorInput};
 use spenso::network::tags::mathml;
@@ -71,7 +75,7 @@ fn display_value(value: Option<ComplexValue>) -> String {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Particle",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -270,7 +274,7 @@ impl PyParticle {
     /// >>> from symbolica import S, E
     /// >>> from symbolica.community import hepkit as hep
     /// >>> model = hep.Model.standard_model()
-    /// >>> diagram = model.process(["e-", "e+"], ["mu-", "mu+"]).amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams[0]
+    /// >>> diagram = model.process(["e-", "e+"], ["mu-", "mu+"]).generate_diagrams(loops=0, name_prefix="D").diagrams[0]
     /// >>> electron = model.particle("e-")
     /// >>> projector = diagram.projector_expression()
     /// >>> spin_summed = electron.sum_spins(projector, S("gammalooprs::P")(1), edge=1)
@@ -686,15 +690,15 @@ impl PyParticle {
             ("PDG", p.pdg_code.to_string()),
             (
                 "Antiparticle",
-                escape_html(&self.model.particle_by_id(p.antiparticle).unwrap().name),
+                display::escape_html(&self.model.particle_by_id(p.antiparticle).unwrap().name),
             ),
             ("Spin", spin),
             ("Color", p.color.to_string()),
-            ("Charge", expression_html(py, self.charge())?),
-            ("Mass", expression_html(py, self.mass())?),
+            ("Charge", display::expression_html(py, self.charge())?),
+            ("Mass", display::expression_html(py, self.mass())?),
             (
                 "Width",
-                expression_html(py, p.symbolic_width(&self.model).into())?,
+                display::expression_html(py, p.symbolic_width(&self.model).into())?,
             ),
             (
                 "Ghost / lepton number",
@@ -706,12 +710,12 @@ impl PyParticle {
             ),
         ];
         if let Some(y) = self.y_charge() {
-            rows.push(("Hypercharge (left)", expression_html(py, y)?));
+            rows.push(("Hypercharge (left)", display::expression_html(py, y)?));
         }
         if let Some(y) = self.y_charge_right() {
-            rows.push(("Hypercharge (right)", expression_html(py, y)?));
+            rows.push(("Hypercharge (right)", display::expression_html(py, y)?));
         }
-        Ok(record_html("Particle", self.name(), &rows))
+        Ok(display::record_html("Particle", self.name(), &rows))
     }
 
     /// Write the complete text summary to an IPython pretty printer.
@@ -749,12 +753,12 @@ impl PyParticle {
 /// >>> from symbolica import S, E
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> nature = hep.ParameterNature.EXTERNAL
+/// >>> nature = hep.model.ParameterNature.EXTERNAL
 /// >>> external = [p for p in model.parameters if p.nature == nature]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass_enum)]
 #[pyclass(
     name = "ParameterNature",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     rename_all = "SCREAMING_SNAKE_CASE",
     frozen,
     eq,
@@ -784,11 +788,11 @@ impl From<ParameterNature> for PyParameterNature {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
 /// >>> real_parameters = [p for p in model.parameters
-/// ...                    if p.parameter_type == hep.ParameterType.REAL]
+/// ...                    if p.parameter_type == hep.model.ParameterType.REAL]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass_enum)]
 #[pyclass(
     name = "ParameterType",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     rename_all = "SCREAMING_SNAKE_CASE",
     frozen,
     eq,
@@ -821,11 +825,11 @@ impl From<ParameterType> for PyParameterType {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
 /// >>> mass = model.parameter("MM")
-/// >>> assert mass.nature == hep.ParameterNature.EXTERNAL
+/// >>> assert mass.nature == hep.model.ParameterNature.EXTERNAL
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Parameter",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -952,7 +956,7 @@ impl PyParameter {
     /// Using the setup in the ``Parameter`` class example:
     ///
     /// >>> mass = model.parameter(model.particle_by_pdg(13).mass_parameter)
-    /// >>> mass.nature == hep.ParameterNature.EXTERNAL
+    /// >>> mass.nature == hep.model.ParameterNature.EXTERNAL
     /// True
     #[getter]
     fn nature(&self) -> PyParameterNature {
@@ -966,7 +970,7 @@ impl PyParameter {
     /// Using the setup in the ``Parameter`` class example:
     ///
     /// >>> mass = model.parameter(model.particle_by_pdg(13).mass_parameter)
-    /// >>> mass.parameter_type == hep.ParameterType.REAL
+    /// >>> mass.parameter_type == hep.model.ParameterType.REAL
     /// True
     #[getter]
     fn parameter_type(&self) -> PyParameterType {
@@ -1046,7 +1050,7 @@ impl PyParameter {
         let mut rows = vec![
             (
                 "Symbol",
-                expression_html(
+                display::expression_html(
                     py,
                     PythonExpression {
                         expr: Atom::var(symbol!(&format!("UFO::{}", p.name))),
@@ -1057,22 +1061,22 @@ impl PyParameter {
                 "Nature / type",
                 format!("{:?} / {:?}", p.nature, p.parameter_type),
             ),
-            ("Value", escape_html(&display_value(p.value))),
+            ("Value", display::escape_html(&display_value(p.value))),
         ];
         if let Some(expression) = self.expression() {
-            rows.push(("Definition", expression_html(py, expression)?));
+            rows.push(("Definition", display::expression_html(py, expression)?));
         }
         if let Some(block) = &p.lhablock {
             rows.push((
                 "LHA entry",
-                escape_html(&format!(
+                display::escape_html(&format!(
                     "{} {:?}",
                     block,
                     p.lhacode.as_deref().unwrap_or_default()
                 )),
             ));
         }
-        Ok(record_html("Parameter", self.name(), &rows))
+        Ok(display::record_html("Parameter", self.name(), &rows))
     }
 
     /// Write the complete text summary to an IPython pretty printer.
@@ -1119,7 +1123,7 @@ impl PyParameter {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Coupling",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -1244,13 +1248,22 @@ impl PyCoupling {
     /// >>> from IPython.display import display
     /// >>> display(coupling)
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(record_html(
+        Ok(display::record_html(
             "Coupling",
             self.name(),
             &[
-                ("Definition", expression_html(py, self.expression())?),
-                ("Orders", escape_html(&format!("{:?}", self.inner().orders))),
-                ("Value", escape_html(&display_value(self.inner().value))),
+                (
+                    "Definition",
+                    display::expression_html(py, self.expression())?,
+                ),
+                (
+                    "Orders",
+                    display::escape_html(&format!("{:?}", self.inner().orders)),
+                ),
+                (
+                    "Value",
+                    display::escape_html(&display_value(self.inner().value)),
+                ),
             ],
         ))
     }
@@ -1298,7 +1311,7 @@ impl PyCoupling {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "VertexRule",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -1496,7 +1509,7 @@ impl PyVertexRule {
             .particles()
             .iter()
             .enumerate()
-            .map(|(i, p)| format!("{}: {}", i + 1, escape_html(p)))
+            .map(|(i, p)| format!("{}: {}", i + 1, display::escape_html(p)))
             .collect::<Vec<_>>()
             .join(" &nbsp;·&nbsp; ");
         let colors = self
@@ -1506,7 +1519,7 @@ impl PyVertexRule {
             .map(|(i, c)| {
                 Ok(format!(
                     "<div>C<sub>{i}</sub> = {}</div>",
-                    expression_html(py, c.clone())?
+                    display::expression_html(py, c.clone())?
                 ))
             })
             .collect::<PyResult<Vec<_>>>()?
@@ -1518,7 +1531,7 @@ impl PyVertexRule {
             .enumerate()
             .map(|(i, id)| {
                 let l = self.model.lorentz_structure_by_id(*id).unwrap();
-                let expr = expression_html(
+                let expr = display::expression_html(
                     py,
                     PythonExpression {
                         expr: l.structure.clone(),
@@ -1526,7 +1539,7 @@ impl PyVertexRule {
                 )?;
                 Ok(format!(
                     "<div>L<sub>{i}</sub> ({}) = {expr}</div>",
-                    escape_html(&l.name)
+                    display::escape_html(&l.name)
                 ))
             })
             .collect::<PyResult<Vec<_>>>()?
@@ -1536,20 +1549,20 @@ impl PyVertexRule {
             for (l, id) in row.iter().enumerate() {
                 if let Some(id) = id {
                     let g = self.model.coupling_by_id(*id).unwrap();
-                    let expr = expression_html(
+                    let expr = display::expression_html(
                         py,
                         PythonExpression {
                             expr: g.expression.clone(),
                         },
                     )?;
-                    couplings.push_str(&format!("<div><code>{}</code> C<sub>{c}</sub> L<sub>{l}</sub>; &nbsp; <code>{}</code> = {expr}</div>", escape_html(&g.name), escape_html(&g.name)));
+                    couplings.push_str(&format!("<div><code>{}</code> C<sub>{c}</sub> L<sub>{l}</sub>; &nbsp; <code>{}</code> = {expr}</div>", display::escape_html(&g.name), display::escape_html(&g.name)));
                 }
             }
         }
         if couplings.is_empty() {
             couplings.push_str("No nonzero couplings");
         }
-        Ok(record_html(
+        Ok(display::record_html(
             "Vertex rule",
             self.name(),
             &[
@@ -1559,7 +1572,7 @@ impl PyVertexRule {
                 ("Coupling terms", couplings),
                 (
                     "Orders",
-                    escape_html(&format!("{:?}", self.coupling_orders())),
+                    display::escape_html(&format!("{:?}", self.coupling_orders())),
                 ),
             ],
         ))
@@ -1609,7 +1622,7 @@ impl PyVertexRule {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "LorentzStructure",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -1700,12 +1713,12 @@ impl PyLorentzStructure {
     /// >>> from IPython.display import display
     /// >>> display(lorentz)
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(record_html(
+        Ok(display::record_html(
             "Lorentz structure",
             self.name(),
             &[
                 ("Spins (UFO)", format!("{:?}", self.inner().spins)),
-                ("Structure", expression_html(py, self.structure())?),
+                ("Structure", display::expression_html(py, self.structure())?),
             ],
         ))
     }
@@ -1753,7 +1766,7 @@ impl PyLorentzStructure {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Propagator",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -1860,13 +1873,16 @@ impl PyPropagator {
     /// >>> from IPython.display import display
     /// >>> display(propagator)
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(record_html(
+        Ok(display::record_html(
             "Propagator",
             self.name(),
             &[
-                ("Particle", escape_html(self.particle())),
-                ("Numerator", expression_html(py, self.numerator())?),
-                ("Denominator", expression_html(py, self.denominator())?),
+                ("Particle", display::escape_html(self.particle())),
+                ("Numerator", display::expression_html(py, self.numerator())?),
+                (
+                    "Denominator",
+                    display::expression_html(py, self.denominator())?,
+                ),
             ],
         ))
     }
@@ -1913,7 +1929,7 @@ impl PyPropagator {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ModelFunction",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2024,14 +2040,17 @@ impl PyModelFunction {
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
         let expression = self
             .expression()
-            .map(|e| expression_html(py, e))
+            .map(|e| display::expression_html(py, e))
             .transpose()?
             .unwrap_or_else(|| "Not defined in the model".to_owned());
-        Ok(record_html(
+        Ok(display::record_html(
             "Model function",
             self.name(),
             &[
-                ("Arguments", escape_html(&self.inner().arguments.join(", "))),
+                (
+                    "Arguments",
+                    display::escape_html(&self.inner().arguments.join(", ")),
+                ),
                 ("Definition", expression),
             ],
         ))
@@ -2079,7 +2098,7 @@ impl PyModelFunction {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "FormFactor",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2172,16 +2191,18 @@ impl PyFormFactor {
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
         let expression = self
             .value()
-            .map(|e| expression_html(py, e))
+            .map(|e| display::expression_html(py, e))
             .transpose()?
             .unwrap_or_else(|| "Not defined in the model".to_owned());
-        Ok(record_html(
+        Ok(display::record_html(
             "Form factor",
             self.name(),
             &[
                 (
                     "Type",
-                    escape_html(self.inner().type_name.as_deref().unwrap_or("unspecified")),
+                    display::escape_html(
+                        self.inner().type_name.as_deref().unwrap_or("unspecified"),
+                    ),
                 ),
                 ("Value", expression),
             ],
@@ -2230,7 +2251,7 @@ impl PyFormFactor {
 /// >>> requests = []
 /// >>> def evaluate(request):
 /// ...     requests.append(request)
-/// ...     return hep.EvaluatedValues(
+/// ...     return hep.model.EvaluatedValues(
 /// ...         couplings={"SCALAR_COUPLING": (0.0, -1.0)},
 /// ...     )
 /// >>> updated_model = model.recompute_with(evaluate)
@@ -2241,7 +2262,7 @@ impl PyFormFactor {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ModelExpression",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2304,7 +2325,7 @@ impl PyModelExpression {
 /// >>> requests = []
 /// >>> def evaluate(request):
 /// ...     requests.append(request)
-/// ...     return hep.EvaluatedValues(
+/// ...     return hep.model.EvaluatedValues(
 /// ...         couplings={"SCALAR_COUPLING": (0.0, -1.0)},
 /// ...     )
 /// >>> updated_model = model.recompute_with(evaluate)
@@ -2313,7 +2334,7 @@ impl PyModelExpression {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "EvaluationRequest",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2341,7 +2362,7 @@ impl PyEvaluationRequest {
     ///
     /// >>> def evaluate(request):
     /// ...     alpha_s = request.known_parameters["aS"]
-    /// ...     return hep.EvaluatedValues()
+    /// ...     return hep.model.EvaluatedValues()
     #[getter]
     fn known_parameters(&self) -> BTreeMap<String, (f64, f64)> {
         self.inner
@@ -2436,7 +2457,7 @@ impl PyEvaluationRequest {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> values = hep.EvaluatedValues(couplings={"GC_1": (0.3, 0.0)})
+/// >>> values = hep.model.EvaluatedValues(couplings={"GC_1": (0.3, 0.0)})
 ///
 /// Parameters
 /// ----------
@@ -2447,7 +2468,7 @@ impl PyEvaluationRequest {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "EvaluatedValues",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
@@ -2466,7 +2487,7 @@ impl PyEvaluatedValues {
     /// --------
     /// Using the setup in the ``EvaluatedValues`` class example:
     ///
-    /// >>> values = hep.EvaluatedValues(couplings={"GC_1": (1.0, 0.0)})
+    /// >>> values = hep.model.EvaluatedValues(couplings={"GC_1": (1.0, 0.0)})
     ///
     /// Parameters
     /// ----------
@@ -2502,7 +2523,7 @@ impl PyEvaluatedValues {
     /// --------
     /// Using the setup in the ``EvaluatedValues`` class example:
     ///
-    /// >>> values = hep.EvaluatedValues(internal_parameters={"alpha": (0.1, 0.0)})
+    /// >>> values = hep.model.EvaluatedValues(internal_parameters={"alpha": (0.1, 0.0)})
     /// >>> assert values.internal_parameters["alpha"] == (0.1, 0.0)
     #[getter]
     fn internal_parameters(&self) -> BTreeMap<String, (f64, f64)> {
@@ -2519,7 +2540,7 @@ impl PyEvaluatedValues {
     /// --------
     /// Using the setup in the ``EvaluatedValues`` class example:
     ///
-    /// >>> values = hep.EvaluatedValues(couplings={"GC_1": (0.3, 0.0)})
+    /// >>> values = hep.model.EvaluatedValues(couplings={"GC_1": (0.3, 0.0)})
     /// >>> assert values.couplings["GC_1"] == (0.3, 0.0)
     #[getter]
     fn couplings(&self) -> BTreeMap<String, (f64, f64)> {
@@ -2564,7 +2585,7 @@ impl ModelEvaluator for PythonModelEvaluator<'_, '_> {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ParameterCard",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     from_py_object
 )]
 #[derive(Clone, Default)]
@@ -2588,7 +2609,7 @@ impl PyParameterCard {
     /// --------
     /// Using the setup in the ``ParameterCard`` class example:
     ///
-    /// >>> card = hep.ParameterCard()
+    /// >>> card = hep.model.ParameterCard()
     #[new]
     fn new() -> Self {
         Self::default()
@@ -2600,7 +2621,7 @@ impl PyParameterCard {
     /// --------
     /// Using the setup in the ``ParameterCard`` class example:
     ///
-    /// >>> card = hep.ParameterCard.from_json('{"mass": [1.0, 0.0]}')
+    /// >>> card = hep.model.ParameterCard.from_json('{"mass": [1.0, 0.0]}')
     ///
     /// Parameters
     /// ----------
@@ -2624,7 +2645,7 @@ impl PyParameterCard {
     /// >>> with TemporaryDirectory() as directory:
     /// ...     path = Path(directory) / "parameters.json"
     /// ...     path.write_text(card.to_json())
-    /// ...     restored = hep.ParameterCard.from_path(path)
+    /// ...     restored = hep.model.ParameterCard.from_path(path)
     ///
     /// Parameters
     /// ----------
@@ -2754,6 +2775,95 @@ impl PyParameterCard {
     fn __len__(&self) -> usize {
         self.inner.len()
     }
+
+    /// Return a concise summary with the number of stored parameters.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``ParameterCard`` class example:
+    ///
+    /// >>> print(repr(card))
+    fn __repr__(&self) -> String {
+        format!("ParameterCard(parameters={})", self.inner.len())
+    }
+
+    /// Render parameter names and values as a bounded notebook table.
+    ///
+    /// Entries are sorted by name. At most 50 rows are shown so notebook display
+    /// stays responsive for large models; a note counts the omitted entries.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``ParameterCard`` class example:
+    ///
+    /// >>> from IPython.display import display
+    /// >>> display(card)
+    /// >>> assert "Parameter card" in card._repr_html_()
+    fn _repr_html_(&self) -> String {
+        const DISPLAY_LIMIT: usize = 50;
+        let rows = self
+            .inner
+            .iter()
+            .take(DISPLAY_LIMIT)
+            .map(|(name, value)| {
+                format!(
+                    "<tr><td style=\"padding:.2rem .55rem;text-align:left\"><code>{}</code></td>\
+                     <td style=\"padding:.2rem .55rem;text-align:right;white-space:nowrap\">{}\
+                     </td></tr>",
+                    display::escape_html(name),
+                    display::escape_html(&display_value(Some(*value))),
+                )
+            })
+            .collect::<String>();
+        let omitted = self.inner.len().saturating_sub(DISPLAY_LIMIT);
+        let note = match omitted {
+            0 => String::new(),
+            1 => "<div style=\"opacity:.7\">1 additional parameter omitted</div>".to_owned(),
+            _ => format!("<div style=\"opacity:.7\">{omitted} additional parameters omitted</div>"),
+        };
+        let table = if self.inner.is_empty() {
+            "<div style=\"opacity:.7\">no parameters</div>".to_owned()
+        } else {
+            format!(
+                "<table style=\"border-collapse:collapse;margin-top:.3rem\"><thead><tr><th \
+                 style=\"padding:.2rem .55rem;text-align:left\">parameter</th><th style=\"\
+                 padding:.2rem .55rem;text-align:right\">value</th></tr></thead><tbody>{rows}\
+                 </tbody></table>"
+            )
+        };
+        format!(
+            "<div class=\"feynkit-parameter-card\" style=\"display:inline-block;max-width:100%;\
+             overflow-x:auto\"><strong>Parameter card ({})</strong>{table}{note}</div>",
+            self.inner.len(),
+        )
+    }
+
+    /// Write the concise parameter-card summary to an IPython pretty printer.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``ParameterCard`` class example:
+    ///
+    /// >>> from IPython.lib.pretty import pretty
+    /// >>> text = pretty(card)
+    ///
+    /// Parameters
+    /// ----------
+    /// pretty : object
+    ///     The IPython pretty-printer object.
+    /// cycle : bool
+    ///     Whether this object is part of a recursive formatting cycle.
+    fn _repr_pretty_(&self, pretty: &Bound<'_, PyAny>, cycle: bool) -> PyResult<()> {
+        pretty.call_method1(
+            "text",
+            (if cycle {
+                "...".to_owned()
+            } else {
+                self.__repr__()
+            },),
+        )?;
+        Ok(())
+    }
 }
 
 /// A loaded particle model ready for diagram generation.
@@ -2772,7 +2882,7 @@ impl PyParameterCard {
 /// >>> model = hep.Model.standard_model()
 /// >>> photon = model.particle("a")
 /// >>> process = model.process(["e-", "e+"], ["mu-", "mu+"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.generate_diagrams(loops=0, name_prefix="D")
 /// >>> assert result.report.completed
 /// >>> scalar_model = hep.Model.phi4()
 /// >>> assert scalar_model.particle("phi").spin == 1
@@ -2784,13 +2894,131 @@ impl PyParameterCard {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Model",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.model",
     frozen,
     from_py_object
 )]
 #[derive(Clone)]
 pub struct PyModel {
     pub(crate) inner: Arc<Model>,
+}
+
+/// A particle chosen for a model sector, by name or PDG code. A model particle stands for its
+/// PDG code, so particles of any model select the same Standard Model particle.
+pub(crate) enum SectorParticle {
+    Name(String),
+    Pdg(i64),
+}
+
+impl SectorParticle {
+    fn resolve(&self, model: &Model) -> Result<ParticleId, ModelError> {
+        match self {
+            Self::Name(name) => model.particle_id(name),
+            Self::Pdg(pdg) => model.particle_id_by_pdg(*pdg),
+        }
+    }
+
+    /// Resolve every particle in `model`, raising ModelError for the first unknown one.
+    fn resolve_all(particles: &[Self], model: &Model) -> PyResult<Vec<ParticleId>> {
+        particles
+            .iter()
+            .map(|particle| particle.resolve(model))
+            .collect::<Result<_, _>>()
+            .map_err(error::model)
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for SectorParticle {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(particle) = value.cast::<PyParticle>() {
+            let particle = particle.get();
+            let record = particle
+                .model
+                .particle_by_id(particle.id)
+                .map_err(error::model)?;
+            return Ok(Self::Pdg(record.pdg_code));
+        }
+        // Python bools are ints: True would otherwise select PDG code 1, the down quark.
+        if value.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "expected a Particle, particle name or PDG code, not bool",
+            ));
+        }
+        if let Ok(pdg) = value.extract::<i64>() {
+            return Ok(Self::Pdg(pdg));
+        }
+        value.extract::<String>().map(Self::Name).map_err(|_| {
+            PyTypeError::new_err(format!(
+                "expected a Particle, particle name or PDG code, not {}",
+                value
+                    .get_type()
+                    .name()
+                    .map_or_else(|_| "?".into(), |name| name.to_string())
+            ))
+        })
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl PyStubType for SectorParticle {
+    fn type_input() -> TypeInfo {
+        PyParticle::type_input() | String::type_input() | i64::type_input()
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
+    }
+}
+
+/// The ``massless=`` choice of a model sector: True for every fermion of the sector, False
+/// for none, or the listed particles.
+pub(crate) enum MasslessInput {
+    All(bool),
+    Particles(Vec<SectorParticle>),
+}
+
+impl MasslessInput {
+    /// Zero the chosen masses in `model`; already massless particles stay as they are.
+    fn apply(massless: Option<Self>, model: Model) -> PyResult<Model> {
+        let particles = match massless {
+            None | Some(Self::All(false)) => return Ok(model),
+            Some(Self::All(true)) => model
+                .particles()
+                .iter()
+                .enumerate()
+                .filter(|(_, particle)| particle.is_fermion())
+                .map(|(index, _)| ParticleId::from_index(index))
+                .collect(),
+            Some(Self::Particles(particles)) => SectorParticle::resolve_all(&particles, &model)?,
+        };
+        model
+            .with_massless_particles(particles)
+            .map_err(error::model)
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for MasslessInput {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(all) = value.cast::<PyBool>() {
+            return Ok(Self::All(all.is_true()));
+        }
+        value.extract().map(Self::Particles)
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+impl PyStubType for MasslessInput {
+    fn type_input() -> TypeInfo {
+        bool::type_input() | Vec::<SectorParticle>::type_input()
+    }
+
+    fn type_output() -> TypeInfo {
+        Self::type_input()
+    }
 }
 
 impl PyModel {
@@ -2840,30 +3068,100 @@ impl PyModel {
         Model::standard_model().into()
     }
 
-    /// Load QCD with six quark flavors, gluons, and gluon ghosts, filtered from
-    /// the Standard Model. Preserves its parameters and their default values.
+    /// Load QCD: gluons, gluon ghosts and quarks, filtered from the Standard Model with its
+    /// parameters and their default values.
+    ///
+    /// By default all six quark flavors are kept. ``quarks`` keeps only the listed flavors
+    /// and their antiquarks; ``quarks=[]`` gives pure Yang-Mills theory. ``massless``
+    /// zeroes quark masses in the result: True for every kept quark, or the listed
+    /// particles exactly as ``with_massless``.
     ///
     /// Examples
     /// --------
     /// Using the setup in the ``Model`` class example:
     ///
     /// >>> model = hep.Model.qcd()
+    /// >>> down = hep.Model.qcd(quarks=["d"], massless=["d"])
+    /// >>> assert sorted(p.name for p in down.particles) == ["d", "d~", "g", "ghG", "ghG~"]
+    /// >>> assert down.particle("d~").is_massless
+    /// >>> gluons = hep.Model.qcd(quarks=[])
+    /// >>> light = hep.Model.qcd(quarks=["u", "d", "s"], massless=True)
+    ///
+    /// Parameters
+    /// ----------
+    /// quarks : sequence[Particle | str | int] or None, optional
+    ///     Quark flavors to keep, by particle, name or PDG code; their antiquarks are kept
+    ///     too. None keeps all six flavors.
+    /// massless : bool | sequence[Particle | str | int] or None, optional
+    ///     True zeroes the masses of all kept quarks and a sequence those of the listed
+    ///     particles; False or None keeps the Standard Model masses.
+    ///
+    /// Raises
+    /// ------
+    /// ModelError
+    ///     If a listed particle is unknown or not a quark, or a massless particle is not in
+    ///     the model.
     #[staticmethod]
-    fn qcd() -> Self {
-        Model::qcd().into()
+    #[pyo3(signature = (*, quarks=None, massless=None))]
+    fn qcd(quarks: Option<Vec<SectorParticle>>, massless: Option<MasslessInput>) -> PyResult<Self> {
+        let model = match quarks {
+            None => Model::qcd(),
+            Some(quarks) => {
+                let standard_model = Model::standard_model();
+                let quarks = SectorParticle::resolve_all(&quarks, &standard_model)?;
+                standard_model.qcd_sector(quarks).map_err(error::model)?
+            }
+        };
+        MasslessInput::apply(massless, model).map(Self::from)
     }
 
-    /// Load QED with photons and all charged fermions (including quarks), filtered
-    /// from the Standard Model. Preserves its parameters and their default values.
+    /// Load QED: the photon and charged fermions, filtered from the Standard Model with its
+    /// parameters and their default values.
+    ///
+    /// By default every charged fermion is kept, the charged leptons and the quarks.
+    /// ``fermions`` keeps only the listed fermions and their antiparticles. ``massless``
+    /// zeroes fermion masses in the result: True for every kept fermion, or the listed
+    /// particles exactly as ``with_massless``.
     ///
     /// Examples
     /// --------
     /// Using the setup in the ``Model`` class example:
     ///
     /// >>> model = hep.Model.qed()
+    /// >>> electrons = hep.Model.qed(fermions=["e-"], massless=True)
+    /// >>> assert sorted(p.name for p in electrons.particles) == ["a", "e+", "e-"]
+    /// >>> assert electrons.particle("e+").is_massless
+    /// >>> leptons = hep.Model.qed(fermions=["e-", "mu-", "ta-"], massless=["e-"])
+    ///
+    /// Parameters
+    /// ----------
+    /// fermions : sequence[Particle | str | int] or None, optional
+    ///     Charged fermions to keep, by particle, name or PDG code; their antiparticles are
+    ///     kept too. None keeps every charged fermion.
+    /// massless : bool | sequence[Particle | str | int] or None, optional
+    ///     True zeroes the masses of all kept fermions and a sequence those of the listed
+    ///     particles; False or None keeps the Standard Model masses.
+    ///
+    /// Raises
+    /// ------
+    /// ModelError
+    ///     If a listed particle is unknown or not a charged fermion, or a massless particle
+    ///     is not in the model.
     #[staticmethod]
-    fn qed() -> Self {
-        Model::qed().into()
+    #[pyo3(signature = (*, fermions=None, massless=None))]
+    fn qed(
+        fermions: Option<Vec<SectorParticle>>,
+        massless: Option<MasslessInput>,
+    ) -> PyResult<Self> {
+        let model = match fermions {
+            None => Model::qed(),
+            Some(fermions) => {
+                let standard_model = Model::standard_model();
+                let fermions = SectorParticle::resolve_all(&fermions, &standard_model)?;
+                standard_model.qed_sector(fermions).map_err(error::model)?
+            }
+        };
+        MasslessInput::apply(massless, model).map(Self::from)
     }
 
     /// Load the electroweak Standard Model, retaining quarks, Higgs, Goldstones,
@@ -3001,21 +3299,29 @@ impl PyModel {
         Model::from_json(json).map(Self::from).map_err(error::model)
     }
 
-    /// Define model-validated external states. Restrictions belong to a Request.
+    /// Start a scattering process from its incoming and outgoing particles.
+    ///
+    /// This is the first step of diagram generation:
+    /// ``Model -> Process -> FeynmanDiagramSet -> FeynmanDiagram / Amplitude``.
+    /// Particles are given by name, PDG code, ``Particle`` or ``ParticleSelector`` and are
+    /// checked against this model. Loop order, coupling orders and topology rules are chosen
+    /// afterwards, with ``Process.generate_diagrams``, ``Process.amplitude``,
+    /// ``Process.cross_section`` or the request methods.
     ///
     /// Examples
     /// --------
     /// Using the setup in the ``Model`` class example:
     ///
     /// >>> process = model.process(["e-", "e+"], ["a", "a"])
-    /// >>> request = process.amplitude(loops=hep.Loops.total(0))
+    /// >>> diagrams = process.generate_diagrams(loops=0, name_prefix="D")
+    /// >>> amplitude = diagrams.to_amplitude()
     ///
     /// Parameters
     /// ----------
     /// incoming : sequence[Particle | ParticleSelector | str | int]
-    ///     Incoming states, validated against this model.
+    ///     Incoming particles, such as ``["e-", "e+"]`` or ``[11, -11]``.
     /// outgoing : sequence[Particle | ParticleSelector | str | int]
-    ///     Outgoing states, validated against this model.
+    ///     Outgoing particles. Two empty lists give vacuum diagrams.
     #[pyo3(signature = (incoming, outgoing))]
     fn process(
         &self,
@@ -3136,7 +3442,10 @@ impl PyModel {
     /// ----------
     /// pdg : int
     ///     Signed PDG particle code.
-    fn particle_by_pdg(&self, pdg: i64) -> PyResult<PyParticle> {
+    fn particle_by_pdg(
+        &self,
+        #[pyo3(from_py_with = crate::generation::extract_pdg_code)] pdg: i64,
+    ) -> PyResult<PyParticle> {
         self.inner
             .particle_id_by_pdg(pdg)
             .map(|id| PyParticle::new(id, Arc::clone(&self.inner)))
@@ -3149,7 +3458,7 @@ impl PyModel {
     /// --------
     /// Using the setup in the ``Model`` class example:
     ///
-    /// >>> external = [p for p in model.parameters if p.nature == hep.ParameterNature.EXTERNAL]
+    /// >>> external = [p for p in model.parameters if p.nature == hep.model.ParameterNature.EXTERNAL]
     #[getter]
     fn parameters(&self) -> Vec<PyParameter> {
         self.inner
@@ -3169,7 +3478,7 @@ impl PyModel {
     /// Using the setup in the ``Model`` class example:
     ///
     /// >>> mass = model.parameter("MM")
-    /// >>> assert mass.nature == hep.ParameterNature.EXTERNAL
+    /// >>> assert mass.nature == hep.model.ParameterNature.EXTERNAL
     ///
     /// Parameters
     /// ----------
@@ -3628,7 +3937,7 @@ impl PyModel {
     /// >>> requests = []
     /// >>> def evaluate(request):
     /// ...     requests.append(request)
-    /// ...     return hep.EvaluatedValues(
+    /// ...     return hep.model.EvaluatedValues(
     /// ...         couplings={"SCALAR_COUPLING": (0.0, -1.0)},
     /// ...     )
     /// >>> updated_model = model.recompute_with(evaluate)
@@ -3725,7 +4034,7 @@ impl PyModel {
         let restriction = self
             .inner
             .restriction()
-            .map_or_else(|| "none".to_owned(), escape_html);
+            .map_or_else(|| "none".to_owned(), display::escape_html);
         format!(
             "<div class=\"feynkit-model\" style=\"display:inline-block;max-width:100%;\
              overflow-x:auto\"><strong>{}</strong><span style=\"margin-left:.45rem;\
@@ -3740,7 +4049,7 @@ impl PyModel {
              padding:.2rem .65rem;text-align:right\">{}</td><td style=\"padding:.2rem .65rem;\
              text-align:right\">{}</td><td style=\"padding:.2rem .65rem;text-align:right\">\
              {}</td></tr></tbody></table></div>",
-            escape_html(self.inner.name()),
+            display::escape_html(self.inner.name()),
             self.inner.particles().len(),
             self.inner.parameters().len(),
             self.inner.couplings().len(),
@@ -3858,6 +4167,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::display::tests as display_tests;
 
     #[test]
     fn native_model_borrow_preserves_shared_identity() {
@@ -3948,7 +4258,7 @@ mod tests {
                     let parameter = model.inner.parameter(name).unwrap();
                     assert!(parameter.typstname.is_none() && parameter.mathmlname.is_none());
                     let atom = Atom::var(symbol!(&format!("UFO::{name}")));
-                    let html = expression_html(py, atom.clone().into()).unwrap();
+                    let html = display::expression_html(py, atom.clone().into()).unwrap();
                     assert!(html.contains(mathml), "{name}: {html}");
                     let source: String = TensorExpression::from_atom_interface(py, atom, None)
                         .unwrap()
@@ -4041,7 +4351,7 @@ assert not hasattr(fk.Model, "from_path")
 
 try:
     fk.Model(MISSING_PATH)
-except fk.ModelError as error:
+except fk.model.ModelError as error:
     assert "missing.json" in str(error)
 else:
     raise AssertionError("loading a missing model path must raise ModelError")
@@ -4083,7 +4393,7 @@ def plain(expression):
 
 electron = model.particle_by_pdg(11)
 positron = electron.antiparticle
-assert isinstance(positron, fk.Particle)
+assert isinstance(positron, fk.model.Particle)
 assert positron.name == "e+"
 assert positron.pdg_code == -11
 assert str(positron.charge) == "1"
@@ -4102,12 +4412,12 @@ assert detached_positron.antiparticle.name == "e-"
 
 assert len(model.parameters) == 3
 mass = model.parameter("mass")
-assert isinstance(mass, fk.Parameter)
+assert isinstance(mass, fk.model.Parameter)
 assert mass.name == "mass"
 assert mass.lhablock == "MASS"
 assert mass.lhacode == [1]
-assert mass.nature == fk.ParameterNature.EXTERNAL
-assert mass.parameter_type == fk.ParameterType.REAL
+assert mass.nature == fk.model.ParameterNature.EXTERNAL
+assert mass.parameter_type == fk.model.ParameterType.REAL
 assert mass.value == 1.0 + 0.0j
 try:
     mass.name = "changed"
@@ -4117,17 +4427,17 @@ else:
     raise AssertionError("model entity wrappers must be immutable")
 
 internal = model.parameter("double_mass")
-assert internal.nature == fk.ParameterNature.INTERNAL
-assert internal.parameter_type == fk.ParameterType.COMPLEX
+assert internal.nature == fk.model.ParameterNature.INTERNAL
+assert internal.parameter_type == fk.model.ParameterType.COMPLEX
 assert plain(internal.expression) == "2*mass"
 
 coupling = model.coupling("GC1")
-assert isinstance(coupling, fk.Coupling)
+assert isinstance(coupling, fk.model.Coupling)
 assert coupling.orders == {"QED": 1}
 assert coupling.value == 2.0 + 0.0j
 
 vertex = model.vertex_rule("V1")
-assert isinstance(vertex, fk.VertexRule)
+assert isinstance(vertex, fk.model.VertexRule)
 assert vertex.particles == ["s", "s", "s"]
 assert [str(structure) for structure in vertex.color_structures] == ["1"]
 assert vertex.lorentz_structures == ["L1"]
@@ -4135,40 +4445,40 @@ assert vertex.couplings == [["GC1"]]
 assert vertex.coupling_orders() == {"QED": 1}
 
 lorentz = model.lorentz_structure("L1")
-assert isinstance(lorentz, fk.LorentzStructure)
+assert isinstance(lorentz, fk.model.LorentzStructure)
 assert lorentz.spins == [1, 1, 1]
 assert plain(lorentz.structure) == "1"
 
 propagator = model.propagator("s_prop")
-assert isinstance(propagator, fk.Propagator)
+assert isinstance(propagator, fk.model.Propagator)
 assert propagator.particle == "s"
 assert plain(propagator.numerator) == "1"
 denominator = str(propagator.denominator)
 assert "P^2" in denominator and "mass^2" in denominator
 
 function = model.function("twice")
-assert isinstance(function, fk.ModelFunction)
+assert isinstance(function, fk.model.ModelFunction)
 assert function.arguments == ["x"]
 assert plain(function.expression) == "2*x"
 
 form_factor = model.form_factor("FF1")
-assert isinstance(form_factor, fk.FormFactor)
+assert isinstance(form_factor, fk.model.FormFactor)
 assert form_factor.type_name == "complex"
 assert plain(form_factor.value) == "twice(P(1)^2)"
 
-assert all(isinstance(value, fk.Parameter) for value in model.parameters)
-assert all(isinstance(value, fk.Coupling) for value in model.couplings)
-assert all(isinstance(value, fk.VertexRule) for value in model.vertex_rules)
-assert all(isinstance(value, fk.LorentzStructure) for value in model.lorentz_structures)
-assert all(isinstance(value, fk.Propagator) for value in model.propagators)
-assert all(isinstance(value, fk.ModelFunction) for value in model.functions)
-assert all(isinstance(value, fk.FormFactor) for value in model.form_factors)
+assert all(isinstance(value, fk.model.Parameter) for value in model.parameters)
+assert all(isinstance(value, fk.model.Coupling) for value in model.couplings)
+assert all(isinstance(value, fk.model.VertexRule) for value in model.vertex_rules)
+assert all(isinstance(value, fk.model.LorentzStructure) for value in model.lorentz_structures)
+assert all(isinstance(value, fk.model.Propagator) for value in model.propagators)
+assert all(isinstance(value, fk.model.ModelFunction) for value in model.functions)
+assert all(isinstance(value, fk.model.FormFactor) for value in model.form_factors)
 
 requests = []
 def evaluate(request):
-    assert isinstance(request, fk.EvaluationRequest)
-    assert all(isinstance(value, fk.ModelExpression) for value in request.internal_parameters)
-    assert all(isinstance(value, fk.ModelExpression) for value in request.couplings)
+    assert isinstance(request, fk.model.EvaluationRequest)
+    assert all(isinstance(value, fk.model.ModelExpression) for value in request.internal_parameters)
+    assert all(isinstance(value, fk.model.ModelExpression) for value in request.couplings)
     assert request.internal_parameters[0].name == "double_mass"
     assert request.internal_parameters[0].expression == 2 * model.parameter("mass").symbol
     assert request.couplings[0].name == "GC1"
@@ -4178,7 +4488,7 @@ def evaluate(request):
     requests.append(request)
     real, imaginary = request.known_parameters["mass"]
     value = (2.0 * real, 2.0 * imaginary)
-    return fk.EvaluatedValues(
+    return fk.model.EvaluatedValues(
         internal_parameters={"double_mass": value},
         couplings={"GC1": value},
     )
@@ -4189,7 +4499,7 @@ assert recomputed.parameter("double_mass").value == 2.0 + 0.0j
 assert recomputed.coupling("GC1").value == 2.0 + 0.0j
 assert model.parameter("double_mass").value == 2.0 + 0.0j
 
-card = fk.ParameterCard()
+card = fk.model.ParameterCard()
 card.set("mass", 3.0, 0.5)
 updated = model.with_parameter_card(card, evaluator=evaluate)
 assert updated.parameter("mass").value == 3.0 + 0.5j
@@ -4201,13 +4511,13 @@ invalidated = model.with_parameter_card(card)
 assert invalidated.parameter("mass").value == 3.0 + 0.5j
 try:
     invalidated.parameter("double_mass").value
-except fk.ModelError:
+except fk.model.ModelError:
     pass
 else:
     raise AssertionError("invalidated parameters must reject value access")
 try:
     invalidated.coupling("GC1").value
-except fk.ModelError:
+except fk.model.ModelError:
     pass
 else:
     raise AssertionError("invalidated couplings must reject value access")
@@ -4225,8 +4535,8 @@ else:
 assert model.to_json(pretty=False) == before
 
 try:
-    model.recompute_with(lambda _request: fk.EvaluatedValues())
-except fk.ModelError as error:
+    model.recompute_with(lambda _request: fk.model.EvaluatedValues())
+except fk.model.ModelError as error:
     assert "did not return a value" in str(error)
 else:
     raise AssertionError("incomplete evaluated values must be rejected")
@@ -4256,7 +4566,7 @@ else:
 
 try:
     massless.with_parameter_card(sm.default_parameter_card())
-except fk.ModelError as error:
+except fk.model.ModelError as error:
     assert "MB" in str(error)
 else:
     raise AssertionError("nonzero card values for exact zeros must be rejected")
@@ -4265,5 +4575,41 @@ else:
             .unwrap();
             py.run(&code, Some(&locals), Some(&locals)).unwrap();
         });
+    }
+
+    #[test]
+    fn parameter_card_html_is_sorted_escaped_and_bounded() {
+        let mut card = PyParameterCard::new();
+        card.set("mass".to_owned(), 1.5, 0.0);
+        card.set("<alpha&>".to_owned(), 0.25, -1.0);
+        let html = card._repr_html_();
+        display_tests::assert_well_formed(&html);
+        display_tests::assert_theme_neutral(&html);
+        assert!(
+            html.contains("<strong>Parameter card (2)</strong>"),
+            "{html}"
+        );
+        assert!(html.contains("<code>&lt;alpha&amp;&gt;</code>"), "{html}");
+        assert!(!html.contains("<alpha"), "{html}");
+        assert!(html.contains(">1.5</td>"), "{html}");
+        assert!(html.contains(">0.25 -1i</td>"), "{html}");
+        assert!(html.find("alpha").unwrap() < html.find("mass").unwrap());
+        assert!(!html.contains("omitted"), "{html}");
+        assert_eq!(card.__repr__(), "ParameterCard(parameters=2)");
+
+        let empty = PyParameterCard::new()._repr_html_();
+        display_tests::assert_well_formed(&empty);
+        assert!(empty.contains("Parameter card (0)") && empty.contains("no parameters"));
+
+        let mut large = PyParameterCard::new();
+        for index in 0..53 {
+            large.set(format!("p{index:02}"), f64::from(index), 0.0);
+        }
+        let html = large._repr_html_();
+        display_tests::assert_well_formed(&html);
+        assert!(html.contains("Parameter card (53)"), "{html}");
+        assert_eq!(html.matches("<tr><td").count(), 50);
+        assert!(html.contains("p49") && !html.contains("p50"), "{html}");
+        assert!(html.contains("3 additional parameters omitted"), "{html}");
     }
 }

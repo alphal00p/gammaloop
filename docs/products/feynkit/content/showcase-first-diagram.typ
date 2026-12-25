@@ -3,7 +3,7 @@
 #let showcase-first-diagram = [
 = A first diagram
 
-This tour joins the model, generator, and graph APIs through `symbolica.community.hepkit`. Inspect the generation report, the diagram-wide factor, and the particle metadata on every edge.
+This tour follows the FeynKit pipeline, `Model -> Process -> FeynmanDiagramSet -> FeynmanDiagram / Amplitude`, through `import symbolica.community.hepkit as hep`. Generate a one-loop one-particle-irreducible vertex correction with `process.generate_diagrams(loops=1, one_pi=True, name_prefix="D")`, inspect its generation report and edges, assemble its complete loop integrand, and square the tree-level amplitude returned by `process.amplitude(loops=0)` into Mandelstam invariants.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -25,7 +25,7 @@ This tour joins the model, generator, and graph APIs through `symbolica.communit
 
 == What to explore
 
-Change the allowed interaction or loop order and compare the resulting diagrams. The model and graph stay typed throughout, while symbolic factors remain native Symbolica expressions.
+Change the process or loop order and compare the resulting diagrams and expressions. The model and graph stay typed throughout, while numerators, denominators and squared matrix elements remain native Symbolica expressions. Continue with #link("guides/showcases/amplitudes/")[amplitudes and squared matrix elements] for a spin-summed QED calculation.
 
 == Run locally
 

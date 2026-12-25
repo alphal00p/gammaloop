@@ -145,6 +145,7 @@ impl VertexSignatures {
         };
         let distinguish_mass = [
             options.topology.self_energies,
+            options.topology.leg_insertions,
             options.topology.tadpoles,
             options.topology.snails,
         ]
@@ -745,6 +746,10 @@ impl Pruner {
                 .self_energies
                 .enabled()
                 .then_some(topology.self_energies),
+            leg_insertions: topology
+                .leg_insertions
+                .enabled()
+                .then_some(topology.leg_insertions),
             tadpoles: topology.tadpoles.enabled().then_some(topology.tadpoles),
             snails: topology.snails.enabled().then_some(topology.snails),
             factorized_loop_range: topology.factorized_loops,
@@ -753,9 +758,9 @@ impl Pruner {
         Self {
             one_particle_irreducible_loops: matches!(topology.bridges, Bridges::OnePIInLoops),
             insertion_bridges: legs >= 3
-                && [topology.self_energies, topology.tadpoles, topology.snails]
-                    .iter()
-                    .all(|veto| *veto == all),
+                && topology.tadpoles == all
+                && topology.snails == all
+                && (topology.self_energies == all || topology.leg_insertions == all),
             vetoes,
             massless: (0..model.particles().len())
                 .map(|index| model.particle_is_massless(ParticleId::from_index(index)))
@@ -768,6 +773,7 @@ impl Pruner {
     pub(crate) fn needs_dressing_check(&self) -> bool {
         [
             self.vetoes.self_energy,
+            self.vetoes.leg_insertions,
             self.vetoes.tadpoles,
             self.vetoes.snails,
         ]
@@ -801,8 +807,9 @@ impl Pruner {
     /// Whether a bridge has a final side, which every completion keeps, with a cycle and at
     /// most one leg. With three or more legs, the other side holds at least two, so in every
     /// completion the cycles on that side are vacuum cycles (snails or tadpoles) or, with a
-    /// cycle carrying the side's leg momentum, a self-energy insertion on that leg: vetoing
-    /// all three on both masses rejects the state hereditarily.
+    /// cycle carrying the side's leg momentum, a self-energy insertion on that leg; a side with
+    /// one leg is a leg insertion either way. Vetoing snails, tadpoles and either self-energy
+    /// or leg insertions on both masses therefore rejects the state hereditarily.
     fn has_insertion_bridge(view: &GenerationSkeletonView<'_>) -> bool {
         view.loops() > 0
             && view.bridges().into_iter().any(|bridge| {
@@ -964,10 +971,11 @@ mod tests {
             Veto::massive(),
             Veto::massless(),
         ] {
-            for kind in 0..3 {
+            for kind in 0..4 {
                 let topology = match kind {
                     0 => TopologyRules::new().with_self_energies(veto),
                     1 => TopologyRules::new().with_tadpoles(veto),
+                    2 => TopologyRules::new().with_leg_insertions(veto),
                     _ => TopologyRules::new().with_snails(veto),
                 };
                 let colours = colours(&request.clone().with_topology(topology));

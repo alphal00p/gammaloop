@@ -723,6 +723,8 @@ fn split_top_level_once(source: &str, delimiter: char) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use alphal00p_docs_schema::{ApiLanguage, DocItemKind, DocMemberKind};
 
     use super::*;
@@ -1148,6 +1150,19 @@ def run(value: str, strict: bool = False) -> str:
             ("linnet-graph", "symbolica.community.graph"),
             ("spynso3", "symbolica.community.tensor"),
             ("vakint-community", "symbolica.community.hepkit.vakint"),
+            ("feynkit-community", "symbolica.community.hepkit"),
+            ("hepkit-model", "symbolica.community.hepkit.model"),
+            ("hepkit-ufo", "symbolica.community.hepkit.ufo"),
+            ("hepkit-diagram", "symbolica.community.hepkit.diagram"),
+            ("hepkit-amplitude", "symbolica.community.hepkit.amplitude"),
+            ("hepkit-kinematics", "symbolica.community.hepkit.kinematics"),
+            (
+                "hepkit-observables",
+                "symbolica.community.hepkit.observables",
+            ),
+            ("hepkit-energy", "symbolica.community.hepkit.energy"),
+            ("hepkit-integrals", "symbolica.community.hepkit.integrals"),
+            ("hepkit-tensor", "symbolica.community.hepkit.tensor"),
         ];
         let mut catalogs = BTreeMap::new();
         for (component, module) in components {
@@ -1265,6 +1280,46 @@ def run(value: str, strict: bool = False) -> str:
                 .collect::<Vec<_>>(),
             ["Auto", "Serial", "Parallel", "__int__"]
         );
+
+        // The package front door documents only its own declarations; the re-exported
+        // submodules and entry points belong to their submodule components.
+        let package = &catalogs["feynkit-community"].root;
+        assert_eq!(
+            package.scopes["exports"]
+                .items
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["FeynkitError", "Symbols"])
+        );
+        assert!(
+            package
+                .docs
+                .as_ref()
+                .unwrap()
+                .body
+                .contains("re-exports the main entry points")
+        );
+        for (component, export) in [
+            ("hepkit-model", "Model"),
+            ("hepkit-ufo", "UfoLoader"),
+            ("hepkit-diagram", "TopologyRules"),
+            ("hepkit-amplitude", "SquaredAmplitude"),
+            ("hepkit-kinematics", "FourMomentum"),
+            ("hepkit-observables", "ObservableAccumulator"),
+            ("hepkit-energy", "CffRepresentation"),
+            ("hepkit-integrals", "IntegralFamily"),
+            ("hepkit-tensor", "TensorReducer"),
+        ] {
+            let root = &catalogs[component].root;
+            assert!(root.docs.is_some(), "{component} has no module docstring");
+            let item = &root.scopes["exports"].items[export];
+            assert!(item.supported, "{component}.{export}");
+        }
+        // Shared Linnet classes stay documented by their owner, not by the re-exporting module.
+        let diagram = &catalogs["hepkit-diagram"].root.scopes["exports"].items;
+        assert!(diagram.contains_key("FeynmanDiagram"));
+        assert!(!diagram.contains_key("Bridges") && !diagram.contains_key("_DiagramExplorer"));
     }
 
     #[test]

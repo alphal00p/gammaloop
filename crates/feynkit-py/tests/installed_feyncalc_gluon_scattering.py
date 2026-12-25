@@ -28,15 +28,11 @@ vertices = [
     if v.particles.count(gluon.name) == len(v.particles) and len(v.particles) in (3, 4)
 ]
 assert len(vertices) == 2
-generated = (
-    model.process(["g", "g"], ["g", "g"])
-    .amplitude(
-        loops=hep.Loops.total(0),
-        restrict=hep.Restrict().only_vertices(vertices),
-        topology=hep.TopologyRules(max_vertices=2),
-    )
-    .generate()
-    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+generated = model.process(["g", "g"], ["g", "g"]).generate_diagrams(
+    loops=hep.diagram.Loops.total(0),
+    restrict=hep.diagram.Restrict().only_vertices(vertices),
+    topology=hep.diagram.TopologyRules(max_vertices=2),
+    name_prefix="D",
 )
 assert len(generated.diagrams) == 4
 kin = (

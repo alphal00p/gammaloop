@@ -19,15 +19,11 @@ Nc, dA, cof, coad = S("spenso::Nc", "dA", "spenso::cof", "spenso::coad")
 kinematics = fk.Kinematics.mandelstam(
     [P(0), P(1), P(2), P(3)], [mass**2, mass**2, E("0"), E("0")], [s, t, u]
 )
-generated = (
-    model.process([5, -5], [21, 21])
-    .amplitude(
-        loops=fk.Loops.total(0),
-        restrict=fk.Restrict().only_vertices(["V_76", "V_36"]),
-        topology=fk.TopologyRules(max_vertices=2),
-    )
-    .generate()
-    .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+generated = model.process([5, -5], [21, 21]).generate_diagrams(
+    loops=fk.diagram.Loops.total(0),
+    restrict=fk.diagram.Restrict().only_vertices(["V_76", "V_36"]),
+    topology=fk.diagram.TopologyRules(max_vertices=2),
+    name_prefix="D",
 )
 assert len(generated.diagrams) == 3
 ports = S("external_0", "external_1", "external_2", "external_3")

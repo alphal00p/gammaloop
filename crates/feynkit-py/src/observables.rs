@@ -20,11 +20,11 @@ use std::collections::BTreeMap;
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+/// >>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ObservableEvent",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.observables",
     frozen,
     from_py_object
 )]
@@ -45,7 +45,7 @@ impl PyObservableEvent {
     /// Examples
     /// --------
     /// >>> from symbolica.community import hepkit as hep
-    /// >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+    /// >>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
     ///
     /// Parameters
     /// ----------
@@ -113,13 +113,13 @@ impl PyObservableEvent {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
-/// >>> quantity = hep.ObservableQuantity('{"type":"particle","pdgs":[1],"quantity":"PT"}')
+/// >>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+/// >>> quantity = hep.observables.ObservableQuantity('{"type":"particle","pdgs":[1],"quantity":"PT"}')
 /// >>> entry = quantity.evaluate(event)[0]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ObservableEntry",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.observables",
     frozen,
     from_py_object
 )]
@@ -178,12 +178,12 @@ impl PyObservableEntry {
 /// --------
 /// >>> import json
 /// >>> from symbolica.community import hepkit as hep
-/// >>> quantity = hep.ObservableQuantity(json.dumps({"type": "particle", "pdgs": [1], "quantity": "PT"}))
-/// >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+/// >>> quantity = hep.observables.ObservableQuantity(json.dumps({"type": "particle", "pdgs": [1], "quantity": "PT"}))
+/// >>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ObservableQuantity",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.observables",
     frozen,
     from_py_object
 )]
@@ -201,7 +201,7 @@ impl PyObservableQuantity {
     /// --------
     /// Using the ``ObservableQuantity`` class example:
     ///
-    /// >>> quantity = hep.ObservableQuantity('{"type":"integral"}')
+    /// >>> quantity = hep.observables.ObservableQuantity('{"type":"integral"}')
     ///
     /// Parameters
     /// ----------
@@ -246,11 +246,11 @@ impl PyObservableQuantity {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> snapshot = hep.ObservableAccumulator('{}').snapshot()
+/// >>> snapshot = hep.observables.ObservableAccumulator('{}').snapshot()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ObservableSnapshot",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.observables",
     frozen,
     from_py_object
 )]
@@ -455,7 +455,7 @@ impl PyObservableSnapshot {
     /// --------
     /// Using the ``ObservableSnapshot`` class example:
     ///
-    /// >>> restored = hep.ObservableSnapshot.from_json(snapshot.to_json())
+    /// >>> restored = hep.observables.ObservableSnapshot.from_json(snapshot.to_json())
     ///
     /// Parameters
     /// ----------
@@ -512,14 +512,14 @@ impl PyObservableSnapshot {
 /// >>> import json
 /// >>> from symbolica.community import hepkit as hep
 /// >>> settings = json.dumps({"quantities": {"pt": {"type": "particle", "pdgs": [1], "quantity": "PT"}}, "observables": {"pt": {"quantity": "pt", "kind": "continuous", "x_min": 0, "x_max": 10, "n_bins": 2}}})
-/// >>> accumulator = hep.ObservableAccumulator(settings)
-/// >>> event = hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
+/// >>> accumulator = hep.observables.ObservableAccumulator(settings)
+/// >>> event = hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])
 /// >>> accumulator.accumulate_sample([[event]])
 /// >>> snapshot = accumulator.snapshot()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ObservableAccumulator",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.observables",
     from_py_object
 )]
 #[derive(Debug, Clone)]
@@ -539,7 +539,7 @@ pub struct PyObservableAccumulator {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "RebinningDescriptor",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.observables",
     frozen,
     from_py_object
 )]
@@ -659,13 +659,13 @@ impl PyRebinningDescriptor {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> worker = hep.ObservableAccumulator('{}')
+/// >>> worker = hep.observables.ObservableAccumulator('{}')
 /// >>> worker.accumulate_sample([])
 /// >>> delta = worker.take_delta()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ObservableBatchDelta",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.observables",
     frozen,
     from_py_object
 )]
@@ -691,7 +691,7 @@ impl PyObservableBatchDelta {
     ///
     /// Examples
     /// --------
-    /// >>> restored = hep.ObservableBatchDelta.from_bytes(delta.to_bytes())
+    /// >>> restored = hep.observables.ObservableBatchDelta.from_bytes(delta.to_bytes())
     ///
     /// Parameters
     /// ----------
@@ -728,7 +728,7 @@ impl PyObservableBatchDelta {
     ///
     /// Examples
     /// --------
-    /// >>> restored = hep.ObservableBatchDelta.from_json(delta.to_json())
+    /// >>> restored = hep.observables.ObservableBatchDelta.from_json(delta.to_json())
     ///
     /// Parameters
     /// ----------
@@ -748,12 +748,12 @@ impl PyObservableBatchDelta {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> worker = hep.ObservableAccumulator('{}')
+/// >>> worker = hep.observables.ObservableAccumulator('{}')
 /// >>> contribution = worker.prepare_sample([])
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ObservableSample",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.observables",
     frozen,
     from_py_object
 )]
@@ -779,7 +779,7 @@ impl PyObservableSample {
     ///
     /// Examples
     /// --------
-    /// >>> restored = hep.ObservableSample.from_bytes(contribution.to_bytes())
+    /// >>> restored = hep.observables.ObservableSample.from_bytes(contribution.to_bytes())
     ///
     /// Parameters
     /// ----------
@@ -805,7 +805,7 @@ impl PyObservableSample {
     ///
     /// Examples
     /// --------
-    /// >>> restored = hep.ObservableSample.from_json(contribution.to_json())
+    /// >>> restored = hep.observables.ObservableSample.from_json(contribution.to_json())
     ///
     /// Parameters
     /// ----------
@@ -824,12 +824,12 @@ impl PyObservableSample {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> worker = hep.ObservableAccumulator('{}')
-/// >>> bundle = hep.ObservableBundle(worker.definition_json())
+/// >>> worker = hep.observables.ObservableAccumulator('{}')
+/// >>> bundle = hep.observables.ObservableBundle(worker.definition_json())
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ObservableBundle",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.observables",
     skip_from_py_object
 )]
 #[derive(Debug, Clone)]
@@ -844,7 +844,7 @@ impl PyObservableBundle {
     ///
     /// Examples
     /// --------
-    /// >>> bundle = hep.ObservableBundle(worker.definition_json())
+    /// >>> bundle = hep.observables.ObservableBundle(worker.definition_json())
     ///
     /// Parameters
     /// ----------
@@ -937,7 +937,7 @@ impl PyObservableAccumulator {
     ///
     /// Examples
     /// --------
-    /// >>> worker = hep.ObservableAccumulator('{}')
+    /// >>> worker = hep.observables.ObservableAccumulator('{}')
     /// >>> worker.accumulate_contribution(worker.prepare_sample([]))
     ///
     /// Parameters
@@ -963,7 +963,7 @@ impl PyObservableAccumulator {
     ///
     /// Examples
     /// --------
-    /// >>> worker = hep.ObservableAccumulator.from_definition_json(accumulator.definition_json())
+    /// >>> worker = hep.observables.ObservableAccumulator.from_definition_json(accumulator.definition_json())
     ///
     /// Parameters
     /// ----------
@@ -994,7 +994,7 @@ impl PyObservableAccumulator {
     /// Examples
     /// --------
     /// >>> definition = accumulator.definition_json()
-    /// >>> worker = hep.ObservableAccumulator.from_definition_json(definition)
+    /// >>> worker = hep.observables.ObservableAccumulator.from_definition_json(definition)
     /// >>> worker.accumulate_sample([[event]])
     /// >>> accumulator.merge_delta(worker.take_delta())
     ///
@@ -1044,7 +1044,7 @@ impl PyObservableAccumulator {
     /// --------
     /// >>> import json
     /// >>> from symbolica.community import hepkit as hep
-    /// >>> report = hep.ObservableAccumulator.estimate_memory('{"quantity":"x","n_bins":100,"covariance":{"type":"full"}}')
+    /// >>> report = hep.observables.ObservableAccumulator.estimate_memory('{"quantity":"x","n_bins":100,"covariance":{"type":"full"}}')
     /// >>> assert json.loads(report)["bin_count"] == 100
     ///
     /// Parameters
@@ -1073,7 +1073,7 @@ impl PyObservableAccumulator {
     /// --------
     /// Using the ``ObservableAccumulator`` class example:
     ///
-    /// >>> accumulator = hep.ObservableAccumulator(settings)
+    /// >>> accumulator = hep.observables.ObservableAccumulator(settings)
     ///
     /// Parameters
     /// ----------
@@ -1211,9 +1211,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super as observables;
-    use crate::error;
-    use crate::kinematics;
+    use crate::PACKAGE;
     use pyo3::Python;
     use pyo3::types::{PyDict, PyDictMethods, PyModule};
 
@@ -1221,10 +1219,8 @@ mod tests {
     fn standalone_observable_bindings_preserve_misbinning() {
         Python::initialize();
         Python::attach(|python| {
-            let module = PyModule::new(python, "hepkit_observables_test").unwrap();
-            kinematics::register(&module).unwrap();
-            observables::register(&module).unwrap();
-            error::register(&module).unwrap();
+            let module = PyModule::new(python, PACKAGE).unwrap();
+            crate::initialize_feynkit(&module).unwrap();
             let locals = PyDict::new(python);
             locals.set_item("hep", module).unwrap();
             python
@@ -1239,26 +1235,26 @@ for incoming, outgoing, incoming_pdgs, outgoing_pdgs in [
     ([], [], [], [1]),
 ]:
     try:
-        hep.ObservableEvent(incoming, outgoing, incoming_pdgs, outgoing_pdgs)
-    except hep.ObservableError as error:
+        hep.observables.ObservableEvent(incoming, outgoing, incoming_pdgs, outgoing_pdgs)
+    except hep.observables.ObservableError as error:
         assert error.__cause__ is not None
     else:
         raise AssertionError('mismatched momentum and PDG lengths accepted')
 try:
-    hep.ObservableEvent([], [], [], [], metadata_json='invalid JSON')
-except hep.ObservableError as error:
+    hep.observables.ObservableEvent([], [], [], [], metadata_json='invalid JSON')
+except hep.observables.ObservableError as error:
     assert error.__cause__ is not None
 else:
     raise AssertionError('invalid metadata accepted')
 definition = {'type': 'particle', 'pdgs': [1], 'quantity': 'Px'}
-quantity = hep.ObservableQuantity(json.dumps(definition))
-events = [hep.ObservableEvent([], [hep.FourMomentum(4, value, 0, 0)], [], [1], (weight, 0))
+quantity = hep.observables.ObservableQuantity(json.dumps(definition))
+events = [hep.observables.ObservableEvent([], [hep.FourMomentum(4, value, 0, 0)], [], [1], (weight, 0))
           for value, weight in [(0.75, 10), (1.25, -6)]]
 assert quantity.evaluate(events[0])[0].value == 0.75
 settings = {'quantities': {'px': definition}, 'observables': {'px': {
     'quantity': 'px', 'kind': 'continuous', 'x_min': 0, 'x_max': 2, 'n_bins': 2,
     'misbinning_max_normalized_distance': 0.51}}}
-accumulator = hep.ObservableAccumulator(json.dumps(settings))
+accumulator = hep.observables.ObservableAccumulator(json.dumps(settings))
 accumulator.accumulate_sample([events])
 accumulator.accumulate_sample([events], 0)
 snapshot = accumulator.snapshot()
@@ -1280,7 +1276,7 @@ assert not options.allows([0, 3]) and options.rejection_reason([0, 3])
 assert snapshot.rebin_at('px', [0, 2]).to_json() == coarse.to_json()
 multi_settings = json.loads(json.dumps(settings))
 multi_settings['observables']['untouched'] = dict(settings['observables']['px'])
-multi = hep.ObservableAccumulator(json.dumps(multi_settings))
+multi = hep.observables.ObservableAccumulator(json.dumps(multi_settings))
 multi.accumulate_sample([events])
 multi_snapshot = multi.snapshot()
 original_json = multi_snapshot.to_json()
@@ -1294,38 +1290,38 @@ for replacement in [
     assert replaced['histograms']['untouched'] == original['histograms']['untouched']
     assert len(replaced['histograms']['px']['bins']) == 1
 assert multi_snapshot.to_json() == original_json
-estimate = json.loads(hep.ObservableAccumulator.estimate_memory(json.dumps(settings['observables']['px'])))
+estimate = json.loads(hep.observables.ObservableAccumulator.estimate_memory(json.dumps(settings['observables']['px'])))
 assert estimate['bin_count'] == 2
-receiver = hep.ObservableBundle(accumulator.definition_json())
-worker = hep.ObservableAccumulator.from_definition_json(accumulator.definition_json())
+receiver = hep.observables.ObservableBundle(accumulator.definition_json())
+worker = hep.observables.ObservableAccumulator.from_definition_json(accumulator.definition_json())
 prepared = worker.prepare_sample([events])
-receiver.accumulate_sample(hep.ObservableSample.from_json(prepared.to_json()))
+receiver.accumulate_sample(hep.observables.ObservableSample.from_json(prepared.to_json()))
 worker.accumulate_sample([events], 0)
 delta = worker.take_delta()
 assert delta.sample_count == 1
-receiver.merge_delta(hep.ObservableBatchDelta.from_json(delta.to_json()))
+receiver.merge_delta(hep.observables.ObservableBatchDelta.from_json(delta.to_json()))
 assert receiver.snapshot().to_json() == snapshot.to_json()
 assert worker.take_delta().sample_count == 0
 assert isinstance(delta.to_bytes(), bytes)
-assert hep.ObservableBatchDelta.from_bytes(delta.to_bytes()).to_json() == delta.to_json()
-assert hep.ObservableSample.from_bytes(prepared.to_bytes()).to_json() == prepared.to_json()
+assert hep.observables.ObservableBatchDelta.from_bytes(delta.to_bytes()).to_json() == delta.to_json()
+assert hep.observables.ObservableSample.from_bytes(prepared.to_bytes()).to_json() == prepared.to_json()
 for malformed in [delta.to_bytes()[:-1], delta.to_bytes() + b'x', prepared.to_bytes()]:
     try:
-        hep.ObservableBatchDelta.from_bytes(malformed)
-    except hep.ObservableError:
+        hep.observables.ObservableBatchDelta.from_bytes(malformed)
+    except hep.observables.ObservableError:
         pass
     else:
         raise AssertionError('invalid binary framing accepted')
-combined = worker.combine_same_draw([prepared, hep.ObservableSample.from_bytes(prepared.to_bytes())])
+combined = worker.combine_same_draw([prepared, hep.observables.ObservableSample.from_bytes(prepared.to_bytes())])
 assert combined.to_json() == worker.prepare_sample([events, events]).to_json()
 worker.accumulate_contribution(combined)
 assert worker.take_delta().sample_count == 1
-restored = hep.ObservableSnapshot.from_json(snapshot.to_json())
+restored = hep.observables.ObservableSnapshot.from_json(snapshot.to_json())
 malformed = json.loads(snapshot.to_json())
 malformed['histograms']['px']['bins'][0]['sum_weights_squared'] = -1.0
 try:
-    hep.ObservableSnapshot.from_json(json.dumps(malformed))
-except hep.ObservableError as error:
+    hep.observables.ObservableSnapshot.from_json(json.dumps(malformed))
+except hep.observables.ObservableError as error:
     assert error.__cause__ is not None
 else:
     raise AssertionError('invalid snapshot moments accepted')
@@ -1333,7 +1329,7 @@ accumulator.merge_snapshot(restored)
 assert json.loads(accumulator.snapshot().to_json())['histograms']['px']['sample_count'] == 4
 try:
     accumulator.accumulate_sample([events], float('inf'))
-except hep.ObservableError:
+except hep.observables.ObservableError:
     pass
 else:
     raise AssertionError('nonfinite coefficient accepted')

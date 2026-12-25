@@ -35,15 +35,11 @@ expected = (
 )
 
 for pdg in (11, -11):
-    generated = (
-        model.process([pdg, 22], [pdg, 22])
-        .amplitude(
-            loops=fk.Loops.total(0),
-            restrict=fk.Restrict().only_vertices(["V_98"]),
-            topology=fk.TopologyRules(max_vertices=2),
-        )
-        .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    generated = model.process([pdg, 22], [pdg, 22]).generate_diagrams(
+        loops=fk.diagram.Loops.total(0),
+        restrict=fk.diagram.Restrict().only_vertices(["V_98"]),
+        topology=fk.diagram.TopologyRules(max_vertices=2),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 2
     amplitude = E("0")

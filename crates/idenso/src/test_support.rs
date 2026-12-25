@@ -223,7 +223,7 @@ pub(crate) fn assert_factored_snapshot_eq(actual: &str, expected: &str) {
         .cpe_iterations(Some(0))
         .build()
         .unwrap()
-        .map_to_ring(&Q)
+        .into_ring_evaluator(&Q)
         .unwrap();
     for point in 0..count {
         let mut remaining = point;
@@ -236,7 +236,7 @@ pub(crate) fn assert_factored_snapshot_eq(actual: &str, expected: &str) {
             })
             .collect::<Vec<_>>();
         let mut output = [Rational::from(0), Rational::from(0)];
-        evaluator.evaluate_in_ring(&values, &mut output, &Q);
+        evaluator.evaluate(&values, &mut output);
         assert_eq!(
             output[0], output[1],
             "factored snapshots differ at {values:?}\nactual: {actual}\nexpected: {expected}"

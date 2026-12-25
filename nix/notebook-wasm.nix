@@ -121,7 +121,9 @@
       # source belongs to wheel packaging, not the Cargo dependency producer.
       src = notebookSource [
         (workspaceRoot + "/crates/linnet-py/python/symbolica/community/graph/__init__.pyi")
-        (workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi")
+        # The package stub and one stub per HEPKit domain submodule.
+        (lib.fileset.fileFilter (file: file.hasExt "pyi")
+          (workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit"))
         (workspaceRoot + "/docs/api/python/spynso3.pyi")
         (workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit/__init__.py")
         (workspaceRoot + "/crates/linnet-py/python/symbolica/community/graph/__init__.py")

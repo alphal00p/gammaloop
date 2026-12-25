@@ -172,6 +172,7 @@ NOTEBOOKS = (
             ("03_kinematics_and_jets_marimo", "kinematics"),
             ("04_ufo_loading_marimo", "ufo"),
             ("05_four_loop_numerator_marimo", "four-loop-numerator"),
+            ("06_amplitudes_and_squared_matrix_elements_marimo", "amplitudes"),
             ("07_tensor_reduction_marimo", "tensor-reduction"),
             ("08_numerical_cff_ltd_marimo", "numerical-integration"),
         )
@@ -1164,6 +1165,19 @@ def notebook_loader_smoke(browser, base_url: str) -> None:
             expect(island.locator("..").locator(".notebook-cell-state")).to_have_text(
                 "finished"
             )
+            # Marimo consumes a prose cell's source element. Rerunning dynamic
+            # prose after an upstream change is not a source edit.
+            prose_island = prose.locator("marimo-island")
+            prose_island.evaluate(
+                """el => {
+                    el.querySelector('marimo-cell-code')?.remove();
+                    el.dataset.status = 'running';
+                }"""
+            )
+            expect(status).to_have_attribute("data-state", "busy")
+            prose_island.evaluate("el => el.dataset.status = 'idle'")
+            expect(status).to_have_attribute("data-state", "ready")
+            expect(prose_island).not_to_have_attribute("data-notebook-edited", "true")
             island.locator(".cm-content").fill("print('changed')")
             expect(status).to_have_attribute("data-state", "stale")
             page.locator(".notebook-more > summary").first.click()

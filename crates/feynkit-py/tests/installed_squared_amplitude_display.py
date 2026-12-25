@@ -8,15 +8,10 @@ from symbolica.community import hepkit as hep
 from symbolica.community.tensor import DisplaySettings
 
 model = hep.Model.standard_model()
-generated = (
-    model.process(["e-", "e+"], ["a", "a"])
-    .amplitude(
-        loops=hep.Loops.total(0),
-        restrict=hep.Restrict().only_vertices([model.vertex_rule("V_98")]),
-        topology=hep.TopologyRules(max_vertices=2),
-    )
-    .generate()
-    .build()
+generated = model.process(["e-", "e+"], ["a", "a"]).generate_diagrams(
+    loops=0,
+    only_vertices=[model.vertex_rule("V_98")],
+    max_vertices=2,
 )
 squared = hep.Amplitude(generated.diagrams).squared()
 fermions = squared.sum_spins([0, 1], average_initial=True)

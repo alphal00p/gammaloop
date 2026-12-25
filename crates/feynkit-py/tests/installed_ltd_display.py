@@ -35,7 +35,7 @@ def payload(source):
 
 def check(diagram, name, directory):
     ltd = diagram.integrate_energy(method="ltd")
-    assert type(ltd) is hep.LtdRepresentation
+    assert type(ltd) is hep.energy.LtdRepresentation
     assert repr(ltd).startswith("LtdRepresentation(residues=")
     before = ltd.to_expression(expand_surfaces=False)
     view = ltd.render()
@@ -118,18 +118,17 @@ def main(directory):
     model = hep.Model.phi3()
     triangle = (
         model.process(["phi"], ["phi", "phi"])
-        .amplitude(
-            loops=hep.Loops.total(1),
-            topology=hep.TopologyRules(
+        .generate_diagrams(
+            loops=hep.diagram.Loops.total(1),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=3,
-                bridges=hep.Bridges.at_most(0),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+                bridges=hep.diagram.Bridges.at_most(0),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
         .diagrams[0]
     )
     ltd, data = check(triangle, "triangle", directory)
@@ -187,46 +186,43 @@ def main(directory):
 
     tree = (
         model.process(["phi", "phi"], ["phi", "phi"])
-        .amplitude(
-            loops=hep.Loops.total(0),
-            topology=hep.TopologyRules(
-                bridges=hep.Bridges.one_pi_in_loops(),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+        .generate_diagrams(
+            loops=hep.diagram.Loops.total(0),
+            topology=hep.diagram.TopologyRules(
+                bridges=hep.diagram.Bridges.one_pi_in_loops(),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
         .diagrams[0]
     )
     check(tree, "tree", directory)
     contact = (
         model.process(["phi"], ["phi", "phi"])
-        .amplitude(
-            loops=hep.Loops.total(0),
-            topology=hep.TopologyRules(
-                bridges=hep.Bridges.one_pi_in_loops(),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+        .generate_diagrams(
+            loops=hep.diagram.Loops.total(0),
+            topology=hep.diagram.TopologyRules(
+                bridges=hep.diagram.Bridges.one_pi_in_loops(),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
         .diagrams[0]
     )
     check(contact, "contact", directory)
     tadpole = (
         model.process(["phi"], [])
-        .amplitude(
-            loops=hep.Loops.total(1),
-            topology=hep.TopologyRules(
+        .generate_diagrams(
+            loops=hep.diagram.Loops.total(1),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=1, self_loops=True, zero_flow_edges=True
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
         .diagrams[0]
     )
     check(tadpole, "tadpole", directory)
@@ -235,20 +231,21 @@ def main(directory):
     raised = next(
         d
         for d in scalar.process(["scalar_0"], ["scalar_0"])
-        .amplitude(
-            loops=hep.Loops.total(1),
-            restrict=hep.Restrict().only_vertices(["V_2_SCALAR_00", "V_3_SCALAR_000"]),
-            topology=hep.TopologyRules(
+        .generate_diagrams(
+            loops=hep.diagram.Loops.total(1),
+            restrict=hep.diagram.Restrict().only_vertices(
+                ["V_2_SCALAR_00", "V_3_SCALAR_000"]
+            ),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=3,
                 self_loops=False,
-                bridges=hep.Bridges.one_pi_in_loops(),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+                bridges=hep.diagram.Bridges.one_pi_in_loops(),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
         .diagrams
         if len(d.internal_edges) == 3
     )
@@ -263,7 +260,7 @@ def main(directory):
         triangle.subgraph(edges=[triangle.internal_edges[0].id]).integrate_energy(
             method="ltd"
         )
-    except hep.DiagramError:
+    except hep.diagram.DiagramError:
         pass
     else:
         raise AssertionError("partial subgraph silently used its parent diagram")

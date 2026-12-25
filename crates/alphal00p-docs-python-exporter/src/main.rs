@@ -1,19 +1,33 @@
 //! Emit one pyo3-stub-gen inventory as a deterministic checked-in stub.
+//!
+//! FeynKit documents `symbolica.community.hepkit` as one component per module: the package
+//! front door is `feynkit-community` and each domain submodule `<name>` is `hepkit-<name>`.
 
 use std::env;
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 
+#[cfg(feature = "feynkit")]
+use feynkit_py::{PACKAGE, SUBMODULES};
+#[cfg(any(feature = "feynkit", feature = "linnet"))]
+use pyo3::types::{PyAny, PyStringMethods as _, PyTypeMethods as _};
 #[cfg(any(
     feature = "feynkit",
     feature = "gammaloop",
     feature = "vakint",
     feature = "linnet"
 ))]
-use pyo3::types::{PyAnyMethods as _, PyDictMethods as _, PyModuleMethods as _};
-#[cfg(any(feature = "feynkit", feature = "linnet"))]
-use pyo3::types::{PyStringMethods as _, PyTypeMethods as _};
+use pyo3::types::{PyAnyMethods as _, PyDictMethods as _, PyModule, PyModuleMethods as _};
+#[cfg(any(
+    feature = "feynkit",
+    feature = "gammaloop",
+    feature = "vakint",
+    feature = "linnet"
+))]
+use pyo3::{Bound, PyResult, Python};
+use pyo3_stub_gen::StubInfo;
+use pyo3_stub_gen::generate::Module;
 #[cfg(any(
     feature = "feynkit",
     feature = "gammaloop",
@@ -22,6 +36,56 @@ use pyo3::types::{PyStringMethods as _, PyTypeMethods as _};
     feature = "vakint"
 ))]
 use std::collections::BTreeSet;
+#[cfg(feature = "feynkit")]
+use std::iter;
+
+/// Exporter component of the `symbolica.community.hepkit` package front door.
+#[cfg(feature = "feynkit")]
+const HEPKIT_PACKAGE_COMPONENT: &str = "feynkit-community";
+
+/// Component prefix of a HEPKit domain submodule; `hepkit-diagram` documents `diagram`.
+#[cfg(feature = "feynkit")]
+const HEPKIT_SUBMODULE_PREFIX: &str = "hepkit-";
+
+/// One HEPKit module documented as its own exporter component.
+#[cfg(feature = "feynkit")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct HepkitComponent {
+    /// Exporter component, which is also the `docs/api/python/<id>.pyi` stem.
+    id: String,
+    /// Qualified Python module, such as `symbolica.community.hepkit.diagram`.
+    module: String,
+}
+
+/// The HEPKit package component followed by one component per domain submodule.
+///
+/// All of them render from the single inventory gathered by `feynkit_py::stub_info`.
+#[cfg(feature = "feynkit")]
+fn hepkit_components() -> impl Iterator<Item = HepkitComponent> {
+    let package = HepkitComponent {
+        id: HEPKIT_PACKAGE_COMPONENT.to_owned(),
+        module: PACKAGE.to_owned(),
+    };
+    let submodules = SUBMODULES.iter().map(|submodule| HepkitComponent {
+        id: format!("{HEPKIT_SUBMODULE_PREFIX}{}", submodule.name),
+        module: submodule.qualified_name(),
+    });
+    iter::once(package).chain(submodules)
+}
+
+/// Qualified module of a HEPKit exporter component, or `None` for any other component.
+#[cfg(feature = "feynkit")]
+fn hepkit_module(component: &str) -> Option<String> {
+    hepkit_components().find_map(|hepkit| (hepkit.id == component).then_some(hepkit.module))
+}
+
+/// Whether `module_name` is the HEPKit package or one of its domain submodules.
+///
+/// Separately registered extensions below the package, such as Vakint, are not.
+#[cfg(feature = "feynkit")]
+fn is_hepkit_module(module_name: &str) -> bool {
+    hepkit_components().any(|hepkit| hepkit.module == module_name)
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = env::args().skip(1);
@@ -45,14 +109,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (module_name, stub_info) = gather(&component)?;
     let module = stub_info
         .modules
-        .get(module_name)
+        .get(&module_name)
         .ok_or_else(|| format!("{component} inventory has no module {module_name}"))?;
     #[cfg(any(feature = "feynkit", feature = "gammaloop", feature = "linnet"))]
-    if matches!(
-        component.as_str(),
-        "feynkit-community" | "gammaloop-python" | "linnet-graph"
-    ) {
-        validate_runtime_stub_surface(module_name, module)?;
+    if validates_runtime_surface(&component) {
+        validate_runtime_stub_surface(&module_name, module)?;
     }
     #[cfg(feature = "spenso")]
     if component == "spynso3" {
@@ -65,14 +126,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent)?;
     }
-    let rendered = render(&component, module)?;
-    let mut normalized = rendered
-        .trim_end()
-        .lines()
-        .map(str::trim_end)
-        .collect::<Vec<_>>()
-        .join("\n");
-    normalized.push('\n');
+    let normalized = normalize_stub(&render(&component, module)?);
     if check {
         if fs::read_to_string(&output)? != normalized {
             return Err(format!(
@@ -87,100 +141,40 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Whether a component's stub is compared with the names its runtime registration installs.
 #[cfg(any(feature = "feynkit", feature = "gammaloop", feature = "linnet"))]
-fn validate_runtime_stub_surface(
-    module_name: &str,
-    module: &pyo3_stub_gen::generate::Module,
-) -> Result<(), Box<dyn Error>> {
-    let runtime = pyo3::Python::attach(|py| {
-        let module = match module_name {
-            #[cfg(feature = "linnet")]
-            "symbolica.community.graph" => {
-                let module = pyo3::types::PyModule::new(py, module_name)?;
-                linnet_py::register(&module)?;
-                module
-            }
-            #[cfg(feature = "feynkit")]
-            "symbolica.community.hepkit" => {
-                let module = pyo3::types::PyModule::new(py, module_name)?;
-                feynkit_py::initialize_feynkit(&module)?;
-                module
-            }
-            #[cfg(feature = "gammaloop")]
-            "gammaloop._gammaloop" => {
-                let module = pyo3::types::PyModule::new(py, module_name)?;
-                gammaloop_api::python::register_python_api_for_docs(&module)?;
-                module
-            }
-            _ => unreachable!("component has no runtime stub validator"),
-        };
-        public_module_names(&module)
+fn validates_runtime_surface(component: &str) -> bool {
+    #[cfg(feature = "feynkit")]
+    if hepkit_module(component).is_some() {
+        return true;
+    }
+    matches!(component, "gammaloop-python" | "linnet-graph")
+}
+
+/// Compare the public names of a stub module with those its runtime registration installs.
+///
+/// Linnet is checked against the declarations of its rendered stub. HEPKit modules combine the
+/// inventory's local declarations with the explicit `X as X` re-exports of the rendered stub:
+/// the package re-exports its submodules and their entry points, and `diagram` re-exports the
+/// shared Linnet `Bridges` and `Classes` classes.
+#[cfg(any(feature = "feynkit", feature = "gammaloop", feature = "linnet"))]
+fn validate_runtime_stub_surface(module_name: &str, module: &Module) -> Result<(), Box<dyn Error>> {
+    let runtime = Python::attach(|py| {
+        runtime_module(py, module_name).and_then(|registered| public_module_names(&registered))
     })?;
-    let stub = stub_names(module);
-    #[cfg(any(feature = "linnet", feature = "feynkit"))]
-    let rendered = match module_name {
+    let stub = match module_name {
+        // Validate the shipped names, including macro-generated declarations.
         #[cfg(feature = "linnet")]
-        "symbolica.community.graph" => Some(linnet_py::canonical_stub(module)?),
+        "symbolica.community.graph" => rendered_declarations(&linnet_py::canonical_stub(module)?)?,
+        #[cfg(feature = "gammaloop")]
+        "gammaloop._gammaloop" => stub_names(module),
         #[cfg(feature = "feynkit")]
-        "symbolica.community.hepkit" => Some(feynkit_py::stub_source(module)),
-        _ => None,
-    };
-    #[cfg(any(feature = "linnet", feature = "feynkit"))]
-    let stub = if let Some(source) = rendered {
-        // Validate the shipped names, including macro-generated declarations
-        // and FeynKit's explicit reexports of shared graph classes.
-        pyo3::Python::attach(|py| -> pyo3::PyResult<BTreeSet<String>> {
-            let ast = py.import("ast")?;
-            let mut names = if module_name == "symbolica.community.hepkit" {
-                // Keep the existing inventory check for local declarations.
-                // Only explicit reexports need to be read from rendered imports.
-                stub.clone()
-            } else {
-                BTreeSet::new()
-            };
-            for node in ast
-                .call_method1("parse", (source,))?
-                .getattr("body")?
-                .try_iter()?
-            {
-                let node = node?;
-                let kind = node.get_type().name()?;
-                if module_name == "symbolica.community.graph"
-                    && matches!(kind.to_str()?, "ClassDef" | "FunctionDef")
-                {
-                    let name: String = node.getattr("name")?.extract()?;
-                    if !name.starts_with('_') {
-                        names.insert(name);
-                    }
-                } else if module_name == "symbolica.community.graph"
-                    && kind.to_str()? == "AnnAssign"
-                {
-                    let name: String = node.getattr("target")?.getattr("id")?.extract()?;
-                    if !name.starts_with('_') {
-                        names.insert(name);
-                    }
-                } else if module_name == "symbolica.community.hepkit"
-                    && kind.to_str()? == "ImportFrom"
-                    && node
-                        .getattr("module")?
-                        .extract::<Option<String>>()?
-                        .as_deref()
-                        == Some("symbolica.community.graph")
-                {
-                    for alias in node.getattr("names")?.try_iter()? {
-                        let alias = alias?;
-                        let name: String = alias.getattr("name")?.extract()?;
-                        let asname: Option<String> = alias.getattr("asname")?.extract()?;
-                        if !name.starts_with('_') && asname.as_deref() == Some(name.as_str()) {
-                            names.insert(name);
-                        }
-                    }
-                }
-            }
-            Ok(names)
-        })?
-    } else {
-        stub
+        name if is_hepkit_module(name) => {
+            let mut names = stub_names(module);
+            names.extend(explicit_reexports(&feynkit_py::stub_source(module))?);
+            names
+        }
+        _ => unreachable!("component has no runtime stub validator"),
     };
     if stub == runtime {
         return Ok(());
@@ -193,15 +187,129 @@ fn validate_runtime_stub_surface(
     .into())
 }
 
-fn render(
-    component: &str,
-    module: &pyo3_stub_gen::generate::Module,
-) -> Result<String, Box<dyn Error>> {
+/// Register a component's runtime surface into a fresh module named `module_name`.
+#[cfg(any(feature = "feynkit", feature = "gammaloop", feature = "linnet"))]
+fn runtime_module<'py>(py: Python<'py>, module_name: &str) -> PyResult<Bound<'py, PyModule>> {
+    match module_name {
+        #[cfg(feature = "linnet")]
+        "symbolica.community.graph" => {
+            let module = PyModule::new(py, module_name)?;
+            linnet_py::register(&module)?;
+            Ok(module)
+        }
+        #[cfg(feature = "gammaloop")]
+        "gammaloop._gammaloop" => {
+            let module = PyModule::new(py, module_name)?;
+            gammaloop_api::python::register_python_api_for_docs(&module)?;
+            Ok(module)
+        }
+        #[cfg(feature = "feynkit")]
+        name if is_hepkit_module(name) => hepkit_runtime_module(py, name),
+        _ => unreachable!("component has no runtime stub validator"),
+    }
+}
+
+/// Register HEPKit into a fresh package and return the package or its submodule `module_name`.
+///
+/// Submodules exist only as attributes of a registered package, so every HEPKit module is
+/// validated through the same registration that the installed package performs.
+#[cfg(feature = "feynkit")]
+fn hepkit_runtime_module<'py>(
+    py: Python<'py>,
+    module_name: &str,
+) -> PyResult<Bound<'py, PyModule>> {
+    let package = PyModule::new(py, PACKAGE)?;
+    feynkit_py::initialize_feynkit(&package)?;
+    match module_name
+        .strip_prefix(PACKAGE)
+        .and_then(|name| name.strip_prefix('.'))
+    {
+        Some(submodule) => Ok(package.getattr(submodule)?.cast_into::<PyModule>()?),
+        None => Ok(package),
+    }
+}
+
+/// Top-level statements of a rendered stub with their `ast` node type names.
+#[cfg(any(feature = "feynkit", feature = "linnet"))]
+fn stub_statements<'py>(
+    py: Python<'py>,
+    source: &str,
+) -> PyResult<Vec<(String, Bound<'py, PyAny>)>> {
+    py.import("ast")?
+        .call_method1("parse", (source,))?
+        .getattr("body")?
+        .try_iter()?
+        .map(|node| {
+            let node = node?;
+            let kind = node.get_type().name()?.to_str()?.to_owned();
+            Ok((kind, node))
+        })
+        .collect()
+}
+
+/// Public class, function and annotated-variable declarations of a rendered stub.
+#[cfg(feature = "linnet")]
+fn rendered_declarations(source: &str) -> PyResult<BTreeSet<String>> {
+    Python::attach(|py| {
+        let mut names = BTreeSet::new();
+        for (kind, node) in stub_statements(py, source)? {
+            let name: String = match kind.as_str() {
+                "ClassDef" | "FunctionDef" => node.getattr("name")?.extract()?,
+                "AnnAssign" => node.getattr("target")?.getattr("id")?.extract()?,
+                _ => continue,
+            };
+            if !name.starts_with('_') {
+                names.insert(name);
+            }
+        }
+        Ok(names)
+    })
+}
+
+/// Public names that a rendered stub re-exports as `from module import X as X`.
+///
+/// Type checkers treat only this same-name alias form as a re-export from a stub.
+#[cfg(feature = "feynkit")]
+fn explicit_reexports(source: &str) -> PyResult<BTreeSet<String>> {
+    Python::attach(|py| {
+        let mut names = BTreeSet::new();
+        for (kind, node) in stub_statements(py, source)? {
+            if kind != "ImportFrom" {
+                continue;
+            }
+            for alias in node.getattr("names")?.try_iter()? {
+                let alias = alias?;
+                let name: String = alias.getattr("name")?.extract()?;
+                let asname: Option<String> = alias.getattr("asname")?.extract()?;
+                if !name.starts_with('_') && asname.as_deref() == Some(name.as_str()) {
+                    names.insert(name);
+                }
+            }
+        }
+        Ok(names)
+    })
+}
+
+/// Trim trailing whitespace from every line and end the stub with exactly one newline.
+fn normalize_stub(rendered: &str) -> String {
+    let mut normalized = rendered
+        .trim_end()
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
+    normalized.push('\n');
+    normalized
+}
+
+fn render(component: &str, module: &Module) -> Result<String, Box<dyn Error>> {
+    #[cfg(feature = "feynkit")]
+    if hepkit_module(component).is_some() {
+        return Ok(feynkit_py::stub_source(module));
+    }
     match component {
         #[cfg(feature = "spenso")]
         "spynso3" => Ok(spynso3::SpensoModule::stub_source(module)),
-        #[cfg(feature = "feynkit")]
-        "feynkit-community" => Ok(feynkit_py::stub_source(module)),
         #[cfg(feature = "linnet")]
         "linnet-graph" => Ok(linnet_py::canonical_stub(module)?),
         _ => Ok(module.to_string()),
@@ -209,9 +317,7 @@ fn render(
 }
 
 #[cfg(feature = "spenso")]
-fn validate_spenso_stub_surface(
-    module: &pyo3_stub_gen::generate::Module,
-) -> Result<(), Box<dyn Error>> {
+fn validate_spenso_stub_surface(module: &Module) -> Result<(), Box<dyn Error>> {
     let surface = &spynso3::PYTHON_STUB_SURFACE;
     let expected = surface
         .registered
@@ -238,17 +344,15 @@ fn validate_spenso_stub_surface(
 }
 
 #[cfg(feature = "vakint")]
-fn validate_vakint_stub_surface(
-    module: &pyo3_stub_gen::generate::Module,
-) -> Result<(), Box<dyn Error>> {
+fn validate_vakint_stub_surface(module: &Module) -> Result<(), Box<dyn Error>> {
     use symbolica::api::python::SymbolicaCommunityModule;
 
     let expected = vakint::symbolica_community_module::PYTHON_STUB_SURFACE
         .iter()
         .map(|name| (*name).to_owned())
         .collect::<BTreeSet<_>>();
-    let runtime = pyo3::Python::attach(|py| {
-        let module = pyo3::types::PyModule::new(py, "symbolica.community.hepkit.vakint")?;
+    let runtime = Python::attach(|py| {
+        let module = PyModule::new(py, "symbolica.community.hepkit.vakint")?;
         vakint::symbolica_community_module::VakintWrapper::register_module(&module)?;
         public_module_names(&module)
     })?;
@@ -259,10 +363,9 @@ fn validate_vakint_stub_surface(
     feature = "feynkit",
     feature = "gammaloop",
     feature = "spenso",
-    feature = "linnet",
     feature = "vakint"
 ))]
-fn stub_names(module: &pyo3_stub_gen::generate::Module) -> BTreeSet<String> {
+fn stub_names(module: &Module) -> BTreeSet<String> {
     module
         .class
         .values()
@@ -292,9 +395,7 @@ fn stub_names(module: &pyo3_stub_gen::generate::Module) -> BTreeSet<String> {
     feature = "vakint",
     feature = "linnet"
 ))]
-fn public_module_names(
-    module: &pyo3::Bound<'_, pyo3::types::PyModule>,
-) -> pyo3::PyResult<BTreeSet<String>> {
+fn public_module_names(module: &Bound<'_, PyModule>) -> PyResult<BTreeSet<String>> {
     module
         .dict()
         .iter()
@@ -320,10 +421,16 @@ fn validate_exact_surface(
     .into())
 }
 
-fn gather(component: &str) -> Result<(&'static str, pyo3_stub_gen::StubInfo), Box<dyn Error>> {
-    let gathered: Result<_, Box<dyn Error>> = match component {
-        #[cfg(feature = "feynkit")]
-        "feynkit-community" => Ok(("symbolica.community.hepkit", feynkit_py::stub_info()?)),
+/// Gather the stub inventory of `component` and name the module it documents.
+fn gather(component: &str) -> Result<(String, StubInfo), Box<dyn Error>> {
+    #[cfg(feature = "feynkit")]
+    if let Some(module_name) = hepkit_module(component) {
+        return Ok((
+            module_name,
+            scope_symbolica_floats(feynkit_py::stub_info()?),
+        ));
+    }
+    let gathered: Result<(&str, StubInfo), Box<dyn Error>> = match component {
         #[cfg(feature = "gammaloop")]
         "gammaloop-python" => {
             let mut stub_info = gammaloop_api::python::stub_info()?;
@@ -383,7 +490,7 @@ fn gather(component: &str) -> Result<(&'static str, pyo3_stub_gen::StubInfo), Bo
         feature = "vakint"
     ))]
     let stub_info = scope_symbolica_floats(stub_info);
-    Ok((module_name, stub_info))
+    Ok((module_name.to_owned(), stub_info))
 }
 
 #[cfg(any(
@@ -393,7 +500,7 @@ fn gather(component: &str) -> Result<(&'static str, pyo3_stub_gen::StubInfo), Bo
     feature = "gammaloop",
     feature = "vakint"
 ))]
-fn scope_symbolica_floats(mut stub_info: pyo3_stub_gen::StubInfo) -> pyo3_stub_gen::StubInfo {
+fn scope_symbolica_floats(mut stub_info: StubInfo) -> StubInfo {
     use std::any::TypeId;
     use symbolica::domains::float::{PythonComplexFloat, PythonFloat};
 
@@ -418,7 +525,7 @@ fn scope_symbolica_floats(mut stub_info: pyo3_stub_gen::StubInfo) -> pyo3_stub_g
         let module = stub_info
             .modules
             .entry("symbolica".to_owned())
-            .or_insert_with(|| pyo3_stub_gen::generate::Module {
+            .or_insert_with(|| Module {
                 name: "symbolica".to_owned(),
                 default_module_name: "symbolica".to_owned(),
                 ..Default::default()
@@ -434,8 +541,205 @@ mod tests {
     #[cfg(feature = "gammaloop")]
     use std::ffi::CString;
 
+    #[cfg(feature = "feynkit")]
+    use pyo3_stub_gen::TypeInfo;
+    #[cfg(feature = "feynkit")]
+    use pyo3_stub_gen::generate::VariableDef;
+
     #[cfg(feature = "gammaloop")]
     const GAMMALOOP_STUB: &str = include_str!("../../../docs/api/python/gammaloop-python.pyi");
+
+    /// Checked-in documentation stub of every HEPKit component, in documentation order.
+    #[cfg(feature = "feynkit")]
+    const HEPKIT_DOCS_STUBS: [(&str, &str); 10] = [
+        (
+            "feynkit-community",
+            include_str!("../../../docs/api/python/feynkit-community.pyi"),
+        ),
+        (
+            "hepkit-model",
+            include_str!("../../../docs/api/python/hepkit-model.pyi"),
+        ),
+        (
+            "hepkit-ufo",
+            include_str!("../../../docs/api/python/hepkit-ufo.pyi"),
+        ),
+        (
+            "hepkit-diagram",
+            include_str!("../../../docs/api/python/hepkit-diagram.pyi"),
+        ),
+        (
+            "hepkit-amplitude",
+            include_str!("../../../docs/api/python/hepkit-amplitude.pyi"),
+        ),
+        (
+            "hepkit-kinematics",
+            include_str!("../../../docs/api/python/hepkit-kinematics.pyi"),
+        ),
+        (
+            "hepkit-observables",
+            include_str!("../../../docs/api/python/hepkit-observables.pyi"),
+        ),
+        (
+            "hepkit-energy",
+            include_str!("../../../docs/api/python/hepkit-energy.pyi"),
+        ),
+        (
+            "hepkit-integrals",
+            include_str!("../../../docs/api/python/hepkit-integrals.pyi"),
+        ),
+        (
+            "hepkit-tensor",
+            include_str!("../../../docs/api/python/hepkit-tensor.pyi"),
+        ),
+    ];
+
+    /// Module-level bindings that exercise both rendered-name selections.
+    #[cfg(any(feature = "feynkit", feature = "linnet"))]
+    const RENDERED_NAMES_STUB: &str = "\
+import builtins
+from typing import overload
+from . import model as model
+from .diagram import Process as Process, FeynmanDiagram
+from symbolica.community.graph import Bridges as Bridges, Graph as _Graph, _Hidden as _Hidden
+class Symbols: ...
+class _DiagramExplorer: ...
+def helper() -> None: ...
+CONSTANT: int
+";
+
+    #[cfg(feature = "linnet")]
+    #[test]
+    fn rendered_declarations_ignore_imports_and_private_names() {
+        let names = super::rendered_declarations(RENDERED_NAMES_STUB).unwrap();
+        assert_eq!(
+            names.into_iter().collect::<Vec<_>>(),
+            ["CONSTANT", "Symbols", "helper"]
+        );
+    }
+
+    #[cfg(feature = "feynkit")]
+    #[test]
+    fn explicit_reexports_require_same_name_public_aliases() {
+        let names = super::explicit_reexports(RENDERED_NAMES_STUB).unwrap();
+        assert_eq!(
+            names.into_iter().collect::<Vec<_>>(),
+            ["Bridges", "Process", "model"]
+        );
+    }
+
+    #[cfg(feature = "feynkit")]
+    #[test]
+    fn hepkit_components_name_the_package_and_each_submodule() {
+        let components = super::hepkit_components()
+            .map(|component| component.id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            components,
+            HEPKIT_DOCS_STUBS.map(|(component, _)| component)
+        );
+        assert_eq!(
+            super::hepkit_module("feynkit-community").as_deref(),
+            Some("symbolica.community.hepkit")
+        );
+        assert_eq!(
+            super::hepkit_module("hepkit-diagram").as_deref(),
+            Some("symbolica.community.hepkit.diagram")
+        );
+        for other in [
+            "hepkit-",
+            "hepkit-vakint",
+            "vakint-community",
+            "linnet-graph",
+        ] {
+            assert_eq!(super::hepkit_module(other), None, "{other}");
+        }
+        // Vakint registers its own extension below the package; it is not a domain submodule.
+        assert!(!super::is_hepkit_module(
+            "symbolica.community.hepkit.vakint"
+        ));
+        assert!(super::validates_runtime_surface("hepkit-tensor"));
+    }
+
+    #[cfg(feature = "feynkit")]
+    #[test]
+    fn hepkit_stubs_track_runtime_registration_and_checked_in_docs() {
+        let (package, info) = super::gather("feynkit-community").unwrap();
+        assert_eq!(package, feynkit_py::PACKAGE);
+        for (component, checked_in) in HEPKIT_DOCS_STUBS {
+            let module_name = super::hepkit_module(component).unwrap();
+            let module = info
+                .modules
+                .get(&module_name)
+                .unwrap_or_else(|| panic!("{component} has no {module_name} inventory"));
+            super::validate_runtime_stub_surface(&module_name, module)
+                .unwrap_or_else(|error| panic!("{component}: {error}"));
+            let rendered = super::normalize_stub(&super::render(component, module).unwrap());
+            assert!(
+                rendered == checked_in,
+                "{component} drifted from docs/api/python/{component}.pyi; regenerate it"
+            );
+        }
+
+        let source = super::render("feynkit-community", &info.modules[&package]).unwrap();
+        let reexports = super::explicit_reexports(&source).unwrap();
+        for name in [
+            "model",
+            "diagram",
+            "tensor",
+            "Model",
+            "Process",
+            "FeynmanDiagram",
+            "TensorReducer",
+        ] {
+            assert!(
+                reexports.contains(name),
+                "package does not re-export {name}"
+            );
+        }
+        let diagram = super::hepkit_module("hepkit-diagram").unwrap();
+        let source = super::render("hepkit-diagram", &info.modules[&diagram]).unwrap();
+        let reexports = super::explicit_reexports(&source).unwrap();
+        assert_eq!(
+            reexports.into_iter().collect::<Vec<_>>(),
+            ["Bridges", "Classes"]
+        );
+    }
+
+    #[cfg(feature = "feynkit")]
+    #[test]
+    fn hepkit_validation_reports_missing_and_unreachable_names() {
+        let (package, info) = super::gather("feynkit-community").unwrap();
+        let mut without_symbols = info.modules[&package].clone();
+        without_symbols
+            .class
+            .retain(|_, class| class.name != "Symbols");
+        let error = super::validate_runtime_stub_surface(&package, &without_symbols)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("missing [\"Symbols\"]; unreachable []"),
+            "{error}"
+        );
+
+        let diagram = super::hepkit_module("hepkit-diagram").unwrap();
+        let mut with_phantom = info.modules[&diagram].clone();
+        with_phantom.variables.insert(
+            "phantom",
+            VariableDef {
+                name: "phantom",
+                type_: TypeInfo::builtin("int"),
+                default: None,
+            },
+        );
+        let error = super::validate_runtime_stub_surface(&diagram, &with_phantom)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("missing []; unreachable [\"phantom\"]"),
+            "{error}"
+        );
+    }
 
     #[cfg(feature = "gammaloop")]
     const GAMMALOOP_RUNTIME_VALIDATOR: &str = r#"
@@ -636,7 +940,7 @@ def validate(runtime_module, stub_source):
     #[test]
     fn linnet_package_and_docs_share_the_typed_stub_info_surface() {
         let (module_name, info) = super::gather("linnet-graph").unwrap();
-        let module = info.modules.get(module_name).unwrap();
+        let module = info.modules.get(&module_name).unwrap();
         let canonical = linnet_py::canonical_stub(module).unwrap();
         assert_eq!(
             canonical,
@@ -667,7 +971,7 @@ def validate(runtime_module, stub_source):
     #[test]
     fn linnet_stub_keeps_aliases_before_import_like_docstrings() {
         let (module_name, mut stub_info) = super::gather("linnet-graph").unwrap();
-        let module = stub_info.modules.get_mut(module_name).unwrap();
+        let module = stub_info.modules.get_mut(&module_name).unwrap();
         module
             .class
             .values_mut()
@@ -690,7 +994,7 @@ def validate(runtime_module, stub_source):
             super::gather("gammaloop-python").expect("GammaLoop StubInfo");
         let module = stub_info
             .modules
-            .get(module_name)
+            .get(&module_name)
             .expect("GammaLoop extension module");
         let symbolica_module = stub_info
             .modules
@@ -713,7 +1017,7 @@ def validate(runtime_module, stub_source):
                 "numeric definitions must remain available from their owning module"
             );
         }
-        super::validate_runtime_stub_surface(module_name, module)
+        super::validate_runtime_stub_surface(&module_name, module)
             .expect("StubInfo and runtime registration match");
 
         let mut rendered = module
@@ -757,7 +1061,7 @@ def validate(runtime_module, stub_source):
             super::gather("gammaloop-python").expect("GammaLoop StubInfo");
         let rendered = stub_info
             .modules
-            .get(module_name)
+            .get(&module_name)
             .expect("GammaLoop extension module")
             .to_string()
             .lines()
@@ -784,7 +1088,7 @@ def validate(runtime_module, stub_source):
         let (module_name, stub_info) = super::gather("spynso3").expect("Spenso StubInfo");
         let module = stub_info
             .modules
-            .get(module_name)
+            .get(&module_name)
             .expect("Spenso community module");
 
         super::validate_spenso_stub_surface(module).expect("matching Spenso Python surface");
@@ -803,7 +1107,7 @@ def validate(runtime_module, stub_source):
         let (module_name, mut stub_info) = super::gather("spynso3").expect("Spenso StubInfo");
         let module = stub_info
             .modules
-            .get_mut(module_name)
+            .get_mut(&module_name)
             .expect("Spenso community module");
         assert!(
             module
@@ -831,7 +1135,7 @@ def validate(runtime_module, stub_source):
         let (module_name, stub_info) = super::gather("spynso3").expect("Spenso StubInfo");
         let module = stub_info
             .modules
-            .get(module_name)
+            .get(&module_name)
             .expect("Spenso community module");
         assert!(
             module
@@ -846,7 +1150,7 @@ def validate(runtime_module, stub_source):
         let (module_name, stub_info) = super::gather("spynso3").expect("Spenso StubInfo");
         let module = stub_info
             .modules
-            .get(module_name)
+            .get(&module_name)
             .expect("Spenso community module");
         let rendered = module.to_string();
 

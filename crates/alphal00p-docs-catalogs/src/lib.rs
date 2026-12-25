@@ -1114,15 +1114,34 @@ fn python_required_exports(component: &str) -> Result<&'static [&'static str]> {
             "to_typst",
             "trace",
         ]),
-        "feynkit-community" | "linnet-graph" | "vakint-community" => Ok(&[]),
+        _ if FULLY_SUPPORTED_PYTHON_COMPONENTS.contains(&component) => Ok(&[]),
         _ => bail!("unknown Python component {component}"),
     }
 }
 
+/// Python components that support every documented export of their generated stub.
+///
+/// FeynKit documents `symbolica.community.hepkit` as the `feynkit-community` package front door
+/// plus one `hepkit-<name>` component per domain submodule `<name>`.
+const FULLY_SUPPORTED_PYTHON_COMPONENTS: &[&str] = &[
+    "feynkit-community",
+    "hepkit-model",
+    "hepkit-ufo",
+    "hepkit-diagram",
+    "hepkit-amplitude",
+    "hepkit-kinematics",
+    "hepkit-observables",
+    "hepkit-energy",
+    "hepkit-integrals",
+    "hepkit-tensor",
+    "linnet-graph",
+    "vakint-community",
+];
+
 fn python_export_is_supported(component: &str, name: &str) -> Result<bool> {
     match component {
-        "feynkit-community" | "linnet-graph" | "vakint-community" => Ok(true),
         "gammaloop-python" | "spynso3" => Ok(python_required_exports(component)?.contains(&name)),
+        _ if FULLY_SUPPORTED_PYTHON_COMPONENTS.contains(&component) => Ok(true),
         _ => {
             bail!("unknown Python component {component}");
         }

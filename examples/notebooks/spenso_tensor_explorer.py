@@ -17,9 +17,16 @@ __generated_with = "0.24.0"
 app = marimo.App(width="medium")
 
 
+@app.cell(hide_code=True)
+def _():
+    # documentation: setup-only
+    import marimo as mo
+
+    return (mo,)
+
+
 @app.cell
 def _():
-    import marimo as mo
     from symbolica import S
     from symbolica.community.tensor import (
         Representation,
@@ -28,7 +35,7 @@ def _():
         TensorName,
     )
 
-    return Representation, S, TensorExpression, TensorLibrary, TensorName, mo
+    return Representation, S, TensorExpression, TensorLibrary, TensorName
 
 
 @app.cell
@@ -60,6 +67,7 @@ def _(TensorLibrary, current):
     network = current.to_network(library=library)
     network.execute(library=library)
     kernel = network.result_tensor(library=library)
+    assert kernel.shape == (4, 4, 4, 4)
     kernel
     return kernel, library
 
@@ -71,15 +79,9 @@ def _(library):
 
 
 @app.cell
-def _(Representation, mo):
+def _(Representation):
     _lorentz = Representation.mink(4)
-    mo.hstack(
-        [mo.as_html(_lorentz.name), mo.as_html(_lorentz), mo.as_html(_lorentz(1))],
-        justify="start",
-        align="start",
-        gap=2,
-        wrap=True,
-    )
+    _lorentz.name, _lorentz, _lorentz(1)
     return
 
 
@@ -103,9 +105,8 @@ def _(kernel):
     return
 
 
-@app.cell
-def _(kernel, mo):
-    assert kernel.shape == (4, 4, 4, 4)
+@app.cell(hide_code=True)
+def _(mo):
     component_index = mo.ui.slider(
         0, 255, value=0, label="Flat component index", show_value=True
     )
@@ -113,15 +114,16 @@ def _(kernel, mo):
     return (component_index,)
 
 
+@app.cell(hide_code=True)
+def _(component_index, mo):
+    mo.md(f"Component **{component_index.value}** of the 256-entry current")
+    return
+
+
 @app.cell
-def _(component_index, kernel, mo):
+def _(component_index, kernel):
     selected_component = kernel[component_index.value]
-    mo.vstack(
-        [
-            mo.md(f"Component **{component_index.value}** of the 256-entry current"),
-            mo.as_html(selected_component),
-        ]
-    )
+    selected_component
     return (selected_component,)
 
 

@@ -39,15 +39,11 @@ def calculate(names, photon_position, gluon_position, fermion_ports):
             sorted(["b", "b~", "g"]),
         ]
     ]
-    generated = (
-        model.process(names[:2], names[2:])
-        .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(allowed),
-            topology=hep.TopologyRules(max_vertices=2),
-        )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    generated = model.process(names[:2], names[2:]).generate_diagrams(
+        loops=hep.diagram.Loops.total(0),
+        restrict=hep.diagram.Restrict().only_vertices(allowed),
+        topology=hep.diagram.TopologyRules(max_vertices=2),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 2
     ports = S(

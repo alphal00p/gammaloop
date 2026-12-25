@@ -7,6 +7,8 @@
 # ]
 # ///
 
+# ruff: noqa: B018, PLR1711 -- marimo uses final expressions and explicit cell returns.
+
 import marimo
 
 __generated_with = "0.24.0"
@@ -16,17 +18,9 @@ app = marimo.App(width="medium", app_title="FeynKit: Kinematics and jets")
 @app.cell(hide_code=True)
 def _():
     # documentation: setup-only
-    from functools import partial
-
     import marimo as mo
 
-    table = partial(
-        mo.ui.table,
-        pagination=False,
-        selection=None,
-        show_download=False,
-    )
-    return mo, table
+    return (mo,)
 
 
 @app.cell(hide_code=True)
@@ -43,7 +37,7 @@ def _(mo):
 def _():
     from math import cos, cosh, sin, sinh
 
-    from symbolica.community.hepkit import (
+    from symbolica.community.hepkit.kinematics import (
         Axis,
         Boost,
         FourMomentum,
@@ -80,13 +74,10 @@ def _(mo):
 def _(ThreeMomentum):
     spatial = ThreeMomentum(3.0, 4.0, 0.0)
     p = spatial.on_shell(12.0)
-    {
-        "components": p.components(),
-        "pT": p.pt,
-        "mass_squared": p.mass_squared,
-        "mass": p.mass,
-        "rapidity": p.rapidity,
-    }
+    assert abs(p.pt - 5.0) < 1e-12
+    assert abs(p.mass_squared - 144.0) < 1e-9
+    assert abs(p.rapidity) < 1e-12
+    p
     return (p,)
 
 
@@ -94,7 +85,8 @@ def _(ThreeMomentum):
 def _(FourMomentum, p):
     q = FourMomentum(5.0, 1.0, 2.0, 3.0)
     expected = p.energy * q.energy - p.px * q.px - p.py * q.py - p.pz * q.pz
-    {"dot_product": p.dot(q), "component_formula": expected}
+    assert abs(p.dot(q) - expected) < 1e-12
+    p.dot(q)
     return
 
 
@@ -114,12 +106,8 @@ def _(Boost, FourMomentum, ThreeMomentum):
     boost = Boost(ThreeMomentum(0.6, 0.0, 0.0))
     boosted = boost.apply(rest)
     recovered = boost.apply_inverse(boosted)
-    {
-        "rest": rest.components(),
-        "boosted": boosted.components(),
-        "recovered": recovered.components(),
-        "invariant_mass_squared": boosted.mass_squared,
-    }
+    assert abs(boosted.mass_squared - rest.mass_squared) < 1e-9
+    rest, boosted, recovered
     return
 
 
@@ -186,15 +174,7 @@ def _(FourMomentum, cos, cosh, sin, sinh):
 def _(JetDefinition, particles):
     jet_definition = JetDefinition.anti_kt(radius=0.6, minimum_pt=5.0)
     clustered = jet_definition.cluster(particles)
-    [
-        {
-            "constituents": jet.constituent_indices,
-            "pT": jet.pt,
-            "rapidity": jet.rapidity,
-            "phi": jet.phi,
-        }
-        for jet in clustered.jets
-    ]
+    clustered
     return (clustered,)
 
 

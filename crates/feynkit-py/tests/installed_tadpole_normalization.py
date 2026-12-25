@@ -42,13 +42,12 @@ for label, vertices, incoming, outgoing, coupling in [
 ]:
     trees = (
         model.process(incoming, outgoing)
-        .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(vertices),
-            topology=hep.TopologyRules(max_vertices=1),
+        .generate_diagrams(
+            loops=hep.diagram.Loops.total(0),
+            restrict=hep.diagram.Restrict().only_vertices(vertices),
+            topology=hep.diagram.TopologyRules(max_vertices=1),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
         .diagrams
     )
     assert len(trees) == 1, label
@@ -68,15 +67,11 @@ for label, vertices, outgoing, mass, expected_trace, wick_weight in [
     ("scalar_cubic", cubics, [], mh, 6 * vev * lam, wick_weights[1]),
     ("scalar_quartic", quartics, [higgs], mh, 6 * lam, wick_weights[2]),
 ]:
-    generated = (
-        model.process([higgs], outgoing)
-        .amplitude(
-            loops=hep.Loops.total(1),
-            restrict=hep.Restrict().only_vertices(vertices),
-            topology=hep.TopologyRules(max_vertices=1, zero_flow_edges=True),
-        )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    generated = model.process([higgs], outgoing).generate_diagrams(
+        loops=hep.diagram.Loops.total(1),
+        restrict=hep.diagram.Restrict().only_vertices(vertices),
+        topology=hep.diagram.TopologyRules(max_vertices=1, zero_flow_edges=True),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 1, label
     diagram = generated.diagrams[0]

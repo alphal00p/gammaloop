@@ -5,7 +5,7 @@ use spenso_macros::track_usage;
 
 /// One diagram and its numerator ratio inside a grouped result.
 ///
-/// A group member points into ``BuiltDiagramSet.diagrams`` and expresses its
+/// A group member points into ``FeynmanDiagramSet.diagrams`` and expresses its
 /// numerator relative to the group's master diagram.
 ///
 /// Examples
@@ -14,7 +14,7 @@ use spenso_macros::track_usage;
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1)).generate().build()
+/// >>> result = process.generate_diagrams(loops=1)
 /// >>> diagram = result.diagrams[0]
 /// >>> group = result.groups[0]
 /// >>> member = group.members[0]
@@ -22,7 +22,7 @@ use spenso_macros::track_usage;
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "GroupMember",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -86,7 +86,7 @@ impl PyGroupMember {
             .as_ref()
             .map(|identity| identity.name.as_str())
     }
-    /// Return the collapsed master index in ``BuiltDiagramSet.diagrams``.
+    /// Return the collapsed master index in ``FeynmanDiagramSet.diagrams``.
     ///
     /// Examples
     /// --------
@@ -151,7 +151,7 @@ impl PyGroupMember {
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1)).generate().build()
+/// >>> result = process.generate_diagrams(loops=1)
 /// >>> diagram = result.diagrams[0]
 /// >>> group = result.groups[0]
 /// >>> master_diagram = result.diagrams[group.master]
@@ -159,7 +159,7 @@ impl PyGroupMember {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramGroup",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]

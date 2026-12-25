@@ -1,9 +1,9 @@
 use super::{
-    Arc, Bound, LoopMomentumBases, Model, NamingInput, Py, PyAmplitudeOptions, PyAny,
-    PyDiagramGroup, PyDiagramStyle, PyDiagramView, PyFeynmanDiagram, PyGenerationReport,
-    PyGrouping, PyModule, PyNumeratorOptions, PyParticle, PyRenderSettings, PyResult, PyRun,
-    PySelection, PyVertexRule, Python, PythonExpression, display, error, execution, pyclass,
-    pymethods,
+    Arc, Bound, GroupingInput, LoopMomentumBases, Model, NamingInput, NonNegativeInt,
+    NumeratorFields, Py, PyAmplitudeOptions, PyAny, PyDiagramGroup, PyDiagramStyle, PyDiagramView,
+    PyFeynmanDiagram, PyGenerationReport, PyModule, PyNumeratorOptions, PyParticle,
+    PyRenderSettings, PyResult, PyRun, PySelection, PyVertexRule, Python, PythonExpression,
+    display, error, execution, pyclass, pymethods,
 };
 use crate::amplitude::PyAmplitude;
 use crate::display::PREVIEW_LIMIT;
@@ -13,9 +13,10 @@ use crate::graph::PyLoopMomentumBasis;
 use crate::staged_scenes::{
     add_index_labels, prepared_diagram_scene, routed_diagram_scene, skeleton_scene,
 };
+use feynkit_amplitude::AmplitudeOptions;
 use feynkit_generator::{
-    BuiltDiagramSet, DiagramSet, ExternalLabel, ExternalNode, PreparedDiagram, PreparedEdge,
-    PreparedEndpoint, RoutedSet, SignedRoutedDiagram,
+    BuiltDiagramSet, DiagramSet, ExternalLabel, ExternalNode, GenerationError, Grouping,
+    PreparedDiagram, PreparedEdge, PreparedEndpoint, RoutedSet, SignedRoutedDiagram,
 };
 use feynkit_model::ParticleId;
 use linnet::half_edge::generate::SkeletonSnapshot;
@@ -29,6 +30,7 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 #[cfg(not(feature = "python-stubs"))]
 use pyo3_stub_gen_derive::remove_gen_stub;
 use std::ffi::CString;
+use symbolica::api::python::ConvertibleToExpression;
 
 /// An external state from a prepared diagram. Obtain records from PreparedDiagram.legs or external edge endpoints.
 ///
@@ -36,13 +38,17 @@ use std::ffi::CString;
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> diagram = discovered[0]
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
+/// >>> generated = request.generate()
+/// >>> diagram = generated[0]
 /// >>> attachment, leg, edge_index = diagram.legs[0]
 /// >>> assert leg.index >= 0 and leg.particle.name
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "PreparedLeg", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "PreparedLeg",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyPreparedLeg {
     inner: ExternalNode,
     model: Arc<Model>,
@@ -91,13 +97,17 @@ impl PyPreparedLeg {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> diagram = discovered[0]
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
+/// >>> generated = request.generate()
+/// >>> diagram = generated[0]
 /// >>> edge = diagram.edges[0]
 /// >>> assert abs(edge.particle.pdg_code) in {11, 22}
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "PreparedEdge", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "PreparedEdge",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyPreparedEdge {
     inner: PreparedEdge,
     model: Arc<Model>,
@@ -179,15 +189,19 @@ impl PyPreparedEdge {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> diagram = discovered[0]
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
+/// >>> generated = request.generate()
+/// >>> diagram = generated[0]
 /// >>> skeleton = diagram.skeleton
 /// >>> assert skeleton.loops == 0
 /// >>> identities = {skeleton.id}
 /// >>> assert skeleton.id in identities
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Skeleton", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "Skeleton",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PySkeleton {
     inner: SkeletonSnapshot<ParticleId, ExternalLabel>,
     model: Arc<Model>,
@@ -408,15 +422,15 @@ impl PySkeleton {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> diagram = discovered[0]
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
+/// >>> generated = request.generate()
+/// >>> diagram = generated[0]
 /// >>> assert diagram.loops == 0 and diagram.aut >= 1
 /// >>> assert len(diagram.legs) == 4
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "PreparedDiagram",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen
 )]
 pub struct PyPreparedDiagram {
@@ -696,22 +710,28 @@ impl PyPreparedDiagram {
             ("Edges", inner.edges().len().to_string()),
             ("External legs", inner.legs().count().to_string()),
         ];
-        display::record_html("compact discovery (no numerator)", "PreparedDiagram", &rows)
+        display::record_html("compact diagram (no numerator)", "PreparedDiagram", &rows)
     }
 }
 
-/// Compact physical discoveries returned by Request.generate(). Iteration does not construct Feynman diagrams; build() explicitly constructs numerators.
+/// Compact physical diagrams without numerators, returned by ``generate()`` on a request or by
+/// ``Process.generate_diagrams(numerators=False)``. Iteration does not construct Feynman
+/// diagrams; ``apply_feynman_rules()`` constructs them with their numerators.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> assert discovered.report.completed
-/// >>> assert all(diagram.loops == 0 for diagram in discovered)
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
+/// >>> generated = request.generate()
+/// >>> assert generated.report.completed
+/// >>> assert all(diagram.loops == 0 for diagram in generated)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "DiagramSet", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "DiagramSet",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyDiagramSet {
     pub(super) inner: Arc<DiagramSet>,
     pub(super) model: Arc<Model>,
@@ -748,7 +768,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> assert len(discovered) > 0
+    /// >>> assert len(generated) > 0
     fn __len__(&self) -> usize {
         self.inner.len()
     }
@@ -758,7 +778,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> assert discovered[0].loops == 0
+    /// >>> assert generated[0].loops == 0
     ///
     /// Parameters
     /// ----------
@@ -773,7 +793,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> assert sum(1 for item in discovered) == len(discovered)
+    /// >>> assert sum(1 for item in generated) == len(generated)
     fn __iter__(&self) -> PyDiagramIterator {
         PyDiagramIterator {
             inner: self.inner.clone(),
@@ -781,13 +801,13 @@ impl PyDiagramSet {
             index: 0,
         }
     }
-    /// Owned discovery report, including completion and retained counts.
+    /// Owned generation report, including completion and retained counts.
     ///
     /// Examples
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> assert discovered.report.retained_count == len(discovered)
+    /// >>> assert generated.report.retained_count == len(generated)
     #[getter]
     fn report(&self) -> PyGenerationReport {
         PyGenerationReport {
@@ -800,7 +820,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> assert all(skeleton.loops == 0 for skeleton in discovered.skeletons)
+    /// >>> assert all(skeleton.loops == 0 for skeleton in generated.skeletons)
     #[getter]
     fn skeletons(&self) -> PySkeletons {
         PySkeletons {
@@ -814,9 +834,10 @@ impl PyDiagramSet {
     /// --------
     /// Using the setup in the DiagramSet class example:
     ///
-    /// >>> routed = discovered.route(hep.NumeratorOptions(naming=hep.Naming.named()))
-    /// >>> assert len(routed) == len(discovered)
-    /// >>> assert len(discovered.route(naming="D")) == len(discovered)
+    /// >>> routed = generated.route(hep.diagram.NumeratorOptions(name_prefix=hep.diagram.Naming.named()))
+    /// >>> assert len(routed) == len(generated)
+    /// >>> assert len(generated.route(name_prefix="D")) == len(generated)
+    /// >>> assert len(generated.route(name_prefix="D", threads=1)) == len(generated)
     ///
     /// Parameters
     /// ----------
@@ -827,21 +848,24 @@ impl PyDiagramSet {
     ///     Inline NumeratorOptions field: global numerator prefactor, retained for construction.
     /// projector : Expression | None
     ///     Inline NumeratorOptions field: optional numerator projector, retained for construction.
-    /// naming : Naming | str | None
-    ///     Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+    /// name_prefix : Naming | str | None
+    ///     Inline NumeratorOptions field: diagram-name prefix or naming policy; None requests
+    ///     no names.
     /// filter_zero_color : bool | None
     ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
     /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
     ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
     /// run : Run | None
-    ///     Scheduling, cancellation and progress for routing.
+    ///     Scheduling, cancellation and progress for routing. Mutually exclusive with threads.
+    /// threads : int | None
+    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
     ///
     /// Raises
     /// ------
     /// TypeError
     ///     If options is combined with any non-None inline NumeratorOptions field (including
-    ///     filter_zero_color=False).
-    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, naming=None, filter_zero_color=None, loop_momentum_bases=None, run=None))]
+    ///     filter_zero_color=False), or run with threads.
+    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, name_prefix=None, filter_zero_color=None, loop_momentum_bases=None, run=None, threads=None))]
     #[allow(
         clippy::too_many_arguments,
         reason = "Python accepts the NumeratorOptions fields as keyword-only arguments"
@@ -852,25 +876,29 @@ impl PyDiagramSet {
         options: Option<&PyNumeratorOptions>,
         prefactor: Option<PythonExpression>,
         projector: Option<PythonExpression>,
-        naming: Option<NamingInput>,
+        name_prefix: Option<NamingInput>,
         filter_zero_color: Option<bool>,
         loop_momentum_bases: Option<LoopMomentumBases>,
         run: Option<&PyRun>,
+        threads: Option<NonNegativeInt>,
     ) -> PyResult<PyRoutedSet> {
         let options = PyNumeratorOptions::resolve(
             options,
-            prefactor,
-            projector,
-            naming,
-            filter_zero_color,
-            loop_momentum_bases,
+            NumeratorFields {
+                prefactor,
+                projector,
+                name_prefix,
+                filter_zero_color,
+                loop_momentum_bases,
+            },
         )?;
+        let inline_run = PyRun::inline(py, run, threads)?;
         let set = Arc::clone(&self.inner);
         let inner = execution::execute(
             py,
             Arc::clone(&self.model),
             None,
-            run,
+            inline_run.as_ref().or(run),
             Some("Routing diagrams"),
             move |_, run| set.route(&options, &run),
         )?;
@@ -879,74 +907,84 @@ impl PyDiagramSet {
             model: Arc::clone(&self.model),
         })
     }
-    /// Construct Feynman diagrams and numerators from these compact discoveries.
+    /// Apply the model's Feynman rules to these compact diagrams: construct each Feynman
+    /// diagram with its numerator.
     ///
     /// Examples
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> built = discovered.build(hep.NumeratorOptions(naming=hep.Naming.named("sample")))
-    /// >>> assert len(built) == len(discovered)
-    /// >>> short = discovered.build(naming="sample")
+    /// >>> built = generated.apply_feynman_rules(hep.diagram.NumeratorOptions(name_prefix="sample"))
+    /// >>> assert len(built) == len(generated)
+    /// >>> short = generated.apply_feynman_rules(name_prefix="sample")
     /// >>> assert [d.name for d in short] == [d.name for d in built]
+    /// >>> assert len(generated.apply_feynman_rules(name_prefix="sample", threads=1)) == len(built)
     ///
     /// Parameters
     /// ----------
     /// options : NumeratorOptions | None
-    ///     Numerator, naming, zero-color filtering, and loop-momentum-basis settings.
+    ///     Numerator, name-prefix, zero-color filtering, and loop-momentum-basis settings.
     ///     Mutually exclusive with any non-None keyword field below.
     /// prefactor : Expression | None
     ///     Inline NumeratorOptions field: global numerator prefactor.
     /// projector : Expression | None
     ///     Inline NumeratorOptions field: optional numerator projector.
-    /// naming : Naming | str | None
-    ///     Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
+    /// name_prefix : Naming | str | None
+    ///     Inline NumeratorOptions field: diagram-name prefix or naming policy; None requests
+    ///     no names.
     /// filter_zero_color : bool | None
     ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
     /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
     ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
     /// run : Run | None
-    ///     Execution settings, cancellation, and progress callback for this build.
+    ///     Execution settings, cancellation, and progress callback for this build. Mutually
+    ///     exclusive with threads.
+    /// threads : int | None
+    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
     ///
     /// Raises
     /// ------
     /// TypeError
     ///     If options is combined with any non-None inline NumeratorOptions field (including
-    ///     filter_zero_color=False).
-    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, naming=None, filter_zero_color=None, loop_momentum_bases=None, run=None))]
+    ///     filter_zero_color=False), or run with threads.
+    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, name_prefix=None, filter_zero_color=None, loop_momentum_bases=None, run=None, threads=None))]
     #[allow(
         clippy::too_many_arguments,
         reason = "Python accepts the NumeratorOptions fields as keyword-only arguments"
     )]
-    fn build(
+    fn apply_feynman_rules(
         &self,
         py: Python<'_>,
         options: Option<&PyNumeratorOptions>,
         prefactor: Option<PythonExpression>,
         projector: Option<PythonExpression>,
-        naming: Option<NamingInput>,
+        name_prefix: Option<NamingInput>,
         filter_zero_color: Option<bool>,
         loop_momentum_bases: Option<LoopMomentumBases>,
         run: Option<&PyRun>,
-    ) -> PyResult<PyBuiltDiagramSet> {
+        threads: Option<NonNegativeInt>,
+    ) -> PyResult<PyFeynmanDiagramSet> {
         let options = PyNumeratorOptions::resolve(
             options,
-            prefactor,
-            projector,
-            naming,
-            filter_zero_color,
-            loop_momentum_bases,
+            NumeratorFields {
+                prefactor,
+                projector,
+                name_prefix,
+                filter_zero_color,
+                loop_momentum_bases,
+            },
         )?;
+        let inline_run = PyRun::inline(py, run, threads)?;
         let set = self.inner.clone();
         let inner = execution::execute(
             py,
             self.model.clone(),
             None,
-            run,
-            Some("Building diagrams"),
+            inline_run.as_ref().or(run),
+            Some("Applying Feynman rules"),
             move |_, run| set.build(&options, &run),
         )?;
-        Ok(PyBuiltDiagramSet {
+        Ok(PyFeynmanDiagramSet {
             inner: Arc::new(inner),
             model: self.model.clone(),
         })
@@ -957,7 +995,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the DiagramSet class example:
     ///
-    /// >>> html = discovered.render(max_diagrams=2).to_html()
+    /// >>> html = generated.render(max_diagrams=2).to_html()
     /// >>> assert "<svg" in html
     ///
     /// Parameters
@@ -992,7 +1030,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the DiagramSet class example:
     ///
-    /// >>> bundle = discovered._repr_mimebundle_(include=["text/plain", "text/html"])
+    /// >>> bundle = generated._repr_mimebundle_(include=["text/plain", "text/html"])
     /// >>> assert "DiagramSet" in bundle["text/html"]
     ///
     /// Parameters
@@ -1025,7 +1063,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the DiagramSet class example:
     ///
-    /// >>> widget = discovered.widget(selected=0)  # Requires marimo or anywidget.
+    /// >>> widget = generated.widget(selected=0)  # Requires marimo or anywidget.
     ///
     /// Parameters
     /// ----------
@@ -1048,7 +1086,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the DiagramSet class example:
     ///
-    /// >>> mime_type, data = discovered._mime_()
+    /// >>> mime_type, data = generated._mime_()
     /// >>> assert mime_type and data
     fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         explorer::summary_mime(py, self.source(), Arc::clone(&self.model))
@@ -1059,7 +1097,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> html = discovered._repr_html_()
+    /// >>> html = generated._repr_html_()
     /// >>> assert "retained diagrams" in html
     fn _repr_html_(&self) -> String {
         explorer::summary_html(self.source(), Arc::clone(&self.model))
@@ -1070,7 +1108,7 @@ impl PyDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> assert "completed=true" in repr(discovered)
+    /// >>> assert "completed=true" in repr(generated)
     fn __repr__(&self) -> String {
         format!(
             "DiagramSet(diagrams={}, completed={})",
@@ -1079,18 +1117,21 @@ impl PyDiagramSet {
         )
     }
 }
-/// An owning iterator returned by iter(discovered); its backing result remains alive while the iterator is retained.
+/// An owning iterator returned by iter(generated); its backing result remains alive while the iterator is retained.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> iterator = iter(discovered)
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
+/// >>> generated = request.generate()
+/// >>> iterator = iter(generated)
 /// >>> assert next(iterator).loops == 0
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "DiagramIterator", module = "symbolica.community.hepkit")]
+#[pyclass(
+    name = "DiagramIterator",
+    module = "symbolica.community.hepkit.diagram"
+)]
 pub struct PyDiagramIterator {
     inner: Arc<DiagramSet>,
     model: Arc<Model>,
@@ -1116,7 +1157,7 @@ impl PyDiagramIterator {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> iterator = iter(discovered)
+    /// >>> iterator = iter(generated)
     /// >>> assert next(iterator).loops == 0
     #[gen_stub(override_return_type(type_repr = "PreparedDiagram"))]
     fn __next__(&mut self) -> Option<PyPreparedDiagram> {
@@ -1138,13 +1179,17 @@ impl PyDiagramIterator {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> skeletons = discovered.skeletons
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
+/// >>> generated = request.generate()
+/// >>> skeletons = generated.skeletons
 /// >>> assert len(skeletons) > 0
 /// >>> assert all(skeleton.loops == 0 for skeleton in skeletons)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Skeletons", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "Skeletons",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PySkeletons {
     set: Arc<DiagramSet>,
     model: Arc<Model>,
@@ -1202,13 +1247,16 @@ impl PySkeletons {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> skeletons = discovered.skeletons
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
+/// >>> generated = request.generate()
+/// >>> skeletons = generated.skeletons
 /// >>> iterator = iter(skeletons)
 /// >>> assert next(iterator).loops == 0
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "SkeletonIterator", module = "symbolica.community.hepkit")]
+#[pyclass(
+    name = "SkeletonIterator",
+    module = "symbolica.community.hepkit.diagram"
+)]
 pub struct PySkeletonIterator {
     set: Arc<DiagramSet>,
     model: Arc<Model>,
@@ -1247,31 +1295,39 @@ impl PySkeletonIterator {
     }
 }
 
-/// Explicitly constructed Feynman diagrams with provenance and retained squared-order interference policy. Obtain it through DiagramSet.build().
+/// Generated Feynman diagrams with their numerators, ready to use or sum into an amplitude.
+///
+/// Returned by ``Process.generate_diagrams()``, ``Process.cross_section()`` and
+/// ``generate_diagrams()`` on a request, or by ``DiagramSet.apply_feynman_rules()`` and
+/// ``RoutedSet.apply_feynman_rules()`` after the optional staged steps. Index or iterate it for
+/// ``FeynmanDiagram`` objects, call ``to_amplitude()`` for their coherent sum, or ``group()`` to
+/// merge diagrams with equal numerators. The set remembers its generation report and which
+/// squared coupling orders may interfere.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> built = discovered.build()
-/// >>> assert len(built) == len(discovered)
+/// >>> process = model.process([11, -11], [22, 22])
+/// >>> built = process.generate_diagrams(loops=0, name_prefix="D")
+/// >>> generated = process.generate_diagrams(loops=0, numerators=False)
+/// >>> assert len(built) == len(generated.apply_feynman_rules())
 /// >>> built.validate_groups()
+/// >>> amplitude = built.to_amplitude()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
-    name = "BuiltDiagramSet",
-    module = "symbolica.community.hepkit",
+    name = "FeynmanDiagramSet",
+    module = "symbolica.community.hepkit.diagram",
     frozen
 )]
-pub struct PyBuiltDiagramSet {
+pub struct PyFeynmanDiagramSet {
     pub(super) inner: Arc<BuiltDiagramSet>,
     pub(super) model: Arc<Model>,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
-impl PyBuiltDiagramSet {
+impl PyFeynmanDiagramSet {
     /// Number of retained items in this shared sequence.
     ///
     /// Examples
@@ -1307,8 +1363,8 @@ impl PyBuiltDiagramSet {
     /// Using the setup in this class example:
     ///
     /// >>> assert sum(1 for item in built) == len(built)
-    fn __iter__(&self) -> PyBuiltDiagramIterator {
-        PyBuiltDiagramIterator {
+    fn __iter__(&self) -> PyFeynmanDiagramIterator {
+        PyFeynmanDiagramIterator {
             inner: self.inner.clone(),
             index: 0,
         }
@@ -1321,7 +1377,7 @@ impl PyBuiltDiagramSet {
     ///
     /// >>> assert len(built.diagrams) == len(built)
     #[getter]
-    fn diagrams(&self) -> PyBuiltDiagramSet {
+    fn diagrams(&self) -> PyFeynmanDiagramSet {
         Self {
             inner: self.inner.clone(),
             model: self.model.clone(),
@@ -1333,7 +1389,7 @@ impl PyBuiltDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> grouped = built.group(hep.Grouping("identical"))
+    /// >>> grouped = built.group(hep.diagram.Grouping("identical"))
     /// >>> grouped.validate_groups()
     /// >>> groups = grouped.groups
     #[getter]
@@ -1364,29 +1420,40 @@ impl PyBuiltDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> empty = built.select(hep.Selection(select=[]))
+    /// >>> empty = built.select(hep.diagram.Selection(select=[]))
     /// >>> assert len(empty) == 0
+    /// >>> assert len(built.select(hep.diagram.Selection(), threads=1)) == len(built)
     ///
     /// Parameters
     /// ----------
     /// selection : Selection
     ///     Selection policy; explicit empty inclusion retains no diagrams.
     /// run : Run | None
-    ///     Execution settings, cancellation, and progress callback for selection.
-    #[pyo3(signature=(selection,*,run=None))]
+    ///     Execution settings, cancellation, and progress callback for selection. Mutually
+    ///     exclusive with threads.
+    /// threads : int | None
+    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If run and threads are both given.
+    #[pyo3(signature=(selection, *, run=None, threads=None))]
     fn select(
         &self,
         py: Python<'_>,
         selection: &PySelection,
         run: Option<&PyRun>,
+        threads: Option<NonNegativeInt>,
     ) -> PyResult<Self> {
+        let inline_run = PyRun::inline(py, run, threads)?;
         let set = self.inner.clone();
         let selection = selection.inner.clone();
         execution::execute(
             py,
             self.model.clone(),
             None,
-            run,
+            inline_run.as_ref().or(run),
             Some("Selecting diagrams"),
             move |_, run| set.select(&selection, &run),
         )
@@ -1404,19 +1471,39 @@ impl PyBuiltDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> grouped = built.group(hep.Grouping("identical"))
+    /// >>> grouped = built.group("identical")
     /// >>> grouped.validate_groups()
+    /// >>> assert len(built.group(hep.diagram.Grouping("identical"), threads=1)) == len(grouped)
+    /// >>> built.group("up_to_sign").validate_groups()
     ///
     /// Parameters
     /// ----------
-    /// grouping : Grouping
-    ///     Numerator equivalence relation and comparison settings.
+    /// grouping : Grouping | 'none' | 'identical' | 'up_to_sign' | 'up_to_scalar'
+    ///     Numerator equivalence relation and comparison settings; a mode string means
+    ///     ``Grouping(mode)`` with the default comparison settings.
     /// run : Run | None
-    ///     Execution settings, cancellation, and progress callback for grouping.
-    #[pyo3(signature=(grouping,*,run=None))]
-    fn group(&self, py: Python<'_>, grouping: &PyGrouping, run: Option<&PyRun>) -> PyResult<Self> {
+    ///     Execution settings, cancellation, and progress callback for grouping. Mutually
+    ///     exclusive with threads.
+    /// threads : int | None
+    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If grouping is neither a Grouping nor a string, or run and threads are both given.
+    /// ValueError
+    ///     If grouping is a string other than the four grouping modes.
+    #[pyo3(signature=(grouping, *, run=None, threads=None))]
+    fn group(
+        &self,
+        py: Python<'_>,
+        grouping: GroupingInput,
+        run: Option<&PyRun>,
+        threads: Option<NonNegativeInt>,
+    ) -> PyResult<Self> {
+        let inline_run = PyRun::inline(py, run, threads)?;
         let set = self.inner.clone();
-        let grouping = grouping.inner.clone();
+        let grouping = Grouping::from(grouping);
         if let Some(warning) = grouping.single_sample_warning() {
             let warning = CString::new(warning).expect("the grouping warning has no interior NUL");
             PyErr::warn(py, &py.get_type::<PyUserWarning>(), &warning, 1)?;
@@ -1425,7 +1512,7 @@ impl PyBuiltDiagramSet {
             py,
             self.model.clone(),
             None,
-            run,
+            inline_run.as_ref().or(run),
             Some("Grouping diagrams"),
             move |_, run| Arc::unwrap_or_clone(set).group(&grouping, &run),
         )
@@ -1440,12 +1527,13 @@ impl PyBuiltDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> grouped = built.group(hep.Grouping("up_to_sign"))
+    /// >>> grouped = built.group(hep.diagram.Grouping("up_to_sign"))
     /// >>> grouped.validate_groups()
     fn validate_groups(&self) -> PyResult<()> {
         self.inner.validate_groups().map_err(error::generation)
     }
-    /// Construct an amplitude while preserving resolved allowed interference pairs.
+    /// Sum these diagrams coherently into an ``Amplitude``, preserving the resolved allowed
+    /// interference pairs. The set itself is unchanged.
     ///
     /// Completion, model consistency, external-state compatibility, and the first
     /// diagram's operator are checked immediately; remaining diagrams' symbolic
@@ -1456,28 +1544,35 @@ impl PyBuiltDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> amplitude = built.into_amplitude(hep.AmplitudeOptions(dimension=4))
+    /// >>> amplitude = built.to_amplitude(dimension=4)
+    /// >>> same = built.to_amplitude(hep.amplitude.AmplitudeOptions(dimension=4))
     /// >>> squared = amplitude.squared()
     ///
     /// Parameters
     /// ----------
     /// options : AmplitudeOptions | None
-    ///     Lorentz dimension and additional real expressions.
-    #[pyo3(signature=(options=None))]
-    #[allow(clippy::wrong_self_convention)] // Python methods borrow their receiver.
-    fn into_amplitude(
+    ///     Lorentz dimension and additional real expressions. Mutually exclusive with
+    ///     dimension and real.
+    /// dimension : Expression | int | None
+    ///     Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
+    /// real : sequence[Expression] | None
+    ///     Inline AmplitudeOptions field: additional expressions treated as real under
+    ///     complex conjugation.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If options is combined with dimension or real.
+    #[pyo3(signature=(options=None, *, dimension=None, real=None))]
+    fn to_amplitude(
         &self,
         py: Python<'_>,
         options: Option<&PyAmplitudeOptions>,
+        dimension: Option<ConvertibleToExpression>,
+        real: Option<Vec<PythonExpression>>,
     ) -> PyResult<PyAmplitude> {
-        let set = self.inner.clone();
-        let options = options.map_or_else(Default::default, |v| v.inner.clone());
-        py.detach(move || (*set).clone().into_amplitude(options))
-            .map(|inner| PyAmplitude { inner })
-            .map_err(|err| match err {
-                feynkit_generator::GenerationError::Amplitude(err) => error::amplitude(*err),
-                err => error::generation(err),
-            })
+        let options = PyAmplitudeOptions::resolve(options, dimension, real)?;
+        amplitude_of(py, Arc::clone(&self.inner), options)
     }
     /// Describe diagram count, group count, and completion state.
     ///
@@ -1485,10 +1580,10 @@ impl PyBuiltDiagramSet {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> assert "BuiltDiagramSet" in repr(built)
+    /// >>> assert "FeynmanDiagramSet" in repr(built)
     fn __repr__(&self) -> String {
         format!(
-            "BuiltDiagramSet(diagrams={}, groups={}, completed={})",
+            "FeynmanDiagramSet(diagrams={}, groups={}, completed={})",
             self.inner.len(),
             self.inner.groups().len(),
             self.inner.report().completed
@@ -1532,7 +1627,7 @@ impl PyBuiltDiagramSet {
         );
         display::collection_view(
             py,
-            "Built diagrams",
+            "Feynman diagrams",
             &subtitle,
             self.inner
                 .diagrams()
@@ -1630,27 +1725,42 @@ impl PyBuiltDiagramSet {
         }
     }
 }
+/// Sum `set` coherently into an amplitude, cloning it only while other references remain.
+pub(super) fn amplitude_of(
+    py: Python<'_>,
+    set: Arc<BuiltDiagramSet>,
+    options: AmplitudeOptions,
+) -> PyResult<PyAmplitude> {
+    py.detach(move || Arc::unwrap_or_clone(set).into_amplitude(options))
+        .map(|inner| PyAmplitude { inner })
+        .map_err(|err| match err {
+            GenerationError::Amplitude(err) => error::amplitude(*err),
+            err => error::generation(err),
+        })
+}
+
 /// An owning iterator returned by iter(built); its backing result remains alive while the iterator is retained.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> built = discovered.build()
+/// >>> built = model.process([11, -11], [22, 22]).generate_diagrams(loops=0)
 /// >>> iterator = iter(built)
 /// >>> first = next(iterator)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "BuiltDiagramIterator", module = "symbolica.community.hepkit")]
-pub struct PyBuiltDiagramIterator {
+#[pyclass(
+    name = "FeynmanDiagramIterator",
+    module = "symbolica.community.hepkit.diagram"
+)]
+pub struct PyFeynmanDiagramIterator {
     inner: Arc<BuiltDiagramSet>,
     index: usize,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
-impl PyBuiltDiagramIterator {
+impl PyFeynmanDiagramIterator {
     /// Return this iterator without resetting its position.
     ///
     /// Examples
@@ -1688,8 +1798,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PySkeletonIterator>()?;
     module.add_class::<PyRoutedSet>()?;
     module.add_class::<PySignedRoutedDiagram>()?;
-    module.add_class::<PyBuiltDiagramSet>()?;
-    module.add_class::<PyBuiltDiagramIterator>()?;
+    module.add_class::<PyFeynmanDiagramSet>()?;
+    module.add_class::<PyFeynmanDiagramIterator>()?;
     Ok(())
 }
 
@@ -1697,13 +1807,17 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 ///
 /// Examples
 /// --------
-/// Using the setup in the DiagramSet class example:
+/// Using the setup in the ``DiagramSet`` class example:
 ///
-/// >>> routed = discovered.route(hep.NumeratorOptions(naming=hep.Naming.named()))
-/// >>> selected = routed.select(hep.Selection(select=[routed[0].id]))
-/// >>> built = selected.numerators()
+/// >>> routed = generated.route(name_prefix="D")
+/// >>> selected = routed.select(hep.diagram.Selection(select=[routed[0].id]))
+/// >>> built = selected.apply_feynman_rules()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "RoutedSet", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "RoutedSet",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyRoutedSet {
     inner: Arc<RoutedSet>,
     model: Arc<Model>,
@@ -1768,28 +1882,38 @@ impl PyRoutedSet {
     /// --------
     /// Using the class example:
     ///
-    /// >>> selected = routed.select(hep.Selection(select=[routed[0].id]))
+    /// >>> selected = routed.select(hep.diagram.Selection(select=[routed[0].id]))
+    /// >>> assert len(routed.select(hep.diagram.Selection(), threads=1)) == len(routed)
     ///
     /// Parameters
     /// ----------
     /// selection : Selection
     ///     Stable IDs, names, pins, vetoes and cuts to retain.
     /// run : Run | None
-    ///     Scheduling, cancellation and progress for selection.
-    #[pyo3(signature=(selection,*,run=None))]
+    ///     Scheduling, cancellation and progress for selection. Mutually exclusive with threads.
+    /// threads : int | None
+    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If run and threads are both given.
+    #[pyo3(signature=(selection, *, run=None, threads=None))]
     fn select(
         &self,
         py: Python<'_>,
         selection: &PySelection,
         run: Option<&PyRun>,
+        threads: Option<NonNegativeInt>,
     ) -> PyResult<Self> {
+        let inline_run = PyRun::inline(py, run, threads)?;
         let set = Arc::clone(&self.inner);
         let selection = selection.inner.clone();
         let inner = execution::execute(
             py,
             Arc::clone(&self.model),
             None,
-            run,
+            inline_run.as_ref().or(run),
             Some("Selecting routed diagrams"),
             move |_, run| set.select(&selection, &run),
         )?;
@@ -1798,31 +1922,47 @@ impl PyRoutedSet {
             model: Arc::clone(&self.model),
         })
     }
-    /// Construct the retained geometries' numerators using the settings passed to route().
-    /// The Python result remains reusable; the independent construction consumes its copy.
+    /// Apply the model's Feynman rules to the retained geometries: construct each Feynman
+    /// diagram with its numerator, using the settings passed to route(). The routed set remains
+    /// reusable; the construction consumes an independent copy.
     ///
     /// Examples
     /// --------
     /// Using the class example:
     ///
-    /// >>> built = routed.numerators()
+    /// >>> built = routed.apply_feynman_rules()
+    /// >>> assert len(routed.apply_feynman_rules(threads=1)) == len(built)
     ///
     /// Parameters
     /// ----------
     /// run : Run | None
-    ///     Scheduling, cancellation and progress for numerator construction.
-    #[pyo3(signature=(*,run=None))]
-    fn numerators(&self, py: Python<'_>, run: Option<&PyRun>) -> PyResult<PyBuiltDiagramSet> {
+    ///     Scheduling, cancellation and progress for numerator construction. Mutually
+    ///     exclusive with threads.
+    /// threads : int | None
+    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If run and threads are both given.
+    #[pyo3(signature=(*, run=None, threads=None))]
+    fn apply_feynman_rules(
+        &self,
+        py: Python<'_>,
+        run: Option<&PyRun>,
+        threads: Option<NonNegativeInt>,
+    ) -> PyResult<PyFeynmanDiagramSet> {
+        let inline_run = PyRun::inline(py, run, threads)?;
         let set = Arc::clone(&self.inner);
         let inner = execution::execute(
             py,
             Arc::clone(&self.model),
             None,
-            run,
-            Some("Constructing numerators"),
+            inline_run.as_ref().or(run),
+            Some("Applying Feynman rules"),
             move |_, run| set.numerators_ref(&run),
         )?;
-        Ok(PyBuiltDiagramSet {
+        Ok(PyFeynmanDiagramSet {
             inner: Arc::new(inner),
             model: Arc::clone(&self.model),
         })
@@ -1959,15 +2099,16 @@ impl PyRoutedSet {
 ///
 /// Examples
 /// --------
-/// Using the RoutedSet class example:
+/// Using the setup in the ``DiagramSet`` class example:
 ///
+/// >>> routed = generated.route(name_prefix="D")
 /// >>> first = routed[0]
 /// >>> assert first.sign in (-1, 1)
 /// >>> assert len(first.id) == 32
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "SignedRoutedDiagram",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen
 )]
 pub struct PySignedRoutedDiagram {

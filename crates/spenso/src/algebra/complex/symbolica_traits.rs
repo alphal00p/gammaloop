@@ -11,7 +11,9 @@ use symbolica::{
     atom::{AtomView, EvaluationInfo},
     coefficient::Coefficient,
     domains::{
-        float::{Complex as SymComplex, FixedPrecision, Float, FloatLike, Real, SingleFloat},
+        float::{
+            Complex as SymComplex, Conjugate, FixedPrecision, Float, FloatLike, Real, SingleFloat,
+        },
         rational::Rational,
     },
     evaluate::{EvaluationDomain, ExternalFunction},
@@ -366,9 +368,17 @@ where
             im: self.im.zero(),
         }
     }
+}
 
+impl<T: FloatLike> Conjugate for Complex<T>
+where
+    T: for<'a> RefMul<&'a T, Output = T>
+        + for<'a> RefAdd<&'a T, Output = T>
+        + for<'a> RefSub<&'a T, Output = T>
+        + for<'a> RefDiv<&'a T, Output = T>,
+{
     #[inline(always)]
-    fn conj(&self) -> Self {
+    fn conjugate(&self) -> Self {
         Complex::new(self.re.clone(), -self.im.clone())
     }
 }
@@ -389,6 +399,13 @@ where
             im: self.re.one(),
         })
     }
+
+    // Required by the deprecated trait item; prefer Conjugate::conjugate.
+    #[inline(always)]
+    fn conj(&self) -> Self {
+        self.conjugate()
+    }
+
     fn e(&self) -> Self {
         Complex {
             re: self.re.e(),

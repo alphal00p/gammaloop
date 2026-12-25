@@ -152,6 +152,20 @@ pub enum GenerationError {
     Enumeration(#[from] linnet::half_edge::generate::GenerationError),
     #[error("invalid generation request: {0}")]
     InvalidRequest(String),
+    /// A QGRAF `options` keyword that
+    /// [`TopologyRules::from_qgraf`](crate::TopologyRules::from_qgraf) recognizes but cannot
+    /// express as a topology rule; `guidance` names the supported alternative.
+    #[error("QGRAF option '{option}' has no TopologyRules equivalent: {guidance}")]
+    UnsupportedQgrafOption {
+        option: String,
+        guidance: &'static str,
+    },
+    /// A keyword that is not one of the QGRAF options
+    /// [`TopologyRules::from_qgraf`](crate::TopologyRules::from_qgraf) recognizes.
+    #[error(
+        "unknown QGRAF option '{option}'; supported options are 'onepi', 'onshell', 'notadpole' and 'nosnail'"
+    )]
+    UnknownQgrafOption { option: String },
     #[error(
         "symmetrize_final does not apply to cross sections: identical final-state particles are cut edges, already counted by the graph automorphisms; remove the option"
     )]

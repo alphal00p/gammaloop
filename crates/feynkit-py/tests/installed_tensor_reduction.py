@@ -11,19 +11,20 @@ from symbolica.community.graph import Bridges
 diagrams = (
     fk.Model.qcd()
     .process(["g"], ["g"])
-    .amplitude(
-        loops=fk.Loops.total(4),
-        restrict=fk.Restrict().exclude_particles(["u", "c", "s", "t", "b"]),
-        topology=fk.TopologyRules(
+    .amplitude_request(
+        loops=fk.diagram.Loops.total(4),
+        restrict=fk.diagram.Restrict().exclude_particles(["u", "c", "s", "t", "b"]),
+        topology=fk.diagram.TopologyRules(
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
-    .generate(run=fk.Run(progress="auto"))
-    .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    .generate(run=fk.diagram.Run(progress="auto"))
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams
 )

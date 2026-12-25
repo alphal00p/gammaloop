@@ -19,14 +19,14 @@ settings = {
         }
     },
 }
-worker = hep.ObservableAccumulator(json.dumps(settings))
-receiver = hep.ObservableBundle(worker.definition_json())
+worker = hep.observables.ObservableAccumulator(json.dumps(settings))
+receiver = hep.observables.ObservableBundle(worker.definition_json())
 weight = 1.0
 left_complete_groups = [
-    [hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])]
+    [hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1])]
 ]
 right_complete_groups = [
-    [hep.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1], (-0.5, 0.0))]
+    [hep.observables.ObservableEvent([], [hep.FourMomentum(5, 3, 4, 0)], [], [1], (-0.5, 0.0))]
 ]
 '''
 
@@ -42,7 +42,6 @@ depends = ["docs/products/feynkit/content/api.typ:3"]
 
 [cell."docs/products/feynkit/content/api.typ:5"]
 depends = []
-setup = "from symbolica import Expression\nfrom symbolica.community.hepkit import CutPropagator"
 
 [cell."docs/products/feynkit/content/feyncalc-coverage.typ:1"]
 depends = []
@@ -55,7 +54,7 @@ depends = []
 
 [cell."docs/products/feynkit/content/integral-families.typ:2"]
 depends = []
-setup = "import symbolica.community.hepkit as fk\nsunrise = fk.FeynmanDiagram.from_dot(fk.Model.phi4(), 'digraph sunrise {\\n ext [style=invis]; ext -> a [particle=\"phi\"];\\n a -> b [particle=\"phi\", lmb_id=0]; a -> b [particle=\"phi\", lmb_id=1];\\n a -> b [particle=\"phi\"]; b -> ext [particle=\"phi\"];\\n}')"
+setup = "import symbolica.community.hepkit as hep\nsunrise = hep.FeynmanDiagram.from_dot(hep.Model.phi4(), 'digraph sunrise {\\n ext [style=invis]; ext -> a [particle=\"phi\"];\\n a -> b [particle=\"phi\", lmb_id=0]; a -> b [particle=\"phi\", lmb_id=1];\\n a -> b [particle=\"phi\"]; b -> ext [particle=\"phi\"];\\n}')"
 
 [cell."docs/products/feynkit/content/integral-families.typ:3"]
 depends = []
@@ -103,9 +102,18 @@ depends = []
 depends = []
 
 [cell."docs/products/feynkit/content/quickstart-python.typ:3"]
-depends = ["docs/products/feynkit/content/quickstart-python.typ:1"]
+depends = ["docs/products/feynkit/content/quickstart-python.typ:2"]
 
 [cell."docs/products/feynkit/content/quickstart-python.typ:4"]
+depends = ["docs/products/feynkit/content/quickstart-python.typ:1"]
+
+[cell."docs/products/feynkit/content/quickstart-python.typ:5"]
+depends = []
+
+[cell."docs/products/feynkit/content/quickstart-python.typ:6"]
+depends = ["docs/products/feynkit/content/quickstart-python.typ:5"]
+
+[cell."docs/products/feynkit/content/quickstart-python.typ:7"]
 depends = []
 
 [cell."docs/products/feynkit/content/showcase-cff.typ:1"]
@@ -169,6 +177,12 @@ reason = "Requires the user-provided models/sm UFO model and derived diagram/amp
 reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
 
 [cell."docs/products/feynkit/content/tutorial.typ:18"]
+reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
+
+[cell."docs/products/feynkit/content/tutorial.typ:19"]
+reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
+
+[cell."docs/products/feynkit/content/tutorial.typ:20"]
 reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
 
 [cell."docs/products/gammaloop/content/api.typ:1"]

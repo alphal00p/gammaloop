@@ -9,11 +9,9 @@ use pyo3::{
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
-use crate::{
-    display::escape_html,
-    error,
-    model::{PyModel, PyParameterCard},
-};
+use crate::display;
+use crate::error;
+use crate::model::{PyModel, PyParameterCard};
 
 /// Provenance, options, and entity counts from loading a UFO model.
 ///
@@ -33,7 +31,7 @@ use crate::{
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "UfoLoadDiagnostics",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.ufo",
     frozen,
     from_py_object
 )]
@@ -228,7 +226,10 @@ impl PyUfoLoadDiagnostics {
         )
     }
 
-    /// Render the UFO source and imported object counts as a notebook table.
+    /// Render the UFO source, normalization options, and imported counts as a notebook card.
+    ///
+    /// Zero counts are omitted; the ``simplified`` and ``wrapped Lorentz
+    /// indices`` options are always shown.
     ///
     /// Examples
     /// --------
@@ -236,33 +237,42 @@ impl PyUfoLoadDiagnostics {
     ///
     /// >>> from IPython.display import display
     /// >>> display(diagnostics)
+    /// >>> assert "UFO import" in diagnostics._repr_html_()
     fn _repr_html_(&self) -> String {
-        let restriction = self
-            .inner
-            .options
-            .restriction_name
-            .as_deref()
-            .map_or_else(|| "none".to_owned(), escape_html);
-        format!(
-            "<div class=\"feynkit-ufo-diagnostics\" style=\"display:inline-block;max-width:\
-             100%;overflow-x:auto\"><strong>UFO import</strong><div style=\"opacity:.75\">\
-             {} · restriction: {restriction}</div><table style=\"border-collapse:collapse;\
-             margin-top:.3rem\"><thead><tr><th style=\"padding:.2rem .55rem;text-align:right\">\
-             particles</th><th style=\"padding:.2rem .55rem;text-align:right\">parameters</th>\
-             <th style=\"padding:.2rem .55rem;text-align:right\">couplings</th><th style=\"\
-             padding:.2rem .55rem;text-align:right\">vertex rules</th><th style=\"padding:.2rem \
-             .55rem;text-align:right\">Lorentz structures</th></tr></thead><tbody><tr><td \
-             style=\"padding:.2rem .55rem;text-align:right\">{}</td><td style=\"padding:.2rem \
-             .55rem;text-align:right\">{}</td><td style=\"padding:.2rem .55rem;text-align:\
-             right\">{}</td><td style=\"padding:.2rem .55rem;text-align:right\">{}</td><td \
-             style=\"padding:.2rem .55rem;text-align:right\">{}</td></tr></tbody></table></div>",
-            escape_html(&self.inner.source.to_string_lossy()),
-            self.inner.particle_count,
-            self.inner.model_parameter_count,
-            self.inner.coupling_count,
-            self.inner.vertex_rule_count,
-            self.inner.lorentz_structure_count,
-        )
+        let diagnostics = &self.inner;
+        let options = &diagnostics.options;
+        let restriction = options.restriction_name.as_deref().unwrap_or("none");
+        let flag = |enabled: bool| if enabled { "yes" } else { "no" }.to_owned();
+        let mut rows = vec![
+            (
+                "Source",
+                display::escape_html(&diagnostics.source.to_string_lossy()),
+            ),
+            ("Restriction", display::escape_html(restriction)),
+        ];
+        rows.extend(
+            [
+                ("Particles", diagnostics.particle_count),
+                ("Parameters", diagnostics.model_parameter_count),
+                ("Parameter values", diagnostics.parameter_value_count),
+                ("Couplings", diagnostics.coupling_count),
+                ("Coupling orders", diagnostics.order_count),
+                ("Vertex rules", diagnostics.vertex_rule_count),
+                ("Lorentz structures", diagnostics.lorentz_structure_count),
+                ("Propagators", diagnostics.propagator_count),
+                ("Functions", diagnostics.function_count),
+                ("Form factors", diagnostics.form_factor_count),
+            ]
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(label, count)| (label, count.to_string())),
+        );
+        rows.push(("Simplified", flag(options.simplify_model)));
+        rows.push((
+            "Wrapped Lorentz indices",
+            flag(options.wrap_indices_in_lorentz_structures),
+        ));
+        display::record_html("UfoLoadDiagnostics", "UFO import", &rows)
     }
 
     /// Write the concise diagnostic summary to an IPython pretty printer.
@@ -312,7 +322,7 @@ impl PyUfoLoadDiagnostics {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "LoadedModel",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.ufo",
     frozen,
     from_py_object
 )]
@@ -401,8 +411,8 @@ impl PyLoadedModel {
              right\">{}</td><td style=\"padding:.2rem .6rem;text-align:right\">{}</td><td \
              style=\"padding:.2rem .6rem;text-align:right\">{}</td><td style=\"padding:.2rem \
              .6rem;text-align:right\">{}</td></tr></tbody></table></div>",
-            escape_html(self.inner.model.name()),
-            escape_html(&self.inner.diagnostics.source.to_string_lossy()),
+            display::escape_html(self.inner.model.name()),
+            display::escape_html(&self.inner.diagnostics.source.to_string_lossy()),
             self.inner.model.particles().len(),
             self.inner.model.parameters().len(),
             self.inner.model.couplings().len(),
@@ -463,7 +473,7 @@ impl PyLoadedModel {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "UfoLoader",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.ufo",
     frozen,
     from_py_object
 )]
@@ -584,6 +594,7 @@ mod tests {
     use pyo3::types::PyDict;
 
     use super::*;
+    use crate::display::tests as display_tests;
 
     const MODEL_JSON: &str = include_str!("../tests/fixtures/scalars_2p_3p.json");
 
@@ -645,7 +656,7 @@ loaded = fk.UfoLoader(
     wrap_indices_in_lorentz_structures=False,
 ).load(MODEL_PATH)
 diagnostics = loaded.diagnostics
-assert isinstance(diagnostics, fk.UfoLoadDiagnostics)
+assert isinstance(diagnostics, fk.ufo.UfoLoadDiagnostics)
 assert str(diagnostics.source) == MODEL_PATH
 assert diagnostics.restriction_name == "massless"
 assert diagnostics.simplify_model is False
@@ -677,5 +688,60 @@ del sys.modules["ufo_model_loader"]
 
             py.run(&code, Some(&locals), Some(&locals)).unwrap();
         });
+    }
+
+    #[test]
+    fn diagnostics_html_reports_every_nontrivial_count_and_option() {
+        let diagnostics = PyUfoLoadDiagnostics {
+            inner: UfoLoadDiagnostics {
+                source: PathBuf::from("/models/<sm&ufo>"),
+                options: UfoLoadOptions {
+                    restriction_name: Some("no_b<mass>".to_owned()),
+                    simplify_model: false,
+                    wrap_indices_in_lorentz_structures: true,
+                },
+                order_count: 2,
+                model_parameter_count: 12,
+                particle_count: 3,
+                propagator_count: 4,
+                lorentz_structure_count: 5,
+                coupling_count: 6,
+                vertex_rule_count: 16,
+                function_count: 7,
+                form_factor_count: 0,
+                parameter_value_count: 8,
+            },
+        };
+        let html = diagnostics._repr_html_();
+        display_tests::assert_well_formed(&html);
+        display_tests::assert_theme_neutral(&html);
+        assert!(html.contains("UFO import"), "{html}");
+        assert!(html.contains("/models/&lt;sm&amp;ufo&gt;"), "{html}");
+        assert!(html.contains("no_b&lt;mass&gt;"), "{html}");
+        for (label, count) in [
+            ("Particles", 3),
+            ("Parameters", 12),
+            ("Parameter values", 8),
+            ("Couplings", 6),
+            ("Coupling orders", 2),
+            ("Vertex rules", 16),
+            ("Lorentz structures", 5),
+            ("Propagators", 4),
+            ("Functions", 7),
+        ] {
+            let row = html
+                .split("<tr>")
+                .find(|row| row.contains(&format!(">{label}</th>")))
+                .unwrap_or_else(|| panic!("missing {label}: {html}"));
+            assert!(row.contains(&format!(">{count}</td>")), "{label}: {row}");
+        }
+        assert!(!html.contains("Form factors"), "{html}");
+        for (label, value) in [("Simplified", "no"), ("Wrapped Lorentz indices", "yes")] {
+            let row = html
+                .split("<tr>")
+                .find(|row| row.contains(&format!(">{label}</th>")))
+                .unwrap_or_else(|| panic!("missing {label}: {html}"));
+            assert!(row.contains(&format!(">{value}</td>")), "{label}: {row}");
+        }
     }
 }

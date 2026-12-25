@@ -8,7 +8,12 @@ use super::{
     ParticleDefinition as Particle, PropagatorDefinition as Propagator,
     VertexRuleDefinition as VertexRule,
 };
-use crate::{ComplexValue, ModelError, Particle as ModelParticle};
+use crate::{ComplexValue, ModelError, Particle as ModelParticle, ParticleId};
+
+/// A fermion with non-zero electric charge, kept by the QED sectors.
+fn is_charged_fermion(particle: &ModelParticle) -> bool {
+    particle.is_fermion() && !particle.charge.is_zero()
+}
 
 impl Model {
     /// Load a fresh copy of the complete embedded Standard Model (`sm`).
@@ -26,15 +31,96 @@ impl Model {
 
     /// The Standard Model's QCD sector: six quark flavors, gluons, and gluon
     /// ghosts. Keeps the Standard Model parameters and their default values.
+    ///
+    /// [`Self::qcd_sector`] keeps a chosen subset of the quark flavors.
     pub fn qcd() -> Self {
         Self::standard_model_sector("qcd", ModelParticle::is_qcd_charged)
     }
 
     /// The Standard Model's QED sector: photons and all charged fermions,
     /// including quarks. Keeps the Standard Model parameters and their defaults.
+    ///
+    /// [`Self::qed_sector`] keeps a chosen subset of the charged fermions.
     pub fn qed() -> Self {
         Self::standard_model_sector("qed", |particle| {
-            particle.pdg_code == 22 || (particle.is_fermion() && !particle.charge.is_zero())
+            particle.pdg_code == 22 || is_charged_fermion(particle)
+        })
+    }
+
+    /// The QCD sector of this model with only the selected quark flavors.
+    ///
+    /// Keeps every colored boson and ghost, such as the gluon and the gluon ghosts, and each
+    /// selected quark together with its antiquark, so selecting `d` or `d~` keeps both. An
+    /// empty selection gives pure Yang–Mills theory. Vertex rules, propagators, couplings,
+    /// Lorentz structures and coupling orders that need a removed particle are dropped; every
+    /// parameter definition and default value is kept. [`Self::qcd`] is the Standard Model
+    /// sector with all six quarks.
+    ///
+    /// ```
+    /// use feynkit_model::{Model, ModelError};
+    /// let sm = Model::standard_model();
+    /// let down = sm.qcd_sector([sm.particle_id("d")?])?;
+    /// assert!(down.particle("d~").is_ok() && down.particle("g").is_ok());
+    /// assert!(down.particle("u").is_err() && down.particle("e-").is_err());
+    /// let gluon = sm.particle_id("g")?;
+    /// assert!(matches!(sm.qcd_sector([gluon]), Err(ModelError::NotInSector { .. })));
+    /// # Ok::<(), ModelError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::NotInSector`] when a selected particle is not a quark (a colored
+    /// fermion), [`ModelError::NotFound`] for a particle ID outside this model, and the
+    /// validation errors of the filtered model.
+    pub fn qcd_sector(
+        &self,
+        quarks: impl IntoIterator<Item = ParticleId>,
+    ) -> Result<Self, ModelError> {
+        let quarks = self.sector_selection(quarks, "qcd", "a quark (a colored fermion)", |p| {
+            p.is_qcd_charged() && p.is_fermion()
+        })?;
+        Self::with_parameter_display_transaction(|| {
+            self.build_sector("qcd", |particle| {
+                (particle.is_qcd_charged() && !particle.is_fermion())
+                    || quarks.contains(particle.name.as_str())
+            })
+        })
+    }
+
+    /// The QED sector of this model with only the selected charged fermions.
+    ///
+    /// Keeps the photon (PDG code 22) and each selected charged fermion together with its
+    /// antiparticle, so selecting `e-` or `e+` keeps both. An empty selection keeps the photon
+    /// alone. Vertex rules, propagators, couplings, Lorentz structures and coupling orders that
+    /// need a removed particle are dropped; every parameter definition and default value is
+    /// kept. [`Self::qed`] is the Standard Model sector with every charged fermion.
+    ///
+    /// ```
+    /// use feynkit_model::{Model, ModelError};
+    /// let sm = Model::standard_model();
+    /// let electrons = sm.qed_sector([sm.particle_id("e-")?])?;
+    /// assert!(electrons.particle("e+").is_ok() && electrons.particle("a").is_ok());
+    /// assert!(electrons.particle("mu-").is_err() && electrons.particle("u").is_err());
+    /// let neutrino = sm.particle_id("ve")?;
+    /// assert!(matches!(sm.qed_sector([neutrino]), Err(ModelError::NotInSector { .. })));
+    /// # Ok::<(), ModelError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::NotInSector`] when a selected particle is not a charged fermion,
+    /// [`ModelError::NotFound`] for a particle ID outside this model, and the validation errors
+    /// of the filtered model.
+    pub fn qed_sector(
+        &self,
+        fermions: impl IntoIterator<Item = ParticleId>,
+    ) -> Result<Self, ModelError> {
+        let fermions =
+            self.sector_selection(fermions, "qed", "a charged fermion", is_charged_fermion)?;
+        Self::with_parameter_display_transaction(|| {
+            self.build_sector("qed", |particle| {
+                particle.pdg_code == 22 || fermions.contains(particle.name.as_str())
+            })
         })
     }
 
@@ -50,9 +136,7 @@ impl Model {
     /// leptons, including gluon ghosts, with Standard Model parameters.
     pub fn qcd_qed() -> Self {
         Self::standard_model_sector("qcd_qed", |particle| {
-            particle.is_qcd_charged()
-                || particle.pdg_code == 22
-                || (particle.is_fermion() && !particle.charge.is_zero())
+            particle.is_qcd_charged() || particle.pdg_code == 22 || is_charged_fermion(particle)
         })
     }
 
@@ -66,23 +150,50 @@ impl Model {
 
     fn standard_model_sector(name: &str, keep_particle: impl Fn(&ModelParticle) -> bool) -> Self {
         Self::with_parameter_display_transaction(|| {
-            Self::build_standard_model_sector(name, keep_particle)
+            Self::standard_model().build_sector(name, keep_particle)
         })
         .expect("filtered Standard Model sector must be valid")
     }
 
-    fn build_standard_model_sector(
+    /// Names of the selected particles and their antiparticles, after checking that the
+    /// sector admits each of them.
+    fn sector_selection(
+        &self,
+        particles: impl IntoIterator<Item = ParticleId>,
+        sector: &'static str,
+        expected: &'static str,
+        admits: impl Fn(&ModelParticle) -> bool,
+    ) -> Result<BTreeSet<String>, ModelError> {
+        let mut names = BTreeSet::new();
+        for id in particles {
+            let particle = self.particle_by_id(id)?;
+            if !admits(particle) {
+                return Err(ModelError::NotInSector {
+                    sector,
+                    particle: particle.name.clone(),
+                    expected,
+                });
+            }
+            names.insert(particle.name.clone());
+            names.insert(self.antiparticle(particle)?.name.clone());
+        }
+        Ok(names)
+    }
+
+    /// This model restricted to the particles that `keep_particle` accepts and the
+    /// interactions among them, renamed to `name`.
+    fn build_sector(
+        &self,
         name: &str,
         keep_particle: impl Fn(&ModelParticle) -> bool,
     ) -> Result<Self, ModelError> {
-        let model = Self::standard_model();
-        let selected: BTreeSet<_> = model
+        let selected: BTreeSet<_> = self
             .particles()
             .iter()
             .filter(|p| keep_particle(p))
             .map(|p| p.name.as_str())
             .collect();
-        let mut definition = model.definition();
+        let mut definition = self.definition();
         definition.name = name.to_owned();
         definition
             .particles
@@ -383,7 +494,87 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::Model;
-    use symbolica::{atom::Atom, domains::rational::Rational};
+    use crate::{ModelError, ParticleId};
+    use symbolica::atom::Atom;
+    use symbolica::domains::rational::Rational;
+
+    fn particle_names(model: &Model) -> Vec<&str> {
+        let mut names: Vec<_> = model.particles().iter().map(|p| p.name.as_str()).collect();
+        names.sort_unstable();
+        names
+    }
+
+    fn ids(model: &Model, names: &[&str]) -> Vec<ParticleId> {
+        names
+            .iter()
+            .map(|name| model.particle_id(name).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn sectors_keep_selected_flavors_with_their_antiparticles() {
+        let sm = Model::standard_model();
+        let quarks = ["d", "u", "s", "c", "b", "t"];
+        // Selecting every quark, or every charged fermion, reproduces the full sectors.
+        assert_eq!(
+            sm.qcd_sector(ids(&sm, &quarks)).unwrap().fingerprint(),
+            Model::qcd().fingerprint()
+        );
+        let charged = [quarks.as_slice(), &["e-", "mu-", "ta-"]].concat();
+        assert_eq!(
+            sm.qed_sector(ids(&sm, &charged)).unwrap().fingerprint(),
+            Model::qed().fingerprint()
+        );
+        // An antiparticle selects its flavor, and repeating a selection changes nothing.
+        let down = sm.qcd_sector(ids(&sm, &["d~", "d"])).unwrap();
+        assert_eq!(particle_names(&down), ["d", "d~", "g", "ghG", "ghG~"]);
+        assert_eq!(down.name(), "qcd");
+        assert!(down.vertex_rules().iter().all(|vertex| {
+            vertex
+                .particles
+                .iter()
+                .all(|&id| down.particle_by_id(id).is_ok())
+        }));
+        // No quarks leaves pure Yang-Mills; no fermions leaves the photon.
+        let pure = sm.qcd_sector([]).unwrap();
+        assert_eq!(particle_names(&pure), particle_names(&Model::yang_mills()));
+        assert_eq!(particle_names(&sm.qed_sector([]).unwrap()), ["a"]);
+        let muons = sm.qed_sector(ids(&sm, &["mu+"])).unwrap();
+        assert_eq!(particle_names(&muons), ["a", "mu+", "mu-"]);
+        assert_eq!(muons.name(), "qed");
+        // Parameters keep their Standard Model defaults.
+        assert_eq!(down.parameters().len(), sm.parameters().len());
+    }
+
+    #[test]
+    fn sectors_reject_particles_they_cannot_keep() {
+        let sm = Model::standard_model();
+        for name in ["g", "e-", "a", "ghG"] {
+            let error = sm.qcd_sector(ids(&sm, &[name])).unwrap_err();
+            assert!(
+                matches!(&error, ModelError::NotInSector { sector: "qcd", particle, .. } if particle == name),
+                "{name}: {error:?}"
+            );
+            assert!(error.to_string().contains("not a quark"), "{error}");
+        }
+        for name in ["a", "ve", "Z", "g", "H"] {
+            let error = sm.qed_sector(ids(&sm, &[name])).unwrap_err();
+            assert!(
+                matches!(&error, ModelError::NotInSector { sector: "qed", particle, .. } if particle == name),
+                "{name}: {error:?}"
+            );
+            assert!(
+                error.to_string().contains("not a charged fermion"),
+                "{error}"
+            );
+        }
+        // An ID outside the model is reported, not silently ignored.
+        let foreign = ParticleId::from_index(sm.particles().len());
+        assert!(matches!(
+            sm.qcd_sector([foreign]),
+            Err(ModelError::NotFound { .. })
+        ));
+    }
 
     #[test]
     fn standard_model_quantum_numbers_and_antiparticles_are_exact() {

@@ -527,7 +527,27 @@ pub struct TopologyRules {
     pub self_loops: bool,
     pub zero_flow_edges: bool,
     pub max_vertices: Option<usize>,
+    /// Veto self-energy insertions on external legs, as GammaLoop's `--filter-selfenergies`
+    /// does: an internal bridge that cuts off one external leg with a cycle carrying that leg's
+    /// momentum. With two legs, the legs on both sides must have a vetoed mass. Snails and
+    /// tadpoles on an external leg carry no leg momentum and are left to [`Self::snails`] and
+    /// [`Self::tadpoles`]; [`Self::leg_insertions`] vetoes all three, as QGRAF's `onshell` does.
     pub self_energies: Veto,
+    /// Veto every loop insertion on an external leg, as QGRAF's `onshell` option does: an
+    /// internal bridge that cuts off one external leg with at least one cycle of any kind. This
+    /// covers the self-energy insertions of [`Self::self_energies`] and also the snails and
+    /// tadpoles cut off with that leg, but not a snail or tadpole that no such bridge cuts off,
+    /// such as a snail at a vertex holding two legs or a tadpole on a propagator between legs.
+    /// The insertion has the mass of its leg; with two legs, both legs must have a vetoed mass.
+    ///
+    /// ```
+    /// use feynkit_generator::{TopologyRules, Veto};
+    /// let rules = TopologyRules::from_qgraf(["onshell"]).unwrap();
+    /// assert_eq!(rules, TopologyRules::default().with_leg_insertions(Veto::all()));
+    /// assert_eq!(rules.self_energies, Veto::default());
+    /// ```
+    #[serde(default)]
+    pub leg_insertions: Veto,
     pub tadpoles: Veto,
     pub snails: Veto,
     pub fermion_loops: Range,
@@ -541,6 +561,7 @@ impl Default for TopologyRules {
             zero_flow_edges: false,
             max_vertices: None,
             self_energies: Veto::default(),
+            leg_insertions: Veto::default(),
             tadpoles: Veto::default(),
             snails: Veto::default(),
             fermion_loops: Range::Unrestricted,
@@ -553,12 +574,14 @@ impl TopologyRules {
         Self::default()
     }
     /// Amputated-amplitude preset: enable the [`Self::self_energies`], [`Self::tadpoles`] and
-    /// [`Self::snails`] vetoes for both massive and massless insertions ([`Veto::all`]).
+    /// [`Self::snails`] vetoes for both massive and massless insertions ([`Veto::all`]), as
+    /// GammaLoop's `--filter-selfenergies --filter-tadpoles --filter-snails` do.
     ///
     /// Every other field keeps its [`TopologyRules::default`] value (for example `Bridges::Any`,
-    /// `self_loops = true`, `zero_flow_edges = false`, `max_vertices = None`, and unrestricted
-    /// `fermion_loops` and `factorized_loops` ranges). [`Default`] itself leaves the three vetoes
-    /// disabled; this preset is an explicit opt-in shared by Rust and Python.
+    /// `self_loops = true`, `zero_flow_edges = false`, `max_vertices = None`, no
+    /// [`Self::leg_insertions`] veto, and unrestricted `fermion_loops` and `factorized_loops`
+    /// ranges). [`Default`] itself leaves the three vetoes disabled; this preset is an explicit
+    /// opt-in shared by Rust and Python.
     ///
     /// ```
     /// use feynkit_generator::{TopologyRules, Veto};
@@ -569,12 +592,156 @@ impl TopologyRules {
     /// assert!(rules.self_loops && rules.max_vertices.is_none());
     /// ```
     pub fn amputated() -> Self {
+        Self::default().with_amputated_vetoes()
+    }
+    /// Enable the [`Self::amputated`] vetoes on these rules: [`Self::self_energies`],
+    /// [`Self::tadpoles`] and [`Self::snails`] become [`Veto::all`], and every other field,
+    /// such as [`Self::bridges`] or [`Self::max_vertices`], keeps its value.
+    ///
+    /// ```
+    /// use feynkit_generator::{Bridges, TopologyRules, Veto};
+    /// let rules = TopologyRules::one_pi().with_max_vertices(4).with_amputated_vetoes();
+    /// assert_eq!(rules.bridges, Bridges::OnePI);
+    /// assert_eq!(rules.max_vertices, Some(4));
+    /// assert_eq!(rules.snails, Veto::all());
+    /// assert_eq!(TopologyRules::default().with_amputated_vetoes(), TopologyRules::amputated());
+    /// ```
+    pub fn with_amputated_vetoes(self) -> Self {
+        self.with_self_energies(Veto::all())
+            .with_tadpoles(Veto::all())
+            .with_snails(Veto::all())
+    }
+    /// One-particle-irreducible (1PI) preset: forbid every bridge with [`Bridges::OnePI`].
+    ///
+    /// A bridge is an internal propagator whose removal disconnects the diagram; dangling
+    /// external legs never count. Strict 1PI therefore already excludes bridge-attached
+    /// tadpoles and self-energy and other insertions on external legs, so the
+    /// [`Self::self_energies`], [`Self::leg_insertions`] and [`Self::tadpoles`] vetoes become
+    /// redundant. Snails and self-loops do not create
+    /// bridges and stay configurable through [`Self::snails`] and [`Self::self_loops`]. Every
+    /// other field keeps its [`TopologyRules::default`] value.
+    ///
+    /// The restriction applies at every loop order, including tree-level exchanges. Use
+    /// [`Bridges::OnePIInLoops`] instead to keep tree exchange channels in mixed
+    /// tree-and-loop amplitude intervals that start at zero loops. Forward cross-section
+    /// graphs for a two-particle final state already have a loop at tree level, so
+    /// [`Bridges::OnePIInLoops`] can remove their physical s-channel bridges too; keep
+    /// [`Bridges::Any`] (or an explicit [`Bridges::AtMost`]) for unrestricted cross sections.
+    ///
+    /// ```
+    /// use feynkit_generator::{Bridges, TopologyRules, Veto};
+    /// let rules = TopologyRules::one_pi().with_snails(Veto::massless());
+    /// assert_eq!(rules.bridges, Bridges::OnePI);
+    /// assert_eq!(rules.snails, Veto::massless());
+    /// assert_eq!(rules.self_energies, Veto::default());
+    /// ```
+    pub fn one_pi() -> Self {
         Self {
-            self_energies: Veto::all(),
-            tadpoles: Veto::all(),
-            snails: Veto::all(),
+            bridges: Bridges::OnePI,
             ..Self::default()
         }
+    }
+    /// QGRAF `options` keywords that [`Self::from_qgraf`] translates into topology rules.
+    ///
+    /// ```
+    /// use feynkit_generator::TopologyRules;
+    /// for option in TopologyRules::QGRAF_OPTIONS {
+    ///     assert!(TopologyRules::from_qgraf([option]).is_ok());
+    /// }
+    /// ```
+    pub const QGRAF_OPTIONS: [&'static str; 4] = ["onepi", "onshell", "notadpole", "nosnail"];
+    /// Translate QGRAF `options` keywords into topology rules, starting from
+    /// [`TopologyRules::default`]; [`Self::with_qgraf`] applies them to other rules.
+    ///
+    /// | QGRAF option | Topology rule |
+    /// | --- | --- |
+    /// | `onepi` | [`Self::bridges`] becomes [`Bridges::OnePI`] |
+    /// | `onshell` | [`Self::leg_insertions`] becomes [`Veto::all`] |
+    /// | `notadpole` | [`Self::tadpoles`] becomes [`Veto::all`] |
+    /// | `nosnail` | [`Self::snails`] and [`Self::tadpoles`] become [`Veto::all`] |
+    ///
+    /// Options commute, and repeating one has no further effect. QGRAF's `onshell` removes
+    /// every loop insertion on an external leg, snails and tadpoles cut off with the leg
+    /// included, which is [`Self::leg_insertions`]; [`Self::self_energies`] keeps GammaLoop's
+    /// narrower insertions whose cycle carries the leg momentum. QGRAF counts a tadpole as a
+    /// snail at the end of its stem, so `nosnail` vetoes both. Neither veto removes the
+    /// internal two-point subgraphs that QGRAF's `nosigma` also vetoes. QGRAF's `floop` vetoes
+    /// fermion loops with an odd number of vertices (Furry's theorem), which a bound on the
+    /// total [`Self::fermion_loops`] cannot express.
+    ///
+    /// Compare QGRAF's counts with [`Self::zero_flow_edges`] enabled, since QGRAF keeps the
+    /// zero-momentum stems of tadpoles. The counts then agree for processes with two or more
+    /// external legs, and for `onshell` and `onepi` in one-point functions too. In a one-point
+    /// function the external momentum flows through every propagator, so FeynKit finds no
+    /// tadpoles there and classifies snails differently: `notadpole` keeps every diagram, and
+    /// `nosnail` removes the one-loop self-loop at the vertex of the leg, which QGRAF keeps.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GenerationError::UnsupportedQgrafOption`], naming an alternative, for a QGRAF
+    /// 3.6 option without a topology-rule equivalent: `nosigma`, `sigma`, `onepr`, `offshell`,
+    /// `tadpole`, `snail`, `floop`, `notfloop`, `simple`, `notsimple`, `bipart`, `nonbipart`,
+    /// `cycli`, `cyclr` or `topol`. Any other keyword returns
+    /// [`GenerationError::UnknownQgrafOption`], which lists [`Self::QGRAF_OPTIONS`].
+    ///
+    /// ```
+    /// use feynkit_generator::{Bridges, GenerationError, TopologyRules, Veto};
+    /// let rules = TopologyRules::from_qgraf(["onepi", "notadpole", "nosnail"])?;
+    /// assert_eq!(rules.bridges, Bridges::OnePI);
+    /// assert_eq!(rules.tadpoles, Veto::all());
+    /// assert_eq!(rules.snails, Veto::all());
+    /// assert_eq!(rules, TopologyRules::from_qgraf(["onepi", "nosnail"])?);
+    /// for unsupported in ["nosigma", "floop"] {
+    ///     assert!(matches!(
+    ///         TopologyRules::from_qgraf([unsupported]),
+    ///         Err(GenerationError::UnsupportedQgrafOption { .. })
+    ///     ));
+    /// }
+    /// # Ok::<(), GenerationError>(())
+    /// ```
+    pub fn from_qgraf<'a>(
+        options: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Self, GenerationError> {
+        Self::default().with_qgraf(options)
+    }
+    /// Apply QGRAF `options` keywords to these rules, as [`Self::from_qgraf`] does to the
+    /// defaults: each option sets its own field and every other field keeps its value.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::from_qgraf`], for the first option without a topology rule.
+    ///
+    /// ```
+    /// use feynkit_generator::{Bridges, GenerationError, TopologyRules, Veto};
+    /// let rules = TopologyRules::default()
+    ///     .with_max_vertices(4)
+    ///     .with_qgraf(["onepi", "nosnail"])?;
+    /// assert_eq!(rules.bridges, Bridges::OnePI);
+    /// assert_eq!(rules.snails, Veto::all());
+    /// assert_eq!(rules.tadpoles, Veto::all());
+    /// assert_eq!(rules.max_vertices, Some(4));
+    /// # Ok::<(), GenerationError>(())
+    /// ```
+    pub fn with_qgraf<'a>(
+        self,
+        options: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Self, GenerationError> {
+        options.into_iter().try_fold(self, Self::with_qgraf_option)
+    }
+    /// Apply one QGRAF `options` keyword; see [`Self::from_qgraf`].
+    fn with_qgraf_option(mut self, option: &str) -> Result<Self, GenerationError> {
+        match option {
+            "onepi" => self.bridges = Bridges::OnePI,
+            "onshell" => self.leg_insertions = Veto::all(),
+            "notadpole" => self.tadpoles = Veto::all(),
+            // QGRAF's snails include the tadpoles, snails at the end of a stem
+            "nosnail" => {
+                self.snails = Veto::all();
+                self.tadpoles = Veto::all();
+            }
+            _ => return Err(qgraf_option_error(option)),
+        }
+        Ok(self)
     }
     /// Whether an accepted graph may contain a self-loop. A self-loop is always a vacuum
     /// cycle, a snail or a tadpole, so vetoing both on every mass leaves none to search for.
@@ -601,6 +768,10 @@ impl TopologyRules {
         self.self_energies = v;
         self
     }
+    pub fn with_leg_insertions(mut self, v: Veto) -> Self {
+        self.leg_insertions = v;
+        self
+    }
     pub fn with_tadpoles(mut self, v: Veto) -> Self {
         self.tadpoles = v;
         self
@@ -616,6 +787,68 @@ impl TopologyRules {
     pub fn with_factorized_loops(mut self, v: impl Into<Range>) -> Self {
         self.factorized_loops = v.into();
         self
+    }
+}
+/// Explain why a keyword outside [`TopologyRules::QGRAF_OPTIONS`] is rejected.
+fn qgraf_option_error(option: &str) -> GenerationError {
+    let guidance = match option {
+        "nosigma" => {
+            "QGRAF's 'nosigma' vetoes self-energy insertions both on external legs and on \
+             internal propagators; the leg_insertions veto ('onshell') covers the external \
+             legs only, so reject the internal two-point subgraphs with a custom \
+             prune_skeletons, prune_dressings or select hook"
+        }
+        "sigma" => {
+            "no topology rule requires a self-energy insertion, on an external leg or an \
+             internal propagator; keep such diagrams with a custom prune_skeletons, \
+             prune_dressings or select hook"
+        }
+        "onepr" => {
+            "bridges bounds the number of bridges from above and cannot require one; keep \
+             one-particle reducible diagrams with a custom prune_skeletons, prune_dressings or \
+             select hook"
+        }
+        "offshell" => {
+            "the leg_insertions veto ('onshell') cannot require an insertion on an external \
+             leg; keep such diagrams with a custom prune_skeletons, prune_dressings or select \
+             hook"
+        }
+        "tadpole" => {
+            "the tadpoles veto ('notadpole') cannot require a tadpole; keep such diagrams \
+             with a custom prune_skeletons, prune_dressings or select hook"
+        }
+        "snail" => {
+            "the snails and tadpoles vetoes ('nosnail') cannot require a snail; keep such \
+             diagrams with a custom prune_skeletons, prune_dressings or select hook"
+        }
+        "floop" => {
+            "QGRAF's 'floop' vetoes fermion loops with an odd number of vertices (Furry's \
+             theorem), which differs from bounding the total fermion_loops; reject them with a \
+             custom prune_dressings or select hook, or forbid every fermion loop with \
+             fermion_loops=0"
+        }
+        "notfloop" => {
+            "no topology rule requires a fermion loop with an odd number of vertices; keep \
+             such diagrams with a custom prune_dressings or select hook"
+        }
+        // QGRAF 3.6 graph properties without a topology rule
+        "simple" | "notsimple" | "bipart" | "nonbipart" | "cycli" | "cyclr" => {
+            "no topology rule tests this graph property; select such diagrams with a custom \
+             prune_skeletons, prune_dressings or select hook"
+        }
+        "topol" => {
+            "generate the diagrams and inspect their particle-agnostic skeletons instead, \
+             such as request.generate().skeletons"
+        }
+        _ => {
+            return GenerationError::UnknownQgrafOption {
+                option: option.to_owned(),
+            };
+        }
+    };
+    GenerationError::UnsupportedQgrafOption {
+        option: option.to_owned(),
+        guidance,
     }
 }
 #[derive(
@@ -935,6 +1168,7 @@ impl Request {
             || topology.max_vertices.is_some()
             || topology.bridges != Bridges::Any
             || topology.self_energies.enabled()
+            || topology.leg_insertions.enabled()
             || topology.tadpoles.enabled()
             || topology.snails.enabled()
             || topology.fermion_loops != Range::Unrestricted
@@ -2015,6 +2249,195 @@ mod tests {
             complete.clone().select(|_| true),
         ] {
             assert!(filtered.may_filter_covariant_partners());
+        }
+    }
+    #[test]
+    fn one_pi_preset_only_forbids_bridges() {
+        // Snails, self-loops and the redundant leg vetoes stay at their defaults.
+        assert_eq!(
+            TopologyRules::one_pi(),
+            TopologyRules::default().with_bridges(Bridges::OnePI)
+        );
+    }
+    #[test]
+    fn qgraf_options_map_onto_topology_rules() {
+        assert_eq!(
+            TopologyRules::from_qgraf([]).unwrap(),
+            TopologyRules::default()
+        );
+        for (option, expected) in [
+            ("onepi", TopologyRules::one_pi()),
+            (
+                "onshell",
+                TopologyRules::default().with_leg_insertions(Veto::all()),
+            ),
+            (
+                "notadpole",
+                TopologyRules::default().with_tadpoles(Veto::all()),
+            ),
+            // QGRAF's snails include the tadpoles
+            (
+                "nosnail",
+                TopologyRules::default()
+                    .with_snails(Veto::all())
+                    .with_tadpoles(Veto::all()),
+            ),
+        ] {
+            assert_eq!(TopologyRules::from_qgraf([option]).unwrap(), expected);
+            // Repeating an option has no further effect.
+            assert_eq!(
+                TopologyRules::from_qgraf([option, option]).unwrap(),
+                expected
+            );
+        }
+        // QGRAF's usual amputated selection vetoes every leg insertion, not only the
+        // self-energy insertions of the GammaLoop amputated preset; the options commute.
+        let amputated = ["onshell", "notadpole", "nosnail"];
+        let leg_amputated = TopologyRules::default()
+            .with_leg_insertions(Veto::all())
+            .with_tadpoles(Veto::all())
+            .with_snails(Veto::all());
+        assert_eq!(TopologyRules::from_qgraf(amputated).unwrap(), leg_amputated);
+        assert_eq!(
+            TopologyRules::from_qgraf(["nosnail", "onshell"]).unwrap(),
+            leg_amputated
+        );
+        assert_eq!(
+            TopologyRules::amputated().self_energies,
+            Veto::all(),
+            "the GammaLoop preset keeps its self-energy veto"
+        );
+        assert_eq!(TopologyRules::amputated().leg_insertions, Veto::default());
+        let combined = TopologyRules::from_qgraf(["onepi", "nosnail"]).unwrap();
+        assert_eq!(
+            combined,
+            TopologyRules::one_pi()
+                .with_snails(Veto::all())
+                .with_tadpoles(Veto::all())
+        );
+        assert_eq!(
+            TopologyRules::from_qgraf(["nosnail", "onepi"]).unwrap(),
+            combined
+        );
+        assert_eq!(
+            TopologyRules::from_qgraf(TopologyRules::QGRAF_OPTIONS.iter().copied()).unwrap(),
+            leg_amputated.with_bridges(Bridges::OnePI)
+        );
+    }
+    #[test]
+    fn qgraf_options_and_amputation_vetoes_extend_existing_rules() {
+        let base = TopologyRules::default()
+            .with_bridges(Bridges::AtMost(1))
+            .with_self_loops(false)
+            .with_max_vertices(5)
+            .with_fermion_loops(Range::exact(0));
+        // Options set only their own fields; everything else keeps the base value.
+        let merged = base.clone().with_qgraf(["nosnail"]).unwrap();
+        assert_eq!(
+            merged,
+            base.clone()
+                .with_snails(Veto::all())
+                .with_tadpoles(Veto::all())
+        );
+        assert_eq!(
+            base.clone().with_qgraf(["onshell"]).unwrap(),
+            base.clone().with_leg_insertions(Veto::all())
+        );
+        assert_eq!(
+            base.clone().with_qgraf(["onepi"]).unwrap(),
+            base.clone().with_bridges(Bridges::OnePI)
+        );
+        assert_eq!(base.clone().with_qgraf([]).unwrap(), base);
+        assert!(matches!(
+            base.clone().with_qgraf(["onepi", "floop"]),
+            Err(GenerationError::UnsupportedQgrafOption { .. })
+        ));
+        let amputated = base.clone().with_amputated_vetoes();
+        assert_eq!(
+            amputated,
+            base.with_self_energies(Veto::all())
+                .with_tadpoles(Veto::all())
+                .with_snails(Veto::all())
+        );
+        assert_eq!(
+            amputated
+                .clone()
+                .with_qgraf(["notadpole", "nosnail"])
+                .unwrap(),
+            amputated
+        );
+        assert_eq!(
+            amputated.clone().with_qgraf(["onshell"]).unwrap(),
+            amputated.with_leg_insertions(Veto::all())
+        );
+    }
+    #[test]
+    fn qgraf_options_without_topology_rules_explain_the_alternative() {
+        // The options QGRAF 3.6.10 accepts without a topology-rule equivalent.
+        for (option, hint) in [
+            ("nosigma", "internal two-point subgraphs"),
+            ("sigma", "internal propagator"),
+            ("onepr", "select hook"),
+            ("offshell", "select hook"),
+            ("tadpole", "select hook"),
+            ("snail", "select hook"),
+            ("floop", "odd number of vertices"),
+            ("notfloop", "select hook"),
+            ("simple", "graph property"),
+            ("notsimple", "graph property"),
+            ("bipart", "graph property"),
+            ("nonbipart", "graph property"),
+            ("cycli", "graph property"),
+            ("cyclr", "graph property"),
+            ("topol", "request.generate().skeletons"),
+        ] {
+            // A rejected option fails the whole translation, wherever it appears.
+            let error = TopologyRules::from_qgraf(["onepi", option]).unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    GenerationError::UnsupportedQgrafOption { option: rejected, .. }
+                        if rejected == option
+                ),
+                "{option}: {error:?}"
+            );
+            let message = error.to_string();
+            assert!(
+                message.contains(&format!("QGRAF option '{option}'")) && message.contains(hint),
+                "{option}: {message}"
+            );
+        }
+        let nosigma = TopologyRules::from_qgraf(["nosigma"])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            nosigma.contains("external legs and on internal propagators")
+                && nosigma.contains("leg_insertions")
+                && nosigma.contains("'onshell'"),
+            "{nosigma}"
+        );
+        let floop = TopologyRules::from_qgraf(["floop"])
+            .unwrap_err()
+            .to_string();
+        assert!(floop.contains("Furry") && floop.contains("fermion_loops=0"));
+        // QGRAF's spellings are exact: abbreviations, invented converses and options that
+        // QGRAF 3.6.10 rejects, such as 'noloop', are unknown.
+        for option in [
+            "nosuch", "ONEPI", " onepi", "", "notadpol", "tadpol", "nofloop", "noloop",
+        ] {
+            let error = TopologyRules::from_qgraf([option]).unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    GenerationError::UnknownQgrafOption { option: rejected }
+                        if rejected == option
+                ),
+                "{option}: {error:?}"
+            );
+            let message = error.to_string();
+            for supported in TopologyRules::QGRAF_OPTIONS {
+                assert!(message.contains(&format!("'{supported}'")), "{message}");
+            }
         }
     }
     #[test]

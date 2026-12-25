@@ -247,14 +247,15 @@ def stub_catalog():
     return catalog
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _():
+    # documentation: setup-only
     import marimo as mo
 
     return (mo,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     # Spenso: the complete Python API tour
@@ -271,7 +272,7 @@ def _(mo):
     return
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     examples, namespace = run_examples()
     catalog = stub_catalog()
@@ -296,7 +297,7 @@ def _(mo):
     return (namespace,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo, namespace):
     mo.vstack(
         [
@@ -316,7 +317,7 @@ def _(mo, namespace):
     return
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     ## Operations and simplification methods

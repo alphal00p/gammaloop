@@ -8,9 +8,12 @@ import unittest
 
 class InstalledTypingTests(unittest.TestCase):
     def test_community_modules_ship_their_public_types(self):
-        from ast import ClassDef, parse
+        from ast import ClassDef, ImportFrom, parse
         from importlib import import_module
         from importlib.resources import files
+
+        def classes(stub):
+            return [item.name for item in stub.body if isinstance(item, ClassDef)]
 
         for package, class_name in (
             ("graph", "Graph"),
@@ -22,10 +25,26 @@ class InstalledTypingTests(unittest.TestCase):
                 resources = files(module)
                 self.assertTrue(resources.joinpath("py.typed").is_file())
                 stub = parse(resources.joinpath("__init__.pyi").read_text())
-                self.assertIn(
-                    class_name,
-                    [item.name for item in stub.body if isinstance(item, ClassDef)],
+                # A package stub declares the class or explicitly re-exports it
+                # (``from .sub import Name as Name``) from a shipped submodule stub.
+                source = next(
+                    (
+                        item.module
+                        for item in stub.body
+                        if isinstance(item, ImportFrom)
+                        and item.level == 1
+                        and any(
+                            alias.name == alias.asname == class_name
+                            for alias in item.names
+                        )
+                    ),
+                    None,
                 )
+                if source is None:
+                    self.assertIn(class_name, classes(stub))
+                else:
+                    submodule = parse(resources.joinpath(f"{source}.pyi").read_text())
+                    self.assertIn(class_name, classes(submodule))
                 self.assertIsInstance(getattr(module, class_name), type)
 
 
@@ -44,7 +63,7 @@ class InstalledDataTests(unittest.TestCase):
                 )
 
 
-SCRIPT = r'''
+SCRIPT = r"""
 import shutil
 import sys
 import tempfile
@@ -73,4 +92,4 @@ with tempfile.TemporaryDirectory() as temporary:
     assert "<svg" in html
     assert next(asset for asset in data.manifest()["assets"] if asset["name"] == name)["loaded"]
     print(f"{sys.argv[1]}: labelled to_html() and measurement_request() discovered {record['size']} font bytes")
-'''
+"""

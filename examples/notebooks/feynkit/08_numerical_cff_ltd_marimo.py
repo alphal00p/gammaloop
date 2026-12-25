@@ -28,6 +28,7 @@ def _():
     import marimo as mo
     import matplotlib.pyplot as plt
     import numpy as np
+    import symbolica.community.hepkit as hep
     from symbolica import (
         E,
         Expression,
@@ -38,7 +39,6 @@ def _():
         S,
         Symbol,
     )
-    from symbolica.community import hepkit as hep
 
     return (
         E,
@@ -79,14 +79,7 @@ def _(hep):
     model = hep.Model.phi3()
     diagram = (
         model.process(["phi"], ["phi", "phi"])
-        .amplitude(
-            loops=1,
-            topology=hep.TopologyRules.amputated(
-                max_vertices=3,
-                bridges=hep.Bridges.at_most(0),
-            ),
-        )
-        .build(naming="D")
+        .generate_diagrams(loops=1, one_pi=True, max_vertices=3, name_prefix="D")
         .diagrams[0]
     )
     cff = diagram.integrate_energy(method="cff")

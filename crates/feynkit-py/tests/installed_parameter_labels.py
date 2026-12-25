@@ -7,7 +7,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from symbolica import E, S
-from symbolica.community.hepkit import Model, ModelError, UfoLoader
+from symbolica.community.hepkit import Model, UfoLoader
+from symbolica.community.hepkit.model import ModelError
 from symbolica.community.tensor import Representation, TensorExpression, TensorName
 
 

@@ -33,8 +33,8 @@ comparison continue to use the triangle.
 
 == What to explore
 
-`diagram.integrate_energy(method="ltd")` returns a native `symbolica.community.hepkit.LtdRepresentation`.
-`diagram.integrate_energy(method="cff")` returns `symbolica.community.hepkit.CffRepresentation`.
+`diagram.integrate_energy(method="ltd")` returns a native `symbolica.community.hepkit.energy.LtdRepresentation`.
+`diagram.integrate_energy(method="cff")` returns `symbolica.community.hepkit.energy.CffRepresentation`.
 These are the two energy representations described together in the
 #link("reference/interfaces/")[interface guide], including their conversion defaults,
 routing conventions and supported inputs.

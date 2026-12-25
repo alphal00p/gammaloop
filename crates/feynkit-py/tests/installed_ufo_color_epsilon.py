@@ -48,13 +48,12 @@ source["vertex_rules"] = [
 ]
 model = fk.Model.from_json(json.dumps(source))
 for sign in (1, -1):
-    generated = (
-        model.process(
-            [sign * (pdg_base + 1)], [-sign * (pdg_base + 2), -sign * (pdg_base + 3)]
-        )
-        .amplitude(loops=fk.Loops.total(0), topology=fk.TopologyRules(max_vertices=1))
-        .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    generated = model.process(
+        [sign * (pdg_base + 1)], [-sign * (pdg_base + 2), -sign * (pdg_base + 3)]
+    ).generate_diagrams(
+        loops=fk.diagram.Loops.total(0),
+        topology=fk.diagram.TopologyRules(max_vertices=1),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 1
     color = TensorExpression(

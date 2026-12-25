@@ -131,7 +131,12 @@ anchor = "fn load_selected_at_revision("
 # it; untagged states default to the original layout, so existing original-layout states
 # load unchanged while untagged appended-layout states fail to load). State::load and
 # the version-30 manifest rejection boundary are unchanged.
-digest = "eb8f05c0c93c6ff22d88ee86960425ef4e92f116"
+# Reviewed 2026-12-23: the persisted TopologyRules gain the
+# leg_insertions veto (QGRAF's onshell), so process definitions move to layout 6 and the state
+# manifest to version 31; architecture-current documents regenerating states through
+# version 30, and version 31 keeps version 30's `integrand/format.toml` LU threshold helper
+# layout tag. Persistence ownership and load order are unchanged.
+digest = "27573e3049aa5a1d9a86a5b1f08d176c1a4e7962"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -428,7 +433,11 @@ path = "crates/feynkit-py/src/observables.rs"
 symbol = "feynkit_py::observables"
 anchor = "pub struct PyObservableSnapshot {"
 # Reviewed 2026-12-06: executable Python reference examples declare their worker and histogram prerequisites.
-digest = "cd234756b563f2780874c94cf4d54da1d46a0e9b"
+# Reviewed 2026-12-23: the HEPKit domain split only registers these classes in
+# symbolica.community.hepkit.observables, moves doctest and reference-example paths to
+# hep.observables and registers the whole package in the unit test; bindings, errors and
+# reference-example prerequisites are unchanged.
+digest = "5bd48937e071ea07f49467a97f9a9f8ca66d4e2e"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/observables.rs"
@@ -646,7 +655,11 @@ anchor = "impl Request {"
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum in a test; staged generation is unchanged.
 # Reviewed 2026-12-18: explicit loop-momentum bases are applied onto the merged group representative after grouping so grouping comparison frames and beam-exchange orbits remain unchanged; conflicting or non-master-only overrides return `GenerationError::InvalidRequest`.
 # No-impact attestation 2026-12-20 (pending owner confirmation): `Run::map_ordered` uses `.with_max_len(1)` for per-diagram Rayon job granularity; stage ownership, deterministic output order, and caller-thread execution are unchanged.
-digest = "0207665edbcdbaeb8237791b2f36428bc931690f"
+# Reviewed 2026-12-23: Request::explain reports the new
+# TopologyRules::leg_insertions veto (QGRAF onshell) beside self_energies, and a test pins
+# the QGRAF 3.6.10 counts; architecture-current records the leg_insertions distinction, the
+# Option 1 Python stage names and the native names they wrap. Stage ownership is unchanged.
+digest = "63a57856befbf655fffdad4ef677a647679c40e4"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -830,7 +843,11 @@ anchor = "pub struct FeynmanDiagram {"
 # hygienic typed products and retired dead zero history; FeynmanDiagram ownership,
 # serialization, routing, and numerator provenance are unchanged.
 # Reviewed 2026-12-20: removed dead-history expectations after Idenso retired persisted `ExplicitIndexOccurrences` and updated arithmetic calls to `try_mul`/`try_mul_many`; FeynmanDiagram ownership, serialization, routing, and numerator provenance are unchanged.
-digest = "a289cc25de54d2a3ce264c0bf7f6125ca0357638"
+# No-impact attestation 2026-12-23: the native notebook display change only adds the
+# routed_edge_momenta_match_route_expression unit test, checking that
+# LoopMomentumBasis::routed_edge_momenta agrees with route_expression on every edge;
+# FeynmanDiagram ownership, serialization, routing, and numerator provenance are unchanged.
+digest = "ea5c6c7196d1abf4b5e53ce2d9d13cf926748308"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -2840,7 +2857,10 @@ end_anchor = "# Exercise the embedded Typst watcher"
 # WASM with the same store timestamps used by terminal launchers.
 # Reviewed 2026-11-29: refresh the synthetic dependency lockfile before
 # dropping cached gammaloop-api and clinnet objects that embed the old WASM.
-digest = "d1886f005e4ee738b3bb2c0317f795d05083d5c6"
+# No-impact attestation 2026-12-23: derive the FeynKit
+# Python component ids from the live registry for terminal stub checks; registry
+# selection and reusable Cargo artifact construction are unchanged.
+digest = "2f2c2589d561ad1924ffd3e0fd8bd5d815854e46"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2880,7 +2900,10 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # No-impact attestation 2026-12-19 (pending owner confirmation): stage graph_showcase.py
 # and symbolica/community/__init__.pyi alongside existing Linnet notebook and stub inputs;
 # producer ownership and cache boundaries are unchanged.
-digest = "921e6bc8e5a4aa01d9ec772ed05982b1d5d114db"
+# No-impact attestation 2026-12-23: stage every generated
+# HEPKit stub (package __init__.pyi and one .pyi per domain submodule) instead of the
+# single package stub; producer ownership and cache boundaries are unchanged.
+digest = "28dc709391b83ec0e3497d7298b0733e39d4356d"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -3012,7 +3035,13 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-12-18 (pending owner confirmation): the gammalooprs
 # compileTimeTest roots add six UV run cards read by include_str! test fixtures;
 # production and runtime source-tier ownership are unchanged.
-digest = "ba2799ea526d692455534268571707f9bf4c3a67"
+# No-impact attestation 2026-12-23: documentation example
+# inputs and stub targets list every generated HEPKit stub from its directory instead of
+# the single package stub; production and runtime source-tier ownership are unchanged.
+# No-impact attestation 2026-12-24 (pending owner confirmation): the linnet-py
+# compileTimeTest roots add tests/test_notebook_display.py, read by an include_str! unit
+# test; production and runtime source-tier ownership are unchanged.
+digest = "1f75ada98a9d48469257105c8d360378f8404ff8"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -3086,7 +3115,10 @@ end_anchor = "\nin\n{\n  inherit"
 # The reusable producer stages generated WASM. The check installs the prebuilt host wheel.
 # Static documentation launchers reject references to the Cargo vendor tree.
 # Reviewed 2026-12-07: the publication check also requires the packaged Typst manuals and examples to compile.
-digest = "8a5d5fc9524fa9a27176ae19629d48654301270b"
+# No-impact attestation 2026-12-23: stub drift checks,
+# paired package/docs stub validation and the latest-route assertion cover the HEPKit
+# package and each domain submodule; producer ownership and publication are unchanged.
+digest = "ee540d4f197628d188927e10c8ca7e1559cab284"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"

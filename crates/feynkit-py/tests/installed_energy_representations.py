@@ -48,8 +48,8 @@ def payload(obj, method):
 def check(diagram):
     cff = diagram.integrate_energy(method="cff")
     ltd = diagram.integrate_energy(method="ltd")
-    assert type(cff) is hep.CffRepresentation
-    assert type(ltd) is hep.LtdRepresentation
+    assert type(cff) is hep.energy.CffRepresentation
+    assert type(ltd) is hep.energy.LtdRepresentation
     assert not hasattr(diagram, "cross_free_family")
     assert not hasattr(diagram, "loop_tree_duality")
     assert not hasattr(hep, "CffGenerator")
@@ -76,7 +76,7 @@ def check(diagram):
         assert type(rep.to_expression()) is TensorExpression
         assert rep.to_expression().rank == 0
         for surface in rep.surfaces:
-            assert type(surface) is hep.EnergySurface
+            assert type(surface) is hep.energy.EnergySurface
             reconstructed = (
                 surface.constant
                 + sum(c * OSE(e) for e, c in surface.energy_coefficients.items())
@@ -125,7 +125,7 @@ def check(diagram):
         }
         terms = []
         for family in orientation.families:
-            assert type(family) is hep.CrossFreeFamily
+            assert type(family) is hep.energy.CrossFreeFamily
             reconstructed = TensorExpression(prefactor)
             for factor in family.factors:
                 reconstructed /= factor.to_expression(expand_surfaces=False)
@@ -197,18 +197,17 @@ def main():
     model = hep.Model.phi3()
     triangle = (
         model.process(["phi"], ["phi", "phi"])
-        .amplitude(
-            loops=hep.Loops.total(1),
-            topology=hep.TopologyRules(
+        .generate_diagrams(
+            loops=hep.diagram.Loops.total(1),
+            topology=hep.diagram.TopologyRules(
                 max_vertices=3,
-                bridges=hep.Bridges.at_most(0),
-                self_energies=hep.Veto.all(),
-                tadpoles=hep.Veto.all(),
-                snails=hep.Veto.massless(),
+                bridges=hep.diagram.Bridges.at_most(0),
+                self_energies=hep.diagram.Veto.all(),
+                tadpoles=hep.diagram.Veto.all(),
+                snails=hep.diagram.Veto.massless(),
             ),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
         .diagrams[0]
     )
     cases = [

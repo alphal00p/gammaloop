@@ -84,18 +84,14 @@ for kind, incoming, outgoing, loops in [
     ("photon", [photon], [photon], 1),
     ("vertex", [electron], [photon, electron], 1),
 ]:
-    generated = (
-        model.process(incoming, outgoing)
-        .amplitude(
-            loops=hep.Loops.total(loops),
-            restrict=hep.Restrict().only_vertices(vertices),
-            topology=hep.TopologyRules(
-                max_vertices=len(incoming) + len(outgoing) - 2 + 2 * loops,
-                bridges=Bridges.at_most(0),
-            ),
-        )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    generated = model.process(incoming, outgoing).generate_diagrams(
+        loops=hep.diagram.Loops.total(loops),
+        restrict=hep.diagram.Restrict().only_vertices(vertices),
+        topology=hep.diagram.TopologyRules(
+            max_vertices=len(incoming) + len(outgoing) - 2 + 2 * loops,
+            bridges=Bridges.at_most(0),
+        ),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 1
     diagram = generated.diagrams[0]
@@ -350,30 +346,28 @@ for kind, incoming, outgoing, count, qed_order in [
 ]:
     # These are tree topologies at perturbative CT order one. Bound vertices
     # explicitly because arbitrarily many two-point insertions add no loops.
-    generated = (
-        ct_model.process(incoming, outgoing)
-        .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(ct_vertices),
-            topology=hep.TopologyRules(max_vertices=1),
-            orders=hep.Orders(
-                plain={"QED": hep.Range.exact(qed_order), "CT": hep.Range.exact(1)}
-            ),
-        )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    generated = ct_model.process(incoming, outgoing).generate_diagrams(
+        loops=hep.diagram.Loops.total(0),
+        restrict=hep.diagram.Restrict().only_vertices(ct_vertices),
+        topology=hep.diagram.TopologyRules(max_vertices=1),
+        orders=hep.diagram.Orders(
+            plain={
+                "QED": hep.diagram.Range.exact(qed_order),
+                "CT": hep.diagram.Range.exact(1),
+            }
+        ),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == count
     assert (
         not ct_model.process(incoming, outgoing)
-        .amplitude(
-            loops=hep.Loops.total(0),
-            restrict=hep.Restrict().only_vertices(ct_vertices),
-            topology=hep.TopologyRules(max_vertices=1),
-            orders=hep.Orders(plain={"CT": hep.Range.exact(0)}),
+        .generate_diagrams(
+            loops=hep.diagram.Loops.total(0),
+            restrict=hep.diagram.Restrict().only_vertices(ct_vertices),
+            topology=hep.diagram.TopologyRules(max_vertices=1),
+            orders=hep.diagram.Orders(plain={"CT": hep.diagram.Range.exact(0)}),
+            name_prefix="D",
         )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
         .diagrams
     )
     ct_diagrams[kind] = generated.diagrams
@@ -556,17 +550,13 @@ for kind, incoming, outgoing in [
     ("photon", [massless_photon], [massless_photon]),
     ("vertex", [massless_electron], [massless_photon, massless_electron]),
 ]:
-    generated = (
-        massless_model.process(incoming, outgoing)
-        .amplitude(
-            loops=hep.Loops.total(1),
-            restrict=hep.Restrict().only_vertices(massless_vertices),
-            topology=hep.TopologyRules(
-                max_vertices=len(incoming) + len(outgoing), bridges=Bridges.at_most(0)
-            ),
-        )
-        .generate()
-        .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+    generated = massless_model.process(incoming, outgoing).generate_diagrams(
+        loops=hep.diagram.Loops.total(1),
+        restrict=hep.diagram.Restrict().only_vertices(massless_vertices),
+        topology=hep.diagram.TopologyRules(
+            max_vertices=len(incoming) + len(outgoing), bridges=Bridges.at_most(0)
+        ),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == 1
     diagram = generated.diagrams[0]

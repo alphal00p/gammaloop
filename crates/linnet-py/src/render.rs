@@ -7,22 +7,184 @@ use linnest::{
 use linnet::half_edge::builder::{HedgeData, HedgeGraphBuilder};
 use linnet::half_edge::involution::{Flow, Hedge, HedgePair, Orientation};
 use linnet::half_edge::subgraph::{Inclusion, SubSetLike};
-use pyo3::exceptions::{PyReferenceError, PyRuntimeError, PyValueError};
-use pyo3::types::{PyAny, PyDict, PyDictMethods, PyList, PyListMethods};
-use pyo3::{Bound, Py, PyResult, Python};
+use pyo3::exceptions::{PyReferenceError, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::types::{PyAny, PyAnyMethods, PyDict, PyDictMethods, PyList, PyListMethods};
+use pyo3::{Bound, Py, PyRef, PyResult, Python};
 
 use crate::dot::PyGlobalData;
-use crate::drawing::{element_drawing, DrawingKind};
+use crate::drawing;
+use crate::drawing::DrawingKind;
 use crate::graph::{
     EdgeRecord, GraphState, HalfEdgeRecord, NodeRecord, PyEdge, PyGraph, PyHalfEdge, PyNode,
 };
 use crate::native_graph::PyHedgeGraph;
 use crate::topology::PySubgraph;
-use crate::typst::{
-    evaluate_selector, render_config_transport, PyRenderSettings, RenderSettingsTransport,
-    SelectorCallbacks,
-};
+use crate::typst;
+use crate::typst::{PyRenderSettings, RenderSettingsTransport, SelectorCallbacks};
 use crate::PyDiagramView;
+
+/// Stroke thickness, in points, of the edges that [`DrawingPatches::dash_edge`] emphasizes.
+const DASHED_EDGE_THICKNESS: f64 = 1.5;
+
+/// Drawing emphasis that a structural view (a cut, cycle or diagram) applies to its owner.
+///
+/// The owner graph and its drawing records stay unchanged. Patches replace the matching
+/// drawing fields of one prepared render only, exactly as the element's own drawing would, so
+/// configuration selectors still fill every field a patch leaves unset. The default title
+/// applies unless the caller's configuration sets (or explicitly clears) a title.
+#[derive(Debug, Default)]
+pub(crate) struct DrawingPatches {
+    title: Option<String>,
+    /// The hexadecimal fill paint of each patched node.
+    node_fills: BTreeMap<usize, String>,
+    edges: BTreeMap<usize, EdgePatch>,
+}
+
+/// An edge label, optionally drawn with the edge dashed in the label's paint.
+#[derive(Debug)]
+struct EdgePatch {
+    label: String,
+    dash_paint: Option<String>,
+}
+
+impl EdgePatch {
+    fn drawing<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let fields = PyDict::new(py);
+        let paint = self.dash_paint.as_deref();
+        fields.set_item("label", typst::text_label(py, &self.label, paint)?)?;
+        if let Some(paint) = paint {
+            let style = PyDict::new(py);
+            style.set_item(
+                "stroke",
+                typst::dashed_stroke(py, paint, DASHED_EDGE_THICKNESS)?,
+            )?;
+            fields.set_item("style", style)?;
+        }
+        Ok(fields)
+    }
+}
+
+impl DrawingPatches {
+    /// Patches whose render shows `title` unless the configuration overrides it.
+    pub(crate) fn titled(title: impl Into<String>) -> Self {
+        Self {
+            title: Some(title.into()),
+            ..Self::default()
+        }
+    }
+
+    /// Fill one node with a hexadecimal paint such as `#2563eb`.
+    pub(crate) fn fill_node(&mut self, node: usize, paint: &str) {
+        self.node_fills.insert(node, paint.to_owned());
+    }
+
+    /// Draw one edge dashed in a hexadecimal paint and label it in the same paint.
+    pub(crate) fn dash_edge(&mut self, edge: usize, paint: &str, label: &str) {
+        self.edges.insert(
+            edge,
+            EdgePatch {
+                label: label.to_owned(),
+                dash_paint: Some(paint.to_owned()),
+            },
+        );
+    }
+
+    /// Label one edge with plain text in the default label paint.
+    pub(crate) fn label_edge(&mut self, edge: usize, label: &str) {
+        self.edges.insert(
+            edge,
+            EdgePatch {
+                label: label.to_owned(),
+                dash_paint: None,
+            },
+        );
+    }
+
+    /// Put the default title beneath the caller's configuration, which keeps precedence.
+    fn overlay<'py>(
+        &self,
+        py: Python<'py>,
+        config: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let Some(title) = &self.title else {
+            return Ok(config.cloned());
+        };
+        let defaults = PyDict::new(py);
+        defaults.set_item("title", title)?;
+        let defaults = PyRenderSettings::new(Some(&defaults))?;
+        let merged = match config {
+            Some(config) => {
+                let config = config
+                    .extract::<PyRef<'_, PyRenderSettings>>()
+                    .map_err(|_| PyTypeError::new_err("config override must be RenderSettings"))?;
+                defaults.merged(&config)
+            }
+            None => defaults,
+        };
+        Ok(Some(Bound::new(py, merged)?.into_any()))
+    }
+
+    /// Replace the patched fields of the prepared base element drawings.
+    fn apply(&self, py: Python<'_>, elements: &Bound<'_, PyDict>) -> PyResult<()> {
+        let nodes = self
+            .node_fills
+            .iter()
+            .map(|(&index, paint)| {
+                let style = PyDict::new(py);
+                style.set_item("fill", typst::color(py, paint)?)?;
+                let fields = PyDict::new(py);
+                fields.set_item("style", style)?;
+                Ok((index, fields))
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let edges = self
+            .edges
+            .iter()
+            .map(|(&index, patch)| Ok((index, patch.drawing(py)?)))
+            .collect::<PyResult<Vec<_>>>()?;
+        for (key, kind, patches) in [
+            ("nodes", DrawingKind::Node, nodes),
+            ("edges", DrawingKind::Edge, edges),
+        ] {
+            let drawings = elements
+                .get_item(key)?
+                .expect("base elements")
+                .cast_into::<PyList>()?;
+            for (index, fields) in patches {
+                let patch = drawing::element_drawing(py, &fields, kind)?;
+                let element = drawings.get_item(index)?.cast_into::<PyDict>()?;
+                merge_drawing(&element, &patch, true)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A count with its English noun, pluralized with `s` unless the count is one.
+pub(crate) fn count_noun(count: usize, noun: &str) -> String {
+    let suffix = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{suffix}")
+}
+
+/// Copy a drawing patch onto an element. Unless `override_drawing` is set, only fields that
+/// are missing or inherited are replaced.
+fn merge_drawing(
+    element: &Bound<'_, PyDict>,
+    patch: &Bound<'_, PyDict>,
+    override_drawing: bool,
+) -> PyResult<()> {
+    for (key, value) in patch.iter() {
+        if override_drawing
+            || element
+                .get_item(&key)?
+                .as_ref()
+                .is_none_or(|value| typst::is_inherit(value))
+        {
+            element.set_item(key, value)?;
+        }
+    }
+    Ok(())
+}
 
 fn base_elements(py: Python<'_>, graph: &PyGraph) -> PyResult<Py<PyDict>> {
     let state = graph.state.borrow();
@@ -31,7 +193,7 @@ fn base_elements(py: Python<'_>, graph: &PyGraph) -> PyResult<Py<PyDict>> {
         .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?;
     let nodes = PyList::empty(py);
     for (_, _, node) in state.graph.iter_nodes() {
-        nodes.append(element_drawing(
+        nodes.append(drawing::element_drawing(
             py,
             node.drawing.bind(py),
             DrawingKind::Node,
@@ -40,14 +202,14 @@ fn base_elements(py: Python<'_>, graph: &PyGraph) -> PyResult<Py<PyDict>> {
     let edges = PyList::empty(py);
     let half_edges = PyList::empty(py);
     for (_, _, edge) in state.graph.iter_edges() {
-        edges.append(element_drawing(
+        edges.append(drawing::element_drawing(
             py,
             edge.data.drawing.bind(py),
             DrawingKind::Edge,
         )?)?;
     }
     for index in 0..state.graph.n_hedges() {
-        half_edges.append(element_drawing(
+        half_edges.append(drawing::element_drawing(
             py,
             state.graph[Hedge(index)].drawing.bind(py),
             DrawingKind::HalfEdge,
@@ -73,21 +235,12 @@ fn apply_selector(
         return Ok(());
     };
     for (index, view) in views.into_iter().enumerate() {
-        let Some(value) = evaluate_selector(py, selector, view?.bind(py), kind)? else {
+        let Some(value) = typst::evaluate_selector(py, selector, view?.bind(py), kind)? else {
             continue;
         };
-        let patch = element_drawing(py, value.bind(py), kind)?;
+        let patch = drawing::element_drawing(py, value.bind(py), kind)?;
         let element = elements.get_item(index)?.cast_into::<PyDict>()?;
-        for (key, value) in patch.iter() {
-            if override_drawing
-                || element
-                    .get_item(&key)?
-                    .as_ref()
-                    .is_none_or(|value| crate::typst::is_inherit(value))
-            {
-                element.set_item(key, value)?;
-            }
-        }
+        merge_drawing(&element, &patch, override_drawing)?;
     }
     Ok(())
 }
@@ -165,22 +318,13 @@ fn apply_selectors(
         };
         if let Some(selector) = selector {
             let Some(value) =
-                evaluate_selector(py, selector, view.bind(py), DrawingKind::HalfEdge)?
+                typst::evaluate_selector(py, selector, view.bind(py), DrawingKind::HalfEdge)?
             else {
                 continue;
             };
-            let patch = element_drawing(py, value.bind(py), DrawingKind::HalfEdge)?;
+            let patch = drawing::element_drawing(py, value.bind(py), DrawingKind::HalfEdge)?;
             let element = half_edges.get_item(index)?.cast_into::<PyDict>()?;
-            for (key, value) in patch.iter() {
-                if override_drawing
-                    || element
-                        .get_item(&key)?
-                        .as_ref()
-                        .is_none_or(|value| crate::typst::is_inherit(value))
-                {
-                    element.set_item(key, value)?;
-                }
-            }
+            merge_drawing(&element, &patch, override_drawing)?;
         }
     }
     graph.borrow(py).check_revision(revision).map_err(|_| {
@@ -194,9 +338,13 @@ fn request(
     graph: &Py<PyGraph>,
     overlay: Option<&Bound<'_, PyAny>>,
     override_drawing: bool,
+    patches: Option<&DrawingPatches>,
 ) -> PyResult<(Vec<u8>, RenderSettingsTransport)> {
     let graph_ref = graph.borrow(py);
     let elements = base_elements(py, &graph_ref)?;
+    if let Some(patches) = patches {
+        patches.apply(py, elements.bind(py))?;
+    }
     let base = graph_ref
         .state
         .borrow()
@@ -204,7 +352,7 @@ fn request(
         .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?
         .render_config
         .clone_ref(py);
-    let initial = render_config_transport(py, &base, overlay, elements.bind(py))?;
+    let initial = typst::render_config_transport(py, &base, overlay, elements.bind(py))?;
     drop(graph_ref);
     apply_selectors(
         py,
@@ -213,7 +361,7 @@ fn request(
         &initial.selectors,
         override_drawing,
     )?;
-    let transport = render_config_transport(py, &base, overlay, elements.bind(py))?;
+    let transport = typst::render_config_transport(py, &base, overlay, elements.bind(py))?;
     let topology = topology_spec(&graph.borrow(py))?;
     Ok((topology, transport))
 }
@@ -304,17 +452,23 @@ fn topology_spec(graph: &PyGraph) -> PyResult<Vec<u8>> {
     encode_graph_spec_bytes(&spec).map_err(PyRuntimeError::new_err)
 }
 
+/// Prepare a drawing of `graph`, optionally highlighting `subgraph` and applying `patches`.
 pub(crate) fn render_graph(
     py: Python<'_>,
     graph: &Py<PyGraph>,
     config: Option<&Bound<'_, PyAny>>,
     subgraph: Option<&PySubgraph>,
+    patches: Option<&DrawingPatches>,
 ) -> PyResult<PyDiagramView> {
     // Validate before callbacks and again after preparation of the graph records.
     if let Some(subgraph) = subgraph {
         subgraph.selection_for(py, graph, graph.borrow(py).revision()?)?;
     }
-    let (topology, transport) = request(py, graph, config, false)?;
+    let overlay = match patches {
+        Some(patches) => patches.overlay(py, config)?,
+        None => config.cloned(),
+    };
+    let (topology, transport) = request(py, graph, overlay.as_ref(), false, patches)?;
     let selection = if let Some(subgraph) = subgraph {
         let owner = graph.borrow(py);
         let (selected, isolated) = subgraph.selection_for(py, graph, owner.revision()?)?;
@@ -426,7 +580,7 @@ pub(crate) fn scene_selectors(
             element_epoch: 0,
         }),
     )?;
-    request(py, &graph, None, true).map(|(_, transport)| transport)
+    request(py, &graph, None, true, None).map(|(_, transport)| transport)
 }
 
 #[cfg(test)]
@@ -434,35 +588,72 @@ mod tests {
     use super::*;
     use crate::PyDiagramRender;
     use pyo3::types::PyAnyMethods;
+    use pyo3::types::PyDict;
     use pyo3::types::{PyModule, PyModuleMethods};
     use pyo3::PyRef;
     use std::ffi::CString;
+
+    /// Register the bindings as `symbolica.community.graph` and the shared metrics fixture,
+    /// returning the fixture module.
+    fn python_fixtures(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
+        let modules = py.import("sys")?.getattr("modules")?;
+        let symbolica = PyModule::new(py, "symbolica")?;
+        let community = PyModule::new(py, "symbolica.community")?;
+        symbolica.add("community", &community)?;
+        modules.set_item("symbolica", &symbolica)?;
+        modules.set_item("symbolica.community", &community)?;
+        let linnet = PyModule::new(py, "symbolica.community.graph")?;
+        community.add("graph", &linnet)?;
+        crate::register(&linnet)?;
+        modules.set_item("symbolica.community.graph", &linnet)?;
+        let metrics_source = CString::new(include_str!("../tests/rendering_metrics.py")).unwrap();
+        let metrics = PyModule::from_code(
+            py,
+            &metrics_source,
+            c"rendering_metrics.py",
+            c"rendering_metrics",
+        )?;
+        modules.set_item("rendering_metrics", &metrics)?;
+        Ok(metrics)
+    }
+
+    #[test]
+    fn notebook_displays_render_structures_and_summaries() {
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            python_fixtures(py)?;
+            let source = CString::new(include_str!("../tests/test_notebook_display.py")).unwrap();
+            let fixture = PyModule::from_code(
+                py,
+                &source,
+                c"test_notebook_display.py",
+                c"test_notebook_display",
+            )?;
+            let unittest = py.import("unittest")?;
+            let suite = unittest
+                .getattr("defaultTestLoader")?
+                .call_method1("loadTestsFromModule", (&fixture,))?;
+            let options = PyDict::new(py);
+            options.set_item("verbosity", 2)?;
+            let result = unittest
+                .getattr("TextTestRunner")?
+                .call((), Some(&options))?
+                .call_method1("run", (suite,))?;
+            assert!(result.getattr("testsRun")?.extract::<usize>()? > 0);
+            assert!(
+                result.call_method0("wasSuccessful")?.extract::<bool>()?,
+                "notebook display tests failed; see the unittest report above"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn measured_graph_inspection_preserves_native_drawing() {
         Python::initialize();
         Python::attach(|py| -> PyResult<()> {
-            let modules = py.import("sys")?.getattr("modules")?;
-            let symbolica = PyModule::new(py, "symbolica")?;
-            let community = PyModule::new(py, "symbolica.community")?;
-            symbolica.add("community", &community)?;
-            modules.set_item("symbolica", &symbolica)?;
-            modules.set_item("symbolica.community", &community)?;
-            let linnet = PyModule::new(py, "symbolica.community.graph")?;
-            community.add("graph", &linnet)?;
-            crate::register(&linnet)?;
-            py.import("sys")?
-                .getattr("modules")?
-                .set_item("symbolica.community.graph", &linnet)?;
-            let metrics_source =
-                CString::new(include_str!("../tests/rendering_metrics.py")).unwrap();
-            let metrics = PyModule::from_code(
-                py,
-                &metrics_source,
-                c"rendering_metrics.py",
-                c"rendering_metrics",
-            )?;
-            modules.set_item("rendering_metrics", &metrics)?;
+            let metrics = python_fixtures(py)?;
             let source = CString::new(include_str!("../tests/test_svg_interaction.py")).unwrap();
             let fixture = PyModule::from_code(
                 py,
@@ -473,7 +664,7 @@ mod tests {
             let case = fixture.getattr("SvgInteractionTests")?.call0()?;
             case.call_method0("setUp")?;
             let graph = case.getattr("graph")?.extract::<Py<PyGraph>>()?;
-            let view = render_graph(py, &graph, None, None)?;
+            let view = render_graph(py, &graph, None, None, None)?;
             let drawing = metrics
                 .call_method1("external_metrics_snapshot", (Py::new(py, view)?,))?
                 .extract::<PyRef<'_, PyDiagramRender>>()?

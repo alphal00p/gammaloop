@@ -296,7 +296,7 @@ for process in ("dy", "dis") if args.process == "both" else (args.process,):
                     energy = S("ludy_port::q0")(line)
                     on_shell = S("ludy_port::omega")(line)
                     distributions.append(
-                        fk.CutPropagator(energy, on_shell, power=power)
+                        fk.energy.CutPropagator(energy, on_shell, power=power)
                         .to_expression()
                         .format_plain()
                     )
@@ -392,7 +392,7 @@ for power in (1, 2, 3):
             * residue.replace(q0, orientation * omega)
             / factorial(power - 1)
         )
-        actual = fk.CutPropagator(
+        actual = fk.energy.CutPropagator(
             q0, omega, power=power, orientation=orientation, normalization=1
         ).apply(coefficient, q0)
         assert (actual - expected).together().cancel() == 0, (power, orientation)

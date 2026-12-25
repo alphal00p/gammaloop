@@ -26,6 +26,8 @@ use super::{
     Ordering, Py, PyAny, PyDict, PyErr, PyGraph, PyModule, PyRef, PyRefMut, PyReferenceError,
     PyResult, PyTraverseError, PyTypeError, PyValueError, PyVisit, Python,
 };
+use crate::render::DrawingPatches;
+use crate::{render, PyDiagramView};
 
 mod callbacks;
 pub use callbacks::{CancelCheck, GenerationCallbacks};
@@ -319,7 +321,18 @@ impl PyLegs {
     }
 }
 
-/// Bridge policy; dangling external legs never count as bridges.
+/// Bridge policy for one-particle irreducibility (1PI).
+///
+/// A bridge is an internal propagator whose removal disconnects the diagram. A diagram
+/// without bridges is one-particle irreducible (1PI). Dangling external legs never count
+/// as bridges, so an amputated vertex correction is 1PI while a tree-level exchange or a
+/// self-energy insertion on an external leg is not.
+///
+/// Examples
+/// --------
+/// >>> from symbolica.community import graph as g
+/// >>> strict = g.Bridges.one_pi()
+/// >>> mixed = g.Bridges.one_pi_in_loops()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(name = "Bridges", frozen, from_py_object)]
 #[pyo3(module = "symbolica.community.graph")]
@@ -341,18 +354,61 @@ impl From<PyBridges> for generate::Bridges {
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[pymethods]
 impl PyBridges {
+    /// Allow any number of bridges, keeping one-particle reducible diagrams.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> unrestricted = g.Bridges.any()
     #[staticmethod]
     fn any() -> Self {
         Self(generate::Bridges::Any)
     }
+    /// Allow at most `count` bridges in every diagram, at every loop order.
+    ///
+    /// `at_most(0)` is equivalent to `one_pi()`. External legs never count as bridges.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> one_bridge = g.Bridges.at_most(1)
+    ///
+    /// Parameters
+    /// ----------
+    /// count : int
+    ///     Maximum number of internal propagators whose removal disconnects the diagram.
     #[staticmethod]
     fn at_most(count: usize) -> Self {
         Self(generate::Bridges::AtMost(count))
     }
+    /// Require strict one-particle irreducibility (1PI) at every loop order.
+    ///
+    /// No bridge is allowed, including the s-, t- and u-channel exchanges of tree
+    /// diagrams. External legs never count as bridges, so this also removes self-energy
+    /// insertions on external legs and bridge-attached tadpoles. Use `one_pi_in_loops()`
+    /// to keep tree exchange channels when an amplitude loop range also includes tree level.
+    /// Forward cross-section graphs for a two-particle final state already contain a loop at
+    /// tree level, so `one_pi_in_loops()` can remove their physical s-channel bridges as well;
+    /// use `any()` (or an explicit `at_most(...)`) for unrestricted cross sections.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> strict = g.Bridges.one_pi()
     #[staticmethod]
     fn one_pi() -> Self {
         Self(generate::Bridges::OnePI)
     }
+    /// Require one-particle irreducibility (1PI) only for diagrams with loops.
+    ///
+    /// Tree diagrams keep their exchange bridges, while every diagram of positive loop order
+    /// must be 1PI. Prefer this over `one_pi()` for mixed tree-and-loop ranges such as
+    /// `loops=(0, 1)`.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> loops_only = g.Bridges.one_pi_in_loops()
     #[staticmethod]
     fn one_pi_in_loops() -> Self {
         Self(generate::Bridges::OnePIInLoops)
@@ -1383,6 +1439,88 @@ impl PyDiagram {
     }
     fn graph(&self, py: Python<'_>) -> PyResult<PyGraph> {
         self.objects()?.graph(py, self.inner.graph(), |&f| Some(f))
+    }
+    /// Prepare a drawing of this diagram's graph with each edge labelled by its field.
+    ///
+    /// Edges are labelled with `str(edge.data)` when the field is present and its text is
+    /// non-empty. The default title gives the loop count and the automorphism-group order;
+    /// `config` takes precedence, and its selectors fill every drawing field left unset.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> plan = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+    /// ... )
+    /// >>> diagram = next(iter(plan.diagrams()))
+    /// >>> view = diagram.render(config=g.RenderSettings(title="Gluon self-energy"))
+    /// >>> assert "DiagramView" in repr(view)
+    #[pyo3(signature = (*, config=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "RenderSettings | None"))] config: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<PyDiagramView> {
+        let graph = Py::new(py, self.graph(py)?)?;
+        let mut patches = DrawingPatches::titled(format!(
+            "{} \u{b7} |Aut| = {}",
+            render::count_noun(self.inner.loops, "loop"),
+            self.symmetry_factor()?
+        ));
+        {
+            let owner = graph.borrow(py);
+            let state = owner.state.borrow();
+            let state = state.as_ref().expect("a fresh diagram graph is live");
+            for (_, edge, data) in state.graph.iter_edges() {
+                let field = data.data.data.bind(py);
+                if field.is_none() {
+                    continue;
+                }
+                let label = field.str()?.to_string();
+                if !label.is_empty() {
+                    patches.label_edge(edge.0, &label);
+                }
+            }
+        }
+        render::render_graph(py, &graph, config, None, Some(&patches))
+    }
+    /// Show this diagram's labelled graph in Marimo output.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> plan = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+    /// ... )
+    /// >>> mime = next(iter(plan.diagrams()))._mime_()
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.render(py, None)?._mime_(py)
+    }
+    /// Show this diagram's labelled graph in Jupyter output.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> gluon = g.EdgeSignature("g")
+    /// >>> plan = g.Theory([[gluon] * 3]).query(
+    /// ...     g.Legs([(1, gluon), (2, gluon)]), loops=1
+    /// ... )
+    /// >>> diagram = next(iter(plan.diagrams()))
+    /// >>> bundle = diagram._repr_mimebundle_(include=["text/plain"])
+    /// >>> assert "DiagramView" in bundle["text/plain"]
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        self.render(py, None)?
+            ._repr_mimebundle_(py, include, exclude)
     }
     /// Hashable native canonical words and key tables; no graph materialization is needed.
     #[gen_stub(override_return_type(type_repr="tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[typing.Any, ...], ...]]", imports=("typing")))]

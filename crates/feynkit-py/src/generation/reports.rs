@@ -13,23 +13,23 @@ use pyo3_stub_gen_derive::remove_gen_stub;
 use std::fmt::{Display, Write};
 use std::ops::{Add, Div, Mul, Rem};
 
-/// A stage in the physics discovery, construction, selection, or grouping pipeline.
+/// A stage in the diagram generation, construction, selection, or grouping pipeline.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
 /// >>> events = []
-/// >>> run = hep.Run(progress=lambda event: events.append(event) or True)
+/// >>> run = hep.diagram.Run(progress=lambda event: events.append(event) or True)
 /// >>> counts = request.count(run=run)
 /// >>> assert counts.complete and events
-/// >>> assert any(event.stage == hep.Stage.Skeletons for event in events)
+/// >>> assert any(event.stage == hep.diagram.Stage.Skeletons for event in events)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass_enum)]
 #[pyclass(
     name = "Stage",
     from_py_object,
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     eq,
     eq_int,
@@ -69,18 +69,18 @@ impl From<Stage> for PyStage {
     }
 }
 
-/// Exact discovery totals returned by Request.count(), before numerator construction. Integers have arbitrary precision; sum_inv_aut and physical_weight are exact fractions. Interrupted prefixes have complete=False.
+/// Exact generation totals returned by count() on a request, before numerator construction. Integers have arbitrary precision; sum_inv_aut and physical_weight are exact fractions. Interrupted prefixes have complete=False.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
 /// >>> counts = request.count()
 /// >>> assert counts.complete and counts.diagrams > 0
 /// >>> assert counts.sum_inv_aut > 0
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Counts", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(name = "Counts", module = "symbolica.community.hepkit.diagram", frozen)]
 pub struct PyCounts(pub(super) Counts);
 impl PyCounts {
     // Power-of-two radix bypasses Python's decimal digit limit for exact large counts.
@@ -103,18 +103,22 @@ impl PyCounts {
         ))
     }
 }
-/// Exact discovery totals for a single loop order, obtained from Counts.per_loop.
+/// Exact generation totals for a single loop order, obtained from Counts.per_loop.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
 /// >>> counts = request.count()
 /// >>> loop_counts = counts.per_loop[0]
 /// >>> assert loop_counts.diagrams == counts.diagrams
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "LoopCounts", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "LoopCounts",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyLoopCounts(LoopCounts, bool);
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -214,7 +218,7 @@ impl PyCounts {
         }
         Ok(result)
     }
-    /// Return a compact summary of these discovery totals.
+    /// Return a compact summary of these generation totals.
     ///
     /// Examples
     /// --------
@@ -231,7 +235,7 @@ impl PyCounts {
             self.0.complete
         )
     }
-    /// Render these exact discovery counts and per-loop totals as an HTML summary card.
+    /// Render these exact generation counts and per-loop totals as an HTML summary card.
     ///
     /// Examples
     /// --------
@@ -667,16 +671,16 @@ fn loop_counts_html(counts: &LoopCounts, complete: bool) -> String {
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
 /// >>> events = []
-/// >>> run = hep.Run(progress=lambda event: events.append(event) or True)
+/// >>> run = hep.diagram.Run(progress=lambda event: events.append(event) or True)
 /// >>> counts = request.count(run=run)
 /// >>> assert counts.complete and events
 /// >>> assert all(event.completed >= 0 for event in events)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "GenerationProgress",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -718,7 +722,7 @@ impl PyGenerationProgress {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> assert any(event.stage == hep.Stage.Skeletons for event in events)
+    /// >>> assert any(event.stage == hep.diagram.Stage.Skeletons for event in events)
     #[getter]
     fn stage(&self) -> PyStage {
         self.inner.stage.into()
@@ -742,20 +746,20 @@ impl PyGenerationProgress {
     }
 }
 
-/// An owned report from a discovered or built diagram set. A cancelled run returns completed=False.
+/// An owned report from a generated or built diagram set. A cancelled run returns completed=False.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
-/// >>> request = model.process([11, -11], [22, 22]).amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate()
-/// >>> report = discovered.report
-/// >>> assert report.completed and report.retained_count == len(discovered)
+/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0)
+/// >>> generated = request.generate()
+/// >>> report = generated.report
+/// >>> assert report.completed and report.retained_count == len(generated)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "GenerationReport",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -842,7 +846,7 @@ impl PyGenerationReport {
     /// --------
     /// Using the setup in this class example:
     ///
-    /// >>> assert "<table>" in report._repr_html_()
+    /// >>> assert "<table" in report._repr_html_()
     pub(super) fn _repr_html_(&self) -> String {
         let rows = [
             (

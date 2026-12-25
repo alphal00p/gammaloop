@@ -1218,6 +1218,7 @@ dependencies = [
  "crossterm",
  "derive_more",
  "derive_more-impl",
+ "either",
  "hashbrown 0.17.1",
  "indenter",
  "indexmap",
@@ -1321,7 +1322,8 @@ dependencies = [
 [[package]]
 name = "graphica"
 version = "3.0.1"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#f2ed1385022be3f04bf485adb533a969a8e45fb1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "118912fe5e24df9c7f36c1211bdeb1a803013b312cc149bd1794b9a0e4ef9c78"
 dependencies = [
  "ahash 0.8.12",
  "dyn-clone",
@@ -1986,7 +1988,8 @@ dependencies = [
 [[package]]
 name = "numerica"
 version = "3.1.0"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#f2ed1385022be3f04bf485adb533a969a8e45fb1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ef1b0ab3990f35b49fecd76ba8ab99ef7af29da1bb5e76401d4ab9a2533d400"
 dependencies = [
  "ahash 0.8.12",
  "astro-float",
@@ -1995,7 +1998,6 @@ dependencies = [
  "colored",
  "dyn-clone",
  "gmp-mpfr-sys",
- "itertools 0.14.0",
  "malachite-base",
  "malachite-nz",
  "malachite-q",
@@ -2003,13 +2005,12 @@ dependencies = [
  "numpy",
  "pyo3",
  "rand 0.9.4",
- "rand_core 0.9.5",
  "rayon",
  "rug",
  "serde",
  "simba",
  "smallvec",
- "wide 1.7.0",
+ "wide 1.8.0",
  "xprec",
 ]
 
@@ -2769,15 +2770,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "safe_arch"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42c6efa15875e6ecb39ca61fb0b0c1a40b84fac5a5ffe71eef7d1000c8eb3f5f"
-dependencies = [
- "bytemuck",
-]
-
-[[package]]
 name = "schemars"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3168,8 +3160,9 @@ dependencies = [
 
 [[package]]
 name = "symbolica"
-version = "3.0.2"
-source = "git+https://github.com/symbolica-dev/symbolica?branch=community#f2ed1385022be3f04bf485adb533a969a8e45fb1"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "988cfadeef07a8b5df9b2ff8edbd006f6398e1a39217acd20c1c40300939077b"
 dependencies = [
  "ahash 0.8.12",
  "append-only-vec",
@@ -3202,7 +3195,7 @@ dependencies = [
  "tinyjson",
  "tracing",
  "tracing-subscriber",
- "wide 1.7.0",
+ "wide 1.8.0",
  "xmlparser",
 ]
 
@@ -3248,9 +3241,9 @@ dependencies = [
 
 [[package]]
 name = "symjit"
-version = "2.30.0"
+version = "2.31.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ad639c28b6b52454df7bc85028197781a29876d68c9fd535ed75de9ba2da056"
+checksum = "641472472bf3787916359b06be0bed1752165434ce24b4e14f54cf7fdaff2e10"
 dependencies = [
  "ahash 0.8.12",
  "anyhow",
@@ -3270,7 +3263,7 @@ dependencies = [
  "spec_math",
  "toml",
  "wasmtime-jit-icache-coherence",
- "wide 1.7.0",
+ "wide 1.8.0",
  "windows-sys 0.61.2",
 ]
 
@@ -4004,12 +3997,11 @@ dependencies = [
 
 [[package]]
 name = "wide"
-version = "1.7.0"
+version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cf05ca94c9fba0c51316899caa1d1e74a064fc310a5efa7375e614343d415be"
+checksum = "bbd369bff78f02972ae98b7c4f78e737b626266f55d779fb1e40e91babb72a09"
 dependencies = [
  "bytemuck",
- "safe_arch 1.2.0",
 ]
 
 [[package]]
@@ -4228,9 +4220,9 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xprec"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e736c2312fb577875c99665eae274f51a6b33489f00114602b69cf224f48a7c"
+checksum = "ec2cfd3d610ba9d9479ef1610cbc415e9aaafac37015d452e70c8ec7f2f13667"
 dependencies = [
  "approx 0.5.1",
  "libm",

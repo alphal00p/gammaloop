@@ -152,8 +152,9 @@ def _(
     return (display_settings,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(display_settings, mo, spenso):
+    # documentation: setup-only
     def math(expression):
         """Render a TensorExpression or Symbolica expression with the controls."""
         if hasattr(expression, "to_html"):
@@ -724,17 +725,15 @@ def _(
         _larin_pseudo,
         gamma_d(AUTO, AUTO, full("nu")),
     )
-    _eps_d_all = TensorExpression.levi_civita(full, rank=4)(
-        "mu", "nu", "rho", "sigma"
-    )
+    _eps_d_all = TensorExpression.levi_civita(full, rank=4)("mu", "nu", "rho", "sigma")
     larin_axial_reduced = {}
     for _convention in CONVENTIONS:
         _reduced_axial = larin_axial_trace.simplify_algebra(
             **scheme_options("larin", _convention)
         )
-        assert _difference(
-            _reduced_axial, -LINEAR_FACTOR[_convention] * _eps_d_all
-        ) == 0, _convention
+        assert (
+            _difference(_reduced_axial, -LINEAR_FACTOR[_convention] * _eps_d_all) == 0
+        ), _convention
         larin_axial_reduced[_convention] = _reduced_axial
     _reduced_pseudo = larin_pseudo_trace.simplify_algebra(
         **scheme_options("larin", epsilon=True)
@@ -788,13 +787,16 @@ def _(
         _col_reduced = _eps_col_pair.simplify_algebra(
             gamma=False, color=False, epsilon=True, epsilon_convention=_convention
         )
-        assert _difference(
-            _d_reduced,
-            _sign
-            * (d - 3)
-            * (d - 2)
-            * (_g_d("a", "c") * _g_d("b", "d") - _g_d("a", "d") * _g_d("b", "c")),
-        ) == 0, _convention
+        assert (
+            _difference(
+                _d_reduced,
+                _sign
+                * (d - 3)
+                * (d - 2)
+                * (_g_d("a", "c") * _g_d("b", "d") - _g_d("a", "d") * _g_d("b", "c")),
+            )
+            == 0
+        ), _convention
         assert _difference(_bar_reduced, -6 * _sign * _g_bar("a", "b")) == 0, (
             _convention
         )
@@ -922,6 +924,7 @@ def _(
                 gap=0.25,
             )
         )
+
     def _arrow(label, before, after):
         return mo.vstack(
             [

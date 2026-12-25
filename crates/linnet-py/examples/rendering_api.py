@@ -15,11 +15,35 @@ __generated_with = "0.24.0"
 app = marimo.App(width="medium")
 
 
+@app.cell(hide_code=True)
+def _():
+    # documentation: setup-only
+    import marimo as mo
+
+    return (mo,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    # Linnet Python rendering
+
+    `graph.render()` prepares a reusable `DiagramView`. Displaying it lets
+    the notebook browser measure MathML labels before Rust lays out and draws
+    the graph. The same view retains the completed snapshot for explicit exports.
+
+    Domain-specific conventions are ordinary Python render settings, not modes
+    built into Linnet. The example data below is an application workflow: every
+    node, edge, and half-edge carries an arbitrary Python dataclass instance
+    (`TaskRecord`, `ChannelRecord`, and `EndpointRecord`) that remains in Python.
+    """)
+    return
+
+
 @app.cell
 def _():
     from dataclasses import dataclass
 
-    import marimo as mo
     from symbolica.community import graph as lp
 
     @dataclass(eq=False)
@@ -39,30 +63,10 @@ def _():
         slot: str
         runtime_context: object
 
-    mo.md(
-        "Node data: `TaskRecord` · edge data: `ChannelRecord` · endpoint data: `EndpointRecord`."
-    )
-    return ChannelRecord, EndpointRecord, TaskRecord, lp, mo
+    return ChannelRecord, EndpointRecord, TaskRecord, lp
 
 
-@app.cell
-def _(mo):
-    mo.md(r"""
-    # Linnet Python rendering
-
-    `graph.render()` prepares a reusable `DiagramView`. Displaying it lets
-    the notebook browser measure MathML labels before Rust lays out and draws
-    the graph. The same view retains the completed snapshot for explicit exports.
-
-    Domain-specific conventions are ordinary Python render settings, not modes
-    built into Linnet. The example data below is an application workflow: every
-    node, edge, and half-edge carries an arbitrary Python dataclass instance
-    that remains in Python.
-    """)
-    return
-
-
-@app.cell
+@app.cell(hide_code=True)
 def _(lp, mo):
     layout_algorithm = mo.ui.dropdown(
         options={
@@ -94,7 +98,6 @@ def _(
     custom_theme,
     layout_algorithm,
     lp,
-    mo,
 ):
     runtime_context = object()
     receive_data = TaskRecord("platform", 3, runtime_context)
@@ -249,11 +252,11 @@ def _(
         graph.render_config.selectors = lp.DrawingSelectors(
             edge=_channel_drawing,
         )
-    mo.md(f"Constructed **{graph.n_nodes} nodes and {graph.n_edges} edges**.")
+    graph.n_nodes, graph.n_edges
     return graph, receive_data, request_channel, request_port, runtime_context
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(custom_theme, graph, mo):
     _overlay_note = (
         "The optional theme is enabled. It is assembled entirely in Python "
@@ -280,7 +283,7 @@ def _(graph):
     return (view,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo, view):
     snapshot_request = mo.ui.run_button(
         label="Capture measured SVG", disabled=view is None
@@ -292,7 +295,8 @@ def _(mo, view):
                 ## Export the measured drawing
 
                 Wait for the drawing above, then capture the snapshot from that
-                same `view`. If measurement is still pending, wait and click again.
+                same `view`: `view.measured()` returns it and `to_svg()` serializes
+                it. If measurement is still pending, wait and click again.
                 Changing graph controls prepares a new view and resets this action.
                 """
             ),
@@ -302,7 +306,7 @@ def _(mo, view):
     return (snapshot_request,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo, snapshot_request, view):
     mo.stop(not snapshot_request.value)
     try:
@@ -330,39 +334,30 @@ def _(mo, snapshot_request, view):
     return (svg,)
 
 
-@app.cell
-def _(
-    graph,
-    mo,
-    receive_data,
-    request_channel,
-    request_port,
-    runtime_context,
-    view,
-):
-    _node_identity = graph.node("receive").data is receive_data
-    _edge_identity = graph.edge("requests").data is request_channel
-    _request_sink = graph.edge("requests").sink
-    assert _request_sink is not None
-    _half_edge_identity = _request_sink.data is request_port
-    _shared_alias = (
-        graph.node("receive").data.runtime_context
-        is graph.edge("requests").data.runtime_context
-        is runtime_context
-    )
-    mo.md(f"""
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
     ## Arbitrary data stays in Python
 
     Only topology and typed drawing configuration cross the renderer boundary.
-    The application objects remain attached by identity:
-
-    - nodes / edges / half-edges: **{graph.n_nodes} / {graph.n_edges} / {graph.n_half_edges}**
-    - node payload identity preserved: **{_node_identity}**
-    - edge payload identity preserved: **{_edge_identity}**
-    - half-edge payload identity preserved: **{_half_edge_identity}**
-    - shared runtime object remains aliased: **{_shared_alias}**
-    - Retained drawing: `{view!r}`
+    The application objects remain attached to nodes, edges, and half-edges by
+    identity, including the runtime object they all share.
     """)
+    return
+
+
+@app.cell
+def _(graph, receive_data, request_channel, request_port, runtime_context):
+    _requests = graph.edge("requests")
+    assert graph.node("receive").data is receive_data
+    assert _requests.data is request_channel
+    assert _requests.sink is not None and _requests.sink.data is request_port
+    assert (
+        graph.node("receive").data.runtime_context
+        is _requests.data.runtime_context
+        is runtime_context
+    )
+    graph.node("receive").data
     return
 
 

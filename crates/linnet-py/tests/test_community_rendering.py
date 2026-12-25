@@ -29,9 +29,7 @@ class CommunityRenderingTests(unittest.TestCase):
         diagram = (
             hepkit.Model.phi3()
             .process(["phi"], ["phi", "phi"])
-            .amplitude(loops=hepkit.Loops.total(0))
-            .generate()
-            .build()
+            .generate_diagrams(loops=0)
             .diagrams[0]
         )
         network = tensor.TensorNetwork(E("x+2"))
@@ -77,9 +75,7 @@ class CommunityRenderingTests(unittest.TestCase):
         diagrams = (
             hepkit.Model.phi3()
             .process(["phi", "phi"], ["phi", "phi"])
-            .amplitude(loops=hepkit.Loops.total(0))
-            .generate()
-            .build()
+            .generate_diagrams(loops=0)
             .diagrams
         )
         diagram = diagrams[0]
@@ -146,9 +142,7 @@ class CommunityRenderingTests(unittest.TestCase):
         diagram = (
             hepkit.Model.phi3()
             .process(["phi"], ["phi", "phi"])
-            .amplitude(loops=hepkit.Loops.total(0))
-            .generate()
-            .build()
+            .generate_diagrams(loops=0)
             .diagrams[0]
         )
         seen = []
@@ -166,7 +160,7 @@ class CommunityRenderingTests(unittest.TestCase):
                 layouts=graph.LayoutSettings(impred_steps=1).then(impred_steps=1),
                 selectors=graph.DrawingSelectors(edge=select),
             ),
-            style=hepkit.DiagramStyle(show_momentum=True, momentum_arrows=True),
+            style=hepkit.diagram.DiagramStyle(show_momentum=True, momentum_arrows=True),
         )
         self.assertEqual(len(seen), len(diagram.edges))
         result = external_metrics_snapshot(result)

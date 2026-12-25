@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The program's model path is relative to the repository root. Success means a nonempty set of
 validated tree diagrams with explicitly requested deterministic names and DOT output.
-Discovery and exact counting operate on compact assignments; `build` constructs
+Generation and exact counting operate on compact assignments; `build` constructs
 numerators. `NumeratorOptions` leaves names absent by default. Use
 `result.into_amplitude(AmplitudeOptions::default())` to retain any squared-order
 interference policy when converting the complete collection. Symbolica operations require

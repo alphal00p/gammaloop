@@ -18,21 +18,19 @@ vertices = [
     == sorted([electron.name, electron.antiname, photon.name])
 ]
 assert len(vertices) == 1
-result = (
-    model.process(["e-", "e+"], ["a", "a"])
-    .cross_section(
-        loops=hep.Loops.forward(1),
-        restrict=hep.Restrict().only_vertices(vertices),
-        topology=hep.TopologyRules(
-            max_vertices=4,
-            self_energies=hep.Veto.all(),
-            tadpoles=hep.Veto.all(),
-            snails=hep.Veto.massless(),
-        ),
-        cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)),
-    )
-    .generate()
-    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+result = model.process(["e-", "e+"], ["a", "a"]).cross_section(
+    loops=hep.diagram.Loops.forward(1),
+    restrict=hep.diagram.Restrict().only_vertices(vertices),
+    topology=hep.diagram.TopologyRules(
+        max_vertices=4,
+        self_energies=hep.diagram.Veto.all(),
+        tadpoles=hep.diagram.Veto.all(),
+        snails=hep.diagram.Veto.massless(),
+    ),
+    cuts=hep.diagram.Cuts(
+        blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)
+    ),
+    name_prefix="D",
 )
 assert len(result.diagrams) == 2
 Q, P, K = S("gammalooprs::Q", "gammalooprs::P", "gammalooprs::K")

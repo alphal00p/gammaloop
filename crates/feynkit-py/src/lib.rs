@@ -19,24 +19,17 @@ mod progress;
 mod render_settings;
 mod sector_decomposition;
 mod staged_scenes;
+#[cfg(feature = "python-stubs")]
+mod stubs;
+mod submodules;
 mod tensor;
 #[cfg(feature = "ufo")]
 mod ufo;
 mod wavefunction;
 
-#[cfg(feature = "python-stubs")]
-use pyo3_stub_gen::{Result as StubResult, StubInfo};
-#[cfg(feature = "python-stubs")]
-use std::env;
-#[cfg(feature = "python-stubs")]
-use std::path::PathBuf;
-
 #[cfg(all(feature = "oneloop", not(target_arch = "wasm32")))]
 use oneloop_native as oneloop;
 use pyo3::types::PyModule;
-use pyo3::types::PyModuleMethods;
-#[cfg(any(test, feature = "python-stubs"))]
-use pyo3::types::{PyAnyMethods, PyDictMethods};
 use pyo3::{Bound, PyResult, Python};
 use symbolica::api::python::{Citation, SymbolicaCommunityModule};
 
@@ -47,11 +40,12 @@ pub use cff::{
 };
 pub use energy::{PyEnergySurface, PyOnShellEnergy, PySurfaceFactor};
 pub use generation::{
-    PyAmplitudeOptions, PyBuiltDiagramSet, PyCancellationToken, PyCounts, PyCutAmplitude, PyCuts,
-    PyDiagramGroup, PyDiagramSet, PyGenerationProgress, PyGenerationReport, PyGroupMember,
-    PyGrouping, PyLoopCounts, PyLoops, PyNaming, PyNumeratorOptions, PyOrders, PyParticleSelector,
-    PyPreparedDiagram, PyProcess, PyRange, PyRequest, PyRestrict, PyRun, PySelection, PySkeleton,
-    PyStage, PySymmetrize, PyTopologyRules, PyVeto,
+    PyAmplitudeOptions, PyAmplitudeRequest, PyCancellationToken, PyCounts, PyCrossSectionRequest,
+    PyCutAmplitude, PyCuts, PyDiagramGroup, PyDiagramSet, PyFeynmanDiagramSet,
+    PyGenerationProgress, PyGenerationReport, PyGroupMember, PyGrouping, PyLoopCounts, PyLoops,
+    PyNaming, PyNumeratorOptions, PyOrders, PyParticleSelector, PyPreparedDiagram, PyProcess,
+    PyRange, PyRestrict, PyRun, PySelection, PySkeleton, PyStage, PySymmetrize, PyTopologyRules,
+    PyVeto,
 };
 pub use graph::{
     PyDiagramCut, PyDiagramCutSide, PyDiagramEdge, PyDiagramThresholdCandidate, PyDiagramVertex,
@@ -71,6 +65,11 @@ pub use model::{
 pub use progress::MarimoProgress;
 pub use render_settings::PyDiagramStyle;
 pub use sector_decomposition::SECTOR_DECOMPOSE;
+#[cfg(feature = "python-stubs")]
+pub use stubs::{
+    StubFile, stale_stub_paths, stub_files, stub_info, stub_modules, stub_path, stub_source,
+};
+pub use submodules::{PACKAGE, PACKAGE_DOC, SUBMODULES, Submodule};
 pub use tensor::PyTensorReducer;
 #[cfg(feature = "ufo")]
 pub use ufo::{PyLoadedModel, PyUfoLoadDiagnostics, PyUfoLoader};
@@ -89,49 +88,6 @@ impl FeynkitModule {
     /// Record tensor reduction and its FeynKit and Spenso citations.
     pub fn record_tensor_usage() {
         record_tensor_usage();
-    }
-}
-
-#[cfg(feature = "python-stubs")]
-const DIAGRAM_EXPLORER_PROTOCOL: &str = "\
-_SelectedDiagram = typing.TypeVar(\"_SelectedDiagram\", covariant=True)
-
-class _DiagramExplorer(typing.Protocol[_SelectedDiagram]):
-    @property
-    def value(self) -> typing.Optional[_SelectedDiagram]: ...
-    @property
-    def selected(self) -> typing.Optional[_SelectedDiagram]: ...
-    @property
-    def selected_index(self) -> typing.Optional[builtins.int]: ...
-    @property
-    def selected_group(self) -> typing.Optional[builtins.int]: ...
-    @property
-    def selected_name(self) -> typing.Optional[builtins.str]: ...
-    def close(self) -> None: ...
-";
-
-#[cfg(feature = "python-stubs")]
-impl FeynkitModule {
-    /// Render overloads in the form recognized by notebook language servers.
-    pub fn stub_source(module: &pyo3_stub_gen::generate::Module) -> String {
-        // Jedi only collects adjacent overloads with the bare decorator name;
-        // `@typing.overload` silently exposes just the last CFF/LTD signature.
-        let source = module.to_string();
-        let source = source
-            .replace(
-                "import typing\n",
-                "import typing\nfrom typing import overload\n",
-            )
-            .replace("@typing.overload\n", "@overload\n");
-        if source.contains("_DiagramExplorer[") && !source.contains("class _DiagramExplorer(") {
-            source.replacen(
-                "\n@typing.final\nclass ",
-                &format!("\n{DIAGRAM_EXPLORER_PROTOCOL}\n@typing.final\nclass "),
-                1,
-            )
-        } else {
-            source
-        }
     }
 }
 
@@ -253,227 +209,18 @@ impl SymbolicaCommunityModule for FeynkitModule {
     }
 }
 
-/// Register FeynKit classes in an existing Symbolica community module.
+/// Register FeynKit in an existing Symbolica community module.
+///
+/// The module receives `Symbols`, `FeynkitError`, every domain submodule of [`SUBMODULES`] and
+/// the submodules' headline entry points. Each submodule's `__name__` is its
+/// [`Submodule::qualified_name`]; the installed package wrapper publishes it in `sys.modules`.
+/// `__all__` lists exactly these public names, even when an optional feature registers a
+/// private helper module on the package.
 pub fn initialize_feynkit(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_class::<symbols::PySymbols>()?;
-
-    render_settings::register(module)?;
-    error::register(module)?;
-    amplitude::register(module)?;
-    model::register(module)?;
-    graph::register(module)?;
-    generation::register(module)?;
-    kinematics::register(module)?;
-    observables::register(module)?;
-    cff::register(module)?;
-    module.add_class::<PyLtdRepresentation>()?;
-    module.add_class::<PyLtdResidue>()?;
-    module.add_class::<PyLtdReport>()?;
-    module.add_class::<PySurfacePair>()?;
-    module.add_class::<PyEnergySurface>()?;
-    module.add_class::<PyOnShellEnergy>()?;
-    module.add_class::<PySurfaceFactor>()?;
-
+    submodules::register(module)?;
     #[cfg(all(feature = "oneloop", not(target_arch = "wasm32")))]
     oneloop::register_hep_module(module)?;
-
-    tensor::register(module)?;
-    integrals::register(module)?;
-    #[cfg(feature = "ufo")]
-    ufo::register(module)?;
-    Ok(())
-}
-
-/// Gather the FeynKit stub inventory without declaring an independent wheel.
-#[cfg(feature = "python-stubs")]
-pub fn stub_info() -> StubResult<StubInfo> {
-    // A caller can be another crate's test binary; its manifest directory is not ours.
-    let project_root = env::var_os("GAMMALOOP_WORKSPACE_ROOT")
-        .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
-        .map(|root| PathBuf::from(root).join("crates/feynkit-py"))
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
-    // Unqualified dependency classes belong to Symbolica; FeynKit declarations
-    // explicitly name their community module.
-    let mut info =
-        StubInfo::from_project_root("symbolica".to_owned(), project_root.join("python"))?;
-    let module = info
-        .modules
-        .get_mut("symbolica.community.hepkit")
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "FeynKit did not contribute a symbolica.community.hepkit stub module",
-            )
-        })?;
-    // Render non-literal Rust default expressions as clean Python stub literals.
-    for class in module.class.values_mut() {
-        for method in class.methods.values_mut().flatten() {
-            if class.name == "TensorReducer" && method.name == "__new__" {
-                for parameter in &mut method.parameters.keyword_only {
-                    if matches!(parameter.name, "integrated" | "external") {
-                        parameter.default =
-                            pyo3_stub_gen::generate::ParameterDefault::Expr("()".to_owned());
-                    }
-                }
-            } else if class.name == "Run" && method.name == "__new__" {
-                for parameter in &mut method.parameters.keyword_only {
-                    if parameter.name == "progress" {
-                        parameter.default =
-                            pyo3_stub_gen::generate::ParameterDefault::Expr("'auto'".to_owned());
-                    }
-                }
-            }
-        }
-    }
-    validate_stub_documentation(&module.to_string())?;
-    Ok(info)
-}
-
-/// Render the same FeynKit surface for the package stub and API documentation.
-#[cfg(feature = "python-stubs")]
-pub fn stub_source(module: &pyo3_stub_gen::generate::Module) -> String {
-    normalize_stub_source(&FeynkitModule::stub_source(module))
-}
-
-#[cfg(feature = "python-stubs")]
-fn normalize_stub_source(source: &str) -> String {
-    let mut lines = source
-        .lines()
-        .map(|line| {
-            let line = line.trim_end_matches([' ', '\t']);
-            // These shared runtime classes are public reexports, whereas other
-            // graph imports are only used in annotations. Same-name aliases
-            // make that distinction explicit to Python type checkers.
-            if let Some(imports) = line.strip_prefix("from symbolica.community.graph import ") {
-                let imports = imports
-                    .split(", ")
-                    .map(|name| match name {
-                        "Bridges" => "Bridges as Bridges",
-                        "Classes" => "Classes as Classes",
-                        _ => name,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("from symbolica.community.graph import {imports}")
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>();
-    while lines.last().is_some_and(|line| line.is_empty()) {
-        lines.pop();
-    }
-    lines.join("\n") + "\n"
-}
-
-#[cfg(feature = "python-stubs")]
-fn validate_stub_documentation(source: &str) -> PyResult<()> {
-    const DOCUMENTATION_AUDIT: &str = r#"
-import ast
-
-tree = ast.parse(source)
-errors = []
-
-def section_body(doc, heading):
-    lines = doc.splitlines()
-    try:
-        start = lines.index(heading) + 2
-    except ValueError:
-        return None
-    end = len(lines)
-    for index in range(start, len(lines) - 1):
-        underline = lines[index + 1].strip()
-        if lines[index].strip() and len(underline) >= 3 and set(underline) == {"-"}:
-            end = index
-            break
-    return [line.strip() for line in lines[start:end] if line.strip()]
-
-for node in ast.walk(tree):
-    if isinstance(node, ast.ClassDef):
-        doc = ast.get_docstring(node) or ""
-        if "Examples\n--------" not in doc:
-            errors.append(f"class {node.name} has no Examples section")
-        if "Examples\n--------" in doc and "Parameters\n----------" in doc:
-            if doc.index("Examples\n--------") > doc.index("Parameters\n----------"):
-                errors.append(f"class {node.name} puts Parameters before Examples")
-        parameters = section_body(doc, "Parameters")
-        if parameters is not None and (not parameters or parameters == ["None"]):
-            errors.append(f"class {node.name} has an empty Parameters section")
-        if "isinstance(" in doc or "is None or" in doc:
-            errors.append(f"class {node.name} uses a type-check-only example")
-        continue
-    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        continue
-
-    doc = ast.get_docstring(node) or ""
-    is_property = any(
-        isinstance(decorator, ast.Name) and decorator.id == "property"
-        for decorator in node.decorator_list
-    )
-    arguments = [
-        *node.args.posonlyargs,
-        *node.args.args,
-        *node.args.kwonlyargs,
-    ]
-    arguments = [argument for argument in arguments if argument.arg not in {"self", "cls"}]
-    if node.args.vararg is not None:
-        arguments.append(node.args.vararg)
-    if node.args.kwarg is not None:
-        arguments.append(node.args.kwarg)
-    has_examples = "Examples\n--------" in doc
-    has_parameters = "Parameters\n----------" in doc
-    parameters = section_body(doc, "Parameters")
-    documented_parameters = set()
-    for line in parameters or []:
-        if ":" not in line:
-            continue
-        names = line.split(":", 1)[0]
-        documented_parameters.update(
-            name.strip().lstrip("*") for name in names.split(",")
-        )
-
-    if not doc:
-        errors.append(f"callable {node.name} has no documentation")
-    if not has_examples:
-        errors.append(f"callable {node.name} has no Examples section")
-    if not is_property and arguments and not has_parameters:
-        errors.append(f"callable {node.name} has undocumented parameters")
-    elif arguments:
-        missing = [
-            argument.arg for argument in arguments
-            if argument.arg not in documented_parameters
-        ]
-        if missing:
-            errors.append(
-                f"callable {node.name} omits parameters: {', '.join(missing)}"
-            )
-    if not arguments and has_parameters:
-        errors.append(f"callable {node.name} has an empty Parameters section")
-    if parameters is not None and (not parameters or parameters == ["None"]):
-        errors.append(f"callable {node.name} has an empty Parameters section")
-    if has_examples and has_parameters and doc.index("Examples\n--------") > doc.index("Parameters\n----------"):
-        errors.append(f"callable {node.name} puts Parameters before Examples")
-    if "isinstance(" in doc or "is None or" in doc:
-        errors.append(f"callable {node.name} uses a type-check-only example")
-
-if errors:
-    raise AssertionError("invalid FeynKit API documentation:\n" + "\n".join(errors))
-"#;
-
-    Python::initialize();
-    Python::attach(|py| {
-        PyModule::import(py, "ast")?
-            .getattr("parse")?
-            .call1((source,))?;
-        let globals = pyo3::types::PyDict::new(py);
-        globals.set_item("source", source)?;
-        PyModule::import(py, "builtins")?.getattr("exec")?.call1((
-            DOCUMENTATION_AUDIT,
-            &globals,
-            &globals,
-        ))?;
-        Ok(())
-    })
+    submodules::set_public_exports(module)
 }
 
 static CITATIONS_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -504,7 +251,7 @@ mod tests {
     use std::ffi::CString;
     use symbolica::api::python;
 
-    use pyo3::types::PyDict;
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
     use spynso3::expression::TensorExpression;
 
     use super::*;
@@ -532,117 +279,190 @@ mod tests {
         assert_send::<PyTensorReducer>();
     }
 
-    #[cfg(feature = "python-stubs")]
-    #[test]
-    fn normalizes_trailing_whitespace_and_end_of_file() {
-        assert_eq!(
-            normalize_stub_source("class Example:  \n    ...\t\n   \n\n"),
-            "class Example:\n    ...\n"
-        );
-    }
+    /// Canonical class and exception ownership; every registered type must appear here once.
+    const SUBMODULE_SURFACE: &str = r#"
+SURFACE = {
+    "model": {
+        "Model", "Particle", "Parameter", "ParameterCard", "ParameterNature", "ParameterType",
+        "Coupling", "VertexRule", "LorentzStructure", "Propagator", "ModelFunction", "FormFactor",
+        "ModelExpression", "EvaluationRequest", "EvaluatedValues", "ModelError",
+    },
+    "ufo": {"UfoLoader", "LoadedModel", "UfoLoadDiagnostics", "UfoLoadError"},
+    "diagram": {
+        "Process", "AmplitudeRequest", "CrossSectionRequest", "Restrict", "TopologyRules", "Bridges", "Classes", "Veto",
+        "Orders", "Loops", "Range", "Cuts", "CutAmplitude", "CutPartition", "Symmetrize",
+        "ParticleSelector", "Naming", "NumeratorOptions", "Selection", "Grouping", "Run",
+        "CancellationToken", "Stage", "GenerationProgress", "GenerationReport", "Counts",
+        "LoopCounts", "DiagramSet", "DiagramIterator", "RoutedSet", "SignedRoutedDiagram",
+        "FeynmanDiagramSet", "FeynmanDiagramIterator", "PreparedDiagram", "PreparedEdge",
+        "PreparedLeg", "Skeleton", "Skeletons", "SkeletonIterator", "DiagramGroup",
+        "GroupMember", "GenerationError", "FeynmanDiagram", "Subgraph", "DiagramVertex",
+        "DiagramEdge", "DiagramHalfEdge", "DiagramCut", "DiagramCutSide",
+        "DiagramThresholdCandidate", "LoopMomentumBasis", "MomentumSignature", "TraversalTree",
+        "DiagramStyle", "DiagramError",
+    },
+    "amplitude": {
+        "Amplitude", "SquaredAmplitude", "AmplitudeLeg", "AmplitudeOptions", "AmplitudeError",
+    },
+    "kinematics": {
+        "Kinematics", "FourMomentum", "ThreeMomentum", "Helicity", "Axis", "Rotation", "Boost",
+        "Wavefunction", "Jet", "JetAlgorithm", "JetDefinition", "ClusteringResult",
+        "KinematicsError",
+    },
+    "observables": {
+        "ObservableEvent", "ObservableEntry", "ObservableQuantity", "ObservableSnapshot",
+        "ObservableAccumulator", "ObservableBundle", "ObservableBatchDelta", "ObservableSample",
+        "RebinningDescriptor", "ObservableError",
+    },
+    "energy": {
+        "CffRepresentation", "CrossFreeFamily", "CffOrientation", "CffReport",
+        "CffSurfaceGroup", "CutPropagator", "CffError", "LtdRepresentation", "LtdResidue",
+        "LtdReport", "SurfacePair", "EnergySurface", "OnShellEnergy", "SurfaceFactor",
+    },
+    "integrals": {
+        "IntegralFamily", "IntegralMapping", "PropagatorMapping", "IntegralFamilyError",
+    },
+    "tensor": {"TensorReducer", "TensorReductionError"},
+}
+ENTRY_POINTS = {
+    "Model": "model", "Process": "diagram", "FeynmanDiagram": "diagram",
+    "Amplitude": "amplitude", "SquaredAmplitude": "amplitude", "UfoLoader": "ufo",
+    "Kinematics": "kinematics", "FourMomentum": "kinematics", "TensorReducer": "tensor",
+    "IntegralFamily": "integrals",
+}
+SHARED_GRAPH = {"Bridges", "Classes"}
+if not ufo_enabled:
+    del SURFACE["ufo"]
+    del ENTRY_POINTS["UfoLoader"]
+"#;
 
     #[cfg(feature = "python-stubs")]
     #[test]
-    fn shared_graph_reexports_are_explicit_and_idempotent() {
-        let source = concat!(
-            "from symbolica.community.graph import Bridges, Classes, DiagramRender, RenderSettings  \n",
-            "from other import Bridges, Classes\n",
-            "class Example:\n",
-            "    from symbolica.community.graph import Bridges, Classes\n",
-        );
-        let expected = source.replace(
-            "import Bridges, Classes, DiagramRender, RenderSettings  ",
-            "import Bridges as Bridges, Classes as Classes, DiagramRender, RenderSettings",
-        );
-        assert_eq!(normalize_stub_source(source), expected);
-        assert_eq!(normalize_stub_source(&expected), expected);
-    }
-
-    #[cfg(feature = "python-stubs")]
-    #[test]
-    fn generated_stub_covers_every_registered_native_class() {
+    fn generated_stubs_cover_every_registered_native_class() {
         Python::initialize();
         Python::attach(|py| {
             let module = registered_module(py);
             let info = stub_info().unwrap();
-            let source = stub_source(info.modules.get("symbolica.community.hepkit").unwrap());
+            let sources = PyDict::new(py);
+            for file in stub_files(&info).unwrap() {
+                sources.set_item(file.module, file.source).unwrap();
+            }
             let graph = PyModule::new(py, "symbolica.community.graph").unwrap();
             linnet_py::register(&graph).unwrap();
             let locals = PyDict::new(py);
             locals.set_item("fk", module).unwrap();
             locals.set_item("graph", graph).unwrap();
-            locals.set_item("source", source).unwrap();
-            let code = CString::new(
+            locals
+                .set_item("ufo_enabled", cfg!(feature = "ufo"))
+                .unwrap();
+            locals.set_item("sources", sources).unwrap();
+            let code = CString::new(format!(
+                "{SUBMODULE_SURFACE}{}",
                 r#"
 import ast
 
-tree = ast.parse(source)
-stub_classes = {
-    node.name for node in ast.walk(tree)
-    if isinstance(node, ast.ClassDef)
-}
-runtime_classes = {
-    name for name, value in vars(fk).items()
-    if isinstance(value, type) and value.__module__ == fk.__name__
-}
-missing = sorted(runtime_classes - stub_classes)
-assert not missing, f"native classes missing from the generated stub: {missing}"
+assert set(sources) == {fk.__name__, *(f"{fk.__name__}.{name}" for name in SURFACE)}
+trees = {name: ast.parse(source) for name, source in sources.items()}
+for name, tree in trees.items():
+    assert ast.get_docstring(tree), f"{name} stub has no module docstring"
 
-shared_imports = {
-    alias.name: alias.asname
-    for node in tree.body
-    if isinstance(node, ast.ImportFrom) and node.module == graph.__name__
-    for alias in node.names
-    if alias.name in {"Bridges", "Classes"}
+def reexports(tree, module):
+    return {
+        alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module == module
+        for alias in node.names
+        if alias.asname == alias.name
+    }
+
+for short, names in SURFACE.items():
+    submodule = getattr(fk, short)
+    tree = trees[submodule.__name__]
+    stub_classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+    runtime_classes = {
+        name for name, value in vars(submodule).items()
+        if isinstance(value, type) and value.__module__ == submodule.__name__
+    }
+    missing = sorted(runtime_classes - stub_classes)
+    assert not missing, f"{submodule.__name__} classes missing from its stub: {missing}"
+    shared = reexports(tree, graph.__name__)
+    assert shared == (SHARED_GRAPH if short == "diagram" else set()), shared
+    public_classes = {name for name in stub_classes if not name.startswith("_")}
+    assert public_classes | shared == names, sorted((public_classes | shared) ^ names)
+
+package = trees[fk.__name__]
+assert {node.name for node in package.body if isinstance(node, ast.ClassDef)} == {
+    "Symbols", "FeynkitError"
 }
-runtime_shared = {
-    name: value for name, value in vars(fk).items()
-    if name in {"Bridges", "Classes"} and isinstance(value, type)
-}
-assert "Bridges" in runtime_shared
-assert shared_imports == {name: name for name in runtime_shared}
-for name, value in runtime_shared.items():
-    assert value is getattr(graph, name), f"{name} is not the shared graph class"
-"#,
-            )
+assert reexports(package, None) == set(SURFACE)
+for name, short in ENTRY_POINTS.items():
+    assert name in reexports(package, short), f"package stub does not re-export {name}"
+"#
+            ))
             .unwrap();
             py.run(&code, Some(&locals), Some(&locals)).unwrap();
         });
     }
 
     #[test]
-    fn registers_as_a_standalone_community_submodule() {
+    fn registers_domain_submodules_and_headline_entry_points() {
         Python::initialize();
         Python::attach(|py| {
             let module = registered_module(py);
-            for class in [
-                "Model",
-                "Process",
-                "FeynmanDiagram",
-                "TensorReducer",
-                "CffRepresentation",
-                "LtdRepresentation",
-                "FourMomentum",
-                "JetDefinition",
-                "Helicity",
-            ] {
-                assert!(
-                    module.getattr(class).is_ok(),
-                    "missing Python class {class}"
-                );
-            }
-            for removed_function in [
-                "generate_diagrams",
-                "build_cff",
-                "cross_free_family",
-                "cluster_jets",
-                "load_ufo_model",
-            ] {
-                assert!(
-                    module.getattr(removed_function).is_err(),
-                    "redundant module-level function {removed_function} must not be exported"
-                );
-            }
+            let graph = PyModule::new(py, "symbolica.community.graph").unwrap();
+            linnet_py::register(&graph).unwrap();
+            let locals = PyDict::new(py);
+            locals.set_item("fk", module).unwrap();
+            locals.set_item("graph", graph).unwrap();
+            locals
+                .set_item("ufo_enabled", cfg!(feature = "ufo"))
+                .unwrap();
+            let code = CString::new(format!(
+                "{SUBMODULE_SURFACE}{}",
+                r#"
+import sys
+
+expected_package = {"Symbols", "FeynkitError", *SURFACE, *ENTRY_POINTS}
+public = {name for name in vars(fk) if not name.startswith("_")}
+assert public == expected_package, sorted(public ^ expected_package)
+assert set(fk.__all__) == expected_package, sorted(set(fk.__all__) ^ expected_package)
+assert len(fk.__all__) == len(expected_package), fk.__all__
+assert fk.Symbols.__module__ == fk.FeynkitError.__module__ == fk.__name__
+
+owners = {}
+for short, names in SURFACE.items():
+    submodule = getattr(fk, short)
+    assert submodule.__name__ == f"{fk.__name__}.{short}"
+    # Only the installed package wrapper publishes qualified submodule names.
+    assert submodule.__name__ not in sys.modules
+    assert submodule.__doc__ and "Examples" in submodule.__doc__
+    public = {name for name in vars(submodule) if not name.startswith("_")}
+    assert public == names, (short, sorted(public ^ names))
+    for name in names:
+        value = getattr(submodule, name)
+        assert isinstance(value, type), (short, name)
+        if name in SHARED_GRAPH:
+            assert value is getattr(graph, name), f"{name} is not the shared graph class"
+            continue
+        assert value.__module__ == submodule.__name__, (name, value.__module__)
+        assert name not in owners, f"{name} is owned by {owners[name]} and {short}"
+        owners[name] = short
+        if issubclass(value, BaseException):
+            assert issubclass(value, fk.FeynkitError), name
+for name, short in ENTRY_POINTS.items():
+    assert getattr(fk, name) is getattr(getattr(fk, short), name), name
+
+# Moved classes have no deprecated top-level aliases.
+for name in ("TopologyRules", "Veto", "Loops", "CffRepresentation", "ModelError", "Bridges"):
+    assert not hasattr(fk, name), f"{name} must only live in its domain submodule"
+for removed_function in (
+    "generate_diagrams", "build_cff", "cross_free_family", "cluster_jets", "load_ufo_model",
+):
+    assert not hasattr(fk, removed_function), removed_function
+"#
+            ))
+            .unwrap();
+            py.run(&code, Some(&locals), Some(&locals)).unwrap();
         });
     }
 
@@ -698,12 +518,12 @@ scalar = model.particle("scalar_0")
 process = model.process([scalar], [1000, scalar.antiparticle])
 assert isinstance(process, fk.Process)
 assert not hasattr(process, "loop_count")
-restriction = fk.Restrict().only_vertices(["V_3_SCALAR_000"]).exclude_particles([model.particle("scalar_1"),1002])
-topology = fk.TopologyRules(max_vertices=3, bridges=graph.Bridges.one_pi_in_loops(), self_loops=True,
-    self_energies=fk.Veto.all(), tadpoles=fk.Veto.all(), snails=fk.Veto.massless(),
-    fermion_loops=fk.Range.exact(0), factorized_loops=fk.Range.between(0,1))
-request = process.amplitude(loops=fk.Loops.total((0,1)), restrict=restriction, orders=fk.Orders().min("QCD",0), topology=topology)
-generated = request.generate().build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+restriction = fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]).exclude_particles([model.particle("scalar_1"),1002])
+topology = fk.diagram.TopologyRules(max_vertices=3, bridges=graph.Bridges.one_pi_in_loops(), self_loops=True,
+    self_energies=fk.diagram.Veto.all(), tadpoles=fk.diagram.Veto.all(), snails=fk.diagram.Veto.massless(),
+    fermion_loops=fk.diagram.Range.exact(0), factorized_loops=fk.diagram.Range.between(0,1))
+request = process.amplitude_request(loops=fk.diagram.Loops.total((0,1)), restrict=restriction, orders=fk.diagram.Orders().min("QCD",0), topology=topology)
+generated = request.generate_diagrams(name_prefix="D")
 assert len(generated) > 0
 assert generated[0].name == next(iter(generated)).name
 assert generated.report.completed
@@ -755,12 +575,12 @@ assert len(bases[0].edge_signatures) == len(json_diagram.edges)
 assert "Loop-momentum basis" in bases[0]._repr_html_()
 
 external_spatial = [
-    fk.ThreeMomentum(0.0, 0.0, 10.0),
-    fk.ThreeMomentum(0.0, 0.0, 4.0),
-    fk.ThreeMomentum(0.0, 0.0, 6.0),
+    fk.kinematics.ThreeMomentum(0.0, 0.0, 10.0),
+    fk.kinematics.ThreeMomentum(0.0, 0.0, 4.0),
+    fk.kinematics.ThreeMomentum(0.0, 0.0, 6.0),
 ]
 routed = bases[0].route(
-    [fk.ThreeMomentum(1.0, 2.0, 3.0)],
+    [fk.kinematics.ThreeMomentum(1.0, 2.0, 3.0)],
     external_spatial,
 )
 assert set(routed) == {edge.id for edge in json_diagram.edges}
@@ -771,17 +591,17 @@ expression = cff.to_expression()
 assert "Cross-free family" in external_metrics_snapshot(cff.render()).to_html()
 assert "candidate orientations" in cff.report._repr_html_()
 
-momentum = fk.ThreeMomentum(3.0, 4.0, 0.0)
+momentum = fk.kinematics.ThreeMomentum(3.0, 4.0, 0.0)
 assert momentum.on_shell().components() == (5.0, 3.0, 4.0, 0.0)
 assert r"\vec{p}" in momentum._repr_latex_()
 assert r"p^\mu" in momentum.on_shell()._repr_latex_()
-rotated = fk.Rotation.quarter_turn(fk.Axis.Z).apply_three(
-    fk.ThreeMomentum(1.0, 0.0, 0.0)
+rotated = fk.kinematics.Rotation.quarter_turn(fk.kinematics.Axis.Z).apply_three(
+    fk.kinematics.ThreeMomentum(1.0, 0.0, 0.0)
 )
 assert abs(rotated.px) < 1.0e-12
 assert abs(rotated.py - 1.0) < 1.0e-12
 
-clustered = fk.JetDefinition.anti_kt(0.4).cluster([
+clustered = fk.kinematics.JetDefinition.anti_kt(0.4).cluster([
     fk.FourMomentum(10.0, 10.0, 0.0, 0.0),
     fk.FourMomentum(5.0, 5.0, 0.0, 0.0),
 ])
@@ -834,28 +654,29 @@ def assert_feynkit_error(error_type, operation):
         operation()
     except error_type as error:
         assert isinstance(error, fk.FeynkitError)
-        assert type(error).__module__ == "symbolica.community.hepkit"
+        assert type(error).__module__ == error_type.__module__
+        assert error_type.__module__.startswith(fk.__name__ + ".")
     else:
         raise AssertionError(f"{error_type.__name__} was not raised")
 
-assert_feynkit_error(fk.ModelError, lambda: fk.Model.from_json("{}"))
+assert_feynkit_error(fk.model.ModelError, lambda: fk.Model.from_json("{}"))
 assert_feynkit_error(
-    fk.GenerationError,
+    fk.diagram.GenerationError,
     lambda: model.process(["missing_particle"], []),
 )
 assert_feynkit_error(
-    fk.DiagramError,
+    fk.diagram.DiagramError,
     lambda: fk.FeynmanDiagram.from_json(model, "{}"),
 )
 assert_feynkit_error(
-    fk.KinematicsError,
-    lambda: fk.Boost(fk.ThreeMomentum(1.0, 0.0, 0.0)),
+    fk.kinematics.KinematicsError,
+    lambda: fk.kinematics.Boost(fk.kinematics.ThreeMomentum(1.0, 0.0, 0.0)),
 )
 
 
-topology = fk.TopologyRules(max_vertices=3, bridges=graph.Bridges.one_pi_in_loops(),
-    self_energies=fk.Veto.massless(), tadpoles=fk.Veto.massless(), snails=fk.Veto.massive(),
-    fermion_loops=fk.Range.between(0,1), factorized_loops=fk.Range.between(0,1))
+topology = fk.diagram.TopologyRules(max_vertices=3, bridges=graph.Bridges.one_pi_in_loops(),
+    self_energies=fk.diagram.Veto.massless(), tadpoles=fk.diagram.Veto.massless(), snails=fk.diagram.Veto.massive(),
+    fermion_loops=fk.diagram.Range.between(0,1), factorized_loops=fk.diagram.Range.between(0,1))
 grouping_arguments = dict(
     numerical_sample_seed=7, number_of_numerical_samples=11,
     differentiate_particle_masses_only=False, fully_numerical_substitution=True,
@@ -864,52 +685,53 @@ grouping_arguments = dict(
 assert not hasattr(fk, "GenerationOptions")
 assert not hasattr(fk, "GenerationSettings")
 amplitude = model.process(["scalar_0"],["scalar_0","scalar_0"])
-restriction = fk.Restrict().only_vertices(["V_3_SCALAR_000"])
-request = amplitude.amplitude(loops=fk.Loops.total(0), restrict=restriction, topology=topology, orders=fk.Orders().min("QCD",0))
+restriction = fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"])
+request = amplitude.amplitude_request(loops=0, restrict=restriction, topology=topology, orders=fk.diagram.Orders().min("QCD",0))
 assert request.generate().report.completed
 for mode in ("none","identical","up_to_sign","up_to_scalar"):
-    assert request.generate().build().group(fk.Grouping(mode,**grouping_arguments)).report.completed
+    assert request.generate_diagrams().group(fk.diagram.Grouping(mode,**grouping_arguments)).report.completed
+    assert request.generate_diagrams().group(mode).report.completed
 # Contradictory constraints remain explicit empty requests, rather than clearing filters.
 for empty_topology in (
-    fk.TopologyRules(max_vertices=3, fermion_loops=fk.Range.between(2,1)),
-    fk.TopologyRules(max_vertices=3, factorized_loops=fk.Range.between(2,1)),
+    fk.diagram.TopologyRules(max_vertices=3, fermion_loops=fk.diagram.Range.between(2,1)),
+    fk.diagram.TopologyRules(max_vertices=3, factorized_loops=fk.diagram.Range.between(2,1)),
 ):
-    assert len(amplitude.amplitude(loops=fk.Loops.total(0),restrict=restriction,topology=empty_topology).generate()) == 0
+    assert len(amplitude.amplitude_request(loops=0,restrict=restriction,topology=empty_topology).generate()) == 0
 for cuts in (
-    fk.Cuts(blobs=fk.Range.between(0,1)), fk.Cuts(spectators=fk.Range.between(0,1)),
-    fk.Cuts(amplitude=fk.CutAmplitude(orders=fk.Orders().min("QCD",0))),
-    fk.Cuts(amplitude=fk.CutAmplitude(loops=fk.Range.between(0,1))),
+    fk.diagram.Cuts(blobs=fk.diagram.Range.between(0,1)), fk.diagram.Cuts(spectators=fk.diagram.Range.between(0,1)),
+    fk.diagram.Cuts(amplitude=fk.diagram.CutAmplitude(orders=fk.diagram.Orders().min("QCD",0))),
+    fk.diagram.Cuts(amplitude=fk.diagram.CutAmplitude(loops=fk.diagram.Range.between(0,1))),
 ):
     # Amplitude Process has no cuts argument; the typed request prevents this misuse.
     try:
-        amplitude.amplitude(loops=fk.Loops.total(0),cuts=cuts)
+        amplitude.amplitude_request(loops=0,cuts=cuts)
     except TypeError:
         pass
     else:
         raise AssertionError("amplitude accepted cross-section cut options")
 for loop_range in ((2,1),(0,None)):
     try:
-        fk.Loops.total(loop_range)
+        fk.diagram.Loops.total(loop_range)
     except ValueError:
         pass
     else:
         raise AssertionError("invalid loop range was accepted")
-exact_orders = fk.Orders().exact("QCD",1)
-exact = amplitude.amplitude(loops=fk.Loops.total(0),restrict=restriction,orders=exact_orders).generate().build()
-ranged = amplitude.amplitude(loops=fk.Loops.total(0),restrict=restriction,orders=fk.Orders(plain={"QCD":fk.Range.between(1,1)})).generate().build()
+exact_orders = fk.diagram.Orders().exact("QCD",1)
+exact = amplitude.generate_diagrams(loops=0,restrict=restriction,orders=exact_orders)
+ranged = amplitude.generate_diagrams(loops=0,restrict=restriction,orders=fk.diagram.Orders(plain={"QCD":fk.diagram.Range.between(1,1)}))
 assert len(exact) > 0
 assert [d.id for d in exact] == [d.id for d in ranged]
-assert [d.id for d in amplitude.amplitude(loops=fk.Loops.total(0),restrict=restriction,orders=exact_orders).generate().build()] == [d.id for d in exact]
-assert len(amplitude.amplitude(loops=fk.Loops.total(0),restrict=restriction,orders=fk.Orders().exact("QCD",0)).generate()) == 0
-assert len(amplitude.amplitude(loops=fk.Loops.total(0),restrict=restriction.exclude_particles(["scalar_0"])).generate()) == 0
-assert len(amplitude.amplitude(loops=fk.Loops.total(0),restrict=restriction.exclude_vertices(["V_3_SCALAR_000"])).generate()) == 0
-assert len(exact.select(fk.Selection(select=[exact[0]]))) == 1
-assert len(exact.select(fk.Selection(veto=[d.id for d in exact]))) == 0
+assert [d.id for d in amplitude.generate_diagrams(loops=0,restrict=restriction,orders=exact_orders)] == [d.id for d in exact]
+assert len(amplitude.amplitude_request(loops=0,restrict=restriction,orders=fk.diagram.Orders().exact("QCD",0)).generate()) == 0
+assert len(amplitude.amplitude_request(loops=0,restrict=restriction.exclude_particles(["scalar_0"])).generate()) == 0
+assert len(amplitude.amplitude_request(loops=0,restrict=restriction.exclude_vertices(["V_3_SCALAR_000"])).generate()) == 0
+assert len(exact.select(fk.diagram.Selection(select=[exact[0]]))) == 1
+assert len(exact.select(fk.diagram.Selection(veto=[d.id for d in exact]))) == 0
 for make in (
-    lambda: amplitude.amplitude(loops=fk.Loops.total(0),options=None),
-    lambda: amplitude.amplitude(loops=fk.Loops.total(0),coupling_order={"QCD":0}),
-    lambda: fk.Orders().exact("QCD",True),
-    lambda: fk.Range.exact(True),
+    lambda: amplitude.amplitude_request(loops=0,options=None),
+    lambda: amplitude.amplitude_request(loops=0,coupling_order={"QCD":0}),
+    lambda: fk.diagram.Orders().exact("QCD",True),
+    lambda: fk.diagram.Range.exact(True),
 ):
     try:
         make()
@@ -917,13 +739,13 @@ for make in (
         pass
     else:
         raise AssertionError("invalid generation keyword/type was accepted")
-assert_feynkit_error(fk.GenerationError,lambda: amplitude.amplitude(loops=fk.Loops.total(0),orders=fk.Orders().perturbative("QCD",1)))
-token = fk.CancellationToken()
+assert_feynkit_error(fk.diagram.GenerationError,lambda: amplitude.amplitude_request(loops=0,orders=fk.diagram.Orders().perturbative("QCD",1)))
+token = fk.diagram.CancellationToken()
 token.cancel()
-assert not request.generate(run=fk.Run(cancellation=token)).report.completed
-loop_topology=fk.TopologyRules(max_vertices=3,bridges=graph.Bridges.one_pi_in_loops(),self_energies=fk.Veto.all(),tadpoles=fk.Veto.all(),snails=fk.Veto.massless())
-diagram = amplitude.amplitude(loops=fk.Loops.total(1),restrict=restriction,topology=loop_topology).generate().build()[0]
-assert_feynkit_error(fk.CffError,lambda:diagram.integrate_energy(method="cff",max_orientations=0))
+assert not request.generate(run=fk.diagram.Run(cancellation=token)).report.completed
+loop_topology=fk.diagram.TopologyRules(max_vertices=3,bridges=graph.Bridges.one_pi_in_loops(),self_energies=fk.diagram.Veto.all(),tadpoles=fk.diagram.Veto.all(),snails=fk.diagram.Veto.massless())
+diagram = amplitude.generate_diagrams(loops=1,restrict=restriction,topology=loop_topology)[0]
+assert_feynkit_error(fk.energy.CffError,lambda:diagram.integrate_energy(method="cff",max_orientations=0))
 
 assert "_gammaloop" not in sys.modules
 "#,
@@ -935,110 +757,5 @@ assert "_gammaloop" not in sys.modules
 
             py.run(&code, Some(&locals), Some(&locals)).unwrap();
         });
-    }
-
-    #[cfg(feature = "python-stubs")]
-    #[test]
-    fn documentation_audit_accepts_documented_classes_methods_and_accessors() {
-        validate_stub_documentation(
-            r#"
-class Diagram:
-    """A diagram.
-
-    Examples
-    --------
-    >>> diagram = model.process([], []).amplitude(loops=hep.Loops.total(2)).generate().build()[0]
-    """
-
-    @property
-    def loops(self) -> int:
-        """Return the loop count.
-
-        Examples
-        --------
-        >>> diagram.loops
-        1
-        """
-        ...
-
-    def render(self, width: int) -> str:
-        """Render the diagram.
-
-        Examples
-        --------
-        >>> diagram.render(640)
-
-        Parameters
-        ----------
-        width : int
-            Target width.
-        """
-        ...
-"#,
-        )
-        .unwrap();
-    }
-
-    #[cfg(feature = "python-stubs")]
-    #[test]
-    fn documentation_audit_rejects_undocumented_accessors() {
-        let error = validate_stub_documentation(
-            r#"
-class Diagram:
-    """A diagram.
-
-    Examples
-    --------
-    >>> diagram
-    """
-
-    @property
-    def loops(self) -> int: ...
-"#,
-        )
-        .unwrap_err();
-
-        assert!(
-            error
-                .to_string()
-                .contains("callable loops has no documentation")
-        );
-    }
-
-    #[cfg(feature = "python-stubs")]
-    #[test]
-    fn documentation_audit_rejects_missing_parameter_entries() {
-        let error = validate_stub_documentation(
-            r#"
-class Generator:
-    """A generator.
-
-    Examples
-    --------
-    >>> generator.generate(diagram, options)
-    """
-
-    def generate(self, diagram: object, options: object) -> object:
-        """Generate diagrams.
-
-        Examples
-        --------
-        >>> generator.generate(diagram, options)
-
-        Parameters
-        ----------
-        diagram : object
-            Diagram to process.
-        """
-        ...
-"#,
-        )
-        .unwrap_err();
-
-        assert!(
-            error
-                .to_string()
-                .contains("callable generate omits parameters: options")
-        );
     }
 }

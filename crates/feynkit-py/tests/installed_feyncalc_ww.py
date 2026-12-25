@@ -13,15 +13,11 @@ vertices = [
     for v in model.vertex_rules
     if set(v.particles) <= {"e-", "e+", "a", "Z", "W-", "W+", "ve", "ve~", "H"}
 ]
-generated = (
-    model.process([11, -11], [-24, 24])
-    .amplitude(
-        loops=hep.Loops.total(0),
-        restrict=hep.Restrict().only_vertices(vertices),
-        topology=hep.TopologyRules(max_vertices=2),
-    )
-    .generate()
-    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+generated = model.process([11, -11], [-24, 24]).generate_diagrams(
+    loops=hep.diagram.Loops.total(0),
+    restrict=hep.diagram.Restrict().only_vertices(vertices),
+    topology=hep.diagram.TopologyRules(max_vertices=2),
+    name_prefix="D",
 )
 assert len(generated.diagrams) == 4
 assert {d.internal_edges[0].particle_pdg for d in generated.diagrams} == {

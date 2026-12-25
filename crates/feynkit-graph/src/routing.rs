@@ -2048,6 +2048,39 @@ impl crate::LoopMomentumBasis {
     /// used by numerical routing, retaining any tensor indices on that momentum.
     pub fn momentum_replacements(&self) -> Vec<Replacement> {
         let arguments = symbol!("feynkit_graph::routing_arguments___");
+        self.edge_momenta_with_args(&[Atom::var(arguments)])
+            .map(|(edge, routed)| {
+                Replacement::new(
+                    function!(kinematics_symbols::momentum(), edge.0, arguments).to_pattern(),
+                    routed.to_pattern(),
+                )
+            })
+            .collect()
+    }
+
+    /// Route each unindexed edge momentum `Q(e)` in edge order, as
+    /// [`Self::route_expression`] does, without matching it against the
+    /// replacements of every edge.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use feynkit_graph::LoopMomentumBasis;
+    ///
+    /// fn collect_momenta(basis: &LoopMomentumBasis) -> usize {
+    ///     basis.routed_edge_momenta().count()
+    /// }
+    /// ```
+    pub fn routed_edge_momenta(&self) -> impl Iterator<Item = (EdgeId, Atom)> + '_ {
+        self.edge_momenta_with_args(&[])
+    }
+
+    /// Express each edge momentum in loop and external coordinates, passing
+    /// `args` to every coordinate momentum.
+    fn edge_momenta_with_args<'a>(
+        &'a self,
+        args: &'a [Atom],
+    ) -> impl Iterator<Item = (EdgeId, Atom)> + 'a {
         let loop_edges = self
             .loop_edges
             .iter()
@@ -2058,30 +2091,23 @@ impl crate::LoopMomentumBasis {
             .iter()
             .map(|edge| EdgeIndex(edge.0))
             .collect::<Vec<_>>();
-        let args = [Atom::var(arguments)];
-        self.edge_signatures
-            .iter()
-            .map(|(edge, signature)| {
-                let internal = MomentumBasis::signature_atom(
-                    &signature.loops,
-                    &loop_edges,
-                    kinematics_symbols::loop_momentum(),
-                    &args,
-                    false,
-                );
-                let external = MomentumBasis::signature_atom(
-                    &signature.external,
-                    &external_edges,
-                    kinematics_symbols::external_momentum(),
-                    &args,
-                    false,
-                );
-                Replacement::new(
-                    function!(kinematics_symbols::momentum(), edge.0, arguments).to_pattern(),
-                    (internal + external).to_pattern(),
-                )
-            })
-            .collect()
+        self.edge_signatures.iter().map(move |(edge, signature)| {
+            let internal = MomentumBasis::signature_atom(
+                &signature.loops,
+                &loop_edges,
+                kinematics_symbols::loop_momentum(),
+                args,
+                false,
+            );
+            let external = MomentumBasis::signature_atom(
+                &signature.external,
+                &external_edges,
+                kinematics_symbols::external_momentum(),
+                args,
+                false,
+            );
+            (*edge, internal + external)
+        })
     }
 
     /// Route momenta and collect numerical multiples of sums without

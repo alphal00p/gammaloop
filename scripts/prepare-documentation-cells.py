@@ -17,6 +17,28 @@ import zipfile
 from pathlib import Path
 
 FENCES = re.compile(r"```(python|py|typst|typ)\n([\s\S]*?)```", re.MULTILINE)
+# Domain submodules of ``symbolica.community.hepkit``. ``feynkit-community.pyi``
+# documents the package front door and ``hepkit-<name>.pyi`` each submodule.
+HEPKIT_SUBMODULES = (
+    "model",
+    "ufo",
+    "diagram",
+    "amplitude",
+    "kinematics",
+    "observables",
+    "energy",
+    "integrals",
+    "tensor",
+)
+# Generated API stubs under ``docs/api/python`` and their owning products.
+PYTHON_REFERENCE_STUBS = {
+    "linnet-graph": "linnet",
+    "feynkit-community": "feynkit",
+    **{f"hepkit-{name}": "feynkit" for name in HEPKIT_SUBMODULES},
+    "spynso3": "spenso",
+    "vakint-community": "vakint",
+    "gammaloop-python": "gammaloop",
+}
 
 
 def inventory(root):
@@ -68,14 +90,7 @@ def python_examples(content):
 def python_reference_inventory(root):
     """Retain exported API docstrings and their explicitly named class setup."""
     entries = []
-    modules = {
-        "linnet-graph": "linnet",
-        "feynkit-community": "feynkit",
-        "spynso3": "spenso",
-        "vakint-community": "vakint",
-        "gammaloop-python": "gammaloop",
-    }
-    for stub, product in modules.items():
+    for stub, product in PYTHON_REFERENCE_STUBS.items():
         path = root / f"docs/api/python/{stub}.pyi"
         tree = ast.parse(path.read_text())
         classes = {
@@ -322,6 +337,13 @@ def build_type_stubs(root, wheel, symbolica_stub):
         (
             "docs/api/python/feynkit-community.pyi",
             "symbolica/community/hepkit/__init__.pyi",
+        ),
+        *(
+            (
+                f"docs/api/python/hepkit-{name}.pyi",
+                f"symbolica/community/hepkit/{name}.pyi",
+            )
+            for name in HEPKIT_SUBMODULES
         ),
         ("docs/api/python/spynso3.pyi", "symbolica/community/tensor/__init__.pyi"),
     ):

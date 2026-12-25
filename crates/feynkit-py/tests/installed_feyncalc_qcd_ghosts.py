@@ -26,15 +26,11 @@ for outgoing, vertices, count in (
     ([-9000005, 9000005], ["V_76", "V_35"], 1),
     ([21, 21], ["V_76", "V_36"], 3),
 ):
-    generated = (
-        model.process([5, -5], outgoing)
-        .amplitude(
-            loops=fk.Loops.total(0),
-            restrict=fk.Restrict().only_vertices(vertices),
-            topology=fk.TopologyRules(max_vertices=2),
-        )
-        .generate()
-        .build(fk.NumeratorOptions(naming=fk.Naming.named("D")))
+    generated = model.process([5, -5], outgoing).generate_diagrams(
+        loops=fk.diagram.Loops.total(0),
+        restrict=fk.diagram.Restrict().only_vertices(vertices),
+        topology=fk.diagram.TopologyRules(max_vertices=2),
+        name_prefix="D",
     )
     assert len(generated.diagrams) == count
     generated_channels.append(generated)

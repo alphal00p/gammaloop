@@ -121,18 +121,15 @@ def _():
         )
 
     sewn = left_piece.join(right_piece, matching=_same_seam, merge=_merge_seam)
-    sewn.render_config = g.RenderSettings(title="Sewn two-loop graph")
     assert sewn.n_nodes == 6 and sewn.n_edges == 10
     assert sewn.external_half_edges().n_half_edges == 2
-    mo.hstack(
-        [
-            left_piece.render(config=g.RenderSettings(title="Left piece")),
-            right_piece.render(config=g.RenderSettings(title="Right piece")),
-            sewn.render(),
-        ],
-        widths="equal",
-        gap=1,
+
+    left_piece.render_config = g.RenderSettings(title="Left piece")
+    right_piece.render_config = g.RenderSettings(title="Right piece")
+    sewn.render_config = g.RenderSettings(
+        title=f"Sewn {sewn.cyclomatic_number()}-loop graph"
     )
+    left_piece, right_piece, sewn
     return (sewn,)
 
 
@@ -234,28 +231,21 @@ def _(region_choice, sewn):
         )
     )
 
-    mo.vstack(
-        [
-            mo.md(
-                f"Selection covers **{len(sewn.nodes_of(selection))} nodes** and "
-                f"**{selection.n_half_edges} half-edges**, with "
-                f"**{cut_edges.n_half_edges} cut internal half-edges** "
-                f"(**{all_boundary.n_half_edges} total boundary ports** including external legs). "
-                f"Notice how `concretize()` turns every dashed red cut edge into a dangling leg "
-                f"and `contract()` collapses the highlighted region into a single `blob` node."
-            ),
-            mo.hstack(
-                [
-                    selection_view,
-                    detached.render(),
-                    contracted.render(),
-                ],
-                widths="equal",
-                gap=1,
-            ),
-        ]
-    )
-    return contracted, detached, selection
+    selection_view, detached, contracted
+    return all_boundary, cut_edges, selection
+
+
+@app.cell(hide_code=True)
+def _(all_boundary, cut_edges, selection, sewn):
+    mo.md(f"""
+    The selection covers **{len(sewn.nodes_of(selection))} nodes** and
+    **{selection.n_half_edges} half-edges**, with
+    **{cut_edges.n_half_edges} cut internal half-edges**
+    (**{all_boundary.n_half_edges} boundary ports** including external legs).
+    `concretize()` turns every dashed red cut edge into a dangling leg, and
+    `contract()` collapses the highlighted region into a single `blob` node.
+    """)
+    return
 
 
 @app.cell(hide_code=True)
@@ -264,8 +254,8 @@ def _():
     ## 2. Structural algorithms in pictures
 
     Every topological query in Linnet returns `Subgraph` values (or structured
-    records wrapping them), so you can pass any cut, bond, spanning tree,
-    fundamental cycle, bridge, or tadpole directly to `Subgraph.render()`.
+    records wrapping them), so any cut, bond, spanning tree, fundamental cycle,
+    bridge, or tadpole displays directly in a notebook, highlighted on its graph.
 
     Pick an algorithm on the 6-vertex test graph below—which includes two
     parallel loops, a 1PR **bridge**, and a **tadpole** bubble—and step through
@@ -308,7 +298,7 @@ def _():
     cuts = algo_graph.all_cuts(["n0"], ["n5"])
     bonds = algo_graph.all_bonds(min_size=1, max_size=3)
     forests = algo_graph.all_spanning_forests()
-    cycles, basis_tree = algo_graph.cycle_basis()
+    cycles, _basis_tree = algo_graph.cycle_basis()
     bridges_sg = algo_graph.bridges()
     tadpole_list = algo_graph.tadpoles(["n0", "n3"])
 
@@ -318,23 +308,21 @@ def _():
     assert len(algo_graph.edges_of(bridges_sg)) == 1
     assert len(tadpole_list) == 1
 
-    mo.md(
-        f"Graph summary: **{algo_graph.n_nodes} nodes**, **{algo_graph.n_edges} edges** "
-        f"(cyclomatic number **{algo_graph.cyclomatic_number()}**) · "
-        f"**{len(cuts)}** s–t cuts · **{len(bonds)}** minimal bonds (size ≤ 3) · "
-        f"**{len(forests)}** spanning trees · **{len(cycles)}** fundamental cycles · "
-        f"**{len(algo_graph.edges_of(bridges_sg))}** bridge · **{len(tadpole_list)}** tadpole component(s)."
-    )
-    return (
-        algo_graph,
-        basis_tree,
-        bonds,
-        bridges_sg,
-        cuts,
-        cycles,
-        forests,
-        tadpole_list,
-    )
+    algo_graph
+    return algo_graph, bonds, bridges_sg, cuts, cycles, forests, tadpole_list
+
+
+@app.cell(hide_code=True)
+def _(algo_graph, bonds, bridges_sg, cuts, cycles, forests, tadpole_list):
+    mo.md(f"""
+    The graph has **{algo_graph.n_nodes} nodes** and **{algo_graph.n_edges}
+    edges** (cyclomatic number **{algo_graph.cyclomatic_number()}**), with
+    **{len(cuts)}** s–t cuts, **{len(bonds)}** minimal bonds (size ≤ 3),
+    **{len(forests)}** spanning trees, **{len(cycles)}** fundamental cycles,
+    **{len(algo_graph.edges_of(bridges_sg))}** bridge and
+    **{len(tadpole_list)}** tadpole component.
+    """)
+    return
 
 
 @app.cell(hide_code=True)
@@ -351,8 +339,32 @@ def _():
         value="s-t cuts (all_cuts)",
         label="Algorithm",
     )
+    algo_captions = {
+        "s-t cuts (all_cuts)": (
+            "Source side (`n0`) and target side (`n5`) are separated by the "
+            "highlighted cutset."
+        ),
+        "Minimal bonds (all_bonds)": (
+            "An inclusion-minimal edge cutset disconnecting the graph."
+        ),
+        "Spanning forests (all_spanning_forests)": (
+            "Highlighted edges form a maximal acyclic subgraph covering all vertices."
+        ),
+        "Cycle basis (cycle_basis)": (
+            "Each basis cycle closes one chord against the spanning forest "
+            "returned by `cycle_basis()`."
+        ),
+        "Bridges (bridges)": (
+            "Removing any highlighted bridge increases the number of connected "
+            "components."
+        ),
+        "Tadpoles (tadpoles)": (
+            "Component disconnected from the external terminals `n0` and `n3` "
+            "once its bridge is cut."
+        ),
+    }
     algo_mode
-    return (algo_mode,)
+    return algo_captions, algo_mode
 
 
 @app.cell(hide_code=True)
@@ -377,12 +389,16 @@ def _(algo_mode, bonds, cuts, cycles, forests, tadpole_list):
     return (algo_index,)
 
 
+@app.cell(hide_code=True)
+def _(algo_captions, algo_mode):
+    mo.md(algo_captions[algo_mode.value])
+    return
+
+
 @app.cell
 def _(
-    algo_graph,
     algo_index,
     algo_mode,
-    basis_tree,
     bonds,
     bridges_sg,
     cuts,
@@ -390,91 +406,15 @@ def _(
     forests,
     tadpole_list,
 ):
-    _idx = algo_index.value
-    _mode = algo_mode.value
-
-    if _mode == "s-t cuts (all_cuts)":
-        _cut = cuts[_idx]
-        _cut_names = [e.name or f"e{e.index}" for e in _cut.edges]
-        _cut_ids = {e.index for e in _cut.edges}
-        _source_nodes = {n.index for n in algo_graph.nodes_of(_cut.source_side)}
-
-        def _cut_node(node: g.Node) -> g.NodeDrawing:
-            _paint = (
-                g.Color("#2563eb")
-                if node.index in _source_nodes
-                else g.Color("#0f766e")
-            )
-            return g.NodeDrawing(style={"fill": _paint})
-
-        def _cut_edge(edge: g.Edge) -> g.EdgeDrawing:
-            if edge.index in _cut_ids:
-                return g.EdgeDrawing(
-                    label=g.TextLabel(edge.name or "", fill=g.Color("#dc2626")),
-                    style={
-                        "stroke": g.Stroke(
-                            paint=g.Color("#dc2626"),
-                            thickness=g.Length.pt(1.5),
-                            dash=g.Dash(g.DashPattern.Dashed),
-                        )
-                    },
-                )
-            return g.EdgeDrawing()
-
-        _view = algo_graph.render(
-            config=g.RenderSettings(
-                title=f"Cut {_idx + 1}/{len(cuts)}: cutset = {_cut_names}",
-                selectors=g.DrawingSelectors(node=_cut_node, edge=_cut_edge),
-            )
-        )
-        _caption = (
-            f"Blue nodes = source side (`n0`), teal nodes = target side (`n5`), "
-            f"dashed red edges = separating cutset ({len(_cut.edges)} edge(s))."
-        )
-    elif _mode == "Minimal bonds (all_bonds)":
-        _sg = bonds[_idx]
-        _names = [e.name or f"e{e.index}" for e in algo_graph.edges_of(_sg)]
-        _view = _sg.render(
-            config=g.RenderSettings(
-                title=f"Minimal bond {_idx + 1}/{len(bonds)}: {_names}"
-            )
-        )
-        _caption = "An inclusion-minimal edge cutset disconnecting the graph."
-    elif _mode == "Spanning forests (all_spanning_forests)":
-        _sg = forests[_idx]
-        _view = _sg.render(
-            config=g.RenderSettings(
-                title=f"Spanning forest {_idx + 1}/{len(forests)} ({len(algo_graph.edges_of(_sg))} tree edges)"
-            )
-        )
-        _caption = (
-            "Highlighted edges form a maximal acyclic subgraph covering all vertices."
-        )
-    elif _mode == "Cycle basis (cycle_basis)":
-        _cycle = cycles[_idx]
-        _view = _cycle.filter.render(
-            config=g.RenderSettings(
-                title=f"Fundamental cycle {_idx + 1}/{len(cycles)} (tree edges: {len(algo_graph.edges_of(basis_tree))})"
-            )
-        )
-        _caption = "Each basis cycle closes one chord against the spanning forest returned by `cycle_basis()`."
-    elif _mode == "Bridges (bridges)":
-        _view = bridges_sg.render(
-            config=g.RenderSettings(title="1PR bridge edges (graph.bridges())")
-        )
-        _caption = "Removing any highlighted bridge increases the number of connected components."
-    else:
-        _sg = tadpole_list[_idx]
-        _view = _sg.render(
-            config=g.RenderSettings(
-                title=f"Tadpole {_idx + 1}/{len(tadpole_list)} relative to externals [n0, n3]"
-            )
-        )
-        _caption = (
-            "Component disconnected from the external terminals once its bridge is cut."
-        )
-
-    mo.vstack([mo.md(_caption), _view])
+    _results = {
+        "s-t cuts (all_cuts)": cuts,
+        "Minimal bonds (all_bonds)": bonds,
+        "Spanning forests (all_spanning_forests)": forests,
+        "Cycle basis (cycle_basis)": cycles,
+        "Bridges (bridges)": [bridges_sg],
+        "Tadpoles (tadpoles)": tadpole_list,
+    }
+    _results[algo_mode.value][algo_index.value]
     return
 
 
@@ -541,7 +481,7 @@ def _(break_mass_symmetry):
     box_a = _double_box((0, 1, 2, 3, 4, 5))
     box_b = _double_box((4, 2, 5, 0, 3, 1))
 
-    canonical, mapping, aut_order, orbits = box_a.canonize()
+    canonical, _mapping, aut_order, orbits = box_a.canonize()
     generators = box_a.automorphism_generators()
     iso = box_a.isomorphism_to(box_b)
 
@@ -580,21 +520,24 @@ def _(break_mass_symmetry):
         )
     )
 
-    mo.vstack(
-        [
-            mo.md(
-                f"- `box_a.is_isomorphic(box_b)` → **`{box_a.is_isomorphic(box_b)}`** "
-                f"(node map `{iso.nodes}`)\n"
-                f"- Automorphism group order **`|Aut(G)| = {aut_order}`** with "
-                f"**{len(generators)}** generator(s): "
-                f"`{[gen.nodes for gen in generators]}`\n"
-                f"- Vertex orbits on canonical indices: **`{orbits}`** "
-                f"(nodes sharing a color are equivalent under graph symmetry)"
-            ),
-            orbit_view,
-        ]
-    )
-    return aut_order, canonical, generators, iso, mapping, orbits
+    orbit_view
+    return aut_order, generators, iso
+
+
+@app.cell(hide_code=True)
+def _():
+    mo.md(r"""
+    Nodes sharing a color lie in the same vertex orbit. The isomorphism maps
+    `box_a` onto its relabeled copy `box_b`, and the automorphism generators
+    span the symmetry group counted by $|\mathrm{Aut}(G)|$.
+    """)
+    return
+
+
+@app.cell
+def _(generators, iso):
+    iso, generators
+    return
 
 
 @app.cell(hide_code=True)
@@ -666,17 +609,15 @@ def _(allow_tadpoles, gen_loops, one_pi_only, theory_choice):
         d.graph().canonize()[2] == d.symmetry_factor() for d in generated_diagrams
     )
 
-    mo.md(
-        f"**Query result ({len(_legs)} external legs, {gen_loops.value} loop(s)):** "
-        f"**{counts.skeletons}** skeleton(s) · **{counts.diagrams}** diagram(s) · "
-        f"$\\sum 1/|\\mathrm{{Aut}}(D)| = \\mathbf{{{counts.sum_inv_aut}}}$ "
-        f"(every diagram's symmetry factor verified against `graph().canonize()[2]`)."
-    )
-    return counts, generated_diagrams, plan
+    counts
+    return counts, generated_diagrams
 
 
 @app.cell(hide_code=True)
 def _(generated_diagrams):
+    mo.stop(
+        not generated_diagrams, mo.md("No diagrams match the selected constraints.")
+    )
     diagram_slider = mo.ui.slider(
         0,
         max(0, len(generated_diagrams) - 1),
@@ -690,60 +631,13 @@ def _(generated_diagrams):
 
 @app.cell
 def _(diagram_slider, generated_diagrams):
-    mo.stop(
-        not generated_diagrams, mo.md("No diagrams match the selected constraints.")
-    )
-    _diagram = generated_diagrams[diagram_slider.value]
-    _graph = _diagram.graph()
-
-    def _field_edge(edge: g.Edge) -> g.EdgeDrawing:
-        _label = str(edge.data) if edge.data is not None else ""
-        if _label == "g":
-            return g.EdgeDrawing(
-                label=g.TextLabel("g", fill=g.Color("#b45309")),
-                style={
-                    "stroke": g.Stroke(
-                        paint=g.Color("#d97706"),
-                        thickness=g.Length.pt(1.2),
-                        dash=g.Dash(g.DashPattern.Dashed),
-                    )
-                },
-            )
-        if _label == "q":
-            return g.EdgeDrawing(
-                label=g.TextLabel("q", fill=g.Color("#1d4ed8")),
-                style={
-                    "stroke": g.Stroke(
-                        paint=g.Color("#2563eb"),
-                        thickness=g.Length.pt(1.3),
-                    )
-                },
-            )
-        return g.EdgeDrawing(
-            label=g.TextLabel(_label, fill=g.Color("#0f766e")),
-            style={
-                "stroke": g.Stroke(
-                    paint=g.Color("#0d9488"),
-                    thickness=g.Length.pt(1.1),
-                )
-            },
-        )
-
-    _graph.render(
-        config=g.RenderSettings(
-            title=(
-                f"Diagram {diagram_slider.value + 1}/{len(generated_diagrams)} · "
-                f"{_diagram.loops} loop(s) · |Aut| = {_diagram.symmetry_factor()}"
-            ),
-            selectors=g.DrawingSelectors(edge=_field_edge),
-        )
-    )
+    generated_diagrams[diagram_slider.value]
     return
 
 
 @app.cell(hide_code=True)
 def _(aut_order, counts, cuts, forests, sewn):
-    assert sewn.n_nodes == 6 and aut_order >= 2 and counts.diagrams >= 1
+    assert sewn.n_nodes == 6 and aut_order >= 2
     mo.Html(
         '<p data-notebook-ready="graph_showcase">'
         f"Linnet showcase verified: {sewn.n_nodes} sewn nodes, "

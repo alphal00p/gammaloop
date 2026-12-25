@@ -1,26 +1,25 @@
-use std::{
-    collections::BTreeSet,
-    env,
-    ffi::OsStr,
-    fs, io,
-    path::{Component, Path, PathBuf},
-    process::Command,
-    sync::mpsc::{self, Receiver, RecvTimeoutError},
-    time::{Duration, Instant},
-};
+use std::collections::BTreeSet;
+use std::env;
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::sync::mpsc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use eyre::{Context, ContextCompat, Result, bail, ensure};
-use notify::{
-    Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
-    event::{MetadataKind, ModifyKind},
-};
+use notify::event::{MetadataKind, ModifyKind};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tempfile::{Builder as TempDirBuilder, TempDir};
 
+use super::server::LiveServer;
+use super::typst_render::PersistentTypstRenderer;
 use super::{
-    BuildChannel, BuildRequest, ComponentCatalogCache, ReferencePageCache, RustdocCacheMode,
-    typst_render::PersistentTypstRenderer,
+    BuildChannel, BuildRequest, ComponentCatalogCache, ComponentConfig, ReferencePageCache,
+    RustdocCacheMode, SiteBuilder, absolute_from, copy_tree,
 };
-use super::{SiteBuilder, absolute_from, copy_tree, server::LiveServer};
 
 const QUIET_PERIOD: Duration = Duration::from_millis(100);
 const MAX_BATCH: Duration = Duration::from_millis(500);
@@ -646,25 +645,24 @@ impl SiteBuilder {
         {
             self.refresh_vakint_reference(api_root)?;
         }
-        for (owner, feature, component, crates) in [
-            (
-                "feynkit",
-                "feynkit",
-                "feynkit-community",
-                FEYNKIT_PYTHON_CRATES,
-            ),
+        for (owner, feature, crates) in [
+            ("feynkit", "feynkit", FEYNKIT_PYTHON_CRATES),
             (
                 "gammaloop",
                 "gammaloop",
-                "gammaloop-python",
                 &["gammaloop-api", "gammalooprs"][..],
             ),
-            ("linnet", "linnet", "linnet-graph", LINNET_PYTHON_CRATES),
-            ("spenso", "spenso", "spynso3", SPENSO_PYTHON_CRATES),
-            ("idenso", "spenso", "spynso3", SPENSO_PYTHON_CRATES),
-            ("vakint", "vakint", "vakint-community", &["vakint"][..]),
+            ("linnet", "linnet", LINNET_PYTHON_CRATES),
+            ("spenso", "spenso", SPENSO_PYTHON_CRATES),
+            ("idenso", "spenso", SPENSO_PYTHON_CRATES),
+            ("vakint", "vakint", &["vakint"][..]),
         ] {
-            if exporter_matches_change(product, owner, crates, global, changed) {
+            if !exporter_matches_change(product, owner, crates, global, changed) {
+                continue;
+            }
+            // One exporter feature serves every Python component its owner registers, such
+            // as FeynKit's package front door and per-submodule `hepkit-*` stubs.
+            for component in self.python_components_of(owner) {
                 self.run_exporter(
                     &[
                         "run",
@@ -674,13 +672,27 @@ impl SiteBuilder {
                         "--features",
                         feature,
                         "--",
-                        component,
+                        &component.id,
                     ],
-                    &api_root.join("python").join(format!("{component}.pyi")),
+                    &api_root
+                        .join("python")
+                        .join(format!("{}.pyi", component.id)),
                 )?;
             }
         }
         Ok(())
+    }
+
+    /// Registered Python components of the product `owner`.
+    fn python_components_of<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> impl Iterator<Item = &'a ComponentConfig> + 'a {
+        self.registry
+            .product
+            .iter()
+            .filter(move |product| product.id == owner)
+            .flat_map(|product| &product.python_components)
     }
 
     fn refresh_gammaloop_reference(&self, api_root: &Path) -> Result<()> {
@@ -1003,6 +1015,34 @@ mod tests {
             notify::event::RemoveKind::File
         )));
         assert!(!rebuild_event(&EventKind::Other));
+    }
+
+    #[test]
+    fn python_exporters_refresh_every_registered_component_of_their_owner() {
+        let builder = SiteBuilder::discover().unwrap();
+        let components = |owner| {
+            builder
+                .python_components_of(owner)
+                .map(|component| component.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            components("feynkit"),
+            [
+                "feynkit-community",
+                "hepkit-model",
+                "hepkit-ufo",
+                "hepkit-diagram",
+                "hepkit-amplitude",
+                "hepkit-kinematics",
+                "hepkit-observables",
+                "hepkit-energy",
+                "hepkit-integrals",
+                "hepkit-tensor",
+            ]
+        );
+        assert_eq!(components("idenso"), ["spynso3"]);
+        assert!(components("unregistered").is_empty());
     }
 
     #[test]

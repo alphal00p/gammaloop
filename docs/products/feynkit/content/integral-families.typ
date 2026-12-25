@@ -7,7 +7,8 @@ products, partial-fractions dependent propagators, finds verified momentum shift
 and rewrites scalar numerators
 in propagator variables. The Rust
 implementation belongs to `feynkit-graph`; Python exposes the same implementation
-through `symbolica.community.hepkit`. Symbolica supplies the rank calculation
+through `hep.integrals` (`import symbolica.community.hepkit as hep`), whose
+`IntegralFamily` is also re-exported as `hep.IntegralFamily`. Symbolica supplies the rank calculation
 and exact linear solve.
 
 Leave a family as the final expression in a notebook cell to see its ordered
@@ -43,7 +44,7 @@ The family exposes its loop momenta, independent external momenta and scoped
 `kinematics`. Use those returned names when setting external invariants, then
 rebuild the family from the diagram. This recomputes propagators under the new
 assumptions. The default dimension matches the diagram's symbolic dimension;
-pass `kinematics=fk.Kinematics(D)` to choose a dimension explicitly.
+pass `kinematics=hep.Kinematics(D)` to choose a dimension explicitly.
 
 Run this example from a repository checkout; substitute your own model path in
 an installed workflow.
@@ -51,18 +52,14 @@ an installed workflow.
 // docs-example: compile feynkit-diagram-integral-family
 ```python
 from symbolica import E, S
-import symbolica.community.hepkit as fk
-from symbolica.community.graph import Bridges
+import symbolica.community.hepkit as hep
 
-model = fk.Model("crates/feynkit-py/tests/fixtures/scalars_2p_3p.json")
-request = model.process(["scalar_0"], ["scalar_0"]).amplitude(
+model = hep.Model("crates/feynkit-py/tests/fixtures/scalars_2p_3p.json")
+diagrams = model.process(["scalar_0"], ["scalar_0"]).generate_diagrams(
     loops=1,
-    restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-    topology=fk.TopologyRules.amputated(
-        max_vertices=2, self_loops=False, bridges=Bridges.one_pi_in_loops(),
-    ),
+    restrict=hep.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+    topology=hep.diagram.TopologyRules.one_pi(max_vertices=2, self_loops=False),
 )
-diagrams = request.build()
 diagram = diagrams[0]
 family = diagram.integral_family()
 p = family.external_momenta[0]
@@ -74,7 +71,7 @@ assert U == x + y
 assert (F + s*x*y).expand() == E("0")
 ```
 
-Tree diagrams raise `DiagramError`, since `IntegralFamily` requires at least one
+Tree diagrams raise `hep.diagram.DiagramError`, since `IntegralFamily` requires at least one
 loop. Widths, imaginary prescriptions and custom UFO denominator formulas are
 excluded, matching the existing diagram denominator API. For just the physical
 propagators, use `diagram.propagator_family()`: it preserves repeated propagators
@@ -82,7 +79,7 @@ and bridges without completing or partial-fractioning them. To use another routi
 `diagram.with_loop_momentum_edges(...)` before extracting the family.
 
 For a complete basis, use `diagram.integral_family()` or the equivalent
-`fk.IntegralFamily.from_diagram(diagram)`. Both retain
+`hep.IntegralFamily.from_diagram(diagram)`. Both retain
 the graph propagators first, then append independent scalar products until the
 basis spans every loop-loop and loop-external product. Auxiliary denominators
 have zero powers in the original scalar integral, or negative powers for
@@ -112,14 +109,14 @@ them with `diagram.propagator_family()`, partial-fraction them, then call
 // docs-example: compile feynkit-integral-family-bubble
 ```python
 from symbolica import E, S
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 D, k, p, s, m1sq, m2sq, d1, d2 = S(
     "family_docs::D", "family_docs::k", "family_docs::p", "s",
     "m1sq", "m2sq", "d1", "d2"
 )
-kin = fk.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)
-family = fk.IntegralFamily(
+kin = hep.Kinematics(D, momenta=[k, p]).with_scalar_product(p, p, s)
+family = hep.IntegralFamily(
     [k], [p],
     [kin.scalar_product(k, k) - m1sq,
      kin.scalar_product(k+p, k+p) - m2sq],
@@ -171,12 +168,12 @@ relations are handled, including repeated poles.
 // docs-example: compile feynkit-integral-family-partial-fractions
 ```python
 from symbolica import E, S
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 k, m2 = S("apart_docs::k", "m2")
-kin = fk.Kinematics()
+kin = hep.Kinematics()
 kk = kin.scalar_product(k, k)
-family = fk.IntegralFamily([k], [], [kk, kk-m2], kinematics=kin)
+family = hep.IntegralFamily([k], [], [kk, kk-m2], kinematics=kin)
 terms = family.partial_fraction([1, 1])
 reconstructed = E("0")
 for coefficient, powers in terms:
@@ -215,15 +212,15 @@ and exact partial fractions with fractional quadratic coefficients.
 // docs-example: compile feynkit-integral-family-mapping
 ```python
 from symbolica import E, S
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 k, l, p, s, m1sq, m2sq = S("map_docs::k", "map_docs::l", "map_docs::p", "s", "m1sq", "m2sq")
-kin = fk.Kinematics(momenta=[k, l, p]).with_scalar_product(p, p, s)
-source = fk.IntegralFamily(
+kin = hep.Kinematics(momenta=[k, l, p]).with_scalar_product(p, p, s)
+source = hep.IntegralFamily(
     [k], [p], [kin.scalar_product(k, k)-m1sq, kin.scalar_product(k+p, k+p)-m2sq],
     kinematics=kin,
 )
-target = fk.IntegralFamily(
+target = hep.IntegralFamily(
     [l], [p], [kin.scalar_product(l, l)-m2sq, kin.scalar_product(l-p, l-p)-m1sq],
     kinematics=kin,
 )
@@ -268,11 +265,11 @@ For nonsingular matrices this equals `U*(Q.M^-1.Q - J)`.
 // docs-example: compile feynkit-integral-family-symanzik
 ```python
 from symbolica import E, S
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 k, p, s, m1sq, m2sq, x1, x2 = S("uf_docs::k", "uf_docs::p", "s", "m1sq", "m2sq", "x1", "x2")
-kin = fk.Kinematics(momenta=[k, p]).with_scalar_product(p, p, s)
-family = fk.IntegralFamily(
+kin = hep.Kinematics(momenta=[k, p]).with_scalar_product(p, p, s)
+family = hep.IntegralFamily(
     [k], [p], [kin.scalar_product(k, k)-m1sq, kin.scalar_product(k-p, k-p)-m2sq],
     kinematics=kin,
 )
@@ -301,7 +298,7 @@ Regression tests compare the bubble and massless two-loop self-energy with
 == Compare families in parameter space
 
 `source.parametric_mapping(target, parameters)` finds a parameter permutation
-that makes both `U` and `F` identical. It returns a `PropagatorMapping`, or `None`
+that makes both `U` and `F` identical. It returns a `hep.integrals.PropagatorMapping`, or `None`
 when the polynomials differ. Source and target must have equal propagator counts
 and compatible external kinematics. The supplied parameters must be absent from
 both families' expressions.
@@ -320,22 +317,22 @@ fixed-external-momentum search finds no shift. It appears as `topos4` in
 // docs-example: compile feynkit-integral-family-parametric-mapping
 ```python
 from symbolica import E, S
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 k, l, p, q, s, m2 = S("uf_map_docs::k", "uf_map_docs::l", "uf_map_docs::p", "uf_map_docs::q", "s", "m2")
 xs = list(S("x1", "x2", "x3", "x4", "x5"))
-kin = (fk.Kinematics(momenta=[k, l, p, q])
+kin = (hep.Kinematics(momenta=[k, l, p, q])
        .with_scalar_product(p, p, E("0"))
        .with_scalar_product(q, q, E("0"))
        .with_scalar_product(p, q, s/2))
 def square(v):
     return kin.scalar_product(v, v)
-source = fk.IntegralFamily(
+source = hep.IntegralFamily(
     [k, l], [p, q],
     [square(k+p)-m2, square(k-l), square(l+p)-m2, square(l-q)-m2, square(l)],
     kinematics=kin,
 )
-target = fk.IntegralFamily(
+target = hep.IntegralFamily(
     [k, l], [p, q],
     [square(k-l)-m2, square(k-q), square(l-q)-m2, square(l+p)-m2, square(l)],
     kinematics=kin,
@@ -386,16 +383,16 @@ exchanges and integration prescriptions are not inferred.
 // docs-example: compile feynkit-integral-family-grouping
 ```python
 from symbolica import E, S
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 k, l, p, s = S("group_docs::k", "group_docs::l", "group_docs::p", "s")
-kin = fk.Kinematics(momenta=[k, l, p]).with_scalar_product(p, p, s)
+kin = hep.Kinematics(momenta=[k, l, p]).with_scalar_product(p, p, s)
 square = lambda v: kin.scalar_product(v, v)
 families = [
-    fk.IntegralFamily([k], [p], [square(k)-1, square(k+p/2)-2], kinematics=kin),
-    fk.IntegralFamily([l], [p], [square(l)-2, square(l-p/2)-1], kinematics=kin),
+    hep.IntegralFamily([k], [p], [square(k)-1, square(k+p/2)-2], kinematics=kin),
+    hep.IntegralFamily([l], [p], [square(l)-2, square(l-p/2)-1], kinematics=kin),
 ]
-mappings = fk.IntegralFamily.find_mappings(families)
+mappings = hep.IntegralFamily.find_mappings(families)
 assert [target for target, mapping in mappings] == [0, 0]
 assert mappings[1][1].map_powers([2, -1]) == [-1, 2]
 ```
@@ -421,12 +418,12 @@ certificate. This restriction is stronger than the algebraic `symanzik` API.
 // docs-example: compile feynkit-integral-family-scaleless-sector
 ```python
 from symbolica import E, S
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 k, l, m2, M2, x, y, z = S("scale_docs::k", "scale_docs::l", "m2", "M2", "x", "y", "z")
-kin = fk.Kinematics(momenta=[k, l])
+kin = hep.Kinematics(momenta=[k, l])
 kk = kin.scalar_product(k, k)
-family = fk.IntegralFamily(
+family = hep.IntegralFamily(
     [k, l], [], [kk, kin.scalar_product(l, l)-m2, kk-M2], kinematics=kin,
 )
 assert family.scaleless_scaling([x, y, z]) is None
@@ -469,11 +466,11 @@ an additional contour argument.
 // docs-example: compile feynkit-integral-family-transverse-sector
 ```python
 from symbolica import E, S
-import symbolica.community.hepkit as fk
+import symbolica.community.hepkit as hep
 
 k, q, p, s, m2, delta = S("transverse_docs::k", "transverse_docs::q", "transverse_docs::p", "s", "m2", "delta")
-kin = fk.Kinematics(momenta=[k, q, p]).with_scalar_product(p, p, s)
-family = fk.IntegralFamily(
+kin = hep.Kinematics(momenta=[k, q, p]).with_scalar_product(p, p, s)
+family = hep.IntegralFamily(
     [k, q], [p],
     [kin.scalar_product(k+q, k+q)-m2, kin.scalar_product(k-q, p)+delta],
     kinematics=kin,

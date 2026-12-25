@@ -11,21 +11,22 @@ from symbolica.community.graph import Bridges
 model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 bubble = (
     model.process(["scalar_0"], ["scalar_0"])
-    .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+    .amplitude_request(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=2,
             self_loops=False,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
-    .generate(run=fk.Run(progress="auto"))
-    .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    .generate(run=fk.diagram.Run(progress="auto"))
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams[0]
 )
@@ -97,28 +98,29 @@ else:
     raise AssertionError("foreign filter accepted")
 try:
     bubble.uv_expansion(mass, dimension=0)
-except fk.DiagramError:
+except fk.diagram.DiagramError:
     pass
 else:
     raise AssertionError("nonpositive dimension accepted")
 
 triangle = (
     model.process(["scalar_0"], ["scalar_0", "scalar_0"])
-    .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
-        topology=fk.TopologyRules(
+    .amplitude_request(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=3,
             self_loops=False,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
     )
-    .generate(run=fk.Run(progress="auto"))
-    .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    .generate(run=fk.diagram.Run(progress="auto"))
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams
 )
@@ -136,22 +138,25 @@ assert triangle.uv_counterterm(mass, dimension=6)
 sm = fk.Model(Path(__file__).parents[3] / "assets/models/json/sm/sm.json")
 diagrams = (
     sm.process(["g"], ["g"])
-    .amplitude(
-        loops=fk.Loops.total(1),
-        restrict=fk.Restrict().exclude_particles(["c", "t", "s", "u", "d"]),
-        topology=fk.TopologyRules(
+    .amplitude_request(
+        loops=fk.diagram.Loops.total(1),
+        restrict=fk.diagram.Restrict().exclude_particles(["c", "t", "s", "u", "d"]),
+        topology=fk.diagram.TopologyRules(
             max_vertices=2,
             self_loops=False,
             bridges=Bridges.one_pi_in_loops(),
-            self_energies=fk.Veto.all(),
-            tadpoles=fk.Veto.all(),
-            snails=fk.Veto.massless(),
+            self_energies=fk.diagram.Veto.all(),
+            tadpoles=fk.diagram.Veto.all(),
+            snails=fk.diagram.Veto.massless(),
         ),
-        orders=fk.Orders(plain={"QCD": fk.Range.exact(2), "QED": fk.Range.exact(0)}),
+        orders=fk.diagram.Orders(
+            plain={"QCD": fk.diagram.Range.exact(2), "QED": fk.diagram.Range.exact(0)}
+        ),
     )
-    .generate(run=fk.Run(progress="auto"))
-    .build(
-        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    .generate(run=fk.diagram.Run(progress="auto"))
+    .apply_feynman_rules(
+        fk.diagram.NumeratorOptions(name_prefix=fk.diagram.Naming.named("D")),
+        run=fk.diagram.Run(progress="auto"),
     )
     .diagrams
 )

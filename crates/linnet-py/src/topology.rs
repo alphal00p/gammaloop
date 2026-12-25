@@ -18,6 +18,7 @@ use pyo3::{pyclass, pymethods, Bound, Py, PyRef, PyResult, Python};
 
 use crate::graph::{PyEdge, PyGraph, PyHalfEdge, PyNode, PyOrientation};
 use crate::native_graph::PyHedgeGraph;
+use crate::render::DrawingPatches;
 use crate::{render, PyDiagramView};
 
 /// Selects which notion of edge direction a directed algorithm follows.
@@ -126,6 +127,36 @@ impl PySubgraph {
             subgraph,
             isolated_nodes,
         ))
+    }
+
+    /// Prepare the owner graph with this selection highlighted and `patches` applied.
+    fn render_with(
+        &self,
+        py: Python<'_>,
+        config: Option<&Bound<'_, PyAny>>,
+        patches: Option<&DrawingPatches>,
+    ) -> PyResult<PyDiagramView> {
+        render::render_graph(
+            py,
+            self.owner(py)?.as_unbound(),
+            config,
+            Some(self),
+            patches,
+        )
+        .and_then(|view| {
+            view.map_svg(|svg| {
+                svg.replacen("<svg ", "<svg class=\"linnet-subgraph\" ", 1)
+                    .replacen(
+                        '>',
+                        concat!(
+                            "> <style>",
+                            include_str!("../typst/subgraph.css"),
+                            "</style>"
+                        ),
+                        1,
+                    )
+            })
+        })
     }
 }
 
@@ -378,22 +409,7 @@ impl PySubgraph {
             &Bound<'_, PyAny>,
         >,
     ) -> PyResult<PyDiagramView> {
-        render::render_graph(py, self.owner(py)?.as_unbound(), config, Some(self)).and_then(
-            |view| {
-                view.map_svg(|svg| {
-                    svg.replacen("<svg ", "<svg class=\"linnet-subgraph\" ", 1)
-                        .replacen(
-                            '>',
-                            concat!(
-                                "> <style>",
-                                include_str!("../typst/subgraph.css"),
-                                "</style>"
-                            ),
-                            1,
-                        )
-                })
-            },
-        )
+        self.render_with(py, config, None)
     }
 
     /// Render this selection in the context of the full graph, including isolated nodes.
@@ -498,6 +514,85 @@ impl PyCycle {
         Ok(self.cycle.loop_count)
     }
 
+    /// Prepare the owner graph with this cycle highlighted and its complement dotted.
+    ///
+    /// The default title counts the cycle's edges; a title in `config` takes precedence.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> triangle = g.build(
+    /// ...     *map(g.node, "abc"),
+    /// ...     g.edge(g.source("a"), "ab", g.sink("b")),
+    /// ...     g.edge(g.source("b"), "bc", g.sink("c")),
+    /// ...     g.edge(g.source("c"), "ca", g.sink("a")),
+    /// ... )
+    /// >>> cycle = triangle.cycle_basis()[0][0]
+    /// >>> view = cycle.render(config=g.RenderSettings(title="Triangle"))
+    /// >>> assert "DiagramView" in repr(view)
+    #[pyo3(signature = (*, config=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "RenderSettings | None"))] config: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<PyDiagramView> {
+        let filter = self.filter(py)?;
+        let edges = {
+            let graph = self.owner(py)?.borrow();
+            let state = graph.state.borrow();
+            state
+                .as_ref()
+                .expect("checked")
+                .graph
+                .iter_edges_of(&self.cycle.filter)
+                .count()
+        };
+        let title = format!("Cycle ({})", render::count_noun(edges, "edge"));
+        filter.render_with(py, config, Some(&DrawingPatches::titled(title)))
+    }
+
+    /// Show this cycle within its owner graph in Marimo output.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> loop = g.build(
+    /// ...     *map(g.node, "ab"),
+    /// ...     g.edge(g.source("a"), "ab", g.sink("b")),
+    /// ...     g.edge(g.source("b"), "ba", g.sink("a")),
+    /// ... )
+    /// >>> cycle = loop.cycle_basis()[0][0]
+    /// >>> mime = cycle._mime_()
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.render(py, None)?._mime_(py)
+    }
+
+    /// Show this cycle within its owner graph in Jupyter output.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> loop = g.build(
+    /// ...     *map(g.node, "ab"),
+    /// ...     g.edge(g.source("a"), "ab", g.sink("b")),
+    /// ...     g.edge(g.source("b"), "ba", g.sink("a")),
+    /// ... )
+    /// >>> cycle = loop.cycle_basis()[0][0]
+    /// >>> bundle = cycle._repr_mimebundle_(include=["text/plain"])
+    /// >>> assert "DiagramView" in bundle["text/plain"]
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        self.render(py, None)?
+            ._repr_mimebundle_(py, include, exclude)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         self.filter(py)?;
         Ok(format!(
@@ -574,7 +669,56 @@ impl PyCutPartition {
         graph.borrow(py).check_revision(self.revision)?;
         Ok(graph.bind(py))
     }
+
+    /// Owner-graph emphasis: filled source and target sides and a dashed, labelled cutset.
+    fn drawing_patches(&self, py: Python<'_>) -> PyResult<DrawingPatches> {
+        let graph = self.owner(py)?.borrow();
+        let state = graph.state.borrow();
+        let graph = &state.as_ref().expect("checked").graph;
+        let source = graph
+            .iter_nodes_of(&self.source_side)
+            .map(|(node, _, _)| node.0)
+            .collect::<BTreeSet<_>>();
+        let target = graph
+            .iter_nodes_of(&self.target_side)
+            .map(|(node, _, _)| node.0)
+            .filter(|node| !source.contains(node))
+            .collect::<BTreeSet<_>>();
+        let cutset = graph
+            .iter_edges_of(&self.boundary.left)
+            .map(|(_, edge, data)| {
+                let name = data.data.name.clone();
+                (edge.0, name.unwrap_or_else(|| format!("e{}", edge.0)))
+            })
+            .collect::<Vec<_>>();
+        let names = cutset
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>();
+        let count = render::count_noun(cutset.len(), "edge");
+        let mut patches = DrawingPatches::titled(if (1..=CUT_TITLE_NAMES).contains(&names.len()) {
+            format!("Cut ({count}): {}", names.join(", "))
+        } else {
+            format!("Cut ({count})")
+        });
+        for &node in &source {
+            patches.fill_node(node, CUT_SOURCE_PAINT);
+        }
+        for &node in &target {
+            patches.fill_node(node, CUT_TARGET_PAINT);
+        }
+        for (edge, name) in &cutset {
+            patches.dash_edge(*edge, CUT_EDGE_PAINT, name);
+        }
+        Ok(patches)
+    }
 }
+
+/// Largest cutset whose edge names are listed in a cut's default title.
+const CUT_TITLE_NAMES: usize = 4;
+const CUT_SOURCE_PAINT: &str = "#2563eb";
+const CUT_TARGET_PAINT: &str = "#0f766e";
+const CUT_EDGE_PAINT: &str = "#dc2626";
 
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
@@ -640,6 +784,80 @@ impl PyCutPartition {
                 )
             })
             .collect()
+    }
+
+    /// Prepare the owner graph with the cut drawn: source-side nodes in blue, target-side
+    /// nodes in teal, and the separating cutset dashed in red and labelled by edge name.
+    ///
+    /// The default title counts the cutset and names small ones; `config` takes precedence,
+    /// and its selectors fill every drawing field the cut emphasis leaves unset.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> path = g.build(
+    /// ...     *map(g.node, "smt"),
+    /// ...     g.edge(g.source("s"), "sm", g.sink("m")),
+    /// ...     g.edge(g.source("m"), "mt", g.sink("t")),
+    /// ... )
+    /// >>> cut = path.all_cuts(["s"], ["t"])[0]
+    /// >>> view = cut.render(config=g.RenderSettings(title="First cut"))
+    /// >>> assert "DiagramView" in repr(view)
+    #[pyo3(signature = (*, config=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "RenderSettings | None"))] config: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<PyDiagramView> {
+        let patches = self.drawing_patches(py)?;
+        render::render_graph(
+            py,
+            self.owner(py)?.as_unbound(),
+            config,
+            None,
+            Some(&patches),
+        )
+    }
+
+    /// Show this cut within its owner graph in Marimo output.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> path = g.build(
+    /// ...     *map(g.node, "smt"),
+    /// ...     g.edge(g.source("s"), "sm", g.sink("m")),
+    /// ...     g.edge(g.source("m"), "mt", g.sink("t")),
+    /// ... )
+    /// >>> mime = path.all_cuts(["s"], ["t"])[0]._mime_()
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.render(py, None)?._mime_(py)
+    }
+
+    /// Show this cut within its owner graph in Jupyter output.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import graph as g
+    /// >>> path = g.build(
+    /// ...     *map(g.node, "smt"),
+    /// ...     g.edge(g.source("s"), "sm", g.sink("m")),
+    /// ...     g.edge(g.source("m"), "mt", g.sink("t")),
+    /// ... )
+    /// >>> cut = path.all_cuts(["s"], ["t"])[0]
+    /// >>> bundle = cut._repr_mimebundle_(include=["text/plain"])
+    /// >>> assert "DiagramView" in bundle["text/plain"]
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        self.render(py, None)?
+            ._repr_mimebundle_(py, include, exclude)
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {

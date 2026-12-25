@@ -161,6 +161,16 @@ pub enum ModelError {
         kind: EntityKind,
         key: String,
     },
+    /// A particle selected for a sector, such as the quarks of [`Model::qcd_sector`], that the
+    /// sector cannot keep; `expected` describes the particles it admits.
+    ///
+    /// [`Model::qcd_sector`]: crate::Model::qcd_sector
+    #[error("cannot keep particle '{particle}' in the {sector} sector: it is not {expected}")]
+    NotInSector {
+        sector: &'static str,
+        particle: String,
+        expected: &'static str,
+    },
     #[error("parameter card references unknown parameter '{name}'")]
     UnknownCardParameter { name: String },
     #[error("parameter card cannot assign non-zero value to exact-zero parameter '{name}'")]

@@ -33,7 +33,7 @@ assert free.scalar_product(p1 + p2, p1 - p2) == (
 for invalid in [p1 * p2, p1**2, p1 / p2, p1 + 1]:
     try:
         free.scalar_product(invalid, p1)
-    except fk.KinematicsError:
+    except fk.kinematics.KinematicsError:
         pass
     else:
         raise AssertionError(f"accepted nonlinear or nonvector input: {invalid}")

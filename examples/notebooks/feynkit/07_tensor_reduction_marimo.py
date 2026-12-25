@@ -7,6 +7,8 @@
 # ]
 # ///
 
+# ruff: noqa: B018, PLR1711 -- marimo uses final expressions and explicit cell returns.
+
 import marimo
 
 __generated_with = "0.24.0"
@@ -16,24 +18,16 @@ app = marimo.App(width="medium", app_title="FeynKit: Vacuum tensor reduction")
 @app.cell(hide_code=True)
 def _():
     # documentation: setup-only
-    from functools import partial
-
     import marimo as mo
 
-    table = partial(
-        mo.ui.table,
-        pagination=False,
-        selection=None,
-        show_download=False,
-    )
-    return mo, table
+    return (mo,)
 
 
 @app.cell
 def _():
-    from symbolica.community.hepkit import Symbols
+    import symbolica.community.hepkit as hep
 
-    return (Symbols,)
+    return (hep,)
 
 
 @app.cell(hide_code=True)
@@ -62,34 +56,22 @@ def _(mo):
 
 
 @app.cell
-def _(Symbols):
+def _(hep):
     import math
     import time
 
     from symbolica import E, S
-    from symbolica.community.graph import Bridges
-    from symbolica.community.hepkit import (
-        Model,
-        Restrict,
-        TensorReducer,
-        TopologyRules,
-    )
     from symbolica.community.tensor import Representation, TensorName
 
     D = S("D")
-    momentum = Symbols.edge_momentum()
+    momentum = hep.Symbols.edge_momentum()
     external = TensorName.vector("TensorTutorial::p").to_expression()
 
     mink = Representation.mink(4).to_expression().get_head()
     return (
-        Bridges,
         D,
         E,
-        Model,
-        Restrict,
         S,
-        TensorReducer,
-        TopologyRules,
         external,
         math,
         mink,
@@ -122,37 +104,26 @@ def _(mo):
 
 
 @app.cell
-def _(D, S, TensorReducer, external, mink, momentum):
+def _(D, S, external, hep, mink, momentum):
     _mu = S("tr_mu")
     _nu = S("tr_nu")
     _k = momentum(10, mink(D))
 
-    rank_two_reducer = TensorReducer(D, integrated=[_k])
+    rank_two_reducer = hep.TensorReducer(D, integrated=[_k])
     rank_two_input = (
         momentum(10, mink(D, _mu))
         * momentum(10, mink(D, _nu))
         * external(0, mink(D, _mu))
         * external(0, mink(D, _nu))
     )
-    rank_two_output = rank_two_reducer.reduce(rank_two_input)
-    return rank_two_input, rank_two_output, rank_two_reducer
+    rank_two_input
+    return rank_two_input, rank_two_reducer
 
 
 @app.cell
-def _(mo, rank_two_input, rank_two_output, table):
-    table(
-        [
-            {
-                "stage": "tensor numerator",
-                "expression": mo.as_html(rank_two_input.formatted()),
-            },
-            {
-                "stage": "scalar numerator",
-                "expression": mo.as_html(rank_two_output.formatted()),
-            },
-        ],
-        column_widths={"stage": 160, "expression": 620},
-    )
+def _(rank_two_input, rank_two_reducer):
+    rank_two_output = rank_two_reducer.reduce(rank_two_input)
+    rank_two_output
     return
 
 
@@ -176,7 +147,7 @@ def _(mo):
 
 
 @app.cell
-def _(D, S, TensorReducer, external, mink, momentum):
+def _(D, S, external, hep, mink, momentum):
     _indices = [S(f"tr_rank6_mu_{position}") for position in range(6)]
     _k = momentum(20, mink(D))
     _q = momentum(21, mink(D))
@@ -192,24 +163,9 @@ def _(D, S, TensorReducer, external, mink, momentum):
     for _factor in _factors[1:]:
         rank_six_input *= _factor
 
-    rank_six_reducer = TensorReducer(D, integrated=[_k, _q])
+    rank_six_reducer = hep.TensorReducer(D, integrated=[_k, _q])
     rank_six_output = rank_six_reducer.reduce(rank_six_input)
-    return rank_six_input, rank_six_output
-
-
-@app.cell
-def _(mo, rank_six_output, table):
-    table(
-        [
-            {
-                "rank": 6,
-                "labeled pairings": 15,
-                "internal orbits": 2,
-                "reduced numerator": mo.as_html(rank_six_output.formatted()),
-            }
-        ],
-        column_widths={"reduced numerator": 680},
-    )
+    rank_six_output
     return
 
 
@@ -237,7 +193,7 @@ def _(mo):
 
 
 @app.cell
-def _(D, S, TensorReducer, external, math, mink, momentum, time):
+def _(D, S, external, hep, mink, momentum, time):
     _indices = [S(f"tr_rank20_mu_{position}") for position in range(20)]
     _compact_loop_momentum = momentum(30, mink(D))
     _rank_twenty_factors = []
@@ -252,35 +208,20 @@ def _(D, S, TensorReducer, external, math, mink, momentum, time):
     for _factor in _rank_twenty_factors[1:]:
         _rank_twenty_input *= _factor
 
-    _reducer = TensorReducer(D, integrated=[_compact_loop_momentum])
+    _reducer = hep.TensorReducer(D, integrated=[_compact_loop_momentum])
     _started = time.perf_counter()
     rank_twenty_output = _reducer.reduce(_rank_twenty_input)
     rank_twenty_seconds = time.perf_counter() - _started
-    rank_twenty_pairings = math.prod(range(1, 20, 2))
-    return rank_twenty_output, rank_twenty_pairings, rank_twenty_seconds
+    rank_twenty_output
+    return (rank_twenty_output, rank_twenty_seconds)
 
 
 @app.cell
-def _(
-    mo,
-    rank_twenty_output,
-    rank_twenty_pairings,
-    rank_twenty_seconds,
-    table,
-):
-    table(
-        [
-            {
-                "rank": 20,
-                "naive metric terms": f"{rank_twenty_pairings:,}",
-                "coefficient classes": 42,
-                "output orbits": 1,
-                "wall time (s)": round(rank_twenty_seconds, 6),
-                "reduced numerator": mo.as_html(rank_twenty_output.formatted()),
-            }
-        ],
-        column_widths={"reduced numerator": 680},
-    )
+def _(math, rank_twenty_seconds):
+    {
+        "naive metric pairings": math.prod(range(1, 20, 2)),
+        "wall time (s)": round(rank_twenty_seconds, 6),
+    }
     return
 
 
@@ -291,7 +232,7 @@ def _(mo):
 
     A finalized vacuum diagram exposes the same operation directly. The cell
     below generates the two-loop pure-gluon theta vacuum graph from FeynKit's
-    built-in `Model.yang_mills()` model. Its two three-gluon vertices give a rank-two
+    built-in `hep.Model.yang_mills()` model. Its two three-gluon vertices give a rank-two
     momentum numerator. Since the graph has no external legs, every native
     `gammalooprs::Q` is an integrated vacuum momentum and the convenience
     reducer is unambiguous.
@@ -312,7 +253,7 @@ def _(mo):
     numerator. Every contribution retains the scalar numerator prefactor. The
     external-state projector has been consumed by the reduction and is reset
     to one, so it cannot be applied twice. Graph splitting requires a fully
-    contracted projection and raises `TensorReductionError` if Lorentz
+    contracted projection and raises `hep.tensor.TensorReductionError` if Lorentz
     indices remain; use `reduce_tensor_numerator` when tensor-valued output is
     intentional. The original diagram is not mutated. Its topology,
     denominators, and topology ID are preserved in every contribution, while
@@ -324,71 +265,43 @@ def _(mo):
 
 
 @app.cell
-def _(
-    Bridges,
-    E,
-    Model,
-    Restrict,
-    TensorReducer,
-    TopologyRules,
-    mo,
-    table,
-):
-    _vacuum_model = Model.yang_mills()
+def _(hep):
+    _vacuum_model = hep.Model.yang_mills()
 
-    _request = _vacuum_model.process([], []).amplitude(
+    _vacuum_result = _vacuum_model.process([], []).generate_diagrams(
         loops=2,
-        restrict=Restrict().exclude_particles(
-            [
-                _particle
-                for _particle in _vacuum_model.particles
-                if abs(_particle.pdg_code) != 21
-            ]
-        ),
         orders={"QCD": 2},
-        topology=TopologyRules(
-            max_vertices=2,
-            bridges=Bridges.one_pi_in_loops(),
-            factorized_loops=1,
-        ),
+        exclude_particles=[
+            _particle
+            for _particle in _vacuum_model.particles
+            if abs(_particle.pdg_code) != 21
+        ],
+        one_pi=True,
+        max_vertices=2,
+        factorized_loops=1,
+        name_prefix="D",
     )
-    _vacuum_result = _request.build(naming="D")
     if len(_vacuum_result) != 1:
         raise RuntimeError("expected one pure-gluon theta vacuum graph")
 
     vacuum_diagram = _vacuum_result.diagrams[0]
-    vacuum_reducer = TensorReducer.feynkit(E("4"))
-    reduced_diagram_numerator = vacuum_diagram.reduce_tensor_numerator(vacuum_reducer)
-    scalar_vacuum_graphs = vacuum_diagram.reduce_tensor_graphs(vacuum_reducer)
+    vacuum_diagram
+    return (vacuum_diagram,)
 
-    table(
-        [
-            {
-                "vacuum graph": mo.as_html(vacuum_diagram),
-                "tensor rank": 2,
-                "scalar graph terms": len(scalar_vacuum_graphs),
-                "Lorentz-scalar numerator": mo.as_html(
-                    reduced_diagram_numerator.formatted()
-                ),
-                "first scalar-graph numerator": mo.as_html(
-                    scalar_vacuum_graphs[0].numerator_expression().formatted()
-                ),
-            }
-        ],
-        column_widths={
-            "vacuum graph": 390,
-            "tensor rank": 100,
-            "scalar graph terms": 130,
-            "Lorentz-scalar numerator": 650,
-            "first scalar-graph numerator": 650,
-        },
-    )
-    return (
-        reduced_diagram_numerator,
-        scalar_vacuum_graphs,
-        vacuum_diagram,
-        vacuum_reducer,
-    )
+
+@app.cell
+def _(E, hep, vacuum_diagram):
+    vacuum_reducer = hep.TensorReducer.feynkit(E("4"))
+    reduced_diagram_numerator = vacuum_diagram.reduce_tensor_numerator(vacuum_reducer)
+    reduced_diagram_numerator
+    return (vacuum_reducer,)
+
+
+@app.cell
+def _(vacuum_diagram, vacuum_reducer):
+    scalar_vacuum_graphs = vacuum_diagram.reduce_tensor_graphs(vacuum_reducer)
+    scalar_vacuum_graphs[0].numerator_expression()
+    return (scalar_vacuum_graphs,)
 
 
 @app.cell(hide_code=True)

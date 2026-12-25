@@ -4,21 +4,36 @@ use pyo3_stub_gen_derive::remove_gen_stub;
 use serde_json::json;
 mod execution;
 mod groups;
+mod hooks;
+#[cfg(feature = "python-stubs")]
+#[macro_use]
+mod overloads;
 mod reports;
+mod requests;
 pub(crate) mod results;
 mod specs;
 
 pub use groups::{PyDiagramGroup, PyGroupMember};
+use hooks::{DiagramPredicate, DressingPredicate, Predicate, SkeletonPredicate};
+#[cfg(feature = "python-stubs")]
+use overloads::{Literal, NoneArgument};
 pub use reports::{
     PyCounts, PyGenerationProgress, PyGenerationReport, PyLoopCounts, PyPlanReport, PyStage,
 };
-pub use results::{PyBuiltDiagramSet, PyDiagramSet, PyPreparedDiagram, PySkeleton};
-use specs::{LoopMomentumBases, LoopsInput, NamingInput, OrdersInput};
+pub use requests::{PyAmplitudeRequest, PyCrossSectionRequest};
+use requests::{RequestCore, RequestKeywords};
+pub use results::{PyDiagramSet, PyFeynmanDiagramSet, PyPreparedDiagram, PySkeleton};
+use specs::{
+    BridgesInput, GroupingInput, InlineTopology, LoopMomentumBases, LoopsInput, NamingInput,
+    NonNegativeInt, NumeratorFields, OnePiInput, OrdersInput, QgrafOptionsInput, RangeInput,
+    RestrictFields, TopologyFields, VetoInput,
+};
 pub use specs::{
     PyAmplitudeOptions, PyCutAmplitude, PyCuts, PyGrouping, PyLoops, PyNaming, PyNumeratorOptions,
     PyOrders, PyRange, PyRestrict, PySelection, PySymmetrize, PyTopologyRules, PyVeto,
 };
 
+use crate::amplitude::PyAmplitude;
 use crate::display;
 use crate::error;
 use crate::graph::PyFeynmanDiagram;
@@ -47,8 +62,8 @@ use pyo3::prelude::PyResult;
 use pyo3::prelude::Python;
 use pyo3::prelude::pyclass;
 use pyo3::prelude::pymethods;
-use pyo3::types::{PyAny, PyDict, PyModule, PyString};
-use pyo3::{FromPyObject, IntoPyObjectExt, PyTraverseError, PyVisit};
+use pyo3::types::{PyAny, PyBool, PyDict, PyModule, PyString, PyTypeMethods};
+use pyo3::{Borrowed, FromPyObject, IntoPyObjectExt, PyTraverseError, PyVisit};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 #[cfg(feature = "python-stubs")]
@@ -57,19 +72,19 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
-use symbolica::api::python::PythonExpression;
+use symbolica::api::python::{ConvertibleToExpression, PythonExpression};
 
 /// Select one model particle by name, signed PDG code, or stable model ID.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> selector = hep.ParticleSelector.by_name("e-")
+/// >>> selector = hep.diagram.ParticleSelector.by_name("e-")
 /// >>> assert selector.name == "e-"
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "ParticleSelector",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -94,7 +109,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> hep.ParticleSelector.by_name("e-").name
+    /// >>> hep.diagram.ParticleSelector.by_name("e-").name
     /// 'e-'
     ///
     /// Parameters
@@ -114,7 +129,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> hep.ParticleSelector.by_pdg(11).pdg
+    /// >>> hep.diagram.ParticleSelector.by_pdg(11).pdg
     /// 11
     ///
     /// Parameters
@@ -122,7 +137,7 @@ impl PyParticleSelector {
     /// pdg : int
     ///     Signed PDG code of the particle.
     #[staticmethod]
-    fn by_pdg(pdg: i64) -> Self {
+    fn by_pdg(#[pyo3(from_py_with = extract_pdg_code)] pdg: i64) -> Self {
         Self {
             inner: ParticleSelector::Pdg(pdg),
         }
@@ -137,7 +152,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> assert hep.ParticleSelector.by_name("e-").name == "e-"
+    /// >>> assert hep.diagram.ParticleSelector.by_name("e-").name == "e-"
     #[getter]
     fn name(&self) -> PyResult<&str> {
         match &self.inner {
@@ -160,7 +175,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> assert hep.ParticleSelector.by_pdg(11).pdg == 11
+    /// >>> assert hep.diagram.ParticleSelector.by_pdg(11).pdg == 11
     #[getter]
     fn pdg(&self) -> PyResult<i64> {
         match &self.inner {
@@ -177,7 +192,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> assert hep.ParticleSelector.by_name("e-").is_name
+    /// >>> assert hep.diagram.ParticleSelector.by_name("e-").is_name
     #[getter]
     fn is_name(&self) -> bool {
         matches!(&self.inner, ParticleSelector::Name(_))
@@ -189,7 +204,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> assert hep.ParticleSelector.by_pdg(11).is_pdg
+    /// >>> assert hep.diagram.ParticleSelector.by_pdg(11).is_pdg
     #[getter]
     fn is_pdg(&self) -> bool {
         matches!(&self.inner, ParticleSelector::Pdg(_))
@@ -214,7 +229,7 @@ impl PyParticleSelector {
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
     /// >>> model = hep.Model.standard_model()
-    /// >>> assert electron.resolve(model).pdg_code == 11
+    /// >>> assert selector.resolve(model).pdg_code == 11
     ///
     /// Parameters
     /// ----------
@@ -234,7 +249,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> str(hep.ParticleSelector.by_pdg(11))
+    /// >>> str(hep.diagram.ParticleSelector.by_pdg(11))
     /// '11'
     fn __str__(&self) -> String {
         self.inner.to_string()
@@ -246,7 +261,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> print(hep.ParticleSelector.by_pdg(11))  # electron selector in a process
+    /// >>> print(hep.diagram.ParticleSelector.by_pdg(11))  # electron selector in a process
     fn __repr__(&self) -> String {
         match &self.inner {
             ParticleSelector::Id { particle, model } => {
@@ -263,7 +278,7 @@ impl PyParticleSelector {
     /// --------
     /// Using the setup in the ``ParticleSelector`` class example:
     ///
-    /// >>> hep.ParticleSelector.by_pdg(11) == 11
+    /// >>> hep.diagram.ParticleSelector.by_pdg(11) == 11
     /// True
     ///
     /// Parameters
@@ -283,32 +298,80 @@ impl PyParticleSelector {
     }
 }
 
+pub(crate) fn extract_pdg_code(value: &Bound<'_, PyAny>) -> PyResult<i64> {
+    if value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "a PDG code must be an integer, not bool",
+        ));
+    }
+    value.extract()
+}
+
 #[derive(Clone)]
 pub(crate) struct ParticleInput(ParticleSelector);
 
 impl<'a, 'py> FromPyObject<'a, 'py> for ParticleInput {
     type Error = PyErr;
 
-    fn extract(value: pyo3::Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         if let Ok(particle) = value.cast::<PyParticle>() {
-            Ok(Self(particle.get().selector()))
-        } else if let Ok(pdg) = value.extract::<i64>() {
-            Ok(Self(ParticleSelector::Pdg(pdg)))
-        } else {
-            value
-                .extract::<String>()
-                .map(ParticleSelector::Name)
-                .map(Self)
+            return Ok(Self(particle.get().selector()));
         }
+        // Python bools are ints: True would otherwise select PDG code 1, the down quark.
+        if value.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "expected a Particle, particle name or PDG code, not bool",
+            ));
+        }
+        if let Ok(pdg) = value.extract::<i64>() {
+            return Ok(Self(ParticleSelector::Pdg(pdg)));
+        }
+        value
+            .extract::<String>()
+            .map(|name| Self(ParticleSelector::Name(name)))
+            .map_err(|_| {
+                PyTypeError::new_err(format!(
+                    "expected a Particle, particle name or PDG code, not {}",
+                    value
+                        .get_type()
+                        .name()
+                        .map_or_else(|_| "?".into(), |name| name.to_string())
+                ))
+            })
     }
 }
 
-#[derive(FromPyObject)]
+/// A particle selector: a `ParticleSelector`, or anything [`ParticleInput`] accepts. Booleans
+/// are rejected rather than read as PDG codes.
 pub(crate) enum SelectorInput {
     Particle(ParticleInput),
     Selector(PyParticleSelector),
-    Name(String),
-    Pdg(i64),
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for SelectorInput {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        if let Ok(selector) = value.cast::<PyParticleSelector>() {
+            return Ok(Self::Selector(selector.get().clone()));
+        }
+        value
+            .extract::<ParticleInput>()
+            .map_err(|error| {
+                if value.is_instance_of::<PyBool>() {
+                    error
+                } else {
+                    PyTypeError::new_err(format!(
+                        "expected a Particle, ParticleSelector, particle name or PDG code, not {}",
+                        value
+                            .get_type()
+                            .name()
+                            .map_or_else(|_| "?".into(), |name| name.to_string())
+                    ))
+                }
+            })
+            .map(Self::Particle)
+    }
 }
 
 #[derive(FromPyObject)]
@@ -380,7 +443,7 @@ impl<'py, const UNBOUNDED: bool> IntoPyObject<'py> for OrderRangeInput<UNBOUNDED
 impl<'a, 'py, const UNBOUNDED: bool> FromPyObject<'a, 'py> for OrderRangeInput<UNBOUNDED> {
     type Error = PyErr;
 
-    fn extract(value: pyo3::Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let (minimum, maximum) = PyRange::bounds(&value)?;
         if !UNBOUNDED && maximum.is_none() {
             return Err(PyValueError::new_err(
@@ -401,8 +464,6 @@ impl From<SelectorInput> for ParticleSelector {
         match value {
             SelectorInput::Particle(particle) => particle.0,
             SelectorInput::Selector(selector) => selector.inner,
-            SelectorInput::Name(name) => Self::Name(name),
-            SelectorInput::Pdg(pdg) => Self::Pdg(pdg),
         }
     }
 }
@@ -482,19 +543,162 @@ impl<const UNBOUNDED: bool> PyStubType for OrderRangeInput<UNBOUNDED> {
     }
 }
 
-/// Validated external states. Physics restrictions belong to a Request.
+// Docstrings of the eager `Process` methods whose stubs are overloaded on ``numerators``: the
+// runtime method and both stub overloads share one text.
+
+macro_rules! process_generate_diagrams_doc {
+    () => {
+        "Generate this process's amplitude diagrams and apply the Feynman rules: the usual way
+to obtain diagrams.
+
+Returns a ``FeynmanDiagramSet`` of ``FeynmanDiagram`` objects with numerators; pass
+``name_prefix=\"D\"`` to name them ``D0``, ``D1``, ... With ``numerators=False`` it returns
+the compact ``DiagramSet`` instead, to inspect or select before
+``DiagramSet.apply_feynman_rules()``. The keywords describing what to generate are those of
+``amplitude_request``: ``process.generate_diagrams(loops=1, one_pi=True)`` equals
+``process.amplitude_request(loops=1, one_pi=True).generate_diagrams()``.
+
+Examples
+--------
+Using the setup in the ``Process`` class example:
+
+>>> diagrams = process.generate_diagrams(loops=0, name_prefix=\"D\")
+>>> assert all(diagram.name.startswith(\"D\") for diagram in diagrams)
+>>> compact = process.generate_diagrams(loops=0, numerators=False, threads=1)
+>>> assert len(compact.apply_feynman_rules()) == len(diagrams)
+
+Parameters
+----------
+loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
+    Loop order, coupling orders, restrictions and external-leg symmetrization.
+only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
+    Inline Restrict clauses.
+topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
+    Topology rules, or their inline presets and fields.
+max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
+    Further inline topology fields.
+prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
+    Generation hooks.
+numerators : bool
+    True (the default) to apply the Feynman rules, False for compact diagrams.
+prefactor : Expression | None
+    NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+projector : Expression | None
+    NumeratorOptions field: optional numerator projector. Requires numerators=True.
+name_prefix : Naming | str | None
+    NumeratorOptions field: diagram-name prefix such as ``\"D\"``, or a naming policy;
+    None requests no names. Requires numerators=True.
+filter_zero_color : bool
+    NumeratorOptions field: True removes diagrams whose color numerator vanishes and
+    requires numerators=True. Defaults to False.
+loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+    NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
+    numerators=True.
+run : Run | None
+    Execution settings, cancellation, and progress. Mutually exclusive with threads.
+threads : int | None
+    Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+Raises
+------
+TypeError
+    For conflicting request keywords as in ``amplitude_request``, if a numerator setting
+    (including filter_zero_color=True) is given with numerators=False, or if run is
+    combined with threads.
+ValueError
+    If qgraf names a QGRAF option without a topology-rule equivalent."
+    };
+}
+
+macro_rules! process_cross_section_doc {
+    () => {
+        "Generate this process's cross-section graphs and apply the Feynman rules.
+
+Returns a ``FeynmanDiagramSet`` of forward-scattering graphs with their physical cuts and
+numerators; with ``numerators=False`` it returns the compact ``DiagramSet`` instead. The
+keywords describing what to generate are those of ``cross_section_request``:
+``process.cross_section(loops=1, cuts=...)`` equals
+``process.cross_section_request(loops=1, cuts=...).generate_diagrams()``.
+
+Examples
+--------
+Using the setup in the ``Process`` class example:
+
+>>> one_cut = hep.diagram.Cuts(blobs=1, spectators=0)
+>>> graphs = process.cross_section(loops=1, cuts=one_cut, snails=\"all\", name_prefix=\"S\")
+>>> compact = process.cross_section(loops=1, cuts=one_cut, snails=\"all\", numerators=False)
+>>> assert len(graphs) == len(compact)
+
+Parameters
+----------
+loops, orders, restrict, cuts, symmetrize : see ``Process.cross_section_request``
+    Forward loop order, coupling orders, restrictions, physical cuts and external-leg
+    symmetrization.
+only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.cross_section_request``
+    Inline Restrict clauses.
+topology, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.cross_section_request``
+    Topology rules, or their inline presets and fields.
+max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.cross_section_request``
+    Further inline topology fields.
+prune_skeletons, prune_dressings, select : see ``Process.cross_section_request``
+    Generation hooks.
+numerators : bool
+    True (the default) to apply the Feynman rules, False for compact graphs.
+prefactor : Expression | None
+    NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+projector : Expression | None
+    NumeratorOptions field: optional numerator projector. Requires numerators=True.
+name_prefix : Naming | str | None
+    NumeratorOptions field: graph-name prefix such as ``\"S\"``, or a naming policy; None
+    requests no names. Requires numerators=True.
+filter_zero_color : bool
+    NumeratorOptions field: True removes graphs whose color numerator vanishes and
+    requires numerators=True. Defaults to False.
+loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+    NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name. Requires
+    numerators=True.
+run : Run | None
+    Execution settings, cancellation, and progress. Mutually exclusive with threads.
+threads : int | None
+    Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+
+Raises
+------
+TypeError
+    For conflicting request keywords as in ``cross_section_request``, if a numerator
+    setting (including filter_zero_color=True) is given with numerators=False, or if run is
+    combined with threads.
+ValueError
+    If qgraf names a QGRAF option without a topology-rule equivalent."
+    };
+}
+
+/// The incoming and outgoing particles of a scattering process, checked against a model.
+///
+/// Create a process with ``Model.process``. It fixes only the external particles; each
+/// method is named after what it returns:
+///
+/// - ``generate_diagrams(loops=...)``: a ``FeynmanDiagramSet`` of amplitude diagrams with
+///   numerators;
+/// - ``amplitude(loops=...)``: their coherent sum, an ``Amplitude``;
+/// - ``cross_section(loops=...)``: forward-scattering graphs with physical cuts;
+/// - ``amplitude_request(...)`` and ``cross_section_request(...)``: reusable requests to
+///   refine, count, explain or generate in stages.
+///
+/// Pipeline: ``Model -> Process -> FeynmanDiagramSet -> FeynmanDiagram / Amplitude``.
 ///
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.standard_model()
 /// >>> process = model.process(["e-", "e+"], ["a", "a"])
-/// >>> request = process.amplitude(loops=hep.Loops.total(0))
-/// >>> assert request.count().complete
+/// >>> diagrams = process.generate_diagrams(loops=0, name_prefix="D")
+/// >>> amplitude = process.amplitude(loops=0)
+/// >>> assert process.amplitude_request(loops=0).count().complete
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Process",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -525,6 +729,7 @@ impl PyProcess {
     }
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyProcess {
     /// Model owning these external states.
@@ -720,726 +925,727 @@ impl PyProcess {
             ..self.clone()
         })
     }
-    /// Create an amplitude (including vacuum) discovery request with explicit total loops.
+    /// Create a reusable request for this process's amplitude diagrams.
+    ///
+    /// Only ``loops`` is required: ``loops=1`` asks for the one-loop diagrams and
+    /// ``loops=(0, 1)`` for trees and one-loop diagrams together. Optionally constrain the
+    /// coupling ``orders`` (for example ``{"QED": 2}``), restrict the particles and vertices
+    /// (``exclude_particles=["H"]``), or select topologies (``one_pi=True`` for 1PI diagrams,
+    /// ``amputated=True``, or QGRAF options such as ``qgraf=["onepi", "nosnail"]``).
+    /// A process with no external particles, ``model.process([], [])``, yields vacuum diagrams.
+    ///
+    /// The restriction and topology keywords build the ``Restrict`` and ``TopologyRules``
+    /// that ``restrict=`` and ``topology=`` otherwise take; pass each group in one form only.
+    /// Inline topology keywords start from ``TopologyRules.qgraf(qgraf)``, from
+    /// ``TopologyRules.amputated()`` for ``amputated=True``, or from ``TopologyRules()``, and
+    /// the field keywords override that start.
+    ///
+    /// Creating the request does no work. Refine it with chained methods such as
+    /// ``snails()`` or ``exclude_particles([...])``, each returning a new request, then call
+    /// ``generate_diagrams()``, ``amplitude()``, ``count()`` or ``generate()``. For a single
+    /// result, ``generate_diagrams()`` and ``amplitude()`` on the process take the same
+    /// keywords.
     ///
     /// Examples
     /// --------
     /// Using the setup in the ``Process`` class example:
     ///
-    /// >>> request = process.amplitude(loops=hep.Loops.total(0))
-    /// >>> compact = request.generate()
-    /// >>> short = process.amplitude(loops=0, orders={"QED": 2})
-    /// >>> assert repr(short.loops) == repr(hep.Loops.total(0))
+    /// >>> request = process.amplitude_request(loops=0, orders={"QED": 2})
+    /// >>> assert request.count().complete
+    /// >>> explicit = process.amplitude_request(loops=hep.diagram.Loops.total(0))
+    /// >>> assert repr(request.loops) == repr(explicit.loops)
+    /// >>> loop = process.amplitude_request(loops=1, one_pi=True, exclude_particles=["H"])
+    /// >>> chained = process.amplitude_request(loops=1).one_pi().exclude_particles(["H"])
+    /// >>> assert repr(loop.topology()) == repr(chained.topology()) == repr(hep.diagram.TopologyRules.one_pi())
     ///
     /// Parameters
     /// ----------
     /// loops : Loops | int | tuple[int, int]
-    ///     Required finite total loop range. An int or (minimum, maximum) pair means
-    ///     Loops.total(...); an explicit Loops must be total.
+    ///     Number of loops, such as ``1``, or an inclusive ``(minimum, maximum)`` range;
+    ///     both mean ``Loops.total(...)``. An explicit Loops must count total loops.
     /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-    ///     Plain and squared order constraints; a mapping gives plain orders, exactly as
-    ///     Orders(plain=...).
+    ///     Coupling-order constraints. A mapping such as ``{"QED": 2}`` constrains plain
+    ///     orders, exactly as ``Orders(plain=...)``; use Orders for squared orders.
     /// restrict : Restrict or None, optional
-    ///     Model-validated particle and vertex restrictions.
+    ///     Allowed or excluded particles and vertices, checked against the model. Mutually
+    ///     exclusive with the four restriction keywords below.
+    /// only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+    ///     Inline Restrict clause: allowed internal particle species.
+    /// exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+    ///     Inline Restrict clause: excluded internal particle species.
+    /// only_vertices : sequence[VertexRule | str] or None, optional
+    ///     Inline Restrict clause: allowed vertex rules.
+    /// exclude_vertices : sequence[VertexRule | str] or None, optional
+    ///     Inline Restrict clause: excluded vertex rules.
     /// topology : TopologyRules or None, optional
-    ///     Explicit topology criteria; None keeps minimal unrestricted defaults.
+    ///     Topology rules such as ``TopologyRules.one_pi()``; None keeps every topology.
+    ///     Mutually exclusive with the topology keywords below.
+    /// one_pi : bool | 'loops' or None, optional
+    ///     Inline topology field: True keeps one-particle irreducible (1PI) diagrams at every
+    ///     loop order, and ``"loops"`` keeps trees and requires 1PI from one loop on.
+    ///     Mutually exclusive with bridges and qgraf.
+    /// amputated : bool or None, optional
+    ///     Inline topology preset: True starts from ``TopologyRules.amputated()``, vetoing
+    ///     self-energy insertions on external legs, tadpoles and snails.
+    /// qgraf : str | sequence[str] or None, optional
+    ///     Inline topology preset: QGRAF options, as in ``TopologyRules.qgraf``. Mutually
+    ///     exclusive with one_pi, amputated and bridges.
+    /// bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
+    ///     Inline topology field: bridge policy; an int ``n`` means ``Bridges.at_most(n)``.
+    /// self_loops : bool or None, optional
+    ///     Inline topology field: allow graph edges joining a vertex to itself.
+    /// zero_flow_edges : bool or None, optional
+    ///     Inline topology field: allow edges carrying identically zero momentum.
+    /// max_vertices : int or None, optional
+    ///     Inline topology field: upper bound on the number of internal vertices.
+    /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+    ///     Inline topology field: veto of self-energy insertions on external legs whose loop
+    ///     carries the leg momentum, as GammaLoop's ``--filter-selfenergies``.
+    /// leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+    ///     Inline topology field: veto of every loop insertion on an external leg, snails and
+    ///     tadpoles cut off with the leg included, as QGRAF's ``onshell``.
+    /// tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+    ///     Inline topology field: tadpole veto.
+    /// snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+    ///     Inline topology field: snail veto.
+    /// fermion_loops : Range | int | tuple[int, int | None] or None, optional
+    ///     Inline topology field: allowed number of closed fermion loops.
+    /// factorized_loops : Range | int | tuple[int, int | None] or None, optional
+    ///     Inline topology field: allowed number of factorized loops.
     /// symmetrize : Symmetrize or None, optional
-    ///     External-label permutation symmetries, disabled by default.
-    /// prune_skeletons : callable or None, optional
-    ///     Hereditary bool predicate receiving a scoped graph.SkeletonView.
-    /// prune_dressings : callable or None, optional
-    ///     Hereditary bool predicate receiving a scoped graph.DressingView.
-    /// select : callable or None, optional
-    ///     Arbitrary bool predicate receiving a complete graph.GenerationDiagramView.
-    #[pyo3(signature=(*, loops, orders=None, restrict=None, topology=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None))]
-    #[allow(clippy::too_many_arguments)]
-    fn amplitude(
+    ///     Symmetrize over permutations of the external legs; off by default.
+    /// prune_skeletons : Callable[[SkeletonView], bool] or None, optional
+    ///     Called on partial particle-agnostic topologies while they grow; return False to
+    ///     prune the topology and every diagram grown from it. Same as
+    ///     ``AmplitudeRequest.prune_skeletons``.
+    /// prune_dressings : Callable[[DressingView], bool] or None, optional
+    ///     Called on partial particle assignments; return False to prune the assignment and
+    ///     every refinement. Same as ``AmplitudeRequest.prune_dressings``.
+    /// select : Callable[[GenerationDiagramView], bool] or None, optional
+    ///     Called once on every complete diagram; return False to drop it. Same as
+    ///     ``AmplitudeRequest.select``.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If restrict or topology is combined with any non-None keyword of its group
+    ///     (including ``amputated=False`` or ``one_pi=False``), if one_pi is combined with
+    ///     bridges, or if qgraf is combined with one_pi, amputated or bridges.
+    /// ValueError
+    ///     If qgraf names a QGRAF option without a topology-rule equivalent.
+    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, one_pi=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the Restrict and TopologyRules fields as keyword-only arguments"
+    )]
+    fn amplitude_request(
         &self,
         loops: LoopsInput,
         orders: Option<OrdersInput>,
         restrict: Option<&PyRestrict>,
+        only_particles: Option<Vec<SelectorInput>>,
+        exclude_particles: Option<Vec<SelectorInput>>,
+        only_vertices: Option<Vec<VertexInput>>,
+        exclude_vertices: Option<Vec<VertexInput>>,
         topology: Option<&PyTopologyRules>,
+        one_pi: Option<OnePiInput>,
+        amputated: Option<bool>,
+        qgraf: Option<QgrafOptionsInput>,
+        bridges: Option<BridgesInput>,
+        self_loops: Option<bool>,
+        zero_flow_edges: Option<bool>,
+        max_vertices: Option<NonNegativeInt>,
+        self_energies: Option<VetoInput>,
+        leg_insertions: Option<VetoInput>,
+        tadpoles: Option<VetoInput>,
+        snails: Option<VetoInput>,
+        fermion_loops: Option<RangeInput>,
+        factorized_loops: Option<RangeInput>,
         symmetrize: Option<&PySymmetrize>,
-        prune_skeletons: Option<Py<PyAny>>,
-        prune_dressings: Option<Py<PyAny>>,
-        select: Option<Py<PyAny>>,
-    ) -> PyResult<PyRequest> {
-        PyRequest::new(
-            self,
-            Request::amplitude(self.inner.clone(), loops.into_loops(Loops::total)),
+        prune_skeletons: Option<SkeletonPredicate>,
+        prune_dressings: Option<DressingPredicate>,
+        select: Option<DiagramPredicate>,
+    ) -> PyResult<PyAmplitudeRequest> {
+        let keywords = RequestKeywords {
             orders,
             restrict,
+            restrict_fields: RestrictFields {
+                only_particles,
+                exclude_particles,
+                only_vertices,
+                exclude_vertices,
+            },
             topology,
-            None,
+            inline_topology: InlineTopology {
+                amputated,
+                qgraf,
+                fields: TopologyFields {
+                    one_pi,
+                    bridges,
+                    self_loops,
+                    zero_flow_edges,
+                    max_vertices,
+                    self_energies,
+                    leg_insertions,
+                    tadpoles,
+                    snails,
+                    fermion_loops,
+                    factorized_loops,
+                },
+            },
+            cuts: None,
             symmetrize,
             prune_skeletons,
             prune_dressings,
             select,
-        )
+        };
+        let request = Request::amplitude(self.inner.clone(), loops.into_loops(Loops::total));
+        RequestCore::new(Arc::clone(&self.model), request, keywords).map(Into::into)
     }
-    /// Create a cross-section discovery request with explicit forward loops.
+
+    #[doc = process_generate_diagrams_doc!()]
+    #[gen_stub(skip)]
+    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, one_pi=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, numerators=true, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None, run=None, threads=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the request and NumeratorOptions fields as keyword-only arguments"
+    )]
+    fn generate_diagrams(
+        &self,
+        py: Python<'_>,
+        loops: LoopsInput,
+        orders: Option<OrdersInput>,
+        restrict: Option<&PyRestrict>,
+        only_particles: Option<Vec<SelectorInput>>,
+        exclude_particles: Option<Vec<SelectorInput>>,
+        only_vertices: Option<Vec<VertexInput>>,
+        exclude_vertices: Option<Vec<VertexInput>>,
+        topology: Option<&PyTopologyRules>,
+        one_pi: Option<OnePiInput>,
+        amputated: Option<bool>,
+        qgraf: Option<QgrafOptionsInput>,
+        bridges: Option<BridgesInput>,
+        self_loops: Option<bool>,
+        zero_flow_edges: Option<bool>,
+        max_vertices: Option<NonNegativeInt>,
+        self_energies: Option<VetoInput>,
+        leg_insertions: Option<VetoInput>,
+        tadpoles: Option<VetoInput>,
+        snails: Option<VetoInput>,
+        fermion_loops: Option<RangeInput>,
+        factorized_loops: Option<RangeInput>,
+        symmetrize: Option<&PySymmetrize>,
+        prune_skeletons: Option<SkeletonPredicate>,
+        prune_dressings: Option<DressingPredicate>,
+        select: Option<DiagramPredicate>,
+        numerators: bool,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        name_prefix: Option<NamingInput>,
+        filter_zero_color: bool,
+        loop_momentum_bases: Option<LoopMomentumBases>,
+        run: Option<&PyRun>,
+        threads: Option<NonNegativeInt>,
+    ) -> PyResult<Py<PyAny>> {
+        let request = self.amplitude_request(
+            loops,
+            orders,
+            restrict,
+            only_particles,
+            exclude_particles,
+            only_vertices,
+            exclude_vertices,
+            topology,
+            one_pi,
+            amputated,
+            qgraf,
+            bridges,
+            self_loops,
+            zero_flow_edges,
+            max_vertices,
+            self_energies,
+            leg_insertions,
+            tadpoles,
+            snails,
+            fermion_loops,
+            factorized_loops,
+            symmetrize,
+            prune_skeletons,
+            prune_dressings,
+            select,
+        )?;
+        let fields = NumeratorFields::shorthand(
+            prefactor,
+            projector,
+            name_prefix,
+            filter_zero_color,
+            loop_momentum_bases,
+        );
+        request.core.generate(py, numerators, fields, run, threads)
+    }
+
+    /// Generate this process's amplitude diagrams, apply the Feynman rules and sum them
+    /// coherently into an ``Amplitude``.
+    ///
+    /// Equal to ``amplitude_request(...).amplitude(...)``, or to
+    /// ``generate_diagrams(...).to_amplitude(...)`` under one Run. The keywords describing
+    /// what to generate are those of ``amplitude_request``; amplitude settings go inline as
+    /// ``dimension=`` and ``real=``, and numerator settings as in ``generate_diagrams``. For
+    /// complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
+    /// ``amplitude_request(...).generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
     ///
     /// Examples
     /// --------
     /// Using the setup in the ``Process`` class example:
     ///
-    /// >>> forward = process.cross_section(loops=hep.Loops.forward(1),
-    /// ...     cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)))
+    /// >>> amplitude = process.amplitude(loops=0)
+    /// >>> squared = amplitude.squared()
+    /// >>> in_four = process.amplitude(loops=0, orders={"QED": 2}, dimension=4, name_prefix="D")
+    ///
+    /// Parameters
+    /// ----------
+    /// loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
+    ///     Loop order, coupling orders, restrictions and external-leg symmetrization.
+    /// only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
+    ///     Inline Restrict clauses.
+    /// topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
+    ///     Topology rules, or their inline presets and fields.
+    /// max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
+    ///     Further inline topology fields.
+    /// prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
+    ///     Generation hooks.
+    /// dimension : Expression | int | None
+    ///     AmplitudeOptions field: Lorentz dimension; None keeps the default.
+    /// real : sequence[Expression] | None
+    ///     AmplitudeOptions field: additional expressions treated as real under complex
+    ///     conjugation.
+    /// prefactor : Expression | None
+    ///     NumeratorOptions field: global numerator prefactor.
+    /// projector : Expression | None
+    ///     NumeratorOptions field: optional numerator projector.
+    /// name_prefix : Naming | str | None
+    ///     NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
+    ///     None requests no names.
+    /// filter_zero_color : bool
+    ///     NumeratorOptions field: True removes diagrams whose color numerator vanishes.
+    ///     Defaults to False.
+    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+    ///     NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+    /// run : Run | None
+    ///     Execution settings, cancellation, and progress. Mutually exclusive with threads.
+    /// threads : int | None
+    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     For conflicting request keywords as in ``amplitude_request``, or if run is
+    ///     combined with threads.
+    /// ValueError
+    ///     If qgraf names a QGRAF option without a topology-rule equivalent.
+    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, one_pi=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, dimension=None, real=None, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None, run=None, threads=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the request, AmplitudeOptions and NumeratorOptions fields as keyword-only arguments"
+    )]
+    fn amplitude(
+        &self,
+        py: Python<'_>,
+        loops: LoopsInput,
+        orders: Option<OrdersInput>,
+        restrict: Option<&PyRestrict>,
+        only_particles: Option<Vec<SelectorInput>>,
+        exclude_particles: Option<Vec<SelectorInput>>,
+        only_vertices: Option<Vec<VertexInput>>,
+        exclude_vertices: Option<Vec<VertexInput>>,
+        topology: Option<&PyTopologyRules>,
+        one_pi: Option<OnePiInput>,
+        amputated: Option<bool>,
+        qgraf: Option<QgrafOptionsInput>,
+        bridges: Option<BridgesInput>,
+        self_loops: Option<bool>,
+        zero_flow_edges: Option<bool>,
+        max_vertices: Option<NonNegativeInt>,
+        self_energies: Option<VetoInput>,
+        leg_insertions: Option<VetoInput>,
+        tadpoles: Option<VetoInput>,
+        snails: Option<VetoInput>,
+        fermion_loops: Option<RangeInput>,
+        factorized_loops: Option<RangeInput>,
+        symmetrize: Option<&PySymmetrize>,
+        prune_skeletons: Option<SkeletonPredicate>,
+        prune_dressings: Option<DressingPredicate>,
+        select: Option<DiagramPredicate>,
+        dimension: Option<ConvertibleToExpression>,
+        real: Option<Vec<PythonExpression>>,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        name_prefix: Option<NamingInput>,
+        filter_zero_color: bool,
+        loop_momentum_bases: Option<LoopMomentumBases>,
+        run: Option<&PyRun>,
+        threads: Option<NonNegativeInt>,
+    ) -> PyResult<PyAmplitude> {
+        let amplitude_options = PyAmplitudeOptions::resolve(None, dimension, real)?;
+        let request = self.amplitude_request(
+            loops,
+            orders,
+            restrict,
+            only_particles,
+            exclude_particles,
+            only_vertices,
+            exclude_vertices,
+            topology,
+            one_pi,
+            amputated,
+            qgraf,
+            bridges,
+            self_loops,
+            zero_flow_edges,
+            max_vertices,
+            self_energies,
+            leg_insertions,
+            tadpoles,
+            snails,
+            fermion_loops,
+            factorized_loops,
+            symmetrize,
+            prune_skeletons,
+            prune_dressings,
+            select,
+        )?;
+        let fields = NumeratorFields::shorthand(
+            prefactor,
+            projector,
+            name_prefix,
+            filter_zero_color,
+            loop_momentum_bases,
+        );
+        request
+            .core
+            .amplitude(py, amplitude_options, fields, run, threads)
+    }
+
+    /// Create a reusable request for this process's cross-section graphs.
+    ///
+    /// Each generated forward-scattering graph glues an amplitude to a conjugate amplitude,
+    /// and its physical cuts (Cutkosky cuts through the final state) are enumerated as well.
+    /// ``loops`` counts the loops of the whole forward graph, so a two-particle final state
+    /// starts at ``loops=1`` at tree level and each further order adds real and virtual
+    /// corrections. ``cuts`` restricts which cuts are kept; the other keywords match
+    /// ``amplitude_request``.
+    ///
+    /// There is no ``one_pi=`` keyword: the forward graph of a two-particle final state
+    /// already contains a loop at tree level, and a 1PI requirement removes its physical
+    /// s-channel bridges. Pass ``bridges=`` or ``topology=`` to bound bridges deliberately.
+    ///
+    /// Creating the request does no work. Refine it with chained methods such as
+    /// ``cuts(...)`` or ``snails()``, then call ``generate_diagrams()``, ``count()`` or
+    /// ``generate()``; ``Process.cross_section`` takes the same keywords for a single result.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Process`` class example:
+    ///
+    /// >>> forward = process.cross_section_request(loops=1, cuts=hep.diagram.Cuts(blobs=1, spectators=0))
     /// >>> compact = forward.generate()
-    /// >>> short = process.cross_section(loops=1, cuts=hep.Cuts(blobs=1, spectators=0))
-    /// >>> assert repr(short.loops) == repr(hep.Loops.forward(1))
+    /// >>> explicit = process.cross_section_request(loops=hep.diagram.Loops.forward(1),
+    /// ...     cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)))
+    /// >>> assert repr(forward.loops) == repr(explicit.loops)
+    /// >>> photons = process.cross_section_request(loops=1, only_particles=["e-", "a"], snails="all")
+    /// >>> assert photons.topology().snails.enabled()
     ///
     /// Parameters
     /// ----------
     /// loops : Loops | int | tuple[int, int]
-    ///     Required finite forward-graph loop range. An int or (minimum, maximum) pair means
-    ///     Loops.forward(...); an explicit Loops must be forward.
+    ///     Number of loops of the forward graph, or an inclusive ``(minimum, maximum)``
+    ///     range; both mean ``Loops.forward(...)``. An explicit Loops must be forward.
     /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-    ///     Plain, squared, and perturbative order constraints; a mapping gives plain orders,
-    ///     exactly as Orders(plain=...).
+    ///     Plain, squared, and perturbative coupling-order constraints. A mapping such as
+    ///     ``{"QED": 2}`` constrains plain orders, exactly as ``Orders(plain=...)``.
     /// restrict : Restrict or None, optional
-    ///     Model-validated particle and vertex restrictions.
+    ///     Allowed or excluded particles and vertices, checked against the model. Mutually
+    ///     exclusive with the four restriction keywords below.
+    /// only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+    ///     Inline Restrict clause: allowed internal particle species.
+    /// exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+    ///     Inline Restrict clause: excluded internal particle species.
+    /// only_vertices : sequence[VertexRule | str] or None, optional
+    ///     Inline Restrict clause: allowed vertex rules.
+    /// exclude_vertices : sequence[VertexRule | str] or None, optional
+    ///     Inline Restrict clause: excluded vertex rules.
     /// topology : TopologyRules or None, optional
-    ///     Explicit topology criteria; None keeps minimal unrestricted defaults.
+    ///     Topology rules for the forward graphs; None keeps every topology. Mutually
+    ///     exclusive with the topology keywords below.
+    /// amputated : bool or None, optional
+    ///     Inline topology preset: True starts from ``TopologyRules.amputated()``.
+    /// qgraf : str | sequence[str] or None, optional
+    ///     Inline topology preset: QGRAF options, as in ``TopologyRules.qgraf``. Mutually
+    ///     exclusive with amputated and bridges.
+    /// bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
+    ///     Inline topology field: bridge policy of the forward graphs; an int ``n`` means
+    ///     ``Bridges.at_most(n)``.
+    /// self_loops : bool or None, optional
+    ///     Inline topology field: allow graph edges joining a vertex to itself.
+    /// zero_flow_edges : bool or None, optional
+    ///     Inline topology field: allow edges carrying identically zero momentum.
+    /// max_vertices : int or None, optional
+    ///     Inline topology field: upper bound on the number of internal vertices.
+    /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+    ///     Inline topology field: veto of self-energy insertions on external legs whose loop
+    ///     carries the leg momentum, as GammaLoop's ``--filter-selfenergies``.
+    /// leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+    ///     Inline topology field: veto of every loop insertion on an external leg, snails and
+    ///     tadpoles cut off with the leg included, as QGRAF's ``onshell``.
+    /// tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+    ///     Inline topology field: tadpole veto.
+    /// snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+    ///     Inline topology field: snail veto.
+    /// fermion_loops : Range | int | tuple[int, int | None] or None, optional
+    ///     Inline topology field: allowed number of closed fermion loops.
+    /// factorized_loops : Range | int | tuple[int, int | None] or None, optional
+    ///     Inline topology field: allowed number of factorized loops.
     /// cuts : Cuts or None, optional
-    ///     Physical cut content and ranges; blobs and spectators default unrestricted.
+    ///     Which physical cuts to keep; blobs and spectators are unrestricted by default.
     /// symmetrize : Symmetrize or None, optional
-    ///     External-label permutation symmetries, disabled by default.
-    /// prune_skeletons : callable or None, optional
-    ///     Hereditary bool predicate receiving a scoped graph.SkeletonView.
-    /// prune_dressings : callable or None, optional
-    ///     Hereditary bool predicate receiving a scoped graph.DressingView.
-    /// select : callable or None, optional
-    ///     Arbitrary bool predicate receiving a complete graph.GenerationDiagramView.
-    #[pyo3(signature=(*, loops, orders=None, restrict=None, topology=None, cuts=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None))]
-    #[allow(clippy::too_many_arguments)]
-    fn cross_section(
+    ///     Symmetrize over permutations of the external legs; off by default.
+    /// prune_skeletons : Callable[[SkeletonView], bool] or None, optional
+    ///     Called on partial particle-agnostic topologies while they grow; return False to
+    ///     prune the topology and every diagram grown from it. Same as
+    ///     ``CrossSectionRequest.prune_skeletons``.
+    /// prune_dressings : Callable[[DressingView], bool] or None, optional
+    ///     Called on partial particle assignments; return False to prune the assignment and
+    ///     every refinement. Same as ``CrossSectionRequest.prune_dressings``.
+    /// select : Callable[[GenerationDiagramView], bool] or None, optional
+    ///     Called once on every complete diagram; return False to drop it. Same as
+    ///     ``CrossSectionRequest.select``.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If restrict or topology is combined with any non-None keyword of its group
+    ///     (including ``amputated=False``), or if qgraf is combined with amputated or bridges.
+    /// ValueError
+    ///     If qgraf names a QGRAF option without a topology-rule equivalent.
+    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, cuts=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the Restrict and TopologyRules fields as keyword-only arguments"
+    )]
+    fn cross_section_request(
         &self,
         loops: LoopsInput,
         orders: Option<OrdersInput>,
         restrict: Option<&PyRestrict>,
+        only_particles: Option<Vec<SelectorInput>>,
+        exclude_particles: Option<Vec<SelectorInput>>,
+        only_vertices: Option<Vec<VertexInput>>,
+        exclude_vertices: Option<Vec<VertexInput>>,
         topology: Option<&PyTopologyRules>,
+        amputated: Option<bool>,
+        qgraf: Option<QgrafOptionsInput>,
+        bridges: Option<BridgesInput>,
+        self_loops: Option<bool>,
+        zero_flow_edges: Option<bool>,
+        max_vertices: Option<NonNegativeInt>,
+        self_energies: Option<VetoInput>,
+        leg_insertions: Option<VetoInput>,
+        tadpoles: Option<VetoInput>,
+        snails: Option<VetoInput>,
+        fermion_loops: Option<RangeInput>,
+        factorized_loops: Option<RangeInput>,
         cuts: Option<&PyCuts>,
         symmetrize: Option<&PySymmetrize>,
-        prune_skeletons: Option<Py<PyAny>>,
-        prune_dressings: Option<Py<PyAny>>,
-        select: Option<Py<PyAny>>,
-    ) -> PyResult<PyRequest> {
-        PyRequest::new(
-            self,
-            Request::cross_section(self.inner.clone(), loops.into_loops(Loops::forward)),
+        prune_skeletons: Option<SkeletonPredicate>,
+        prune_dressings: Option<DressingPredicate>,
+        select: Option<DiagramPredicate>,
+    ) -> PyResult<PyCrossSectionRequest> {
+        let keywords = RequestKeywords {
             orders,
             restrict,
+            restrict_fields: RestrictFields {
+                only_particles,
+                exclude_particles,
+                only_vertices,
+                exclude_vertices,
+            },
             topology,
+            inline_topology: InlineTopology {
+                amputated,
+                qgraf,
+                fields: TopologyFields {
+                    one_pi: None,
+                    bridges,
+                    self_loops,
+                    zero_flow_edges,
+                    max_vertices,
+                    self_energies,
+                    leg_insertions,
+                    tadpoles,
+                    snails,
+                    fermion_loops,
+                    factorized_loops,
+                },
+            },
             cuts,
             symmetrize,
             prune_skeletons,
             prune_dressings,
             select,
-        )
+        };
+        let request = Request::cross_section(self.inner.clone(), loops.into_loops(Loops::forward));
+        RequestCore::new(Arc::clone(&self.model), request, keywords).map(Into::into)
     }
-}
 
-/// Immutable physics discovery criteria with replaceable scoped Python predicates.
-/// Register hooks as decorators or constructor arguments; registering a hook again
-/// replaces its previous callable and worker permission. The callable is returned unchanged.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> model = hep.Model.standard_model()
-/// >>> process = model.process(["e-", "e+"], ["a", "a"])
-/// >>> request = process.amplitude(loops=hep.Loops.total(0))
-/// >>> discovered = request.generate(run=hep.Run(threads=1))
-/// >>> assert discovered.report.completed and len(discovered) > 0
-#[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Request", module = "symbolica.community.hepkit")]
-pub struct PyRequest {
-    inner: Request,
-    model: Arc<Model>,
-    prune_skeletons: Option<Py<PyAny>>,
-    prune_dressings: Option<Py<PyAny>>,
-    select: Option<Py<PyAny>>,
-    worker_hooks: HookMask,
-    check_heredity: bool,
-}
-impl PyRequest {
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        process: &PyProcess,
-        mut inner: Request,
+    #[doc = process_cross_section_doc!()]
+    #[gen_stub(skip)]
+    #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, cuts=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, numerators=true, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None, run=None, threads=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python accepts the request and NumeratorOptions fields as keyword-only arguments"
+    )]
+    fn cross_section(
+        &self,
+        py: Python<'_>,
+        loops: LoopsInput,
         orders: Option<OrdersInput>,
         restrict: Option<&PyRestrict>,
+        only_particles: Option<Vec<SelectorInput>>,
+        exclude_particles: Option<Vec<SelectorInput>>,
+        only_vertices: Option<Vec<VertexInput>>,
+        exclude_vertices: Option<Vec<VertexInput>>,
         topology: Option<&PyTopologyRules>,
+        amputated: Option<bool>,
+        qgraf: Option<QgrafOptionsInput>,
+        bridges: Option<BridgesInput>,
+        self_loops: Option<bool>,
+        zero_flow_edges: Option<bool>,
+        max_vertices: Option<NonNegativeInt>,
+        self_energies: Option<VetoInput>,
+        leg_insertions: Option<VetoInput>,
+        tadpoles: Option<VetoInput>,
+        snails: Option<VetoInput>,
+        fermion_loops: Option<RangeInput>,
+        factorized_loops: Option<RangeInput>,
         cuts: Option<&PyCuts>,
         symmetrize: Option<&PySymmetrize>,
-        prune_skeletons: Option<Py<PyAny>>,
-        prune_dressings: Option<Py<PyAny>>,
-        select: Option<Py<PyAny>>,
-    ) -> PyResult<Self> {
-        if let Some(v) = orders {
-            inner = inner.with_orders(v.into());
-        }
-        if let Some(v) = restrict {
-            inner = inner.with_restrict(v.inner.clone());
-        }
-        if let Some(v) = topology {
-            inner = inner.with_topology(v.inner.clone());
-        }
-        if let Some(v) = cuts {
-            inner = inner.with_cuts(v.inner.clone());
-        }
-        if let Some(v) = symmetrize {
-            inner = inner.with_symmetrize(v.inner);
-        }
-        Python::attach(|py| -> PyResult<()> {
-            for callback in [&prune_skeletons, &prune_dressings, &select]
-                .into_iter()
-                .flatten()
-            {
-                Self::validate_hook(callback.bind(py))?;
-            }
-            Ok(())
-        })?;
-        inner
-            .validate_in(&process.model)
-            .map_err(error::generation)?;
-        Ok(Self {
-            inner,
-            model: process.model.clone(),
+        prune_skeletons: Option<SkeletonPredicate>,
+        prune_dressings: Option<DressingPredicate>,
+        select: Option<DiagramPredicate>,
+        numerators: bool,
+        prefactor: Option<PythonExpression>,
+        projector: Option<PythonExpression>,
+        name_prefix: Option<NamingInput>,
+        filter_zero_color: bool,
+        loop_momentum_bases: Option<LoopMomentumBases>,
+        run: Option<&PyRun>,
+        threads: Option<NonNegativeInt>,
+    ) -> PyResult<Py<PyAny>> {
+        let request = self.cross_section_request(
+            loops,
+            orders,
+            restrict,
+            only_particles,
+            exclude_particles,
+            only_vertices,
+            exclude_vertices,
+            topology,
+            amputated,
+            qgraf,
+            bridges,
+            self_loops,
+            zero_flow_edges,
+            max_vertices,
+            self_energies,
+            leg_insertions,
+            tadpoles,
+            snails,
+            fermion_loops,
+            factorized_loops,
+            cuts,
+            symmetrize,
             prune_skeletons,
             prune_dressings,
             select,
-            worker_hooks: HookMask::default(),
-            check_heredity: false,
-        })
-    }
-
-    fn validate_hook(callback: &Bound<'_, PyAny>) -> PyResult<()> {
-        if callback.is_callable() {
-            Ok(())
-        } else {
-            Err(PyTypeError::new_err(
-                "generation predicates must be callable",
-            ))
-        }
-    }
-
-    fn register_hook(
-        slf: Py<PyRequest>,
-        py: Python<'_>,
-        hook: Hook,
-        callback: Option<Py<PyAny>>,
-        thread_safe: bool,
-    ) -> PyResult<Py<PyAny>> {
-        if let Some(callback) = callback {
-            Self::validate_hook(callback.bind(py))?;
-            let mut request = slf.try_borrow_mut(py)?;
-            match hook {
-                Hook::Skeleton => {
-                    request.prune_skeletons = Some(callback.clone_ref(py));
-                    request.worker_hooks.skeletons = thread_safe;
-                }
-                Hook::Dressing => {
-                    request.prune_dressings = Some(callback.clone_ref(py));
-                    request.worker_hooks.dressings = thread_safe;
-                }
-                Hook::Select => {
-                    request.select = Some(callback.clone_ref(py));
-                    request.worker_hooks.select = thread_safe;
-                }
-            }
-            Ok(callback)
-        } else {
-            // functools owns parameterized decorator binding and participates in Python GC.
-            let name = match hook {
-                Hook::Skeleton => "prune_skeletons",
-                Hook::Dressing => "prune_dressings",
-                Hook::Select => "select",
-            };
-            let kwargs = PyDict::new(py);
-            kwargs.set_item("thread_safe", thread_safe)?;
-            py.import("functools")?
-                .getattr("partial")?
-                .call((slf.bind(py).getattr(name)?,), Some(&kwargs))
-                .map(Bound::unbind)
-        }
-    }
-}
-#[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
-#[pymethods]
-impl PyRequest {
-    /// Register a hereditary topology predicate and return the original callable.
-    ///
-    /// Use ``@request.prune_skeletons`` or ``@request.prune_skeletons(thread_safe=True)``.
-    /// Registration replaces the previous topology hook. Worker permission applies only
-    /// to this hook; unmarked hooks and progress stay on the invoking thread.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> @request.prune_skeletons
-    /// ... def no_self_edges(view):
-    /// ...     return all(view.self_loops(v) == 0 for v in range(view.n_vertices))
-    /// >>> assert request.count().complete
-    ///
-    /// Parameters
-    /// ----------
-    /// callback : callable or None
-    ///     Receives a scoped SkeletonView. None returns a parameterized decorator.
-    /// thread_safe : bool
-    ///     Permit the existing predicate worker; mutable graph snapshots require False.
-    #[pyo3(signature=(callback=None, *, thread_safe=false))]
-    fn prune_skeletons(
-        slf: Py<PyRequest>,
-        py: Python<'_>,
-        callback: Option<Py<PyAny>>,
-        thread_safe: bool,
-    ) -> PyResult<Py<PyAny>> {
-        Self::register_hook(slf, py, Hook::Skeleton, callback, thread_safe)
-    }
-
-    /// Register a hereditary field-assignment predicate and return the original callable.
-    ///
-    /// Use ``@request.prune_dressings`` or ``@request.prune_dressings(thread_safe=True)``.
-    /// Registration replaces the previous dressing hook. States with unresolved flavour
-    /// classes are skipped unless ``request.class_dressings = True`` opts in. An opted-in
-    /// rejection must hold for every refinement. The scoped DressingView expires after
-    /// each call; retain an explicit graph snapshot only on the invoking thread.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> @request.prune_dressings(thread_safe=True)
-    /// ... def no_gluon_ghosts(view):
-    /// ...     return all(abs(stub.data.pdg_code) != 9000005
-    /// ...                for _, _, stub in view.edges() if stub is not None)
-    /// >>> assert request.count(run=hep.Run(threads=1)).complete
-    ///
-    /// Parameters
-    /// ----------
-    /// callback : callable or None
-    ///     Receives a scoped DressingView. None returns a parameterized decorator.
-    /// thread_safe : bool
-    ///     Permit this hook to run on the existing predicate worker.
-    #[pyo3(signature=(callback=None, *, thread_safe=false))]
-    fn prune_dressings(
-        slf: Py<PyRequest>,
-        py: Python<'_>,
-        callback: Option<Py<PyAny>>,
-        thread_safe: bool,
-    ) -> PyResult<Py<PyAny>> {
-        Self::register_hook(slf, py, Hook::Dressing, callback, thread_safe)
-    }
-
-    /// Register a complete-assignment predicate and return the original callable.
-    ///
-    /// Use ``@request.select`` or ``@request.select(thread_safe=True)``. Registration
-    /// replaces the previous selection hook. This terminal predicate need not be hereditary.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> @request.select
-    /// ... def two_vertices(view):
-    /// ...     return view.n_vertices == 2
-    /// >>> selected = request.generate()
-    /// >>> assert all(len(diagram.rules) == 2 for diagram in selected)
-    ///
-    /// Parameters
-    /// ----------
-    /// callback : callable or None
-    ///     Receives a scoped GenerationDiagramView. None returns a parameterized decorator.
-    /// thread_safe : bool
-    ///     Permit this hook to run on the existing predicate worker.
-    #[pyo3(signature=(callback=None, *, thread_safe=false))]
-    fn select(
-        slf: Py<PyRequest>,
-        py: Python<'_>,
-        callback: Option<Py<PyAny>>,
-        thread_safe: bool,
-    ) -> PyResult<Py<PyAny>> {
-        Self::register_hook(slf, py, Hook::Select, callback, thread_safe)
-    }
-
-    /// Enable native hereditary-pruning checks for this Python request.
-    /// Either this preference or ``Run(check_heredity=True)`` enables checking; False
-    /// never disables an explicitly enabled Run. This preference is not persisted.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> request.check_heredity = True
-    /// >>> assert request.check_heredity and request.count().complete
-    #[getter]
-    fn check_heredity(&self) -> bool {
-        self.check_heredity
-    }
-
-    /// Set the request-local preference for native hereditary-pruning checks.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> request.check_heredity = True
-    /// >>> checked = request.count(run=hep.Run(threads=1))
-    /// >>> assert checked.complete
-    ///
-    /// Parameters
-    /// ----------
-    /// value : bool
-    ///     Enable checking for this request; False does not override an enabled Run.
-    #[setter]
-    fn set_check_heredity(&mut self, value: bool) {
-        self.check_heredity = value;
-    }
-
-    /// Permit dressing hooks to inspect unresolved flavour classes (default False).
-    /// Rejection must hold for every refinement. By default these states are skipped
-    /// for both calling-thread and worker hooks, delaying particle-only pruning safely.
-    /// This preference is not persisted.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> request.class_dressings = True
-    /// >>> assert request.class_dressings
-    #[getter]
-    fn class_dressings(&self) -> bool {
-        self.inner.class_dressings()
-    }
-
-    /// Opt dressing hooks into class states.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> request.class_dressings = True
-    /// >>> assert request.class_dressings
-    ///
-    /// Parameters
-    /// ----------
-    /// value : bool
-    ///     Whether the hook understands all refinements of a class.
-    #[setter]
-    fn set_class_dressings(&mut self, value: bool) {
-        self.inner.set_class_dressings(value);
-    }
-
-    /// Validated external-state definition.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> assert request.process.incoming == process.incoming
-    #[getter]
-    fn process(&self) -> PyProcess {
-        PyProcess {
-            inner: self.inner.process().clone(),
-            model: self.model.clone(),
-        }
-    }
-    /// Required loop domain and inclusive limits.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> bounds = request.loops
-    #[getter]
-    fn loops(&self) -> PyLoops {
-        PyLoops {
-            inner: self.inner.loops().clone(),
-        }
-    }
-    /// Coupling-order constraints.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> criteria = request.orders
-    #[getter]
-    fn orders(&self) -> PyOrders {
-        PyOrders {
-            inner: self.inner.orders().clone(),
-        }
-    }
-    /// Particle and interaction restrictions.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> species = request.restrict
-    #[getter]
-    fn restrict(&self) -> PyRestrict {
-        PyRestrict {
-            inner: self.inner.restrictions().clone(),
-        }
-    }
-    /// Topology criteria.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> assert request.topology.self_loops
-    #[getter]
-    fn topology(&self) -> PyTopologyRules {
-        PyTopologyRules {
-            inner: self.inner.topology().clone(),
-        }
-    }
-    /// Physical cut criteria.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> assert request.cuts.blobs.maximum is None
-    #[getter]
-    fn cuts(&self) -> PyCuts {
-        PyCuts {
-            inner: self.inner.cuts().clone(),
-        }
-    }
-    /// External-state symmetry choices.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> symmetry = request.symmetrize
-    #[getter]
-    fn symmetrize(&self) -> PySymmetrize {
-        PySymmetrize {
-            inner: self.inner.symmetrization(),
-        }
-    }
-    /// Discover compact physical diagrams without numerators.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> compact = request.generate(run=hep.Run(threads=1))
-    /// >>> assert len(compact) == request.count().diagrams
-    ///
-    /// Parameters
-    /// ----------
-    /// run : Run or None, optional
-    ///     Execution controls; None uses Run defaults.
-    #[pyo3(signature=(*,run=None))]
-    fn generate(&self, py: Python<'_>, run: Option<&PyRun>) -> PyResult<PyDiagramSet> {
-        let model = self.model.clone();
-        let inner = execution::execute(
-            py,
-            model.clone(),
-            Some(self),
-            run,
-            Some("Generating diagrams"),
-            move |request, run| request.expect("request execution").generate(model, &run),
         )?;
-        Ok(PyDiagramSet {
-            inner: Arc::new(inner),
-            model: self.model.clone(),
-        })
-    }
-    /// Discover diagrams and construct their numerators, as ``generate().build(...)``
-    /// under one Run.
-    ///
-    /// Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings
-    /// apply to discovery exactly as in :meth:`generate`. When this call returns normally
-    /// (including an incomplete result after cancellation), progress receives one terminal
-    /// ``Stage.Done`` after numerator construction; errors raise before emitting ``Stage.Done``.
-    /// The result is a BuiltDiagramSet, not an amplitude: call ``into_amplitude()`` to check
-    /// completion and keep squared-order pairs.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> built = request.build(naming="D", run=hep.Run(threads=1))
-    /// >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
-    /// >>> amplitude = built.into_amplitude()
-    ///
-    /// Parameters
-    /// ----------
-    /// options : NumeratorOptions | None
-    ///     Complete numerator options; mutually exclusive with any non-None keyword field below.
-    /// prefactor : Expression | None
-    ///     Inline NumeratorOptions field: global numerator prefactor.
-    /// projector : Expression | None
-    ///     Inline NumeratorOptions field: optional numerator projector.
-    /// naming : Naming | str | None
-    ///     Inline NumeratorOptions field: naming policy or name prefix; None requests no names.
-    /// filter_zero_color : bool | None
-    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
-    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
-    /// run : Run | None
-    ///     Execution settings, cancellation, and progress for discovery and construction.
-    ///
-    /// Raises
-    /// ------
-    /// TypeError
-    ///     If options is combined with any non-None inline NumeratorOptions field (including
-    ///     filter_zero_color=False).
-    #[pyo3(signature=(options=None, *, prefactor=None, projector=None, naming=None, filter_zero_color=None, loop_momentum_bases=None, run=None))]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Python accepts the NumeratorOptions fields as keyword-only arguments"
-    )]
-    fn build(
-        &self,
-        py: Python<'_>,
-        options: Option<&PyNumeratorOptions>,
-        prefactor: Option<PythonExpression>,
-        projector: Option<PythonExpression>,
-        naming: Option<NamingInput>,
-        filter_zero_color: Option<bool>,
-        loop_momentum_bases: Option<LoopMomentumBases>,
-        run: Option<&PyRun>,
-    ) -> PyResult<PyBuiltDiagramSet> {
-        let options = PyNumeratorOptions::resolve(
-            options,
+        let fields = NumeratorFields::shorthand(
             prefactor,
             projector,
-            naming,
+            name_prefix,
             filter_zero_color,
             loop_momentum_bases,
-        )?;
-        let model = self.model.clone();
-        let inner = execution::execute(
-            py,
-            model.clone(),
-            Some(self),
-            run,
-            Some("Building diagrams"),
-            move |request, run| {
-                request
-                    .expect("request execution")
-                    .build(model, &options, &run)
-            },
-        )?;
-        Ok(PyBuiltDiagramSet {
-            inner: Arc::new(inner),
-            model: self.model.clone(),
-        })
-    }
-    /// Count physical assignments and exact weights without constructing diagrams.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> counts = request.count(run=hep.Run(threads=1))
-    /// >>> exact_weight = counts.sum_inv_aut
-    ///
-    /// Parameters
-    /// ----------
-    /// run : Run or None, optional
-    ///     Execution controls; no FeynmanDiagram or numerator is constructed.
-    #[pyo3(signature=(*,run=None))]
-    fn count(&self, py: Python<'_>, run: Option<&PyRun>) -> PyResult<PyCounts> {
-        let model = self.model.clone();
-        execution::execute(
-            py,
-            model.clone(),
-            Some(self),
-            run,
-            Some("Counting diagrams"),
-            move |request, run| request.expect("request execution").count(model, &run),
-        )
-        .map(PyCounts)
-    }
-    /// Explain active criteria without searching.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> report = request.explain()
-    /// >>> criteria = report.criteria
-    fn explain(&self, py: Python<'_>) -> PyResult<PyPlanReport> {
-        let model = self.model.clone();
-        execution::execute(
-            py,
-            model.clone(),
-            Some(self),
-            None,
-            None,
-            move |request, _| request.expect("request execution").explain(&model),
-        )
-        .map(Into::into)
-    }
-    /// Render this request's physics criteria and active hooks as an HTML summary card.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> html = request._repr_html_()
-    /// >>> assert "Generation request" in html
-    fn _repr_html_(&self) -> String {
-        let hooks = [
-            ("prune_skeletons", self.prune_skeletons.is_some()),
-            ("prune_dressings", self.prune_dressings.is_some()),
-            ("select", self.select.is_some()),
-        ]
-        .into_iter()
-        .filter_map(|(name, active)| active.then_some(name))
-        .collect::<Vec<_>>();
-        request_card_html(&self.inner, &self.model, &hooks)
-    }
-    /// Describe the current value.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Request`` class example:
-    ///
-    /// >>> print(request)
-    fn __repr__(&self) -> PyResult<String> {
-        // The native serialization owns all physical defaults and omits callable handles.
-        // Add the actual Python execution preferences, without reporting dormant native hooks.
-        let mut effective = serde_json::to_value(&self.inner)
-            .map_err(|error| PyValueError::new_err(error.to_string()).with_rust_cause(&error))?;
-        effective["prune_skeletons"] = self.prune_skeletons.is_some().into();
-        effective["prune_dressings"] = self.prune_dressings.is_some().into();
-        effective["class_dressings"] = self.inner.class_dressings().into();
-        effective["select"] = self.select.is_some().into();
-        effective["thread_safe_hooks"] = json!({
-            "prune_skeletons": self.worker_hooks.skeletons,
-            "prune_dressings": self.worker_hooks.dressings,
-            "select": self.worker_hooks.select,
-        });
-        effective["check_heredity"] = self.check_heredity.into();
-        Ok(format!("Request({effective})"))
-    }
-    #[gen_stub(skip)]
-    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        visit.call(&self.prune_skeletons)?;
-        visit.call(&self.prune_dressings)?;
-        visit.call(&self.select)
-    }
-    #[gen_stub(skip)]
-    fn __clear__(&mut self) {
-        self.prune_skeletons = None;
-        self.prune_dressings = None;
-        self.select = None;
-        self.worker_hooks = HookMask::default();
+        );
+        request.core.generate(py, numerators, fields, run, threads)
     }
 }
+
+// Typed overloads of the eager methods whose result depends on ``numerators``.
+#[cfg(feature = "python-stubs")]
+submit_overloads!(
+    PyProcess,
+    [
+        stub_overload!(
+            "generate_diagrams",
+            process_generate_diagrams_doc!(),
+            PyFeynmanDiagramSet,
+            amplitude_request_stub_params!(
+                stub_param!(KeywordOnly numerators: Literal<true> = "True"),
+                stub_param!(KeywordOnly prefactor: Option<PythonExpression> = "None"),
+                stub_param!(KeywordOnly projector: Option<PythonExpression> = "None"),
+                stub_param!(KeywordOnly name_prefix: Option<NamingInput> = "None"),
+                stub_param!(KeywordOnly filter_zero_color: bool = "False"),
+                stub_param!(KeywordOnly loop_momentum_bases: Option<LoopMomentumBases> = "None"),
+                stub_param!(KeywordOnly run: Option<PyRun> = "None"),
+                stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
+            ),
+        ),
+        stub_overload!(
+            "generate_diagrams",
+            process_generate_diagrams_doc!(),
+            PyDiagramSet,
+            amplitude_request_stub_params!(
+                stub_param!(KeywordOnly numerators: Literal<false>),
+                stub_param!(KeywordOnly prefactor: NoneArgument = "None"),
+                stub_param!(KeywordOnly projector: NoneArgument = "None"),
+                stub_param!(KeywordOnly name_prefix: NoneArgument = "None"),
+                stub_param!(KeywordOnly filter_zero_color: Literal<false> = "False"),
+                stub_param!(KeywordOnly loop_momentum_bases: NoneArgument = "None"),
+                stub_param!(KeywordOnly run: Option<PyRun> = "None"),
+                stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
+            ),
+        ),
+        stub_overload!(
+            "cross_section",
+            process_cross_section_doc!(),
+            PyFeynmanDiagramSet,
+            cross_section_request_stub_params!(
+                stub_param!(KeywordOnly numerators: Literal<true> = "True"),
+                stub_param!(KeywordOnly prefactor: Option<PythonExpression> = "None"),
+                stub_param!(KeywordOnly projector: Option<PythonExpression> = "None"),
+                stub_param!(KeywordOnly name_prefix: Option<NamingInput> = "None"),
+                stub_param!(KeywordOnly filter_zero_color: bool = "False"),
+                stub_param!(KeywordOnly loop_momentum_bases: Option<LoopMomentumBases> = "None"),
+                stub_param!(KeywordOnly run: Option<PyRun> = "None"),
+                stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
+            ),
+        ),
+        stub_overload!(
+            "cross_section",
+            process_cross_section_doc!(),
+            PyDiagramSet,
+            cross_section_request_stub_params!(
+                stub_param!(KeywordOnly numerators: Literal<false>),
+                stub_param!(KeywordOnly prefactor: NoneArgument = "None"),
+                stub_param!(KeywordOnly projector: NoneArgument = "None"),
+                stub_param!(KeywordOnly name_prefix: NoneArgument = "None"),
+                stub_param!(KeywordOnly filter_zero_color: Literal<false> = "False"),
+                stub_param!(KeywordOnly loop_momentum_bases: NoneArgument = "None"),
+                stub_param!(KeywordOnly run: Option<PyRun> = "None"),
+                stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
+            ),
+        ),
+    ]
+);
 
 // Request summary: sits flush in the notebook cell without a separate outer card
 // border, sharing Spenso's soft borderless tiles and blue accent tokens.
@@ -1461,7 +1667,6 @@ const REQUEST_CSS: &str = concat!(
     ".feynkit-request .fk-req-reaction math{font-size:1.08rem;color:inherit}",
     ".feynkit-request .fk-req-stage{padding:.1rem .55rem;border-radius:6px;font-size:.78em;font-weight:600;",
     "border:0;background:var(--fk-selected);color:var(--fk-accent)}",
-    ".feynkit-request .fk-req-kind{opacity:.65;font-size:.82em}",
     ".feynkit-request .fk-req-chips,.feynkit-request .fk-req-topology{display:flex;flex-wrap:wrap;gap:.4rem;",
     "align-items:center;min-width:0}",
     ".feynkit-request .fk-req-chip{display:inline-flex;align-items:baseline;gap:.4em;min-width:0;max-width:100%;",
@@ -1654,7 +1859,7 @@ fn request_mathml(process: &Process, model: &Model) -> Option<String> {
     display::process_mathml(model, &incoming, &outgoing).ok()
 }
 
-/// Deterministic, script-free summary card for `Request._repr_html_()`.
+/// Deterministic, script-free summary card for the `_repr_html_()` of both request classes.
 fn request_card_html(request: &Request, model: &Model, hooks: &[&str]) -> String {
     let process = request.process();
     let legs = |state: &[ParticleSelector]| {
@@ -1687,8 +1892,7 @@ fn request_card_html(request: &Request, model: &Model, hooks: &[&str]) -> String
     let mut html = format!(
         "<style>{REQUEST_CSS}</style><section class=\"feynkit-request\" data-kind=\"{}\">\
          <div class=\"fk-req-card\"><div class=\"fk-req-head\">{reaction}\
-         <span class=\"fk-req-stage\">{kind}</span>\
-         <span class=\"fk-req-kind\">Generation request</span></div>\
+         <span class=\"fk-req-stage\">{kind} request</span></div>\
          <div class=\"fk-req-chips\" aria-label=\"Constraints\">",
         match kind {
             GenerationType::Amplitude => "amplitude",
@@ -1787,6 +1991,14 @@ fn request_card_html(request: &Request, model: &Model, hooks: &[&str]) -> String
     if let Some(max_vertices) = topo.max_vertices {
         extras.push(format!("max_vertices={max_vertices}"));
     }
+    if topo.leg_insertions.enabled() {
+        let masses = match (topo.leg_insertions.massive, topo.leg_insertions.massless) {
+            (true, true) => "all",
+            (true, false) => "massive",
+            _ => "massless",
+        };
+        extras.push(format!("leg_insertions={masses}"));
+    }
     if topo.fermion_loops != Range::Unrestricted {
         extras.push(format!("fermion_loops={}", range_text(topo.fermion_loops)));
     }
@@ -1833,8 +2045,7 @@ mod request_card_tests {
         let html = request_card_html(&request, &model, &["select"]);
         for needle in [
             "<span class=\"fk-req-reaction\" title=\"e-, e+ \u{2192} a, a\"><math display=\"inline\">",
-            "<span class=\"fk-req-stage\">Amplitude</span>",
-            "<span class=\"fk-req-kind\">Generation request</span>",
+            "<span class=\"fk-req-stage\">Amplitude request</span>",
             "<span class=\"fk-req-key\">Model</span>sm</span>",
             "<span class=\"fk-req-key\">Loops</span>total 1</span>",
             "<code>QED = 2</code>",
@@ -1878,8 +2089,7 @@ mod request_card_tests {
         let html = request_card_html(&request, &model, &[]);
         for needle in [
             "<code class=\"fk-req-reaction\">&lt;b&gt;, e+ \u{2192} a</code>",
-            "<span class=\"fk-req-stage\">Cross-section</span>",
-            "Generation request",
+            "<span class=\"fk-req-stage\">Cross-section request</span>",
             "<span class=\"fk-req-key\">Loops</span>forward 0..=2</span>",
             "<span class=\"fk-req-key\">Orders</span>unrestricted</span>",
             "<span class=\"fk-req-key\">Cuts</span><code>blobs=",
@@ -2000,14 +2210,14 @@ mod request_card_tests {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> token = hep.CancellationToken()
-/// >>> run = hep.Run(cancellation=token)
+/// >>> token = hep.diagram.CancellationToken()
+/// >>> run = hep.diagram.Run(cancellation=token)
 /// >>> token.cancel()
 /// >>> assert run.cancellation.is_cancelled
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CancellationToken",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     from_py_object
 )]
 #[derive(Clone, Default)]
@@ -2031,7 +2241,7 @@ impl PyCancellationToken {
     /// --------
     /// Using the setup in the ``CancellationToken`` class example:
     ///
-    /// >>> token = hep.CancellationToken()
+    /// >>> token = hep.diagram.CancellationToken()
     #[new]
     fn new() -> Self {
         Self::default()
@@ -2076,15 +2286,41 @@ impl PyCancellationToken {
 /// Examples
 /// --------
 /// >>> from symbolica.community import hepkit as hep
-/// >>> run = hep.Run(threads=1)
+/// >>> run = hep.diagram.Run(threads=1)
 /// >>> process = hep.Model.standard_model().process(["e-", "e+"], ["a", "a"])
-/// >>> counts = process.amplitude(loops=hep.Loops.total(0)).count(run=run)
+/// >>> counts = process.amplitude_request(loops=hep.diagram.Loops.total(0)).count(run=run)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Run", module = "symbolica.community.hepkit")]
+#[pyclass(name = "Run", module = "symbolica.community.hepkit.diagram")]
 pub struct PyRun {
     inner: Run,
     progress: Option<Py<PyAny>>,
     thread_safe: bool,
+}
+impl PyRun {
+    /// Resolve `run=` against the inline `threads=` shorthand of a staged method. `threads=n`
+    /// builds the controls of `Run(threads=n)`, validated by the same constructor; None means
+    /// that no shorthand was given, so the caller keeps `run`.
+    ///
+    /// # Errors
+    ///
+    /// Raises TypeError when `run` and `threads` are both given, and the `Run` constructor's
+    /// errors for an invalid thread count.
+    fn inline(
+        py: Python<'_>,
+        run: Option<&Self>,
+        threads: Option<NonNegativeInt>,
+    ) -> PyResult<Option<Self>> {
+        match (run, threads) {
+            (Some(_), Some(_)) => Err(PyTypeError::new_err(
+                "pass execution settings either as run=Run(...) or as threads=..., not both",
+            )),
+            (_, None) => Ok(None),
+            (None, threads) => {
+                let progress = PyString::new(py, "auto").into_any().unbind();
+                Self::new(py, threads, None, true, false, None, Some(progress), false).map(Some)
+            }
+        }
+    }
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
@@ -2096,13 +2332,13 @@ impl PyRun {
     /// --------
     /// Using the setup in the ``Run`` class example:
     ///
-    /// >>> run = hep.Run(threads=1, progress=lambda update: None)
+    /// >>> run = hep.diagram.Run(threads=1, progress=lambda update: None)
     ///
     /// Parameters
     /// ----------
     /// threads : int or None, optional
     ///     Positive native worker limit; None uses the native default.
-    /// classes : graph.Classes or None, optional
+    /// classes : hep.diagram.Classes or None, optional
     ///     Flavour-class search policy for this execution; None uses Classes.auto().
     /// parallel : bool, optional
     ///     Permit native parallel search, default True; WebAssembly runs inline.
@@ -2128,7 +2364,7 @@ impl PyRun {
     )]
     fn new(
         py: Python<'_>,
-        threads: Option<usize>,
+        threads: Option<NonNegativeInt>,
         classes: Option<&PyClasses>,
         parallel: bool,
         check_heredity: bool,
@@ -2140,6 +2376,7 @@ impl PyRun {
         progress: Option<Py<PyAny>>,
         thread_safe: bool,
     ) -> PyResult<Self> {
+        let threads = threads.map(|NonNegativeInt(threads)| threads);
         if threads == Some(0) {
             return Err(PyValueError::new_err("threads must be positive"));
         }
@@ -2223,7 +2460,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     results::register(module)?;
     module.add_class::<PyParticleSelector>()?;
     module.add_class::<PyProcess>()?;
-    module.add_class::<PyRequest>()?;
+    module.add_class::<PyAmplitudeRequest>()?;
+    module.add_class::<PyCrossSectionRequest>()?;
     module.add_class::<PyRun>()?;
     module.add_class::<PyCancellationToken>()?;
     module.add_class::<PyGroupMember>()?;

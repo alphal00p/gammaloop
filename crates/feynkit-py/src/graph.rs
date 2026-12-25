@@ -10,8 +10,8 @@ use feynkit_graph::expressions::{GraphExpressions, PropagatorSymbols};
 use feynkit_graph::symbols;
 use feynkit_graph::{
     DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
-    DiagramThresholdCandidate, DiagramVertex, FeynmanDiagram, LoopMomentumBasis, MomentumSignature,
-    NumeratorInterface,
+    DiagramThresholdCandidate, DiagramVertex, EdgeId, FeynmanDiagram, LoopMomentumBasis,
+    MomentumSignature, NumeratorInterface, VertexId,
 };
 use feynkit_model::Model;
 use feynkit_tensor::FeynmanDiagramTensorExt;
@@ -68,7 +68,7 @@ use crate::graph_interop::LinnetCache;
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> vertex = diagram.vertices[0]
 /// >>> interaction = model.vertex_rule(vertex.interaction)
@@ -76,7 +76,7 @@ use crate::graph_interop::LinnetCache;
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramVertex",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -93,6 +93,20 @@ pub struct PyDiagramVertex {
     id: usize,
     inner: DiagramVertex,
     model: Arc<Model>,
+    diagram: Arc<FeynmanDiagram>,
+}
+
+impl PyDiagramVertex {
+    /// Stable IDs of the diagram edges attached to this vertex, in edge order.
+    /// A self-loop appears once.
+    fn incident_edges(&self) -> Vec<usize> {
+        let vertex = Some(VertexId(self.id));
+        self.diagram
+            .edges()
+            .filter(|(_, endpoints, _)| endpoints.source == vertex || endpoints.target == vertex)
+            .map(|(edge, _, _)| edge.0)
+            .collect()
+    }
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -182,6 +196,39 @@ impl PyDiagramVertex {
         )
     }
 
+    /// Render the vertex label, interaction rule, and incident edges as a notebook card.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``DiagramVertex`` class example:
+    ///
+    /// >>> from IPython.display import display
+    /// >>> display(vertex)
+    /// >>> assert "Incident edges" in vertex._repr_html_()
+    fn _repr_html_(&self) -> PyResult<String> {
+        let mut rows = Vec::new();
+        if !self.inner.name.is_empty() {
+            rows.push(("Label", display::escape_html(&self.inner.name)));
+        }
+        let interaction = match self.inner.interaction {
+            Some(rule) => display::escape_html(
+                &self
+                    .model
+                    .vertex_rule_by_id(rule)
+                    .map_err(error::model)?
+                    .name,
+            ),
+            None => "none".to_owned(),
+        };
+        rows.push(("Interaction", interaction));
+        rows.push(("Incident edges", id_list(&self.incident_edges())));
+        Ok(display::record_html(
+            "DiagramVertex",
+            &format!("Vertex {}", self.id),
+            &rows,
+        ))
+    }
+
     /// Write the vertex summary to an IPython pretty printer.
     ///
     /// Examples
@@ -221,7 +268,7 @@ impl PyDiagramVertex {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> edge = diagram.internal_edges[0]
 /// >>> endpoints = (edge.source, edge.target)
@@ -230,7 +277,7 @@ impl PyDiagramVertex {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramEdge",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -711,6 +758,78 @@ impl PyDiagramEdge {
         )
     }
 
+    /// Render the particle, endpoints, and external or cut status as a notebook card.
+    ///
+    /// Dangling endpoints are shown as ``external``. External legs show their
+    /// state and leg index, and edges crossed by physical cuts list those cuts.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``DiagramEdge`` class example:
+    ///
+    /// >>> from IPython.display import display
+    /// >>> display(edge)
+    /// >>> assert "Endpoints" in edge._repr_html_()
+    fn _repr_html_(&self) -> PyResult<String> {
+        let particle = self
+            .model
+            .particle_by_id(self.inner.particle)
+            .map_err(error::model)?;
+        let endpoint =
+            |vertex: Option<usize>| vertex.map_or_else(|| "external".to_owned(), |v| v.to_string());
+        let mut rows = vec![
+            (
+                "Particle",
+                format!(
+                    "<math display=\"inline\">{}</math> <code>{}</code>",
+                    display::particle_mathml(particle),
+                    display::escape_html(&particle.name)
+                ),
+            ),
+            ("PDG code", particle.pdg_code.to_string()),
+            (
+                "Endpoints",
+                format!(
+                    "{} \u{2192} {}",
+                    endpoint(self.source),
+                    endpoint(self.target)
+                ),
+            ),
+        ];
+        if let Some(leg) = &self.inner.external {
+            let state = self.external_state()?;
+            let description = if leg.name.is_empty() {
+                format!("{state} leg {}", leg.index)
+            } else {
+                format!(
+                    "{state} leg {} \u{b7} {}",
+                    leg.index,
+                    display::escape_html(&leg.name)
+                )
+            };
+            rows.push(("External state", description));
+        }
+        if self.inner.is_dummy {
+            rows.push(("Dummy attachment", "yes".to_owned()));
+        }
+        let cuts = self
+            .diagram
+            .cuts()
+            .iter()
+            .enumerate()
+            .filter(|(_, cut)| cut.cut.iter().any(|half| half.edge.0 == self.id))
+            .map(|(index, _)| index.to_string())
+            .collect::<Vec<_>>();
+        if !cuts.is_empty() {
+            rows.push(("Crossed by cuts", cuts.join(", ")));
+        }
+        Ok(display::record_html(
+            "DiagramEdge",
+            &format!("Edge {}", self.id),
+            &rows,
+        ))
+    }
+
     /// Write the edge summary to an IPython pretty printer.
     ///
     /// Examples
@@ -747,13 +866,17 @@ impl PyDiagramEdge {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.cross_section(loops=hep.Loops.forward(1), topology=hep.TopologyRules(self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless()), cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0))).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.cross_section(loops=1, self_energies="all", tadpoles="all", snails="massless", cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)), name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> cut = diagram.cuts[0]
 /// >>> side = cut.left
 /// >>> side_numerator = side.subgraph.numerator_expression()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "DiagramCutSide", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "DiagramCutSide",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyDiagramCutSide {
     diagram: Py<PyFeynmanDiagram>,
     inner: DiagramCutSide,
@@ -813,13 +936,17 @@ impl PyDiagramCutSide {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.cross_section(loops=hep.Loops.forward(1), topology=hep.TopologyRules(self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless()), cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0))).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.cross_section(loops=1, self_energies="all", tadpoles="all", snails="massless", cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)), name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> cut = diagram.cuts[0]
 /// >>> factors = cut.propagators()
 /// >>> assert len(factors) == len(cut.edges)
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "DiagramCut", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "DiagramCut",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyDiagramCut {
     diagram: Py<PyFeynmanDiagram>,
     inner: DiagramCut,
@@ -1028,7 +1155,7 @@ impl PyDiagramCut {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.cross_section(loops=hep.Loops.forward(1), topology=hep.TopologyRules(self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless()), cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0))).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.cross_section(loops=1, self_energies="all", tadpoles="all", snails="massless", cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)), name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> cut = diagram.cuts[0]
 /// >>> thresholds = diagram.topology_threshold_candidates
@@ -1038,7 +1165,7 @@ impl PyDiagramCut {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramThresholdCandidate",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen
 )]
 pub struct PyDiagramThresholdCandidate {
@@ -1123,7 +1250,7 @@ impl PyDiagramThresholdCandidate {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> basis = diagram.loop_momentum_basis
 /// >>> edge_id = basis.loop_edges[0]
@@ -1132,7 +1259,7 @@ impl PyDiagramThresholdCandidate {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "MomentumSignature",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -1307,7 +1434,7 @@ impl PyMomentumSignature {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> basis = diagram.loop_momentum_basis
 /// >>> assert len(basis.loop_edges) == diagram.loop_count
@@ -1315,7 +1442,7 @@ impl PyMomentumSignature {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "LoopMomentumBasis",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -1338,6 +1465,22 @@ impl PyLoopMomentumBasis {
             owner: Arc::clone(&diagram.owner),
         }
     }
+}
+
+/// Plain integer IDs of stable diagram edges, preserving their order.
+fn edge_ids(edges: &[EdgeId]) -> Vec<usize> {
+    edges.iter().map(|id| id.0).collect()
+}
+
+/// Comma-separated IDs for notebook displays, or ``none`` when empty.
+fn id_list(ids: &[usize]) -> String {
+    if ids.is_empty() {
+        return "none".to_owned();
+    }
+    ids.iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -1682,25 +1825,17 @@ impl PyLoopMomentumBasis {
     fn __repr__(&self) -> String {
         format!(
             "LoopMomentumBasis(loop_edges={:?}, tree_edges={:?}, external_edges={:?})",
-            self.inner
-                .loop_edges
-                .iter()
-                .map(|id| id.0)
-                .collect::<Vec<_>>(),
-            self.inner
-                .tree_edges
-                .iter()
-                .map(|id| id.0)
-                .collect::<Vec<_>>(),
-            self.inner
-                .external_edges
-                .iter()
-                .map(|id| id.0)
-                .collect::<Vec<_>>(),
+            edge_ids(&self.inner.loop_edges),
+            edge_ids(&self.inner.tree_edges),
+            edge_ids(&self.inner.external_edges),
         )
     }
 
-    /// Return an HTML table of edge momentum assignments for notebooks.
+    /// Return an HTML table of edge roles and routed momenta for notebooks.
+    ///
+    /// A summary line lists the loop, tree, and external edges. Each edge
+    /// momentum is rendered as mathematics through the same routing as
+    /// ``DiagramEdge.momentum_expression(lmb=basis)``, without the Lorentz index.
     ///
     /// Examples
     /// --------
@@ -1708,28 +1843,49 @@ impl PyLoopMomentumBasis {
     ///
     /// >>> from IPython.display import display
     /// >>> display(basis)
-    fn _repr_html_(&self) -> String {
-        let rows = self
-            .inner
-            .edge_signatures
-            .iter()
-            .map(|(edge, signature)| {
-                format!(
-                    "<tr><td style=\"padding:.2rem .6rem\">{}</td>\
-                     <td style=\"padding:.2rem .6rem\"><code>{}</code></td></tr>",
+    /// >>> assert "Loop-momentum basis" in basis._repr_html_()
+    fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
+        let basis = &self.inner;
+        let mut roles = BTreeMap::new();
+        for &edge in &basis.tree_edges {
+            roles.insert(edge, "tree");
+        }
+        for &edge in &basis.external_edges {
+            roles.insert(edge, "external");
+        }
+        for &edge in &basis.loop_edges {
+            roles.insert(edge, "loop");
+        }
+        let rows = basis
+            .routed_edge_momenta()
+            .map(|(edge, routed)| {
+                let role = roles.get(&edge).copied().unwrap_or("");
+                let momentum = function!(kinematics_symbols::momentum(), edge.0);
+                Ok(format!(
+                    "<tr><td style=\"padding:.2rem .6rem;text-align:right\">{}</td>\
+                     <td style=\"padding:.2rem .6rem;opacity:.7\">{role}</td>\
+                     <td style=\"padding:.2rem .6rem\">{} = {}</td></tr>",
                     edge.0,
-                    display::escape_html(&signature.format_momentum()),
-                )
+                    display::expression_html(py, momentum.into())?,
+                    display::expression_html(py, routed.into())?,
+                ))
             })
-            .collect::<String>();
-        format!(
+            .collect::<PyResult<String>>()?;
+        let list = |edges: &[EdgeId]| id_list(&edge_ids(edges));
+        Ok(format!(
             "<div class=\"feynkit-loop-momentum-basis\" style=\"display:inline-block;\
              max-width:100%;overflow-x:auto\"><strong>Loop-momentum basis</strong>\
+             <div style=\"opacity:.75;margin-top:.15rem\">loop edges: {} \u{b7} tree edges: {} \
+             \u{b7} external edges: {}</div>\
              <table style=\"border-collapse:collapse;margin-top:.25rem\"><thead><tr>\
-             <th style=\"padding:.2rem .6rem;text-align:left\">edge</th>\
+             <th style=\"padding:.2rem .6rem;text-align:right\">edge</th>\
+             <th style=\"padding:.2rem .6rem;text-align:left\">role</th>\
              <th style=\"padding:.2rem .6rem;text-align:left\">momentum</th>\
-             </tr></thead><tbody>{rows}</tbody></table></div>"
-        )
+             </tr></thead><tbody>{rows}</tbody></table></div>",
+            list(&basis.loop_edges),
+            list(&basis.tree_edges),
+            list(&basis.external_edges),
+        ))
     }
 
     /// Write the basis summary to an IPython pretty printer.
@@ -1957,9 +2113,9 @@ submit! {
             @typing.overload
             def route(
                 self,
-                loop_momenta: typing.Sequence[ThreeMomentum],
-                external_momenta: typing.Sequence[ThreeMomentum],
-            ) -> dict[int, ThreeMomentum]:
+                loop_momenta: pyo3_stub_gen.RustType["Vec<PyThreeMomentum>"],
+                external_momenta: pyo3_stub_gen.RustType["Vec<PyThreeMomentum>"],
+            ) -> pyo3_stub_gen.RustType["BTreeMap<usize, PyThreeMomentum>"]:
                 """
                 Route four-momenta through every diagram edge.
 
@@ -1985,9 +2141,9 @@ submit! {
             @typing.overload
             def route(
                 self,
-                loop_momenta: typing.Sequence[FourMomentum],
-                external_momenta: typing.Sequence[FourMomentum],
-            ) -> dict[int, FourMomentum]:
+                loop_momenta: pyo3_stub_gen.RustType["Vec<PyFourMomentum>"],
+                external_momenta: pyo3_stub_gen.RustType["Vec<PyFourMomentum>"],
+            ) -> pyo3_stub_gen.RustType["BTreeMap<usize, PyFourMomentum>"]:
                 """
                 Route four-momenta through every diagram edge.
 
@@ -2015,7 +2171,7 @@ submit! {
 
 /// A generated or imported Feynman diagram, with particles, momenta and Feynman rules.
 ///
-/// Obtain diagrams from ``Model.process(...).amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams``;
+/// Obtain diagrams from ``Model.process(...).generate_diagrams(loops=0, name_prefix="D").diagrams``;
 /// use ``from_json`` or ``from_dot`` to restore a saved diagram with its model.
 /// There is no direct Python constructor. ``internal_edges`` are propagators,
 /// whereas ``external_edges`` carry the scattering or decay states.
@@ -2036,7 +2192,7 @@ submit! {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> diagram.validate()
 /// >>> assert diagram.loop_count == 1
@@ -2047,7 +2203,7 @@ submit! {
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "FeynmanDiagram",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     subclass,
     frozen,
     from_py_object
@@ -2090,15 +2246,15 @@ struct DiagramSelection {
 /// Examples
 /// --------
 /// >>> from symbolica import S, E
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
-/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams[0]
+/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D").diagrams[0]
 ///
 /// >>> endpoints = [(half.id, half.vertex, half.edge.particle_name) for half in diagram.half_edges]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "DiagramHalfEdge",
-    module = "symbolica.community.hepkit",
+    module = "symbolica.community.hepkit.diagram",
     frozen,
     from_py_object
 )]
@@ -2141,14 +2297,18 @@ pub struct PyDiagramHalfEdge {
 /// Examples
 /// --------
 /// >>> from symbolica import S, E
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
-/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams[0]
+/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D").diagrams[0]
 ///
 /// >>> partitions = diagram.all_cuts([0], [1])
 /// >>> boundary_edges = partitions[0].boundary_left.edges
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "CutPartition", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "CutPartition",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyCutPartition {
     diagram: PyFeynmanDiagram,
     source_side: SuBitGraph,
@@ -2220,14 +2380,18 @@ impl PyCutPartition {
 /// Examples
 /// --------
 /// >>> from symbolica import S, E
-/// >>> from symbolica.community import graph, hepkit as hep
+/// >>> from symbolica.community import hepkit as hep
 /// >>> model = hep.Model.phi4()
-/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).diagrams[0]
+/// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D").diagrams[0]
 ///
 /// >>> tree = diagram.depth_first_traverse(0)
-/// >>> discovery_order = [vertex.id for vertex in tree.nodes]
+/// >>> traversal_order = [vertex.id for vertex in tree.nodes]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "TraversalTree", module = "symbolica.community.hepkit", frozen)]
+#[pyclass(
+    name = "TraversalTree",
+    module = "symbolica.community.hepkit.diagram",
+    frozen
+)]
 pub struct PyTraversalTree {
     diagram: PyFeynmanDiagram,
     tree: SimpleTraversalTree,
@@ -2250,6 +2414,7 @@ impl PyTraversalTree {
             id: node.0,
             inner: self.diagram.inner.underlying()[node].clone(),
             model: self.diagram.inner.model_arc(),
+            diagram: Arc::clone(&self.diagram.inner),
         }
     }
 }
@@ -2281,7 +2446,7 @@ impl PyTraversalTree {
         )
     }
 
-    /// Physics vertices in traversal discovery order.
+    /// Physics vertices in traversal order.
     ///
     /// Examples
     /// --------
@@ -2344,7 +2509,7 @@ impl PyTraversalTree {
             .map(|node| self.vertex(node)))
     }
 
-    /// Immediate children in discovery order.
+    /// Immediate children in traversal order.
     ///
     /// Examples
     /// --------
@@ -3304,7 +3469,7 @@ impl PyFeynmanDiagram {
     /// --------
     /// Using the setup in the ``FeynmanDiagram`` class example:
     ///
-    /// >>> selected = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D"))).select(hep.Selection(select=[diagram.id]))
+    /// >>> selected = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D").select(hep.diagram.Selection(select=[diagram.id]))
     /// >>> assert len(selected.diagrams) == 1
     #[getter]
     fn id(&self) -> PyResult<String> {
@@ -3875,7 +4040,7 @@ impl PyFeynmanDiagram {
     /// >>> from symbolica import S, E
     /// >>> from symbolica.community import hepkit as hep, graph
     /// >>> model = hep.Model.phi4()
-    /// >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.Loops.total(2)).generate().build().diagrams[0]
+    /// >>> vacuum_diagram = model.process([], []).generate_diagrams(loops=2).diagrams[0]
     /// >>> reducer = hep.TensorReducer(E("4"), integrated=[E("gammalooprs::Q")])
     /// >>> scalar_numerator = vacuum_diagram.reduce_tensor_numerator(reducer)
     ///
@@ -3916,7 +4081,7 @@ impl PyFeynmanDiagram {
     /// >>> from symbolica import S, E
     /// >>> from symbolica.community import hepkit as hep, graph
     /// >>> model = hep.Model.phi4()
-    /// >>> vacuum_diagram = model.process([], []).amplitude(loops=hep.Loops.total(2)).generate().build().diagrams[0]
+    /// >>> vacuum_diagram = model.process([], []).generate_diagrams(loops=2).diagrams[0]
     /// >>> reducer = hep.TensorReducer(E("4"), integrated=[E("gammalooprs::Q")])
     /// >>> scalar_graphs = vacuum_diagram.reduce_tensor_graphs(reducer)
     ///
@@ -4221,6 +4386,7 @@ impl PyFeynmanDiagram {
                 id: id.0,
                 inner: inner.clone(),
                 model: Arc::clone(&model),
+                diagram: Arc::clone(&self.inner),
             })
             .collect()
     }
@@ -4515,7 +4681,7 @@ impl PyFeynmanDiagram {
     /// >>> from symbolica.community.graph import LayoutSettings, RenderSettings
     /// >>> settings = RenderSettings(
     /// ...     layouts=LayoutSettings(impred_steps=100))
-    /// >>> drawing = diagram.render(momenta=True, config=settings, style=hep.DiagramStyle(show_particle=False))
+    /// >>> drawing = diagram.render(momenta=True, config=settings, style=hep.diagram.DiagramStyle(show_particle=False))
     /// >>> drawing
     /// >>> svg = drawing.measured(browser="chromium").to_svg()
     /// >>> drawing = diagram.render(lmb=next(iter(diagram.loop_momentum_bases())))
@@ -4526,7 +4692,7 @@ impl PyFeynmanDiagram {
     ///     Particle, momentum, and physical index presentation.
     /// config : RenderSettings or None, optional
     ///     Immutable layout, styling, and physics overrides. Use ``help(RenderSettings)``
-    ///     and ``help(LayoutSettings)`` to discover the supported options.
+    ///     and ``help(LayoutSettings)`` to list the supported options.
     ///     Cross sections open initial-state connections by default; set
     ///     ``split_initial_state=False`` to draw the sewn graph.
     /// momenta : bool, optional
@@ -4739,7 +4905,7 @@ impl PyFeynmanDiagram {
 /// >>> from symbolica.community import hepkit as hep, graph
 /// >>> model = hep.Model.phi4()
 /// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
-/// >>> result = process.amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(bridges=graph.Bridges.one_pi_in_loops(), self_energies=hep.Veto.all(), tadpoles=hep.Veto.all(), snails=hep.Veto.massless())).generate().build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
+/// >>> result = process.generate_diagrams(loops=1, one_pi="loops", self_energies="all", tadpoles="all", snails="massless", name_prefix="D")
 /// >>> diagram = result.diagrams[0]
 /// >>> region = diagram.filter(edge=lambda edge: not edge.is_external)
 /// >>> left = diagram.subgraph(nodes=[0])
@@ -4748,7 +4914,7 @@ impl PyFeynmanDiagram {
 /// >>> independent = region.excise()
 /// >>> independent.validate()
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
-#[pyclass(name = "Subgraph", module = "symbolica.community.hepkit", extends=PyFeynmanDiagram, frozen)]
+#[pyclass(name = "Subgraph", module = "symbolica.community.hepkit.diagram", extends=PyFeynmanDiagram, frozen)]
 pub struct PySubgraph {}
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -5102,6 +5268,7 @@ mod tests {
     use pyo3::prelude::PyDictMethods;
 
     use super::{DiagramSelection, PyFeynmanDiagram};
+    use crate::display::tests as display_tests;
     use feynkit_graph::FeynmanDiagram;
     use feynkit_kinematics::symbols as kinematics_symbols;
     use feynkit_model::Model;
@@ -5216,6 +5383,136 @@ assert diagram.to_json() == imported
                 Some(&locals),
             )
             .unwrap();
+        });
+    }
+
+    const BUBBLE: &str = r#"digraph bubble {
+        ext [style=invis];
+        ext -> a [particle="phi"];
+        ext -> a [particle="phi"];
+        a -> b [particle="phi"];
+        a -> b [particle="phi"];
+        b -> ext [particle="phi"];
+        b -> ext [particle="phi"];
+    }"#;
+
+    fn bubble() -> PyFeynmanDiagram {
+        let diagram = FeynmanDiagram::from_dot(Model::phi4(), BUBBLE)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap();
+        PyFeynmanDiagram::from(Arc::new(diagram))
+    }
+
+    fn row<'a>(html: &'a str, label: &str) -> Option<&'a str> {
+        html.split("<tr>")
+            .find(|row| row.contains(&format!(">{label}</th>")))
+    }
+
+    #[test]
+    fn edge_html_shows_particle_endpoints_and_external_state() {
+        let diagram = bubble();
+        let edges = diagram.edges();
+        let external = edges.iter().find(|edge| edge.is_external()).unwrap();
+        let html = external._repr_html_().unwrap();
+        display_tests::assert_well_formed(&html);
+        display_tests::assert_theme_neutral(&html);
+        assert!(html.contains(&format!("Edge {}", external.id)), "{html}");
+        let particle = row(&html, "Particle").unwrap();
+        assert!(particle.contains("<math display=\"inline\">"), "{particle}");
+        assert!(particle.contains("<code>phi</code>"), "{particle}");
+        let pdg = format!(">{}</td>", external.particle_pdg().unwrap());
+        assert!(row(&html, "PDG code").unwrap().contains(&pdg), "{html}");
+        assert!(
+            row(&html, "Endpoints").unwrap().contains("external"),
+            "{html}"
+        );
+        let state = row(&html, "External state").unwrap();
+        assert!(
+            state.contains(&format!("{} leg", external.external_state().unwrap())),
+            "{state}"
+        );
+        assert!(row(&html, "Crossed by cuts").is_none());
+
+        let internal = edges.iter().find(|edge| !edge.is_external()).unwrap();
+        let html = internal._repr_html_().unwrap();
+        display_tests::assert_well_formed(&html);
+        let endpoints = row(&html, "Endpoints").unwrap();
+        assert!(
+            endpoints.contains(&format!(
+                ">{} \u{2192} {}</td>",
+                internal.source.unwrap(),
+                internal.target.unwrap()
+            )),
+            "{endpoints}"
+        );
+        assert!(row(&html, "External state").is_none(), "{html}");
+    }
+
+    #[test]
+    fn vertex_html_lists_interaction_and_incident_edges() {
+        let diagram = bubble();
+        let edges = diagram.edges();
+        let mut incidences = 0;
+        for vertex in diagram.vertices() {
+            let html = vertex._repr_html_().unwrap();
+            display_tests::assert_well_formed(&html);
+            display_tests::assert_theme_neutral(&html);
+            assert!(html.contains(&format!("Vertex {}", vertex.id)), "{html}");
+            let interaction = vertex.interaction().unwrap();
+            assert!(row(&html, "Interaction").unwrap().contains(&interaction));
+            let incident = vertex.incident_edges();
+            assert_eq!(incident.len(), 4, "{html}");
+            for edge in &edges {
+                let attached = edge.source == Some(vertex.id) || edge.target == Some(vertex.id);
+                assert_eq!(incident.contains(&edge.id), attached);
+            }
+            let listed = incident
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert!(row(&html, "Incident edges").unwrap().contains(&listed));
+            incidences += incident.len();
+        }
+        assert_eq!(incidences, 8);
+
+        let mut labelled = diagram.vertices().remove(0);
+        labelled.inner.name = "<v&w>".to_owned();
+        let html = labelled._repr_html_().unwrap();
+        assert!(row(&html, "Label").unwrap().contains("&lt;v&amp;w&gt;"));
+        assert!(!html.contains("<v&w>"));
+    }
+
+    #[test]
+    fn loop_momentum_basis_html_summarizes_roles_and_routes_momenta() {
+        Python::initialize();
+        let diagram = bubble();
+        let basis = diagram.loop_momentum_basis().unwrap();
+        Python::attach(|py| {
+            let html = basis._repr_html_(py).unwrap();
+            display_tests::assert_theme_neutral(&html);
+            assert!(html.contains("Loop-momentum basis"), "{html}");
+            let summary = format!(
+                "loop edges: {} \u{b7} tree edges: {} \u{b7} external edges: {}",
+                super::id_list(&super::edge_ids(&basis.inner.loop_edges)),
+                super::id_list(&super::edge_ids(&basis.inner.tree_edges)),
+                super::id_list(&super::edge_ids(&basis.inner.external_edges)),
+            );
+            assert!(html.contains(&summary), "{html}");
+            let rows = html.split("<tr>").skip(2).collect::<Vec<_>>();
+            assert_eq!(rows.len(), basis.inner.edge_signatures.len());
+            for row in rows {
+                assert!(!row.contains("<code>"), "{row}");
+                assert_eq!(row.matches("<div data-spenso-math>").count(), 2, "{row}");
+            }
+            for edge in &basis.inner.loop_edges {
+                let row = html
+                    .split("<tr>")
+                    .find(|row| row.contains(&format!(">{}</td>", edge.0)))
+                    .unwrap();
+                assert!(row.contains(">loop</td>"), "{row}");
+            }
         });
     }
 }
