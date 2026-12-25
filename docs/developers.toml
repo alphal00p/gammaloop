@@ -136,7 +136,11 @@ anchor = "fn load_selected_at_revision("
 # manifest to version 31; architecture-current documents regenerating states through
 # version 30, and version 31 keeps version 30's `integrand/format.toml` LU threshold helper
 # layout tag. Persistence ownership and load order are unchanged.
-digest = "27573e3049aa5a1d9a86a5b1f08d176c1a4e7962"
+# Reviewed 2026-12-25: bumped state manifest version to 32 because graph parameter builders
+# persist which model parameters were complex at generation; version 32 keeps version 31's
+# `integrand/format.toml` LU threshold helper layout tag, and architecture-current documents
+# rejecting states through version 31.
+digest = "9fea173954ab07b508ba33ff94725e916dc5d80b"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -264,7 +268,9 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-21: rebased over the 2026-12-18 LMB multi-channeling change; native-event retention and `os_soft_carrier_edges` coexist, and warm-up and evaluation boundaries are unchanged.
 # Reviewed 2026-12-21: Guarded 256-bit canonical overlap preparation for initial `Double` evaluations and unconditional full-precision replacement before non-`Double` dispatch are documented in `architecture-current.typ`; warm-up and runtime ownership boundaries are unchanged.
 # Reviewed 2026-12-23: runtime-settings validation also rejects non-positive or non-finite UV-localisation widths and a non-finite squared width ratio; warm-up and runtime ownership boundaries are unchanged.
-digest = "cb52351b09b84f05dec922886b0419978917e179"
+# No-impact attestation 2026-12-20: LmbMultiChannelingSetup warm-up mass helper calls initialize_model_values on its scratch parameter copy; ProcessIntegrand runtime and warm-up contracts are unchanged.
+# Reviewed 2026-12-21: ProcessIntegrand::ensure_model_values owns the model-replacement value check and exempts mass-only multi-channeling graphs from the real-input guard; warm-up and runtime contracts are unchanged.
+digest = "d74b0fba161d39469511d592244edadf19c0605d"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"

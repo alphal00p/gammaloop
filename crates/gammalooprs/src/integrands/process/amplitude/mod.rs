@@ -304,10 +304,12 @@ impl AmplitudeGraphTerm {
             "Generation timing milestone"
         );
 
+        let mut runtime_graph = graph.graph.clone();
+        runtime_graph.param_builder.initialize_model_values(model)?;
         crate::debug_tags!(#generation, #graph, #orientation, #compile, #dump;
             orientation_parametric_integrand = %source.resolved_integrand()?.render().with(&LOGPRINTOPTS),
             "Building evaluator for all orientations \n{}",
-            graph.graph.param_builder.table()
+            runtime_graph.param_builder.table()
         );
 
         if crate::is_interrupted() {
@@ -322,6 +324,8 @@ impl AmplitudeGraphTerm {
         );
         let mut original_integrand = BTreeMap::new();
         let mut fermi_surfaces = Vec::new();
+        let mut family_cache =
+            crate::integrands::process::evaluators::PreparedNumeratorFamilyCache::default();
         for (representation, source) in &graph.derived_data.representations {
             let representation_started = std::time::Instant::now();
             let (ids, directions) = &orientation_catalogues[representation];
@@ -369,9 +373,9 @@ impl AmplitudeGraphTerm {
                     for mut sector in sectors {
                         sector.coefficient *= &selector;
                         let (evaluator, timings) = FermiSurfaceEvaluator::new(
-                            &graph.graph,
+                            &runtime_graph,
                             sector,
-                            &graph.graph.param_builder,
+                            &runtime_graph.param_builder,
                             source.all_mighty_integrand.numerators(),
                             catalogue,
                             &settings.generation.evaluator,
@@ -382,16 +386,18 @@ impl AmplitudeGraphTerm {
                     }
                 }
             }
-            let (evaluator, mut evaluator_timings) = EvaluatorStack::from_integrand_with_timings(
-                &bulk_integrand,
-                &graph.graph.param_builder,
-                source.all_mighty_integrand.numerators(),
-                *representation,
-                (!settings.generation.requires_complete_orientation_sum())
-                    .then_some((directions.as_slice().as_ref(), ids.as_slice())),
-                None,
-                &settings.generation.evaluator,
-            )?;
+            let (evaluator, mut evaluator_timings) =
+                EvaluatorStack::from_integrand_with_timings_and_cache(
+                    &bulk_integrand,
+                    &runtime_graph.param_builder,
+                    source.all_mighty_integrand.numerators(),
+                    *representation,
+                    (!settings.generation.requires_complete_orientation_sum())
+                        .then_some((directions.as_slice().as_ref(), ids.as_slice())),
+                    None,
+                    &settings.generation.evaluator,
+                    Some(&mut family_cache),
+                )?;
             evaluator_timings += fermi_timings;
             stats.record_evaluator_build(
                 *representation,
@@ -467,7 +473,7 @@ impl AmplitudeGraphTerm {
                     let (ids, directions) = &orientation_catalogues[representation];
                     let (built, timings) = masked.to_evaluator_with_timings(
                         *representation,
-                        &graph.graph.param_builder,
+                        &runtime_graph.param_builder,
                         directions,
                         ids,
                         settings,
@@ -622,7 +628,7 @@ impl AmplitudeGraphTerm {
                     let (ids, directions) = &orientation_catalogues[representation];
                     let (built, timings) = masked.to_evaluator_with_timings(
                         *representation,
-                        &graph.graph.param_builder,
+                        &runtime_graph.param_builder,
                         directions,
                         ids,
                         settings,
@@ -722,7 +728,6 @@ impl AmplitudeGraphTerm {
             "Generation timing milestone"
         );
 
-        let mut runtime_graph = graph.graph.clone();
         runtime_graph.param_builder.initialize_duals(
             fermi_surfaces
                 .iter()
@@ -1357,6 +1362,31 @@ impl GraphTerm for AmplitudeGraphTerm {
             .numerator_sampling_scale_value(Complex::new_re(F(settings
                 .general
                 .numerator_sampling_scale)));
+        if matches!(&settings.sampling,
+            SamplingSettings::DiscreteGraphs(discrete)
+                if matches!(discrete.sampling_type, DiscreteGraphSamplingType::TropicalSampling(_)))
+        {
+            // Tropical compensation previously used get_energy_cache, which
+            // rejects complex masses on paired edges. Preserve that contract
+            // before caching only the real parts for canonical preparation.
+            // Check a scratch copy first so this error precedes the evaluator
+            // guard against real model parameters becoming complex.
+            let mut parameters = self.graph.param_builder.clone();
+            parameters.initialize_model_values(model)?;
+            for (pair, edge_id, edge) in self.graph.iter_edges() {
+                if pair.is_paired()
+                    && let Some(mass) = edge.data.mass_value::<f64>(model, &parameters)
+                    && mass.im != mass.im.zero()
+                {
+                    return Err(eyre!(
+                        "tropical sampling graph '{}' requires real masses; edge {} has mass {}",
+                        self.graph.name,
+                        edge_id,
+                        mass
+                    ));
+                }
+            }
+        }
         self.graph.param_builder.update_model_values(model)?;
         self.graph
             .validate_medium_parameters(model, settings.general.inverse_temperature)?;
@@ -1386,27 +1416,6 @@ impl GraphTerm for AmplitudeGraphTerm {
         self.multi_channeling_setup
             .warm_up_masses(settings, model)?;
 
-        if matches!(&settings.sampling,
-            SamplingSettings::DiscreteGraphs(discrete)
-                if matches!(discrete.sampling_type, DiscreteGraphSamplingType::TropicalSampling(_)))
-        {
-            // Tropical compensation previously used get_energy_cache, which
-            // rejects complex masses on paired edges. Preserve that contract
-            // before caching only the real parts for canonical preparation.
-            for (pair, edge_id, edge) in self.graph.iter_edges() {
-                if pair.is_paired()
-                    && let Some(mass) = edge.data.mass_value::<f64>(model, &self.param_builder)
-                    && mass.im != mass.im.zero()
-                {
-                    return Err(eyre!(
-                        "tropical sampling graph '{}' requires real masses; edge {} has mass {}",
-                        self.graph.name,
-                        edge_id,
-                        mass
-                    ));
-                }
-            }
-        }
         let masses = self
             .graph
             .new_edgevec(|e, _, _| e.mass_value(model, &self.param_builder).map(|c| c.re));

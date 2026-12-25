@@ -1869,7 +1869,11 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // Version 31 stores process layout 6, whose topology rules add the leg_insertions
 // veto (QGRAF's onshell), and keeps version 30's `integrand/format.toml` helper
 // layout tag. States through version 30 require regeneration.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 31;
+// Version 32 stores in each graph parameter builder which model parameters its
+// evaluators accept as complex inputs, including declared-real parameters that
+// were complex at generation, and keeps version 31's `integrand/format.toml`
+// helper layout tag. States through version 31 require regeneration.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 32;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -2342,14 +2346,7 @@ impl State {
                     integrand.get_settings(),
                 )?;
                 integrand
-                    .graphs()
-                    .into_iter()
-                    .try_for_each(|graph| {
-                        graph
-                            .param_builder
-                            .ensure_model_values(&effective)
-                            .wrap_err_with(|| format!("graph '{}'", graph.name))
-                    })
+                    .ensure_model_values(&effective)
                     .wrap_err_with(|| {
                         format!("integrand '{name}' of process '{folder}' cannot use the new model")
                     })?;
@@ -4446,7 +4443,7 @@ mod tests {
         let manifest = load_state_manifest(temp.path()).unwrap();
         // The load guard accepts only the current constant; pin its value so a
         // layout bump must revisit this replay fixture.
-        assert_eq!(manifest.version, 31);
+        assert_eq!(manifest.version, 32);
         assert!(manifest
             .ufo_print_symbols
             .contains(&"orphan_ufo_printer".to_owned()));
@@ -6900,6 +6897,81 @@ helicities = [0, 0]
             &evaluate_first_sample(&mut loaded, "overlaid")?,
             &overlaid_after
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn saved_integrand_keeps_its_generated_complex_inputs() -> Result<()> {
+        let _guard = crate::LOG_TEST_MUTEX
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        test_initialise()?;
+        let runtime: RuntimeSettings = toml::from_str(
+            r#"
+[kinematics]
+e_cm = 2.0
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[0.5, 0.2, 0.3, 0.1], "dependent"]
+helicities = [0, 0]
+"#,
+        )?;
+        // The model declares `lam` real; its generation value may still be complex.
+        let real = Complex::new_re(F(2.0));
+        let complex = Complex::new(F(0.5), F(0.75));
+        let lam = UFOSymbol::from("lam");
+        let set_lam = |state: &mut State, value: Complex<F<f64>>| {
+            let mut card = state.model_parameters.clone();
+            card.insert(lam, value);
+            state.replace_model(state.model.clone(), card)
+        };
+        for generated in [complex, real] {
+            let temp = tempdir()?;
+            let mut state = State::new_test();
+            state.model = load_generic_model("scalars");
+            state.model_parameters = state.model.default_param_card();
+            set_lam(&mut state, generated)?;
+            let graphs = Graph::from_dot(
+                &include_str!("../../../tests/resources/graphs/scalar_bubble.dot").replacen(
+                    r#"num = "1";"#,
+                    r#"num = "UFO::lam";"#,
+                    1,
+                ),
+                &state.model,
+            )?;
+            import_into(&mut state, graphs, "scalar_bubble", "default")?;
+            state.generate_integrands(&cheap_generation_settings(false)?, (&runtime).into())?;
+            let at_generation = evaluate_first_sample(&mut state, "default")?;
+
+            set_lam(&mut state, real)?;
+            let at_real = evaluate_first_sample(&mut state, "default")?;
+            let folder = temp.path().join("state");
+            state.save(&folder, true, false)?;
+            let mut loaded = State::load(folder, None, None)?;
+            loaded.activate_loaded_integrand_backends(false)?;
+            assert!(close(
+                &evaluate_first_sample(&mut loaded, "default")?,
+                &at_real
+            ));
+
+            let restored = set_lam(&mut loaded, complex);
+            if generated == complex {
+                restored?;
+                assert!(!close(&at_generation, &at_real));
+                assert!(close(
+                    &evaluate_first_sample(&mut loaded, "default")?,
+                    &at_generation
+                ));
+            } else {
+                let error = format!("{:?}", restored.unwrap_err());
+                assert!(error.contains("Regenerate the state"), "{error}");
+                assert!(close(
+                    &evaluate_first_sample(&mut loaded, "default")?,
+                    &at_real
+                ));
+            }
+        }
         Ok(())
     }
 

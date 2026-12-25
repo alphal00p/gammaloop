@@ -14,7 +14,7 @@ use crate::graph::{
 use crate::integrands::HasIntegrand;
 use crate::integrands::evaluation::{EvaluationResult, GraphEvaluationResult};
 use crate::integrands::process::evaluators::{
-    ActiveF64Backend, EvaluatorStack, evaluate_evaluator_single,
+    ActiveF64Backend, EvaluatorStack, PreparedNumeratorFamilyCache, evaluate_evaluator_single,
 };
 use crate::integrands::process::param_builder::LUParams;
 use crate::integrands::process::sampling::context::{SamplingLUHostPlan, SamplingMapContext};
@@ -48,8 +48,8 @@ use crate::processes::cross_section::{LUThresholdHelperLayout, lu_threshold_help
 use crate::processes::{
     CrossSectionGraph, CutGroupData, CutGroupId, CutId, CutThresholdCountertermAssociations,
     GraphGenerationStats, GraphGroupSelectionPlan, IteratedCtCollection, LUCounterTermData,
-    LUThresholdHelperOutputs, ThresholdCountertermMetadataRegistry, ThresholdCountertermVariantId,
-    ThresholdCountertermVariantStatus, TopologicalThresholdId,
+    LUThresholdHelperOutputs, ThresholdCountertermMetadataRegistry, ThresholdCountertermPrograms,
+    ThresholdCountertermVariantId, ThresholdCountertermVariantStatus, TopologicalThresholdId,
 };
 use crate::settings::global::{CompilationOptionsSnapshot, FrozenCompilationMode};
 use crate::settings::runtime::{IntegralUnit, ParameterizationSettings};
@@ -1172,6 +1172,7 @@ impl CrossSectionGraphTerm {
         }
 
         let mut integrand = BTreeMap::new();
+        let mut family_cache = PreparedNumeratorFamilyCache::default();
         for (&representation, cuts) in &masked_cut_parametric_integrands {
             let representation_started = std::time::Instant::now();
             let mut integrands_for_representation = TiVec::new();
@@ -1187,7 +1188,7 @@ impl CrossSectionGraphTerm {
                     let dual_shape = shape_from_cut_cff_index(cut_cff_index);
 
                     let (evaluator_stack, evaluator_timings) =
-                        EvaluatorStack::from_integrand_with_timings(
+                        EvaluatorStack::from_integrand_with_timings_and_cache(
                             atom,
                             &graph.graph.param_builder,
                             integrand_for_cut_group.integrands.numerators(),
@@ -1196,6 +1197,7 @@ impl CrossSectionGraphTerm {
                                 .then_some((&orientations.raw, &production_orientation_ids)),
                             dual_shape,
                             &settings.generation.evaluator,
+                            Some(&mut family_cache),
                         )
                         .with_context(|| {
                             format!("Failed to create evaluator for graph{}", graph.debug_dot())
@@ -1240,19 +1242,24 @@ impl CrossSectionGraphTerm {
                 Some(_) if include_threshold_metadata => LUThresholdHelperOutputs::LegacyAndPieces,
                 _ => LUThresholdHelperOutputs::Legacy,
             };
+        let mut ct_programs = ThresholdCountertermPrograms::new(
+            graph,
+            !settings
+                .generation
+                .threshold_subtraction
+                .disable_integrated_ct,
+            threshold_helper_outputs,
+            &settings.generation.evaluator,
+        );
         for (cut_group_id, ct_data) in masked_threshold_counterterms.iter_enumerated() {
             if crate::is_interrupted() {
                 return Err(eyre!("Generation interrupted by user"));
             }
 
-            let include_integrated = !settings
-                .generation
-                .threshold_subtraction
-                .disable_integrated_ct;
-            let optimization_settings = settings.generation.evaluator.optimization_settings();
             let helpers_started = std::time::Instant::now();
 
-            let build_single_helpers = |indices: BTreeSet<CutCFFIndex>,
+            let build_single_helpers = |programs: &mut ThresholdCountertermPrograms,
+                                        indices: BTreeSet<CutCFFIndex>,
                                         is_on_right: bool,
                                         loop_count: usize| {
                 indices.iter().map(|cut_cff_index| {
@@ -1275,15 +1282,11 @@ impl CrossSectionGraphTerm {
 
                         let dual_shape = lu_threshold_helper_dual_shape(lu_order);
 
-                        let evaluator = graph.single_th_helper(
+                        let evaluator = programs.single(
                             threshold_order as u8,
                             loop_count,
                             is_on_right,
-                            include_integrated,
-                            threshold_helper_outputs,
                             dual_shape,
-                            optimization_settings.clone(),
-                            &settings.generation.evaluator,
                         )?;
                         Ok((*cut_cff_index, evaluator))
                     })
@@ -1291,7 +1294,8 @@ impl CrossSectionGraphTerm {
             };
 
             let build_iterated_helpers =
-                |indices: BTreeSet<CutCFFIndex>,
+                |programs: &mut ThresholdCountertermPrograms,
+                 indices: BTreeSet<CutCFFIndex>,
                  left_loop_count: usize,
                  right_loop_count: usize| {
                     indices.iter().map(|cut_cff_index| {
@@ -1315,16 +1319,12 @@ impl CrossSectionGraphTerm {
 
 
                         let dual_shape = lu_threshold_helper_dual_shape(lu_order);
-                        let evaluator = graph.iterated_th_helper(
+                        let evaluator = programs.iterated(
                             left_threshold_order as u8,
                             right_threshold_order as u8,
                             left_loop_count,
                             right_loop_count,
-                            include_integrated,
-                            threshold_helper_outputs,
                             dual_shape,
-                            optimization_settings.clone(),
-                            &settings.generation.evaluator,
                         )
                         .with_context(|| {
                             format!(
@@ -1355,7 +1355,7 @@ impl CrossSectionGraphTerm {
                                 .map(|(index, _)| *index)
                         })
                         .collect();
-                    build_single_helpers(indices, false, subspace.loopcount())
+                    build_single_helpers(&mut ct_programs, indices, false, subspace.loopcount())
                 })
                 .collect::<Result<TiVec<_, _>>>()?;
             let right_thresholds = ct_data
@@ -1372,7 +1372,7 @@ impl CrossSectionGraphTerm {
                                 .map(|(index, _)| *index)
                         })
                         .collect();
-                    build_single_helpers(indices, true, subspace.loopcount())
+                    build_single_helpers(&mut ct_programs, indices, true, subspace.loopcount())
                 })
                 .collect::<Result<TiVec<_, _>>>()?;
             let mut iterated_helpers = Vec::new();
@@ -1389,6 +1389,7 @@ impl CrossSectionGraphTerm {
                         })
                         .collect();
                     iterated_helpers.push(build_iterated_helpers(
+                        &mut ct_programs,
                         indices,
                         left_subspace.loopcount(),
                         right_subspace.loopcount(),
@@ -1405,6 +1406,11 @@ impl CrossSectionGraphTerm {
                 right_thresholds,
                 iterated,
             };
+            let pass_two_evaluators = ct_programs.pass_two(
+                graph.derived_data.cut_group_data.cut_groups[cut_group_id]
+                    .related_esurface_group
+                    .max_occurence,
+            );
             stats.timings.evaluator_symbolica_time += helpers_started.elapsed();
             let threshold_multipliers = Self::build_threshold_multiplier_collection(
                 graph,
@@ -1415,22 +1421,30 @@ impl CrossSectionGraphTerm {
 
             let (evaluators, evaluator_stats) = LUCounterTermEvaluators::from_atoms(
                 ct_data,
-                graph.derived_data.cut_group_data.cut_groups[cut_group_id]
-                    .related_esurface_group
-                    .max_occurence,
+                pass_two_evaluators,
                 threshold_helpers,
                 threshold_multipliers,
                 &graph.graph.param_builder,
                 settings,
                 &orientations,
                 &production_orientation_ids,
-            );
+                &mut family_cache,
+            )?;
             if crate::is_interrupted() {
                 return Err(eyre!("Generation interrupted by user"));
             }
             stats.merge_in_place(&evaluator_stats);
             ct_evaluators.push(evaluators);
         }
+        crate::debug_tags!(#generation, #profile, #summary;
+            stage = "lu_counterterm_programs_shared",
+            graph = %graph.graph.name,
+            small_programs_built = ct_programs.built(),
+            small_program_hits = ct_programs.hits(),
+            family_cache_hits = family_cache.hits(),
+            family_cache_misses = family_cache.misses(),
+            "Shared LU counterterm programs and numerator families across cut groups"
+        );
 
         let expression_esurfaces = &primary_expression.surfaces.esurface_cache;
         let mut thresholds = TiVec::new();
