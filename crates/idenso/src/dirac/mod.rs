@@ -640,6 +640,9 @@ mod simplify;
 pub use bmhv::{BMHV, BmhvEmbeddings, BmhvError, BmhvSpaces, LorentzSpace};
 pub use closing::GammaClosing;
 pub(crate) use simplify::DiracSimplifier;
-pub use simplify::{GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings};
+pub use simplify::{
+    GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings, global_word_memo_enabled,
+    resolve_global_word_memo,
+};
 #[cfg(test)]
 mod test;

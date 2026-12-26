@@ -300,10 +300,15 @@ impl EpsilonSimplifierPass {
             return None;
         }
 
-        Some(
-            Self::metric_determinant(&epsilon_args, &epsilon_args)
-                * Self::power(base, exponent - 2),
-        )
+        // Only apply the empty-spectator shared-slot shortcut when exponent == 2 (for exponent >=
+        // 3, remaining copies are spectators).
+        let determinant = if exponent == 2 {
+            Self::reduced_pair(&epsilon_args, &epsilon_args, &representation, &[])
+        } else {
+            None
+        }
+        .unwrap_or_else(|| Self::metric_determinant(&epsilon_args, &epsilon_args));
+        Some(determinant * Self::power(base, exponent - 2))
     }
 
     /// Applies the epsilon-pair contraction:
@@ -339,11 +344,16 @@ impl EpsilonSimplifierPass {
                     continue;
                 }
 
-                let determinant = Self::metric_determinant(&left_args, &right_args);
-                let spectators =
-                    Atom::mul_many(product.iter().enumerate().filter_map(|(index, factor)| {
+                let others: Vec<AtomView<'_>> = product
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, factor)| {
                         (index != left_index && index != right_index).then_some(factor)
-                    }));
+                    })
+                    .collect();
+                let determinant = Self::reduced_pair(&left_args, &right_args, &left_rep, &others)
+                    .unwrap_or_else(|| Self::metric_determinant(&left_args, &right_args));
+                let spectators = Atom::mul_many(others);
                 return Some(spectators * determinant);
             }
         }
@@ -373,6 +383,93 @@ impl EpsilonSimplifierPass {
     /// Emits the determinant `det(g(left_i,right_j))`.
     fn metric_determinant(left: &[Atom], right: &[Atom]) -> Atom {
         Self::determinant(right.len(), |i, j| ETS.metric_literal(&left[i], &right[j]))
+    }
+
+    /// The pair rule with contracted slots summed in closed form: for a
+    /// self-dual representation of concrete dimension equal to `n`, `ε(L) ε(R)
+    /// = σ_L σ_R k! det_{n-k} g(L', R')` over the `k` explicit slots shared
+    /// once by `L` and `R` and absent from `others`.
+    fn reduced_pair(
+        left: &[Atom],
+        right: &[Atom],
+        representation: &Representation<LibraryRep>,
+        others: &[AtomView<'_>],
+    ) -> Option<Atom> {
+        let n = left.len();
+        if !representation.rep.is_self_dual() || representation.dim != Dimension::Concrete(n) {
+            return None;
+        }
+        // Reject concrete fixed components (`cind`/`find`): only abstract dummy slots sum over the
+        // `n` basis directions.
+        let is_abstract_slot = |a: &Atom| {
+            let mut matcher = spenso::structure::slot::SlotMatcher::default();
+            matches!(
+                matcher.classify(a.as_view()),
+                spenso::structure::slot::SlotMatch::Explicit(slot) if !slot.is_concrete_index()
+            ) && Slot::<LibraryRep, AbstractIndex>::try_from(a.as_view()).is_ok()
+        };
+        let shared: Vec<usize> = (0..n)
+            .filter(|&i| is_abstract_slot(&left[i]) && right.contains(&left[i]))
+            .collect();
+        if shared.is_empty() {
+            return None;
+        }
+        for &i in &shared {
+            let label = left[i].as_view();
+            if left.iter().filter(|a| a.as_view() == label).count() != 1
+                || right.iter().filter(|a| a.as_view() == label).count() != 1
+                || others.iter().any(|other| Self::occurs(*other, label))
+            {
+                return None;
+            }
+        }
+        let left_rest: Vec<usize> = (0..n).filter(|i| !shared.contains(i)).collect();
+        let right_at: Vec<usize> = shared
+            .iter()
+            .map(|&i| right.iter().position(|a| *a == left[i]).unwrap())
+            .collect();
+        let right_rest: Vec<usize> = (0..n).filter(|j| !right_at.contains(j)).collect();
+        let order_left: Vec<usize> = shared.iter().chain(&left_rest).copied().collect();
+        let order_right: Vec<usize> = right_at.iter().chain(&right_rest).copied().collect();
+        let sign = Self::parity(&order_left) * Self::parity(&order_right);
+        // Exact arbitrary-precision factorial so high-dimension k >= 21 never overflows i64.
+        let mut factorial = symbolica::domains::integer::Integer::one();
+        for k in 2..=(shared.len() as u64) {
+            factorial *= symbolica::domains::integer::Integer::from(k);
+        }
+        if sign < 0 {
+            factorial = -factorial;
+        }
+        let l: Vec<Atom> = left_rest.iter().map(|&i| left[i].clone()).collect();
+        let r: Vec<Atom> = right_rest.iter().map(|&j| right[j].clone()).collect();
+        let determinant = if l.is_empty() {
+            Atom::num(1)
+        } else {
+            Self::metric_determinant(&l, &r)
+        };
+        Some(Atom::num(factorial) * determinant)
+    }
+
+    /// `(-1)^inversions`.
+    fn parity(order: &[usize]) -> i64 {
+        let mut inversions = 0usize;
+        for i in 0..order.len() {
+            for j in i + 1..order.len() {
+                if order[i] > order[j] {
+                    inversions += 1;
+                }
+            }
+        }
+        if inversions % 2 == 0 { 1 } else { -1 }
+    }
+
+    fn occurs(view: AtomView<'_>, needle: AtomView<'_>) -> bool {
+        let mut found = false;
+        view.visitor(&mut |node| {
+            found |= node == needle;
+            !found
+        });
+        found
     }
 
     /// Sums `sign(π) Π_i entry(i, π(i))` over all permutations `π`.
@@ -884,5 +981,98 @@ mod test {
         let expected = (scalar + determinant).pow(Atom::num(2));
         assert_eq!(input.simplify_epsilon(), expected);
         assert_eq!(expected.simplify_epsilon(), expected);
+    }
+
+    #[test]
+    fn reduced_pair_matches_full_determinant_for_one_two_three_four_shared_slots() {
+        use super::EpsilonSimplifierPass;
+        use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
+        test_initialize();
+        // 1, 2, 3, and 4 shared abstract slots (including odd permutations) must match full
+        // `metric_determinant` + metric simplification identically.
+        let rep = LibraryRep::from(Minkowski {}).new_rep(4);
+        let cases = [
+            // 1 shared slot (odd permutation)
+            (
+                vec!["mink(4,x)", "mink(4,a)", "mink(4,b)", "mink(4,c)"],
+                vec!["mink(4,d)", "mink(4,x)", "mink(4,e)", "mink(4,f)"],
+            ),
+            // 2 shared slots
+            (
+                vec!["mink(4,x)", "mink(4,y)", "mink(4,a)", "mink(4,b)"],
+                vec!["mink(4,y)", "mink(4,c)", "mink(4,x)", "mink(4,d)"],
+            ),
+            // 3 shared slots
+            (
+                vec!["mink(4,x)", "mink(4,y)", "mink(4,z)", "mink(4,a)"],
+                vec!["mink(4,z)", "mink(4,x)", "mink(4,b)", "mink(4,y)"],
+            ),
+            // 4 shared slots (full contraction = ±24)
+            (
+                vec!["mink(4,w)", "mink(4,x)", "mink(4,y)", "mink(4,z)"],
+                vec!["mink(4,x)", "mink(4,w)", "mink(4,z)", "mink(4,y)"],
+            ),
+        ];
+        for (l_strs, r_strs) in cases {
+            let l: Vec<Atom> = l_strs
+                .iter()
+                .map(|s| parse!(s, default_namespace = "spenso"))
+                .collect();
+            let r: Vec<Atom> = r_strs
+                .iter()
+                .map(|s| parse!(s, default_namespace = "spenso"))
+                .collect();
+            let simplify = |atom: Atom| {
+                SymbolicTensor::<PartialStructure>::infer(atom)
+                    .unwrap()
+                    .simplify_algebra(&AlgebraSettings::hep())
+                    .unwrap()
+                    .into_expression()
+            };
+            let fast = simplify(
+                EpsilonSimplifierPass::reduced_pair(&l, &r, &rep, &[])
+                    .expect("shared slots should hit reduced_pair"),
+            );
+            let full = simplify(EpsilonSimplifierPass::metric_determinant(&l, &r));
+            assert_eq!(fast.expand(), full.expand(), "mismatch for {l_strs:?} vs {r_strs:?}");
+        }
+    }
+
+    #[test]
+    fn reduced_pair_handles_21_factorial_exactly_and_declines_concrete_cind() {
+        use super::EpsilonSimplifierPass;
+        use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
+        test_initialize();
+        // Exact 21! = 51090942171709440000 without i64 overflow.
+        let rep21 = LibraryRep::from(Minkowski {}).new_rep(21);
+        let slots21: Vec<Atom> = (0..21)
+            .map(|i| parse!(&format!("mink(21,idx_{i})"), default_namespace = "spenso"))
+            .collect();
+        let fast21 = EpsilonSimplifierPass::reduced_pair(&slots21, &slots21, &rep21, &[])
+            .expect("21 shared abstract slots");
+        assert_eq!(
+            fast21,
+            parse!("51090942171709440000"),
+            "21! must be exact without i64 wrap"
+        );
+
+        // Concrete component marker cind(0) must NOT be summed as a dummy index by reduced_pair.
+        let rep4 = LibraryRep::from(Minkowski {}).new_rep(4);
+        let l_cind = vec![
+            parse!("mink(4,cind(0))", default_namespace = "spenso"),
+            parse!("mink(4,a)", default_namespace = "spenso"),
+            parse!("mink(4,b)", default_namespace = "spenso"),
+            parse!("mink(4,c)", default_namespace = "spenso"),
+        ];
+        let r_cind = vec![
+            parse!("mink(4,cind(0))", default_namespace = "spenso"),
+            parse!("mink(4,d)", default_namespace = "spenso"),
+            parse!("mink(4,e)", default_namespace = "spenso"),
+            parse!("mink(4,f)", default_namespace = "spenso"),
+        ];
+        assert!(
+            EpsilonSimplifierPass::reduced_pair(&l_cind, &r_cind, &rep4, &[]).is_none(),
+            "concrete cind(0) must not be treated as a summed dummy slot"
+        );
     }
 }

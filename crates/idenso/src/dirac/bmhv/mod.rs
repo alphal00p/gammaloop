@@ -3,7 +3,10 @@
 //! on [`BmhvSpaces`]; the word-level canonicalisation lives in
 //! `dirac::simplify::bmhv_words`.
 
-use std::collections::HashMap;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 use spenso::{
     network::{library::symbolic::ETS, parsing::ParseState, tags::SPENSO_TAG},
@@ -25,7 +28,7 @@ use crate::{
     },
 };
 
-use super::{AGS, GammaScheme};
+use super::{AGS, GammaScheme, simplify::WordMemo};
 
 /// The two embedding tensors of the BMHV scheme; see [`BmhvSpaces`].
 ///
@@ -164,6 +167,22 @@ pub enum LorentzSpace {
 /// form give the same tag; a bosonic `k^2` or `g^mu_mu` outside a Dirac word
 /// stays in `d`. Substitutions such as `d -> 4 - 2 eps` and `dh -> -2 eps`
 /// belong to the caller.
+///
+/// # Separate matrices
+///
+/// Matrices written separately with explicit spinor indices (as a Feynman
+/// integrand writes a fermion loop or line) are treated as their words, and
+/// because a word's value does not depend on its context, each distinct word
+/// is reduced once per call of the algebra: a closed loop (a trace) and an
+/// open line of two or more matrices are written as one word, reduced alone
+/// and replaced by that value, with fresh dummies at each use. Before the word
+/// is formed, a slot of a matrix is carried through its partner outside the
+/// word (a metric of its space, an embedding, two embeddings joined at their
+/// full port, a vector, which makes a slash), so that equal words written
+/// with different labels meet. A separate full matrix outside such a word is
+/// split together with its partner in the same product: a contracted pair
+/// into a barred and a hatted pair, a contraction with a vector into the
+/// barred and the hatted slash, without the embeddings of step 1.
 ///
 /// # Embedding tensors
 ///
@@ -453,7 +472,15 @@ impl BmhvSpaces {
         tensor: &SymbolicTensor<PartialStructure>,
         settings: &AlgebraSettings,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
-        let mut current = self.apply_tensor_rules(tensor)?;
+        let memo = WordMemo::new(settings);
+        #[cfg(test)]
+        let memo = (!test_switch::no_memo()).then_some(memo);
+        #[cfg(not(test))]
+        let memo = Some(memo);
+        // top-level sum terms already verified to be fixed points of `tensor_rule_pass` without
+        // consuming fresh dummies.
+        let fixed = RefCell::new(HashSet::<Atom>::new());
+        let mut current = self.apply_tensor_rules(tensor, memo.as_ref(), &fixed)?;
         loop {
             let reduced = current.plan_reduction(ReductionRequest::Algebra(settings))?;
             if reduced.reduction_status() == ReductionStatus::Capped {
@@ -462,7 +489,7 @@ impl BmhvSpaces {
             // Every round removes embedding tensors or full Levi-Civita slots and
             // creates none that the next scheduler round cannot remove, so the
             // joint fixed point is reached after finitely many rounds.
-            let next = self.apply_tensor_rules(&reduced)?;
+            let next = self.apply_tensor_rules(&reduced, memo.as_ref(), &fixed)?;
             if next == reduced {
                 return Ok(reduced);
             }
@@ -470,15 +497,75 @@ impl BmhvSpaces {
         }
     }
 
-    /// Apply the tensor-level rules to a fixed point of their own.
-    fn apply_tensor_rules(
+    /// Traces first: evaluate every closed Dirac trace of `tensor` using
+    /// `full_cycles` and `evaluate_dirac_words` (`closed_only`), to a fixed
+    /// point. Open chains, embeddings outside the traces, and Levi-Civita
+    /// tensors are left as written; refused traces stay as written too. Any
+    /// indices in `reserve_extra` (e.g. unexpanded spectator factors outside a
+    /// factorized spinor subproduct) are also reserved so fresh dummies never
+    /// collide with them.
+    pub fn evaluate_closed_traces(
         &self,
         tensor: &SymbolicTensor<PartialStructure>,
+        settings: &AlgebraSettings,
+        reserve_extra: Option<AtomView<'_>>,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        let memo = WordMemo::new(settings).closed_only();
         let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
+        if let Some(extra) = reserve_extra {
+            dummies.reserve_indices(extra);
+        }
         let mut expression = tensor.expression.clone();
+        let mut fixed: HashSet<Atom> = HashSet::new();
+        let pass_term = |term: AtomView<'_>| -> Atom {
+            term.replace_map(|node, _, out| {
+                // Never rewrite a trace or Dirac word inside a `Pow`: fresh internal dummies in the
+                // base would repeat across factors.
+                if matches!(node, AtomView::Pow(_)) {
+                    **out = node.to_owned();
+                    return;
+                }
+                if let AtomView::Fun(f) = node
+                    && f.get_symbol() == SPENSO_TAG.trace
+                {
+                    if let Some(rewritten) = self.evaluate_trace_node(node, &dummies, &memo) {
+                        **out = rewritten;
+                    }
+                    return;
+                }
+                let factors = match node {
+                    AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                    AtomView::Fun(_) => vec![node],
+                    _ => return,
+                };
+                if let Some(rewritten) = self
+                    .full_cycles(&factors, &dummies)
+                    .or_else(|| self.evaluate_dirac_words(&factors, &dummies, &memo))
+                {
+                    **out = rewritten;
+                }
+            })
+        };
         loop {
-            let next = self.tensor_rule_pass(expression.as_view(), &dummies);
+            let next = match expression.as_view() {
+                AtomView::Add(sum) => {
+                    let mut terms = Vec::with_capacity(sum.get_nargs());
+                    for term in sum.iter() {
+                        let owned = term.to_owned();
+                        if fixed.contains(&owned) {
+                            terms.push(owned);
+                            continue;
+                        }
+                        let rewritten = pass_term(term);
+                        if rewritten == owned {
+                            fixed.insert(owned);
+                        }
+                        terms.push(rewritten);
+                    }
+                    Atom::add_many(terms)
+                }
+                view => pass_term(view),
+            };
             if next == expression {
                 break;
             }
@@ -488,11 +575,63 @@ impl BmhvSpaces {
         tensor.with_identity_result(expression, None)
     }
 
+    /// Apply the tensor-level rules to a fixed point of their own.
+    fn apply_tensor_rules(
+        &self,
+        tensor: &SymbolicTensor<PartialStructure>,
+        memo: Option<&WordMemo<'_>>,
+        fixed: &RefCell<HashSet<Atom>>,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
+        let mut expression = tensor.expression.clone();
+        loop {
+            let next = self.tensor_rule_pass_cached(expression.as_view(), &dummies, memo, fixed);
+            if next == expression {
+                break;
+            }
+            dummies.reserve_indices(next.as_view());
+            expression = next;
+        }
+        tensor.with_identity_result(expression, None)
+    }
+
+    /// `tensor_rule_pass` term-by-term on a top-level sum, skipping terms already confirmed to be
+    /// fixed points with zero fresh-dummy advance.
+    fn tensor_rule_pass_cached(
+        &self,
+        expression: AtomView<'_>,
+        dummies: &ParseState<AbstractIndex>,
+        memo: Option<&WordMemo<'_>>,
+        fixed: &RefCell<HashSet<Atom>>,
+    ) -> Atom {
+        let AtomView::Add(sum) = expression else {
+            return self.tensor_rule_pass(expression, dummies, memo);
+        };
+        let mut terms = Vec::with_capacity(sum.get_nargs());
+        for term in sum.iter() {
+            let owned = term.to_owned();
+            if fixed.borrow().contains(&owned) {
+                terms.push(owned);
+                continue;
+            }
+            let before = spenso::structure::abstract_index::dummy_counter();
+            let rewritten = self.tensor_rule_pass(term, dummies, memo);
+            if rewritten == owned
+                && spenso::structure::abstract_index::dummy_counter() == before
+            {
+                fixed.borrow_mut().insert(owned);
+            }
+            terms.push(rewritten);
+        }
+        Atom::add_many(terms)
+    }
+
     /// One pass of the tensor-level rules over every product of `expression`.
     fn tensor_rule_pass(
         &self,
         expression: AtomView<'_>,
         dummies: &ParseState<AbstractIndex>,
+        memo: Option<&WordMemo<'_>>,
     ) -> Atom {
         expression.replace_map(|node, _, out| match node {
             AtomView::Pow(power) => {
@@ -522,14 +661,14 @@ impl BmhvSpaces {
             }
             AtomView::Mul(product) => {
                 let factors = product.iter().collect::<Vec<_>>();
-                if let Some(rewritten) = self.rewrite_factors(&factors, dummies) {
+                if let Some(rewritten) = self.rewrite_factors(&factors, dummies, memo) {
                     **out = rewritten;
                 }
             }
             AtomView::Fun(_) => {
                 if let Some(rewritten) = self
                     .split_full_word(node, dummies)
-                    .or_else(|| self.rewrite_factors(&[node], dummies))
+                    .or_else(|| self.rewrite_factors(&[node], dummies, memo))
                 {
                     **out = rewritten;
                 }
@@ -543,10 +682,27 @@ impl BmhvSpaces {
         &self,
         factors: &[AtomView<'_>],
         dummies: &ParseState<AbstractIndex>,
+        memo: Option<&WordMemo<'_>>,
     ) -> Option<Atom> {
         // Closed cycles of separate full matrices (kernel in `4 + dh`), before the
         // single-factor split below would cut them into `2^n` terms.
         if let Some(rewritten) = self.full_cycles(factors, dummies) {
+            return Some(rewritten);
+        }
+        // Dirac words of separate matrices (traces and open lines): each
+        // distinct word is evaluated once per call of the algebra.
+        if let Some(memo) = memo
+            && let Some(rewritten) = self.evaluate_dirac_words(factors, dummies, memo)
+        {
+            return Some(rewritten);
+        }
+        // Separate full matrices with their partner in this product (a
+        // contracted pair, a vector): split jointly, without embeddings.
+        #[cfg(test)]
+        let partners = !test_switch::no_partners();
+        #[cfg(not(test))]
+        let partners = true;
+        if partners && let Some(rewritten) = self.split_full_partners(factors) {
             return Some(rewritten);
         }
         // Single-factor rules: the Levi-Civita tensor on the barred subspace and
@@ -632,7 +788,7 @@ impl BmhvSpaces {
     }
 
     /// `(space, full port, subspace port)` of an embedding tensor.
-    fn embedding_parts<'a>(
+    pub(crate) fn embedding_parts<'a>(
         &self,
         factor: AtomView<'a>,
     ) -> Option<(LorentzSpace, AtomView<'a>, AtomView<'a>)> {
@@ -1175,7 +1331,8 @@ impl BmhvSpaces {
         tensor: &SymbolicTensor<PartialStructure>,
     ) -> Result<SymbolicTensor<PartialStructure>, BmhvError> {
         // Embeddings in their canonical forms first.
-        let tensor = &self.apply_tensor_rules(tensor)?;
+        let fixed = RefCell::new(HashSet::new());
+        let tensor = &self.apply_tensor_rules(tensor, None, &fixed)?;
         // Per expanded term (a product of sums repeats a free index once per
         // term): a term with a hatted external object vanishes, whatever else
         // it contains; a remaining summed full or hatted index is refused.
@@ -1266,3 +1423,31 @@ impl BmhvSpaces {
 
 #[cfg(test)]
 mod tests;
+
+/// Test-only switches of this thread: the word memo and the joint split of
+/// separate full partners off, so that tests compare the algebra with and
+/// without them in one process.
+#[cfg(test)]
+pub(crate) mod test_switch {
+    use std::cell::Cell;
+
+    thread_local! {
+        static NO_MEMO: Cell<bool> = const { Cell::new(false) };
+        static NO_PARTNERS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Switch the word memo and the joint split of full partners off (true)
+    /// or on (false) on this thread.
+    pub(crate) fn set(no_memo: bool, no_partners: bool) {
+        NO_MEMO.with(|c| c.set(no_memo));
+        NO_PARTNERS.with(|c| c.set(no_partners));
+    }
+
+    pub(crate) fn no_memo() -> bool {
+        NO_MEMO.with(|c| c.get())
+    }
+
+    pub(crate) fn no_partners() -> bool {
+        NO_PARTNERS.with(|c| c.get())
+    }
+}

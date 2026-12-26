@@ -192,6 +192,7 @@ pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractIndex>, E = A
 pub(crate) struct TensorProofs {
     pub(super) validated: OnceLock<bool>,
     pub(super) intrinsic: OnceLock<bool>,
+    pub(super) plain_explicit: OnceLock<bool>,
     pub(super) algebra: OnceLock<bool>,
     pub(super) rewrite: OnceLock<bool>,
     pub(super) contracted: bool,
@@ -201,6 +202,8 @@ pub(crate) struct TensorProofs {
     pub(super) observations:
         OnceLock<std::sync::Arc<simplification::observation::DomainObservations>>,
     pub(super) reduction: Option<simplification::ReductionRecord>,
+    pub(super) shared_export:
+        Option<std::sync::Arc<OnceLock<std::sync::Arc<dyn std::any::Any + Send + Sync>>>>,
 }
 
 impl std::fmt::Debug for TensorProofs {
@@ -247,6 +250,24 @@ impl<S, E> SymbolicTensor<S, E> {
     }
     pub fn is_composite(&self) -> bool {
         self.is_composite
+    }
+
+    /// Attach a shared lazy export slot so clones of this immutable tensor
+    /// (for example from a numerator cache) share cached serialization payloads.
+    pub fn enable_shared_export_cache(&mut self) {
+        self.proofs
+            .shared_export
+            .get_or_insert_with(|| std::sync::Arc::new(OnceLock::new()));
+    }
+
+    /// Read or initialize the shared export cache if enabled on this immutable tensor.
+    pub fn get_or_init_shared_export<T: Send + Sync + 'static>(
+        &self,
+        init: impl FnOnce() -> T,
+    ) -> Option<std::sync::Arc<T>> {
+        let cell = self.proofs.shared_export.as_ref()?;
+        let any = cell.get_or_init(|| std::sync::Arc::new(init()));
+        std::sync::Arc::clone(any).downcast::<T>().ok()
     }
 
     /// Consume storage without exporting a reusable proof token.

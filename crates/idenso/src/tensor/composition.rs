@@ -467,6 +467,24 @@ fn has_transparent_chain_channel(
     }
 }
 
+fn contains_chain_or_bracket(value: AtomView<'_>) -> bool {
+    let mut found = false;
+    value.visitor(&mut |node| {
+        if let AtomView::Fun(function) = node {
+            let symbol = function.get_symbol();
+            if symbol == SPENSO_TAG.chain
+                || symbol == SPENSO_TAG.trace
+                || symbol == SPENSO_TAG.bracket
+            {
+                found = true;
+                return false;
+            }
+        }
+        !found
+    });
+    found
+}
+
 fn contains_chain_like(value: AtomView<'_>) -> bool {
     match value {
         AtomView::Add(sum) => sum.iter().any(contains_chain_like),
@@ -1570,9 +1588,10 @@ impl SymbolicTensor<PartialStructure> {
     }
 
     fn validate_rewrite(self, sources: &[&Self]) -> Result<Self, TensorCompositionError> {
-        if sources.iter().any(|source| {
-            !InterfaceInference::normalization_is_intrinsic(source.expression.as_view())
-        }) {
+        if sources
+            .iter()
+            .any(|source| !source.normalization_is_intrinsic())
+        {
             // Materialization can make a pair explicit before its enclosing
             // composition removes it. Compare the contracted external interface.
             let external = InterfaceInference::merge_explicit_interface_sequence(
@@ -1896,8 +1915,34 @@ impl SymbolicTensor<PartialStructure> {
             left_indices.insert(pair.left, index);
             right_indices.insert(pair.right, index);
         }
-        let materialized_left = self.materialize_interface_ports(&left_indices)?;
-        let materialized_right = right.materialize_interface_ports(&right_indices)?;
+        let left_is_identity = self.normalization_is_intrinsic()
+            && left_indices.iter().all(|(&position, &index)| {
+                matches!(
+                    left_slots.get(position).map(|slot| slot.aind),
+                    Some(PartialIndex::Explicit(current)) if current == index
+                )
+            });
+        let right_is_identity = right.normalization_is_intrinsic()
+            && right_indices.iter().all(|(&position, &index)| {
+                matches!(
+                    right_slots.get(position).map(|slot| slot.aind),
+                    Some(PartialIndex::Explicit(current)) if current == index
+                )
+            });
+        let materialized_left_owned;
+        let materialized_left = if left_is_identity {
+            self.expression.as_view()
+        } else {
+            materialized_left_owned = self.materialize_interface_ports(&left_indices)?;
+            materialized_left_owned.as_view()
+        };
+        let materialized_right_owned;
+        let materialized_right = if right_is_identity {
+            right.expression.as_view()
+        } else {
+            materialized_right_owned = right.materialize_interface_ports(&right_indices)?;
+            materialized_right_owned.as_view()
+        };
         let atom = if self.rank() == 1
             && right.rank() == 1
             && [self, right].into_iter().all(|operand| {
@@ -1909,10 +1954,7 @@ impl SymbolicTensor<PartialStructure> {
             // the structural contractor can pack them into Schoonschip notation.
             self.compact_dot_expression(right)?
         } else {
-            SymbolicTensor::bracket_product(
-                materialized_left.as_view(),
-                materialized_right.as_view(),
-            )
+            SymbolicTensor::bracket_product(materialized_left, materialized_right)
         };
         validate_explicit_index_occurrences(&atom)?;
         SymbolicTensor::new(atom, interface).validate_rewrite(&[self, right])
@@ -2309,6 +2351,156 @@ impl SymbolicTensor<PartialStructure> {
         right: &SymbolicTensor<PartialStructure>,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
         self.product_plan(right)?.apply(self, right)
+    }
+
+    fn is_plain_explicit_product_factor(&self) -> bool {
+        *self.proofs.plain_explicit.get_or_init(|| {
+            if matches!(
+                self.expression.as_view(),
+                AtomView::Fun(vector) if vector.get_symbol().has_tag(&SPENSO_TAG.rank1)
+            ) {
+                return false;
+            }
+            if self
+                .structure
+                .logical_slots()
+                .iter()
+                .any(|slot| matches!(slot.aind, PartialIndex::Open(_)))
+            {
+                return false;
+            }
+            self.normalization_is_intrinsic()
+                && PortRewriteState::exact_arithmetic(self.expression.as_view())
+                && !contains_chain_or_bracket(self.expression.as_view())
+                && !Self::has_unresolved_ports(self.expression.as_view())
+        })
+    }
+
+    fn try_multiply_explicit_many(
+        non_unit: &[&SymbolicTensor<PartialStructure>],
+    ) -> Option<Result<SymbolicTensor<PartialStructure>, TensorCompositionError>> {
+        if !non_unit
+            .iter()
+            .all(|factor| factor.is_plain_explicit_product_factor())
+        {
+            return None;
+        }
+        // Pair matching explicit slots across all fragments in exact left-to-right order.
+        // Any non-dual duplicate, 3-way collision, or intra-fragment collision falls back
+        // to the exact pairwise `multiply` so error diagnostics match verbatim.
+        let mut surviving: Vec<Option<PartialSlot>> = Vec::new();
+        let mut seen: AHashMap<
+            (Representation<LibraryRep>, AbstractIndex),
+            Option<(usize, PartialSlot)>,
+        > = AHashMap::new();
+        for factor in non_unit {
+            for slot in factor.structure.logical_slots() {
+                let PartialIndex::Explicit(aind) = slot.aind else {
+                    return None;
+                };
+                let key = (slot.rep().base(), aind);
+                match seen.get_mut(&key) {
+                    None => {
+                        let pos = surviving.len();
+                        surviving.push(Some(slot));
+                        seen.insert(key, Some((pos, slot)));
+                    }
+                    Some(entry @ Some(_)) => {
+                        let (prev_pos, prev_slot) = entry.take().unwrap();
+                        if !representations_match(&prev_slot, &slot) {
+                            return None;
+                        }
+                        if shared_index(
+                            prev_slot,
+                            slot,
+                            PortPair {
+                                left: prev_pos,
+                                right: 0,
+                            },
+                        )
+                        .is_err()
+                        {
+                            return None;
+                        }
+                        surviving[prev_pos] = None;
+                    }
+                    Some(None) => {
+                        // Three or more explicit occurrences: fall back to exact error path.
+                        return None;
+                    }
+                }
+            }
+        }
+        let atom = Atom::mul_many(non_unit.iter().map(|factor| factor.expression.as_view()));
+        if atom.as_view().is_zero() {
+            return None;
+        }
+        if let Err(err) = validate_explicit_index_occurrences(&atom) {
+            return Some(Err(err));
+        }
+        let interface = PartialStructure::from_logical_slots(surviving.into_iter().flatten());
+        let result = SymbolicTensor::from_normalized_parts(atom, interface);
+        let _ = result.proofs.intrinsic.set(true);
+        Some(Ok(result))
+    }
+
+    /// Multiply a sequence of tensors in left-to-right order, using an $O(F)$ bulk path
+    /// when all factors have explicit, non-chain, non-bracket, exact-arithmetic payloads
+    /// and falling back to pairwise [`Self::multiply`] otherwise.
+    pub fn multiply_many<'a>(
+        factors: impl IntoIterator<Item = &'a SymbolicTensor<PartialStructure>>,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
+        Self::multiply_many_with_plain_flag(factors).map(|(tensor, _)| tensor)
+    }
+
+    /// Like [`Self::multiply_many`], also reporting whether the result's expression
+    /// is guaranteed to equal `Atom::mul_many` of the non-unit input factor expressions
+    /// (all-explicit, non-zero, non-chain/trace/bracket, intrinsic exact arithmetic).
+    pub fn multiply_many_with_plain_flag<'a>(
+        factors: impl IntoIterator<Item = &'a SymbolicTensor<PartialStructure>>,
+    ) -> Result<(SymbolicTensor<PartialStructure>, bool), TensorCompositionError> {
+        let factors: Vec<&SymbolicTensor<PartialStructure>> = factors.into_iter().collect();
+        if factors.iter().any(|factor| factor.expression.as_view().is_zero()) {
+            return Self::multiply_many_pairwise(&factors).map(|tensor| (tensor, false));
+        }
+        let one = Atom::one();
+        let non_unit: Vec<&SymbolicTensor<PartialStructure>> = factors
+            .iter()
+            .copied()
+            .filter(|factor| !(factor.is_scalar() && factor.expression == one))
+            .collect();
+        if non_unit.is_empty() {
+            let unit = SymbolicTensor::from_normalized_parts(
+                one,
+                PartialStructure::from_logical_slots([]),
+            );
+            let _ = unit.proofs.intrinsic.set(true);
+            return Ok((unit, true));
+        }
+        if non_unit.len() == 1 && non_unit[0].is_plain_explicit_product_factor() {
+            validate_explicit_index_occurrences(&non_unit[0].expression)?;
+            return Ok((non_unit[0].clone(), true));
+        }
+        if non_unit.len() >= 2
+            && let Some(result) = Self::try_multiply_explicit_many(&non_unit)
+        {
+            return result.map(|tensor| (tensor, true));
+        }
+        Self::multiply_many_pairwise(&non_unit).map(|tensor| (tensor, false))
+    }
+
+    fn multiply_many_pairwise(
+        factors: &[&SymbolicTensor<PartialStructure>],
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
+        let mut product = SymbolicTensor::from_normalized_parts(
+            Atom::one(),
+            PartialStructure::from_logical_slots([]),
+        );
+        let _ = product.proofs.intrinsic.set(true);
+        for factor in factors {
+            product = product.multiply(factor)?;
+        }
+        Ok(product)
     }
 
     pub fn trace_ports(
@@ -4945,6 +5137,83 @@ mod tests {
                 input: 0,
                 output: 1
             })
+        ));
+    }
+
+    #[test]
+    fn multiply_many_matches_pairwise_for_explicit_open_zero_and_errors() {
+        let mink = ExtendibleReps::MINKOWSKI.new_rep(Dimension::Concrete(4));
+        let fund: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let a_sym = SPENSO_TAG.tensor_symbol("idenso_test::mm_a");
+        let b_sym = SPENSO_TAG.tensor_symbol("idenso_test::mm_b");
+        let c_sym = SPENSO_TAG.tensor_symbol("idenso_test::mm_c");
+        let s1 = mink.slot::<AbstractIndex, _>(AbstractIndex::from(101));
+        let s2 = mink.slot::<AbstractIndex, _>(AbstractIndex::from(102));
+        let s3 = mink.slot::<AbstractIndex, _>(AbstractIndex::from(103));
+        let c1 = fund.slot::<AbstractIndex, _>(AbstractIndex::from(201));
+        let c1d = fund.dual().slot::<AbstractIndex, _>(AbstractIndex::from(201));
+        let c2 = fund.slot::<AbstractIndex, _>(AbstractIndex::from(202));
+
+        let f1 = SymbolicTensor::infer(
+            Atom::num(2) * symbolica::function!(a_sym, s1.to_atom(), s2.to_atom(), c1.to_atom()),
+        )
+        .unwrap();
+        let f2 = SymbolicTensor::infer(
+            Atom::num(3) * symbolica::function!(b_sym, s2.to_atom(), c1d.to_atom()),
+        )
+        .unwrap();
+        let f3 = SymbolicTensor::infer(
+            Atom::num(5) * symbolica::function!(c_sym, s3.to_atom(), c2.to_atom()),
+        )
+        .unwrap();
+        let unit = SymbolicTensor::infer(Atom::one()).unwrap();
+
+        let seq = [&unit, &f1, &unit, &f2, &f3];
+        let bulk = SymbolicTensor::multiply_many(seq).unwrap();
+        let fold = seq
+            .into_iter()
+            .try_fold(SymbolicTensor::infer(Atom::one()).unwrap(), |acc, f| {
+                acc.multiply(f)
+            })
+            .unwrap();
+        assert!(bulk.same_value(&fold));
+
+        // Open port fallback parity.
+        let open = tensor("mm_open", &[mink, mink]);
+        let seq_open = [&f1, &open];
+        let bulk_open = SymbolicTensor::multiply_many(seq_open).unwrap();
+        let fold_open = f1.multiply(&open).unwrap();
+        assert!(bulk_open.same_value(&fold_open));
+
+        // Typed zero fallback parity.
+        let zero = f2.with_checked_expression(Atom::Zero).unwrap();
+        let bulk_zero = SymbolicTensor::multiply_many([&f1, &zero]).unwrap();
+        let fold_zero = f1.multiply(&zero).unwrap();
+        assert!(bulk_zero.same_value(&fold_zero));
+
+        // Rank-1 vector dot fallback parity.
+        let v1 = SymbolicTensor::infer(symbolica::function!(
+            SPENSO_TAG.rank_one_tensor_symbol("idenso_test::mm_v1"),
+            s1.to_atom()
+        ))
+        .unwrap();
+        let v2 = SymbolicTensor::infer(symbolica::function!(
+            SPENSO_TAG.rank_one_tensor_symbol("idenso_test::mm_v2"),
+            s1.to_atom()
+        ))
+        .unwrap();
+        let bulk_dot = SymbolicTensor::multiply_many([&v1, &v2]).unwrap();
+        let fold_dot = v1.multiply(&v2).unwrap();
+        assert!(bulk_dot.same_value(&fold_dot));
+
+        // 3-way explicit index collision returns InvalidExplicitMultiplicity.
+        let f_dup = SymbolicTensor::infer(
+            Atom::num(7) * symbolica::function!(b_sym, s2.to_atom()),
+        )
+        .unwrap();
+        assert!(matches!(
+            SymbolicTensor::multiply_many([&f1, &f2, &f_dup]),
+            Err(TensorCompositionError::InvalidExplicitMultiplicity { .. })
         ));
     }
 }

@@ -2074,3 +2074,636 @@ fn four_plus_dh_dirac_words_beside_a_bosonic_metric_trace() {
         &(Atom::num(4) * (&dh + Atom::num(4)) * &d),
     );
 }
+
+/// `words` as the integrated UV forest writes them: separate matrices joined by
+/// spinor indices, `gamma5` and the projectors as separate matrices too, a full
+/// slash as a full matrix contracted with the vector through an explicit
+/// index (`gamma^u p_u`), and a full summed pair as two separate matrices.
+fn separate_explicit(words: &[Vec<Spec>]) -> Atom {
+    let mut product = Atom::one();
+    for (w, word) in words.iter().enumerate() {
+        let spin = |n: usize| bis!(4, symbol!(&format!("bmhv_test::t{w}_{}", n % word.len())));
+        for (n, spec) in word.iter().enumerate() {
+            let (start, end) = (spin(n), spin(n + 1));
+            let matrix = |argument: Atom| {
+                FunctionBuilder::new(AGS.gamma)
+                    .add_arg(&start)
+                    .add_arg(&end)
+                    .add_arg(argument)
+                    .finish()
+            };
+            product *= match spec {
+                Spec::Slash(Full, k) => {
+                    let label = format!("u{w}_{n}");
+                    matrix(slot(Full, &label)) * full_vector_component(&format!("p{k}"), &label)
+                }
+                Spec::Slash(space, k) => matrix(vector(&format!("p{k}"), *space)),
+                Spec::Summed(space, k) => matrix(slot(*space, &format!("a{k}"))),
+                Spec::Shared(k) => matrix(slot(Full, &format!("m{k}"))),
+                Spec::Gamma5 | Spec::Projector(_) => {
+                    let head = match spec {
+                        Spec::Gamma5 => AGS.gamma5,
+                        Spec::Projector(true) => AGS.projp,
+                        _ => AGS.projm,
+                    };
+                    FunctionBuilder::new(head)
+                        .add_arg(&start)
+                        .add_arg(&end)
+                        .finish()
+                }
+            };
+        }
+    }
+    product
+}
+
+/// Separate full matrices that meet their partner in the same product (a
+/// summed full pair, a full matrix contracted with a full vector) are split
+/// jointly, without embeddings: random chiral words in the forest's writing
+/// agree with the oracle, with the words written at once, and leave neither
+/// an embedding nor the full dimension.
+#[test]
+fn separate_full_partners_split_jointly_match_the_oracle() {
+    test_initialize();
+    let mut seed = 0x5eed_00b1;
+    for dimension in [6, 8] {
+        let kinematics = Kinematics::new(dimension, 4, &mut seed);
+        let mut words = vec![
+            vec![
+                Spec::Slash(Full, 0),
+                Spec::Slash(Bar, 1),
+                Spec::Projector(false),
+                Spec::Summed(Full, 0),
+                Spec::Slash(Bar, 2),
+                Spec::Projector(false),
+                Spec::Slash(Full, 3),
+                Spec::Summed(Full, 0),
+            ],
+            vec![
+                Spec::Summed(Full, 0),
+                Spec::Slash(Bar, 1),
+                Spec::Gamma5,
+                Spec::Summed(Full, 1),
+                Spec::Slash(Bar, 2),
+                Spec::Summed(Full, 1),
+                Spec::Slash(Hat, 3),
+                Spec::Summed(Full, 0),
+                Spec::Slash(Bar, 0),
+                Spec::Projector(true),
+            ],
+        ];
+        for _ in 0..6 {
+            let length = 4 + 2 * next(&mut seed, 3) as usize;
+            let chiral = next(&mut seed, 3) as usize;
+            words.push(random_word(&mut seed, length, chiral % 2, chiral / 2, 0));
+        }
+        for word in words {
+            let words = [word];
+            assert_trace_matches(&kinematics, &words);
+            let joined = simplify(&separate_explicit(&words));
+            assert!(
+                !leaves_full_dimension(&joined),
+                "a joined word left the full dimension: {joined}"
+            );
+            let expected = Atom::num(kinematics.oracle_trace_product(&words))
+                / Atom::num(1i64 << projector_count(&words));
+            assert_same(&kinematics.scalar(joined.as_view()), &expected);
+            let at_once = simplify(&trace_of(&words[0]));
+            assert_same(&canonical(&joined), &canonical(&at_once));
+        }
+    }
+}
+
+/// The joint split replaces a full pair and a full matrix with its vector
+/// without embeddings or fresh dummies, and leaves a full index that occurs
+/// other than twice (a free index) to the split through the embeddings.
+#[test]
+fn separate_full_partners_are_split_without_embeddings() {
+    test_initialize();
+    let spaces = spaces();
+    let spin = |n: usize| bis!(4, symbol!(&format!("bmhv_test::r{n}")));
+    let matrix = |start: usize, end: usize, argument: Atom| {
+        FunctionBuilder::new(AGS.gamma)
+            .add_arg(spin(start))
+            .add_arg(spin(end))
+            .add_arg(argument)
+            .finish()
+    };
+    let product = matrix(0, 1, slot(Full, "a"))
+        * matrix(1, 2, slot(Full, "a"))
+        * matrix(2, 3, slot(Full, "u"))
+        * full_vector_component("p0", "u")
+        * matrix(3, 0, slot(Full, "m"));
+    let AtomView::Mul(factors) = product.as_view() else {
+        panic!("a product of matrices");
+    };
+    let factors: Vec<_> = factors.iter().collect();
+    let split = spaces
+        .split_full_partners(&factors)
+        .expect("a pair and a vector to split");
+    let expected = (matrix(0, 1, slot(Bar, "a")) * matrix(1, 2, slot(Bar, "a"))
+        + matrix(0, 1, slot(Hat, "a")) * matrix(1, 2, slot(Hat, "a")))
+        * (matrix(2, 3, vector("p0", Bar)) + matrix(2, 3, vector("p0", Hat)))
+        * matrix(3, 0, slot(Full, "m"));
+    assert_same(&split, &expected);
+    // A full metric between a matrix and its partner is contracted first.
+    let through_metrics = matrix(0, 1, slot(Full, "a"))
+        * metric(Full, "a", "b")
+        * full_vector_component("p0", "b")
+        * matrix(1, 2, slot(Full, "c"))
+        * metric(Full, "c", "e")
+        * matrix(2, 0, slot(Full, "e"));
+    let AtomView::Mul(factors) = through_metrics.as_view() else {
+        panic!("a product of matrices");
+    };
+    let factors: Vec<_> = factors.iter().collect();
+    let split = spaces
+        .split_full_partners(&factors)
+        .expect("partners through metrics to split");
+    let expected = (matrix(0, 1, vector("p0", Bar)) + matrix(0, 1, vector("p0", Hat)))
+        * (matrix(1, 2, slot(Bar, "e")) * matrix(2, 0, slot(Bar, "e"))
+            + matrix(1, 2, slot(Hat, "e")) * matrix(2, 0, slot(Hat, "e")));
+    // Which of `c` and `e` survives depends on the factor order.
+    assert_same(&canonical(&split), &canonical(&expected));
+    let free = matrix(0, 1, slot(Full, "m")) * matrix(1, 0, slot(Bar, "b"));
+    let AtomView::Mul(factors) = free.as_view() else {
+        panic!("a product of matrices");
+    };
+    let factors: Vec<_> = factors.iter().collect();
+    assert_eq!(spaces.split_full_partners(&factors), None);
+}
+
+/// Closed loops of separate matrices are evaluated once per distinct word.
+/// Two copies of a chiral word (written with different spinor and summed
+/// labels) give one memo entry and a Dirac-free product; when the copies are
+/// joined by a free full index (`tr(gamma^m X) tr(gamma_m X)`), their equal
+/// values would merge into a power of an indexed factor, and the rule leaves
+/// the product to the other rules. Both agree with the oracle and with the
+/// traces written at once.
+#[test]
+fn closed_separate_words_are_evaluated_once_and_match_the_oracle() {
+    test_initialize();
+    let mut seed = 0x5eed_00b2;
+    for dimension in [6, 8] {
+        let kinematics = Kinematics::new(dimension, 4, &mut seed);
+        let mut words = vec![vec![
+            Spec::Slash(Full, 0),
+            Spec::Slash(Full, 1),
+            Spec::Projector(false),
+            Spec::Summed(Full, 0),
+            Spec::Slash(Bar, 2),
+            Spec::Summed(Full, 0),
+            Spec::Gamma5,
+            Spec::Slash(Hat, 3),
+        ]];
+        for _ in 0..4 {
+            let length = 4 + 2 * next(&mut seed, 3) as usize;
+            words.push(random_word(&mut seed, length, 1, 0, 0));
+        }
+        for word in words {
+            for shared in [false, true] {
+                let mut word = word.clone();
+                if shared {
+                    let at = next(&mut seed, word.len() as u64 + 1) as usize;
+                    word.insert(at, Spec::Shared(0));
+                }
+                // The copy with its own summed labels.
+                let copy = word
+                    .iter()
+                    .map(|spec| match spec {
+                        Spec::Summed(space, n) => Spec::Summed(*space, n + 10),
+                        other => *other,
+                    })
+                    .collect();
+                let words = [word, copy];
+                let separate = separate_explicit(&words);
+                let joined = simplify(&separate);
+                assert!(
+                    !leaves_full_dimension(&joined),
+                    "a joined word left the full dimension: {joined}"
+                );
+                let expected = Atom::num(kinematics.oracle_trace_product(&words))
+                    / Atom::num(1i64 << projector_count(&words));
+                assert_same(&kinematics.scalar(joined.as_view()), &expected);
+                let at_once = simplify(&(trace_of(&words[0]) * trace_of(&words[1])));
+                assert_same(&canonical(&joined), &canonical(&at_once));
+                let AtomView::Mul(factors) = separate.as_view() else {
+                    panic!("a product of matrices");
+                };
+                let factors: Vec<_> = factors.iter().collect();
+                let settings = bmhv_settings();
+                let memo = crate::dirac::simplify::WordMemo::new(&settings);
+                let tensor = SymbolicTensor::infer(separate.clone()).unwrap();
+                let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([&tensor]);
+                let evaluated = spaces().evaluate_dirac_words(&factors, &dummies, &memo);
+                if shared {
+                    continue;
+                }
+                // One evaluation for the two copies, nothing left of the words.
+                let evaluated = evaluated.expect("two closed words");
+                assert_eq!(memo.len(), 1, "one distinct word: {separate}");
+                let mut dirac = false;
+                evaluated.visitor(&mut |node| {
+                    dirac |= matches!(node, AtomView::Fun(f)
+                        if [AGS.gamma, AGS.gamma5, AGS.projp, AGS.projm].contains(&f.get_symbol()));
+                    !dirac
+                });
+                assert!(!dirac, "a Dirac matrix left in {evaluated}");
+            }
+        }
+    }
+}
+
+/// A memoised value is reused with fresh labels for every index that is not a
+/// free label of its word, so two uses in one product never share a dummy.
+#[test]
+fn memoised_values_get_fresh_internal_labels_at_each_use() {
+    test_initialize();
+    let tensor = SymbolicTensor::infer(metric(Bar, "v", "x") * metric(Bar, "x", "w")).unwrap();
+    let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([&tensor]);
+    let value = embedding(Bar, "f", "x") * metric(Bar, "x", "v");
+    let free = [index("f"), index("v")];
+    let first = BmhvSpaces::fresh_internal_indices(&value, &free, &dummies).unwrap();
+    let second = BmhvSpaces::fresh_internal_indices(&value, &free, &dummies).unwrap();
+    assert_ne!(first, second);
+    for renamed in [&first, &second] {
+        assert_same(&canonical(renamed), &canonical(&value));
+        let mut old = false;
+        renamed.visitor(&mut |node| {
+            old |= node == index("x").as_view();
+            !old
+        });
+        assert!(!old, "the internal label survived in {renamed}");
+    }
+}
+
+/// Open lines of separate matrices are not closed words: their full pairs and
+/// slashes take the joint split, and the result is the chain written at once.
+#[test]
+fn open_separate_chains_with_full_partners_match_the_chain_at_once() {
+    test_initialize();
+    let mut seed = 0x5eed_00b3;
+    let kinematics = Kinematics::new(6, 4, &mut seed);
+    let mut words = vec![vec![
+        Spec::Slash(Full, 0),
+        Spec::Summed(Full, 0),
+        Spec::Slash(Bar, 1),
+        Spec::Projector(true),
+        Spec::Summed(Full, 0),
+        Spec::Slash(Full, 2),
+    ]];
+    for _ in 0..4 {
+        let length = 2 + next(&mut seed, 4) as usize;
+        words.push(random_word(&mut seed, length, 0, 1, 0));
+    }
+    for word in words {
+        // The separate open line: spinor `i` to `j` through `o0, o1, ...`.
+        let spin = |n: usize| {
+            if n == 0 {
+                bis!(4, symbol!("bmhv_test::i"))
+            } else if n == word.len() {
+                bis!(4, symbol!("bmhv_test::j"))
+            } else {
+                bis!(4, symbol!(&format!("bmhv_test::o{n}")))
+            }
+        };
+        let closed_form = separate_explicit(std::slice::from_ref(&word));
+        let mut separate = Atom::one();
+        let AtomView::Mul(factors) = closed_form.as_view() else {
+            panic!("a product of matrices");
+        };
+        // Rewrite the closed loop's spinor labels into an open line.
+        let rename: Vec<(Atom, Atom)> = (0..word.len())
+            .map(|n| (bis!(4, symbol!(&format!("bmhv_test::t0_{n}"))), spin(n)))
+            .collect();
+        for factor in factors.iter() {
+            let mut factor = factor.to_owned();
+            if let AtomView::Fun(function) = factor.as_view()
+                && [AGS.gamma, AGS.gamma5, AGS.projp, AGS.projm].contains(&function.get_symbol())
+            {
+                let mut arguments: Vec<Atom> = function.iter().map(|a| a.to_owned()).collect();
+                let end_label = rename
+                    .iter()
+                    .position(|(from, _)| *from == arguments[1])
+                    .unwrap();
+                arguments[0] = rename
+                    .iter()
+                    .find(|(from, _)| *from == arguments[0])
+                    .map(|(_, to)| to.clone())
+                    .unwrap();
+                arguments[1] = if end_label == 0 {
+                    spin(word.len())
+                } else {
+                    rename[end_label].1.clone()
+                };
+                factor = FunctionBuilder::new(function.get_symbol())
+                    .add_args(&arguments)
+                    .finish();
+            }
+            separate *= factor;
+        }
+        let at_once = open(word.iter().map(|spec| Kinematics::atom(*spec)).collect());
+        let joined = simplify(&separate);
+        assert!(
+            !leaves_full_dimension(&joined),
+            "a joined chain left the full dimension: {joined}"
+        );
+        assert_eq!(
+            kinematics.chain_value(&joined),
+            kinematics.chain_value(&simplify(&at_once)),
+            "\nword {word:?}\nseparate {separate}\njoined {joined}"
+        );
+    }
+}
+
+/// A summed barred or hatted pair of a word written through two embeddings
+/// of its space joined at a full port (`gbar_a^b = PiBar(f, a) PiBar(f, b)`),
+/// and a full matrix whose index is the full port of an embedding
+/// (`gamma^f PiHat(f, y) = gammahat^y`): the word rule carries the slots
+/// through them, and the value is the oracle's.
+#[test]
+fn word_partners_through_embeddings_match_the_oracle() {
+    test_initialize();
+    let mut seed = 0x5eed_00b4;
+    for dimension in [6, 8] {
+        let kinematics = Kinematics::new(dimension, 4, &mut seed);
+        for space in [Bar, Hat] {
+            let word = vec![
+                Spec::Summed(space, 0),
+                Spec::Slash(Full, 1),
+                Spec::Projector(false),
+                Spec::Summed(space, 0),
+                Spec::Slash(Bar, 2),
+                Spec::Summed(Full, 1),
+                Spec::Gamma5,
+                Spec::Summed(Full, 1),
+            ];
+            let words = [word];
+            let separate = separate_explicit(&words);
+            // The second `a0` through two embeddings, one `a1` through its
+            // subspace embedding of the other space joined to the hatted pair.
+            let joined_slot = slot(space, "z0");
+            let through = separate
+                .replace(slot(space, "a0"))
+                .once()
+                .with(joined_slot.clone());
+            let through = through
+                * BmhvSpaces::embedding(space, slot(Full, "f0"), slot(space, "a0"))
+                * BmhvSpaces::embedding(space, slot(Full, "f0"), joined_slot);
+            let expected = Atom::num(kinematics.oracle_trace_product(&words))
+                / Atom::num(1i64 << projector_count(&words));
+            let value = simplify(&through);
+            assert!(
+                !leaves_full_dimension(&value),
+                "a joined word left the full dimension: {value}"
+            );
+            assert_same(&kinematics.scalar(value.as_view()), &expected);
+            assert_same(&canonical(&value), &canonical(&simplify(&separate)));
+        }
+    }
+}
+
+/// The same open line in two terms (other summed labels, same ends) is
+/// evaluated once.
+#[test]
+fn an_open_line_in_two_terms_is_evaluated_once() {
+    test_initialize();
+    let spin = |name: &str| bis!(4, symbol!(&format!("bmhv_test::{name}")));
+    let matrix = |start: &str, end: &str, argument: Atom| {
+        FunctionBuilder::new(AGS.gamma)
+            .add_arg(spin(start))
+            .add_arg(spin(end))
+            .add_arg(argument)
+            .finish()
+    };
+    let separate_projector = |start: &str, end: &str| {
+        FunctionBuilder::new(AGS.projm)
+            .add_arg(spin(start))
+            .add_arg(spin(end))
+            .finish()
+    };
+    let line = |label: &str| {
+        matrix("i", "k1", slot(Full, label))
+            * matrix("k1", "k2", vector("p1", Bar))
+            * separate_projector("k2", "k3")
+            * matrix("k3", "j", slot(Full, label))
+    };
+    let settings = bmhv_settings();
+    let memo = crate::dirac::simplify::WordMemo::new(&settings);
+    for label in ["a", "b"] {
+        let term = line(label);
+        let tensor = SymbolicTensor::infer(term.clone()).unwrap();
+        let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([&tensor]);
+        let AtomView::Mul(factors) = term.as_view() else {
+            panic!("a product of matrices");
+        };
+        let factors: Vec<_> = factors.iter().collect();
+        let value = spaces()
+            .evaluate_dirac_words(&factors, &dummies, &memo)
+            .expect("an open line");
+        assert_ne!(value, term);
+    }
+    assert_eq!(memo.len(), 1);
+    // The sum of the two terms is twice the line written at once.
+    let at_once = open(vec![
+        gamma!(slot(Full, "c")),
+        gamma!(vector("p1", Bar)),
+        projector(false),
+        gamma!(slot(Full, "c")),
+    ]);
+    assert_same(
+        &canonical(&simplify(&(line("a") + line("b")))),
+        &canonical(&(Atom::num(2) * simplify(&at_once))),
+    );
+}
+
+// ------------------------------------------------------- the memo's key
+
+/// `expression` simplified with the word memo off (this thread), the memo
+/// back on afterwards.
+fn simplify_memo_off(expression: &Atom) -> Atom {
+    test_switch::set(true, false);
+    let result = std::panic::catch_unwind(|| simplify(expression));
+    test_switch::set(false, false);
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Closed words that differ in one respect only, each written as separate
+/// matrices in its own term of ONE sum, so that one call of the algebra
+/// meets all of them with one memo: the call equals the same sum with the
+/// memo off and the Clifford oracle. The integer kinematics is the first of
+/// a seeded sequence for which the words' oracle values differ pairwise (a
+/// key that confused two words with equal values would not be seen).
+fn assert_twins_keep_their_values(dimension: usize, seed: &mut u64, twins: &[Vec<Spec>]) {
+    let found = (0..32).find_map(|_| {
+        let kinematics = Kinematics::new(dimension, 4, seed);
+        let oracle: Vec<Atom> = twins
+            .iter()
+            .map(|word| {
+                let words = std::slice::from_ref(word);
+                Atom::num(kinematics.oracle_trace_product(words))
+                    / Atom::num(1i64 << projector_count(words))
+            })
+            .collect();
+        let distinct = oracle.iter().enumerate().all(|(i, a)| {
+            oracle[i + 1..]
+                .iter()
+                .all(|b| (a - b).expand() != Atom::Zero)
+        });
+        distinct.then_some((kinematics, oracle))
+    });
+    let (kinematics, oracle) = found.expect("kinematics on which the twins differ");
+    let sum = twins
+        .iter()
+        .map(|word| separate_explicit(std::slice::from_ref(word)))
+        .fold(Atom::Zero, |sum, term| sum + term);
+    let with_memo = simplify(&sum);
+    let without_memo = simplify_memo_off(&sum);
+    assert_same(&canonical(&with_memo), &canonical(&without_memo));
+    let expected = oracle.iter().fold(Atom::Zero, |sum, value| sum + value);
+    assert_same(&kinematics.scalar(with_memo.as_view()), &expected);
+}
+
+/// Two (three) traces in one call that differ only by the space of one
+/// summed index, or of one slashed vector, keep their own values.
+#[test]
+fn twins_differing_by_the_space_of_one_index_keep_their_values() {
+    test_initialize();
+    let mut seed = 0x5eed_0a11;
+    for dimension in [6, 8] {
+        let summed = |space| {
+            vec![
+                Spec::Summed(space, 0),
+                Spec::Slash(Full, 1),
+                Spec::Summed(space, 0),
+                Spec::Slash(Bar, 2),
+                Spec::Slash(Full, 3),
+                Spec::Slash(Bar, 0),
+            ]
+        };
+        assert_twins_keep_their_values(
+            dimension,
+            &mut seed,
+            &[summed(Bar), summed(Hat), summed(Full)],
+        );
+        let slashed = |space| {
+            vec![
+                Spec::Slash(space, 1),
+                Spec::Summed(Full, 0),
+                Spec::Slash(Bar, 2),
+                Spec::Summed(Full, 0),
+                Spec::Slash(Full, 3),
+                Spec::Slash(Bar, 0),
+            ]
+        };
+        assert_twins_keep_their_values(
+            dimension,
+            &mut seed,
+            &[slashed(Bar), slashed(Hat), slashed(Full)],
+        );
+    }
+}
+
+/// Traces in one call that differ only by the position of gamma5 keep their
+/// own values (gamma5 moved past one barred matrix: the sign changes).
+#[test]
+fn twins_differing_by_the_position_of_gamma5_keep_their_values() {
+    test_initialize();
+    let mut seed = 0x5eed_0a12;
+    for dimension in [6, 8] {
+        let letters = [
+            Spec::Slash(Bar, 0),
+            Spec::Slash(Bar, 1),
+            Spec::Slash(Full, 2),
+            Spec::Slash(Bar, 3),
+            Spec::Slash(Hat, 2),
+            Spec::Slash(Hat, 1),
+        ];
+        let at = |position: usize| {
+            let mut word = letters.to_vec();
+            word.insert(position, Spec::Gamma5);
+            word
+        };
+        assert_twins_keep_their_values(dimension, &mut seed, &[at(0), at(1)]);
+    }
+}
+
+/// Traces in one call that differ only by P+ against P- keep their own
+/// values.
+#[test]
+fn twins_differing_by_the_chirality_of_a_projector_keep_their_values() {
+    test_initialize();
+    let mut seed = 0x5eed_0a13;
+    for dimension in [6, 8] {
+        let word = |plus| {
+            vec![
+                Spec::Slash(Bar, 0),
+                Spec::Projector(plus),
+                Spec::Slash(Bar, 1),
+                Spec::Slash(Full, 2),
+                Spec::Slash(Bar, 3),
+                Spec::Slash(Hat, 2),
+                Spec::Slash(Hat, 1),
+            ]
+        };
+        assert_twins_keep_their_values(dimension, &mut seed, &[word(true), word(false)]);
+    }
+}
+
+/// Two open lines in one call that differ only by the name of a free label
+/// (the same spinor ends; the other label carried by an external vector, so
+/// that the two terms have one interface) keep their own labels: the call
+/// equals the same sum with the memo off and the lines written at once
+/// (chains, which the memo does not touch; the chain oracle checks those in
+/// `random_open_chains_match_the_clifford_oracle`).
+#[test]
+fn open_lines_differing_by_a_free_label_name_keep_their_labels() {
+    test_initialize();
+    let spin = |name: &str| bis!(4, symbol!(&format!("bmhv_test::{name}")));
+    let matrix = |start: &str, end: &str, argument: Atom| {
+        FunctionBuilder::new(AGS.gamma)
+            .add_arg(spin(start))
+            .add_arg(spin(end))
+            .add_arg(argument)
+            .finish()
+    };
+    let separate_projector = |start: &str, end: &str| {
+        FunctionBuilder::new(AGS.projp)
+            .add_arg(spin(start))
+            .add_arg(spin(end))
+            .finish()
+    };
+    for space in [Bar, Full] {
+        let external = |label: &str| {
+            FunctionBuilder::new(vector_symbol("p4"))
+                .add_arg(slot(space, label))
+                .finish()
+        };
+        let line = |free: &str| {
+            matrix("i", "k1", slot(space, free))
+                * matrix("k1", "k2", vector("p1", Bar))
+                * separate_projector("k2", "k3")
+                * matrix("k3", "k4", slot(Full, "a"))
+                * matrix("k4", "k5", vector("p2", Hat))
+                * matrix("k5", "j", slot(Full, "a"))
+        };
+        let at_once = |free: &str| {
+            open(vec![
+                gamma!(slot(space, free)),
+                gamma!(vector("p1", Bar)),
+                projector(true),
+                gamma!(slot(Full, "c")),
+                gamma!(vector("p2", Hat)),
+                gamma!(slot(Full, "c")),
+            ])
+        };
+        let sum = line("mu") * external("nu") + line("nu") * external("mu");
+        let with_memo = simplify(&sum);
+        assert_same(&canonical(&with_memo), &canonical(&simplify_memo_off(&sum)));
+        let first = simplify(&(at_once("mu") * external("nu")));
+        let second = simplify(&(at_once("nu") * external("mu")));
+        assert_same(&canonical(&with_memo), &canonical(&(&first + &second)));
+        // The two terms are different values (a swapped label would be seen).
+        assert_ne!(canonical(&first), canonical(&second));
+    }
+}

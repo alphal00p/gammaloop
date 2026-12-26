@@ -48,6 +48,8 @@ use super::id_atom;
 use super::{AGS, BmhvSpaces};
 
 mod bmhv_words;
+pub(crate) use bmhv_words::WordMemo;
+pub use bmhv_words::{global_word_memo_enabled, resolve_global_word_memo};
 mod trace_kernel;
 
 // gamma(a) gamma(b) gamma(c): the metric part of the 4D decomposition.
