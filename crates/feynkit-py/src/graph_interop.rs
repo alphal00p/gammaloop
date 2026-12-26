@@ -113,7 +113,7 @@ impl LinnetCache {
     }
 }
 
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl LinnetCacheHolder {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {

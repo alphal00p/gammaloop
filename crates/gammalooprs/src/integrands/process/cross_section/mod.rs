@@ -3769,7 +3769,7 @@ impl GraphTerm for CrossSectionGraphTerm {
         }
     }
 
-    fn get_tropical_sampler(&self) -> &momtrop::SampleGenerator<3> {
+    fn get_tropical_sampler(&self) -> &feynkit_tropical::SampleGenerator<3> {
         unimplemented!(
             "Don't know how to generate subgraph table for forward scattering graphs yet"
         )

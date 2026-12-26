@@ -55,16 +55,22 @@ jobs:
           ref: ${{ steps.framework.outputs.revision }}
           path: .gammabench-framework
           persist-credentials: false
-      - name: Test the CI timing and comparison tools
+      - name: Test the CI timing, comparison and release tools
         env:
           PYTHONPATH: ${{ github.workspace }}/.gammabench-framework/src:${{ github.workspace }}/.github/scripts
         run: >-
           python3 -m unittest
+          test_compare_crate_archives
+          test_crates_index
           test_export_test_timings
           test_performance_changes
           test_notebook_cell_gate
           test_performance_summary
+          test_release_source
           test_run_performance
+          test_strip_workspace_hack
+          test_zenodo
+          test_zenodo_backfill
 
       - uses: NixOS/nix-installer-action@main
 

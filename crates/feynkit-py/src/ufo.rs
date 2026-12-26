@@ -41,7 +41,7 @@ pub struct PyUfoLoadDiagnostics {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_ufo)]
 #[pymethods]
 impl PyUfoLoadDiagnostics {
     /// Return the UFO source directory.
@@ -332,7 +332,7 @@ pub struct PyLoadedModel {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_ufo)]
 #[pymethods]
 impl PyLoadedModel {
     /// Return the normalized HEP model.
@@ -483,7 +483,7 @@ pub struct PyUfoLoader {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_ufo)]
 #[pymethods]
 impl PyUfoLoader {
     /// Construct a UFO loader with normalization options.

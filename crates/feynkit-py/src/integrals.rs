@@ -73,7 +73,7 @@ impl PyIntegralFamily {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_integrals, on_success)]
 #[pymethods]
 impl PyIntegralFamily {
     /// Build a complete family from the diagram's routed internal propagators.
@@ -900,7 +900,7 @@ pub struct PyIntegralMapping {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_integrals)]
 #[pymethods]
 impl PyIntegralMapping {
     /// Source loop momentum names paired with their target-coordinate images.
@@ -1004,7 +1004,7 @@ pub struct PyPropagatorMapping {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_integrals)]
 #[pymethods]
 impl PyPropagatorMapping {
     /// Zero-based target denominator index for each source denominator.

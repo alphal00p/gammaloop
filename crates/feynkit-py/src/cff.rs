@@ -57,7 +57,7 @@ pub struct PyCffOrientation {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyCffOrientation {
     /// Return this orientation's stable index within the CFF result.
@@ -293,7 +293,7 @@ pub struct PyCrossFreeFamily {
     term: CffTerm,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyCrossFreeFamily {
     /// Summarize this family's orientation, index and denominator factors.
@@ -507,7 +507,7 @@ pub struct PyCffReport {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyCffReport {
     /// Candidate search count, or None for generalized numerator generation.
@@ -694,7 +694,7 @@ pub struct PyCffRepresentation {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyCffRepresentation {
     /// Numerator supplied to energy integration; one for scalar generation.
@@ -1338,7 +1338,7 @@ pub struct PyCffSurfaceGroup {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyCffSurfaceGroup {
     /// Summarize the equivalent surfaces and maximum pole order.
@@ -1434,7 +1434,7 @@ pub struct PyCutPropagator {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyCutPropagator {
     /// Construct a reciprocal-propagator cut with explicit orientation and i0 sign.

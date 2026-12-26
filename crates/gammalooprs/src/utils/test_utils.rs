@@ -1,11 +1,11 @@
 use std::env;
 use std::path::PathBuf;
 
+use feynkit_tropical::assert_approx_eq;
 use itertools::Itertools;
 use linnet::half_edge::builder::HedgeGraphBuilder;
 use linnet::half_edge::involution::{EdgeIndex, Orientation};
 use linnet::half_edge::{HedgeGraph, NoData};
-use momtrop::assert_approx_eq;
 use spenso::algebra::complex::Complex;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
 use symbolica::atom::{Atom, AtomCore, AtomView};

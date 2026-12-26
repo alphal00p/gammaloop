@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: >-
+  If you use feynkit, cite the version-specific Zenodo DOI for the version you
+  used.
+title: feynkit
+type: software
+authors:
+  - family-names: Huber
+    given-names: Lucien
+    affiliation: University of Bern
+    orcid: "https://orcid.org/0009-0003-5074-7313"
+  - family-names: Ruijl
+    given-names: Ben
+    affiliation: Symbolica
+    orcid: "https://orcid.org/0000-0003-0514-1163"
+  - family-names: Hirschi
+    given-names: Valentin
+    affiliation: University of Bern
+    orcid: "https://orcid.org/0000-0002-8908-6300"
+abstract: >-
+  The complete feynkit software family comprises the feynkit facade, its
+  feynkit-model, feynkit-kinematics, feynkit-ufo, feynkit-observables,
+  feynkit-graph, feynkit-cff, feynkit-amplitude, feynkit-tensor,
+  feynkit-generator, and feynkit-tropical components, and the feynkit-py Python
+  bindings. It provides standalone Feynman-diagram models, diagram generation,
+  cross-free family representations, kinematics, tensor reduction, and tropical
+  sampling for perturbative quantum field theory.
+keywords:
+  - Feynman diagrams
+  - diagram generation
+  - cross-free family representation
+  - tensor reduction
+  - perturbative quantum field theory
+  - Rust
+license: MIT
+repository-code: "https://github.com/alphal00p/gammaloop"

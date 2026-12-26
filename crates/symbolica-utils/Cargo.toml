@@ -3,6 +3,8 @@ name = "symbolica-utils"
 version = "0.1.0"
 edition = "2024"
 description = "Shared Symbolica atom and pattern utility traits."
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 bincode = { workspace = true, features = ["serde"] }

@@ -1,4 +1,4 @@
-// Synced from symbolica-typst-plugin 57b7455b37c30f4f87353c0073e49f5225e937ab.
+// Synced from symbolica-typst-plugin 0.1.0 (442dffba00638a8f777933d3906167fd9af3cc61).
 // Local extensions preserve tensor/complex grouping, signs, and rational coefficients.
 // Generic, document-side rendering for a `symbolica` Atom render tree.
 // Rust owns algebra and exact payloads; Typst owns presentation.

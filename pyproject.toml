@@ -1,8 +1,10 @@
 [project]
 name = "gammaloop"
-version = "0.3.4"
+# maturin takes the version from crates/gammaloop-api/Cargo.toml.
+dynamic = ["version"]
 description = "Gammaloop computes differential cross-sections using Local Unitarity"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.11"
 authors = [
   { name = "Valentin Hirschi", email = "valentin.hirschi@gmail.com" },
@@ -55,6 +57,10 @@ requires = ["maturin>=1.0,<2.0"]
 build-backend = "maturin"
 
 [tool.maturin]
+manifest-path = "crates/gammaloop-api/Cargo.toml"
+# Leave `locked` unset; release and development builds pass --locked. An sdist
+# keeps only the workspace members gammaloop-api needs, so Cargo must prune the
+# unused entries of its copied Cargo.lock. Every remaining pin is kept.
 no-default-features = true
 include = [
   { path = "crates/linnest/build_assets.rs", format = "sdist" },

@@ -915,13 +915,7 @@ impl PyDiagramView {
         let mut templates = Vec::new();
         self.templates(&mut templates);
         let scripts = Self::python(py)?
-            .call_method1(
-                "scripts",
-                (
-                    templates,
-                    include_str!("../../linnest/src/svg/interactive.js"),
-                ),
-            )?
+            .call_method1("scripts", (templates, linnest::svg::INTERACTIVE_SCRIPT))?
             .unbind();
         Ok((request, completed, scripts))
     }
@@ -1739,7 +1733,7 @@ assert handler not in widget._msg_callbacks.callbacks
             }).collect::<PyResult<Vec<_>>>()?;
             let locals = PyDict::new(py);
             locals.set_item("documents", documents)?;
-            locals.set_item("controls", include_str!("../../linnest/src/svg/interactive.js"))?;
+            locals.set_item("controls", linnest::svg::INTERACTIVE_SCRIPT)?;
             locals.set_item("javascript", include_str!("view.js"))?;
             py.run(cr#"
 import os

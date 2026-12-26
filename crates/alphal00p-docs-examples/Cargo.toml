@@ -2,6 +2,7 @@
 name = "alphal00p-docs-examples"
 version = "0.1.0"
 edition.workspace = true
+license.workspace = true
 publish = false
 build = "build.rs"
 
@@ -16,19 +17,20 @@ feynkit-graph.workspace = true
 feynkit-generator.workspace = true
 feynkit-cff.workspace = true
 feynkit-tensor.workspace = true
+feynkit-tropical.workspace = true
 gammaloop-api.workspace = true
 gammalooprs.workspace = true
 idenso = { workspace = true, features = ["bincode", "reference-cases"] }
-linnet = { path = "../linnet", default-features = false, features = ["bincode", "drawing", "serde", "symbolica"] }
+linnet = { version = "0.18.0", path = "../linnet", default-features = false, features = ["bincode", "drawing", "serde", "symbolica"] }
 ndarray.workspace = true
 spenso = { workspace = true, features = ["symbolica"] }
 spenso-hep-lib = { workspace = true, features = ["default"] }
 spenso-macros.workspace = true
 symbolica.workspace = true
-vakint = { path = "../vakint", default-features = false }
+vakint = { version = "0.2.0", path = "../vakint", default-features = false }
 
 [build-dependencies]
-alphal00p-docs-catalogs = { path = "../alphal00p-docs-catalogs" }
+alphal00p-docs-catalogs = { version = "0.1.0", path = "../alphal00p-docs-catalogs" }
 alphal00p-docs-schema.workspace = true
 eyre.workspace = true
 serde = { workspace = true, features = ["derive"] }

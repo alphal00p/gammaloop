@@ -80,6 +80,7 @@ workspace-members = [
     "feynkit-model",
     "feynkit-observables",
     "feynkit-tensor",
+    "feynkit-tropical",
     "feynkit-ufo",
     "gammaloop-tracing-filter-macros",
     "kurvst",
@@ -101,7 +102,7 @@ third-party = [
     # Match the workspace's published crates.io kernel release.
     { name = "symbolica", version = "3.1.0" },
     { name = "numerica", version = "3.1.0" },
-    { name = "symbolica-typst-plugin", git = "https://github.com/symbolica-dev/symbolica-typst-plugin", rev = "57b7455b37c30f4f87353c0073e49f5225e937ab" },
+    { name = "symbolica-typst-plugin", version = "0.1.0" },
     # Stub generation is opt-in and must not leak into ordinary abi3 builds.
     { name = "pyo3-stub-gen" },
 ]

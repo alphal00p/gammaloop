@@ -103,7 +103,7 @@ impl PyParticle {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyParticle {
     /// Construct the identity on this particle's color space.
@@ -850,7 +850,7 @@ impl PyParameter {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyParameter {
     /// Return the symbolic reference used by this model's expressions.
@@ -1144,7 +1144,7 @@ impl PyCoupling {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyCoupling {
     /// Return the symbolic reference used by this model's expressions.
@@ -1339,7 +1339,7 @@ impl PyVertexRule {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyVertexRule {
     /// Return the vertex-rule name.
@@ -1643,7 +1643,7 @@ impl PyLorentzStructure {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyLorentzStructure {
     /// Return the Lorentz-structure name.
@@ -1787,7 +1787,7 @@ impl PyPropagator {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyPropagator {
     /// Return the propagator name.
@@ -1950,7 +1950,7 @@ impl PyModelFunction {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyModelFunction {
     /// Return the symbolic reference used by this model's expressions.
@@ -2119,7 +2119,7 @@ impl PyFormFactor {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyFormFactor {
     /// Return the form-factor name.
@@ -2278,7 +2278,7 @@ impl From<ModelExpression> for PyModelExpression {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyModelExpression {
     /// Return the name assigned to the expression.
@@ -2351,7 +2351,7 @@ impl PyEvaluationRequest {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyEvaluationRequest {
     /// Return the known parameter values keyed by name.
@@ -2478,7 +2478,7 @@ pub struct PyEvaluatedValues {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyEvaluatedValues {
     /// Create values returned by a custom model evaluator.
@@ -2600,7 +2600,7 @@ impl From<ParameterCard> for PyParameterCard {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyParameterCard {
     /// Create an empty parameter card.
@@ -3052,7 +3052,7 @@ impl From<Arc<Model>> for PyModel {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_model)]
 #[pymethods]
 impl PyModel {
     /// Load the complete embedded Standard Model with default parameters.

@@ -98,6 +98,16 @@ fn feynkit_cff_entry() {}
 )]
 fn feynkit_tensor_entry() {}
 
+#[alphal00p_docs::ty(
+    id = "SampleGenerator",
+    title = "SampleGenerator",
+    summary = "Samples loop momenta of a momentum-space Feynman integral by tropical sampling.",
+    format = "rust-markdown",
+    source = "crates/feynkit-tropical/src/lib.rs",
+    source_id = "feynkit_tropical::SampleGenerator"
+)]
+fn feynkit_tropical_entry() {}
+
 #[alphal00p_docs::trait_item(
     id = "GammaLoopContext",
     title = "GammaLoopContext",
@@ -1314,6 +1324,7 @@ pub(super) fn for_component(component: &str) -> Option<Vec<DocItem>> {
         "feynkit-generator" => vec![__alphal00p_docs_ty_feynkit_generator_entry()],
         "feynkit-cff" => vec![__alphal00p_docs_ty_feynkit_cff_entry()],
         "feynkit-tensor" => vec![__alphal00p_docs_ty_feynkit_tensor_entry()],
+        "feynkit-tropical" => vec![__alphal00p_docs_ty_feynkit_tropical_entry()],
         _ => return None,
     })
 }

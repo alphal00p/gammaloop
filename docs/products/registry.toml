@@ -32,7 +32,7 @@ rust_components = [
   { id = "gammaloop-api", package = "gammaloop-api", kind = "library-and-cli", version_source = "crates/gammaloop-api/Cargo.toml", features = ["cli"] },
 ]
 python_components = [
-  { id = "gammaloop-python", package = "gammaloop", kind = "maturin-distribution", version_source = "pyproject.toml", module = "gammaloop._gammaloop", features = ["python", "abi3", "python-stubs"] },
+  { id = "gammaloop-python", package = "gammaloop", kind = "maturin-distribution", version_source = "crates/gammaloop-api/Cargo.toml", module = "gammaloop._gammaloop", features = ["python", "abi3", "python-stubs"] },
 ]
 
 [[product]]
@@ -40,7 +40,7 @@ id = "linnet"
 title = "Linnet"
 tagline = "Half-edge graphs and subgraph-first algorithms"
 source = "docs/products/linnet/main.typ"
-citation = { title = "Linnet", creators = ["Lucien Huber", "Mathijs Fraaije"], year = 2026, repository = "https://github.com/alphal00p/linnet", doi = "10.5281/zenodo.18429583" }
+citation = { title = "Linnet", creators = ["Lucien Huber"], year = 2026, repository = "https://github.com/alphal00p/linnet", doi = "10.5281/zenodo.15494393" }
 pages = [
   { id = "overview", title = "Overview", summary = "Half-edge graphs, subgraph-first operations, typed indices, and the boundaries of the Linnet ecosystem.", source = "docs/products/linnet/content/overview.typ", symbol = "overview", route = "", group = "Start here" },
   { id = "quickstart", title = "Build your first Linnet graph", summary = "Choose Rust, Python, or Typst to construct and inspect the same boundary-aware graph model.", source = "docs/products/linnet/content/quickstart.typ", symbol = "quickstart", route = "quickstart/", group = "Start here" },
@@ -171,7 +171,7 @@ id = "feynkit"
 title = "FeynKit"
 tagline = "Standalone model, diagram, and symbolic-physics tools"
 source = "docs/products/feynkit/main.typ"
-citation = { title = "FeynKit", creators = ["FeynKit contributors"], year = 2026, repository = "https://github.com/alphal00p/gammaloop" }
+citation = { title = "FeynKit", creators = ["Lucien Huber", "Ben Ruijl", "Valentin Hirschi"], year = 2026, repository = "https://github.com/alphal00p/gammaloop" }
 pages = [
   { id = "overview", title = "Overview", summary = "Standalone models, diagram generation, CFF, kinematics, and vacuum tensor reduction in Rust and Python.", source = "docs/products/feynkit/content/overview.typ", symbol = "overview", route = "", group = "Start here" },
   { id = "quickstart", title = "Generate your first FeynKit diagram", summary = "Choose Rust or Python to load a small scalar model and generate a finalized tree diagram.", source = "docs/products/feynkit/content/quickstart.typ", symbol = "quickstart", route = "quickstart/", group = "Start here" },
@@ -198,7 +198,7 @@ pages = [
 ]
 related = ["gammaloop", "linnet", "spenso", "idenso", "vakint"]
 rust_components = [
-  { id = "feynkit", package = "feynkit", kind = "library", version_source = "crates/feynkit/Cargo.toml", features = ["amplitude", "cff", "generator", "graph", "kinematics", "model", "observables", "tensor", "ufo"] },
+  { id = "feynkit", package = "feynkit", kind = "library", version_source = "crates/feynkit/Cargo.toml", features = ["amplitude", "cff", "generator", "graph", "kinematics", "model", "observables", "tensor", "tropical", "ufo"] },
   { id = "feynkit-model", package = "feynkit-model", kind = "library", version_source = "crates/feynkit-model/Cargo.toml", features = ["native"] },
   { id = "feynkit-ufo", package = "feynkit-ufo", kind = "library", version_source = "crates/feynkit-ufo/Cargo.toml", features = ["native"] },
   { id = "feynkit-kinematics", package = "feynkit-kinematics", kind = "library", version_source = "crates/feynkit-kinematics/Cargo.toml", features = ["native"] },
@@ -208,6 +208,7 @@ rust_components = [
   { id = "feynkit-generator", package = "feynkit-generator", kind = "library", version_source = "crates/feynkit-generator/Cargo.toml", features = ["native"] },
   { id = "feynkit-cff", package = "feynkit-cff", kind = "library", version_source = "crates/feynkit-cff/Cargo.toml", features = ["native"] },
   { id = "feynkit-tensor", package = "feynkit-tensor", kind = "library", version_source = "crates/feynkit-tensor/Cargo.toml", features = ["native"] },
+  { id = "feynkit-tropical", package = "feynkit-tropical", kind = "library", version_source = "crates/feynkit-tropical/Cargo.toml", features = ["dot"] },
 ]
 python_components = [
   { id = "feynkit-community", package = "feynkit-py", kind = "symbolica-community-module", version_source = "crates/feynkit-py/Cargo.toml", module = "symbolica.community.hepkit", features = ["native", "ufo", "python-stubs"] },

@@ -66,6 +66,19 @@ including SVG export through the optional Python package typst (typst-py).
 
 See [www.alphaloop.ch](https://www.alphaloop.ch) for the broader project and literature.
 
+## License and citation
+
+Code written for this repository is available under the [MIT License](LICENSE). Symbolica and
+other third-party software keep their own terms. The `gammaloop` command-line application
+activates GammaLoop's Symbolica OEM license. The Rust and Python libraries, and standalone use of
+FeynKit, Spenso, Idenso, Vakint, or Linnet's `symbolica` feature, need your own
+`SYMBOLICA_LICENSE`.
+
+GammaLoop, the complete monorepo, and the library families have separate versioned Zenodo
+records. Cite the DOI of the version used in a calculation; see [`CITATION.cff`](CITATION.cff)
+and the [software citation note](docs/architecture/software-citation.typ). Maintainers release
+through the [release procedure](docs/architecture/releasing.typ).
+
 ## Contributing
 
 Read [`CONTRIBUTING.typ`](CONTRIBUTING.typ) before editing. Typst is the canonical format for

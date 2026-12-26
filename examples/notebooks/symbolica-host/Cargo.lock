@@ -1211,6 +1211,7 @@ dependencies = [
  "arrayvec",
  "bincode",
  "bitflags 2.13.2",
+ "bytemuck",
  "chrono",
  "clap",
  "clap_builder",
@@ -1219,6 +1220,7 @@ dependencies = [
  "derive_more",
  "derive_more-impl",
  "either",
+ "getrandom 0.3.4",
  "hashbrown 0.17.1",
  "indenter",
  "indexmap",
@@ -1229,8 +1231,10 @@ dependencies = [
  "num-bigint",
  "num-complex",
  "num-integer",
+ "num-rational",
  "num-traits",
  "numerica",
+ "once_cell",
  "proc-macro2",
  "quote",
  "rand 0.8.6",
@@ -1435,7 +1439,7 @@ dependencies = [
 
 [[package]]
 name = "idenso"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ahash 0.8.12",
  "blake3",
@@ -1689,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "linnet"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "ahash 0.8.12",
  "bincode",
@@ -3032,7 +3036,7 @@ checksum = "02ef091d4e8b981dbaa4cc17789d00b53d5d2c001ae689f14e6093f30c529036"
 
 [[package]]
 name = "spenso"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ahash 0.8.12",
  "append-only-vec",
@@ -3070,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "spenso-hep-lib"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "idenso",
  "spenso",
@@ -3079,7 +3083,7 @@ dependencies = [
 
 [[package]]
 name = "spenso-macros"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3221,10 +3225,12 @@ dependencies = [
 [[package]]
 name = "symbolica-typst-plugin"
 version = "0.1.0"
-source = "git+https://github.com/symbolica-dev/symbolica-typst-plugin?rev=57b7455b37c30f4f87353c0073e49f5225e937ab#57b7455b37c30f4f87353c0073e49f5225e937ab"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ded8872fb4d8a3844438355570307440c7cee99db4a9dd9f8e22810b5ec7feac"
 dependencies = [
  "blake3",
  "ciborium",
+ "serde",
  "symbolica",
 ]
 

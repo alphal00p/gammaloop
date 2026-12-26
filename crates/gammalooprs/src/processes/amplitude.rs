@@ -12,7 +12,7 @@ use ahash::AHashSet;
 use crate::cff::PhaseQuenchedDifference;
 use bincode_trait_derive::{Decode, Encode};
 use color_eyre::Result;
-use momtrop::SampleGenerator;
+use feynkit_tropical::SampleGenerator;
 
 use crate::cff::EsurfaceID;
 use idenso::dirac::GammaSimplifySettings;
@@ -2541,7 +2541,7 @@ impl AmplitudeGraph {
                     _ => unreachable!(),
                 };
 
-                momtrop::Edge {
+                feynkit_tropical::Edge {
                     is_massive,
                     weight,
                     vertices,
@@ -2580,7 +2580,7 @@ impl AmplitudeGraph {
             }
         }
 
-        let tropical_graph = momtrop::Graph {
+        let tropical_graph = feynkit_tropical::Graph {
             edges: tropical_edges,
             externals: external_vertices,
         };

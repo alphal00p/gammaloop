@@ -14,11 +14,11 @@ use color_eyre::{Help, Result};
 
 use colored::Colorize;
 use eyre::{Context, ensure, eyre};
+use feynkit_tropical::SampleGenerator;
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
 use linnet::half_edge::subgraph::subset::SubSet;
 use linnet::half_edge::subgraph::{ModifySubSet, SubSetLike};
-use momtrop::SampleGenerator;
 use rayon::iter::{IntoParallelRefMutIterator, ParallelIterator};
 
 use spenso::algebra::complex::Complex;

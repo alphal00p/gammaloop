@@ -8,22 +8,22 @@ result directly. This example generates the same scalar bubble as the CLI and Py
 
 == Create a project
 
-The ordinary crates.io command becomes available with the automated `0.3.4` release:
+The ordinary crates.io command becomes available with the automated `0.3.5` release:
 
 // docs-example: syntax
 ```sh
 cargo new first-gammaloop
 cd first-gammaloop
-cargo add gammaloop-api@0.3.4 ndarray@0.17 eyre@0.6
+cargo add gammaloop-api@0.3.5 ndarray@0.17 eyre@0.6
 ```
 
-Before that release, replace the `gammaloop-api` line with the tested release revision:
+Before that release, take `gammaloop-api` from the repository's `main` branch:
 
 // docs-example: syntax
 ```sh
 cargo add gammaloop-api \
   --git https://github.com/alphal00p/gammaloop.git \
-  --rev eb1dab23c24345def88226ef10874f0dde6c4aa5
+  --branch main
 cargo add ndarray@0.17 eyre@0.6
 ```
 

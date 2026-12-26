@@ -16,6 +16,17 @@ versioned API reference before adapting them. Vakint is exposed to Python throug
 `symbolica.community.hepkit.vakint` when that community module is included in the installed Symbolica
 assembly, not as an independent Python distribution.
 
-Symbolica has its own license terms. FORM, MATAD, FMFT, and pySecDec are required only by the
-selected evaluation path; matching can use an empty evaluation order. Contributor policy is in
-[`CONTRIBUTING.typ`](../../CONTRIBUTING.typ).
+FORM, MATAD, FMFT, and pySecDec are required only by the selected evaluation path; matching can
+use an empty evaluation order. Contributor policy is in [`CONTRIBUTING.typ`](../../CONTRIBUTING.typ).
+
+## License
+
+Vakint is available under the MIT License. It uses Symbolica, which has its own license terms:
+library users must configure their own Symbolica license, because GammaLoop's OEM license does
+not extend to standalone Vakint use.
+
+## Citation
+
+Vakint versions `0.1.0`, `0.1.2` and later are archived in a versioned Zenodo record. Cite the
+DOI of the version you used; see [`CITATION.cff`](CITATION.cff) and the
+[software citation note](https://github.com/alphal00p/gammaloop/blob/main/docs/architecture/software-citation.typ).

@@ -3,8 +3,9 @@ name = "feynkit-model"
 version = "0.1.0"
 edition.workspace = true
 description = "Standalone particle-physics model types for the feynkit ecosystem"
+readme = "../feynkit/README.md"
 repository = "https://github.com/alphal00p/gammaloop"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 keywords = ["feynman", "hep", "physics", "ufo"]
 categories = ["science"]
 

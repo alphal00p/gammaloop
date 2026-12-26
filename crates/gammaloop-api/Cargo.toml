@@ -1,14 +1,24 @@
 [package]
 name = "gammaloop-api"
-version = "0.1.0"
+version = "0.3.5"
 edition = "2021"
 
 description = "An implementation of the Local Unitarity method for computing differential collider cross-sections."
 repository = "https://github.com/alphal00p/gammaloop"
-license = "MIT OR Apache-2.0"
+license.workspace = true
+readme = "../../README.md"
 keywords = ["cross-section", "loop", "perturbative", "physics"]
 categories = ["science"]
 build = "build.rs"
+# `assets/embedded` and `typst-packages/{linnest,kurvst}` link to the drawing assets and Typst
+# packages that build.rs embeds. Package only the files it reads, not the packages' manuals,
+# examples, benchmarks or tests.
+exclude = [
+  "typst-packages/*/benches",
+  "typst-packages/*/docs",
+  "typst-packages/*/examples",
+  "typst-packages/*/tests",
+]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -130,7 +140,6 @@ tempfile = "3.8"
 
 [build-dependencies]
 pyo3-build-config = { workspace = true, optional = true }
-walkdir = { workspace = true }
 
 [features]
 # Keep Python optional unless explicitly enabled.

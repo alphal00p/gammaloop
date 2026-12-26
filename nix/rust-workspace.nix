@@ -71,20 +71,6 @@
 
   cargoVendorDirForLock = cargoLock: craneLib.vendorCargoDeps {
     inherit cargoLock;
-    overrideVendorGitCheckout = packages: drv:
-      if lib.any (package: package.name == "symbolica-typst-plugin") packages
-      then
-        drv.overrideAttrs (_: {
-          # Fetch the exact Cargo.lock revision even if upstream branches move;
-          # the archive has the same contents as the Git checkout.
-          src = builtins.fetchTree {
-            type = "github";
-            owner = "symbolica-dev";
-            repo = "symbolica-typst-plugin";
-            rev = lib.last (lib.splitString "#" (builtins.head packages).source);
-          };
-        })
-      else drv;
     overrideVendorCargoPackage = package: drv:
       if package.name == "symbolica" && package.version == "3.0.0"
       then
@@ -106,6 +92,11 @@
   nonCargoBuildSources = lib.fileset.unions [
     (workspaceRoot + "/.config")
     (workspaceRoot + "/assets")
+    # Package-local links to shared assets, so published crates carry their inputs.
+    (workspaceRoot + "/crates/clinnet/typst-packages")
+    (workspaceRoot + "/crates/gammaloop-api/assets")
+    (workspaceRoot + "/crates/gammaloop-api/typst-packages")
+    (workspaceRoot + "/crates/gammalooprs/assets")
     (workspaceRoot + "/crates/clinnet/templates")
     (workspaceRoot + "/crates/feynkit-model/data/sm.json.zlib")
     (workspaceRoot + "/crates/feynkit-ufo/src/model_metadata.py")
@@ -486,15 +477,16 @@
       "crates/feynkit-py/src/cff/display.js"
       "crates/feynkit-py/src/ltd/display.css"
       "crates/feynkit-py/src/ltd/display.js"
-      "crates/linnest/src/svg/interactive.js"
     ];
     "alphal00p-docs-catalogs" = documentationCatalogAnnotatedItemSourcePaths;
 
     "feynkit-model" = ["crates/feynkit-model/data/sm.json.zlib"];
+    # Linked package-local inputs and the shared sources they resolve to.
     "gammaloop-api" = [
+      "crates/gammaloop-api/assets"
+      "crates/gammaloop-api/typst-packages"
       "crates/linnest/build_assets.rs"
       "assets/embedded"
-      "assets/models"
       "crates/kurvst/typst/kurvst.wasm"
       "crates/kurvst/typst/src"
       "crates/kurvst/typst/typst.toml"
@@ -505,12 +497,14 @@
       "crates/linnest/typst/typst.toml"
     ];
     gammalooprs = [
+      "crates/gammalooprs/assets"
       "assets/models/json"
     ];
     "gammaloop-integration-tests" = [
       "tests/resources/fjcore"
     ];
     clinnet = [
+      "crates/clinnet/typst-packages"
       "crates/linnest/build_assets.rs"
       "crates/clinnet/templates"
       "crates/kurvst/typst/kurvst.wasm"
@@ -531,7 +525,6 @@
     "linnet-render-py" = [
       "crates/linnet-render-py/fonts"
       "crates/linnet-render-py/data.json"
-      "crates/linnest/src/svg/interactive.js"
       "crates/linnet-render-py/src/view.py"
       "crates/linnet-render-py/src/view.js"
       "crates/linnet-render-py/src/iframe.js"
@@ -587,6 +580,8 @@
     ];
     "feynkit-py" = [
       "crates/feynkit-model/tests/fixtures"
+      # The citation tests compare FeynKit's authors with the product registry.
+      "docs/products/registry.toml"
       "crates/feynkit-py/python/symbolica/community/hepkit/__init__.py"
       "crates/feynkit-py/tests/fixtures"
       "crates/feynkit-py/tests/cff_display.py"
@@ -617,8 +612,9 @@
       "crates/linnest/typst/examples/map-style.typ"
       "tests/resources/graphs/epemttbar.dot"
     ];
-    # Unit and integration tests embed these graph fixtures and snapshots with include_str!.
+    # Unit and integration tests embed these graph fixtures, models and snapshots with include_str!.
     "gammaloop-api" = [
+      "assets/models/json/scalars/scalars_2p_3p.json"
       "benchmarks/performance/gg-hhh-topology.toml"
       "tests/resources/graphs"
       "examples/cli/epem_a_ttxh/NNLO/graphs/GL638.dot"
@@ -702,6 +698,8 @@
       "docs/assets/typst/theme.typ"
     ];
     "gammaloop-api" = [
+      # Model import tests read the workspace models; the library embeds them through gammalooprs.
+      "assets/models"
       "benchmarks/performance/gg-hhh-gl15.dot"
       "tests/resources/graphs/scalar_box.dot"
       "tests/resources/graphs/scalar_bubble.dot"

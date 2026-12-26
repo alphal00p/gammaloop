@@ -36,7 +36,7 @@ use crate::integrals::PyIntegralFamily;
 pub static SECTOR_DECOMPOSE: ExtensionPoint<PythonExtensionFunction> =
     ExtensionPoint::new("hepkit.sector_decompose");
 
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_integrals, on_success)]
 #[pymethods]
 impl PyFeynmanDiagram {
     /// Generate Laurent integrands through the optional sector-decomposition backend.
@@ -78,7 +78,7 @@ impl PyFeynmanDiagram {
     }
 }
 
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_integrals, on_success)]
 #[pymethods]
 impl PyIntegralFamily {
     /// Generate Laurent integrands for an explicitly specified member of this family.

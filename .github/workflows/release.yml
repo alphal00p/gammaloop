@@ -1,0 +1,1182 @@
+name: Release
+
+on:
+  push:
+    tags:
+      # vX.Y.Z releases everything; <crate>-vX.Y.Z releases one public crate.
+      # Other tags that match, such as documentation tags, select nothing.
+      - "v[0-9]*"
+      - "*-v[0-9]*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable SemVer to release, without the leading v
+        required: true
+        type: string
+      crate:
+        description: Crate of PUBLISH_CRATES to release alone; leave blank to release everything
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # One release runs at a time in the repository. Overlapping releases, such as
+  # a full release and a single-crate release of one of its crates, would
+  # otherwise both find a version missing on crates.io and race to upload it,
+  # and two full releases could finish out of order and leave the older one as
+  # GitHub's latest release. GitHub keeps one pending run per group: a newer run
+  # replaces, and cancels, a pending one, which must then be rerun.
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_HAKARI_VERSION: 0.9.38
+  MATURIN_VERSION: 1.11.5
+  # Every public workspace crate, in dependency order. Release validation checks
+  # this list against the manifests and publishes in exactly this order.
+  PUBLISH_CRATES: >-
+    symbolica-notation
+    symbolica-utils
+    symbolica-data
+    kurvst
+    linnet
+    linnest
+    clinnet
+    linnet-render-py
+    spenso-macros
+    spenso
+    idenso
+    spenso-hep-lib
+    spynso3
+    three-dimensional-reps
+    feynkit-tropical
+    feynkit-model
+    feynkit-kinematics
+    feynkit-ufo
+    feynkit-observables
+    feynkit-graph
+    feynkit-cff
+    feynkit-amplitude
+    feynkit-tensor
+    feynkit-generator
+    feynkit
+    vakint
+    gammaloop-tracing-filter-macros
+    gammaloop-tracing-filter
+    gammalooprs
+    gammaloop-api
+
+jobs:
+  resolve:
+    name: Validate release source
+    if: github.repository == 'alphal00p/gammaloop'
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+      crate: ${{ steps.release.outputs.crate }}
+      docs-snapshot: ${{ steps.release.outputs.docs-snapshot }}
+      mode: ${{ steps.release.outputs.mode }}
+      release-name: ${{ steps.release.outputs.release-name }}
+      should-run: ${{ steps.release.outputs.should-run }}
+      source-date-epoch: ${{ steps.release.outputs.source-date-epoch }}
+      tag: ${{ steps.release.outputs.tag }}
+      tag-exists: ${{ steps.release.outputs.tag-exists }}
+      target-crates: ${{ steps.release.outputs.target-crates }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event_name == 'push' && github.ref || 'main' }}
+
+      - name: Resolve and validate source
+        id: release
+        shell: bash
+        env:
+          REQUESTED_CRATE: ${{ inputs.crate }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch --force origin main:refs/remotes/origin/main
+          git fetch --force --tags origin
+
+          # A pushed tag that names no crate of PUBLISH_CRATES selects nothing,
+          # so every later job is skipped. Invalid dispatch inputs and malformed
+          # release tags fail.
+          selection="$(python3 .github/scripts/release_source.py select \
+            --event "${GITHUB_EVENT_NAME}" \
+            --ref-name "${GITHUB_REF_NAME}" \
+            --version "${REQUESTED_VERSION}" \
+            --crate "${REQUESTED_CRATE}" \
+            --publish-crates "${PUBLISH_CRATES}" \
+            --docs-workflow .github/workflows/docs-pages.yml)"
+          printf '%s\n' "${selection}" >> "${GITHUB_OUTPUT}"
+          field() { sed -n "s/^$1=//p" <<< "${selection}"; }
+          if [[ "$(field should-run)" != true ]]; then
+            exit 0
+          fi
+          tag="$(field tag)"
+
+          if git show-ref --verify --quiet "refs/tags/${tag}"; then
+            tag_exists=true
+            if [[ "$(git cat-file -t "refs/tags/${tag}")" != tag ]]; then
+              echo "${tag} must be an annotated tag" >&2
+              exit 1
+            fi
+            commit="$(git rev-parse "refs/tags/${tag}^{}")"
+          else
+            tag_exists=false
+            if [[ "${GITHUB_EVENT_NAME}" != workflow_dispatch ]]; then
+              echo "pushed tag ${tag} was not fetched" >&2
+              exit 1
+            fi
+            commit="$(git rev-parse refs/remotes/origin/main)"
+          fi
+
+          git merge-base --is-ancestor "${commit}" refs/remotes/origin/main || {
+            echo "${tag} must point to a commit on main" >&2
+            exit 1
+          }
+          git checkout --detach "${commit}"
+
+          # Validate the release commit with its own scripts. A single-crate
+          # release also requires its workspace dependencies on crates.io.
+          python3 .github/scripts/release_source.py validate \
+            --mode "$(field mode)" \
+            --version "$(field version)" \
+            --crate "$(field crate)" \
+            --publish-crates "${PUBLISH_CRATES}" \
+            --user-agent "gammaloop-release-ci (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+
+          {
+            echo "commit=${commit}"
+            echo "source-date-epoch=$(git show --no-patch --format=%ct "${commit}")"
+            echo "tag-exists=${tag_exists}"
+          } >> "${GITHUB_OUTPUT}"
+
+  rust-packages:
+    name: Gate Rust packages
+    needs: resolve
+    if: needs.resolve.outputs.should-run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      NO_SYMBOLICA_OEM_LICENSE: "1"
+      SOURCE_DATE_EPOCH: ${{ needs.resolve.outputs.source-date-epoch }}
+      SYMBOLICA_LICENSE: GAMMALOOP_USER
+      # Every public crate for a full release; one crate for a single-crate release.
+      TARGET_CRATES: ${{ needs.resolve.outputs.target-crates }}
+    steps:
+      - name: Check out validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            form \
+            libgmp-dev \
+            libmpc-dev \
+            libmpfr-dev \
+            libssl-dev \
+            pkg-config \
+            python3-dev
+
+      - name: Install Rust packaging tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          cargo --version
+
+      - name: Install cargo-hakari
+        if: needs.resolve.outputs.mode == 'monorepo'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install cargo-hakari --version "${CARGO_HAKARI_VERSION}" --locked
+          cargo hakari --version
+
+      - name: Check locked workspace and Hakari state
+        if: needs.resolve.outputs.mode == 'monorepo'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # manage-deps is not checked: Linnet and Spenso deliberately make the
+          # workspace hack an optional, feature-gated dependency.
+          cargo hakari generate --diff
+          cargo hakari verify
+          cargo check --workspace --locked
+
+      - name: Verify the target package file lists
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/package-lists
+          for crate in ${TARGET_CRATES}; do
+            # Not --offline: a single-crate run has not fetched the locked
+            # dependencies, which Cargo resolves for the whole workspace.
+            cargo package -p "${crate}" --locked --allow-dirty --list \
+              > "/tmp/package-lists/${crate}.txt"
+            test -s "/tmp/package-lists/${crate}.txt"
+          done
+          # The GammaLoop crates package shared files through crate-local links.
+          if [[ -f /tmp/package-lists/gammalooprs.txt ]]; then
+            grep --fixed-strings --line-regexp 'assets/models/json/sm/sm.json' \
+              /tmp/package-lists/gammalooprs.txt
+            grep --fixed-strings --line-regexp 'README.md' /tmp/package-lists/gammalooprs.txt
+          fi
+          if [[ -f /tmp/package-lists/gammaloop-api.txt ]]; then
+            grep --fixed-strings --line-regexp 'assets/embedded/drawing/justfile' \
+              /tmp/package-lists/gammaloop-api.txt
+            grep --fixed-strings --line-regexp 'README.md' /tmp/package-lists/gammaloop-api.txt
+          fi
+          cargo metadata --format-version 1 --no-deps --locked > /dev/null
+          git diff --exit-code -- Cargo.lock crates/*/Cargo.toml
+
+      - name: Package the target crates together
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The private workspace-hack crate is never published. For a full
+          # release, one Cargo invocation resolves the crates' dependencies on
+          # each other through a local registry overlay, so versions released
+          # together package before any of them is on crates.io. A single crate
+          # resolves its workspace dependencies from crates.io, where the
+          # resolve job found them.
+          read -ra target_crates <<< "${TARGET_CRATES}"
+          python3 .github/scripts/strip_workspace_hack.py "${target_crates[@]}"
+          package_args=()
+          for crate in ${TARGET_CRATES}; do
+            package_args+=(--package "${crate}")
+          done
+          cargo package --no-verify --allow-dirty "${package_args[@]}"
+          git checkout -- Cargo.lock crates/*/Cargo.toml
+          crate_count="$(wc -w <<< "${TARGET_CRATES}")"
+          # cargo package writes archives to <target-dir>/package, which
+          # CARGO_TARGET_DIR or Cargo configuration may move.
+          package_dir="$(cargo metadata --format-version 1 --no-deps --locked | \
+            jq --raw-output '.target_directory')/package"
+          test "$(find "${package_dir}" -maxdepth 1 -type f -name '*.crate' | wc -l)" -eq "${crate_count}"
+          git diff --exit-code -- Cargo.lock crates/*/Cargo.toml
+
+      - name: Build the single crate as published
+        if: needs.resolve.outputs.mode == 'single-crate'
+        shell: bash
+        env:
+          CRATE: ${{ needs.resolve.outputs.crate }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Check every target against the workspace sources.
+          cargo check --package "${CRATE}" --locked --all-targets
+          # Build the packaged archive outside the workspace. Its embedded
+          # Cargo.lock pins the workspace dependencies to their crates.io
+          # releases, so this catches sources that need unreleased changes.
+          package_dir="$(cargo metadata --format-version 1 --no-deps --locked | \
+            jq --raw-output '.target_directory')/package"
+          # Also check the optional features that enable other public
+          # workspace crates, as those must resolve from crates.io as well.
+          features="$(python3 .github/scripts/release_source.py integration-features \
+            --crate "${CRATE}" \
+            --publish-crates "${PUBLISH_CRATES}")"
+          build_root="$(mktemp -d)"
+          tar -xzf "${package_dir}/${CRATE}-${RELEASE_VERSION}.crate" -C "${build_root}"
+          (
+            cd "${build_root}/${CRATE}-${RELEASE_VERSION}"
+            cargo check --locked
+            if [[ -n "${features}" ]]; then
+              cargo check --locked --features "${features}"
+            fi
+          )
+          rm -rf "${build_root}"
+
+  python-distributions:
+    name: Gate Python (${{ matrix.platform }})
+    needs: resolve
+    # A single-crate release publishes no Python distribution.
+    if: needs.resolve.outputs.should-run == 'true' && needs.resolve.outputs.mode == 'monorepo'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.resolve.outputs.source-date-epoch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64
+          - platform: macos-arm64
+            os: macos-15
+            target: aarch64
+          - platform: macos-x86_64
+            os: macos-15-intel
+            target: x86_64
+    steps:
+      - name: Check out validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew update
+          brew install pkg-config openssl@3 gmp mpfr libmpc form
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          maturin-version: v${{ env.MATURIN_VERSION }}
+          target: ${{ matrix.target }}
+          manylinux: "2_28"
+          docker-options: --env SOURCE_DATE_EPOCH
+          args: --release --locked --out dist --compatibility pypi
+
+      - name: Build source distribution
+        if: matrix.platform == 'linux-x86_64'
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          maturin-version: v${{ env.MATURIN_VERSION }}
+          args: --out dist
+
+      - name: Smoke-test wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          wheel="$(find dist -maxdepth 1 -type f -name '*.whl' -print -quit)"
+          test -n "${wheel}"
+          python3 -m venv .release-venv
+          .release-venv/bin/python -m pip install --no-deps "${wheel}"
+          # The Python library uses the caller's Symbolica license, not the CLI's OEM key.
+          SYMBOLICA_LICENSE=GAMMALOOP_USER \
+            .release-venv/bin/python -c 'import gammaloop; import gammaloop._gammaloop'
+
+      - name: Verify source distribution
+        if: matrix.platform == 'linux-x86_64'
+        shell: bash
+        env:
+          # A development build without debug information proves that the sdist
+          # builds, without a second release build; PyPI receives the gated wheels.
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          MATURIN_PEP517_ARGS: --profile dev
+        run: |
+          set -euo pipefail
+          sdist="$(find dist -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
+          test -n "${sdist}"
+          tar -tzf "${sdist}" | grep --extended-regexp '^[^/]+/LICENSE$'
+          tar -xOf "${sdist}" --wildcards '*/LICENSE' \
+            | grep --fixed-strings 'Permission is hereby granted, free of charge'
+
+          # Build and import a wheel from the extracted sdist outside the
+          # checkout, through the PEP 517 backend that pip uses for it.
+          sudo apt-get update
+          sudo apt-get install -y libgmp-dev libmpc-dev libmpfr-dev libssl-dev pkg-config
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          build_root="$(mktemp -d)"
+          mkdir "${build_root}/source"
+          tar -xzf "${sdist}" -C "${build_root}/source"
+          source_dirs=("${build_root}"/source/*)
+          test "${#source_dirs[@]}" -eq 1
+          python3 -m venv "${build_root}/venv"
+          "${build_root}/venv/bin/python" -m pip install "maturin==${MATURIN_VERSION}"
+          "${build_root}/venv/bin/python" -m pip wheel --no-deps --no-build-isolation \
+            --wheel-dir "${build_root}/wheels" "${source_dirs[0]}"
+          wheel="$(find "${build_root}/wheels" -maxdepth 1 -type f -name 'gammaloop-*.whl' -print -quit)"
+          test -n "${wheel}"
+          "${build_root}/venv/bin/python" -m pip install --no-deps "${wheel}"
+          SYMBOLICA_LICENSE=GAMMALOOP_USER \
+            "${build_root}/venv/bin/python" -c 'import gammaloop; import gammaloop._gammaloop'
+          rm -rf "${build_root}"
+
+      - name: Upload Python distributions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: python-${{ matrix.platform }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  create-tag:
+    name: Create annotated release tag
+    # A single-crate release builds no Python distributions, so that job is skipped.
+    if: >-
+      ${{
+        !cancelled() &&
+        github.event_name == 'workflow_dispatch' &&
+        needs.resolve.result == 'success' &&
+        needs.resolve.outputs.tag-exists != 'true' &&
+        needs.rust-packages.result == 'success' &&
+        (needs.python-distributions.result == 'success' ||
+          (needs.resolve.outputs.mode == 'single-crate' &&
+            needs.python-distributions.result == 'skipped'))
+      }}
+    needs:
+      - resolve
+      - rust-packages
+      - python-distributions
+    runs-on: ubuntu-24.04
+    environment: release-tag
+    permissions:
+      contents: write
+    steps:
+      - name: Check out validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.commit }}
+
+      - name: Create and push annotated tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+          RELEASE_NAME: ${{ needs.resolve.outputs.release-name }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --force --tags origin
+          if git show-ref --verify --quiet "refs/tags/${RELEASE_TAG}"; then
+            echo "${RELEASE_TAG} appeared after validation; rerun to verify it" >&2
+            exit 1
+          fi
+          tag_object="$(gh api --method POST "repos/${GITHUB_REPOSITORY}/git/tags" \
+            --field tag="${RELEASE_TAG}" \
+            --field message="${RELEASE_NAME}" \
+            --field object="${RELEASE_COMMIT}" \
+            --field type=commit \
+            --jq .sha)"
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            --field ref="refs/tags/${RELEASE_TAG}" \
+            --field sha="${tag_object}" > /dev/null
+
+  tag-ready:
+    name: Verify release tag
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.resolve.result == 'success' &&
+        needs.rust-packages.result == 'success' &&
+        (needs.python-distributions.result == 'success' ||
+          (needs.resolve.outputs.mode == 'single-crate' &&
+            needs.python-distributions.result == 'skipped')) &&
+        (needs.create-tag.result == 'success' || needs.create-tag.result == 'skipped')
+      }}
+    needs:
+      - resolve
+      - rust-packages
+      - python-distributions
+      - create-tag
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          # Qualify the ref: an unqualified name would prefer a branch of the same name.
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+
+      - name: Verify immutable source identity
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(git cat-file -t "refs/tags/${RELEASE_TAG}")" = tag
+          test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{}")" = "${RELEASE_COMMIT}"
+          test "$(git rev-parse HEAD)" = "${RELEASE_COMMIT}"
+
+  publish-crates:
+    name: Publish crates.io packages
+    # Skipped create-tag and python-distributions jobs upstream must not skip
+    # publication, so the job checks its direct needs explicitly.
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.resolve.result == 'success' &&
+        needs.rust-packages.result == 'success' &&
+        needs.tag-ready.result == 'success'
+      }}
+    needs:
+      - resolve
+      - rust-packages
+      - tag-ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    environment:
+      name: crates-io
+      url: https://crates.io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NO_SYMBOLICA_OEM_LICENSE: "1"
+      SOURCE_DATE_EPOCH: ${{ needs.resolve.outputs.source-date-epoch }}
+      SYMBOLICA_LICENSE: GAMMALOOP_USER
+      TARGET_CRATES: ${{ needs.resolve.outputs.target-crates }}
+    steps:
+      - name: Check out validated release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            form \
+            libgmp-dev \
+            libmpc-dev \
+            libmpfr-dev \
+            libssl-dev \
+            pkg-config \
+            python3-dev
+
+      - name: Install Rust packaging tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - name: Read checked-in dependency graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo metadata --format-version 1 --no-deps --locked > /tmp/release-metadata.json
+
+      - name: Preflight the target crates.io versions
+        id: preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          user_agent="gammaloop-release-ci (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          # cargo package writes archives to <target-dir>/package, which
+          # CARGO_TARGET_DIR or Cargo configuration may move.
+          package_dir="$(jq --raw-output '.target_directory' /tmp/release-metadata.json)/package"
+          mkdir -p "${package_dir}" target/release-crates target/published-package
+          find "${package_dir}" -type f -name '*.crate' -delete
+          find target/release-crates -maxdepth 1 -type f -name '*.crate' -delete
+          find target/published-package -maxdepth 1 -type f -name '*.crate' -delete
+          : > /tmp/missing-crates.tsv
+
+          # Package the target crates in one invocation, as in the gate, so that
+          # crates depending on versions released in this run package too.
+          read -ra target_crates <<< "${TARGET_CRATES}"
+          python3 .github/scripts/strip_workspace_hack.py "${target_crates[@]}"
+          package_args=()
+          for crate in ${TARGET_CRATES}; do
+            package_args+=(--package "${crate}")
+          done
+          cargo package --no-verify --allow-dirty "${package_args[@]}"
+          git checkout -- Cargo.lock crates/*/Cargo.toml
+
+          for crate in ${TARGET_CRATES}; do
+            version="$(jq --raw-output --arg crate "${crate}" \
+              '.packages[] | select(.name == $crate) | .version' /tmp/release-metadata.json)"
+            archive="target/release-crates/${crate}-${version}.crate"
+            published_archive="target/published-package/${crate}-${version}.crate"
+            generated_archive="${package_dir}/${crate}-${version}.crate"
+            test -f "${generated_archive}"
+            cp "${generated_archive}" "${archive}"
+            local_checksum="$(sha256sum "${archive}" | cut -d ' ' -f 1)"
+            endpoint="https://crates.io/api/v1/crates/${crate}/${version}"
+            status="$(curl --location --silent --show-error \
+              --header "User-Agent: ${user_agent}" \
+              --output /tmp/crates-io-version.json \
+              --write-out '%{http_code}' "${endpoint}" || true)"
+
+            case "${status}" in
+              200)
+                # Cargo does not resolve dependants to a yanked version, and
+                # republishing it is impossible: release a new version instead.
+                if [[ "$(jq --raw-output '.version.yanked' /tmp/crates-io-version.json)" == true ]]; then
+                  echo "${crate} ${version} is yanked on crates.io; release a new version" >&2
+                  exit 1
+                fi
+                remote_checksum="$(jq --raw-output '.version.checksum' /tmp/crates-io-version.json)"
+                if [[ "${remote_checksum}" != "${local_checksum}" ]]; then
+                  curl --fail --location --silent --show-error \
+                    --header "User-Agent: ${user_agent}" \
+                    --output "${published_archive}" \
+                    "${endpoint}/download"
+                  test "$(sha256sum "${published_archive}" | cut -d ' ' -f 1)" = "${remote_checksum}"
+
+                  # Cargo embeds the source commit and a freshly resolved lock
+                  # file in each archive. Compare the normalized manifest and
+                  # remaining sources so unchanged crates are retry-safe.
+                  if ! python3 .github/scripts/compare_crate_archives.py \
+                    "${archive}" "${published_archive}"; then
+                    echo "${crate} ${version} exists with different package contents" >&2
+                    exit 1
+                  fi
+                else
+                  cp "${archive}" "${published_archive}"
+                fi
+                echo "${crate} ${version} is already published with matching package contents"
+                ;;
+              404)
+                printf '%s\t%s\t%s\n' "${crate}" "${version}" "${local_checksum}" \
+                  >> /tmp/missing-crates.tsv
+                ;;
+              *)
+                echo "crates.io lookup for ${crate} ${version} returned HTTP ${status}" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          crate_count="$(wc -w <<< "${TARGET_CRATES}")"
+          existing_count="$(find target/published-package -maxdepth 1 -type f \
+            -name '*.crate' | wc -l)"
+          missing_count="$(wc -l < /tmp/missing-crates.tsv)"
+          test "${existing_count}" -eq $((crate_count - missing_count))
+          test "$(find target/release-crates -maxdepth 1 -type f -name '*.crate' | wc -l)" -eq "${crate_count}"
+          cargo metadata --format-version 1 --no-deps --locked > /dev/null
+          git diff --exit-code -- Cargo.lock crates/*/Cargo.toml
+          if [[ "${missing_count}" -gt 0 ]]; then
+            echo "publish-needed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "publish-needed=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Obtain short-lived crates.io token
+        if: steps.preflight.outputs.publish-needed == 'true'
+        id: crates-token
+        uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
+
+      - name: Publish missing versions in dependency order
+        if: steps.preflight.outputs.publish-needed == 'true'
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          crates_token="${CARGO_REGISTRY_TOKEN}"
+          unset CARGO_REGISTRY_TOKEN
+          user_agent="gammaloop-release-ci (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+
+          # A single-crate cargo publish resolves crates released earlier in this
+          # run from crates.io, so its archive embeds another Cargo.lock than the
+          # preflight's. It uploads the archive it packages in Cargo's build
+          # directory and, unlike cargo package, does not copy it to
+          # <target-dir>/package.
+          build_dir="$(jq --raw-output '.build_directory // .target_directory' \
+            /tmp/release-metadata.json)"
+
+          # Publish from the same manifests that produced the preflight archives.
+          read -ra target_crates <<< "${TARGET_CRATES}"
+          python3 .github/scripts/strip_workspace_hack.py "${target_crates[@]}"
+          while IFS=$'\t' read -r crate version local_checksum; do
+            archive="target/release-crates/${crate}-${version}.crate"
+            published_archive="target/published-package/${crate}-${version}.crate"
+            uploaded_archive="${build_dir}/package/tmp-crate/${crate}-${version}.crate"
+            endpoint="https://crates.io/api/v1/crates/${crate}/${version}"
+            test "$(sha256sum "${archive}" | cut -d ' ' -f 1)" = "${local_checksum}"
+
+            # Check the sources Cargo will upload before the irreversible step.
+            rm -f "${uploaded_archive}"
+            cargo publish --dry-run --package "${crate}" --no-verify --allow-dirty
+            test -f "${uploaded_archive}"
+            python3 .github/scripts/compare_crate_archives.py "${archive}" "${uploaded_archive}"
+
+            rm -f "${uploaded_archive}"
+            CARGO_REGISTRY_TOKEN="${crates_token}" \
+              cargo publish --package "${crate}" --no-verify --allow-dirty
+            if [[ ! -f "${uploaded_archive}" ]]; then
+              echo "cargo publish left no uploaded archive at ${uploaded_archive}" >&2
+              exit 1
+            fi
+            python3 .github/scripts/compare_crate_archives.py "${archive}" "${uploaded_archive}"
+            uploaded_checksum="$(sha256sum "${uploaded_archive}" | cut -d ' ' -f 1)"
+
+            visible=false
+            for _ in $(seq 1 60); do
+              status="$(curl --location --silent --show-error \
+                --header "User-Agent: ${user_agent}" \
+                --output /tmp/crates-io-version.json \
+                --write-out '%{http_code}' "${endpoint}" || true)"
+              if [[ "${status}" == 200 ]] && \
+                 [[ "$(jq --raw-output '.version.checksum' /tmp/crates-io-version.json)" == "${uploaded_checksum}" ]]; then
+                visible=true
+                break
+              fi
+              sleep 10
+            done
+            if [[ "${visible}" != true ]]; then
+              echo "${crate} ${version} did not become visible with the uploaded checksum" >&2
+              exit 1
+            fi
+            curl --fail --location --silent --show-error \
+              --header "User-Agent: ${user_agent}" \
+              --output "${published_archive}" \
+              "${endpoint}/download"
+            test "$(sha256sum "${published_archive}" | cut -d ' ' -f 1)" = "${uploaded_checksum}"
+            # Cargo resolves dependants from the sparse index, which can lag
+            # behind the API; wait for it before publishing them.
+            python3 .github/scripts/crates_index.py --user-agent "${user_agent}" \
+              "${crate}" "${version}" "${uploaded_checksum}"
+          done < /tmp/missing-crates.tsv
+          git checkout -- Cargo.lock crates/*/Cargo.toml
+
+      - name: Verify canonical crates.io archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          crate_count="$(wc -w <<< "${TARGET_CRATES}")"
+          test "$(find target/release-crates -maxdepth 1 -type f -name '*.crate' | wc -l)" -eq "${crate_count}"
+          test "$(find target/published-package -maxdepth 1 -type f -name '*.crate' | wc -l)" -eq "${crate_count}"
+          # Every canonical archive, reused or uploaded, packages the gated sources.
+          for archive in target/release-crates/*.crate; do
+            python3 .github/scripts/compare_crate_archives.py \
+              "${archive}" "target/published-package/${archive##*/}"
+          done
+          cargo metadata --format-version 1 --no-deps --locked > /dev/null
+          git diff --exit-code -- Cargo.lock crates/*/Cargo.toml
+
+      - name: Upload canonical crates.io archives
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: published-rust-crates
+          path: target/published-package/*.crate
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-pypi:
+    name: Publish PyPI distribution
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.resolve.outputs.mode == 'monorepo' &&
+        needs.github-release.result == 'success'
+      }}
+    needs:
+      - resolve
+      - github-release
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gammaloop/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out validated release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+
+      - name: Download canonical Python distributions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          gh release download "${RELEASE_TAG}" --dir dist \
+            --pattern '*.whl' --pattern '*.tar.gz'
+
+      - name: Check PyPI immutability
+        id: pypi
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          version = os.environ["RELEASE_VERSION"]
+          distributions = sorted(
+              path
+              for path in Path("dist").iterdir()
+              if path.suffix == ".whl" or path.name.endswith(".tar.gz")
+          )
+          wheels = [path for path in distributions if path.suffix == ".whl"]
+          sdists = [path for path in distributions if path.name.endswith(".tar.gz")]
+          if len(wheels) != 3 or len(sdists) != 1:
+              raise SystemExit(f"expected three wheels and one sdist, found {distributions}")
+          for path in distributions:
+              if f"-{version}-" not in path.name and not path.name.endswith(f"-{version}.tar.gz"):
+                  raise SystemExit(f"artifact version does not match v{version}: {path.name}")
+
+          request = Request(
+              f"https://pypi.org/pypi/gammaloop/{version}/json",
+              headers={"User-Agent": "gammaloop-release-ci"},
+          )
+          try:
+              with urlopen(request, timeout=30) as response:
+                  remote_files = {
+                      item["filename"]: item["digests"]["sha256"]
+                      for item in json.load(response)["urls"]
+                  }
+          except HTTPError as error:
+              if error.code != 404:
+                  raise
+              remote_files = {}
+
+          missing = []
+          publish_directory = Path("dist-to-publish")
+          publish_directory.mkdir()
+          unexpected = sorted(set(remote_files) - {path.name for path in distributions})
+          if unexpected:
+              raise SystemExit(f"PyPI already has unexpected files for {version}: {unexpected}")
+          for path in distributions:
+              checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+              remote_checksum = remote_files.get(path.name)
+              if remote_checksum is None:
+                  missing.append(path.name)
+                  (publish_directory / path.name).hardlink_to(path.resolve())
+              elif remote_checksum != checksum:
+                  raise SystemExit(f"PyPI already has {path.name} with a different checksum")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"publish-needed={'true' if missing else 'false'}\n")
+          print("missing PyPI files:", missing)
+          PY
+
+      - name: Publish with PyPI Trusted Publishing
+        if: steps.pypi.outputs.publish-needed == 'true'
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
+        with:
+          packages-dir: dist-to-publish
+          print-hash: true
+          verbose: true
+
+  github-release:
+    name: Create package tags and GitHub release
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.resolve.result == 'success' &&
+        needs.publish-crates.result == 'success' &&
+        (needs.python-distributions.result == 'success' ||
+          (needs.resolve.outputs.mode == 'single-crate' &&
+            needs.python-distributions.result == 'skipped'))
+      }}
+    needs:
+      - resolve
+      - publish-crates
+      - python-distributions
+    runs-on: ubuntu-24.04
+    environment: github-release
+    permissions:
+      contents: write
+    env:
+      TARGET_CRATES: ${{ needs.resolve.outputs.target-crates }}
+    steps:
+      - name: Check out validated release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.commit }}
+
+      - name: Download crate archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: published-rust-crates
+          path: release-dist
+
+      - name: Download Python distributions
+        if: needs.resolve.outputs.mode == 'monorepo'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: python-*
+          path: release-dist
+          merge-multiple: true
+
+      - name: Create annotated package tags
+        # A single-crate release is itself tagged <crate>-vX.Y.Z.
+        if: needs.resolve.outputs.mode == 'monorepo'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git fetch --force --tags origin
+
+          python3 <<'PY' > /tmp/release-packages.tsv
+          import tomllib
+          from pathlib import Path
+
+          publish = set("""${{ env.PUBLISH_CRATES }}""".split())
+          for manifest in sorted(Path("crates").glob("*/Cargo.toml")):
+              with manifest.open("rb") as source:
+                  package = tomllib.load(source)["package"]
+              if package["name"] in publish:
+                  print(package["name"], package["version"], manifest, sep="\t")
+          PY
+
+          while IFS=$'\t' read -r crate version manifest; do
+            package_tag="${crate}-v${version}"
+            if git show-ref --verify --quiet "refs/tags/${package_tag}"; then
+              if [[ "$(git cat-file -t "refs/tags/${package_tag}")" != tag ]]; then
+                echo "existing package tag ${package_tag} is not annotated" >&2
+                exit 1
+              fi
+              existing_version="$(git show "${package_tag}:${manifest}" | \
+                python3 -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["package"]["version"])')"
+              if [[ "${existing_version}" != "${version}" ]]; then
+                echo "existing package tag ${package_tag} has inconsistent source" >&2
+                exit 1
+              fi
+              continue
+            fi
+            tag_object="$(gh api --method POST "repos/${GITHUB_REPOSITORY}/git/tags" \
+              --field tag="${package_tag}" \
+              --field message="${crate} ${version}" \
+              --field object="${RELEASE_COMMIT}" \
+              --field type=commit \
+              --jq .sha)"
+            # Tags created with GITHUB_TOKEN start no workflow, so these package
+            # tags cannot start single-crate releases of crates published here.
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              --field ref="refs/tags/${package_tag}" \
+              --field sha="${tag_object}" > /dev/null
+          done < /tmp/release-packages.tsv
+
+      - name: Create immutable GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ needs.resolve.outputs.mode }}
+          RELEASE_NAME: ${{ needs.resolve.outputs.release-name }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          crate_count="$(wc -w <<< "${TARGET_CRATES}")"
+          if [[ "${RELEASE_MODE}" == monorepo ]]; then
+            wheel_count=3
+            sdist_count=1
+            latest=true
+          else
+            # A single crate's release must not replace GammaLoop's latest release.
+            wheel_count=0
+            sdist_count=0
+            latest=false
+          fi
+          test "$(find release-dist -maxdepth 1 -type f -name '*.crate' | wc -l)" -eq "${crate_count}"
+          test "$(find release-dist -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq "${wheel_count}"
+          test "$(find release-dist -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq "${sdist_count}"
+
+          checksum_file="$(mktemp)"
+          (
+            cd release-dist
+            find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | sort | \
+              while IFS= read -r asset; do sha256sum "${asset}"; done > "${checksum_file}"
+          )
+          mv "${checksum_file}" release-dist/SHA256SUMS
+
+          if gh release view "${RELEASE_TAG}" > /dev/null 2>&1; then
+            state="$(gh release view "${RELEASE_TAG}" \
+              --json isDraft,isPrerelease \
+              --jq '[.isDraft, .isPrerelease] | @tsv')"
+            if [[ "${state}" != $'false\tfalse' ]]; then
+              echo "existing ${RELEASE_TAG} release is not a final stable release" >&2
+              exit 1
+            fi
+            mkdir existing-release
+            gh release download "${RELEASE_TAG}" --dir existing-release
+            diff \
+              <(find release-dist -maxdepth 1 -type f -printf '%f\n' | sort) \
+              <(find existing-release -maxdepth 1 -type f -printf '%f\n' | sort)
+            (cd existing-release && sha256sum --check SHA256SUMS)
+            for archive in release-dist/*.crate; do
+              cmp "${archive}" "existing-release/${archive##*/}"
+            done
+            echo "GitHub release ${RELEASE_TAG} already contains the canonical assets"
+          else
+            gh release create "${RELEASE_TAG}" release-dist/* \
+              --generate-notes \
+              --latest="${latest}" \
+              --title "${RELEASE_NAME}" \
+              --verify-tag
+          fi
+
+  docs-snapshot:
+    name: Publish documentation snapshot
+    # Tags created with GITHUB_TOKEN start no push workflows, so a dispatched
+    # run starts the snapshot for its tag when a docs-pages.yml tag filter
+    # matches it; a pushed tag starts docs-pages.yml directly. docs-pages.yml
+    # keeps an identical snapshot and refuses to replace a different one, so a
+    # redundant dispatch, such as a retry, cannot change published pages.
+    if: >-
+      ${{
+        !cancelled() &&
+        github.event_name == 'workflow_dispatch' &&
+        needs.resolve.outputs.docs-snapshot == 'true' &&
+        needs.github-release.result == 'success'
+      }}
+    needs:
+      - resolve
+      - github-release
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch the release documentation snapshot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run docs-pages.yml \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref main \
+            --raw-field channel=snapshot \
+            --raw-field snapshot_tag="${RELEASE_TAG}" \
+            --raw-field publish=true
+
+  prepare-zenodo:
+    name: Prepare Zenodo deposits
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.resolve.outputs.mode == 'monorepo' &&
+        needs.github-release.result == 'success' &&
+        needs.publish-pypi.result == 'success'
+      }}
+    needs:
+      - resolve
+      - github-release
+      - publish-pypi
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out validated release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.commit }}
+
+      - name: Download immutable GitHub release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-dist
+          gh release download "${RELEASE_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --dir release-dist
+          (cd release-dist && sha256sum --check SHA256SUMS)
+
+      - name: Prepare Zenodo payload
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The checkout is the validated commit; fetch the tags that prepare verifies.
+          git fetch --force --tags origin
+          python3 .github/scripts/zenodo.py prepare \
+            --release-version "${RELEASE_VERSION}" \
+            --release-tag "${RELEASE_TAG}" \
+            --release-commit "${RELEASE_COMMIT}" \
+            --assets-dir release-dist \
+            --output-dir zenodo-payload \
+            --plan zenodo-payload/plan.json
+
+      - name: Upload Zenodo payload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zenodo-payload
+          path: zenodo-payload/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-zenodo:
+    name: Publish Zenodo deposits
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.resolve.outputs.mode == 'monorepo' &&
+        needs.prepare-zenodo.result == 'success'
+      }}
+    needs:
+      - resolve
+      - prepare-zenodo
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: zenodo-production-${{ github.repository }}
+      cancel-in-progress: false
+    environment:
+      name: zenodo
+      url: https://zenodo.org/
+    permissions:
+      contents: read
+    steps:
+      - name: Check out validated release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.commit }}
+
+      - name: Download Zenodo payload
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: zenodo-payload
+          path: zenodo-payload
+
+      - name: Publish Zenodo deposits
+        shell: bash
+        env:
+          ZENODO_API_URL: https://zenodo.org/api
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/zenodo.py publish \
+            --plan zenodo-payload/plan.json
+
+      - name: Audit published Zenodo deposits
+        shell: bash
+        env:
+          ZENODO_API_URL: https://zenodo.org/api
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/zenodo.py audit \
+            --plan zenodo-payload/plan.json

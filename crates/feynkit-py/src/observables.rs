@@ -34,6 +34,7 @@ pub struct PyObservableEvent {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[spenso_macros::track_usage(crate::citations::record_observables)]
 #[pymethods]
 impl PyObservableEvent {
     /// Construct an event with a complex weight expressed as (real, imaginary).
@@ -129,6 +130,7 @@ pub struct PyObservableEntry {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[spenso_macros::track_usage(crate::citations::record_observables)]
 #[pymethods]
 impl PyObservableEntry {
     /// Continuous coordinate, or None for discrete entries.
@@ -193,6 +195,7 @@ pub struct PyObservableQuantity {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[spenso_macros::track_usage(crate::citations::record_observables)]
 #[pymethods]
 impl PyObservableQuantity {
     /// Use the same quantity-definition schema as the Rust settings API.
@@ -287,6 +290,7 @@ impl PyObservableSnapshot {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[spenso_macros::track_usage(crate::citations::record_observables)]
 #[pymethods]
 impl PyObservableSnapshot {
     /// Describe supported merges on the current grid, independently of sample values.
@@ -549,6 +553,7 @@ pub struct PyRebinningDescriptor {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[spenso_macros::track_usage(crate::citations::record_observables)]
 #[pymethods]
 impl PyRebinningDescriptor {
     /// Number of current in-range bins. See the class example.
@@ -675,6 +680,7 @@ pub struct PyObservableBatchDelta {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[spenso_macros::track_usage(crate::citations::record_observables)]
 #[pymethods]
 impl PyObservableBatchDelta {
     /// Encode the compact, versioned format shared with GammaLoop.
@@ -763,6 +769,7 @@ pub struct PyObservableSample {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[spenso_macros::track_usage(crate::citations::record_observables)]
 #[pymethods]
 impl PyObservableSample {
     /// Encode a contribution for same-draw assembly before moment reduction.
@@ -838,6 +845,7 @@ pub struct PyObservableBundle {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[spenso_macros::track_usage(crate::citations::record_observables)]
 #[pymethods]
 impl PyObservableBundle {
     /// Instantiate an exported definition, including application-resolved domains.
@@ -904,6 +912,7 @@ impl PyObservableBundle {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[spenso_macros::track_usage(crate::citations::record_observables)]
 #[pymethods]
 impl PyObservableAccumulator {
     /// Combine disjoint parts of one draw, not independent samples. Each part must

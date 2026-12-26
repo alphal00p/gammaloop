@@ -8,7 +8,7 @@ Python object and returns a structured evaluation result. Use Python 3.11 or new
 
 == Install the Python package
 
-Create an isolated environment. The ordinary wheel command targets the automated `0.3.4`
+Create an isolated environment. The ordinary wheel command targets the automated `0.3.5`
 release and newer:
 
 // docs-example: syntax
@@ -16,7 +16,7 @@ release and newer:
 python3.11 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install "gammaloop>=0.3.4"
+python -m pip install "gammaloop>=0.3.5"
 ```
 
 Until that release is visible on PyPI, build the current package from a source checkout instead:
