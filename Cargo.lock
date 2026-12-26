@@ -2029,6 +2029,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "feynkit-renorm"
+version = "0.1.0"
+dependencies = [
+ "feynkit-generator",
+ "feynkit-graph",
+ "feynkit-model",
+ "flate2",
+ "gammaloop-renorm",
+ "idenso",
+ "json-strict",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+ "spenso",
+ "symbolica",
+ "tar",
+ "thiserror 2.0.18",
+ "toml 0.9.12+spec-1.1.0",
+ "zstd",
+]
+
+[[package]]
 name = "feynkit-tensor"
 version = "0.1.0"
 dependencies = [

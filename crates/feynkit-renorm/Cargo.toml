@@ -1,0 +1,85 @@
+[package]
+name = "feynkit-renorm"
+version = "0.1.0"
+edition.workspace = true
+description = "Algebraic renormalisation with a non-anticommuting gamma5 (BMHV) for the feynkit ecosystem"
+repository = "https://github.com/alphal00p/gammaloop"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["feynman", "hep", "renormalization", "physics"]
+categories = ["science"]
+
+[dependencies]
+feynkit-generator = { version = "0.1.0", path = "../feynkit-generator", default-features = false }
+feynkit-graph = { version = "0.1.0", path = "../feynkit-graph", default-features = false }
+feynkit-model = { version = "0.1.0", path = "../feynkit-model" }
+flate2 = "1.1.9"
+idenso = { version = "0.3.0", path = "../idenso", default-features = false }
+json-strict = { version = "0.1.0", path = "../json-strict" }
+spenso = { version = "0.6.0", path = "../spenso", default-features = false, features = ["shadowing"] }
+rayon = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = "0.10.9"
+symbolica = { workspace = true }
+# the sealed graph archives (group_plan::sealed); the versions are those of gammaloop-renorm's packed route
+tar = { version = "0.4", default-features = false, optional = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+# the state hash of a phase binds a run's result files to its gate verdict (direct_qual::run::bind_run)
+gammaloop-renorm = { version = "0.1.0", path = "../gammaloop-renorm", optional = true }
+zstd = { version = "0.13", optional = true }
+
+[features]
+default = ["native"]
+native = ["dep:gammaloop-renorm", "dep:tar", "dep:zstd", "idenso/native", "spenso/native", "feynkit-generator/native", "feynkit-graph/native", "feynkit-model/native"]
+wasm = ["idenso/wasm", "spenso/wasm", "feynkit-generator/wasm", "feynkit-graph/wasm"]
+
+[dev-dependencies]
+flate2 = "1.1.9"
+serde = { workspace = true, features = ["derive"] }
+
+[[bin]]
+name = "feynkit-group-graphs"
+path = "src/bin/feynkit-group-graphs.rs"
+bench = false
+
+[[bin]]
+name = "feynkit-port-enum"
+path = "src/bin/feynkit-port-enum.rs"
+bench = false
+
+[[bin]]
+name = "feynkit-multiplet-writer"
+path = "src/bin/feynkit-multiplet-writer.rs"
+bench = false
+
+[[bin]]
+name = "feynkit-index-model"
+path = "src/bin/feynkit-index-model.rs"
+bench = false
+
+[[bin]]
+name = "feynkit-second-contraction"
+path = "src/bin/feynkit-second-contraction.rs"
+bench = false
+
+[[bin]]
+name = "feynkit-mu-ladder"
+path = "src/bin/feynkit-mu-ladder.rs"
+bench = false
+
+[[bin]]
+name = "feynkit-direct-qual"
+path = "src/bin/feynkit-direct-qual.rs"
+bench = false
+
+[[bin]]
+name = "feynkit-direct-completion"
+path = "src/bin/feynkit-direct-completion.rs"
+bench = false
+
+[[bin]]
+name = "feynkit-ng-compare"
+path = "src/bin/feynkit-ng-compare.rs"
+bench = false
