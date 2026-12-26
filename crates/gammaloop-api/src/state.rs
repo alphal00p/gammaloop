@@ -3148,11 +3148,12 @@ impl State {
             model.default_param_card()
         };
 
-        let symbolica_state = symbolica::state::State::import(
-            &mut fs::File::open(save_path.join("symbolica_state.bin"))
+        let mut state_reader = std::io::BufReader::with_capacity(
+            256 * 1024,
+            fs::File::open(save_path.join("symbolica_state.bin"))
                 .context("Trying to open symbolica state binary")?,
-            None,
-        )?;
+        );
+        let symbolica_state = symbolica::state::State::import(&mut state_reader, None)?;
 
         let context: GammaLoopContextContainer<'_> = GammaLoopContextContainer {
             state_map: &symbolica_state,
@@ -3280,11 +3281,13 @@ impl State {
 
         fs::create_dir_all(&selected_root_folder)?;
 
-        let mut state_file =
-        // info!("Hi");
-            fs::File::create(selected_root_folder.join("symbolica_state.bin"))?;
-
-        symbolica::state::State::export(&mut state_file)?;
+        {
+            let file = fs::File::create(selected_root_folder.join("symbolica_state.bin"))?;
+            let mut state_file = std::io::BufWriter::with_capacity(256 * 1024, file);
+            symbolica::state::State::export(&mut state_file)?;
+            use std::io::Write;
+            state_file.flush()?;
+        }
         self.process_list
             .save(&selected_root_folder, override_state_file)?;
         self.save_generation_summaries(&selected_root_folder)?;

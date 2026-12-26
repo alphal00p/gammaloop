@@ -52,7 +52,16 @@ pub mod evaluate;
 pub mod evaluate_samples;
 pub use evaluate::Evaluate;
 pub mod renormalize;
+
+pub mod compare_records;
+pub mod contract_networks;
+pub mod replay_bytes;
+pub mod request_census;
+pub mod mu_compare;
+pub mod rigid_su2;
 pub use renormalize::Renormalize;
+pub mod renorm;
+pub use renorm::Renorm;
 pub mod profile;
 pub use profile::Profile;
 pub(crate) mod process_settings;
@@ -198,6 +207,9 @@ pub enum Commands {
     /// Compute and export ultraviolet renormalization contributions for an amplitude.
     Renormalize(Renormalize),
 
+    /// Run the order loop of a renormalisation run: plan, drive, worker, merge, report.
+    Renorm(Renorm),
+
     /// Measure raw integrand evaluation throughput over random samples and selected worker counts.
     Bench {
         /// Number of random samples to evaluate
@@ -331,6 +343,7 @@ impl Commands {
             Commands::Renormalize(r) => {
                 _ = r.run(state, global_cli_settings)?;
             }
+            Commands::Renorm(r) => r.run()?,
             Commands::Display(l) => {
                 l.run(
                     state,

@@ -33,12 +33,68 @@ use tracing_subscriber::{
 
 use color_eyre::Result;
 
+fn directive_target(directive: &str) -> &str {
+    let trimmed = directive.trim();
+    let without_level = trimmed.split('=').next().unwrap_or(trimmed).trim();
+    without_level
+        .split('[')
+        .next()
+        .unwrap_or(without_level)
+        .trim()
+}
+
+fn with_opt_in_stage_timing(user_spec: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = user_spec.trim();
+    if trimmed.is_empty() || GammaLogFilter::is_effectively_off(trimmed) {
+        return std::borrow::Cow::Borrowed(user_spec);
+    }
+    // Split on top-level commas (outside `[...]` span filters) and inspect each parsed directive's
+    // target rather than matching raw substrings.
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut explicitly_targeted = false;
+    for (idx, ch) in trimmed.char_indices() {
+        match ch {
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let target = directive_target(&trimmed[start..idx]);
+                if target == "vakint"
+                    || target == "vakint::stage_timing"
+                    || target.starts_with("vakint::stage_timing::")
+                {
+                    explicitly_targeted = true;
+                    break;
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if !explicitly_targeted {
+        let target = directive_target(&trimmed[start..]);
+        if target == "vakint"
+            || target == "vakint::stage_timing"
+            || target.starts_with("vakint::stage_timing::")
+        {
+            explicitly_targeted = true;
+        }
+    }
+    if explicitly_targeted {
+        std::borrow::Cow::Borrowed(user_spec)
+    } else {
+        std::borrow::Cow::Owned(format!("{trimmed},vakint::stage_timing=off"))
+    }
+}
+
 fn file_filter_from(user_spec: &str) -> Result<GammaLogFilter> {
-    GammaLogFilter::parse_with_default(user_spec, Some(LevelFilter::WARN)).map_err(Into::into)
+    let effective = with_opt_in_stage_timing(user_spec);
+    GammaLogFilter::parse_with_default(&effective, Some(LevelFilter::WARN)).map_err(Into::into)
 }
 
 fn display_filter_from(user_spec: &str) -> Result<GammaLogFilter> {
-    GammaLogFilter::parse_with_default(user_spec, Some(LevelFilter::OFF))
+    let effective = with_opt_in_stage_timing(user_spec);
+    GammaLogFilter::parse_with_default(&effective, Some(LevelFilter::OFF))
         .context(format!("Trying to parse filter spec: {user_spec}"))
 }
 
@@ -815,5 +871,32 @@ mod tests {
     fn file_filter_examples_with_multi_field_groups_parse() {
         let spec = "gammalooprs::uv::forest[{generation,uv,orientation,dump}]=debug";
         assert!(file_filter_from(spec).is_ok());
+    }
+
+    #[test]
+    fn stage_timing_is_opt_in_for_general_directives() {
+        use super::with_opt_in_stage_timing;
+        assert_eq!(with_opt_in_stage_timing(""), "");
+        assert_eq!(with_opt_in_stage_timing("off"), "off");
+        assert_eq!(
+            with_opt_in_stage_timing("info"),
+            "info,vakint::stage_timing=off"
+        );
+        // Unrelated vakint subtarget must NOT suppress stage_timing=off.
+        assert_eq!(
+            with_opt_in_stage_timing("info,vakint::masters=debug"),
+            "info,vakint::masters=debug,vakint::stage_timing=off"
+        );
+        assert_eq!(
+            with_opt_in_stage_timing("info,vakint=debug"),
+            "info,vakint=debug"
+        );
+        assert_eq!(
+            with_opt_in_stage_timing("info,vakint::stage_timing=info"),
+            "info,vakint::stage_timing=info"
+        );
+        assert!(display_filter_from("info").is_ok());
+        assert!(display_filter_from("info,vakint::masters=debug").is_ok());
+        assert!(file_filter_from("info").is_ok());
     }
 }

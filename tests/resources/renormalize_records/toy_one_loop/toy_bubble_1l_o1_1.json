@@ -1,0 +1,216 @@
+{
+  "id": 72052094825736711740467483462125411089,
+  "model": [
+    54,
+    114,
+    142,
+    3,
+    86,
+    119,
+    51,
+    197,
+    251,
+    241,
+    22,
+    2,
+    27,
+    230,
+    86,
+    203,
+    37,
+    54,
+    118,
+    185,
+    136,
+    82,
+    30,
+    62,
+    254,
+    147,
+    21,
+    122,
+    236,
+    114,
+    93,
+    188
+  ],
+  "name": "D1",
+  "vertices": [
+    {
+      "name": "v0",
+      "interaction": 2,
+      "numerator": "UFO::{}::GC_D"
+    },
+    {
+      "name": "v1",
+      "interaction": 2,
+      "numerator": "UFO::{}::GC_D"
+    }
+  ],
+  "edges": [
+    [
+      {
+        "source": null,
+        "target": 1
+      },
+      {
+        "external": {
+          "name": "ext0",
+          "index": 0,
+          "state": "incoming",
+          "connection": 0
+        },
+        "is_dummy": false,
+        "orientation": "Undirected",
+        "particle": 1,
+        "directed": false,
+        "propagator_power": 1,
+        "numerator": "1",
+        "source_slot": 0,
+        "target_slot": 0
+      }
+    ],
+    [
+      {
+        "source": 0,
+        "target": null
+      },
+      {
+        "external": {
+          "name": "ext1",
+          "index": 1,
+          "state": "outgoing",
+          "connection": 1
+        },
+        "is_dummy": false,
+        "orientation": "Undirected",
+        "particle": 1,
+        "directed": false,
+        "propagator_power": 1,
+        "numerator": "1",
+        "source_slot": 0,
+        "target_slot": 0
+      }
+    ],
+    [
+      {
+        "source": 0,
+        "target": 1
+      },
+      {
+        "external": null,
+        "is_dummy": false,
+        "orientation": "Undirected",
+        "particle": 2,
+        "directed": false,
+        "propagator_power": 1,
+        "numerator": "1",
+        "source_slot": 1,
+        "target_slot": 1
+      }
+    ],
+    [
+      {
+        "source": 0,
+        "target": 1
+      },
+      {
+        "external": null,
+        "is_dummy": false,
+        "orientation": "Undirected",
+        "particle": 2,
+        "directed": false,
+        "propagator_power": 1,
+        "numerator": "1",
+        "source_slot": 2,
+        "target_slot": 2
+      }
+    ]
+  ],
+  "half_edge_order": [
+    {
+      "edge": 0,
+      "endpoint": "target"
+    },
+    {
+      "edge": 1,
+      "endpoint": "source"
+    },
+    {
+      "edge": 2,
+      "endpoint": "source"
+    },
+    {
+      "edge": 2,
+      "endpoint": "target"
+    },
+    {
+      "edge": 3,
+      "endpoint": "source"
+    },
+    {
+      "edge": 3,
+      "endpoint": "target"
+    }
+  ],
+  "symmetry_factor": 2,
+  "overall_factor": "(feynkit_generator_factor::{}::AutG(2))^(-1)*feynkit_generator_factor::{}::ExternalFermionOrderingSign(1)",
+  "numerator": "UFO::{}::GC_D^2",
+  "numerator_prefactor": "1",
+  "projector": "1",
+  "loop_momentum_basis": {
+    "tree_edges": [
+      3
+    ],
+    "loop_edges": [
+      2
+    ],
+    "external_edges": [
+      0,
+      1
+    ],
+    "dependent_externals": [
+      1
+    ],
+    "edge_signatures": {
+      "0": {
+        "loops": [
+          0
+        ],
+        "external": [
+          1,
+          0
+        ]
+      },
+      "1": {
+        "loops": [
+          0
+        ],
+        "external": [
+          1,
+          0
+        ]
+      },
+      "2": {
+        "loops": [
+          1
+        ],
+        "external": [
+          0,
+          0
+        ]
+      },
+      "3": {
+        "loops": [
+          -1
+        ],
+        "external": [
+          -1,
+          0
+        ]
+      }
+    }
+  },
+  "cuts": [],
+  "topology_threshold_candidates": []
+}

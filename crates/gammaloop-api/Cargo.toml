@@ -20,6 +20,41 @@ name = "gammaloop"
 path = "src/cli.rs"
 required-features = ["cli"]
 
+[[bin]]
+bench = false
+name = "gammaloop-compare-records"
+path = "src/bin/gammaloop-compare-records.rs"
+
+[[bin]]
+bench = false
+name = "gammaloop-contract-networks"
+path = "src/bin/gammaloop-contract-networks.rs"
+
+[[bin]]
+bench = false
+name = "gammaloop-relabel"
+path = "src/bin/gammaloop-relabel.rs"
+
+[[bin]]
+bench = false
+name = "gammaloop-multiplet-guard"
+path = "src/bin/gammaloop-multiplet-guard.rs"
+
+[[bin]]
+bench = false
+name = "gammaloop-mu-compare"
+path = "src/bin/gammaloop-mu-compare.rs"
+
+[[bin]]
+bench = false
+name = "gammaloop-replay-bytes"
+path = "src/bin/gammaloop-replay-bytes.rs"
+
+[[bin]]
+bench = false
+name = "gammaloop-request-census"
+path = "src/bin/gammaloop-request-census.rs"
+
 [dependencies]
 ahash = { workspace = true, features = ["serde"] }
 bincode = { workspace = true, features = ["serde"] }
@@ -40,11 +75,15 @@ feynkit-graph = { workspace = true }
 figment = { version = "0.10.19", features = ["json", "toml"] }
 gammaloop-tracing-filter = { workspace = true, features = ["clap"] }
 gammalooprs = { workspace = true }
+gammaloop-renorm = { path = "../gammaloop-renorm" }
+gammaloop-renorm-forest = { path = "../gammaloop-renorm-forest" }
+feynkit-renorm = { path = "../feynkit-renorm" }
 feynkit-ufo = { workspace = true, optional = true }
 idenso = { workspace = true }
 include_dir = { workspace = true }
 indicatif = { workspace = true }
 itertools = { workspace = true }
+json-strict = { version = "0.1.0", path = "../json-strict" }
 json5 = { workspace = true }
 
 ndarray = { workspace = true }
@@ -124,6 +163,8 @@ features = [
 ]
 [dev-dependencies]
 tempfile = "3.8"
+flate2 = "1.1.9"
+feynkit-model = { workspace = true }
 
 [build-dependencies]
 pyo3-build-config = { workspace = true, optional = true }

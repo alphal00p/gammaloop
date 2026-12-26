@@ -1,0 +1,885 @@
+{
+ "provenance": {
+  "script": "tests/resources/renormalize_records/make_dots.py",
+  "command": "python -I tests/resources/renormalize_records/make_dots.py . <directory>",
+  "tree": "f4933b25fa917148bb30d42c3470199264ed7b1c",
+  "symbolica": "3.0.1",
+  "models": {
+   "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json": "90a26554903809e6dd29de3dac24962322a91d8fc081b4b1868c6d19a5619aa0",
+   "python/hepkit_renorm/models/generated/sm_one_family_bmhv.json": "d4fff890f4477bcf3110afefaa13ef6b22de05bb6d2ae327c9fe999d47271b47",
+   "one_family/model.json": "f305f31383462b097bb9bed698770468bad7b1818e272c83973be4151a112597"
+  },
+  "one_family_classes_without_diagram": []
+ },
+ "graphs": [
+  {
+   "model": "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json",
+   "process": [
+    [
+     "G"
+    ],
+    [
+     "E"
+    ]
+   ],
+   "loops": 2,
+   "total_loop_order": 2,
+   "role_counts": {
+    "breaking": [
+     1,
+     1
+    ]
+   },
+   "part": "toy",
+   "name": "toy_2l_o2_0",
+   "vertices": [
+    "V_A",
+    "V_B",
+    "V_C",
+    "V_D"
+   ]
+  },
+  {
+   "model": "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json",
+   "process": [
+    [
+     "G"
+    ],
+    [
+     "E"
+    ]
+   ],
+   "loops": 1,
+   "total_loop_order": 2,
+   "role_counts": {
+    "breaking": [
+     1,
+     1
+    ]
+   },
+   "part": "toy",
+   "name": "toy_1l_o2_0",
+   "vertices": [
+    "V_A",
+    "V_B",
+    "V_HATDELTA1"
+   ]
+  },
+  {
+   "model": "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json",
+   "process": [
+    [
+     "G"
+    ],
+    [
+     "E"
+    ]
+   ],
+   "loops": 2,
+   "total_loop_order": 3,
+   "role_counts": {
+    "breaking": [
+     1,
+     1
+    ],
+    "ct_singular": [
+     1,
+     1
+    ]
+   },
+   "part": "toy_refused",
+   "name": "toy_refused_2l_o3_0",
+   "vertices": [
+    "V_A",
+    "V_B",
+    "V_C",
+    "V_D_CTSING"
+   ]
+  },
+  {
+   "model": "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json",
+   "process": [
+    [
+     "G"
+    ],
+    [
+     "E"
+    ]
+   ],
+   "loops": 2,
+   "total_loop_order": 3,
+   "role_counts": {
+    "breaking": [
+     1,
+     1
+    ],
+    "ct_singular": [
+     1,
+     1
+    ]
+   },
+   "part": "toy_refused",
+   "name": "toy_refused_2l_o3_1",
+   "vertices": [
+    "V_A",
+    "V_B",
+    "V_C",
+    "V_D_POLE"
+   ]
+  },
+  {
+   "model": "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json",
+   "process": [
+    [
+     "G"
+    ],
+    [
+     "E"
+    ]
+   ],
+   "loops": 2,
+   "total_loop_order": 3,
+   "role_counts": {
+    "breaking": [
+     1,
+     1
+    ],
+    "ct_singular": [
+     1,
+     1
+    ]
+   },
+   "part": "toy_refused",
+   "name": "toy_refused_2l_o3_2",
+   "vertices": [
+    "V_A",
+    "V_B",
+    "V_C",
+    "V_D_EPS"
+   ]
+  },
+  {
+   "model": "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json",
+   "process": [
+    [
+     "G"
+    ],
+    [
+     "F"
+    ]
+   ],
+   "loops": 1,
+   "total_loop_order": 1,
+   "role_counts": {
+    "breaking": [
+     1,
+     1
+    ]
+   },
+   "part": "toy_one_loop",
+   "name": "toy_child_1l_o1_0",
+   "vertices": [
+    "V_C",
+    "V_D"
+   ]
+  },
+  {
+   "model": "crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json",
+   "process": [
+    [
+     "F"
+    ],
+    [
+     "F"
+    ]
+   ],
+   "loops": 1,
+   "total_loop_order": 1,
+   "role_counts": {
+    "breaking": [
+     0,
+     0
+    ]
+   },
+   "part": "toy_one_loop",
+   "name": "toy_bubble_1l_o1_1",
+   "vertices": [
+    "V_D",
+    "V_D"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "G",
+    "gh_G"
+   ],
+   "tuple": [
+    "G",
+    "gh_G"
+   ],
+   "process": [
+    [
+     "G",
+     "gh_G"
+    ],
+    []
+   ],
+   "grassmann_leg_order": [
+    0,
+    1
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1
+    ]
+   },
+   "part": "one_family",
+   "name": "G_gh_G",
+   "vertices": [
+    "Delta1_gh_G_Q1_Q1bar",
+    "S0_G_Q1_Q1bar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "W",
+    "gh_W"
+   ],
+   "tuple": [
+    "W1",
+    "gh_W1"
+   ],
+   "process": [
+    [
+     "W1",
+     "gh_W1"
+    ],
+    []
+   ],
+   "grassmann_leg_order": [
+    0,
+    1
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1
+    ]
+   },
+   "part": "one_family",
+   "name": "W_gh_W",
+   "vertices": [
+    "Delta1_gh_W1_Q2_Q1bar",
+    "S0_W1_Q1_Q2bar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "B",
+    "gh_B"
+   ],
+   "tuple": [
+    "B",
+    "gh_B"
+   ],
+   "process": [
+    [
+     "B",
+     "gh_B"
+    ],
+    []
+   ],
+   "grassmann_leg_order": [
+    0,
+    1
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1
+    ]
+   },
+   "part": "one_family",
+   "name": "B_gh_B",
+   "vertices": [
+    "Delta1_gh_B_Q1_Q1bar",
+    "S0_B_Q1_Q1bar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "G",
+    "G",
+    "gh_G"
+   ],
+   "tuple": [
+    "G",
+    "G",
+    "gh_G"
+   ],
+   "process": [
+    [
+     "G",
+     "G",
+     "gh_G"
+    ],
+    []
+   ],
+   "grassmann_leg_order": [
+    0,
+    1,
+    2
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1,
+     2
+    ]
+   },
+   "part": "one_family",
+   "name": "G_G_gh_G",
+   "vertices": [
+    "Delta1_gh_G_Q1_Q1bar",
+    "S0_G_Q1_Q1bar",
+    "S0_G_Q1_Q1bar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "tuple": [
+    "gh_G",
+    "Q1",
+    "Q1~"
+   ],
+   "process": [
+    [
+     "gh_G",
+     "Q1"
+    ],
+    [
+     "Q1"
+    ]
+   ],
+   "grassmann_leg_order": [
+    0,
+    1,
+    2
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1,
+     2
+    ]
+   },
+   "part": "one_family",
+   "name": "gh_G_Q_Qbar",
+   "vertices": [
+    "Delta1_gh_G_Q1_Q1bar",
+    "S0_G_Q1_Q1bar",
+    "S0_G_gh_G_gh_Gbar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "gh_W",
+    "L",
+    "Lbar"
+   ],
+   "tuple": [
+    "gh_W1",
+    "L1",
+    "L2~"
+   ],
+   "process": [
+    [
+     "gh_W1",
+     "L1"
+    ],
+    [
+     "L2"
+    ]
+   ],
+   "grassmann_leg_order": [
+    0,
+    1,
+    2
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1,
+     2
+    ]
+   },
+   "part": "one_family",
+   "name": "gh_W_L_Lbar",
+   "vertices": [
+    "Delta1_gh_W3_L1_L1bar",
+    "S0_W2_L1_L2bar",
+    "S0_W2_gh_W1_gh_W3bar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "gh_W",
+    "H",
+    "Hdag"
+   ],
+   "tuple": [
+    "gh_W1",
+    "H1",
+    "H2~"
+   ],
+   "process": [
+    [
+     "gh_W1",
+     "H1"
+    ],
+    [
+     "H2"
+    ]
+   ],
+   "grassmann_leg_order": [
+    0,
+    1,
+    2
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1,
+     2
+    ]
+   },
+   "part": "one_family",
+   "name": "gh_W_H_Hdag",
+   "vertices": [
+    "Delta1_gh_W1_Q1_Q2bar",
+    "S0_Q1bar_U_H2bar",
+    "S0_Q2_Ubar_H1"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "gh_B",
+    "E",
+    "Ebar"
+   ],
+   "tuple": [
+    "gh_B",
+    "E",
+    "E~"
+   ],
+   "process": [
+    [
+     "gh_B",
+     "E"
+    ],
+    [
+     "E"
+    ]
+   ],
+   "grassmann_leg_order": [
+    0,
+    1,
+    2
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1,
+     2
+    ]
+   },
+   "part": "one_family",
+   "name": "gh_B_E_Ebar",
+   "vertices": [
+    "Delta1_gh_B_E_Ebar",
+    "S0_B_E_Ebar",
+    "S0_B_E_Ebar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "G",
+    "G",
+    "G",
+    "gh_G"
+   ],
+   "tuple": [
+    "G",
+    "G",
+    "G",
+    "gh_G"
+   ],
+   "process": [
+    [
+     "G",
+     "G",
+     "G",
+     "gh_G"
+    ],
+    []
+   ],
+   "grassmann_leg_order": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1,
+     2,
+     3
+    ]
+   },
+   "part": "one_family",
+   "name": "G_G_G_gh_G",
+   "vertices": [
+    "Delta1_gh_G_Q1_Q1bar",
+    "S0_G_Q1_Q1bar",
+    "S0_G_Q1_Q1bar",
+    "S0_G_Q1_Q1bar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "gh_G",
+    "gh_G",
+    "Q",
+    "src_Q"
+   ],
+   "tuple": [
+    "gh_G",
+    "gh_G",
+    "Q1",
+    "src_Qbar1~"
+   ],
+   "process": [
+    [
+     "gh_G",
+     "gh_G",
+     "Q1"
+    ],
+    [
+     "src_Qbar1"
+    ]
+   ],
+   "grassmann_leg_order": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1,
+     2,
+     3
+    ]
+   },
+   "part": "one_family",
+   "name": "gh_G_gh_G_Q_src_Q",
+   "vertices": [
+    "Delta1_gh_G_Q1_Q1bar",
+    "S0_G_gh_G_gh_Gbar",
+    "S0_G_gh_G_gh_Gbar",
+    "S0_gh_G_Q1_src_Qbar1bar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "gh_W",
+    "gh_W",
+    "L",
+    "src_L"
+   ],
+   "tuple": [
+    "gh_W1",
+    "gh_W1",
+    "L1",
+    "src_Lbar1~"
+   ],
+   "process": [
+    [
+     "gh_W1",
+     "gh_W1",
+     "L1"
+    ],
+    [
+     "src_Lbar1"
+    ]
+   ],
+   "grassmann_leg_order": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     1,
+     2,
+     3
+    ]
+   },
+   "part": "one_family",
+   "name": "gh_W_gh_W_L_src_L",
+   "vertices": [
+    "Delta1_gh_W3_L1_L1bar",
+    "S0_W2_gh_W1_gh_W3bar",
+    "S0_W2_gh_W1_gh_W3bar",
+    "S0_gh_W3_L1_src_Lbar1bar"
+   ]
+  },
+  {
+   "model": "one_family/model.json",
+   "class": [
+    "gh_W",
+    "Lbar",
+    "E",
+    "H"
+   ],
+   "tuple": [
+    "gh_W1",
+    "L1~",
+    "E",
+    "H2"
+   ],
+   "process": [
+    [
+     "gh_W1",
+     "E",
+     "H2"
+    ],
+    [
+     "L1"
+    ]
+   ],
+   "grassmann_leg_order": [
+    0,
+    3,
+    1,
+    2
+   ],
+   "options": {
+    "loops": 1,
+    "self_energy": null,
+    "tadpoles": null,
+    "zero_snails": null,
+    "progress": null,
+    "total_loop_order": 1,
+    "role_counts": {
+     "breaking": [
+      1,
+      1
+     ]
+    },
+    "lorentz_spaces": "split",
+    "grassmann_signs": "wick",
+    "threads": 1,
+    "grassmann_leg_order": [
+     0,
+     3,
+     1,
+     2
+    ]
+   },
+   "part": "one_family",
+   "name": "gh_W_Lbar_E_H",
+   "vertices": [
+    "Delta1_gh_W3_L1_L1bar",
+    "S0_L1bar_E_H1",
+    "S0_W2_H2_H1bar",
+    "S0_W2_gh_W1_gh_W3bar"
+   ]
+  }
+ ]
+}

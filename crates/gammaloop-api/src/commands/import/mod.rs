@@ -123,7 +123,19 @@ impl Import {
         }
     }
 
-    fn load_graphs(path: &Path, model: &gammalooprs::model::Model) -> Result<Vec<Graph>> {
+    /// The graphs of a graph file, or of every `.dot` file of a directory in sorted file-name order: FeynKit
+    /// DOT sets (a file that names a `model_fingerprint`) through `FeynmanDiagram::from_dot_set` and
+    /// `to_gamma_loop_graph`, finalized runtime DOT otherwise. This is the reader of `import graphs`.
+    ///
+    /// ```no_run
+    /// use gammaloop_api::commands::import::Import;
+    ///
+    /// let model = gammalooprs::model::Model::from_json(&std::fs::read_to_string("model.json")?)?;
+    /// let graphs = Import::load_graphs(std::path::Path::new("dots/"), &model)?;
+    /// println!("{} graphs", graphs.len());
+    /// # Ok::<(), color_eyre::Report>(())
+    /// ```
+    pub fn load_graphs(path: &Path, model: &gammalooprs::model::Model) -> Result<Vec<Graph>> {
         if path.is_dir() {
             let mut files = fs::read_dir(path)
                 .with_context(|| format!("Could not read graph directory '{}'.", path.display()))?
@@ -137,16 +149,21 @@ impl Import {
                     path.display()
                 ));
             }
+            let shared_model = Arc::new(model.clone());
             return files
                 .iter()
-                .map(|path| Self::load_graph_file(path, model))
+                .map(|path| Self::load_graph_file(path, model, Some(&shared_model)))
                 .collect::<Result<Vec<_>>>()
                 .map(|sets| sets.into_iter().flatten().collect());
         }
-        Self::load_graph_file(path, model)
+        Self::load_graph_file(path, model, None)
     }
 
-    fn load_graph_file(path: &Path, model: &gammalooprs::model::Model) -> Result<Vec<Graph>> {
+    fn load_graph_file(
+        path: &Path,
+        model: &gammalooprs::model::Model,
+        shared_model: Option<&Arc<gammalooprs::model::Model>>,
+    ) -> Result<Vec<Graph>> {
         let input = fs::read_to_string(path)
             .with_context(|| format!("Could not read graph file '{}'.", path.display()))?;
         if !input.contains("model_fingerprint") {
@@ -158,13 +175,15 @@ impl Import {
             });
         }
 
-        let diagrams =
-            FeynmanDiagram::from_dot_set(Arc::new(model.clone()), &input).with_context(|| {
-                format!(
-                    "Could not import canonical FeynKit diagrams from '{}'.",
-                    path.display()
-                )
-            })?;
+        let model_arc = shared_model
+            .cloned()
+            .unwrap_or_else(|| Arc::new(model.clone()));
+        let diagrams = FeynmanDiagram::from_dot_set(model_arc, &input).with_context(|| {
+            format!(
+                "Could not import canonical FeynKit diagrams from '{}'.",
+                path.display()
+            )
+        })?;
         if diagrams.is_empty() {
             return Err(eyre!(
                 "No canonical FeynKit diagrams found in '{}'.",
@@ -277,7 +296,7 @@ mod tests {
         let path = directory.path().join("canonical.dot");
         fs::write(&path, dot)?;
 
-        let imported = Import::load_graph_file(&path, &model)?;
+        let imported = Import::load_graph_file(&path, &model, None)?;
 
         assert_eq!(imported.len(), generated.diagrams.len());
         assert!(imported
